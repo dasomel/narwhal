@@ -62,6 +62,7 @@ FILES = {
     "infra": ROOT / "gitops/charts/narwhal-platform/templates/apisix-infra.yaml",
     "apisix": ROOT / "gitops/charts/narwhal-apps/templates/apisix.yaml",
     "net_sh": ROOT / "scripts/cluster/08-1-networking.sh",
+    "rollout_sh": ROOT / "scripts/ops/apisix-etcd-tls-rollout.sh",
     "recovery": ROOT / "docs/common/apisix-etcd-recovery.md",
     "runbook": ROOT / "docs/runbooks/apisix-etcd-tls.md",
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
@@ -339,7 +340,9 @@ def _check_bootstrap(net_sh: str, errors: list[str]) -> None:
                 )
         if "kubectl get certificate" not in loop_body or "-n platform-system" not in loop_body:
             errors.append("08-1-networking.sh Certificate wait loop must query kubectl get certificate -n platform-system")
-        if '@.type=="Ready"' not in loop_body or not re.search(r'=\s*"True"', loop_body):
+        if '@.type=="Ready"' not in loop_body or not re.search(
+            r'\[\s*"?\$\{_STATUS\}"?\s+={1,2}\s+"True"\s*\]', loop_body
+        ):
             errors.append('08-1-networking.sh Certificate wait loop must evaluate Ready condition == "True"')
         if not re.search(r"\bexit\s+1\b", loop_body):
             errors.append("08-1-networking.sh Certificate wait loop must fail loudly (exit 1) on timeout")
@@ -386,9 +389,42 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
     code_blocks = "\n".join(re.findall(r"```[^\n]*\n(.*?)```", texts["recovery"], flags=re.S))
     if re.search(r"kubectl[^\n]*\bcp\b[^\n]*(?:apisix-etcd|ETCD_POD|/var/etcd/data)", code_blocks):
         errors.append("docs/common/apisix-etcd-recovery.md must not use kubectl cp against apisix-etcd (image has no tar)")
-    for needle in ("apisix-etcd-tls", "apisix-etcd-client-tls", "GetCertificate", "rollback", "8760h", "wait_argocd_rev", "wait_deploy_gen", "cmctl renew"):
-        if needle.lower() not in texts["runbook"].lower():
+    if "against the in-pod" in texts["recovery"].lower():
+        errors.append("docs/common/apisix-etcd-recovery.md must not compare two separate snapshots against each other")
+
+    rollout_sh = texts["rollout_sh"]
+    if "set -euo pipefail" not in rollout_sh:
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must set -euo pipefail")
+    for fn in (
+        "wait_resource_exists",
+        "wait_argocd_revision",
+        "wait_rollout_new_generation",
+        "probe_etcd_http",
+        "probe_etcd_mtls",
+        "probe_routes",
+        "probe_route_propagation",
+    ):
+        if f"{fn}()" not in rollout_sh:
+            errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh missing required gate function {fn}()")
+
+    runbook_low = texts["runbook"].lower()
+    for needle in (
+        "apisix-etcd-tls",
+        "apisix-etcd-client-tls",
+        "getcertificate",
+        "rollback-step2",
+        "rollback-step1",
+        "8760h",
+        "scripts/ops/apisix-etcd-tls-rollout.sh",
+        "verify-renewal",
+        "cmctl renew",
+        "trust bundle",
+    ):
+        if needle not in runbook_low:
             errors.append(f"docs/runbooks/apisix-etcd-tls.md missing {needle!r}")
+    if "cat old_ca.crt new_ca.crt" in runbook_low or "ca-bundle-old-first" in runbook_low:
+        errors.append("docs/runbooks/apisix-etcd-tls.md must not concatenate old+new Root CA into signer tls.crt")
+
     if "check R400 " not in texts["reg"] or "check-apisix-etcd-mtls.py --mutation-verify" not in texts["reg"]:
         errors.append("regression-check-kakao.sh must wire R400 with --mutation-verify")
 
@@ -498,9 +534,12 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("swallow apisix-infra apply errors in 08-1-networking.sh", "net_sh", '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -', '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f - || true'),
     ("drop apisix-etcd-client-tls wait in 08-1-networking.sh", "net_sh", "for _cert in narwhal-wildcard-tls apisix-etcd-tls apisix-etcd-client-tls; do", "for _cert in narwhal-wildcard-tls apisix-etcd-tls; do"),
     ("weaken Ready=True check in 08-1-networking.sh cert wait loop", "net_sh", '    if [ "${_STATUS}" = "True" ]; then\n      echo "${_cert} Ready"', '    if [ -n "${_STATUS}" ]; then\n      echo "${_cert} Ready"'),
+    ("invert Ready comparison = to != in 08-1-networking.sh cert wait loop", "net_sh", '    if [ "${_STATUS}" = "True" ]; then\n      echo "${_cert} Ready"', '    if [ "${_STATUS}" != "True" ]; then\n      echo "${_cert} Ready"'),
     ("drop timeout exit 1 in 08-1-networking.sh cert wait loop", "net_sh", '      echo "ERROR: ${_cert} Certificate not Ready after 3 minutes" >&2\n      exit 1', '      echo "ERROR: ${_cert} Certificate not Ready after 3 minutes" >&2\n      break'),
     ("reintroduce http://apisix-etcd in 08-1-networking.sh", "net_sh", '    - "https://apisix-etcd.platform-system.svc.cluster.local:2379"', '    - "http://apisix-etcd.platform-system.svc.cluster.local:2379"'),
     ("reintroduce kubectl cp against apisix-etcd in recovery doc", "recovery", "etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table", "kubectl -n platform-system cp ${ETCD_POD}:/var/etcd/data/pre-tls-backup.db /tmp/b.db\netcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table"),
+    ("reintroduce invalid old+new CA concatenation in runbook", "runbook", "trust bundle", "cat old_ca.crt new_ca.crt > ca-bundle-old-first.crt (trust bundle)"),
+    ("drop wait_resource_exists gate from rollout script", "rollout_sh", "wait_resource_exists()", "wait_resource_removed()"),
     ("drop R400 wiring", "reg", "check R400 ", "check R9999 "),
 ]
 
@@ -522,6 +561,23 @@ CUSTOM_MUTATIONS: list[tuple[str, str, Callable[[str], str]]] = [
 ]
 
 
+def verify_rollout_script_tests() -> str:
+    test_script = ROOT / "scripts/test/lib/test-apisix-etcd-tls-rollout.sh"
+    if not test_script.is_file():
+        raise AssertionError(f"missing offline rollout test script: {test_script}")
+    res = subprocess.run(
+        ["bash", str(test_script)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise AssertionError(
+            f"offline rollout gate tests failed (rc={res.returncode}):\n{res.stdout}\n{res.stderr}"
+        )
+    return "rollout-script offline gate suite (11 suites)"
+
+
 def main() -> int:
     texts = {k: p.read_text(encoding="utf-8") for k, p in FILES.items()}
     errors = check(texts)
@@ -530,6 +586,7 @@ def main() -> int:
         return 1
 
     render_note = verify_helm_renders()
+    rollout_note = verify_rollout_script_tests()
 
     if "--mutation-verify" in sys.argv:
         for name, key, old, new in MUTATIONS:
@@ -548,10 +605,10 @@ def main() -> int:
                 print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
                 return 1
         total_mutations = len(MUTATIONS) + len(CUSTOM_MUTATIONS)
-        print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note} ({total_mutations} mutations rejected)")
+        print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note} + {rollout_note} ({total_mutations} mutations rejected)")
         return 0
 
-    print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note}")
+    print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note} + {rollout_note}")
     return 0
 
 

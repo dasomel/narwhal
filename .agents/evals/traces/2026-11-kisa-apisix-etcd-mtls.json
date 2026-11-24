@@ -2,12 +2,11 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-kisa-apisix-etcd-mtls-20261124",
-  "task": "Implement KISA-ETCD-02 Stage 2: enable HTTPS-only mutual TLS with client-certificate authentication on platform-system/apisix-etcd and APISIX via a two-commit staged migration path, reorder fresh-install bootstrap in 08-1-networking.sh so cert-manager precedes APISIX, add R400 mutation-verified static check, and address all 6 independent-review findings (3 MAJOR + 3 MINOR) in operational procedures, recovery/backup, live trial plan, and R400.",
+  "task": "Implement KISA-ETCD-02 Stage 2 (apisix-etcd HTTPS-only mTLS) and resolve all 8 Round-2 independent-review findings (3 MAJOR + 5 MINOR) by replacing prose/copy-paste procedures with one executable, fail-closed, offline-tested rollout script (scripts/ops/apisix-etcd-tls-rollout.sh), fixing R400 Ready equality regex and Root CA / single-snapshot docs without modifying reviewed manifests.",
   "changeContext": {
     "paths": [
-      "gitops/charts/narwhal-platform/templates/apisix-infra.yaml",
-      "gitops/charts/narwhal-apps/templates/apisix.yaml",
-      "scripts/cluster/08-1-networking.sh",
+      "scripts/ops/apisix-etcd-tls-rollout.sh",
+      "scripts/test/lib/test-apisix-etcd-tls-rollout.sh",
       "scripts/test/lib/check-apisix-etcd-mtls.py",
       "scripts/test/regression-check-kakao.sh",
       "docs/common/apisix-etcd-recovery.md",
@@ -20,51 +19,49 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "KISA-ETCD-02 Stage 2 manifests (commits c0bba40f, 0b4c54da) kept intact without design changes. Review-fix commit addresses all 6 findings (3 MAJOR + 3 MINOR) in docs/runbooks/apisix-etcd-tls.md, docs/common/apisix-etcd-recovery.md, untracked .review/trial-plan.md, scripts/test/lib/check-apisix-etcd-mtls.py, scripts/test/regression-check-kakao.sh, docs/common/lessons-log.md, and this trace. Zero live cluster writes or exec performed; live cluster queried strictly read-only."
+      "summary": "Reviewed manifests (gitops/, scripts/cluster/) left untouched. All 8 Round-2 review findings (3 MAJOR + 5 MINOR) addressed in one new commit via scripts/ops/apisix-etcd-tls-rollout.sh, offline gate test suite scripts/test/lib/test-apisix-etcd-tls-rollout.sh wired into R400, R400 regex/mutation fix, shortened runbook and untracked .review/trial-plan.md, single-snapshot recovery doc, lessons-log, and this trace. Zero cluster writes performed; read-only kubectl/exec inspection used only to verify exact live object/container names and installed binaries."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Read-only live cluster inspection and upstream source checks confirmed all 6 independent-review findings: (1) Live Deployment/platform-system/apisix-etcd runs registry.k8s.io/etcd:3.5.31-0; upstream kubernetes/kubernetes v1.35.0 cluster/images/etcd/Dockerfile + Makefile uses gcr.io/distroless/static:latest + /bin/sh (bash-static) + etcd/etcdctl/migrate with NO tar/cat/sha256sum/rm (exact 3.5.31-0 binary list unverified without exec), so kubectl cp fails. (2) Application/devtools/narwhal-platform and idp-apps track 40-hex Gitea commits while Application/devtools/apisix tracks Helm chart 2.13.0, so async push-to-gitea.sh refresh + bare rollout status can pass on the previous generation. (3) cert-manager CA Issuer does not re-issue leaves when narwhal-root-ca-secret changes. (4) R400 did not assert the cert wait loop's position before apisix-etcd/APISIX install or its Ready=True and exit-1 timeout checks. (5) Live cluster has ApisixRoute/narwhal-portal (not portal-route) and harmless ApisixUpstream/prometheus-stack-grafana for a real disposable route probe. (6) Live Prometheus read-only query returned zero certmanager_* series (cert-manager.yaml lacks a ServiceMonitor; platform-system has 0 ServiceMonitors), while kube-state-metrics exposes kube_pod_start_time and kube_secret_created (unchanged on in-place renewal), making a certmanager-based PrometheusRule a dead alert until cert-manager scraping is wired.",
+      "summary": "Read-only live cluster inspection and code audit confirmed: (1) ArgoCD apps in devtools are narwhal-platform (charts/narwhal-platform, git SHA), idp-apps (charts/narwhal-apps, git SHA), and apisix (Helm chart apisix 2.13.0). (2) Live platform-system/apisix-etcd container 'etcd' (registry.k8s.io/etcd:3.5.31-0) has ONLY etcd/etcdctl — /bin/sh, /bin/bash, cat, tar, sha256sum are all absent. (3) Live platform-system/apisix container 'apisix' (apache/apisix:3.15.0-ubuntu) has NO curl/wget/python3 — it has /usr/bin/resty + /usr/local/apisix/deps/share/lua/5.1/resty/http.lua (live HTTP GET /version returned 200 {\"etcdserver\":\"3.5.31\",\"etcdcluster\":\"3.5.0\"}), openssl 3.0.13, cat, ls, grep, sha256sum. (4) Both deploy/apisix template and pod carry checksum/config annotation (chart full-ConfigMap hash). (5) R400 regex r'=\\s*\"True\"' matched '=' inside '!=' so Ready '=' -> '!=' mutation escaped. (6) cert-manager v1.20.2 parse_certificate_chain.go rejects independent old+new Root CA concatenation in signer tls.crt, requiring a separate trust bundle not yet present in this repo.",
       "evidence": [
-        "runtime:read-only kubectl get deploy apisix-etcd -o jsonpath image -> registry.k8s.io/etcd:3.5.31-0",
-        "upstream:kubernetes/kubernetes v1.35.0 cluster/images/etcd/{Dockerfile,Makefile} -> RUNNERIMAGE=gcr.io/distroless/static:latest + /bin/sh (bash-static) + etcd*/etcdctl*/migrate* (no tar, cat, sha256sum)",
-        "runtime:read-only kubectl get application idp-apps narwhal-platform apisix -> idp-apps & narwhal-platform carry 40-hex git SHA; apisix carries chart version 2.13.0",
-        "runtime:read-only Prometheus GET /api/v1/label/__name__/values & kubectl get servicemonitor -A -> certmanager_* = [] (0 series, 0 ServiceMonitors in platform-system); kube_pod_start_time present",
-        "runtime:read-only kubectl -n platform-system get apisixupstreams -> prometheus-stack-grafana present (monitoring/prometheus-stack-grafana:80)"
+        "runtime:read-only kubectl -n devtools get applications -> narwhal-platform (charts/narwhal-platform), idp-apps (charts/narwhal-apps), apisix (chart apisix 2.13.0)",
+        "runtime:read-only kubectl -n platform-system exec apisix-etcd-59769979fd-2q2xf -c etcd -- etcdctl version -> 3.5.31; /bin/sh, /bin/bash, /bin/cat, /usr/bin/cat -> stat no such file or directory",
+        "runtime:read-only kubectl -n platform-system exec apisix-544b84b4ff-fgkcs -c apisix -- resty -I /usr/local/apisix/deps/share/lua/5.1 -> 200 {\"etcdserver\":\"3.5.31\",\"etcdcluster\":\"3.5.0\"}; curl/wget/python3 absent",
+        "code:scripts/test/lib/check-apisix-etcd-mtls.py:342 -> r'=\\s*\"True\"' matched inside '!= \"True\"'"
       ]
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Fixed all 6 review findings in one commit without modifying manifest design: (1) Added blocking GitOps gates (gitea_main_sha + wait_argocd_rev + wait_deploy_gen + functional probes) and ordered rollback gates for every step in docs/runbooks/apisix-etcd-tls.md and .review/trial-plan.md, explicitly separating non-exec API checks from exec checks on the allowed apisix pod and gating Step 2 on Step 1B's /version mTLS probe. (2) Wrote the 5-phase Root CA rotation procedure (trust overlap old+new -> switch signing CA -> cmctl renew with rationale over Secret deletion -> ordered restarts -> remove old CA) and CA/leaf mismatch diagnostics. (3) Removed kubectl cp from docs/common/apisix-etcd-recovery.md and .review/trial-plan.md; documented verified in-PVC etcdctl snapshot save + snapshot status, port-forward + host etcdctl export (and unverified-without-exec cat caveat), and tested CR/divergence recovery backstop. (4) Upgraded R400 (_extract_for_loop) to assert cert wait loop position (after apisix-infra.yaml, before apisix-etcd wait and APISIX install), Ready=True evaluation, timeout exit 1, and no kubectl cp against apisix-etcd; added 4 new mutations including the reviewer's move-loop-after-APISIX mutation (28 total). (5) Replaced annotation probe in .review/trial-plan.md with a disposable ApisixRoute (etcd-mtls-trial-probe -> prometheus-stack-grafana /api/health with unique X-Etcd-Mtls-Probe header) verifying live HTTP 200 creation and deletion propagation. (6) Documented mandatory APISIX rollout restart after either leaf renews, added a concrete kubectl Python check comparing Certificate status.notBefore against oldest APISIX pod status.startTime, documented honestly why a PrometheusRule is deferred (0 live certmanager_* series), and removed unprovable '0s outage / 15s recovery' claims."
+      "summary": "Created scripts/ops/apisix-etcd-tls-rollout.sh (set -euo pipefail, explicit KUBECONFIG required, --dry-run, 9 subcommands, all fail-closed gates including wait_resource_exists, wait_argocd_revision, wait_argocd_apisix_app, wait_rollout_new_generation, probe_etcd_http, probe_etcd_mtls via etcdctl+resty.http, probe_routes, probe_route_propagation, template+pod checksum/config + rendered config.yaml YAML validation, single-artifact backup verification, and rollback-step1 running-APISIX HTTP config+functional read gate). Added 11-suite offline stubbed gate tests (scripts/test/lib/test-apisix-etcd-tls-rollout.sh) wired into R400, fixed R400 Ready regex and added = -> != plus CA-concat and gate-removal mutations (31 total), replaced invalid CA concatenation with honest planned-maintenance Root CA rotation + separate trust-bundle follow-up note, fixed recovery doc single-snapshot verification, and shortened docs/runbooks/apisix-etcd-tls.md and .review/trial-plan.md to invoke the script."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Offline verification after review-fix commit: R400 (28 mutations including reviewer's move-cert-loop-after-APISIX), R396 (22 mutations), R399 (13 mutations + 16 behavioral checks), make validate, shellcheck on scripts/test/regression-check-kakao.sh, make lint, and make test. Live rollout, exec inside registry.k8s.io/etcd:3.5.31-0, and live cert renewal remain unexecuted by worker.",
-      "summary": "All offline verification checks passed with 0 failures (passed 509 failed 0 warnings 3; R400 rejected 28 mutations including moving cert wait loop after APISIX install; make lint shellcheck clean, pre-existing unrelated yamllint line-length errors reported without touching unrelated files).",
+      "scope": "Targeted offline verification: bash -n + shellcheck --severity=warning on new scripts, offline stubbed gate suite (11 suites), R400 --mutation-verify (31 mutations + helm renders + 11 offline suites), R396 --mutation-verify (22 mutations), make validate, markdown blank-line list & lessons-log 3-column checks. Live cluster rollout NOT executed.",
+      "summary": "All targeted offline checks passed with exit 0: bash -n + shellcheck --severity=warning on new scripts & regression-check-kakao.sh, 11-suite offline stubbed rollout gate tests, R400 --mutation-verify (31 mutations rejected including Ready = -> !=, CA-concat, and gate removal + helm renders + 11 offline suites), R396 --mutation-verify (22 mutations rejected), make validate, and markdown blank-line list + lessons-log 3-column checks. Live cluster rollout NOT executed.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-apisix-etcd-mtls.py --mutation-verify -> PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + helm renders (vagrant+kakao+apisix-2.13.0.tgz) (28 mutations rejected)",
+        "test:bash -n && shellcheck --severity=warning scripts/ops/apisix-etcd-tls-rollout.sh scripts/test/lib/test-apisix-etcd-tls-rollout.sh scripts/test/regression-check-kakao.sh -> PASS",
+        "test:bash scripts/test/lib/test-apisix-etcd-tls-rollout.sh -> PASS: test-apisix-etcd-tls-rollout.sh (all 11 offline gate suites passed)",
+        "test:python3 scripts/test/lib/check-apisix-etcd-mtls.py --mutation-verify -> PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + helm renders (vagrant+kakao+apisix-2.13.0.tgz) + rollout-script offline gate suite (11 suites) (31 mutations rejected)",
         "test:python3 scripts/test/lib/check-kisa-etcd-openbao-hardening.py --mutation-verify -> PASS: R396 KISA-ETCD-02 Stage 1 & KISA-SEC-01 hardening (22 mutations rejected)",
-        "test:python3 scripts/test/lib/check-portal-kisa-policy-baseline.py --mutation-verify -> PASS: R399 portal KISA Kyverno policy baseline sync (13 mutations + 16 behavioral checks rejected)",
-        "test:bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> PASS",
-        "test:make validate -> exit 0 (Vagrantfile + gitops YAML parse)",
-        "test:make lint -> shellcheck exit 0; yamllint failed on pre-existing unrelated line-length errors in ghost-pod-reaper.yaml, prometheus-alerts.yaml, velero-server-rbac.yaml",
-        "test:make test -> passed 509   failed 0   warnings 3 (research/evidence restored via git checkout -- research/evidence)"
+        "test:make validate -> exit 0 (Vagrantfile Syntax OK + all gitops/apps/*.yaml and gitops/resources/*.yaml OK)",
+        "test:markdown lists & lessons-log 3-column check -> PASS (lessons-log.md:12 has 4 unescaped pipes; 0 list spacing violations)"
       ]
     },
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "All 6 independent-review findings (3 MAJOR + 3 MINOR) fixed and verified offline. Unverified live (requires cluster mutation/exec): exact binary list inside registry.k8s.io/etcd:3.5.31-0, Step 1/Step 2 live rollout and actual outage/recovery timings, disposable ApisixRoute probe execution, and live cmctl renew behavior in apache/apisix:3.15.0-ubuntu."
+      "summary": "All 8 Round-2 independent-review findings (3 MAJOR + 5 MINOR) fixed and offline-verified without changing reviewed manifests. Live cluster rollout (step1/step2/rollback/renewal) remains unexecuted and is handed off to the orchestrator via scripts/ops/apisix-etcd-tls-rollout.sh."
     },
     {
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Review fixes implemented and offline-verified; ready for re-review and orchestrator live trial."
+      "summary": "Executable rollout script, offline gate tests, R400 fix, and shortened runbook/trial-plan verified offline; ready for Round-3 review and live orchestrator execution."
     }
   ]
 }

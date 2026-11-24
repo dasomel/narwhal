@@ -44,53 +44,50 @@ scripts/cluster/lib/recover-apisix-resource-sync.sh platform-system --divergence
 Before any `apisix-etcd` TLS migration, upgrade, or storage maintenance, capture a verified etcd v3
 snapshot and a GitOps CR/divergence baseline.
 
-**Image constraint (verified read-only against live `Deployment/platform-system/apisix-etcd` and upstream Dockerfile)**:
+**Image constraint (verified live read-only against `Deployment/platform-system/apisix-etcd`, container `etcd`)**:
 
 - Live pod image is `registry.k8s.io/etcd:3.5.31-0`, with `readOnlyRootFilesystem: true` and writable PVC `/var/etcd/data` (`1Gi` `nfs-csi`, `ReadWriteOnce`).
-- Upstream [`kubernetes/kubernetes` `v1.35.0` `cluster/images/etcd/Dockerfile`](https://github.com/kubernetes/kubernetes/blob/v1.35.0/cluster/images/etcd/Dockerfile) builds on `gcr.io/distroless/static:latest` and copies only `/bin/sh` (`bash-static`), `etcd*`, `etcdctl*`, and `migrate*` — **`tar` is absent**, so **`kubectl cp` will fail** against the `apisix-etcd` container. Coreutils such as `cat`, `sha256sum`, and `rm` are likewise absent from that Dockerfile (caveat: the exact binary list inside the running `3.5.31-0` image has not been verified via `exec`).
+- Direct `exec` probes on the live `etcd` container confirmed it is distroless: only `etcd` and `etcdctl` are present — **`/bin/sh`, `/bin/bash`, `tar`, `cat`, `sha256sum`, and `rm` are absent**, so **`kubectl cp` will fail** against the `apisix-etcd` container.
 
-Use the two-part backup below (never `kubectl cp` on `apisix-etcd`):
+Run the single-artifact backup command (never `kubectl cp` on `apisix-etcd`, and never compare hashes/revisions across two separately created snapshots):
+
+```bash
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" backup
+```
+
+What `backup` verifies on **one** snapshot file (and equivalent manual commands):
 
 ```bash
 ETCD_POD=$(kubectl -n platform-system get pod -l app=apisix-etcd -o jsonpath='{.items[0].metadata.name}')
 
-# 1. Pre-TLS (plain HTTP, before Stage 2): save & verify snapshot on the persistent nfs-csi PVC
-kubectl -n platform-system exec "${ETCD_POD}" -- \
+# 1. Pre-TLS (plain HTTP, before Stage 2): save ONE snapshot on the persistent nfs-csi PVC
+#    and verify integrity of THAT exact file via `etcdctl snapshot status`:
+kubectl -n platform-system exec "${ETCD_POD}" -c etcd -- \
   etcdctl --endpoints=http://127.0.0.1:2379 snapshot save /var/etcd/data/pre-tls-backup.db
-kubectl -n platform-system exec "${ETCD_POD}" -- \
+kubectl -n platform-system exec "${ETCD_POD}" -c etcd -- \
   etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table
 
-# 2. Export snapshot to the operator host WITHOUT kubectl cp:
-#    Option A (works even on distroless/static with no tar/cat — requires host etcdctl):
-kubectl -n platform-system port-forward "pod/${ETCD_POD}" 12379:2379 >/tmp/etcd-pf.log 2>&1 &
-ETCD_PF_PID=$!
-sleep 2
-ETCDCTL_API=3 etcdctl --endpoints=http://127.0.0.1:12379 snapshot save /tmp/apisix-etcd-pre-tls-backup.db
-ETCDCTL_API=3 etcdctl snapshot status /tmp/apisix-etcd-pre-tls-backup.db --write-out=table
-kill "${ETCD_PF_PID}" 2>/dev/null || true
-#    Integrity check: compare HASH, REVISION, TOTAL KEYS, and TOTAL SIZE from host
-#    `etcdctl snapshot status` against the in-pod `etcdctl snapshot status` table above.
-#
-#    Option B (only if `cat` is present inside 3.5.31-0 — unverified without exec):
-#      kubectl -n platform-system exec "${ETCD_POD}" -- cat /var/etcd/data/pre-tls-backup.db \
-#        > /tmp/apisix-etcd-pre-tls-backup.db
-#      Compare `wc -c /tmp/apisix-etcd-pre-tls-backup.db` against TOTAL SIZE from in-pod
-#      `etcdctl snapshot status` (and run host `etcdctl snapshot status` if installed;
-#      `sha256sum` is not in the upstream distroless Dockerfile).
+#    Note on streaming out: if a non-distroless etcd image provides `cat` (not present in
+#    live registry.k8s.io/etcd:3.5.31-0), stream THAT same file out and verify byte size
+#    (and SHA-256 when `sha256sum` exists in-pod) of that single artifact. If an operator
+#    also wants a host-side copy via `kubectl port-forward` + host `etcdctl snapshot save`,
+#    verify the host file with its own `etcdctl snapshot status` — never assert HASH or
+#    REVISION equality between two separately taken snapshots (normal writes between them
+#    change both even when both backups are intact).
 
-# 3. Tested repo-native recovery backstop (preferred source of truth; verified live 2026-11-19):
+# 2. Tested repo-native recovery backstop (preferred source of truth; verified live 2026-11-19):
 #    Export ApisixRoute/ApisixUpstream/ApisixTls CRs and confirm Admin API divergence is clean.
 kubectl -n platform-system get apisixroute,apisixupstream,apisixtls -o yaml > /tmp/apisix-crs-pre-tls.yaml
 scripts/cluster/lib/recover-apisix-resource-sync.sh platform-system --check-divergence
 
 # Post-TLS (HTTPS + mTLS, after Stage 2):
-kubectl -n platform-system exec deploy/apisix-etcd -- \
+kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- \
   etcdctl --endpoints=https://127.0.0.1:2379 \
     --cacert=/etc/etcd/tls/ca.crt \
     --cert=/etc/etcd/tls/tls.crt \
     --key=/etc/etcd/tls/tls.key \
     snapshot save /var/etcd/data/backup.db
-kubectl -n platform-system exec deploy/apisix-etcd -- \
+kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- \
   etcdctl snapshot status /var/etcd/data/backup.db --write-out=table
 ```
 

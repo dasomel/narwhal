@@ -2,7 +2,7 @@
 
 ## Architecture and runtime facts
 
-- **Server (`Deployment/platform-system/apisix-etcd`, container `etcd`)**: `registry.k8s.io/etcd:3.5.31-0` (distroless: only `etcd`/`etcdctl`; no `/bin/sh`, `cat`, `tar`, or `sha256sum` — verified live read-only 2026-11-24), `replicas: 1`, `strategy.type: Recreate`, PVC `apisix-etcd-data` (`/var/etcd/data`), `istio.io/dataplane-mode: none`.
+- **Server (`Deployment/platform-system/apisix-etcd`, container `etcd`)**: `registry.k8s.io/etcd:3.5.31-0` (distroless, verified read-only via live `exec` and `crane config`/`crane export` 2026-11-24: only `/usr/local/bin/{etcd,etcdctl,etcdutl}` exist; no `/bin/sh`, `cat`, `wc`, `stat`, `tar`, or `sha256sum`), `replicas: 1`, `strategy.type: Recreate`, PVC `apisix-etcd-data` (`/var/etcd/data`), `istio.io/dataplane-mode: none`.
   - Owned by ArgoCD Application `devtools/narwhal-platform` (`gitops/charts/narwhal-platform/templates/apisix-infra.yaml`).
   - Final state serves `:2379` over HTTPS-only (`--listen-client-urls=https://0.0.0.0:2379`) with `--client-cert-auth=true`, `--trusted-ca-file=/etc/etcd/tls/ca.crt`, `--cert-file=/etc/etcd/tls/tls.crt`, `--key-file=/etc/etcd/tls/tls.key`, Secret `apisix-etcd-tls` mounted `readOnly: true` at `/etc/etcd/tls`, and HTTPS+mTLS `etcdctl` `readinessProbe`.
 - **Certificates (`cert-manager.io/v1`, `narwhal-ca-issuer`, `duration: 8760h`, `renewBefore: 720h`, ECDSA P-256, `argocd.argoproj.io/sync-wave: "-1"`)**:
@@ -16,35 +16,51 @@
 
 ## Prerequisites
 
-All migration, verification, backup, renewal-check, and rollback steps are executed by a single fail-closed script: **`scripts/ops/apisix-etcd-tls-rollout.sh`** (`set -euo pipefail`; never uses `kubectl apply` on GitOps-owned objects — delivers via `scripts/gitops/push-to-gitea.sh`).
+All migration, verification, backup, renewal-check, and rollback steps are executed by a single fail-closed script: **`scripts/ops/apisix-etcd-tls-rollout.sh`** (`set -euo pipefail`, `umask 077`; never uses `kubectl apply` on GitOps-owned objects — delivers via `scripts/gitops/push-to-gitea.sh`).
 
 - Supply `--kubeconfig <path>` (or `KUBECONFIG` env) explicitly; the script never defaults to `~/.kube/config`.
 - Required local tools: `kubectl`, `curl`, `git`, `python3` (with PyYAML).
+- State directory (`--state-dir`, default `$TMPDIR/apisix-etcd-tls-rollout`) is created mode `0700` (verified via `stat`) with a mode `0600` `state.env` file recording preflight freshness, backup status, pushed Gitea commit SHAs, and pre-push Deployment generation baselines.
 - Add `--dry-run` to print every planned command without executing.
+- **Snapshot sensitivity**: etcd snapshots contain the APISIX wildcard TLS private key and route secrets. Any local streamed copy is written mode `0600` (verified via `stat`) inside the `0700` state directory; store encrypted/restricted and securely remove it once migration is verified.
 - **Measurement status**: Dual-stack `:2379` (`etcd v3.5.31` `cmux`), APISIX's in-memory route cache, and `RollingUpdate` (`preStop: 30s`) are designed to avoid external traffic drops, but actual outage duration and rollout timings have **not** been measured live yet.
 
 ## Ordered staged migration (existing clusters)
 
-Run the subcommands below strictly in order. Every gate exits non-zero on failure or timeout so the next step cannot run.
+Sequencing runs **inside** `scripts/ops/apisix-etcd-tls-rollout.sh` under `set -euo pipefail` via the `run` subcommand — never rely on an interactive shell to stop after a failed command.
+
+### Phase 1 — Preflight, backup, Step 1 (dual-stack etcd + APISIX HTTPS+mTLS), and verify-step1
 
 ```bash
-KUBECONFIG="<explicit-kubeconfig-path>"
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" preflight
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" backup
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" step1
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" step2
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" run step1
 ```
 
-What each subcommand pushes and what each gate proves:
+If Phase 1 is interrupted after Step 1A is pushed or synced, re-running the same `run step1` command (against the same `--state-dir`) resumes safely: it skips re-pushing already-pushed commits, verifies against the recorded pre-push generation baseline, and proceeds to Step 1B.
 
-| Subcommand | GitOps push (Application / file) | Blocking gates enforced (all fail-closed) |
+### Phase 2 — Re-verify Step 1, Step 2 (drop plain HTTP on etcd), and verify-step2
+
+Run only after Phase 1 exits `0`:
+
+```bash
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" run step2
+```
+
+(To run both phases sequentially in one invocation under internal `set -euo pipefail`, pass `run all`.)
+
+### Building-block subcommands and preconditions
+
+Each stateful building block enforces its own preconditions from `state.env` even if invoked standalone:
+
+| Subcommand | Precondition / GitOps push | Blocking gates enforced (all fail-closed) |
 |---|---|---|
-| `preflight` | None | Verifies tools, git commits (`BASE_SHA`, `STEP1_SHA`, `STEP2_SHA`), `Synced`/`Healthy` on `devtools/{narwhal-platform,idp-apps,apisix}`, target Deployments + `ApisixUpstream/prometheus-stack-grafana`, and records baseline HTTP codes for `portal`, `keycloak`, `gitea`, `argocd`, `grafana`. |
-| `backup` | None | Saves **one** snapshot (`/var/etcd/data/pre-tls-backup.db` in container `etcd`), validates THAT file via `etcdctl snapshot status` (non-zero keys/size/hash), verifies byte-size/SHA-256 of the same file if the image provides `cat` (distroless `3.5.31-0` keeps the verified snapshot on the `nfs-csi` PVC — never compares two separate snapshots), exports APISIX CRs, and runs `recover-apisix-resource-sync.sh platform-system --check-divergence`. |
-| `step1` (1A -> 1B -> `verify-step1`) | 1A: `devtools/narwhal-platform` `charts/narwhal-platform/templates/apisix-infra.yaml` (`STEP1_SHA`); 1B: `devtools/idp-apps` -> `devtools/apisix` `charts/narwhal-apps/templates/apisix.yaml` (`STEP1_SHA`) | 1A: `wait_resource_exists` + `Ready=True` on both Certificates -> `wait_argocd_revision narwhal-platform` -> `wait_rollout_new_generation apisix-etcd` -> dual-stack args -> `probe_etcd_http pass` -> `probe_etcd_mtls etcd` (with cert passes, without cert fails) -> `probe_routes`. Only if 1A passes, 1B pushes `apisix.yaml` and runs `verify-step1`. |
-| `verify-step1` | None | `wait_argocd_revision idp-apps` -> `wait_argocd_apisix_app` (`Synced`/`Healthy` + `https://`) -> `wait_rollout_new_generation apisix` -> `deploy/apisix` template `checksum/config` changed and matches running pod annotation -> `exec -c apisix -- cat /usr/local/apisix/conf/config.yaml` structurally verified (`https://`, `verify: true`, client cert/key, SNI) + `/usr/local/apisix/conf/cert/narwhal` contains `tls.crt` and no `tls.key` -> `probe_etcd_mtls both` (`etcdctl` in `etcd` + `resty.http` in `apisix`: with cert passes, without cert fails) -> `probe_routes` -> `--check-divergence` -> `test-sso.sh`. |
-| `step2` (-> `verify-step2`) | `devtools/narwhal-platform` `charts/narwhal-platform/templates/apisix-infra.yaml` (`STEP2_SHA`) | Pre-gate confirms running `apisix` config is `https://` + `probe_etcd_mtls both` passes before pushing. After push, runs `verify-step2`. |
-| `verify-step2` | None | `wait_argocd_revision narwhal-platform` -> `wait_rollout_new_generation apisix-etcd` -> HTTPS-only args (no `http://`, no `--listen-client-http-urls`) -> `probe_etcd_http fail both` (plain HTTP rejected in both `etcd` and `apisix`) -> `probe_etcd_mtls both` -> `probe_routes` -> `rollout restart deployment/apisix` + `wait_rollout_new_generation` + `probe_routes` -> `probe_route_propagation` (disposable `ApisixRoute/etcd-mtls-trial-probe` create/200+header/delete/gone) -> `--check-divergence` -> `test-sso.sh`. |
+| `run step1` | Runs `preflight -> backup -> step1 -> verify-step1` internally under `set -euo pipefail` (resumes cleanly on re-run after partial Step 1A/1B failure). | Stops immediately at the first failing gate; never runs `backup` or `step1` after a failed `preflight`. |
+| `run step2` | Runs `verify-step1 -> step2 -> verify-step2` internally under `set -euo pipefail`. | Refuses to drop plain HTTP unless `verify-step1` passes and live APISIX is proven on HTTPS+mTLS. |
+| `preflight` | Building block (no push). | Verifies tools, git commits (`BASE_SHA`, `STEP1_SHA`, `STEP2_SHA`), `Synced`/`Healthy` on `devtools/{narwhal-platform,idp-apps,apisix}`, target Deployments + `ApisixUpstream/prometheus-stack-grafana`, and records a strict 3-digit non-`000`/non-`5xx` route baseline (`ingress not healthy before change` on any `curl` error or `000`). |
+| `backup` | Building block (no push). | Saves **one** snapshot (`/var/etcd/data/pre-tls-backup.db` in container `etcd`), validates THAT file via `etcdctl snapshot status` (non-zero keys/size/hash), and when an image provides `cat` streams THAT same file with `0600` mode (`stat`-verified) and compares actual in-pod file byte length (accounting for etcd v3.5's 32-byte SHA-256 trailer — never equating file length with DB `totalSize`) + in-pod `sha256sum` when available. Prints a wildcard TLS private key handling notice, exports CRs (`0600`), and runs `--check-divergence`. |
+| `step1` | Building block; **refuses** without fresh `preflight` baseline + `backup` in `state.env`. Pushes 1A (`apisix-infra.yaml` at `STEP1_SHA`) then 1B (`apisix.yaml` at `STEP1_SHA`), recording pre-push baselines for resumability. | 1A: `wait_resource_exists` + `kubectl wait --timeout` `Ready=True` on both Certificates -> `wait_argocd_revision narwhal-platform` -> `wait_rollout_new_generation apisix-etcd` -> dual-stack args -> `probe_etcd_http pass both` -> `probe_etcd_mtls etcd` (with cert passes, without cert fails) -> `probe_routes`. Only if 1A passes, 1B pushes `apisix.yaml` and runs `verify-step1`. |
+| `verify-step1` | Building block (no push). | `wait_argocd_revision idp-apps` -> `wait_argocd_apisix_app` (`Synced`/`Healthy` + `https://`) -> `wait_rollout_new_generation apisix` -> `deploy/apisix` template `checksum/config` changed and matches running pod -> rendered `/usr/local/apisix/conf/config.yaml` YAML (`https://`, `verify: true`, client cert/key, SNI) + `/usr/local/apisix/conf/cert/narwhal` has `tls.crt` and no `tls.key` -> `probe_etcd_mtls both` (`etcdctl` + `resty.http`) -> `probe_routes` -> `--check-divergence` -> `test-sso.sh`. Records `VERIFY_STEP1_OK=1`. |
+| `step2` | Building block; **refuses** unless `VERIFY_STEP1_OK=1` in `state.env` AND live APISIX HTTPS+mTLS pre-gate passes. Pushes `apisix-infra.yaml` (`STEP2_SHA`), resumable. | Runs `verify-step2` after push. |
+| `verify-step2` | Building block (no push). | `wait_argocd_revision narwhal-platform` -> `wait_rollout_new_generation apisix-etcd` -> HTTPS-only args (no `http://`, no `--listen-client-http-urls`) -> `probe_etcd_http fail both` -> `probe_etcd_mtls both` -> `probe_routes` -> `rollout restart deployment/apisix` + `wait_rollout_new_generation` + `probe_routes` -> `probe_route_propagation` (disposable `ApisixRoute/etcd-mtls-trial-probe` with `INT`/`TERM`/`ERR`/`EXIT` cleanup trap registered before `apply` and bounded `kubectl delete --wait=true --timeout`) -> `--check-divergence` -> `test-sso.sh`. |
 
 ## Certificate renewal (`apisix-etcd-tls` & `apisix-etcd-client-tls`)
 
@@ -57,7 +73,7 @@ What each subcommand pushes and what each gate proves:
 Check renewal alignment (exits non-zero if either leaf's `status.notBefore` is newer than the oldest `apisix` pod's `status.startTime`; add `--restart-if-stale` to roll `deployment/apisix` with generation + mTLS gates):
 
 ```bash
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" verify-renewal
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" verify-renewal
 ```
 
 **Monitoring note (measured live read-only 2026-11-24)**: Live Prometheus currently has zero `certmanager_*` series (`cert-manager.yaml` lacks a `ServiceMonitor`), so adding a `certmanager_*` `PrometheusRule` now would create a dead alert. `ApisixDown` (live today) and `verify-renewal` are the active signals until a follow-up enables cert-manager `ServiceMonitor` + NetworkPolicy + `PERMISSIVE` PeerAuthentication on `:9402`.
@@ -72,7 +88,7 @@ scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" verify-renew
 
 Ordered planned-maintenance steps for Root CA rotation:
 
-1. Run `scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" preflight` and `backup`.
+1. Run `scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" preflight` and then (only on exit `0`) `backup`.
 2. Back up `platform-system/narwhal-root-ca-secret`, replace it with the new single-chain Root CA (`tls.crt`, `tls.key`, `ca.crt`), and wait for `ClusterIssuer/narwhal-ca-issuer` `Ready=True`.
 3. Explicitly re-issue all leaf certificates via `cmctl renew -n platform-system apisix-etcd-tls apisix-etcd-client-tls narwhal-wildcard-tls` (prefer `cmctl renew` over deleting Secrets because both etcd TLS Secrets are mounted non-optional) and wait for `Ready=True` on all three. Verify both etcd leaf Secrets verify against the new Root CA (`openssl verify -CAfile`).
 4. Restart `deployment/apisix-etcd` first (etcd loads the new `ca.crt` + server leaf), wait for rollout convergence, then restart `deployment/apisix` (APISIX loads the new `narwhal-root-ca-secret` `tls.crt` + client leaf).
@@ -83,12 +99,16 @@ Ordered planned-maintenance steps for Root CA rotation:
 
 Every step is reversible through GitOps via the script's fail-closed rollback subcommands (PVC `/var/etcd/data` is preserved):
 
-```bash
-# Step 2 -> Step 1 only (re-enable dual-stack http+https on apisix-etcd):
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" rollback-step2
+### Rollback Step 2 -> Step 1 (restore dual-stack http+https on apisix-etcd)
 
-# Full rollback (Step 2 or Step 1 -> pre-TLS plain HTTP, strictly ordered):
-scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" rollback-step1
+```bash
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" rollback-step2
+```
+
+### Full rollback to pre-TLS plain HTTP (strictly ordered)
+
+```bash
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" rollback-step1
 ```
 
 What the rollback gates enforce:

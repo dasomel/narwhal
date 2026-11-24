@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-kisa-apisix-etcd-mtls-20261124",
+  "task": "Implement KISA-ETCD-02 Stage 2: enable HTTPS-only mutual TLS with client-certificate authentication on platform-system/apisix-etcd and APISIX via a two-commit zero-downtime migration path, reorder fresh-install bootstrap in 08-1-networking.sh so cert-manager precedes APISIX, add R400 mutation-verified static check, and document backup/renewal/rollback and live trial plan.",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/apisix-infra.yaml",
+      "gitops/charts/narwhal-apps/templates/apisix.yaml",
+      "scripts/cluster/08-1-networking.sh",
+      "scripts/test/lib/check-apisix-etcd-mtls.py",
+      "scripts/test/regression-check-kakao.sh",
+      "docs/common/apisix-etcd-recovery.md",
+      "docs/runbooks/apisix-etcd-tls.md",
+      "docs/common/lessons-log.md",
+      ".agents/evals/traces/2026-11-kisa-apisix-etcd-mtls.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "KISA-ETCD-02 Stage 2 only: etcd TLS + client-cert auth and APISIX mTLS client across GitOps charts, 08-1 bootstrap, R400 static check, docs/runbook, lessons-log, and untracked .review/trial-plan.md. Stage 1 NetworkPolicy (gitops/resources/apisix-etcd-ingress-policy.yaml) and portal/ code/baseline remain untouched (baseline stays in sync because no NetworkPolicy changed). Zero live cluster mutations performed; live cluster inspected read-only without reading Secret data."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only live cluster inspection and exact pinned upstream source verification established: (1) Live Deployment/platform-system/apisix-etcd runs registry.k8s.io/etcd:3.5.31-0 (replicas=1, Recreate, PVC apisix-etcd-data, dataplane-mode=none) serving plain http://0.0.0.0:2379 with exec etcdctl endpoint health probe; Deployment/platform-system/apisix runs apache/apisix:3.15.0-ubuntu (chart apisix-2.13.0, RollingUpdate, preStop sleep 30) dialing http://apisix-etcd.platform-system.svc.cluster.local:2379; apisix-ingress-controller (1.8.0) calls only apisix-admin:9180. (2) Pinned etcd v3.5.31 source (server/embed/etcd.go:658-687,835-848; server/embed/serve.go:100-270; client/pkg/transport/listener.go:478-567) verified: same-port :2379 dual-stack http+https via cmux works with --client-cert-auth=true (client-cert-auth enforced only on TLS listener), internal gRPC-gateway dials local gRPC using --cert-file/--key-file so server cert requires client auth EKU, --cert-file/--key-file hot-reloads on each handshake via GetCertificate, and --trusted-ca-file loads once at startup. (3) Pinned APISIX 3.15.0 source (apisix/core/etcd.lua:127-188; apisix/cli/etcd.lua:113-132; apisix/cli/ngx_tpl.lua:175,451,742; lua-resty-etcd 1.10.6; api7-lua-resty-http 0.2.2) verified deployment.etcd.tls.{cert,key,verify,sni} + apisix.ssl.ssl_trusted_certificate wiring, and bundled apisix-2.13.0.tgz confirmed chart's built-in etcd.auth.tls mount omits readOnly: true. (4) 08-1-networking.sh previously installed APISIX before cert-manager, which would break fresh installs once apisix-etcd requires TLS certs.",
+      "evidence": [
+        "runtime:read-only kubectl get deploy,svc,cm,certificate,clusterissuer,netpol -n platform-system -> apisix-etcd (etcd:3.5.31-0) plain HTTP :2379; apisix (3.15.0-ubuntu, chart 2.13.0) fullCustomConfig HTTP; narwhal-ca-issuer Ready; apisix-etcd-ingress-policy present",
+        "upstream:etcd v3.5.31 server/embed/etcd.go & server/embed/serve.go & client/pkg/transport/listener.go -> dual-stack cmux on :2379, gRPC-gateway self-dial uses server cert (needs client auth EKU), GetCertificate reloads cert-file per handshake, ClientCAs loaded at startup",
+        "upstream:apache/apisix 3.15.0 apisix/core/etcd.lua & api7-lua-resty-http v0.2.2 & bundled apisix-2.13.0.tgz -> deployment.etcd.tls.{cert,key,verify,sni} + apisix.ssl.ssl_trusted_certificate; extraVolumeMounts provides readOnly: true"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Implemented two-commit zero-downtime migration: Commit 1 adds sync-wave -1 cert-manager Certificates apisix-etcd-tls (server+client auth EKU, dialed DNS SANs + 127.0.0.1 IP SAN, 8760h/720h) and apisix-etcd-client-tls (client auth only, 8760h/720h), configures apisix-etcd with dual-stack http+https :2379 + --client-cert-auth=true + TLS etcdctl readinessProbe + readOnly /etc/etcd/tls mount, and updates GitOps apisix.yaml to HTTPS + deployment.etcd.tls (verify: true, readOnly /etc/apisix/etcd-tls) while restricting narwhal-root-ca volume to tls.crt only. Commit 2 drops http:// from apisix-etcd --listen-client-urls (https://0.0.0.0:2379 only), reorders scripts/cluster/08-1-networking.sh so cert-manager + narwhal-ca-issuer and all three Certificates become Ready before apisix-etcd and APISIX start (using structured yq ConfigMap patching matching GitOps), adds R400 (check-apisix-etcd-mtls.py --mutation-verify), updates docs/common/apisix-etcd-recovery.md, adds docs/runbooks/apisix-etcd-tls.md, records lessons-log row, and writes untracked .review/trial-plan.md."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Offline static validation (make validate), Helm template rendering of narwhal-platform and narwhal-apps (vagrant and kakao) plus bundled apisix-2.13.0.tgz render, R400/R396/R399 --mutation-verify, shellcheck on scripts/cluster/08-1-networking.sh, and full static regression suite (make test). Live cluster rollout, mTLS handshake/rejection probes, APISIX pod restart, route propagation, and live cert renewal test have NOT been executed (deferred to orchestrator live trial per .review/trial-plan.md).",
+      "summary": "All offline checks, Helm renders, shellcheck, and static regression tests passed with 0 failures (509 passed, 0 failed, 3 warnings; R400 rejected 24 mutations).",
+      "evidence": [
+        "test:make validate -> exit 0 (Vagrantfile + gitops YAML parse)",
+        "test:helm template narwhal-platform & narwhal-apps (vagrant, kakao) + apisix-2.13.0.tgz -> exit 0",
+        "test:python3 scripts/test/lib/check-apisix-etcd-mtls.py --mutation-verify -> PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + helm renders (vagrant+kakao+apisix-2.13.0.tgz) (24 mutations rejected)",
+        "test:python3 scripts/test/lib/check-kisa-etcd-openbao-hardening.py --mutation-verify -> PASS: R396 (22 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-kisa-policy-baseline.py --mutation-verify -> PASS: R399 (13 mutations + 16 behavioral checks rejected)",
+        "test:bash -n scripts/cluster/08-1-networking.sh && shellcheck --severity=warning scripts/cluster/08-1-networking.sh -> exit 0",
+        "test:make test -> passed 509 failed 0 warnings 3 (research/evidence restored via git checkout -- research/evidence)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Offline manifests, two-commit staged migration, fresh-install bootstrap ordering, R400 mutation-verified check, recovery/runbook docs, lessons-log, and .review/trial-plan.md are complete. NOT verified live: Step 1 & Step 2 cluster rollout via push-to-gitea.sh, HTTP/no-client-cert rejection on apisix-etcd:2379, APISIX HTTPS mTLS route serving/restart/sync, test-sso.sh, fresh cluster bring-up, and live cmctl renew behavior in apache/apisix:3.15.0-ubuntu."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Offline implementation and verification complete; live cluster trial pending orchestrator execution."
+    }
+  ]
+}

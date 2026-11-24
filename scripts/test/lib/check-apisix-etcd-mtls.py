@@ -51,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlparse
 
 import yaml
@@ -278,19 +279,39 @@ def _check_apisix_gitops(text: str, server_dns: set[str], errors: list[str]) -> 
         errors.append("apisix.yaml must mount narwhal-root-ca at /usr/local/apisix/conf/cert/narwhal readOnly: true")
 
 
+def _extract_for_loop(code: str, start_re: str) -> tuple[int, int, str, str] | None:
+    """Return (start, end, iter_items, full_block) for the balanced shell for..done loop."""
+    m = re.search(start_re, code)
+    if not m:
+        return None
+    depth = 0
+    for tok in re.finditer(r"(?m)(?:^[ \t]*|[;&|][ \t]*)(for|while|until|done)\b", code[m.start():]):
+        word = tok.group(1)
+        if word in ("for", "while", "until"):
+            depth += 1
+        elif word == "done":
+            depth -= 1
+            if depth == 0:
+                end = m.start() + tok.end()
+                return (m.start(), end, m.group(1), code[m.start():end])
+    return None
+
+
 def _check_bootstrap(net_sh: str, errors: list[str]) -> None:
     code = _strip_comments(net_sh)
     cm_idx = code.find("helm upgrade --install cert-manager")
     issuer_idx = code.find("name: narwhal-ca-issuer")
     infra_idx = code.find("templates/apisix-infra.yaml")
+    etcd_wait_m = re.search(r"kubectl\s+wait\s+--for=condition=Available\s+deployment/apisix-etcd\b", code)
+    etcd_wait_idx = etcd_wait_m.start() if etcd_wait_m else -1
     apisix_idx = code.find('helm upgrade --install apisix "$(chart apisix)"')
 
-    if min(cm_idx, issuer_idx, infra_idx, apisix_idx) < 0:
-        errors.append("08-1-networking.sh missing expected cert-manager / apisix-infra / apisix install blocks")
+    if min(cm_idx, issuer_idx, infra_idx, etcd_wait_idx, apisix_idx) < 0:
+        errors.append("08-1-networking.sh missing expected cert-manager / apisix-infra / apisix-etcd wait / apisix install blocks")
     else:
-        if not (cm_idx < issuer_idx < infra_idx < apisix_idx):
+        if not (cm_idx < issuer_idx < infra_idx < etcd_wait_idx < apisix_idx):
             errors.append(
-                "08-1-networking.sh must install cert-manager and narwhal-ca-issuer BEFORE apisix-infra.yaml and APISIX"
+                "08-1-networking.sh must install cert-manager and narwhal-ca-issuer BEFORE apisix-infra.yaml, apisix-etcd readiness wait, and APISIX"
             )
 
     if "http://apisix-etcd" in code:
@@ -302,14 +323,26 @@ def _check_bootstrap(net_sh: str, errors: list[str]) -> None:
         if "deployment/apisix-etcd" in line and "kubectl wait" in line and "|| true" in line:
             errors.append("08-1-networking.sh must not swallow apisix-etcd readiness wait errors with || true")
 
-    cert_loop = re.search(r"for\s+_cert\s+in\s+([^;]+);\s*do[\s\S]*?kubectl get certificate", code)
+    cert_loop = _extract_for_loop(code, r"for\s+_cert\s+in\s+([^;]+);\s*do\b")
     if not cert_loop:
-        errors.append("08-1-networking.sh missing Certificate readiness wait loop before starting APISIX")
+        errors.append("08-1-networking.sh missing balanced Certificate readiness wait loop before starting APISIX")
     else:
-        waited_certs = set(cert_loop.group(1).split())
+        loop_start, loop_end, raw_items, loop_body = cert_loop
+        waited_certs = set(raw_items.split())
         for cert_name in ("narwhal-wildcard-tls", "apisix-etcd-tls", "apisix-etcd-client-tls"):
             if cert_name not in waited_certs:
                 errors.append(f"08-1-networking.sh must wait for Certificate {cert_name} before starting APISIX")
+        if infra_idx >= 0 and etcd_wait_idx >= 0 and apisix_idx >= 0:
+            if not (infra_idx < loop_start < loop_end < etcd_wait_idx < apisix_idx):
+                errors.append(
+                    "08-1-networking.sh Certificate readiness wait loop must appear AFTER apisix-infra.yaml apply and BEFORE apisix-etcd readiness wait and APISIX install"
+                )
+        if "kubectl get certificate" not in loop_body or "-n platform-system" not in loop_body:
+            errors.append("08-1-networking.sh Certificate wait loop must query kubectl get certificate -n platform-system")
+        if '@.type=="Ready"' not in loop_body or not re.search(r'=\s*"True"', loop_body):
+            errors.append('08-1-networking.sh Certificate wait loop must evaluate Ready condition == "True"')
+        if not re.search(r"\bexit\s+1\b", loop_body):
+            errors.append("08-1-networking.sh Certificate wait loop must fail loudly (exit 1) on timeout")
 
     marker = "cat > /tmp/apisix-values.yaml << 'EOF'\n"
     if marker not in net_sh:
@@ -350,7 +383,10 @@ def _check_bootstrap(net_sh: str, errors: list[str]) -> None:
 def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
     if "--cacert=/etc/etcd/tls/ca.crt" not in texts["recovery"] or "snapshot save" not in texts["recovery"]:
         errors.append("docs/common/apisix-etcd-recovery.md must document TLS etcdctl flags and snapshot save backup")
-    for needle in ("apisix-etcd-tls", "apisix-etcd-client-tls", "GetCertificate", "rollback", "8760h"):
+    code_blocks = "\n".join(re.findall(r"```[^\n]*\n(.*?)```", texts["recovery"], flags=re.S))
+    if re.search(r"kubectl[^\n]*\bcp\b[^\n]*(?:apisix-etcd|ETCD_POD|/var/etcd/data)", code_blocks):
+        errors.append("docs/common/apisix-etcd-recovery.md must not use kubectl cp against apisix-etcd (image has no tar)")
+    for needle in ("apisix-etcd-tls", "apisix-etcd-client-tls", "GetCertificate", "rollback", "8760h", "wait_argocd_rev", "wait_deploy_gen", "cmctl renew"):
         if needle.lower() not in texts["runbook"].lower():
             errors.append(f"docs/runbooks/apisix-etcd-tls.md missing {needle!r}")
     if "check R400 " not in texts["reg"] or "check-apisix-etcd-mtls.py --mutation-verify" not in texts["reg"]:
@@ -461,8 +497,28 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("skip verify in 08-1-networking.sh yq patch", "net_sh", ".deployment.etcd.tls.verify = true", ".deployment.etcd.tls.verify = false"),
     ("swallow apisix-infra apply errors in 08-1-networking.sh", "net_sh", '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -', '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f - || true'),
     ("drop apisix-etcd-client-tls wait in 08-1-networking.sh", "net_sh", "for _cert in narwhal-wildcard-tls apisix-etcd-tls apisix-etcd-client-tls; do", "for _cert in narwhal-wildcard-tls apisix-etcd-tls; do"),
+    ("weaken Ready=True check in 08-1-networking.sh cert wait loop", "net_sh", '    if [ "${_STATUS}" = "True" ]; then\n      echo "${_cert} Ready"', '    if [ -n "${_STATUS}" ]; then\n      echo "${_cert} Ready"'),
+    ("drop timeout exit 1 in 08-1-networking.sh cert wait loop", "net_sh", '      echo "ERROR: ${_cert} Certificate not Ready after 3 minutes" >&2\n      exit 1', '      echo "ERROR: ${_cert} Certificate not Ready after 3 minutes" >&2\n      break'),
     ("reintroduce http://apisix-etcd in 08-1-networking.sh", "net_sh", '    - "https://apisix-etcd.platform-system.svc.cluster.local:2379"', '    - "http://apisix-etcd.platform-system.svc.cluster.local:2379"'),
+    ("reintroduce kubectl cp against apisix-etcd in recovery doc", "recovery", "etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table", "kubectl -n platform-system cp ${ETCD_POD}:/var/etcd/data/pre-tls-backup.db /tmp/b.db\netcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table"),
     ("drop R400 wiring", "reg", "check R400 ", "check R9999 "),
+]
+
+
+def _mutate_move_cert_loop_after_apisix(net_sh: str) -> str:
+    extracted = _extract_for_loop(net_sh, r"for\s+_cert\s+in\s+([^;]+);\s*do\b")
+    if not extracted:
+        raise ValueError("cert wait loop not found in 08-1-networking.sh")
+    start, end, _, block = extracted
+    without_loop = net_sh[:start] + net_sh[end:]
+    anchor = 'echo "APISIX installed"'
+    if anchor not in without_loop:
+        raise ValueError("APISIX installed anchor not found in 08-1-networking.sh")
+    return without_loop.replace(anchor, anchor + "\n" + block, 1)
+
+
+CUSTOM_MUTATIONS: list[tuple[str, str, Callable[[str], str]]] = [
+    ("move cert wait loop after APISIX install in 08-1-networking.sh", "net_sh", _mutate_move_cert_loop_after_apisix),
 ]
 
 
@@ -485,7 +541,14 @@ def main() -> int:
             if not check(mutated):
                 print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
                 return 1
-        print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note} ({len(MUTATIONS)} mutations rejected)")
+        for name, key, fn in CUSTOM_MUTATIONS:
+            mutated = copy.deepcopy(texts)
+            mutated[key] = fn(mutated[key])
+            if not check(mutated):
+                print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
+                return 1
+        total_mutations = len(MUTATIONS) + len(CUSTOM_MUTATIONS)
+        print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note} ({total_mutations} mutations rejected)")
         return 0
 
     print(f"PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + {render_note}")

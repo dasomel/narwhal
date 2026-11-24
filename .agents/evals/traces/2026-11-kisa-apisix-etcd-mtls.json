@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-kisa-apisix-etcd-mtls-20261124",
-  "task": "Implement KISA-ETCD-02 Stage 2 (apisix-etcd HTTPS-only mTLS) and resolve all 8 Round-2 independent-review findings (3 MAJOR + 5 MINOR) by replacing prose/copy-paste procedures with one executable, fail-closed, offline-tested rollout script (scripts/ops/apisix-etcd-tls-rollout.sh), fixing R400 Ready equality regex and Root CA / single-snapshot docs without modifying reviewed manifests.",
+  "task": "Resolve all 7 Round-3 independent-review findings (4 MAJOR + 3 MINOR) in scripts/ops/apisix-etcd-tls-rollout.sh, docs/runbooks/apisix-etcd-tls.md, docs/common/apisix-etcd-recovery.md, and .review/trial-plan.md without modifying reviewed manifests, plus add failing-before-fix offline tests and two mutation-style self-checks in scripts/test/lib/test-apisix-etcd-tls-rollout.sh.",
   "changeContext": {
     "paths": [
       "scripts/ops/apisix-etcd-tls-rollout.sh",
@@ -19,49 +19,48 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Reviewed manifests (gitops/, scripts/cluster/) left untouched. All 8 Round-2 review findings (3 MAJOR + 5 MINOR) addressed in one new commit via scripts/ops/apisix-etcd-tls-rollout.sh, offline gate test suite scripts/test/lib/test-apisix-etcd-tls-rollout.sh wired into R400, R400 regex/mutation fix, shortened runbook and untracked .review/trial-plan.md, single-snapshot recovery doc, lessons-log, and this trace. Zero cluster writes performed; read-only kubectl/exec inspection used only to verify exact live object/container names and installed binaries."
+      "summary": "Reviewed manifests (gitops/, scripts/cluster/) left untouched. All 7 Round-3 review findings (4 MAJOR + 3 MINOR) fixed in one new commit across scripts/ops/apisix-etcd-tls-rollout.sh, scripts/test/lib/test-apisix-etcd-tls-rollout.sh, scripts/test/lib/check-apisix-etcd-mtls.py, scripts/test/regression-check-kakao.sh, docs/runbooks/apisix-etcd-tls.md, docs/common/apisix-etcd-recovery.md, untracked .review/trial-plan.md, docs/common/lessons-log.md, and this trace. Zero cluster writes performed; read-only crane config/export used only to verify binaries inside registry.k8s.io/etcd:3.5.31-0."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Read-only live cluster inspection and code audit confirmed: (1) ArgoCD apps in devtools are narwhal-platform (charts/narwhal-platform, git SHA), idp-apps (charts/narwhal-apps, git SHA), and apisix (Helm chart apisix 2.13.0). (2) Live platform-system/apisix-etcd container 'etcd' (registry.k8s.io/etcd:3.5.31-0) has ONLY etcd/etcdctl — /bin/sh, /bin/bash, cat, tar, sha256sum are all absent. (3) Live platform-system/apisix container 'apisix' (apache/apisix:3.15.0-ubuntu) has NO curl/wget/python3 — it has /usr/bin/resty + /usr/local/apisix/deps/share/lua/5.1/resty/http.lua (live HTTP GET /version returned 200 {\"etcdserver\":\"3.5.31\",\"etcdcluster\":\"3.5.0\"}), openssl 3.0.13, cat, ls, grep, sha256sum. (4) Both deploy/apisix template and pod carry checksum/config annotation (chart full-ConfigMap hash). (5) R400 regex r'=\\s*\"True\"' matched '=' inside '!=' so Ready '=' -> '!=' mutation escaped. (6) cert-manager v1.20.2 parse_certificate_chain.go rejects independent old+new Root CA concatenation in signer tls.crt, requiring a separate trust bundle not yet present in this repo.",
+      "summary": "Verified all 7 Round-3 findings and image inventory: (1) scripts/ops/apisix-etcd-tls-rollout.sh:625 concatenated curl -w '%{http_code}' ('000' on rc=7) with '|| printf 000' into '000000', accepting broken baselines and comparisons; (2) docs/runbooks/apisix-etcd-tls.md:31 and .review/trial-plan.md:24 placed preflight/backup/step1/step2 as separate shell lines without caller error-handling; (3) :1067 failed on re-run after Step 1A push/sync due to unchanged Gitea SHA and re-read generation baseline; (4) :1005 lacked umask 077 / 0600 mode enforcement and wildcard TLS private key handling notice; (5) :717 registered no pre-apply trap for the disposable ApisixRoute; (6) :736 ran kubectl delete --wait=true without --timeout; (7) :1008 equated snapshot file length with DB totalSize, ignoring etcd v3.5's 32-byte SHA-256 trailer (etcdutl/snapshot/v3_snapshot.go:84). Read-only crane config/export on registry.k8s.io/etcd:3.5.31-0 confirmed only /usr/local/bin/{etcd,etcdctl,etcdutl} exist (no cat/wc/stat/sha256sum). Running the updated offline gate suite against unfixed 8bdebd87 failed immediately.",
       "evidence": [
-        "runtime:read-only kubectl -n devtools get applications -> narwhal-platform (charts/narwhal-platform), idp-apps (charts/narwhal-apps), apisix (chart apisix 2.13.0)",
-        "runtime:read-only kubectl -n platform-system exec apisix-etcd-59769979fd-2q2xf -c etcd -- etcdctl version -> 3.5.31; /bin/sh, /bin/bash, /bin/cat, /usr/bin/cat -> stat no such file or directory",
-        "runtime:read-only kubectl -n platform-system exec apisix-544b84b4ff-fgkcs -c apisix -- resty -I /usr/local/apisix/deps/share/lua/5.1 -> 200 {\"etcdserver\":\"3.5.31\",\"etcdcluster\":\"3.5.0\"}; curl/wget/python3 absent",
-        "code:scripts/test/lib/check-apisix-etcd-mtls.py:342 -> r'=\\s*\"True\"' matched inside '!= \"True\"'"
+        "image:crane config & crane export registry.k8s.io/etcd:3.5.31-0 -> only /usr/local/bin/{etcd,etcdctl,etcdutl} present",
+        "code:8bdebd87 scripts/ops/apisix-etcd-tls-rollout.sh:625 -> || printf '000' concatenated to 000000 on curl rc=7",
+        "test:gate suite vs unfixed 8bdebd87 -> PASS: gate suite rejected unfixed 8bdebd87 script (first failure: FAIL: --dry-run run step1 exited non-zero)"
       ]
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Created scripts/ops/apisix-etcd-tls-rollout.sh (set -euo pipefail, explicit KUBECONFIG required, --dry-run, 9 subcommands, all fail-closed gates including wait_resource_exists, wait_argocd_revision, wait_argocd_apisix_app, wait_rollout_new_generation, probe_etcd_http, probe_etcd_mtls via etcdctl+resty.http, probe_routes, probe_route_propagation, template+pod checksum/config + rendered config.yaml YAML validation, single-artifact backup verification, and rollback-step1 running-APISIX HTTP config+functional read gate). Added 11-suite offline stubbed gate tests (scripts/test/lib/test-apisix-etcd-tls-rollout.sh) wired into R400, fixed R400 Ready regex and added = -> != plus CA-concat and gate-removal mutations (31 total), replaced invalid CA concatenation with honest planned-maintenance Root CA rotation + separate trust-bundle follow-up note, fixed recovery doc single-snapshot verification, and shortened docs/runbooks/apisix-etcd-tls.md and .review/trial-plan.md to invoke the script."
+      "summary": "Fixed all 7 Round-3 findings in scripts/ops/apisix-etcd-tls-rollout.sh and docs: (1) probe_route_http_code separates curl rc from stdout, rejects non-3-digit/000/5xx, refuses unhealthy baselines ('ingress not healthy before change'), and validates both baseline and live probes in probe_routes; (2) added internal set -euo pipefail 'run step1' (preflight->backup->step1->verify-step1), 'run step2' (verify-step1->step2->verify-step2), and 'run all' orchestrator plus 0700 state dir / 0600 state.env preconditions on step1 (fresh preflight+backup) and step2 (verify-step1 passed), and updated docs/runbooks/apisix-etcd-tls.md and .review/trial-plan.md to call only 'run step1'/'run step2'; (3) recorded pre-push generation baseline and pushed Gitea SHA in state.env before first push so re-runs after Step 1A/1B/2 partial failures skip duplicate pushes, verify against recorded baselines, and converge; (4) added script-wide umask 077, 0700 state dir and 0600 snapshot stat verification, and wildcard TLS private key SECURITY NOTICE; (5) registered INT/TERM/ERR/EXIT idempotent ApisixRoute cleanup trap before kubectl apply; (6) added explicit --timeout= and bounded post-delete polling to every kubectl delete/wait; (7) stopped equating file length with DB totalSize, checking in-pod etcdctl snapshot status plus same-artifact file byte length (totalSize+32 trailer) and in-pod sha256sum when present. Expanded test-apisix-etcd-tls-rollout.sh to 16 hermetic mktemp-only suites + 2 sed mutation self-checks (wait_argocd_revision return 1 removal, client-cert-less mTLS inversion) and updated R400 to 33 mutations."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Targeted offline verification: bash -n + shellcheck --severity=warning on new scripts, offline stubbed gate suite (11 suites), R400 --mutation-verify (31 mutations + helm renders + 11 offline suites), R396 --mutation-verify (22 mutations), make validate, markdown blank-line list & lessons-log 3-column checks. Live cluster rollout NOT executed.",
-      "summary": "All targeted offline checks passed with exit 0: bash -n + shellcheck --severity=warning on new scripts & regression-check-kakao.sh, 11-suite offline stubbed rollout gate tests, R400 --mutation-verify (31 mutations rejected including Ready = -> !=, CA-concat, and gate removal + helm renders + 11 offline suites), R396 --mutation-verify (22 mutations rejected), make validate, and markdown blank-line list + lessons-log 3-column checks. Live cluster rollout NOT executed.",
+      "scope": "Targeted offline verification: bash -n + shellcheck --severity=warning, 16-suite offline gate suite + 2 sed mutation self-checks (clean checkout, no network, mktemp -d only), negative check against unfixed 8bdebd87, R400 --mutation-verify (33 mutations), R396 --mutation-verify (22 mutations), make validate, markdown blank-line list check, and lessons-log 3-column check. Live cluster rollout NOT executed.",
+      "summary": "All targeted offline checks passed with exit 0; live cluster rollout has NOT been executed.",
       "evidence": [
-        "test:bash -n && shellcheck --severity=warning scripts/ops/apisix-etcd-tls-rollout.sh scripts/test/lib/test-apisix-etcd-tls-rollout.sh scripts/test/regression-check-kakao.sh -> PASS",
-        "test:bash scripts/test/lib/test-apisix-etcd-tls-rollout.sh -> PASS: test-apisix-etcd-tls-rollout.sh (all 11 offline gate suites passed)",
-        "test:python3 scripts/test/lib/check-apisix-etcd-mtls.py --mutation-verify -> PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + helm renders (vagrant+kakao+apisix-2.13.0.tgz) + rollout-script offline gate suite (11 suites) (31 mutations rejected)",
+        "test:bash -n && shellcheck --severity=warning scripts/ops/apisix-etcd-tls-rollout.sh scripts/test/lib/test-apisix-etcd-tls-rollout.sh scripts/test/regression-check-kakao.sh -> exit 0",
+        "test:bash scripts/test/lib/test-apisix-etcd-tls-rollout.sh -> PASS: test-apisix-etcd-tls-rollout.sh (all 16 offline gate suites + 2 mutation self-checks passed)",
+        "test:python3 scripts/test/lib/check-apisix-etcd-mtls.py --mutation-verify -> PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + helm renders (vagrant+kakao+apisix-2.13.0.tgz) + rollout-script offline gate suite (16 suites + 2 mutation self-checks) (33 mutations rejected)",
         "test:python3 scripts/test/lib/check-kisa-etcd-openbao-hardening.py --mutation-verify -> PASS: R396 KISA-ETCD-02 Stage 1 & KISA-SEC-01 hardening (22 mutations rejected)",
         "test:make validate -> exit 0 (Vagrantfile Syntax OK + all gitops/apps/*.yaml and gitops/resources/*.yaml OK)",
-        "test:markdown lists & lessons-log 3-column check -> PASS (lessons-log.md:12 has 4 unescaped pipes; 0 list spacing violations)"
+        "test:markdown blank lines around lists & lessons-log 3-column check -> PASS (0 violations across 3 files; lessons-log.md line 12 has 4 unescaped pipes)"
       ]
     },
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "All 8 Round-2 independent-review findings (3 MAJOR + 5 MINOR) fixed and offline-verified without changing reviewed manifests. Live cluster rollout (step1/step2/rollback/renewal) remains unexecuted and is handed off to the orchestrator via scripts/ops/apisix-etcd-tls-rollout.sh."
+      "summary": "All 7 Round-3 independent-review findings (4 MAJOR + 3 MINOR) and both mutation-style gate self-checks are fixed and offline-verified without changing reviewed manifests. Live cluster rollout remains unexecuted and is handed off via scripts/ops/apisix-etcd-tls-rollout.sh run step1 / run step2."
     },
     {
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Executable rollout script, offline gate tests, R400 fix, and shortened runbook/trial-plan verified offline; ready for Round-3 review and live orchestrator execution."
+      "summary": "All 7 Round-3 findings fixed, offline-verified with 16 gate suites + 2 mutation self-checks + R400 (33 mutations) + R396 (22 mutations) + make validate, ready for Round-4 review and live orchestrator execution."
     }
   ]
 }

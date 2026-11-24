@@ -47,7 +47,8 @@ snapshot and a GitOps CR/divergence baseline.
 **Image constraint (verified live read-only against `Deployment/platform-system/apisix-etcd`, container `etcd`)**:
 
 - Live pod image is `registry.k8s.io/etcd:3.5.31-0`, with `readOnlyRootFilesystem: true` and writable PVC `/var/etcd/data` (`1Gi` `nfs-csi`, `ReadWriteOnce`).
-- Direct `exec` probes on the live `etcd` container confirmed it is distroless: only `etcd` and `etcdctl` are present — **`/bin/sh`, `/bin/bash`, `tar`, `cat`, `sha256sum`, and `rm` are absent**, so **`kubectl cp` will fail** against the `apisix-etcd` container.
+- Direct `exec` probes on the live `etcd` container and read-only `crane config`/`crane export` inspection confirmed it is distroless: only `/usr/local/bin/{etcd,etcdctl,etcdutl}` are present — **`/bin/sh`, `/bin/bash`, `tar`, `cat`, `wc`, `stat`, `sha256sum`, and `rm` are absent**, so **`kubectl cp` will fail** against the `apisix-etcd` container.
+- **Snapshot sensitivity**: etcd snapshots contain the APISIX wildcard TLS private key and route secrets. Always run under `umask 077`, store any local copy mode `0600` inside a `0700` directory, and securely delete it after verification.
 
 Run the single-artifact backup command (never `kubectl cp` on `apisix-etcd`, and never compare hashes/revisions across two separately created snapshots):
 
@@ -68,12 +69,13 @@ kubectl -n platform-system exec "${ETCD_POD}" -c etcd -- \
   etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table
 
 #    Note on streaming out: if a non-distroless etcd image provides `cat` (not present in
-#    live registry.k8s.io/etcd:3.5.31-0), stream THAT same file out and verify byte size
-#    (and SHA-256 when `sha256sum` exists in-pod) of that single artifact. If an operator
-#    also wants a host-side copy via `kubectl port-forward` + host `etcdctl snapshot save`,
-#    verify the host file with its own `etcdctl snapshot status` — never assert HASH or
-#    REVISION equality between two separately taken snapshots (normal writes between them
-#    change both even when both backups are intact).
+#    live registry.k8s.io/etcd:3.5.31-0), stream THAT same file out under `umask 077` (mode 0600)
+#    and compare actual in-pod file byte length (NOT DB `totalSize` — etcd v3.5 appends a
+#    32-byte SHA-256 trailer per etcdutl/snapshot/v3_snapshot.go, so file size is totalSize+32)
+#    plus SHA-256 when `sha256sum` exists in-pod. If an operator also wants a host-side copy
+#    via `kubectl port-forward` + host `etcdctl snapshot save`, verify the host file with its
+#    own `etcdctl snapshot status` — never assert HASH or REVISION equality between two
+#    separately taken snapshots (normal writes between them change both even when both are intact).
 
 # 2. Tested repo-native recovery backstop (preferred source of truth; verified live 2026-11-19):
 #    Export ApisixRoute/ApisixUpstream/ApisixTls CRs and confirm Admin API divergence is clean.

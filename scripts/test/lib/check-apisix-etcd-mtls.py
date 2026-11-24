@@ -392,20 +392,29 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
     if "against the in-pod" in texts["recovery"].lower():
         errors.append("docs/common/apisix-etcd-recovery.md must not compare two separate snapshots against each other")
 
-    rollout_sh = texts["rollout_sh"]
-    if "set -euo pipefail" not in rollout_sh:
+    rollout_sh = _strip_comments(texts["rollout_sh"])
+    if not re.search(r"(?m)^\s*set\s+-euo\s+pipefail\b", rollout_sh):
         errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must set -euo pipefail")
+    if not re.search(r"(?m)^\s*umask\s+077\b", rollout_sh):
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must enforce umask 077")
     for fn in (
+        "cmd_run",
         "wait_resource_exists",
         "wait_argocd_revision",
         "wait_rollout_new_generation",
         "probe_etcd_http",
         "probe_etcd_mtls",
+        "probe_route_http_code",
         "probe_routes",
         "probe_route_propagation",
     ):
         if f"{fn}()" not in rollout_sh:
             errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh missing required gate function {fn}()")
+    if "|| printf '000'" in rollout_sh:
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must never concatenate curl -w output with || printf '000'")
+    for line in rollout_sh.splitlines():
+        if "delete apisixroute" in line and "--timeout=" not in line:
+            errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh kubectl delete apisixroute missing --timeout=: {line.strip()}")
 
     runbook_low = texts["runbook"].lower()
     for needle in (
@@ -416,6 +425,8 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
         "rollback-step1",
         "8760h",
         "scripts/ops/apisix-etcd-tls-rollout.sh",
+        "run step1",
+        "run step2",
         "verify-renewal",
         "cmctl renew",
         "trust bundle",
@@ -465,13 +476,20 @@ def verify_helm_renders() -> str:
 
     chart_tgz = _find_apisix_chart()
     for provider, domain in (("vagrant", "local.narwhal.internal"), ("kakao", "kakao.narwhal.internal")):
+        helm_cmd = [
+            "helm", "template", "narwhal-apps", str(ROOT / "gitops/charts/narwhal-apps"),
+            "--set", f"provider={provider}",
+            "--set", f"baseDomain={domain}",
+            "--show-only", "templates/apisix.yaml",
+        ]
+        # D-ETCD-MTLS-KAKAO-CSR-NODES: main (#825/R412) added kubelet-csr-approver.yaml which
+        # fails helm template for provider=kakao when kubeletCsrNodes is empty (Helm evaluates
+        # all templates before --show-only). Cost: synthetic RFC 1918 node map for offline render;
+        # escape hatch: remove if kubelet-csr-approver stops requiring kubeletCsrNodes on kakao.
+        if provider == "kakao":
+            helm_cmd.extend(["--set-json", 'kubeletCsrNodes={"host-172-16-0-10":"172.16.0.10"}'])
         app_out = subprocess.run(
-            [
-                "helm", "template", "narwhal-apps", str(ROOT / "gitops/charts/narwhal-apps"),
-                "--set", f"provider={provider}",
-                "--set", f"baseDomain={domain}",
-                "--show-only", "templates/apisix.yaml",
-            ],
+            helm_cmd,
             capture_output=True, text=True, check=True,
         ).stdout
         errs = []
@@ -540,6 +558,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("reintroduce kubectl cp against apisix-etcd in recovery doc", "recovery", "etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table", "kubectl -n platform-system cp ${ETCD_POD}:/var/etcd/data/pre-tls-backup.db /tmp/b.db\netcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table"),
     ("reintroduce invalid old+new CA concatenation in runbook", "runbook", "trust bundle", "cat old_ca.crt new_ca.crt > ca-bundle-old-first.crt (trust bundle)"),
     ("drop wait_resource_exists gate from rollout script", "rollout_sh", "wait_resource_exists()", "wait_resource_removed()"),
+    ("drop umask 077 from rollout script", "rollout_sh", "umask 077", "umask 022"),
+    ("drop cmd_run orchestrator from rollout script", "rollout_sh", "cmd_run()", "cmd_noop()"),
     ("drop R400 wiring", "reg", "check R400 ", "check R9999 "),
 ]
 
@@ -575,7 +595,7 @@ def verify_rollout_script_tests() -> str:
         raise AssertionError(
             f"offline rollout gate tests failed (rc={res.returncode}):\n{res.stdout}\n{res.stderr}"
         )
-    return "rollout-script offline gate suite (11 suites)"
+    return "rollout-script offline gate suite (16 suites + 2 mutation self-checks)"
 
 
 def main() -> int:

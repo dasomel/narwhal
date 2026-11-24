@@ -43,11 +43,11 @@ spec:
           command:
             - etcd
             - --data-dir=/var/etcd/data
-            # D-ETCD-MTLS-STEP1: dual-stack http+https on :2379 via etcd v3.5.31 cmux
-            # (server/embed/etcd.go:678-687, serve.go:130-265) so the currently-running
-            # HTTP APISIX stays connected while APISIX rolls over to HTTPS+mTLS; Step 2
-            # drops the http:// URL so client port 2379 serves mTLS HTTPS exclusively.
-            - --listen-client-urls=http://0.0.0.0:2379,https://0.0.0.0:2379
+            # D-ETCD-MTLS (KISA-ETCD-02 Stage 2): client endpoint serves HTTPS-only with
+            # mandatory mTLS client-certificate authentication (--client-cert-auth=true).
+            # Existing clusters roll out via Commit 1 (dual-stack http+https cmux on :2379)
+            # before applying this HTTPS-only step (see docs/runbooks/apisix-etcd-tls.md).
+            - --listen-client-urls=https://0.0.0.0:2379
             - --advertise-client-urls=https://apisix-etcd.platform-system.svc.cluster.local:2379
             - --listen-peer-urls=http://0.0.0.0:2380
             - --initial-advertise-peer-urls=http://apisix-etcd.platform-system.svc.cluster.local:2380

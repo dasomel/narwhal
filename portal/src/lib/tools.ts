@@ -183,10 +183,15 @@ const icons = {
 //   APISIX가 같은 오리진에 서빙하는 /sso 부트스트랩 페이지로 제로클릭 처리
 //   (narwhal gitops/resources/apisix-routes.yaml openbao-sso / velero-ui-sso 참고).
 //   velero-ui 백엔드 토큰 교환은 velero-ui.yaml의 NODE_EXTRA_CA_CERTS로 사설 CA 신뢰.
-const CLUSTER_BASE_DOMAIN =
-  process.env.CLUSTER_BASE_DOMAIN ??
-  process.env.NEXT_PUBLIC_CLUSTER_BASE_DOMAIN ??
-  "local.narwhal.internal"
+export function getClusterBaseDomain(): string {
+  return (
+    process.env.CLUSTER_BASE_DOMAIN ??
+    process.env.NEXT_PUBLIC_CLUSTER_BASE_DOMAIN ??
+    "local.narwhal.internal"
+  )
+}
+
+const CLUSTER_BASE_DOMAIN = getClusterBaseDomain()
 
 export const PLATFORM_TOOLS: PlatformTool[] = [
   { id: "argocd", name: "ArgoCD", description: "GitOps deployment management", url: `https://argocd.${CLUSTER_BASE_DOMAIN}/auth/login`, category: "gitops", icon: icons.argocd, roles: ["cluster-admin", "developer"] },

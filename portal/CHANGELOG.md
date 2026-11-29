@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Changed
+
+- **Redesign Governance Distributed Traces view for operation-level triage (`src/lib/traces.ts`, `src/components/governance/traces-table.tsx`):** add a bilingual purpose/how-to subtitle, a 4-card summary row (reporting services, traces in window, p50/p95 latency, slowest operation), and an operation-aggregated main table (`serviceName + operationName`, count/p50/p95/max/last-seen, default sorted by p95 descending) whose rows expand to individual traces with direct Grafana Explore links (`tempo` datasource `uid`, reusing `getClusterBaseDomain()` from `src/lib/tools.ts` via `src/app/(dashboard)/governance/page.tsx`). Replace the blind free-text service filter with a `<select>` populated from reported services (`?service=` API semantics unchanged), format durations as human-readable `ms`/`s`/`m`/`h` strings while preserving color thresholds, and display an informational self-telemetry notice with OTLP instrumentation guidance when only `grafana` is reporting.
+
 ## [1.1.37] - 2026-11-29
 
 ### Changed

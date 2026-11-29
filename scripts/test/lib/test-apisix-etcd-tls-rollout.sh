@@ -174,7 +174,9 @@ case "${verb}" in
         fi
         exit 0 ;;
       deploy|deployment)
-        if [[ "${full_args}" == *"jsonpath={.metadata.generation}"* && "${full_args}" != *"observedGeneration"* ]]; then
+        if [[ "${full_args}" == *"deployment\\.kubernetes\\.io/revision"* ]]; then
+          [[ "${name}" == "apisix-etcd" ]] && printf '3' || printf '9'
+        elif [[ "${full_args}" == *"jsonpath={.metadata.generation}"* && "${full_args}" != *"observedGeneration"* ]]; then
           printf '%s\n' "$(read_kv "${name}_gen" "7")"
         elif [[ "${full_args}" == *"observedGeneration"* ]]; then
           gen="$(read_kv "${name}_poll_gen" "$(read_kv "${name}_gen" "8")")"
@@ -207,10 +209,14 @@ case "${verb}" in
         exit 0 ;;
       pod|pods)
         if [[ "${full_args}" == *"-l app=apisix-etcd"* ]]; then
-          printf 'apisix-etcd-stub-0'
+          printf '{"items":[{"metadata":{"name":"apisix-etcd-stub-0","labels":{"pod-template-hash":"e1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}\n'
         elif [[ "${full_args}" == *"-l app.kubernetes.io/name=apisix"* && "${full_args}" == *"-o json"* && "${full_args}" != *"jsonpath"* ]]; then
           st_time="$(read_kv apisix_pod_start "2026-11-24T01:00:00Z")"
-          printf '{"items":[{"metadata":{"name":"apisix-stub-0"},"status":{"startTime":"%s"}}]}\n' "${st_time}"
+          if [[ -r "${ST}/apisix_pods_json" ]]; then
+            cat "${ST}/apisix_pods_json"
+          else
+            printf '{"items":[{"metadata":{"name":"apisix-stub-0","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","startTime":"%s","conditions":[{"type":"Ready","status":"True"}]}}]}\n' "${st_time}"
+          fi
         elif [[ "${full_args}" == *"-l app.kubernetes.io/name=apisix"* ]]; then
           printf 'apisix-stub-0'
         elif [[ "${full_args}" == *"checksum/config"* ]]; then
@@ -219,6 +225,13 @@ case "${verb}" in
           read_kv apisix_pod_secrets "narwhal-root-ca-secret apisix-etcd-client-tls"
         else
           printf 'pod/%s\n' "${name}"
+        fi
+        exit 0 ;;
+      rs|replicaset|replicasets)
+        if [[ "${full_args}" == *"-l app=apisix-etcd"* ]]; then
+          printf '{"items":[{"metadata":{"name":"apisix-etcd-rs","labels":{"pod-template-hash":"e1"},"annotations":{"deployment.kubernetes.io/revision":"3"}}}]}\n'
+        else
+          printf '{"items":[{"metadata":{"name":"apisix-rs-old","labels":{"pod-template-hash":"h1"},"annotations":{"deployment.kubernetes.io/revision":"8"}}},{"metadata":{"name":"apisix-rs-new","labels":{"pod-template-hash":"h2"},"annotations":{"deployment.kubernetes.io/revision":"9"}}}]}\n'
         fi
         exit 0 ;;
       apisixupstream|apisixroute,apisixupstream,apisixtls)
@@ -1083,6 +1096,37 @@ if grep -E '(^| )(wait|delete) ' "${STUB_STATE}/kubectl.log" | grep -qv -- '--ti
   fail "kubectl wait/delete invoked without --timeout= in step2!"
 fi
 pass "step2 happy path verifies HTTPS-only, HTTP rejection, mTLS, restart, disposable ApisixRoute propagation, and bounded --timeout="
+
+# 14b. get_running_pod must skip a terminating old-ReplicaSet pod and pick the Ready current-RS pod
+new_case running_pod_old_terminating
+cat > "${STUB_STATE}/apisix_pods_json" <<'JSON'
+{"items":[
+ {"metadata":{"name":"apisix-old-terminating","deletionTimestamp":"2026-11-30T01:00:00Z","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+ {"metadata":{"name":"apisix-old-ready","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+ {"metadata":{"name":"apisix-new-terminating","deletionTimestamp":"2026-11-30T01:00:00Z","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+ {"metadata":{"name":"apisix-new-notready","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False"}]}},
+ {"metadata":{"name":"apisix-new-ready","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}
+]}
+JSON
+printf 'new-pod-checksum' > "${STUB_STATE}/apisix_pod_checksum"
+printf 'new-pod-checksum' > "${STUB_STATE}/apisix_checksum_after"
+printf '%s' "${APISIX_HTTPS_CFG}" > "${STUB_STATE}/apisix_running_config"
+printf '7' > "${STUB_STATE}/apisix_gen"
+printf '8' > "${STUB_STATE}/apisix_poll_gen"
+run_rollout verify-step1 --target-rev "${GITEA_SEED_SHA}" --prev-gen 7 >"${CASE_DIR}/out" 2>&1 || true
+grep -q "get pod apisix-new-ready " "${STUB_STATE}/kubectl.log" || fail "verify did not select the Ready current-ReplicaSet pod"
+if grep -Eq "(get pod|exec) apisix-(old-terminating|old-ready|new-terminating|new-notready)" "${STUB_STATE}/kubectl.log"; then
+  fail "verify selected an old-ReplicaSet or terminating pod"
+fi
+# no Ready current-RS pod at all -> bounded failure, never a fallback to the old RS
+cat > "${STUB_STATE}/apisix_pods_json" <<'JSON'
+{"items":[{"metadata":{"name":"apisix-old-ready","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}
+JSON
+if run_rollout verify-step1 --target-rev "${GITEA_SEED_SHA}" --prev-gen 7 >"${CASE_DIR}/out2" 2>&1; then
+  fail "verify-step1 must fail when only an old-ReplicaSet pod exists"
+fi
+grep -q "current ReplicaSet" "${CASE_DIR}/out2" || fail "missing bounded current-ReplicaSet wait error"
+pass "get_running_pod skips terminating/old-ReplicaSet pods, picks the Ready current-RS pod, and fails bounded otherwise"
 
 # 15. verify-renewal detects stale APISIX pod vs newer leaf cert
 new_case renewal_stale

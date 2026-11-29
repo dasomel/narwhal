@@ -9,9 +9,11 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+## [1.1.37] - 2026-11-29
+
 ### Changed
 
-- **Extend CIS 5.1.1 fail-closed acceptance to `kubeadm:cluster-admins` and `cluster-admin` ClusterRoleBindings (R395):** `fetchFrameworkContext()` / `classifyFrameworkCheck()` in `src/lib/compliance.ts` now fetch `/apis/rbac.authorization.k8s.io/v1/clusterrolebindings` (already granted read-only in `ClusterRole/narwhal-portal`) and consult `matchRbacBindingException` (`ACCEPTED_RBAC_BINDING_RULES`) for cluster-scoped `ClusterRoleBinding` findings from `clusterconfigauditreports` (`KSV111`), matching exact binding name, live `roleRef`, exact `subjects`, and `requireBootstrapMetadata` when true (staying actionable fail-closed whenever live bindings cannot be read or differ). Added `rbac-binding:cluster:ClusterRoleBinding:kubeadm:cluster-admins:accept` (`requireBootstrapMetadata: false` with exact pinned `Group/kubeadm:cluster-admins` subject and bilingual `compliance.acceptedReason.kubeadmAdminBindings`; `cluster-admin` already includes `KSV111` with `requireBootstrapMetadata: true`); `compliance-acceptance.ts` and `R395` allow `requireBootstrapMetadata: false` only with non-empty exact subjects, and `KISA-RBAC-01` / `KISA-RBAC-02` retain `requireBootstrapRule: true` so KISA behavior is unchanged.
+- **Extend CIS 5.1.1 fail-closed acceptance to `kubeadm:cluster-admins` and `cluster-admin` ClusterRoleBindings (R395):** `fetchFrameworkContext()` / `classifyFrameworkCheck()` in `src/lib/compliance.ts` now fetch `/apis/rbac.authorization.k8s.io/v1/clusterrolebindings` (already granted read-only in `ClusterRole/narwhal-portal`) and consult `matchRbacBindingException` (`ACCEPTED_RBAC_BINDING_RULES`) for cluster-scoped `ClusterRoleBinding` findings from `clusterconfigauditreports` (`KSV111`), matching exact binding name, live `roleRef`, exact `subjects`, and `requireBootstrapMetadata` when true (staying actionable fail-closed whenever live bindings cannot be read or differ). Added `rbac-binding:cluster:ClusterRoleBinding:kubeadm:cluster-admins:accept` (`requireBootstrapMetadata: false` with exact pinned `Group/kubeadm:cluster-admins` subject and bilingual `compliance.acceptedReason.kubeadmAdminBindings`; `cluster-admin` already includes `KSV111` with `requireBootstrapMetadata: true`); `compliance-acceptance.ts` and `R395` allow `requireBootstrapMetadata: false` only with non-empty exact subjects, and `KISA-RBAC-01` / `KISA-RBAC-02` retain `requireBootstrapRule: true` so KISA behavior is unchanged. (#861)
 
 ## [1.1.36] - 2026-11-28
 
@@ -1101,7 +1103,8 @@ management dashboard built with Next.js 16 and React 19.
   - Skaffold development profile configured for live Hot Module Replacement (HMR) and container
     file syncing.
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.36...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.37...HEAD
+[1.1.37]: https://github.com/dasomel/narwhal/compare/portal/v1.1.36...portal/v1.1.37
 [1.1.36]: https://github.com/dasomel/narwhal/compare/portal/v1.1.35...portal/v1.1.36
 [1.1.35]: https://github.com/dasomel/narwhal/compare/portal/v1.1.34...portal/v1.1.35
 [1.1.34]: https://github.com/dasomel/narwhal/compare/portal/v1.1.33...portal/v1.1.34

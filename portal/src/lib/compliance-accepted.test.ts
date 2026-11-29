@@ -743,7 +743,7 @@ describe("node-agent acceptances (pod-security Batch C, measured 2026-11-26)", (
   })
 })
 
-describe("control-plane static Pod acceptances (D-CP-STATIC-POD-SC / D-CP-ETCD-DEFER)", () => {
+describe("control-plane static Pod acceptances (D-CP-STATIC-POD-SC / D-CP-ETCD-DAC / D-CP-ETCD-OPTIN)", () => {
   const controlPlanePods = [
     "etcd-narwhal-master-1",
     "kube-apiserver-narwhal-master-1",
@@ -752,28 +752,26 @@ describe("control-plane static Pod acceptances (D-CP-STATIC-POD-SC / D-CP-ETCD-D
   ] as const
 
   it.each(controlPlanePods)("accepts only exact static Pod checks for %s", (pod) => {
-    for (const checkId of ["KSV009", "KSV012", "KSV020", "KSV021", "KSV023", "KSV024"]) {
+    const isEtcd = pod === "etcd-narwhal-master-1"
+    const baseChecks = isEtcd
+      ? ["KSV009", "KSV012", "KSV020", "KSV021", "KSV022", "KSV023", "KSV024", "KSV106"]
+      : ["KSV009", "KSV012", "KSV020", "KSV021", "KSV023", "KSV024"]
+    for (const checkId of baseChecks) {
       const rule = matchConfigAuditException("kube-system", "Pod", pod, checkId, [])
       expect(rule, `${pod} ${checkId}`).not.toBeNull()
-      expect(rule?.reviewedAt).toBe("2026-11-28")
-      expect(rule?.reasonKey).toBe(pod === "etcd-narwhal-master-1"
-        ? "compliance.acceptedReason.etcdStaticPodTrialFailed"
+      expect(rule?.reviewedAt).toBe(isEtcd ? "2026-11-29" : "2026-11-28")
+      expect(rule?.reasonKey).toBe(isEtcd
+        ? "compliance.acceptedReason.verifiedkubeadmEtcdHost"
         : "compliance.acceptedReason.verifiedkubeadmHost")
       expect(rule?.reason).toContain("RootlessControlPlane")
-      if (pod === "etcd-narwhal-master-1") {
-        expect(rule?.reasonKey).toBe("compliance.acceptedReason.etcdStaticPodTrialFailed")
-        expect(rule?.reason).toContain("etcd hardening patch prevented etcd from starting in the 2026-11-28 live trial; root cause under investigation")
+      if (isEtcd) {
+        expect(rule?.reason).toContain("DAC_OVERRIDE")
+        expect(rule?.reason).toContain("etcd:etcd 0700")
+        expect(rule?.reason).toContain("D-CP-ETCD-OPTIN")
       }
     }
-    for (const fixedOrUnaccepted of ["KSV001", "KSV003", "KSV004", "KSV105", "KSV106"]) {
-      const expectedEtcdTrialAcceptance = pod === "etcd-narwhal-master-1" && ["KSV001", "KSV003", "KSV004"].includes(fixedOrUnaccepted)
-      const rule = matchConfigAuditException("kube-system", "Pod", pod, fixedOrUnaccepted, [])
-      if (expectedEtcdTrialAcceptance) {
-        expect(rule?.reasonKey).toBe("compliance.acceptedReason.etcdStaticPodTrialFailed")
-        expect(rule?.reason).toContain("root cause under investigation")
-      } else {
-        expect(rule, `${pod} ${fixedOrUnaccepted}`).toBeNull()
-      }
+    for (const fixedOrUnaccepted of ["KSV001", "KSV003", "KSV004", "KSV105", ...(isEtcd ? [] : ["KSV106"])]) {
+      expect(matchConfigAuditException("kube-system", "Pod", pod, fixedOrUnaccepted, []), `${pod} ${fixedOrUnaccepted}`).toBeNull()
     }
     const fileCapabilityRule = matchConfigAuditException("kube-system", "Pod", pod, "KSV022", [])
     if (pod === "kube-apiserver-narwhal-master-1") {
@@ -782,6 +780,9 @@ describe("control-plane static Pod acceptances (D-CP-STATIC-POD-SC / D-CP-ETCD-D
       expect(fileCapabilityRule?.reason).toContain("cap_net_bind_service=ep")
       expect(fileCapabilityRule?.reason).toContain("exec with EPERM")
       expect(fileCapabilityRule?.reason).toContain("CapEff measured 0x400")
+    } else if (isEtcd) {
+      expect(fileCapabilityRule?.ruleId).toBe("configAudit:kube-system:Pod:etcd-narwhal-master-1:verified")
+      expect(fileCapabilityRule?.reasonKey).toBe("compliance.acceptedReason.verifiedkubeadmEtcdHost")
     } else {
       expect(fileCapabilityRule).toBeNull()
     }

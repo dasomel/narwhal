@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Roll out securityContext hardening (allowPrivilegeEscalation: false, capabilities.drop: [ALL],
-# and seccompProfile: RuntimeDefault) to control-plane static Pods (kube-scheduler,
-# kube-controller-manager, kube-apiserver) + /etc/kubernetes/patches.
-# D-CP-ETCD-DEFER: etcd is intentionally excluded and stays unmodified.
+# and seccompProfile: RuntimeDefault; plus capabilities.add: [NET_BIND_SERVICE] on kube-apiserver
+# and [DAC_OVERRIDE] on opt-in etcd) to control-plane static Pods + /etc/kubernetes/patches.
+# D-CP-ETCD-OPTIN: etcd is supported via explicit `--component etcd` (not in DEFAULT_COMPONENTS) so
+# a plain `--apply` never restarts etcd (restarting etcd on a single node downs the whole API).
 # Dry-run by default; pass --apply to mutate or --rollback BACKUP_DIR to restore one node.
-# Node-side health check uses crictl or ctr + local HTTPS health endpoints (no API dependency);
-# API mirror-pod check runs only as an additional non-blocking report.
+# Node-side health check uses crictl or ctr + local HTTPS health endpoints / etcdctl endpoint health
+# (no API dependency); API mirror-pod check runs only as an additional non-blocking report.
 # Local python3/yq v4/kubectl; remote sudo/crictl-or-ctr/curl. No remote or cluster writes in dry-run.
 set -euo pipefail
 
 KUBECONFIG_PATH=""; TIMEOUT=180; APPLY=0; ROLLBACK=""; IDENTITY=""; KNOWN_HOSTS="$HOME/.ssh/known_hosts"
 NODES=(); APPLIED_NODES=(); APPLIED_DIRS=(); SSH_OPTS=(); SSH_OPT_VALS=()
-ALL_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)
+# D-CP-ETCD-OPTIN: omit etcd from DEFAULT_COMPONENTS because restarting etcd on a single-node
+# cluster takes the whole API down for the restart window.
+# Cost: operators must pass `--component etcd --apply` explicitly to harden etcd on each node.
+# Escape hatch: `--component etcd --rollback BACKUP_DIR` (or bare `--rollback BACKUP_DIR`).
+DEFAULT_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)
 SELECTED_COMPONENTS=()
 COMPONENTS=()
 REVERSE_COMPONENTS=()
@@ -36,7 +41,7 @@ while (($#)); do
 done
 
 usage() {
-  echo 'usage: --kubeconfig FILE (--node NAME=USER@HOST ... | --local NAME) [--component kube-scheduler|kube-controller-manager|kube-apiserver]... [--identity KEY] [--known-hosts FILE] [--ssh-opt OPT]... [--timeout SECONDS] [--apply | --rollback BACKUP_DIR]' >&2
+  echo 'usage: --kubeconfig FILE (--node NAME=USER@HOST ... | --local NAME) [--component kube-scheduler|kube-controller-manager|kube-apiserver|etcd]... [--identity KEY] [--known-hosts FILE] [--ssh-opt OPT]... [--timeout SECONDS] [--apply | --rollback BACKUP_DIR]' >&2
   exit 2
 }
 
@@ -47,13 +52,13 @@ for mapping in "${NODES[@]}"; do
 done
 
 if ((${#SELECTED_COMPONENTS[@]} == 0)); then
-  COMPONENTS=("${ALL_COMPONENTS[@]}")
+  COMPONENTS=("${DEFAULT_COMPONENTS[@]}")
 else
   for sel in "${SELECTED_COMPONENTS[@]}"; do
     case "$sel" in
-      kube-scheduler|kube-controller-manager|kube-apiserver) ;;
+      kube-scheduler|kube-controller-manager|kube-apiserver|etcd) ;;
       *)
-        echo "unsupported --component: $sel (allowed: kube-scheduler, kube-controller-manager, kube-apiserver)" >&2
+        echo "unsupported --component: $sel (allowed: kube-scheduler, kube-controller-manager, kube-apiserver, etcd)" >&2
         exit 2
         ;;
     esac
@@ -64,9 +69,13 @@ else
     ((dup)) || COMPONENTS+=("$sel")
   done
 fi
-for ((i=${#COMPONENTS[@]}-1; i>=0; i--)); do
-  REVERSE_COMPONENTS+=("${COMPONENTS[i]}")
-done
+if [[ -n "$ROLLBACK" ]] && ((${#SELECTED_COMPONENTS[@]} == 0)); then
+  REVERSE_COMPONENTS=(kube-apiserver etcd kube-controller-manager kube-scheduler)
+else
+  for ((i=${#COMPONENTS[@]}-1; i>=0; i--)); do
+    REVERSE_COMPONENTS+=("${COMPONENTS[i]}")
+  done
+fi
 
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$KNOWN_HOSTS")
 [[ -z "$IDENTITY" ]] || SSH+=(-i "$IDENTITY")
@@ -134,8 +143,16 @@ health_url_for() {
 
 case "$action" in
   check-prereqs)
+    shift
     find_crictl >/dev/null || find_ctr >/dev/null || { echo "neither crictl nor ctr found on target node" >&2; exit 1; }
     command -v curl >/dev/null 2>&1 || { echo "curl not found on target node" >&2; exit 1; }
+    for req_comp in "$@"; do
+      if [[ "$req_comp" == etcd ]]; then
+        for cert_path in /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/etcd/healthcheck-client.crt /etc/kubernetes/pki/etcd/healthcheck-client.key; do
+          [[ -f "$cert_path" && -r "$cert_path" ]] || { echo "missing or unreadable etcd healthcheck cert: $cert_path" >&2; exit 1; }
+        done
+      fi
+    done
     exit 0
     ;;
   init-backup)
@@ -232,16 +249,36 @@ case "$action" in
     ;;
   node-health)
     comp="$2"
-    url=$(health_url_for "$comp")
-    curl -skf --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || exit 1
+    etcd_health_cmd=(
+      /usr/local/bin/etcdctl
+      --endpoints=https://127.0.0.1:2379
+      --cacert=/etc/kubernetes/pki/etcd/ca.crt
+      --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt
+      --key=/etc/kubernetes/pki/etcd/healthcheck-client.key
+      endpoint health
+    )
+    if [[ "$comp" == etcd ]]; then
+      for cert_path in /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/etcd/healthcheck-client.crt /etc/kubernetes/pki/etcd/healthcheck-client.key; do
+        [[ -f "$cert_path" && -r "$cert_path" ]] || exit 1
+      done
+    else
+      url=$(health_url_for "$comp")
+      curl -skf --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || exit 1
+    fi
     if crictl_bin=$(find_crictl); then
       cids=$("$crictl_bin" ps --name "^${comp}$" --state running -q 2>/dev/null || true)
       cid="${cids%%$'\n'*}"
       [[ -n "$cid" ]] || exit 1
+      if [[ "$comp" == etcd ]]; then
+        "$crictl_bin" exec "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
+      fi
       "$crictl_bin" inspect "$cid"
     else
       ctr_bin=$(find_ctr) || exit 1
       cid=$(ctr_running_cid "$comp") || exit 1
+      if [[ "$comp" == etcd ]]; then
+        "$ctr_bin" -n k8s.io task exec --exec-id "narwhal-etcd-health-$$-${RANDOM}" "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
+      fi
       "$ctr_bin" -n k8s.io containers info "$cid" | python3 -c 'import json,os,sys; d=json.load(sys.stdin); d["_ctrId"]=sys.argv[1]; d["_manifestMtimeNs"]=os.stat(sys.argv[2]).st_mtime_ns; print(json.dumps(d))' "$cid" "/etc/kubernetes/manifests/$comp.yaml"
     fi
     exit 0
@@ -535,7 +572,7 @@ for mapping in "${NODES[@]}"; do
     exit 0
   fi
   kube get node "$NODE" -o json | python3 -c 'import json,sys; n=json.load(sys.stdin); sys.exit(0 if "node-role.kubernetes.io/control-plane" in n["metadata"].get("labels",{}) else 1)'
-  remote check-prereqs
+  remote check-prereqs "${COMPONENTS[@]}"
   mkdir -p "$WORK/$NODE"
   for comp in "${COMPONENTS[@]}"; do
     fetch "/etc/kubernetes/manifests/$comp.yaml" > "$WORK/$NODE/$comp.old"

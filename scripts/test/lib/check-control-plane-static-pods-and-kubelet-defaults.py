@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R426 (lane-c): Control-plane static Pod securityContext patches (etcd deferred) + CIS 4.2.6 protectKernelDefaults."""
+"""R426 (lane-c): Control-plane static Pod securityContext patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults."""
 import json
 import os
 from pathlib import Path
@@ -25,11 +25,13 @@ I18N = 'portal/src/lib/i18n.ts'
 REGRESSION = 'scripts/test/regression-check-kakao.sh'
 
 COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'kube-apiserver')
+ETCD_PATCH = 'scripts/ops/lib/kubeadm-patches/etcd+strategic.yaml'
 ALL_STATIC_PODS = ('etcd', *COMPONENTS)
 PATCH_FILES = tuple(f'scripts/ops/lib/kubeadm-patches/{c}+strategic.yaml' for c in COMPONENTS)
+ALL_PATCH_FILES = (ETCD_PATCH, *PATCH_FILES)
 FILES = (
     PREREQ, SYSCTL_LIB, SYSCTL_CONF, INIT, JOIN_CP, JOIN_W, HARDEN,
-    OPS_CP, HELPER_CP, OPS_KD, NODE_KD, RULES, I18N, REGRESSION, *PATCH_FILES,
+    OPS_CP, HELPER_CP, OPS_KD, NODE_KD, RULES, I18N, REGRESSION, *ALL_PATCH_FILES,
 )
 
 EXPECTED_SYSCTLS = {
@@ -64,15 +66,15 @@ spec:
 
 
 def check_static(files):
-    # 1. Canonical 3 kubeadm strategic patch files only; etcd patch must NOT exist (D-CP-ETCD-DEFER)
-    assert not (ROOT / 'scripts/ops/lib/kubeadm-patches/etcd+strategic.yaml').exists(), (
-        'etcd+strategic.yaml must not exist under D-CP-ETCD-DEFER'
-    )
-    for comp in COMPONENTS:
+    # 1. All 4 kubeadm strategic patch files (etcd is opt-in via --component etcd under D-CP-ETCD-OPTIN)
+    for comp in ALL_STATIC_PODS:
         doc = yq_json(files[f'scripts/ops/lib/kubeadm-patches/{comp}+strategic.yaml'])
         assert doc['apiVersion'] == 'v1' and doc['kind'] == 'Pod'
         assert doc['metadata'] == {'name': comp, 'namespace': 'kube-system'}
         assert doc['spec']['securityContext'] == {'seccompProfile': {'type': 'RuntimeDefault'}}
+        want_add = {'add': ['DAC_OVERRIDE']} if comp == 'etcd' else (
+            {'add': ['NET_BIND_SERVICE']} if comp == 'kube-apiserver' else {}
+        )
         containers = doc['spec']['containers']
         assert containers == [{
             'name': comp,
@@ -80,16 +82,12 @@ def check_static(files):
                 'allowPrivilegeEscalation': False,
                 'capabilities': {
                     'drop': ['ALL'],
-                    **({'add': ['NET_BIND_SERVICE']} if comp == 'kube-apiserver' else {}),
+                    **want_add,
                 },
             },
         }], f'unexpected strategic patch for {comp}: {doc}'
 
-    rules = json.loads(files[RULES])['configAudit']
-    etcd_rule = next(r for r in rules if r.get('name') == 'etcd-narwhal-master-1' and r.get('kind') == 'Pod')
-    assert {'KSV001', 'KSV003', 'KSV004'} <= set(etcd_rule['checks'])
-    assert etcd_rule['reasonKey'] == 'compliance.acceptedReason.etcdStaticPodTrialFailed'
-    assert 'etcd hardening patch prevented etcd from starting in the 2026-11-28 live trial; root cause under investigation' in files[I18N]
+    assert 'D-CP-ETCD-DAC' in files[ETCD_PATCH] and 'D-CP-ETCD-OPTIN' in files[ETCD_PATCH]
     assert 'D-CP-APISERVER-FILECAP' in files[PATCH_FILES[2]]
 
     # 2. Canonical sysctl file + shared lib
@@ -133,25 +131,30 @@ def check_static(files):
     join_w = files[JOIN_W]
     assert join_w.index('ensure_kubelet_kernel_defaults') < join_w.index('sudo bash /tmp/join-command.sh')
 
-    # 4. harden-node-files.sh keeps etcd:etcd ownership for CIS 1.1.12 / KCV0059; ops-cp excludes etcd
+    # 4. harden-node-files.sh keeps etcd:etcd ownership for CIS 1.1.12 / KCV0059; ops-cp keeps etcd opt-in
     harden_active = '\n'.join(l for l in files[HARDEN].splitlines() if l.strip() and not l.lstrip().startswith('#'))
     assert 'chown -R etcd:etcd "${prefix}/var/lib/etcd"' in harden_active
     assert 'ETCD_DIR_OWNER' not in harden_active
     assert 'chown -R root:root "${prefix}/var/lib/etcd"' not in harden_active
 
+    assert 'D-CP-ETCD-OPTIN' in files[OPS_CP], 'apply-control-plane-security-context.sh missing D-CP-ETCD-OPTIN decision comment'
     ops_cp_active = '\n'.join(l for l in files[OPS_CP].splitlines() if l.strip() and not l.lstrip().startswith('#'))
-    assert 'ALL_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)' in ops_cp_active
-    assert 'etcd' not in ops_cp_active, 'apply-control-plane-security-context.sh active code must not touch etcd'
+    assert 'DEFAULT_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)' in ops_cp_active
+    assert '/usr/local/bin/etcdctl' in ops_cp_active
+    assert '--endpoints=https://127.0.0.1:2379' in ops_cp_active
+    assert '/etc/kubernetes/pki/etcd/healthcheck-client.crt' in ops_cp_active
+    assert '/etc/kubernetes/pki/etcd/healthcheck-client.key' in ops_cp_active
     helper_cp_active = '\n'.join(l for l in files[HELPER_CP].splitlines() if l.strip() and not l.lstrip().startswith('#'))
-    assert 'DAC_OVERRIDE' not in helper_cp_active, 'control-plane-security-context.py active code must not add DAC_OVERRIDE'
-    assert "COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'kube-apiserver')" in helper_cp_active
-    # D-CP-APISERVER-FILECAP parity: renderer ADD_CAPS must equal the patch files' capabilities.add.
-    assert "ADD_CAPS = {'kube-apiserver': ['NET_BIND_SERVICE']}" in helper_cp_active, 'renderer ADD_CAPS must keep NET_BIND_SERVICE for kube-apiserver only'
+    assert "COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'etcd', 'kube-apiserver')" in helper_cp_active
+    # D-CP-APISERVER-FILECAP + D-CP-ETCD-DAC parity: renderer ADD_CAPS must equal the patch files' capabilities.add.
+    assert "'etcd': ['DAC_OVERRIDE']" in helper_cp_active and "'kube-apiserver': ['NET_BIND_SERVICE']" in helper_cp_active
 
-    # 5. Portal exact acceptance rules: only etcd accepts KSV001/003/004 while its live failure is investigated.
+    # 5. Portal exact acceptance rules: etcd accepts KSV022/KSV106 for DAC_OVERRIDE while KSV001/003/004 stay actionable.
     rules = json.loads(files[RULES])['configAudit']
-    assert 'verifiedkubeadmEtcdHost' not in files[RULES], 'dropped verifiedkubeadmEtcdHost still in rules JSON'
-    assert 'verifiedkubeadmEtcdHost' not in files[I18N], 'dropped verifiedkubeadmEtcdHost still in i18n.ts'
+    assert 'etcdStaticPodTrialFailed' not in files[RULES], 'superseded etcdStaticPodTrialFailed still in rules JSON'
+    assert 'etcdStaticPodTrialFailed' not in files[I18N], 'superseded etcdStaticPodTrialFailed still in i18n.ts'
+    assert files[I18N].count('"compliance.acceptedReason.verifiedkubeadmEtcdHost":') == 2
+    assert 'DAC_OVERRIDE' in files[I18N] and 'D-CP-ETCD-OPTIN' in files[I18N]
     for comp in ALL_STATIC_PODS:
         pod_name = f'{comp}-narwhal-master-1'
         matched = [r for r in rules if r['namespace'] == 'kube-system' and r['kind'] == 'Pod' and r['name'] == pod_name]
@@ -161,14 +164,14 @@ def check_static(files):
         checks = set(matched[0]['checks'])
         expected_checks = {'KSV009', 'KSV012', 'KSV020', 'KSV021', 'KSV023', 'KSV024'}
         if comp == 'etcd':
-            expected_checks |= {'KSV001', 'KSV003', 'KSV004'}
-            expected_reason = 'compliance.acceptedReason.etcdStaticPodTrialFailed'
+            expected_checks |= {'KSV022', 'KSV106'}
+            expected_reason = 'compliance.acceptedReason.verifiedkubeadmEtcdHost'
         else:
             expected_reason = 'compliance.acceptedReason.verifiedkubeadmHost'
         assert expected_checks == checks, f'{pod_name} checks={checks}'
         assert matched[0]['reasonKey'] == expected_reason
-        forbidden = {'KSV105', 'KSV106'} | (set() if comp == 'etcd' else {'KSV001', 'KSV003', 'KSV004'})
-        if comp != 'kube-apiserver':
+        forbidden = {'KSV001', 'KSV003', 'KSV004', 'KSV105'} | (set() if comp == 'etcd' else {'KSV106'})
+        if comp not in ('kube-apiserver', 'etcd'):
             forbidden.add('KSV022')
         assert not (checks & forbidden), (
             f'{pod_name} accepted fixed/deferred/forbidden check'
@@ -378,6 +381,29 @@ if a[0] == 'inspect':
     print(json.dumps(out))
     sys.exit(0)
 
+if a[0] == 'exec':
+    cid = a[1]
+    cmd = a[2:]
+    comp, cur_cid, doc = find_by_cid(cid)
+    assert comp == 'etcd' and cid == cur_cid, f'unexpected crictl exec target: {comp} {cid} != {cur_cid}'
+    assert cmd[0] == '/usr/local/bin/etcdctl', f'expected /usr/local/bin/etcdctl, got {cmd}'
+    assert '--endpoints=https://127.0.0.1:2379' in cmd, cmd
+    for flag, rel in (('--cacert=', 'ca.crt'), ('--cert=', 'healthcheck-client.crt'), ('--key=', 'healthcheck-client.key')):
+        expected_path = nroot / 'etc/kubernetes/pki/etcd' / rel
+        assert expected_path.is_file(), f'missing {expected_path}'
+        assert f'{flag}{expected_path}' in cmd, f'missing {flag}{expected_path} in {cmd}'
+    assert cmd[-2:] == ['endpoint', 'health'], cmd
+    with events.open('a') as ef:
+        ef.write(f'crictl-exec:{host}:{comp}:{cid}\n')
+    sc = doc['spec']['containers'][0].get('securityContext') or {}
+    has_drop = (sc.get('capabilities') or {}).get('drop') == ['ALL']
+    if has_drop and os.environ.get('ETCD_HEALTH_FAIL') == host:
+        sys.exit(1)
+    if (not has_drop) and os.environ.get('ROLLBACK_NOT_READY') == f'{host}/etcd':
+        sys.exit(1)
+    print('https://127.0.0.1:2379 is healthy')
+    sys.exit(0)
+
 if a[0] == 'logs':
     assert '--tail' in a and a[a.index('--tail') + 1] == '300', f'expected --tail 300: {a}'
     cid = a[-1]
@@ -393,26 +419,52 @@ sys.exit('unexpected crictl: ' + ' '.join(a))
         ctr_stub.write_text(r'''#!/usr/bin/env python3
 import datetime, hashlib, json, os, subprocess, sys
 from pathlib import Path
-host=os.environ['CUR_HOST']; root=Path(os.environ['NODE_ROOT'])/host; a=sys.argv[1:]
+host=os.environ['CUR_HOST']; root=Path(os.environ['NODE_ROOT'])/host; events=Path(os.environ['NODE_ROOT'])/'events.log'; a=sys.argv[1:]
 assert a[:2] == ['-n','k8s.io'], a
 if a[2:4] == ['task','ls']:
-    for p in sorted((root/'etc/kubernetes/manifests').glob('kube-*.yaml')):
-        comp=p.stem; raw=p.read_text(); cid=f'{comp}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}'
-        print(f'{cid} 123 RUNNING')
+    for p in sorted((root/'etc/kubernetes/manifests').glob('*.yaml')):
+        comp=p.stem; raw=p.read_text(); doc=json.loads(subprocess.check_output(['yq','-o=json','.',str(p)],text=True))
+        sc=doc['spec']['containers'][0].get('securityContext') or {}; has_drop=(sc.get('capabilities') or {}).get('drop') == ['ALL']
+        not_running=((has_drop and os.environ.get('CRICTL_NOT_RUNNING') == f'{host}/{comp}')
+                     or ((not has_drop) and os.environ.get('ROLLBACK_NOT_READY') == f'{host}/{comp}'))
+        cid=f'{comp}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}'
+        print(f'{cid} 123 {"STOPPED" if not_running else "RUNNING"}')
 elif a[2:4] == ['containers','ls']:
     comp=a[-1].split('==')[-1]
     p=root/f'etc/kubernetes/manifests/{comp}.yaml'; raw=p.read_text()
     print(f'{comp}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}')
+elif a[2:4] == ['task','exec']:
+    assert a[4] == '--exec-id' and a[5], f'missing --exec-id in ctr task exec: {a}'
+    cid=a[6]; cmd=a[7:]; comp=cid.rsplit('-',1)[0]; p=root/f'etc/kubernetes/manifests/{comp}.yaml'
+    assert comp == 'etcd', f'unexpected ctr task exec component: {comp}'
+    assert cmd[0] == '/usr/local/bin/etcdctl', f'expected /usr/local/bin/etcdctl, got {cmd}'
+    assert '--endpoints=https://127.0.0.1:2379' in cmd, cmd
+    for flag, rel in (('--cacert=', 'ca.crt'), ('--cert=', 'healthcheck-client.crt'), ('--key=', 'healthcheck-client.key')):
+        ep = root / 'etc/kubernetes/pki/etcd' / rel
+        assert ep.is_file(), f'missing {ep}'
+        assert f'{flag}{ep}' in cmd, f'missing {flag}{ep} in {cmd}'
+    assert cmd[-2:] == ['endpoint', 'health'], cmd
+    with events.open('a') as ef:
+        ef.write(f'ctr-exec:{host}:{comp}:{cid}\n')
+    doc=json.loads(subprocess.check_output(['yq','-o=json','.',str(p)],text=True))
+    sc=doc['spec']['containers'][0].get('securityContext') or {}; has_drop=(sc.get('capabilities') or {}).get('drop') == ['ALL']
+    if has_drop and os.environ.get('ETCD_HEALTH_FAIL') == host:
+        sys.exit(1)
+    if (not has_drop) and os.environ.get('ROLLBACK_NOT_READY') == f'{host}/etcd':
+        sys.exit(1)
+    print('https://127.0.0.1:2379 is healthy')
+    sys.exit(0)
 elif a[2:4] == ['containers','info']:
     cid=a[4]; comp=cid.rsplit('-',1)[0]; p=root/f'etc/kubernetes/manifests/{comp}.yaml'
     doc=json.loads(subprocess.check_output(['yq','-o=json','.',str(p)],text=True)); c=doc['spec']['containers'][0]
     created=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=10)).isoformat().replace('+00:00','123Z')  # containerd nanosecond RFC 3339
     sc=c.get('securityContext') or {}; caps=sc.get('capabilities') or {}
-    if caps.get('drop') == ['ALL']:
+    bad_sc = caps.get('drop') == ['ALL'] and os.environ.get('BAD_RUNTIME_SC') == f'{host}/{comp}'
+    if caps.get('drop') == ['ALL'] and not bad_sc:
         kept=['CAP_'+str(x).upper() for x in (caps.get('add') or [])]
     else:
         kept=['CAP_CHOWN','CAP_NET_BIND_SERVICE','CAP_NET_RAW']  # runtime default set (unhardened original)
-    nnp = sc.get('allowPrivilegeEscalation') is False
+    nnp = (sc.get('allowPrivilegeEscalation') is False) and not bad_sc
     print(json.dumps({'CreatedAt':created,'Spec':{'process':{'noNewPrivileges':nnp,'capabilities':{'bounding':kept,'effective':kept,'permitted':kept}},'linux':{'seccomp':{'defaultAction':'SCMP_ACT_ERRNO'}}}}))
 else: sys.exit('unexpected ctr: '+' '.join(a))
 ''')
@@ -482,7 +534,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
         ops_copy = ops_dir / 'apply-control-plane-security-context.sh'
         ops_copy.write_text(files[OPS_CP])
         (ops_dir / 'lib/control-plane-security-context.py').write_text(files[HELPER_CP])
-        for comp in COMPONENTS:
+        for comp in ALL_STATIC_PODS:
             (ops_dir / f'lib/kubeadm-patches/{comp}+strategic.yaml').write_text(
                 files[f'scripts/ops/lib/kubeadm-patches/{comp}+strategic.yaml']
             )
@@ -492,10 +544,23 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
                 hroot = root / host
                 mdir = hroot / 'etc/kubernetes/manifests'
                 mdir.mkdir(parents=True, exist_ok=True)
+                pkidir = hroot / 'etc/kubernetes/pki/etcd'
+                pkidir.mkdir(parents=True, exist_ok=True)
+                for cert_file in ('ca.crt', 'healthcheck-client.crt', 'healthcheck-client.key'):
+                    cf = pkidir / cert_file
+                    cf.write_text(f'stub-{cert_file}\n')
+                    cf.chmod(0o600)
                 for p in list((hroot / 'etc/kubernetes/patches').glob('*')) if (hroot / 'etc/kubernetes/patches').exists() else []:
                     p.unlink()
                 if (hroot / 'etc/kubernetes/patches').exists():
                     (hroot / 'etc/kubernetes/patches').rmdir()
+                for p in list((hroot / 'backups').rglob('*'))[::-1] if (hroot / 'backups').exists() else []:
+                    if p.is_file() or p.is_symlink():
+                        p.unlink()
+                    elif p.is_dir():
+                        p.rmdir()
+                if (hroot / 'backups').exists():
+                    (hroot / 'backups').rmdir()
                 for f in hroot.glob('.cid-hist-*.json'):
                     f.unlink()
                 for comp in ALL_STATIC_PODS:
@@ -521,7 +586,10 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
         if scenario in ('all', 'dry'):
             r = run()
             assert 'dry-run complete' in r.stdout and 'allowPrivilegeEscalation: false' in r.stdout, r.stdout
-            assert 'etcd' not in r.stdout, f'dry-run must not diff etcd:\n{r.stdout}'
+            assert 'etcd' not in r.stdout, f'plain dry-run must not diff etcd:\n{r.stdout}'
+            r_etcd_dry = run(nodes=('one=u@one',), extra=('--component', 'etcd'))
+            assert '=== dry-run one/etcd' in r_etcd_dry.stdout and 'DAC_OVERRIDE' in r_etcd_dry.stdout, r_etcd_dry.stdout
+            assert 'kube-apiserver' not in r_etcd_dry.stdout, r_etcd_dry.stdout
             for h in ('one', 'two'):
                 assert not (root / h / 'backups').exists()
                 assert not (root / h / 'etc/kubernetes/patches').exists()
@@ -529,16 +597,83 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             if scenario == 'dry':
                 return
 
-        if scenario in ('all', 'etcd_untouched'):
-            r_bad = run(nodes=('one=u@one',), extra=('--component', 'etcd'), fail=True)
-            assert 'unsupported --component: etcd' in r_bad.stderr, r_bad.stderr
+        if scenario in ('all', 'etcd_optin'):
+            # 1) Plain --apply (no --component) NEVER touches etcd (D-CP-ETCD-OPTIN).
             run(nodes=('one=u@one',), extra=('--apply',))
             assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
             assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
             bdirs = list((root / 'one/backups').glob('run.*'))
-            assert bdirs and not (bdirs[0] / 'etcd.yaml').exists()
+            assert len(bdirs) == 1 and not (bdirs[0] / 'etcd.yaml').exists()
             reset_nodes()
-            if scenario == 'etcd_untouched':
+
+            # 2) Explicit --component etcd --apply hardens ONLY etcd (crictl + etcdctl endpoint health)
+            #    and rolls back cleanly via both printed rollback_command and bare --rollback (API_DOWN=1).
+            r_etcd = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'))
+            assert 'healthy one/etcd backup=' in r_etcd.stdout, r_etcd.stdout
+            etcd_doc = yq_json((root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text())
+            assert etcd_doc['spec']['securityContext'] == {'seccompProfile': {'type': 'RuntimeDefault'}}
+            assert etcd_doc['spec']['containers'][0]['securityContext'] == {
+                'allowPrivilegeEscalation': False,
+                'capabilities': {'drop': ['ALL'], 'add': ['DAC_OVERRIDE']},
+            }
+            for untouched in COMPONENTS:
+                assert (root / f'one/etc/kubernetes/manifests/{untouched}.yaml').read_text() == sample_manifest(untouched)
+            assert sorted(p.name for p in (root / 'one/etc/kubernetes/patches').iterdir()) == ['etcd+strategic.yaml']
+            assert (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').read_text() == files[ETCD_PATCH]
+            ev_lines = (root / 'events.log').read_text().splitlines() if (root / 'events.log').is_file() else []
+            assert any(l.startswith('crictl-exec:one:etcd:') for l in ev_lines), f'missing crictl-exec in {ev_lines}'
+            # Idempotent re-run
+            r_idem_etcd = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'))
+            assert 'healthy one/etcd backup=none' in r_idem_etcd.stdout, r_idem_etcd.stdout
+            # Bare --rollback (without --component, and with API down) restores etcd manifest and removes etcd patch!
+            m_eb = re.search(r'--rollback (/var/lib/narwhal/control-plane-security-context/run\.\S+)', r_etcd.stderr)
+            assert m_eb, r_etcd.stderr
+            run(nodes=('one=u@one',), extra=('--rollback', m_eb.group(1)), ov={'API_DOWN': '1'})
+            assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
+            assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
+            reset_nodes()
+
+            # 3) Missing healthcheck-client cert fails preflight BEFORE any write.
+            (root / 'one/etc/kubernetes/pki/etcd/healthcheck-client.key').unlink()
+            run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'), fail=True)
+            assert not (root / 'one/backups').exists()
+            assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
+            reset_nodes()
+
+            # 4) crictl etcdctl endpoint health failure -> diagnostics saved, manifest + patch rolled back!
+            r_efail_cri = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'), fail=True,
+                              ov={'ETCD_HEALTH_FAIL': 'one'})
+            assert 'health timeout: one/etcd' in r_efail_cri.stderr and 'restored and healthy: one/etcd' in r_efail_cri.stderr, r_efail_cri.stderr
+            assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
+            assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
+            reset_nodes()
+
+            # 5) ctr-only mode (no crictl, matching Vagrant/Kakao nodes): apply succeeds via ctr + ctr task exec etcdctl,
+            #    and rolls back both manifest and patch when etcdctl endpoint health or runtime SC fails!
+            crictl_stub.rename(bindir / 'crictl.disabled')
+            try:
+                r_ctr_ok = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'))
+                assert 'healthy one/etcd backup=' in r_ctr_ok.stdout, r_ctr_ok.stdout
+                ev_ctr = (root / 'events.log').read_text().splitlines() if (root / 'events.log').is_file() else []
+                assert any(l.startswith('ctr-exec:one:etcd:') for l in ev_ctr), f'missing ctr-exec in {ev_ctr}'
+                reset_nodes()
+
+                r_ctr_fail = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'), fail=True,
+                                 ov={'ETCD_HEALTH_FAIL': 'one'})
+                assert 'health timeout: one/etcd' in r_ctr_fail.stderr and 'restored and healthy: one/etcd' in r_ctr_fail.stderr, r_ctr_fail.stderr
+                assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
+                assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
+                reset_nodes()
+
+                r_ctr_sc = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'), fail=True,
+                               ov={'BAD_RUNTIME_SC': 'one/etcd'})
+                assert 'health timeout: one/etcd' in r_ctr_sc.stderr and 'restored and healthy: one/etcd' in r_ctr_sc.stderr, r_ctr_sc.stderr
+                assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
+                assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
+            finally:
+                (bindir / 'crictl.disabled').rename(crictl_stub)
+            reset_nodes()
+            if scenario == 'etcd_optin':
                 return
 
         if scenario in ('all', 'component_select'):
@@ -629,6 +764,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             bad_p.write_text(sample_manifest('kube-apiserver', '    securityContext:\n      capabilities:\n        add:\n        - DAC_OVERRIDE\n'))
             run(nodes=('one=u@one',), extra=('--apply',), fail=True)
             bad_p.write_text(sample_manifest('kube-apiserver'))
+            reset_nodes()
             if scenario == 'refuse':
                 return
 
@@ -637,6 +773,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             assert (root / 'one/etc/kubernetes/manifests/kube-scheduler.yaml').read_text() == sample_manifest('kube-scheduler')
             run(nodes=('one=u@one',), extra=('--apply',), fail=True, ov={'BAD_DEVICE': 'patch'})
             assert (root / 'one/etc/kubernetes/manifests/kube-scheduler.yaml').read_text() == sample_manifest('kube-scheduler')
+            reset_nodes()
             if scenario == 'stdev':
                 return
 
@@ -989,14 +1126,17 @@ def main():
         mutations = [
             ('drop capabilities.drop in apiserver patch', PATCH_FILES[2], '- ALL', '- NET_RAW', check_static),
             ('drop NET_BIND_SERVICE from apiserver patch', PATCH_FILES[2], '            - NET_BIND_SERVICE', '', check_static),
+            ('drop capabilities.drop in etcd patch', ETCD_PATCH, '- ALL', '- NET_RAW', check_static),
+            ('drop DAC_OVERRIDE from etcd patch', ETCD_PATCH, '            - DAC_OVERRIDE', '', check_static),
             ('crictl health trusts CRI-only data without seccomp', HELPER_CP, '            if not isinstance(runtime_spec, dict):\n                assert isinstance(cri_seccomp, dict)', '            if False:\n                assert isinstance(cri_seccomp, dict)', check_health_fail_closed),
             ('crictl health ignores CRI add_capabilities', HELPER_CP, "assert 'ALL' in dropped and added == want", "assert 'ALL' in dropped", check_health_fail_closed),
-            ('drop NET_BIND_SERVICE from renderer', HELPER_CP, "ADD_CAPS = {'kube-apiserver': ['NET_BIND_SERVICE']}", 'ADD_CAPS = {}', check_static),
+            ('drop DAC_OVERRIDE from renderer ADD_CAPS', HELPER_CP, "    'etcd': ['DAC_OVERRIDE'],\n", '', check_static),
+            ('drop NET_BIND_SERVICE from renderer ADD_CAPS', HELPER_CP, "    'kube-apiserver': ['NET_BIND_SERVICE'],\n", '', check_static),
             ('add DAC_OVERRIDE to apiserver patch', PATCH_FILES[2], '            - NET_BIND_SERVICE', '            - NET_BIND_SERVICE\n            - DAC_OVERRIDE', check_static),
             ('drop seccompProfile in scheduler patch', PATCH_FILES[0], 'type: RuntimeDefault', 'type: Unconfined', check_static),
             ('re-add etcd+strategic.yaml in 02-init-cluster.sh', INIT, '  kube-apiserver+strategic.yaml \\', '  etcd+strategic.yaml \\\n  kube-apiserver+strategic.yaml \\', check_static),
             ('re-add etcd+strategic.yaml in 02-join-control-plane.sh', JOIN_CP, '  kube-apiserver+strategic.yaml \\', '  etcd+strategic.yaml \\\n  kube-apiserver+strategic.yaml \\', check_static),
-            ('re-add etcd to ALL_COMPONENTS in ops-cp', OPS_CP, 'ALL_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)', 'ALL_COMPONENTS=(kube-scheduler kube-controller-manager etcd kube-apiserver)', check_static),
+            ('add etcd to DEFAULT_COMPONENTS in ops-cp (breaks opt-in)', OPS_CP, 'DEFAULT_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)', 'DEFAULT_COMPONENTS=(kube-scheduler kube-controller-manager etcd kube-apiserver)', lambda fs: check_ops_cp(fs, 'etcd_optin')),
             ('drop patches.directory in 02-init-cluster.sh', INIT, 'directory: /etc/kubernetes/patches', 'directory: /tmp/disabled', check_static),
             ('drop protectKernelDefaults in 02-init-cluster.sh', INIT, 'protectKernelDefaults: true', 'protectKernelDefaults: false', check_static),
             ('drop --patches in 02-join-control-plane.sh', JOIN_CP, ' --patches=/etc/kubernetes/patches', '', check_static),
@@ -1004,14 +1144,16 @@ def main():
             ('drop sysctl guard in 01-prerequisites.sh', PREREQ, 'ensure_kubelet_kernel_defaults', 'true', check_static),
             ('drift kernel.panic in 95-kubelet-kernel-defaults.conf', SYSCTL_CONF, 'kernel.panic = 10', 'kernel.panic = 0', check_static),
             ('change etcd:etcd to root:root in harden-node-files.sh', HARDEN, 'chown -R etcd:etcd', 'chown -R root:root', check_static),
-            ('drop etcd KSV003 exact acceptance', RULES, '"name": "etcd-narwhal-master-1",\n      "checks": [\n        "KSV001",\n        "KSV003",\n        "KSV004",', '"name": "etcd-narwhal-master-1",\n      "checks": [\n        "KSV001",\n        "KSV004",', check_static),
-            ('accept KSV022 on etcd in portal rules', RULES, '"KSV023",\n        "KSV024"\n      ],\n      "class": "accept",\n      "reasonKey": "compliance.acceptedReason.etcdStaticPodTrialFailed"', '"KSV022",\n        "KSV023",\n        "KSV024"\n      ],\n      "class": "accept",\n      "reasonKey": "compliance.acceptedReason.etcdStaticPodTrialFailed"', check_static),
+            ('drop etcd KSV022 exact acceptance', RULES, '"name": "etcd-narwhal-master-1",\n      "checks": [\n        "KSV009",\n        "KSV012",\n        "KSV020",\n        "KSV021",\n        "KSV022",', '"name": "etcd-narwhal-master-1",\n      "checks": [\n        "KSV009",\n        "KSV012",\n        "KSV020",\n        "KSV021",', check_static),
+            ('re-accept fixed KSV001 on etcd in portal rules', RULES, '"name": "etcd-narwhal-master-1",\n      "checks": [\n        "KSV009",', '"name": "etcd-narwhal-master-1",\n      "checks": [\n        "KSV001",\n        "KSV009",', check_static),
             ('accept KSV001 on kube-apiserver in portal rules', RULES, '"name": "kube-apiserver-narwhal-master-1",\n      "checks": [\n        "KSV009",', '"name": "kube-apiserver-narwhal-master-1",\n      "checks": [\n        "KSV001",\n        "KSV009",', check_static),
             ('widen apiserver file-capability KSV022 rule', RULES,
              '"checks": [\n        "KSV022"\n      ],\n      "class": "accept",\n      "reasonKey": "compliance.acceptedReason.apiserverNetBindFileCap"',
              '"checks": [\n        "KSV022",\n        "KSV106"\n      ],\n      "class": "accept",\n      "reasonKey": "compliance.acceptedReason.apiserverNetBindFileCap"', check_static),
             ('drop R426 registration', REGRESSION, 'check R426 ', 'echo R426 ', check_static),
-            ('allow --component etcd in ops-cp', OPS_CP, 'kube-scheduler|kube-controller-manager|kube-apiserver) ;;', 'kube-scheduler|kube-controller-manager|kube-apiserver|etcd) ;;', lambda fs: check_ops_cp(fs, 'etcd_untouched')),
+            ('disallow --component etcd in ops-cp', OPS_CP, 'kube-scheduler|kube-controller-manager|kube-apiserver|etcd) ;;', 'kube-scheduler|kube-controller-manager|kube-apiserver) ;;', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('skip crictl etcdctl endpoint health check in ops-cp', OPS_CP, '"$crictl_bin" exec "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1', ':', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('skip ctr etcdctl endpoint health check in ops-cp', OPS_CP, '"$ctr_bin" -n k8s.io task exec --exec-id "narwhal-etcd-health-$$-${RANDOM}" "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1', ':', lambda fs: check_ops_cp(fs, 'etcd_optin')),
             ('ignore --component selection in ops-cp', OPS_CP, 'if ((${#SELECTED_COMPONENTS[@]} == 0)); then', 'if true; then', lambda fs: check_ops_cp(fs, 'component_select')),
             ('skip local curl health endpoint check in ops-cp', OPS_CP, 'curl -skf --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || exit 1', ':', lambda fs: check_ops_cp(fs, 'node_health')),
             ('skip crictl securityContext verification in helper-cp', HELPER_CP, 'if not needs_sc_check:\n        return', 'return', lambda fs: check_ops_cp(fs, 'node_health')),
@@ -1099,7 +1241,7 @@ def main():
             raise AssertionError('mutation survived: remove apiserver file-capability KSV022 rule')
         print(f'R426 PASS: {len(mutations) + 1} mutations rejected')
 
-    print('R426 PASS: control-plane static Pod kubeadm patches (D-CP-ETCD-DEFER, --component, node-side crictl+healthz, pre-restore logs), etcd:etcd preserved, CIS 4.2.6 protectKernelDefaults + sysctl ordering')
+    print('R426 PASS: control-plane static Pod kubeadm patches (D-CP-ETCD-OPTIN, --component, node-side crictl/ctr+healthz/etcdctl, pre-restore logs), etcd:etcd preserved, CIS 4.2.6 protectKernelDefaults + sysctl ordering')
 
 
 if __name__ == '__main__':

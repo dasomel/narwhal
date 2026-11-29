@@ -41,6 +41,7 @@ umask 077
 
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 PUSH_SCRIPT="${PUSH_SCRIPT:-${REPO_ROOT}/scripts/gitops/push-to-gitea.sh}"
+PATCH_HELPER="${PATCH_HELPER:-${REPO_ROOT}/scripts/ops/lib/apisix-etcd-tls-patch.py}"
 RECOVER_SCRIPT="${RECOVER_SCRIPT:-${REPO_ROOT}/scripts/cluster/lib/recover-apisix-resource-sync.sh}"
 SSO_SCRIPT="${SSO_SCRIPT:-${REPO_ROOT}/scripts/test/test-sso.sh}"
 
@@ -62,12 +63,12 @@ KC_PATH="${KUBECONFIG:-}"
 DRY_RUN=0
 DOMAIN="${NARWHAL_DOMAIN:-local.narwhal.internal}"
 STATE_DIR="${STATE_DIR:-${TMPDIR:-/tmp}/apisix-etcd-tls-rollout}"
-# D-ETCD-MTLS-REBASE-SHAS: defaults point to the rebased origin/main base and Step 1 commit
-# on fix/kisa-apisix-etcd-tls so rev-parse never depends on pre-rebase orphaned SHAs.
-# Cost: re-update if rebased again; escape hatch: --base-sha / --step1-sha / --step2-sha.
-BASE_SHA="${BASE_SHA:-c266e85b}"
-STEP1_SHA="${STEP1_SHA:-a1990e2d}"
-STEP2_SHA="${STEP2_SHA:-HEAD}"
+# D-ETCD-MTLS-HUNK-PATCH: manifests are never pulled from branch commit SHAs (which vanish
+# on squash-merge or drift on main). Each step patches ONLY the etcd/TLS hunks onto the
+# CURRENT live Gitea file content (sourcing the two Certificate specs from CERT_SOURCE) and
+# asserts the live Gitea blob matches the expected pre-state blob in state.env before pushing.
+# Cost: fails closed on anchor or concurrent Gitea drift; escape hatch: --cert-source.
+CERT_SOURCE="${CERT_SOURCE:-${REPO_ROOT}/gitops/${FILE_INFRA}}"
 POLL_INTERVAL="${POLL_INTERVAL:-5}"
 POLL_ATTEMPTS="${POLL_ATTEMPTS:-60}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-120s}"
@@ -142,9 +143,7 @@ Options:
   --dry-run               Print every command without executing mutations or cluster queries
   --domain <domain>       Base domain (default: local.narwhal.internal)
   --state-dir <dir>       State/baseline directory (mode 0700; default: $TMPDIR/apisix-etcd-tls-rollout)
-  --base-sha <sha>        Pre-Stage-2 git commit (default: c266e85b)
-  --step1-sha <sha>       Step 1 dual-stack git commit (default: a1990e2d)
-  --step2-sha <sha>       Step 2 HTTPS-only git commit (default: HEAD)
+  --cert-source <path>    Tracked apisix-infra.yaml carrying the two etcd TLS Certificates (default: <repo>/gitops/.../apisix-infra.yaml)
   --poll-interval <sec>   Seconds between poll attempts (default: 5)
   --poll-attempts <n>     Max poll attempts per gate (default: 60)
   --target-rev <sha>      Override expected ArgoCD revision for verify-step1 / verify-step2
@@ -179,15 +178,9 @@ while [[ $# -gt 0 ]]; do
     --state-dir)
       [[ $# -ge 2 ]] || { usage; exit 2; }
       STATE_DIR="$2"; shift 2 ;;
-    --base-sha)
+    --cert-source)
       [[ $# -ge 2 ]] || { usage; exit 2; }
-      BASE_SHA="$2"; shift 2 ;;
-    --step1-sha)
-      [[ $# -ge 2 ]] || { usage; exit 2; }
-      STEP1_SHA="$2"; shift 2 ;;
-    --step2-sha)
-      [[ $# -ge 2 ]] || { usage; exit 2; }
-      STEP2_SHA="$2"; shift 2 ;;
+      CERT_SOURCE="$2"; shift 2 ;;
     --poll-interval)
       [[ $# -ge 2 ]] || { usage; exit 2; }
       POLL_INTERVAL="$2"; shift 2 ;;
@@ -361,6 +354,8 @@ require_tools() {
     command -v "${tool}" >/dev/null 2>&1 || die "required tool missing on PATH: ${tool}"
   done
   [[ -x "${PUSH_SCRIPT}" ]] || die "missing push-to-gitea.sh at ${PUSH_SCRIPT}"
+  [[ -r "${PATCH_HELPER}" ]] || die "missing apisix-etcd-tls-patch.py at ${PATCH_HELPER}"
+  [[ -r "${CERT_SOURCE}" ]] || die "missing certificate source manifest at ${CERT_SOURCE}"
   [[ -x "${RECOVER_SCRIPT}" ]] || die "missing recover-apisix-resource-sync.sh at ${RECOVER_SCRIPT}"
 }
 
@@ -501,31 +496,119 @@ gitea_main_sha() {
   printf '%s\n' "${sha}"
 }
 
-push_gitops_file() {
-  local app="$1" sha="$2" rel_file="$3" commit_msg="$4"
-  LAST_PUSH_NOOP=0
-  local resolved_sha
+# D-ETCD-MTLS-BLOB-GUARD: fetch current live Gitea `main` file bytes + git blob SHA-1 and
+# require live blob == expected pre-state blob before EVERY push so concurrent changes on
+# main are never overwritten and rollback restores the exact recorded pre-state bytes.
+# Cost: one extra Gitea read per push; escape hatch: inspect Gitea diff and re-run preflight.
+gitea_fetch_file() {
+  local rel_file="$1" out_path="$2"
   if (( DRY_RUN )); then
-    resolved_sha="${sha}"
-    log "PLAN: push to Gitea -> Application=${NS_ARGOCD}/${app} (source commit=${resolved_sha}) files=[${rel_file}]"
-    print_dry git -C "${REPO_ROOT}" show "${resolved_sha}:gitops/${rel_file}" ">" "<temp-gitops>/${rel_file}"
-    print_dry env GITOPS_DIR="<temp-gitops>" ARGOCD_APP="${app}" KUBECONFIG="${KC_PATH}" \
+    print_dry "# fetch live Gitea main:${rel_file} -> ${out_path} and resolve git blob SHA"
+    printf '<live-blob:%s>\n' "${rel_file}"
+    return 0
+  fi
+
+  local blob_sha=""
+  if [[ -n "${GITEA_REMOTE_URL:-}" ]]; then
+    local tmp_git
+    tmp_git="$(mktemp -d)"
+    CLEANUP_PATHS+=("${tmp_git}")
+    git -C "${tmp_git}" init -q
+    git -C "${tmp_git}" fetch -q --depth=1 "${GITEA_REMOTE_URL}" refs/heads/main \
+      || die "failed to fetch refs/heads/main from GITEA_REMOTE_URL=${GITEA_REMOTE_URL}"
+    blob_sha="$(git -C "${tmp_git}" rev-parse --verify "FETCH_HEAD:${rel_file}" 2>/dev/null || true)"
+    [[ "${blob_sha}" =~ ^[0-9a-f]{40}$ ]] \
+      || die "live Gitea main missing required file ${rel_file} (GITEA_REMOTE_URL=${GITEA_REMOTE_URL})"
+    git -C "${tmp_git}" show "FETCH_HEAD:${rel_file}" > "${out_path}"
+    chmod 0600 "${out_path}"
+    rm -rf "${tmp_git}"
+  else
+    local resp
+    resp="$(gitea_api_get "/api/v1/repos/gitea-admin/narwhal-gitops/contents/${rel_file}?ref=main")"
+    blob_sha="$(printf '%s' "${resp}" | python3 -c '
+import base64, json, sys
+from pathlib import Path
+data = json.load(sys.stdin)
+sha = data.get("sha") or ""
+enc = data.get("encoding") or ""
+content = data.get("content")
+if not sha or enc != "base64" or content is None:
+    sys.exit(f"FAIL: unexpected Gitea contents payload: keys={sorted(data.keys())}")
+Path(sys.argv[1]).write_bytes(base64.b64decode(content))
+print(sha)
+' "${out_path}")" || die "failed to decode live Gitea contents for ${rel_file}"
+    chmod 0600 "${out_path}"
+    local computed_sha
+    computed_sha="$(git hash-object "${out_path}")"
+    [[ "${computed_sha}" == "${blob_sha}" ]] \
+      || die "live Gitea blob SHA mismatch for ${rel_file}: api=${blob_sha} != hash-object=${computed_sha}"
+  fi
+  printf '%s\n' "${blob_sha}"
+}
+
+save_state_snapshot() {
+  local src="$1" name="$2"
+  local snap_dir="${STATE_DIR}/snapshots"
+  local dst="${snap_dir}/${name}"
+  if (( DRY_RUN )); then
+    print_dry "# save immutable snapshot ${dst} (mode 0600)"
+    printf '<snapshot-blob:%s>\n' "${name}"
+    return 0
+  fi
+  ensure_state_dir
+  mkdir -p "${snap_dir}"
+  chmod 0700 "${snap_dir}"
+  cp "${src}" "${dst}"
+  chmod 0600 "${dst}"
+  git hash-object "${dst}"
+}
+
+verify_state_snapshot() {
+  local path="$1" expected_blob="$2" label="$3"
+  if (( DRY_RUN )); then
+    return 0
+  fi
+  [[ -n "${path}" && -r "${path}" ]] \
+    || die "${label}: recorded snapshot file missing or unreadable (${path:-unset})"
+  [[ "${expected_blob}" =~ ^[0-9a-f]{40}$ ]] \
+    || die "${label}: missing or invalid recorded blob hash (${expected_blob:-unset})"
+  local actual_blob
+  actual_blob="$(git hash-object "${path}")"
+  [[ "${actual_blob}" == "${expected_blob}" ]] \
+    || die "${label}: recorded snapshot ${path} changed (${actual_blob} != ${expected_blob})"
+}
+
+push_gitops_content() {
+  local app="$1" rel_file="$2" expected_live_blob="$3" content_file="$4" commit_msg="$5"
+  LAST_PUSH_NOOP=0
+  if (( DRY_RUN )); then
+    log "PLAN: assert live Gitea ${rel_file} blob == ${expected_live_blob} -> push ${content_file} to Application=${NS_ARGOCD}/${app}"
+    print_dry env GITOPS_DIR="<staged-dir>" ARGOCD_APP="${app}" KUBECONFIG="${KC_PATH}" \
       "${PUSH_SCRIPT}" "${commit_msg}" "${rel_file}"
     return 0
   fi
 
-  resolved_sha="$(git -C "${REPO_ROOT}" rev-parse --verify "${sha}^{commit}")" \
-    || die "cannot resolve git commit '${sha}'"
+  [[ "${expected_live_blob}" =~ ^[0-9a-f]{40}$ ]] \
+    || die "push_gitops_content requires 40-hex expected pre-state blob for ${rel_file} (got '${expected_live_blob}')"
+  [[ -r "${content_file}" ]] || die "push_gitops_content source file unreadable: ${content_file}"
 
-  local stage_dir push_log
+  local live_tmp live_blob
+  live_tmp="$(mktemp)"
+  CLEANUP_PATHS+=("${live_tmp}")
+  live_blob="$(gitea_fetch_file "${rel_file}" "${live_tmp}")"
+  if [[ "${live_blob}" != "${expected_live_blob}" ]]; then
+    die "Gitea drift detected for ${rel_file}: live blob ${live_blob} != expected pre-state blob ${expected_live_blob}; refusing to overwrite concurrent changes"
+  fi
+
+  local stage_dir push_log new_blob
   stage_dir="$(mktemp -d)"
   push_log="$(mktemp)"
   CLEANUP_PATHS+=("${stage_dir}" "${push_log}")
-  cp -R "${REPO_ROOT}/gitops/." "${stage_dir}/"
   mkdir -p "$(dirname "${stage_dir}/${rel_file}")"
-  git -C "${REPO_ROOT}" show "${resolved_sha}:gitops/${rel_file}" > "${stage_dir}/${rel_file}"
+  cp "${content_file}" "${stage_dir}/${rel_file}"
+  new_blob="$(git hash-object "${content_file}")"
 
-  log "PUSH: Application=${NS_ARGOCD}/${app} source=${resolved_sha} files=[${rel_file}] msg='${commit_msg}'"
+  log "PUSH: Application=${NS_ARGOCD}/${app} file=${rel_file} pre_blob=${expected_live_blob} new_blob=${new_blob} msg='${commit_msg}'"
   if ! GITOPS_DIR="${stage_dir}" ARGOCD_APP="${app}" KUBECONFIG="${KC_PATH}" \
        "${PUSH_SCRIPT}" "${commit_msg}" "${rel_file}" >"${push_log}" 2>&1; then
     cat "${push_log}" >&2
@@ -1187,13 +1270,15 @@ preflight_is_fresh() {
 
 require_step1_preconditions() {
   if (( DRY_RUN )); then
-    print_dry "# precondition: verify fresh preflight baseline + backup recorded in ${STATE_FILE}"
+    print_dry "# precondition: verify fresh preflight baseline, recorded pre-TLS snapshots/blobs, and backup in ${STATE_FILE}"
     return 0
   fi
   if ! preflight_is_fresh; then
     die "step1 precondition failed: fresh preflight baseline not recorded in ${STATE_FILE} (max age ${PREFLIGHT_MAX_AGE_SEC}s); run 'run step1' or 'preflight' first"
   fi
   validate_baseline_file "${STATE_DIR}/route-codes-baseline.txt"
+  verify_state_snapshot "$(state_get PRE_TLS_INFRA_FILE)" "$(state_get PRE_TLS_INFRA_BLOB)" "step1 pre-TLS apisix-infra.yaml"
+  verify_state_snapshot "$(state_get PRE_TLS_APISIX_FILE)" "$(state_get PRE_TLS_APISIX_BLOB)" "step1 pre-TLS apisix.yaml"
   local bk_ok bk_at
   bk_ok="$(state_get BACKUP_OK)"
   bk_at="$(state_get BACKUP_AT)"
@@ -1204,14 +1289,17 @@ require_step1_preconditions() {
 
 require_step2_preconditions() {
   if (( DRY_RUN )); then
-    print_dry "# precondition: verify verify-step1 passed in ${STATE_FILE}"
+    print_dry "# precondition: verify verify-step1 passed and STEP1A_INFRA_BLOB recorded in ${STATE_FILE}"
     return 0
   fi
-  local v1_ok
+  local v1_ok s1_blob
   v1_ok="$(state_get VERIFY_STEP1_OK)"
   if [[ "${v1_ok}" != "1" ]]; then
     die "step2 precondition failed: verify-step1 has not passed in ${STATE_FILE}; run 'run step1' or 'verify-step1' first"
   fi
+  s1_blob="$(state_get STEP1A_INFRA_BLOB)"
+  [[ "${s1_blob}" =~ ^[0-9a-f]{40}$ ]] \
+    || die "step2 precondition failed: STEP1A_INFRA_BLOB not recorded in ${STATE_FILE}; run 'run step1' first"
 }
 
 #--- Subcommand implementations -------------------------------------------
@@ -1220,14 +1308,10 @@ cmd_preflight() {
   require_tools
   ensure_state_dir
   if (( DRY_RUN == 0 )); then
-    git -C "${REPO_ROOT}" rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null \
-      || die "BASE_SHA '${BASE_SHA}' not found in git repo"
-    git -C "${REPO_ROOT}" rev-parse --verify "${STEP1_SHA}^{commit}" >/dev/null \
-      || die "STEP1_SHA '${STEP1_SHA}' not found in git repo"
-    git -C "${REPO_ROOT}" rev-parse --verify "${STEP2_SHA}^{commit}" >/dev/null \
-      || die "STEP2_SHA '${STEP2_SHA}' not found in git repo"
+    python3 "${PATCH_HELPER}" check-cert-source --cert-source "${CERT_SOURCE}" \
+      || die "preflight: invalid or unreachable CERT_SOURCE '${CERT_SOURCE}'"
   else
-    print_dry git -C "${REPO_ROOT}" rev-parse --verify "${BASE_SHA}^{commit}" "${STEP1_SHA}^{commit}" "${STEP2_SHA}^{commit}"
+    print_dry python3 "${PATCH_HELPER}" check-cert-source --cert-source "${CERT_SOURCE}"
   fi
 
   local app
@@ -1248,10 +1332,49 @@ cmd_preflight() {
   wait_resource_exists "${NS_PLATFORM}" apisixupstream prometheus-stack-grafana
 
   record_route_baseline
-  if (( DRY_RUN == 0 )); then
+
+  if (( DRY_RUN )); then
+    gitea_fetch_file "${FILE_INFRA}" "<tmp-live-infra>" >/dev/null
+    gitea_fetch_file "${FILE_APISIX}" "<tmp-live-apisix>" >/dev/null
+    print_dry python3 "${PATCH_HELPER}" infra-step1 --input "<tmp-live-infra>" --cert-source "${CERT_SOURCE}" --output "<tmp-s1-infra>"
+    print_dry python3 "${PATCH_HELPER}" infra-step2 --input "<tmp-s1-infra>" --output "<tmp-s2-infra>"
+    print_dry python3 "${PATCH_HELPER}" apisix-step1 --input "<tmp-live-apisix>" --output "<tmp-s1-apisix>"
+    print_dry "# save immutable pre-TLS snapshots + blob hashes + CERT_SOURCE hash to ${STATE_FILE}"
+  else
+    local live_infra live_apisix dry_s1_infra dry_s2_infra dry_s1_apisix
+    local pre_infra_blob pre_apisix_blob cert_src_blob gitea_rev
+    live_infra="$(mktemp)"
+    live_apisix="$(mktemp)"
+    dry_s1_infra="$(mktemp)"
+    dry_s2_infra="$(mktemp)"
+    dry_s1_apisix="$(mktemp)"
+    CLEANUP_PATHS+=("${live_infra}" "${live_apisix}" "${dry_s1_infra}" "${dry_s2_infra}" "${dry_s1_apisix}")
+
+    gitea_rev="$(gitea_main_sha)"
+    pre_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra}")"
+    pre_apisix_blob="$(gitea_fetch_file "${FILE_APISIX}" "${live_apisix}")"
+    python3 "${PATCH_HELPER}" infra-step1 --input "${live_infra}" --cert-source "${CERT_SOURCE}" --output "${dry_s1_infra}" \
+      || die "preflight: live Gitea ${FILE_INFRA} cannot be cleanly patched for step1 (already modified or anchor drifted)"
+    python3 "${PATCH_HELPER}" infra-step2 --input "${dry_s1_infra}" --output "${dry_s2_infra}" \
+      || die "preflight: step1-patched ${FILE_INFRA} failed step2 dry-patch validation"
+    python3 "${PATCH_HELPER}" apisix-step1 --input "${live_apisix}" --output "${dry_s1_apisix}" \
+      || die "preflight: live Gitea ${FILE_APISIX} cannot be cleanly patched for step1 (already modified or anchor drifted)"
+
+    save_state_snapshot "${live_infra}" "pre-tls.apisix-infra.yaml" >/dev/null
+    save_state_snapshot "${live_apisix}" "pre-tls.apisix.yaml" >/dev/null
+    cert_src_blob="$(git hash-object "${CERT_SOURCE}")"
+
+    state_set CERT_SOURCE_PATH "${CERT_SOURCE}"
+    state_set CERT_SOURCE_BLOB "${cert_src_blob}"
+    state_set PRE_TLS_GITEA_REV "${gitea_rev}"
+    state_set PRE_TLS_INFRA_FILE "${STATE_DIR}/snapshots/pre-tls.apisix-infra.yaml"
+    state_set PRE_TLS_INFRA_BLOB "${pre_infra_blob}"
+    state_set PRE_TLS_APISIX_FILE "${STATE_DIR}/snapshots/pre-tls.apisix.yaml"
+    state_set PRE_TLS_APISIX_BLOB "${pre_apisix_blob}"
     state_set PREFLIGHT_OK 1
     state_set PREFLIGHT_AT "$(date +%s)"
     state_set BASELINE_FILE "${STATE_DIR}/route-codes-baseline.txt"
+    log "Recorded pre-TLS Gitea blobs (rev=${gitea_rev}, infra=${pre_infra_blob}, apisix=${pre_apisix_blob}, cert_source=${cert_src_blob})"
   fi
   log "PASS: preflight complete (state_dir=${STATE_DIR})"
 }
@@ -1412,8 +1535,6 @@ verify_step1_gates() {
   run_divergence_and_sso
   if (( DRY_RUN == 0 )); then
     ensure_state_dir
-    printf '%s\n' "${target_rev}" > "${STATE_DIR}/step1.verified"
-    chmod 0600 "${STATE_DIR}/step1.verified"
     state_set VERIFY_STEP1_OK 1
     state_set VERIFY_STEP1_REV "${target_rev}"
     state_set VERIFY_STEP1_AT "$(date +%s)"
@@ -1459,7 +1580,25 @@ cmd_step1() {
       step1a_noop=0
       log "INFO: Step 1A already pushed (rev=${step1a_rev}); skipping push and verifying against recorded baseline gen>${prev_etcd_gen}"
     else
-      push_gitops_file narwhal-platform "${STEP1_SHA}" "${FILE_INFRA}" \
+      local pre_infra_blob="<pre-tls-infra-blob>" patched_infra="<step1a-infra>"
+      if (( DRY_RUN == 0 )); then
+        pre_infra_blob="$(state_get PRE_TLS_INFRA_BLOB)"
+        local live_infra live_infra_blob step1a_blob
+        live_infra="$(mktemp)"
+        patched_infra="$(mktemp)"
+        CLEANUP_PATHS+=("${live_infra}" "${patched_infra}")
+        live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra}")"
+        if [[ "${live_infra_blob}" != "${pre_infra_blob}" ]]; then
+          die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected pre-state blob ${pre_infra_blob}; refusing Step 1A push"
+        fi
+        python3 "${PATCH_HELPER}" infra-step1 --input "${live_infra}" --cert-source "${CERT_SOURCE}" --output "${patched_infra}"
+        step1a_blob="$(save_state_snapshot "${patched_infra}" "step1a.apisix-infra.yaml")"
+        state_set STEP1A_INFRA_FILE "${STATE_DIR}/snapshots/step1a.apisix-infra.yaml"
+        state_set STEP1A_INFRA_BLOB "${step1a_blob}"
+      else
+        print_dry python3 "${PATCH_HELPER}" infra-step1 --input "<live-gitea-infra>" --cert-source "${CERT_SOURCE}" --output "<step1a-infra>"
+      fi
+      push_gitops_content narwhal-platform "${FILE_INFRA}" "${pre_infra_blob}" "${patched_infra}" \
         "feat(security): apisix-etcd mTLS certs + dual-stack listener (KISA-ETCD-02 step 1a)"
       step1a_rev="$(gitea_main_sha)"
       step1a_noop="${LAST_PUSH_NOOP}"
@@ -1468,9 +1607,6 @@ cmd_step1() {
       fi
       if (( DRY_RUN == 0 )); then
         state_set STEP1A_PUSHED_REV "${step1a_rev}"
-        printf '%s\n' "${step1a_rev}" > "${STATE_DIR}/step1a.rev"
-        printf '%s\n' "${prev_etcd_gen}" > "${STATE_DIR}/step1a.prev_gen"
-        chmod 0600 "${STATE_DIR}/step1a.rev" "${STATE_DIR}/step1a.prev_gen"
       fi
     fi
 
@@ -1522,7 +1658,25 @@ cmd_step1() {
     step1b_noop=0
     log "INFO: Step 1B already pushed (rev=${step1b_rev}); skipping push and verifying against recorded baseline gen>${prev_apisix_gen}"
   else
-    push_gitops_file apisix "${STEP1_SHA}" "${FILE_APISIX}" \
+    local pre_apisix_blob="<pre-tls-apisix-blob>" patched_apisix="<step1b-apisix>"
+    if (( DRY_RUN == 0 )); then
+      pre_apisix_blob="$(state_get PRE_TLS_APISIX_BLOB)"
+      local live_apisix live_apisix_blob step1b_blob
+      live_apisix="$(mktemp)"
+      patched_apisix="$(mktemp)"
+      CLEANUP_PATHS+=("${live_apisix}" "${patched_apisix}")
+      live_apisix_blob="$(gitea_fetch_file "${FILE_APISIX}" "${live_apisix}")"
+      if [[ "${live_apisix_blob}" != "${pre_apisix_blob}" ]]; then
+        die "Gitea drift detected for ${FILE_APISIX}: live blob ${live_apisix_blob} != expected pre-state blob ${pre_apisix_blob}; refusing Step 1B push"
+      fi
+      python3 "${PATCH_HELPER}" apisix-step1 --input "${live_apisix}" --output "${patched_apisix}"
+      step1b_blob="$(save_state_snapshot "${patched_apisix}" "step1b.apisix.yaml")"
+      state_set STEP1B_APISIX_FILE "${STATE_DIR}/snapshots/step1b.apisix.yaml"
+      state_set STEP1B_APISIX_BLOB "${step1b_blob}"
+    else
+      print_dry python3 "${PATCH_HELPER}" apisix-step1 --input "<live-gitea-apisix>" --output "<step1b-apisix>"
+    fi
+    push_gitops_content apisix "${FILE_APISIX}" "${pre_apisix_blob}" "${patched_apisix}" \
       "feat(security): switch APISIX gateway to HTTPS+mTLS etcd (KISA-ETCD-02 step 1b)"
     step1b_rev="$(gitea_main_sha)"
     step1b_noop="${LAST_PUSH_NOOP}"
@@ -1531,10 +1685,6 @@ cmd_step1() {
     fi
     if (( DRY_RUN == 0 )); then
       state_set STEP1B_PUSHED_REV "${step1b_rev}"
-      printf '%s\n' "${step1b_rev}" > "${STATE_DIR}/step1b.rev"
-      printf '%s\n' "${prev_apisix_gen}" > "${STATE_DIR}/step1b.prev_gen"
-      printf '%s\n' "${prev_apisix_cs}" > "${STATE_DIR}/step1b.prev_checksum"
-      chmod 0600 "${STATE_DIR}/step1b.rev" "${STATE_DIR}/step1b.prev_gen" "${STATE_DIR}/step1b.prev_checksum"
     fi
   fi
 
@@ -1552,11 +1702,8 @@ cmd_verify_step1() {
     prev_cs="${prev_cs:-<prev-checksum>}"
   else
     [[ -n "${target_rev}" ]] || target_rev="$(state_get STEP1B_PUSHED_REV)"
-    [[ -n "${target_rev}" ]] || { [[ -r "${STATE_DIR}/step1b.rev" ]] && target_rev="$(cat "${STATE_DIR}/step1b.rev")"; }
     [[ -n "${prev_gen}" ]] || prev_gen="$(state_get STEP1B_PREV_GEN)"
-    [[ -n "${prev_gen}" ]] || { [[ -r "${STATE_DIR}/step1b.prev_gen" ]] && prev_gen="$(cat "${STATE_DIR}/step1b.prev_gen")"; }
     [[ -n "${prev_cs}" ]] || prev_cs="$(state_get STEP1B_PREV_CHECKSUM)"
-    [[ -n "${prev_cs}" ]] || { [[ -r "${STATE_DIR}/step1b.prev_checksum" ]] && prev_cs="$(cat "${STATE_DIR}/step1b.prev_checksum")"; }
     [[ -n "${target_rev}" ]] || die "verify-step1 needs --target-rev or STEP1B_PUSHED_REV in ${STATE_FILE}"
     [[ -n "${prev_gen}" ]] || die "verify-step1 needs --prev-gen or STEP1B_PREV_GEN in ${STATE_FILE}"
   fi
@@ -1627,7 +1774,25 @@ cmd_step2() {
     step2_noop=0
     log "INFO: Step 2 already pushed (rev=${step2_rev}); skipping push and verifying against recorded baseline gen>${prev_etcd_gen}"
   else
-    push_gitops_file narwhal-platform "${STEP2_SHA}" "${FILE_INFRA}" \
+    local s1_infra_blob="<step1a-infra-blob>" patched_s2="<step2-infra>"
+    if (( DRY_RUN == 0 )); then
+      s1_infra_blob="$(state_get STEP1A_INFRA_BLOB)"
+      local live_infra live_infra_blob step2_blob
+      live_infra="$(mktemp)"
+      patched_s2="$(mktemp)"
+      CLEANUP_PATHS+=("${live_infra}" "${patched_s2}")
+      live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra}")"
+      if [[ "${live_infra_blob}" != "${s1_infra_blob}" ]]; then
+        die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected Step 1A blob ${s1_infra_blob}; refusing Step 2 push"
+      fi
+      python3 "${PATCH_HELPER}" infra-step2 --input "${live_infra}" --output "${patched_s2}"
+      step2_blob="$(save_state_snapshot "${patched_s2}" "step2.apisix-infra.yaml")"
+      state_set STEP2_INFRA_FILE "${STATE_DIR}/snapshots/step2.apisix-infra.yaml"
+      state_set STEP2_INFRA_BLOB "${step2_blob}"
+    else
+      print_dry python3 "${PATCH_HELPER}" infra-step2 --input "<live-gitea-infra>" --output "<step2-infra>"
+    fi
+    push_gitops_content narwhal-platform "${FILE_INFRA}" "${s1_infra_blob}" "${patched_s2}" \
       "fix(security): drop plain HTTP listener on apisix-etcd (KISA-ETCD-02 step 2)"
     step2_rev="$(gitea_main_sha)"
     step2_noop="${LAST_PUSH_NOOP}"
@@ -1636,9 +1801,6 @@ cmd_step2() {
     fi
     if (( DRY_RUN == 0 )); then
       state_set STEP2_PUSHED_REV "${step2_rev}"
-      printf '%s\n' "${step2_rev}" > "${STATE_DIR}/step2.rev"
-      printf '%s\n' "${prev_etcd_gen}" > "${STATE_DIR}/step2.prev_gen"
-      chmod 0600 "${STATE_DIR}/step2.rev" "${STATE_DIR}/step2.prev_gen"
     fi
   fi
 
@@ -1654,9 +1816,7 @@ cmd_verify_step2() {
     prev_gen="${prev_gen:-0}"
   else
     [[ -n "${target_rev}" ]] || target_rev="$(state_get STEP2_PUSHED_REV)"
-    [[ -n "${target_rev}" ]] || { [[ -r "${STATE_DIR}/step2.rev" ]] && target_rev="$(cat "${STATE_DIR}/step2.rev")"; }
     [[ -n "${prev_gen}" ]] || prev_gen="$(state_get STEP2_PREV_GEN)"
-    [[ -n "${prev_gen}" ]] || { [[ -r "${STATE_DIR}/step2.prev_gen" ]] && prev_gen="$(cat "${STATE_DIR}/step2.prev_gen")"; }
     [[ -n "${target_rev}" ]] || die "verify-step2 needs --target-rev or STEP2_PUSHED_REV in ${STATE_FILE}"
     [[ -n "${prev_gen}" ]] || die "verify-step2 needs --prev-gen or STEP2_PREV_GEN in ${STATE_FILE}"
   fi
@@ -1700,12 +1860,22 @@ cmd_run() {
 
 cmd_rollback_step2() {
   require_tools
-  log "=== Rollback Step 2 -> Step 1 (restore dual-stack HTTP+HTTPS on apisix-etcd) ==="
+  log "=== Rollback Step 2 -> Step 1 (restore recorded dual-stack apisix-infra.yaml) ==="
+  local step1a_file="<recorded-step1a-infra>" step1a_blob="<recorded-step1a-blob>" step2_blob="<recorded-step2-blob>"
+  if (( DRY_RUN == 0 )); then
+    step1a_file="$(state_get STEP1A_INFRA_FILE)"
+    step1a_blob="$(state_get STEP1A_INFRA_BLOB)"
+    step2_blob="$(state_get STEP2_INFRA_BLOB)"
+    verify_state_snapshot "${step1a_file}" "${step1a_blob}" "rollback-step2 target (STEP1A_INFRA)"
+    [[ "${step2_blob}" =~ ^[0-9a-f]{40}$ ]] \
+      || die "rollback-step2 requires STEP2_INFRA_BLOB recorded in ${STATE_FILE}"
+  fi
+
   local prev_etcd_gen prev_plat_rev rb_rev
   prev_etcd_gen="$(get_deploy_gen apisix-etcd)"
   prev_plat_rev="$(get_argocd_rev narwhal-platform)"
 
-  push_gitops_file narwhal-platform "${STEP1_SHA}" "${FILE_INFRA}" \
+  push_gitops_content narwhal-platform "${FILE_INFRA}" "${step2_blob}" "${step1a_file}" \
     "revert(security): restore dual-stack http+https on apisix-etcd"
   rb_rev="$(gitea_main_sha)"
   if (( DRY_RUN == 0 && LAST_PUSH_NOOP == 0 )) && [[ "${rb_rev}" == "${prev_plat_rev}" ]]; then
@@ -1731,6 +1901,20 @@ cmd_rollback_step1() {
   require_tools
   log "=== Rollback Step 1 -> Pre-TLS plain HTTP (strict ordered gates) ==="
 
+  local pre_infra_file="<recorded-pre-tls-infra>" pre_infra_blob="<recorded-pre-tls-infra-blob>"
+  local pre_apisix_file="<recorded-pre-tls-apisix>" pre_apisix_blob="<recorded-pre-tls-apisix-blob>"
+  local s1_infra_blob="<recorded-step1a-infra-blob>" s1_apisix_blob="<recorded-step1b-apisix-blob>"
+  if (( DRY_RUN == 0 )); then
+    pre_infra_file="$(state_get PRE_TLS_INFRA_FILE)"
+    pre_infra_blob="$(state_get PRE_TLS_INFRA_BLOB)"
+    pre_apisix_file="$(state_get PRE_TLS_APISIX_FILE)"
+    pre_apisix_blob="$(state_get PRE_TLS_APISIX_BLOB)"
+    s1_infra_blob="$(state_get STEP1A_INFRA_BLOB)"
+    s1_apisix_blob="$(state_get STEP1B_APISIX_BLOB)"
+    verify_state_snapshot "${pre_infra_file}" "${pre_infra_blob}" "rollback-step1 target (PRE_TLS_INFRA)"
+    verify_state_snapshot "${pre_apisix_file}" "${pre_apisix_blob}" "rollback-step1 target (PRE_TLS_APISIX)"
+  fi
+
   # Phase 1: Ensure apisix-etcd accepts plain HTTP BEFORE moving APISIX to HTTP
   if (( DRY_RUN )); then
     print_dry "# if apisix-etcd is HTTPS-only, restore dual-stack (rollback-step2) first"
@@ -1746,26 +1930,41 @@ cmd_rollback_step1() {
     fi
   fi
 
-  # Phase 2: Switch APISIX back to plain HTTP
-  local prev_apisix_gen prev_apisix_cs prev_idp_rev rb_apisix_rev
+  # Phase 2: Switch APISIX back to recorded pre-TLS plain HTTP content
+  local prev_apisix_gen prev_apisix_cs prev_idp_rev rb_apisix_rev check_prev_cs=""
   prev_apisix_gen="$(get_deploy_gen apisix)"
   prev_apisix_cs="$(get_apisix_template_checksum)"
   prev_idp_rev="$(get_argocd_rev idp-apps)"
 
-  push_gitops_file apisix "${BASE_SHA}" "${FILE_APISIX}" \
-    "revert(security): switch APISIX back to plain HTTP etcd"
-  rb_apisix_rev="$(gitea_main_sha)"
-  local check_prev_cs=""
-  if (( DRY_RUN == 0 && LAST_PUSH_NOOP == 0 )) && [[ "${rb_apisix_rev}" != "${prev_idp_rev}" ]]; then
-    wait_argocd_revision idp-apps "${rb_apisix_rev}"
+  local live_apisix_tmp live_apisix_blob=""
+  if (( DRY_RUN == 0 )); then
+    live_apisix_tmp="$(mktemp)"
+    CLEANUP_PATHS+=("${live_apisix_tmp}")
+    live_apisix_blob="$(gitea_fetch_file "${FILE_APISIX}" "${live_apisix_tmp}")"
+  fi
+
+  if (( DRY_RUN )) || [[ "${live_apisix_blob}" != "${pre_apisix_blob}" ]]; then
+    if (( DRY_RUN == 0 )) && [[ "${live_apisix_blob}" != "${s1_apisix_blob}" ]]; then
+      die "Gitea drift detected for ${FILE_APISIX}: live blob ${live_apisix_blob} != expected Step 1B blob ${s1_apisix_blob:-unset}; refusing rollback-step1 push"
+    fi
+    push_gitops_content apisix "${FILE_APISIX}" "${s1_apisix_blob}" "${pre_apisix_file}" \
+      "revert(security): switch APISIX back to plain HTTP etcd"
+    rb_apisix_rev="$(gitea_main_sha)"
+    if (( DRY_RUN == 0 && LAST_PUSH_NOOP == 0 )) && [[ "${rb_apisix_rev}" != "${prev_idp_rev}" ]]; then
+      wait_argocd_revision idp-apps "${rb_apisix_rev}"
+      wait_argocd_apisix_app "${ETCD_HTTP_URL}"
+      wait_rollout_new_generation apisix "${prev_apisix_gen}"
+      check_prev_cs="${prev_apisix_cs}"
+    elif (( DRY_RUN )); then
+      wait_argocd_revision idp-apps "${rb_apisix_rev}"
+      wait_argocd_apisix_app "${ETCD_HTTP_URL}"
+      wait_rollout_new_generation apisix "${prev_apisix_gen}"
+      check_prev_cs="${prev_apisix_cs}"
+    fi
+  else
+    log "INFO: Gitea ${FILE_APISIX} already at recorded pre-TLS blob ${pre_apisix_blob}; verifying live APISIX HTTP state"
     wait_argocd_apisix_app "${ETCD_HTTP_URL}"
-    wait_rollout_new_generation apisix "${prev_apisix_gen}"
-    check_prev_cs="${prev_apisix_cs}"
-  elif (( DRY_RUN )); then
-    wait_argocd_revision idp-apps "${rb_apisix_rev}"
-    wait_argocd_apisix_app "${ETCD_HTTP_URL}"
-    wait_rollout_new_generation apisix "${prev_apisix_gen}"
-    check_prev_cs="${prev_apisix_cs}"
+    wait_rollout_settled apisix
   fi
 
   # CRITICAL GATE: prove RUNNING APISIX config uses http:// (NOT https://)
@@ -1777,23 +1976,36 @@ cmd_rollback_step1() {
   fi
 
   # Phase 3: Remove HTTPS listener on apisix-etcd (ONLY reachable after APISIX HTTP gate passes)
-  local prev_etcd_gen prev_plat_rev rb_etcd_rev
+  local prev_etcd_gen prev_plat_rev rb_etcd_rev live_infra_tmp live_infra_blob=""
   prev_etcd_gen="$(get_deploy_gen apisix-etcd)"
   prev_plat_rev="$(get_argocd_rev narwhal-platform)"
-
-  push_gitops_file narwhal-platform "${BASE_SHA}" "${FILE_INFRA}" \
-    "revert(security): restore plain HTTP on apisix-etcd"
-  rb_etcd_rev="$(gitea_main_sha)"
-  if (( DRY_RUN == 0 && LAST_PUSH_NOOP == 0 )) && [[ "${rb_etcd_rev}" == "${prev_plat_rev}" ]]; then
-    die "rollback-step1 (etcd): Gitea main SHA did not advance past ${prev_plat_rev}"
+  if (( DRY_RUN == 0 )); then
+    live_infra_tmp="$(mktemp)"
+    CLEANUP_PATHS+=("${live_infra_tmp}")
+    live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra_tmp}")"
   fi
 
-  wait_argocd_revision narwhal-platform "${rb_etcd_rev}"
-  if (( LAST_PUSH_NOOP == 1 )); then
-    wait_rollout_settled apisix-etcd
+  if (( DRY_RUN )) || [[ "${live_infra_blob}" != "${pre_infra_blob}" ]]; then
+    if (( DRY_RUN == 0 )) && [[ "${live_infra_blob}" != "${s1_infra_blob}" ]]; then
+      die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected Step 1A blob ${s1_infra_blob:-unset}; refusing rollback-step1 push"
+    fi
+    push_gitops_content narwhal-platform "${FILE_INFRA}" "${s1_infra_blob}" "${pre_infra_file}" \
+      "revert(security): restore plain HTTP on apisix-etcd"
+    rb_etcd_rev="$(gitea_main_sha)"
+    if (( DRY_RUN == 0 && LAST_PUSH_NOOP == 0 )) && [[ "${rb_etcd_rev}" == "${prev_plat_rev}" ]]; then
+      die "rollback-step1 (etcd): Gitea main SHA did not advance past ${prev_plat_rev}"
+    fi
+    wait_argocd_revision narwhal-platform "${rb_etcd_rev}"
+    if (( LAST_PUSH_NOOP == 1 )); then
+      wait_rollout_settled apisix-etcd
+    else
+      wait_rollout_new_generation apisix-etcd "${prev_etcd_gen}"
+    fi
   else
-    wait_rollout_new_generation apisix-etcd "${prev_etcd_gen}"
+    log "INFO: Gitea ${FILE_INFRA} already at recorded pre-TLS blob ${pre_infra_blob}; verifying live etcd HTTP-only state"
+    wait_rollout_settled apisix-etcd
   fi
+
   verify_etcd_deploy_mode http-only
   probe_etcd_http pass both
   if (( DRY_RUN )) || [[ -r "${STATE_DIR}/route-codes-baseline.txt" ]]; then

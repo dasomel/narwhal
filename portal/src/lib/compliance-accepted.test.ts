@@ -9,6 +9,7 @@ import {
   ACCEPTED_RBAC_BINDING_RULES,
   ACCEPTED_RBAC_RULES,
   findUnusedAcceptanceRules,
+  loadAcceptanceRules,
   matchBenchmarkException,
   matchConfigAuditException,
   matchInfraException,
@@ -417,6 +418,51 @@ describe("allowlist integrity and docs parity", () => {
     }))
     expect(docInfraRows).toEqual(codeInfraRows)
 
+    const codeBindingRows = ACCEPTED_RBAC_BINDING_RULES.map((r) => ({
+      binding: `${r.kind}/${r.name}`,
+      roleRef: `${r.roleRefKind}/${r.roleRefName}`,
+      subjects: r.subjects.map((s) => (s.kind === "ServiceAccount" ? `${s.kind}/${s.namespace}/${s.name}` : `${s.kind}/${s.name}`)).join(", ") || "(none)",
+      requireBootstrapMetadata: String(r.requireBootstrapMetadata),
+      checks: Array.from(r.checks).map(normalizeCheckId).sort(),
+      cls: String(r.class),
+      reason: r.reason,
+    }))
+    // Re-parse 7-column binding table directly so columns and JSON order stay exact
+    const lines = markdown.split("\n")
+    const bIdx = lines.findIndex((l) => l.trim() === "### RBAC bootstrap binding allowlist")
+    const parsedBindingRows: Array<{
+      binding: string
+      roleRef: string
+      subjects: string
+      requireBootstrapMetadata: string
+      checks: string[]
+      cls: string
+      reason: string
+    }> = []
+    let inTable = false
+    for (let i = bIdx + 1; i < lines.length; i++) {
+      const trimmed = lines[i].trim()
+      if (trimmed.startsWith("#")) break
+      if (!trimmed.startsWith("|")) {
+        if (inTable && trimmed.length === 0) break
+        continue
+      }
+      inTable = true
+      const cells = trimmed.slice(1, -1).split("|").map((c) => c.trim())
+      if (cells[0] === "binding" || /^-+$/.test(cells[0])) continue
+      expect(cells).toHaveLength(7)
+      parsedBindingRows.push({
+        binding: cells[0],
+        roleRef: cells[1],
+        subjects: cells[2],
+        requireBootstrapMetadata: cells[3],
+        checks: cells[4].split(",").map((c) => normalizeCheckId(c)).filter(Boolean).sort(),
+        cls: cells[5],
+        reason: cells[6],
+      })
+    }
+    expect(parsedBindingRows).toEqual(codeBindingRows)
+
     // Parity for ReplicaSet ownership & residual-risk section (narwhal#727)
     expect(markdown).toContain("grants read-only `get`/`list` access on `apps` `replicasets`")
     expect(markdown).toContain("spec.replicas == 0")
@@ -441,14 +487,72 @@ describe("allowlist integrity and docs parity", () => {
   })
 
   it("validates exact RBAC bootstrap binding acceptance rules and requires metadata, checks, and subjects", () => {
-    expect(ACCEPTED_RBAC_BINDING_RULES.length).toBeGreaterThanOrEqual(44)
+    expect(ACCEPTED_RBAC_BINDING_RULES.length).toBeGreaterThanOrEqual(45)
     for (const rule of ACCEPTED_RBAC_BINDING_RULES) {
       expect(rule.owner.trim().length).toBeGreaterThan(0)
       expect(rule.reviewedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
       expect(rule.checks.size).toBeGreaterThan(0)
       expect(Array.isArray(rule.subjects)).toBe(true)
       expect(en[rule.reasonKey]).toBe(rule.reason)
+      expect(ko[rule.reasonKey]).toMatch(/[\uAC00-\uD7A3]/)
+      if (!rule.requireBootstrapMetadata) {
+        expect(rule.subjects.length).toBeGreaterThan(0)
+      }
     }
+    expect(
+      matchRbacBindingException({
+        kind: "ClusterRoleBinding",
+        namespace: "",
+        name: "kubeadm:cluster-admins",
+        roleRefKind: "ClusterRole",
+        roleRefName: "cluster-admin",
+        subjects: [{ kind: "Group", name: "kubeadm:cluster-admins" }],
+        checkIds: ["KSV111"],
+      }),
+    ).toMatchObject({
+      ruleId: "rbac-binding:cluster:ClusterRoleBinding:kubeadm:cluster-admins:accept",
+      reasonKey: "compliance.acceptedReason.kubeadmAdminBindings",
+    })
+    // KISA paths pass requireBootstrapRule: true and must NOT accept requireBootstrapMetadata: false rules
+    expect(
+      matchRbacBindingException({
+        kind: "ClusterRoleBinding",
+        namespace: "",
+        name: "kubeadm:cluster-admins",
+        roleRefKind: "ClusterRole",
+        roleRefName: "cluster-admin",
+        subjects: [{ kind: "Group", name: "kubeadm:cluster-admins" }],
+        checkIds: ["KSV111"],
+        requireBootstrapRule: true,
+      }),
+    ).toBeNull()
+    // Loader rejects requireBootstrapMetadata: false without exact non-empty subjects
+    expect(() =>
+      loadAcceptanceRules({
+        schemaVersion: 1,
+        configAudit: [],
+        rbac: [],
+        infra: [],
+        rbacBindings: [
+          {
+            id: "rbac-binding:cluster:ClusterRoleBinding:bad:accept",
+            scope: "cluster",
+            namespace: "",
+            kind: "ClusterRoleBinding",
+            name: "bad",
+            roleRefKind: "ClusterRole",
+            roleRefName: "cluster-admin",
+            requireBootstrapMetadata: false,
+            checks: ["KSV111"],
+            subjects: [],
+            class: "accept",
+            reasonKey: "compliance.acceptedReason.kubeadmAdminBindings",
+            owner: "test",
+            reviewedAt: "2026-11-28",
+          },
+        ],
+      }),
+    ).toThrow(/requireBootstrapMetadata=false/)
     expect(
       matchRbacBindingException({
         kind: "ClusterRoleBinding",

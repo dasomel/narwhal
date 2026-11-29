@@ -295,7 +295,7 @@ function assertCommonRuleFields(raw: RawRuleEntry, seenIds: Set<string>): {
 
 const BENCHMARK_CONTROL_ID_RE = /^\d+(?:\.\d+)+$/
 
-function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
+export function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
   configAudit: readonly AcceptedConfigAuditRule[]
   rbac: readonly AcceptedRbacRule[]
   rbacBindings: readonly AcceptedRbacBindingRule[]
@@ -443,6 +443,12 @@ function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
     }
     if (raw.class !== "accept" && raw.class !== "upstream") {
       throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: class must be "accept" or "upstream"`)
+    }
+    if (!raw.requireBootstrapMetadata && subjects.length === 0) {
+      throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: requireBootstrapMetadata=false requires explicit non-empty subjects`)
+    }
+    if (!raw.requireBootstrapMetadata && raw.reasonKey === "compliance.acceptedReason.verifiedBootstrap") {
+      throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: verifiedBootstrap rule must set requireBootstrapMetadata=true`)
     }
     if (!raw.reasonKey.startsWith("compliance.acceptedReason.") || !(raw.reasonKey in en)) {
       throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: unknown reasonKey "${raw.reasonKey}"`)

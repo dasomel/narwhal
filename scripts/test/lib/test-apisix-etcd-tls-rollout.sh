@@ -132,6 +132,18 @@ case "${verb}" in
         fi
         exit 0 ;;
       application)
+        resolve_app_health() {
+          local a="$1" cur_sha="" heal_after=""
+          heal_after="$(read_kv "app_heal_after_sha_${a}" "")"
+          if [[ -n "${heal_after}" && -n "${GITEA_REMOTE_URL:-}" ]]; then
+            cur_sha="$(git ls-remote "${GITEA_REMOTE_URL}" refs/heads/main | awk '{print $1}')"
+            if [[ "${cur_sha}" != "${heal_after}" ]]; then
+              printf 'Healthy'
+              return 0
+            fi
+          fi
+          read_kv "app_health_${a}" "Healthy"
+        }
         if [[ "${full_args}" == *"jsonpath={.status.sync.revision} {.status.sync.status} {.status.health.status}"* ]]; then
           rev_mode="$(read_kv "app_rev_mode_${name}" "follow_git")"
           if [[ "${rev_mode}" == "follow_git" && -n "${GITEA_REMOTE_URL:-}" ]]; then
@@ -140,7 +152,7 @@ case "${verb}" in
             rev="$(read_kv "app_rev_${name}" "0000000000000000000000000000000000000000")"
           fi
           sync="$(read_kv "app_sync_${name}" "Synced")"
-          health="$(read_kv "app_health_${name}" "Healthy")"
+          health="$(resolve_app_health "${name}")"
           printf '%s %s %s\n' "${rev}" "${sync}" "${health}"
         elif [[ "${full_args}" == *"jsonpath={.status.sync.revision}"* ]]; then
           prev_mode="$(read_kv "app_prev_rev_mode_${name}" "fixed")"
@@ -152,11 +164,11 @@ case "${verb}" in
           printf '%s\n' "${rev}"
         elif [[ "${full_args}" == *"valuesObject"* ]]; then
           sync="$(read_kv "app_sync_${name}" "Synced")"
-          health="$(read_kv "app_health_${name}" "Healthy")"
+          health="$(resolve_app_health "${name}")"
           host="$(read_kv "apisix_app_host" "https://apisix-etcd.platform-system.svc.cluster.local:2379")"
           printf '%s %s %s\n' "${sync}" "${health}" "${host}"
         elif [[ "${full_args}" == *"jsonpath={.status.sync.status} {.status.health.status}"* ]]; then
-          printf '%s %s\n' "$(read_kv "app_sync_${name}" "Synced")" "$(read_kv "app_health_${name}" "Healthy")"
+          printf '%s %s\n' "$(read_kv "app_sync_${name}" "Synced")" "$(resolve_app_health "${name}")"
         else
           printf 'application.argoproj.io/%s\n' "${name}"
         fi
@@ -1220,6 +1232,61 @@ grep -q "rollback-step1 pre-check failed" "${CASE_DIR}/out" || fail "missing Dep
 [[ "$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)" == "${BEFORE_SHA}" ]] \
   || fail "rollback-step1 pushed despite Deployment-vs-Gitea blob mismatch!"
 pass "rollback-step1 refuses when ArgoCD is OutOfSync, revision lags Gitea main, or live Deployment disagrees with Gitea blob"
+
+# 18b. Round 3 N1 (HIGH): rollback proceeds when apps are Synced + Degraded/Progressing, still refuses on blob drift
+new_case rollback_step2_tolerates_degraded
+seed_step2_complete_state
+BEFORE_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+printf '1' > "${STUB_STATE}/etcd_cmd_follow_git"
+printf '7' > "${STUB_STATE}/apisix-etcd_gen"
+printf '8' > "${STUB_STATE}/apisix-etcd_poll_gen"
+printf 'Degraded' > "${STUB_STATE}/app_health_narwhal-platform"
+printf '%s' "${BEFORE_SHA}" > "${STUB_STATE}/app_heal_after_sha_narwhal-platform"
+run_rollout rollback-step2 >"${CASE_DIR}/out" 2>&1 || fail "rollback-step2 should proceed when narwhal-platform is Synced+Degraded"
+grep -q "tolerating Application/devtools/narwhal-platform health=Degraded" "${CASE_DIR}/out" || fail "missing Degraded tolerance log in rollback-step2"
+[[ "$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main:charts/narwhal-platform/templates/apisix-infra.yaml)" == "${S1_INFRA_BLOB}" ]] \
+  || fail "rollback-step2 while Degraded did not restore S1_INFRA_BLOB"
+
+new_case rollback_step1_tolerates_degraded_progressing
+seed_step2_preconditions
+BEFORE_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+printf '1' > "${STUB_STATE}/etcd_cmd_follow_git"
+printf 'http://apisix-etcd.platform-system.svc.cluster.local:2379' > "${STUB_STATE}/apisix_app_host"
+printf '7' > "${STUB_STATE}/apisix_gen"
+printf '8' > "${STUB_STATE}/apisix_poll_gen"
+printf '7' > "${STUB_STATE}/apisix-etcd_gen"
+printf '8' > "${STUB_STATE}/apisix-etcd_poll_gen"
+printf '1111' > "${STUB_STATE}/apisix_checksum_before"
+printf '2222' > "${STUB_STATE}/apisix_checksum_after"
+printf '%s' "${APISIX_HTTP_CFG}" > "${STUB_STATE}/apisix_running_config"
+printf 'Degraded' > "${STUB_STATE}/app_health_narwhal-platform"
+printf 'Progressing' > "${STUB_STATE}/app_health_idp-apps"
+printf 'Degraded' > "${STUB_STATE}/app_health_apisix"
+printf '%s' "${BEFORE_SHA}" > "${STUB_STATE}/app_heal_after_sha_narwhal-platform"
+printf '%s' "${BEFORE_SHA}" > "${STUB_STATE}/app_heal_after_sha_idp-apps"
+printf '%s' "${BEFORE_SHA}" > "${STUB_STATE}/app_heal_after_sha_apisix"
+run_rollout rollback-step1 >"${CASE_DIR}/out" 2>&1 || fail "rollback-step1 should proceed when apps are Synced + Degraded/Progressing"
+grep -q "tolerating Application/devtools/apisix health=Degraded" "${CASE_DIR}/out" || fail "missing apisix Degraded tolerance log"
+[[ "$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main:charts/narwhal-platform/templates/apisix-infra.yaml)" == "${PRE_INFRA_BLOB}" ]] \
+  || fail "rollback-step1 while Degraded did not restore PRE_INFRA_BLOB"
+[[ "$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main:charts/narwhal-apps/templates/apisix.yaml)" == "${PRE_APISIX_BLOB}" ]] \
+  || fail "rollback-step1 while Degraded did not restore PRE_APISIX_BLOB"
+
+new_case rollback_degraded_still_refuses_drift
+seed_step2_preconditions
+drifted_apx="${CASE_DIR}/drifted-degraded-apisix.yaml"
+cp "${FIXTURE_DIR}/s1-apisix.yaml" "${drifted_apx}"
+printf '# drift while degraded\n' >> "${drifted_apx}"
+gitea_commit_files "${GITEA_REMOTE_URL}" "" "${drifted_apx}" "drift while degraded"
+DRIFT_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+printf 'Degraded' > "${STUB_STATE}/app_health_apisix"
+if run_rollout rollback-step1 >"${CASE_DIR}/out" 2>&1; then
+  fail "rollback-step1 while Degraded must still refuse on Gitea blob drift"
+fi
+grep -q "Gitea drift detected" "${CASE_DIR}/out" || fail "missing Gitea drift refusal while Degraded"
+[[ "$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)" == "${DRIFT_SHA}" ]] \
+  || fail "rollback-step1 while Degraded pushed despite blob drift!"
+pass "rollback-step2 and rollback-step1 proceed when ArgoCD apps are Synced+Degraded/Progressing, and still refuse on blob drift"
 
 # 19. Mutation-style self-checks (skipped on recursive sub-runs)
 if [[ "${ROLLOUT_MUTATION_SUBRUN:-0}" != "1" ]]; then

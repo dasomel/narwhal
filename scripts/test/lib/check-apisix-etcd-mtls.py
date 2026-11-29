@@ -437,6 +437,13 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
         errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must pass Gitea auth via curl -K - stdin")
     if "|| printf '000'" in rollout_sh:
         errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must never concatenate curl -w output with || printf '000'")
+    rb_fn = re.search(r"require_argocd_converged_to_gitea\(\)\s*\{.*?\n\}", rollout_sh, flags=re.S)
+    if not rb_fn:
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh missing require_argocd_converged_to_gitea() body")
+    elif '"${health}" == "Healthy"' in rb_fn.group(0):
+        errors.append(
+            "scripts/ops/apisix-etcd-tls-rollout.sh require_argocd_converged_to_gitea() must tolerate Degraded/Progressing health (gate on Synced + revision/blob only)"
+        )
     for line in rollout_sh.splitlines():
         if "delete apisixroute" in line and "--timeout=" not in line:
             errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh kubectl delete apisixroute missing --timeout=: {line.strip()}")
@@ -595,6 +602,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("reintroduce BASE_SHA default in rollout script", "rollout_sh", 'CERT_SOURCE="${CERT_SOURCE:-${REPO_ROOT}/gitops/${FILE_INFRA}}"', 'BASE_SHA="${BASE_SHA:-c266e85b}"\nCERT_SOURCE="${CERT_SOURCE:-${REPO_ROOT}/gitops/${FILE_INFRA}}"'),
     ("reintroduce curl -u argv auth in rollout script", "rollout_sh", 'curl -sf -m 15 -K - "http://127.0.0.1:${GITEA_PF_PORT}${api_path}"', 'curl -sf -m 15 -u "gitea-admin:${pw}" "http://127.0.0.1:${GITEA_PF_PORT}${api_path}"'),
     ("drop require_argocd_converged_to_gitea from rollout script", "rollout_sh", "require_argocd_converged_to_gitea()", "require_argocd_skipped()"),
+    ("block rollback on Degraded ArgoCD health in rollout script", "rollout_sh", '[[ "${sync}" == "Synced" && "${rev}" == "${gitea_head}" ]]', '[[ "${sync}" == "Synced" && "${health}" == "Healthy" && "${rev}" == "${gitea_head}" ]]'),
     ("drop push_gitops_content blob guard from rollout script", "rollout_sh", "push_gitops_content()", "push_gitops_blind()"),
     ("drop verify_pf_listener_pid from rollout script", "rollout_sh", "verify_pf_listener_pid()", "verify_pf_skipped()"),
     ("drop patch_infra_step1 from hunk patcher", "patch_py", "def patch_infra_step1(", "def patch_infra_removed("),

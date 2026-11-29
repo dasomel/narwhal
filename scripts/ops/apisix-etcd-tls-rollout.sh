@@ -1858,16 +1858,16 @@ cmd_run() {
   esac
 }
 
-# D-ETCD-MTLS-ROLLBACK-CONVERGED: refuse rollback decisions when ArgoCD is out-of-sync,
-# unhealthy, or lagging live Gitea main HEAD, and cross-check live Deployment mode against
-# the live Gitea file blob before pushing so rollback never acts on mid-sync/drifted state.
-# Cost: requires ArgoCD Synced/Healthy at Gitea HEAD before automated rollback;
-# escape hatch: reconcile or inspect ArgoCD/Gitea drift first.
+# D-ETCD-MTLS-ROLLBACK-CONVERGED: gate rollback on Gitea blob equality + ArgoCD Synced at
+# live Gitea main HEAD, intentionally tolerating Degraded/Progressing health because rollback
+# is needed when Step 1B/2 degrades APISIX or etcd. Still refuses OutOfSync, revision lag,
+# or unknown/drifted Gitea blobs. Cost: requires ArgoCD Synced at Gitea HEAD before automated
+# rollback; escape hatch: manual drift/recovery steps in docs/runbooks/apisix-etcd-tls.md.
 require_argocd_converged_to_gitea() {
   local gitea_head="$1"
   shift
   if (( DRY_RUN )); then
-    print_dry "# assert ArgoCD apps ($*) Synced/Healthy and revision == live Gitea main (${gitea_head})"
+    print_dry "# assert ArgoCD apps ($*) Synced at live Gitea main (${gitea_head}) (tolerating Degraded/Progressing health)"
     return 0
   fi
   local app raw rev sync health
@@ -1877,18 +1877,21 @@ require_argocd_converged_to_gitea() {
         -o jsonpath='{.status.sync.status} {.status.health.status}')"
       sync=""; health=""
       read -r sync health <<< "${raw}"
-      [[ "${sync}" == "Synced" && "${health}" == "Healthy" ]] \
-        || die "rollback pre-check failed: Application/${NS_ARGOCD}/${app} is not Synced/Healthy (sync=${sync:-none} health=${health:-none})"
+      [[ "${sync}" == "Synced" ]] \
+        || die "rollback pre-check failed: Application/${NS_ARGOCD}/${app} is not Synced (sync=${sync:-none} health=${health:-none})"
     else
       raw="$(kctl -n "${NS_ARGOCD}" get application "${app}" \
         -o jsonpath='{.status.sync.revision} {.status.sync.status} {.status.health.status}')"
       rev=""; sync=""; health=""
       read -r rev sync health <<< "${raw}"
-      [[ "${sync}" == "Synced" && "${health}" == "Healthy" && "${rev}" == "${gitea_head}" ]] \
+      [[ "${sync}" == "Synced" && "${rev}" == "${gitea_head}" ]] \
         || die "rollback pre-check failed: Application/${NS_ARGOCD}/${app} not converged to live Gitea main ${gitea_head} (rev=${rev:-none} sync=${sync:-none} health=${health:-none})"
     fi
+    if [[ "${health}" != "Healthy" ]]; then
+      log "INFO: rollback pre-check tolerating Application/${NS_ARGOCD}/${app} health=${health:-none} (sync=${sync})"
+    fi
   done
-  log "PASS: rollback pre-check verified ArgoCD ($*) Synced/Healthy at live Gitea main ${gitea_head}"
+  log "PASS: rollback pre-check verified ArgoCD ($*) Synced at live Gitea main ${gitea_head}"
 }
 
 cmd_rollback_step2() {

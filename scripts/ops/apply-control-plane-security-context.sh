@@ -102,15 +102,27 @@ tmpdir=/etc/kubernetes/.narwhal-tmp
 action="$1"
 
 # Create only absent directories (0700); never re-chmod a pre-existing one (e.g. /etc/kubernetes/patches).
+# D-CP-DIR-TRUST: an existing dir must be a real root-owned dir without group/other write, else fail closed
+# (a writable .narwhal-tmp would let a non-root user swap the candidate before the root mv). Escape: fix the dir by hand.
 ensure_dir() {
-  local d
+  local d st
   for d in "$@"; do
-    [[ -d "$d" ]] || install -d -o root -g root -m 700 "$d"
+    if [[ -e "$d" || -L "$d" ]]; then
+      if [[ -L "$d" || ! -d "$d" ]]; then echo "refusing: $d is a symlink or not a directory" >&2; return 1; fi
+      st=$(stat -c '%u %a' "$d")
+      if [[ "${st%% *}" != 0 ]] || (( 8#${st##* } & 8#022 )); then
+        echo "refusing: $d must be owned by root without group/other write (found uid/mode $st)" >&2
+        return 1
+      fi
+    else
+      install -d -o root -g root -m 700 "$d"
+    fi
   done
 }
 
 # st_dev of a path, or of its parent when it does not exist yet (keeps check-rollback side-effect free).
 dev_of() {
+  [[ ! -L "$1" ]] || { echo "refusing: $1 is a symlink" >&2; return 1; }
   if [[ -e "$1" ]]; then stat -c %d "$1"; else stat -c %d "$(dirname "$1")"; fi
 }
 
@@ -159,6 +171,7 @@ case "$action" in
     shift
     find_crictl >/dev/null || find_ctr >/dev/null || { echo "neither crictl nor ctr found on target node" >&2; exit 1; }
     command -v curl >/dev/null 2>&1 || { echo "curl not found on target node" >&2; exit 1; }
+    command -v timeout >/dev/null 2>&1 || { echo "timeout not found on target node" >&2; exit 1; }
     for req_comp in "$@"; do
       if [[ "$req_comp" == etcd ]]; then
         for cert_path in /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/etcd/healthcheck-client.crt /etc/kubernetes/pki/etcd/healthcheck-client.key; do
@@ -179,6 +192,10 @@ case "$action" in
     ;;
   has-patch-backup)
     [[ ( -f "$2/patches/$3" && ! -L "$2/patches/$3" ) || ( -f "$2/patches/$3.absent" && ! -L "$2/patches/$3.absent" ) ]]
+    exit $?
+    ;;
+  manifest-matches)
+    [[ -f "$3/$2.yaml" && ! -L "$3/$2.yaml" && -f "$manifest_dir/$2.yaml" ]] && cmp -s "$3/$2.yaml" "$manifest_dir/$2.yaml"
     exit $?
     ;;
   patch-matches)
@@ -561,18 +578,37 @@ done
 for mapping in "${NODES[@]}"; do
   NODE=${mapping%%=*}; HOST=${mapping#*=}
   if [[ -n "$ROLLBACK" ]]; then
-    remote check-prereqs "${REVERSE_COMPONENTS[@]}"
+    # Treat only exit 1 as "absent"; any other code (ssh 255, sudo, ...) is a probe failure, never a skip.
+    rb_probe() { local rc=0; remote "$@" || rc=$?; ((rc <= 1)) && return "$rc"; return 2; }
+    prereq_comps=()
+    for comp in "${REVERSE_COMPONENTS[@]}"; do
+      if [[ "$comp" == etcd ]] && ((${#SELECTED_COMPONENTS[@]} == 0)); then
+        has_m=0; rb_probe has-backup "$ROLLBACK" etcd || has_m=$?
+        has_p=0; rb_probe has-patch-backup "$ROLLBACK" "etcd+strategic.yaml" || has_p=$?
+        # No etcd backup: do not demand etcd healthcheck certs (probe failure keeps etcd, fail-safe).
+        ((has_m == 1 && has_p == 1)) && continue
+      fi
+      prereq_comps+=("$comp")
+    done
+    remote check-prereqs "${prereq_comps[@]+"${prereq_comps[@]}"}"
     patch_mode=$(remote check-rollback "$ROLLBACK" "${REVERSE_COMPONENTS[@]}")
     if [[ "$patch_mode" == legacy-no-patches ]]; then
       echo "WARNING: $ROLLBACK has no patch backups (backup dir from an older run); refusing to touch /etc/kubernetes/patches" >&2
     fi
     rb_failed=0
     for comp in "${REVERSE_COMPONENTS[@]}"; do
-      if remote has-backup "$ROLLBACK" "$comp"; then
+      has_m=0; rb_probe has-backup "$ROLLBACK" "$comp" || has_m=$?
+      if ((has_m == 2)); then
+        echo "ROLLBACK FAILED: $NODE/$comp (backup probe failed)" >&2
+        rb_failed=1
+      elif ((has_m == 0)); then
         # Keep going after a failed component so every remaining manifest and patch is still restored.
+        # Re-run after a partial rollback: an already-restored manifest is not rewritten, kubelet does not
+        # restart it, so health must not require a new container ID (empty pre_restore_cid).
         if fetch "$ROLLBACK/$comp.yaml" > "$WORK/restore-$comp.yaml" &&
-          pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true) &&
-          remote restore "$comp" "$ROLLBACK" &&
+          { if remote manifest-matches "$comp" "$ROLLBACK"; then pre_restore_cid=""; restore_needed=0
+            else pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true); restore_needed=1; fi; } &&
+          { ((restore_needed == 0)) || remote restore "$comp" "$ROLLBACK"; } &&
           wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then
           report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
           echo "restored and healthy: $NODE/$comp"
@@ -581,7 +617,14 @@ for mapping in "${NODES[@]}"; do
           rb_failed=1
         fi
       fi
-      if [[ "$patch_mode" == restore-patches ]] && remote has-patch-backup "$ROLLBACK" "$comp+strategic.yaml"; then
+      has_p=1
+      if [[ "$patch_mode" == restore-patches ]]; then
+        has_p=0; rb_probe has-patch-backup "$ROLLBACK" "$comp+strategic.yaml" || has_p=$?
+      fi
+      if ((has_p == 2)); then
+        echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml (backup probe failed)" >&2
+        rb_failed=1
+      elif ((has_p == 0)); then
         if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$ROLLBACK"); then
           echo "patch $patch_action: $NODE/$comp+strategic.yaml"
         else

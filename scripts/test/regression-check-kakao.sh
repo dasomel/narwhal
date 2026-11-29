@@ -3653,6 +3653,9 @@ PYEOF'
   # R430 (lane CA): disable unused Cilium Gateway API; pin measured Alloy ClusterRole failure acceptance.
   check R430 "Cilium Gateway API and TLS Secret sync disabled in bootstrap/overlay; exact Alloy operator KSV041 ClusterRole acceptance; 6 mutations (lane CA)" \
     python3 scripts/test/lib/check-rbac-cilium-alloy-secrets.py --mutation-verify
+  # R431 (D-CILIUM-OP-RUNDIR): mount writable /var/run/cilium emptyDir in non-root cilium-operator across bootstrap and reconcile overlay.
+  check R431 "cilium-operator mounts 16Mi emptyDir at /var/run/cilium for non-root 10100 Hive shell.sock in bootstrap and reconcile overlay; 14 mutations (D-CILIUM-OP-RUNDIR)" \
+    python3 scripts/test/lib/check-cilium-operator-shell-sock.py --mutation-verify
 }
 
 #=========================================

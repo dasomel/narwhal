@@ -118,6 +118,13 @@ case "${CNI_PLUGIN}" in
       # Cost: envoy keeps explicit /sys/fs/bpf hostPath mount because upstream cilium-envoy/daemonset.yaml
       # gates bpf-maps on bpf.autoMount.enabled; envoy sets runAsUser=0 alongside runAsGroup=10100 because
       # containerd rejects runAsGroup without runAsUser. Escape: revert the securityContext/autoMount flags.
+      # D-CILIUM-OP-RUNDIR: chart 1.19.4 omits /var/run/cilium on cilium-operator; scratch image
+      # rootfs has 0:0 0755 /var/run so non-root 10100 silently fails os.MkdirAll("/var/run/cilium")
+      # and shell.listener fails bind(shell.sock) with ENOENT. Mount a bounded emptyDir via chart
+      # extraVolumes/extraVolumeMounts instead of extraArgs --shell-sock-path="" (no chart value
+      # disables shell, and keeping it preserves cilium-operator-generic shell / sysdump).
+      # Cost: 16Mi-bounded pod-local emptyDir (sizeLimit also avoids Helm --set emptyDir={} list
+      # coercion); escape hatch: drop extraVolumes/extraVolumeMounts or set --shell-sock-path="".
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \
       "${topology_args[@]+"${topology_args[@]}"}" \
@@ -155,6 +162,10 @@ case "${CNI_PLUGIN}" in
       --set operator.podSecurityContext.runAsNonRoot=true \
       --set operator.podSecurityContext.runAsUser=10100 \
       --set operator.podSecurityContext.runAsGroup=10100 \
+      --set "operator.extraVolumes[0].name=cilium-run" \
+      --set "operator.extraVolumes[0].emptyDir.sizeLimit=16Mi" \
+      --set "operator.extraVolumeMounts[0].name=cilium-run" \
+      --set "operator.extraVolumeMounts[0].mountPath=/var/run/cilium" \
       --set image.useDigest=false \
       --set operator.image.useDigest=false \
       --set envoy.image.useDigest=false \

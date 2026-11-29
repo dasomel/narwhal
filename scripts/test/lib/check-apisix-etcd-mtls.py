@@ -444,6 +444,15 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
         errors.append(
             "scripts/ops/apisix-etcd-tls-rollout.sh require_argocd_converged_to_gitea() must tolerate Degraded/Progressing health (gate on Synced + revision/blob only)"
         )
+    grp = re.search(r"\nget_running_pod\(\)\s*\{.*?\n\}\n", rollout_sh, flags=re.S)
+    if not grp:
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh missing get_running_pod() body")
+    else:
+        for needle in ('if m.get("deletionTimestamp") or', "deployment.kubernetes.io/revision", 'if (m.get("labels") or {}).get("pod-template-hash") in hashes:'):
+            if needle not in grp.group(0):
+                errors.append(
+                    f"scripts/ops/apisix-etcd-tls-rollout.sh get_running_pod() must only return a Ready, non-terminating pod of the current ReplicaSet (missing {needle!r})"
+                )
     for line in rollout_sh.splitlines():
         if "delete apisixroute" in line and "--timeout=" not in line:
             errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh kubectl delete apisixroute missing --timeout=: {line.strip()}")
@@ -605,6 +614,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("block rollback on Degraded ArgoCD health in rollout script", "rollout_sh", '[[ "${sync}" == "Synced" && "${rev}" == "${gitea_head}" ]]', '[[ "${sync}" == "Synced" && "${health}" == "Healthy" && "${rev}" == "${gitea_head}" ]]'),
     ("drop push_gitops_content blob guard from rollout script", "rollout_sh", "push_gitops_content()", "push_gitops_blind()"),
     ("drop verify_pf_listener_pid from rollout script", "rollout_sh", "verify_pf_listener_pid()", "verify_pf_skipped()"),
+    ("let get_running_pod return terminating pods", "rollout_sh", 'if m.get("deletionTimestamp") or', 'if False or'),
+    ("let get_running_pod ignore the current ReplicaSet", "rollout_sh", 'if (m.get("labels") or {}).get("pod-template-hash") in hashes:', 'if True:'),
     ("drop patch_infra_step1 from hunk patcher", "patch_py", "def patch_infra_step1(", "def patch_infra_removed("),
     ("drop R400 wiring", "reg", "check R400 ", "check R9999 "),
 ]

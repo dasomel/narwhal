@@ -380,20 +380,52 @@ require_tools() {
   [[ -x "${RECOVER_SCRIPT}" ]] || die "missing recover-apisix-resource-sync.sh at ${RECOVER_SCRIPT}"
 }
 
+# Return a Ready, non-terminating pod of the Deployment's CURRENT ReplicaSet (revision annotation match).
+# Polls (bounded by POLL_ATTEMPTS) so a rollout still replacing old pods never yields a terminating old-RS pod.
 get_running_pod() {
-  local label="$1"
+  local label="$1" deploy="$2"
   if (( DRY_RUN )); then
     printf '<pod:%s>\n' "${label}"
     return 0
   fi
-  local pod
-  pod="$(kctl -n "${NS_PLATFORM}" get pod -l "${label}" --field-selector=status.phase=Running \
-    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  if [[ -z "${pod}" ]]; then
-    pod="$(kctl -n "${NS_PLATFORM}" get pod -l "${label}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  fi
-  [[ -n "${pod}" ]] || die "no pod found in ${NS_PLATFORM} for selector ${label}"
-  printf '%s\n' "${pod}"
+  local i rev pods_json rs_json pod
+  for i in $(seq 1 "${POLL_ATTEMPTS}"); do
+    rev="$(kctl -n "${NS_PLATFORM}" get deploy "${deploy}" \
+      -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || true)"
+    pods_json="$(kctl -n "${NS_PLATFORM}" get pod -l "${label}" -o json 2>/dev/null || true)"
+    rs_json="$(kctl -n "${NS_PLATFORM}" get rs -l "${label}" -o json 2>/dev/null || true)"
+    pod="$(REV="${rev}" PODS="${pods_json}" RSS="${rs_json}" python3 - <<'PY' 2>/dev/null || true
+import json, os
+try:
+    rev = os.environ["REV"]
+    pods = json.loads(os.environ["PODS"])["items"]
+    rss = json.loads(os.environ["RSS"])["items"]
+except Exception:
+    raise SystemExit(0)
+hashes = {
+    (r["metadata"].get("labels") or {}).get("pod-template-hash")
+    for r in rss
+    if rev and (r["metadata"].get("annotations") or {}).get("deployment.kubernetes.io/revision") == rev
+    }
+hashes.discard(None)
+for p in pods:
+    m, st = p["metadata"], p.get("status", {})
+    ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in st.get("conditions", []))
+    if m.get("deletionTimestamp") or st.get("phase") != "Running" or not ready:
+        continue
+    if (m.get("labels") or {}).get("pod-template-hash") in hashes:
+        print(m["name"])
+        break
+PY
+)"
+    if [[ -n "${pod}" ]]; then
+      printf '%s\n' "${pod}"
+      return 0
+    fi
+    log "  waiting for a Ready pod of Deployment/${deploy} current ReplicaSet (${i}/${POLL_ATTEMPTS})..."
+    sleep_poll
+  done
+  die "no Ready, non-terminating pod of Deployment/${deploy} current ReplicaSet (selector ${label}) after ${POLL_ATTEMPTS} attempts"
 }
 
 get_deploy_gen() {
@@ -818,7 +850,7 @@ probe_etcd_http() {
 
   local etcd_pod="" apisix_pod="" out="" rc=0
   if [[ "${scope}" == "etcd" || "${scope}" == "both" ]]; then
-    etcd_pod="$(get_running_pod "app=apisix-etcd")"
+    etcd_pod="$(get_running_pod "app=apisix-etcd" apisix-etcd)"
     if (( DRY_RUN )); then
       print_dry "# probe_etcd_http (expect=${expect}) inside pod/${etcd_pod} -c ${ETCD_CONTAINER}"
       kctl -n "${NS_PLATFORM}" exec "${etcd_pod}" -c "${ETCD_CONTAINER}" -- \
@@ -838,7 +870,7 @@ probe_etcd_http() {
   fi
 
   if [[ "${scope}" == "apisix" || "${scope}" == "both" ]]; then
-    apisix_pod="$(get_running_pod "app.kubernetes.io/name=apisix")"
+    apisix_pod="$(get_running_pod "app.kubernetes.io/name=apisix" apisix)"
     if (( DRY_RUN )); then
       print_dry "# probe_etcd_http (expect=${expect}) inside pod/${apisix_pod} -c ${APISIX_CONTAINER}"
       apisix_resty_etcd_request "${apisix_pod}" http
@@ -865,7 +897,7 @@ probe_etcd_mtls() {
   local scope="${1:-both}"
   local etcd_pod="" apisix_pod="" out="" rc=0
 
-  etcd_pod="$(get_running_pod "app=apisix-etcd")"
+  etcd_pod="$(get_running_pod "app=apisix-etcd" apisix-etcd)"
   if (( DRY_RUN )); then
     print_dry "# probe_etcd_mtls WITH client cert inside pod/${etcd_pod} -c ${ETCD_CONTAINER} (must pass)"
     kctl -n "${NS_PLATFORM}" exec "${etcd_pod}" -c "${ETCD_CONTAINER}" -- \
@@ -894,7 +926,7 @@ probe_etcd_mtls() {
   fi
 
   if [[ "${scope}" == "both" ]]; then
-    apisix_pod="$(get_running_pod "app.kubernetes.io/name=apisix")"
+    apisix_pod="$(get_running_pod "app.kubernetes.io/name=apisix" apisix)"
     if (( DRY_RUN )); then
       print_dry "# probe_etcd_mtls WITH client cert inside pod/${apisix_pod} -c ${APISIX_CONTAINER} (must pass)"
       apisix_resty_etcd_request "${apisix_pod}" https-mtls
@@ -1130,7 +1162,7 @@ verify_apisix_running_config() {
   local mode="$1"
   local prev_checksum="${2:-}"
   local apisix_pod
-  apisix_pod="$(get_running_pod "app.kubernetes.io/name=apisix")"
+  apisix_pod="$(get_running_pod "app.kubernetes.io/name=apisix" apisix)"
 
   if (( DRY_RUN )); then
     print_dry "# verify_apisix_running_config (mode=${mode}, prev_checksum=${prev_checksum:-none})"
@@ -1406,7 +1438,7 @@ cmd_backup() {
   require_tools
   ensure_state_dir
   local etcd_pod cmd_json
-  etcd_pod="$(get_running_pod "app=apisix-etcd")"
+  etcd_pod="$(get_running_pod "app=apisix-etcd" apisix-etcd)"
 
   local -a etcd_flags=(--endpoints=http://127.0.0.1:2379)
   if (( DRY_RUN == 0 )); then

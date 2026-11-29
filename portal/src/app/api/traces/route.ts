@@ -312,8 +312,10 @@ export async function GET(req: Request) {
       query = `${filter} | select(resource.k8s.namespace.name, resource.service.namespace, resource.service.name)`
     }
 
+    // D-TRACES-LIMIT: 100 traces so per-operation p50/p95 in the Traces tab mean something
+    // (20 gave 1-3 samples per operation). Cost: larger cached payload; escape hatch: lower it.
     const res = await fetch(
-      `${tempoUrl()}/api/search?q=${encodeURIComponent(query)}&limit=20`,
+      `${tempoUrl()}/api/search?q=${encodeURIComponent(query)}&limit=100`,
       { signal: AbortSignal.timeout(5000) },
     )
     if (!res.ok) return withScopeHeader(NextResponse.json([]), scope)

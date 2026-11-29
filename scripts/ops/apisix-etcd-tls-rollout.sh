@@ -1858,10 +1858,46 @@ cmd_run() {
   esac
 }
 
+# D-ETCD-MTLS-ROLLBACK-CONVERGED: refuse rollback decisions when ArgoCD is out-of-sync,
+# unhealthy, or lagging live Gitea main HEAD, and cross-check live Deployment mode against
+# the live Gitea file blob before pushing so rollback never acts on mid-sync/drifted state.
+# Cost: requires ArgoCD Synced/Healthy at Gitea HEAD before automated rollback;
+# escape hatch: reconcile or inspect ArgoCD/Gitea drift first.
+require_argocd_converged_to_gitea() {
+  local gitea_head="$1"
+  shift
+  if (( DRY_RUN )); then
+    print_dry "# assert ArgoCD apps ($*) Synced/Healthy and revision == live Gitea main (${gitea_head})"
+    return 0
+  fi
+  local app raw rev sync health
+  for app in "$@"; do
+    if [[ "${app}" == "apisix" ]]; then
+      raw="$(kctl -n "${NS_ARGOCD}" get application "${app}" \
+        -o jsonpath='{.status.sync.status} {.status.health.status}')"
+      sync=""; health=""
+      read -r sync health <<< "${raw}"
+      [[ "${sync}" == "Synced" && "${health}" == "Healthy" ]] \
+        || die "rollback pre-check failed: Application/${NS_ARGOCD}/${app} is not Synced/Healthy (sync=${sync:-none} health=${health:-none})"
+    else
+      raw="$(kctl -n "${NS_ARGOCD}" get application "${app}" \
+        -o jsonpath='{.status.sync.revision} {.status.sync.status} {.status.health.status}')"
+      rev=""; sync=""; health=""
+      read -r rev sync health <<< "${raw}"
+      [[ "${sync}" == "Synced" && "${health}" == "Healthy" && "${rev}" == "${gitea_head}" ]] \
+        || die "rollback pre-check failed: Application/${NS_ARGOCD}/${app} not converged to live Gitea main ${gitea_head} (rev=${rev:-none} sync=${sync:-none} health=${health:-none})"
+    fi
+  done
+  log "PASS: rollback pre-check verified ArgoCD ($*) Synced/Healthy at live Gitea main ${gitea_head}"
+}
+
 cmd_rollback_step2() {
   require_tools
   log "=== Rollback Step 2 -> Step 1 (restore recorded dual-stack apisix-infra.yaml) ==="
   local step1a_file="<recorded-step1a-infra>" step1a_blob="<recorded-step1a-blob>" step2_blob="<recorded-step2-blob>"
+  local gitea_head
+  gitea_head="$(gitea_main_sha)"
+  require_argocd_converged_to_gitea "${gitea_head}" narwhal-platform
   if (( DRY_RUN == 0 )); then
     step1a_file="$(state_get STEP1A_INFRA_FILE)"
     step1a_blob="$(state_get STEP1A_INFRA_BLOB)"
@@ -1904,6 +1940,11 @@ cmd_rollback_step1() {
   local pre_infra_file="<recorded-pre-tls-infra>" pre_infra_blob="<recorded-pre-tls-infra-blob>"
   local pre_apisix_file="<recorded-pre-tls-apisix>" pre_apisix_blob="<recorded-pre-tls-apisix-blob>"
   local s1_infra_blob="<recorded-step1a-infra-blob>" s1_apisix_blob="<recorded-step1b-apisix-blob>"
+  local step2_blob="<recorded-step2-blob>" gitea_head
+  gitea_head="$(gitea_main_sha)"
+  require_argocd_converged_to_gitea "${gitea_head}" narwhal-platform idp-apps apisix
+
+  local live_apisix_tmp live_apisix_blob="" live_infra_tmp live_infra_blob=""
   if (( DRY_RUN == 0 )); then
     pre_infra_file="$(state_get PRE_TLS_INFRA_FILE)"
     pre_infra_blob="$(state_get PRE_TLS_INFRA_BLOB)"
@@ -1911,21 +1952,41 @@ cmd_rollback_step1() {
     pre_apisix_blob="$(state_get PRE_TLS_APISIX_BLOB)"
     s1_infra_blob="$(state_get STEP1A_INFRA_BLOB)"
     s1_apisix_blob="$(state_get STEP1B_APISIX_BLOB)"
+    step2_blob="$(state_get STEP2_INFRA_BLOB)"
     verify_state_snapshot "${pre_infra_file}" "${pre_infra_blob}" "rollback-step1 target (PRE_TLS_INFRA)"
     verify_state_snapshot "${pre_apisix_file}" "${pre_apisix_blob}" "rollback-step1 target (PRE_TLS_APISIX)"
+
+    live_infra_tmp="$(mktemp)"
+    live_apisix_tmp="$(mktemp)"
+    CLEANUP_PATHS+=("${live_infra_tmp}" "${live_apisix_tmp}")
+    live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra_tmp}")"
+    live_apisix_blob="$(gitea_fetch_file "${FILE_APISIX}" "${live_apisix_tmp}")"
+
+    if [[ "${live_apisix_blob}" != "${pre_apisix_blob}" && "${live_apisix_blob}" != "${s1_apisix_blob}" ]]; then
+      die "Gitea drift detected for ${FILE_APISIX}: live blob ${live_apisix_blob} matches neither recorded PRE_TLS (${pre_apisix_blob}) nor STEP1B (${s1_apisix_blob:-unset}); refusing rollback-step1"
+    fi
   fi
 
-  # Phase 1: Ensure apisix-etcd accepts plain HTTP BEFORE moving APISIX to HTTP
+  # Phase 1: Cross-check live Deployment mode against live Gitea blob and ensure plain HTTP BEFORE moving APISIX
   if (( DRY_RUN )); then
+    print_dry "# verify live Gitea blobs match recorded state consistent with Deployment/apisix-etcd"
     print_dry "# if apisix-etcd is HTTPS-only, restore dual-stack (rollback-step2) first"
     probe_etcd_http pass etcd
   else
     local cmd_json
     cmd_json="$(kctl -n "${NS_PLATFORM}" get deploy apisix-etcd -o jsonpath='{.spec.template.spec.containers[0].command}')"
     if ! printf '%s' "${cmd_json}" | grep -Fq 'http://0.0.0.0:2379'; then
-      log "apisix-etcd is currently HTTPS-only; restoring dual-stack first..."
+      [[ "${live_infra_blob}" == "${step2_blob}" && -n "${step2_blob}" ]] \
+        || die "rollback-step1 pre-check failed: live Deployment/apisix-etcd is HTTPS-only but Gitea ${FILE_INFRA} blob ${live_infra_blob} != recorded STEP2_INFRA_BLOB ${step2_blob:-unset}"
+      log "apisix-etcd is currently HTTPS-only (verified against Gitea blob ${live_infra_blob}); restoring dual-stack first..."
       cmd_rollback_step2
+    elif printf '%s' "${cmd_json}" | grep -Fq 'https://0.0.0.0:2379'; then
+      [[ "${live_infra_blob}" == "${s1_infra_blob}" && -n "${s1_infra_blob}" ]] \
+        || die "rollback-step1 pre-check failed: live Deployment/apisix-etcd is dual-stack but Gitea ${FILE_INFRA} blob ${live_infra_blob} != recorded STEP1A_INFRA_BLOB ${s1_infra_blob:-unset}"
+      probe_etcd_http pass etcd
     else
+      [[ "${live_infra_blob}" == "${pre_infra_blob}" ]] \
+        || die "rollback-step1 pre-check failed: live Deployment/apisix-etcd is HTTP-only but Gitea ${FILE_INFRA} blob ${live_infra_blob} != recorded PRE_TLS_INFRA_BLOB ${pre_infra_blob}"
       probe_etcd_http pass etcd
     fi
   fi
@@ -1936,17 +1997,7 @@ cmd_rollback_step1() {
   prev_apisix_cs="$(get_apisix_template_checksum)"
   prev_idp_rev="$(get_argocd_rev idp-apps)"
 
-  local live_apisix_tmp live_apisix_blob=""
-  if (( DRY_RUN == 0 )); then
-    live_apisix_tmp="$(mktemp)"
-    CLEANUP_PATHS+=("${live_apisix_tmp}")
-    live_apisix_blob="$(gitea_fetch_file "${FILE_APISIX}" "${live_apisix_tmp}")"
-  fi
-
   if (( DRY_RUN )) || [[ "${live_apisix_blob}" != "${pre_apisix_blob}" ]]; then
-    if (( DRY_RUN == 0 )) && [[ "${live_apisix_blob}" != "${s1_apisix_blob}" ]]; then
-      die "Gitea drift detected for ${FILE_APISIX}: live blob ${live_apisix_blob} != expected Step 1B blob ${s1_apisix_blob:-unset}; refusing rollback-step1 push"
-    fi
     push_gitops_content apisix "${FILE_APISIX}" "${s1_apisix_blob}" "${pre_apisix_file}" \
       "revert(security): switch APISIX back to plain HTTP etcd"
     rb_apisix_rev="$(gitea_main_sha)"
@@ -1976,12 +2027,10 @@ cmd_rollback_step1() {
   fi
 
   # Phase 3: Remove HTTPS listener on apisix-etcd (ONLY reachable after APISIX HTTP gate passes)
-  local prev_etcd_gen prev_plat_rev rb_etcd_rev live_infra_tmp live_infra_blob=""
+  local prev_etcd_gen prev_plat_rev rb_etcd_rev
   prev_etcd_gen="$(get_deploy_gen apisix-etcd)"
   prev_plat_rev="$(get_argocd_rev narwhal-platform)"
   if (( DRY_RUN == 0 )); then
-    live_infra_tmp="$(mktemp)"
-    CLEANUP_PATHS+=("${live_infra_tmp}")
     live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra_tmp}")"
   fi
 

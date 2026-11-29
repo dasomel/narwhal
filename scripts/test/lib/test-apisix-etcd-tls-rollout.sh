@@ -1288,6 +1288,75 @@ grep -q "Gitea drift detected" "${CASE_DIR}/out" || fail "missing Gitea drift re
   || fail "rollback-step1 while Degraded pushed despite blob drift!"
 pass "rollback-step2 and rollback-step1 proceed when ArgoCD apps are Synced+Degraded/Progressing, and still refuse on blob drift"
 
+# 18c. Round 3 N3 (MEDIUM): post-push crash before *_PUSHED_REV recorded resumes on live == post-push blob (1A, 1B, Step 2)
+new_case postpush_crash_resume_1a
+seed_step1_preconditions
+gitea_commit_files "${GITEA_REMOTE_URL}" "${FIXTURE_DIR}/s1-infra.yaml" "" "simulated step1a push before crash"
+POST_1A_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+cp "${FIXTURE_DIR}/s1-infra.yaml" "${STATE_DIR}/snapshots/step1a.apisix-infra.yaml"
+chmod 0600 "${STATE_DIR}/snapshots/step1a.apisix-infra.yaml"
+cat >> "${STATE_DIR}/state.env" <<EOF
+STEP1A_PREV_GEN=7
+STEP1A_PREV_PLAT_REV=${GITEA_SEED_SHA}
+STEP1A_INFRA_FILE=${STATE_DIR}/snapshots/step1a.apisix-infra.yaml
+STEP1A_INFRA_BLOB=${S1_INFRA_BLOB}
+EOF
+printf '8' > "${STUB_STATE}/apisix-etcd_gen"
+printf '8' > "${STUB_STATE}/apisix-etcd_poll_gen"
+printf '7' > "${STUB_STATE}/apisix_gen"
+printf '8' > "${STUB_STATE}/apisix_poll_gen"
+printf '1111' > "${STUB_STATE}/apisix_checksum_before"
+printf '2222' > "${STUB_STATE}/apisix_checksum_after"
+printf '%s' "${APISIX_HTTPS_CFG}" > "${STUB_STATE}/apisix_running_config"
+run_rollout run step1 >"${CASE_DIR}/out" 2>&1 || fail "run step1 failed to resume after Step 1A post-push crash before STEP1A_PUSHED_REV"
+grep -q "matches recorded STEP1A_INFRA_BLOB (${S1_INFRA_BLOB}); treating as already pushed (rev=${POST_1A_SHA})" "${CASE_DIR}/out" \
+  || fail "missing Step 1A post-push blob resume log"
+grep -q "PASS: verify-step1 complete" "${CASE_DIR}/out" || fail "Step 1A post-push resume did not finish Step 1B + verify-step1"
+
+new_case postpush_crash_resume_1b
+seed_step2_preconditions
+# Remove VERIFY_STEP1_* and leave STEP1B_PUSHED_REV unset to simulate crash right after Step 1B push
+grep -v '^VERIFY_STEP1_' "${STATE_DIR}/state.env" > "${STATE_DIR}/state.env.tmp"
+mv "${STATE_DIR}/state.env.tmp" "${STATE_DIR}/state.env"
+cat >> "${STATE_DIR}/state.env" <<EOF
+STEP1A_DONE=1
+STEP1B_PREV_GEN=7
+STEP1B_PREV_CHECKSUM=1111
+STEP1B_PREV_IDP_REV=${BASE_GITEA_SEED_SHA}
+EOF
+chmod 0600 "${STATE_DIR}/state.env"
+POST_1B_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+printf '8' > "${STUB_STATE}/apisix_gen"
+printf '8' > "${STUB_STATE}/apisix_poll_gen"
+printf '2222' > "${STUB_STATE}/apisix_checksum_before"
+printf '2222' > "${STUB_STATE}/apisix_checksum_after"
+printf '%s' "${APISIX_HTTPS_CFG}" > "${STUB_STATE}/apisix_running_config"
+run_rollout run step1 >"${CASE_DIR}/out" 2>&1 || fail "run step1 failed to resume after Step 1B post-push crash before STEP1B_PUSHED_REV"
+grep -q "matches recorded STEP1B_APISIX_BLOB (${S1_APISIX_BLOB}); treating as already pushed (rev=${POST_1B_SHA})" "${CASE_DIR}/out" \
+  || fail "missing Step 1B post-push blob resume log"
+grep -q "PASS: verify-step1 complete" "${CASE_DIR}/out" || fail "Step 1B post-push resume did not finish verify-step1"
+
+new_case postpush_crash_resume_step2
+seed_step2_complete_state
+POST_2_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+cat >> "${STATE_DIR}/state.env" <<EOF
+STEP2_PREV_GEN=7
+STEP2_PREV_PLAT_REV=${BASE_GITEA_SEED_SHA}
+EOF
+printf '["etcd","--listen-client-urls=https://0.0.0.0:2379","--client-cert-auth=true"]' > "${STUB_STATE}/etcd_command"
+printf '8' > "${STUB_STATE}/apisix-etcd_gen"
+printf '8' > "${STUB_STATE}/apisix-etcd_poll_gen"
+printf '8' > "${STUB_STATE}/apisix_gen"
+printf '9' > "${STUB_STATE}/apisix_poll_gen"
+printf '%s' "${APISIX_HTTPS_CFG}" > "${STUB_STATE}/apisix_running_config"
+printf '0' > "${STUB_STATE}/etcd_http_ok"
+printf '0' > "${STUB_STATE}/apisix_http_ok"
+run_rollout run step2 >"${CASE_DIR}/out" 2>&1 || fail "run step2 failed to resume after Step 2 post-push crash before STEP2_PUSHED_REV"
+grep -q "matches recorded STEP2_INFRA_BLOB (${S2_INFRA_BLOB}); treating as already pushed (rev=${POST_2_SHA})" "${CASE_DIR}/out" \
+  || fail "missing Step 2 post-push blob resume log"
+grep -q "PASS: verify-step2 complete" "${CASE_DIR}/out" || fail "Step 2 post-push resume did not finish verify-step2"
+pass "post-push crash before *_PUSHED_REV is recorded resumes cleanly via recorded post-push blob (Step 1A, 1B, Step 2)"
+
 # 19. Mutation-style self-checks (skipped on recursive sub-runs)
 if [[ "${ROLLOUT_MUTATION_SUBRUN:-0}" != "1" ]]; then
   # (a) Removing 'return 1' in wait_argocd_revision MUST cause this gate suite to FAIL

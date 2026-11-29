@@ -1580,33 +1580,50 @@ cmd_step1() {
       step1a_noop=0
       log "INFO: Step 1A already pushed (rev=${step1a_rev}); skipping push and verifying against recorded baseline gen>${prev_etcd_gen}"
     else
-      local pre_infra_blob="<pre-tls-infra-blob>" patched_infra="<step1a-infra>"
+      # D-ETCD-MTLS-POSTPUSH-RESUME: if a crash occurred after push_gitops_content succeeded
+      # but before *_PUSHED_REV was recorded in state.env, live Gitea already matches the
+      # recorded post-push blob. Treat that exact match as already pushed and resume instead
+      # of dying with drift; any other blob still fails closed. Cost: trusts 0600 state.env
+      # post-push snapshot/blob; escape hatch: inspect Gitea main before retrying.
+      local pre_infra_blob="<pre-tls-infra-blob>" patched_infra="<step1a-infra>" already_pushed_1a=0
       if (( DRY_RUN == 0 )); then
         pre_infra_blob="$(state_get PRE_TLS_INFRA_BLOB)"
-        local live_infra live_infra_blob step1a_blob
+        local live_infra live_infra_blob step1a_blob recorded_1a_blob
+        recorded_1a_blob="$(state_get STEP1A_INFRA_BLOB)"
         live_infra="$(mktemp)"
         patched_infra="$(mktemp)"
         CLEANUP_PATHS+=("${live_infra}" "${patched_infra}")
         live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra}")"
-        if [[ "${live_infra_blob}" != "${pre_infra_blob}" ]]; then
-          die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected pre-state blob ${pre_infra_blob}; refusing Step 1A push"
+        if [[ -n "${recorded_1a_blob}" && "${live_infra_blob}" == "${recorded_1a_blob}" ]]; then
+          verify_state_snapshot "$(state_get STEP1A_INFRA_FILE)" "${recorded_1a_blob}" "Step 1A post-push resume"
+          step1a_rev="$(gitea_main_sha)"
+          step1a_noop=0
+          state_set STEP1A_PUSHED_REV "${step1a_rev}"
+          already_pushed_1a=1
+          log "INFO: Step 1A live Gitea ${FILE_INFRA} matches recorded STEP1A_INFRA_BLOB (${recorded_1a_blob}); treating as already pushed (rev=${step1a_rev}) and resuming"
+        else
+          if [[ "${live_infra_blob}" != "${pre_infra_blob}" ]]; then
+            die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected pre-state blob ${pre_infra_blob}; refusing Step 1A push"
+          fi
+          python3 "${PATCH_HELPER}" infra-step1 --input "${live_infra}" --cert-source "${CERT_SOURCE}" --output "${patched_infra}"
+          step1a_blob="$(save_state_snapshot "${patched_infra}" "step1a.apisix-infra.yaml")"
+          state_set STEP1A_INFRA_FILE "${STATE_DIR}/snapshots/step1a.apisix-infra.yaml"
+          state_set STEP1A_INFRA_BLOB "${step1a_blob}"
         fi
-        python3 "${PATCH_HELPER}" infra-step1 --input "${live_infra}" --cert-source "${CERT_SOURCE}" --output "${patched_infra}"
-        step1a_blob="$(save_state_snapshot "${patched_infra}" "step1a.apisix-infra.yaml")"
-        state_set STEP1A_INFRA_FILE "${STATE_DIR}/snapshots/step1a.apisix-infra.yaml"
-        state_set STEP1A_INFRA_BLOB "${step1a_blob}"
       else
         print_dry python3 "${PATCH_HELPER}" infra-step1 --input "<live-gitea-infra>" --cert-source "${CERT_SOURCE}" --output "<step1a-infra>"
       fi
-      push_gitops_content narwhal-platform "${FILE_INFRA}" "${pre_infra_blob}" "${patched_infra}" \
-        "feat(security): apisix-etcd mTLS certs + dual-stack listener (KISA-ETCD-02 step 1a)"
-      step1a_rev="$(gitea_main_sha)"
-      step1a_noop="${LAST_PUSH_NOOP}"
-      if (( DRY_RUN == 0 && step1a_noop == 0 )) && [[ "${step1a_rev}" == "${prev_plat_rev}" ]]; then
-        die "Step 1A: Gitea main SHA did not advance past ${prev_plat_rev}"
-      fi
-      if (( DRY_RUN == 0 )); then
-        state_set STEP1A_PUSHED_REV "${step1a_rev}"
+      if (( already_pushed_1a == 0 )); then
+        push_gitops_content narwhal-platform "${FILE_INFRA}" "${pre_infra_blob}" "${patched_infra}" \
+          "feat(security): apisix-etcd mTLS certs + dual-stack listener (KISA-ETCD-02 step 1a)"
+        step1a_rev="$(gitea_main_sha)"
+        step1a_noop="${LAST_PUSH_NOOP}"
+        if (( DRY_RUN == 0 && step1a_noop == 0 )) && [[ "${step1a_rev}" == "${prev_plat_rev}" ]]; then
+          die "Step 1A: Gitea main SHA did not advance past ${prev_plat_rev}"
+        fi
+        if (( DRY_RUN == 0 )); then
+          state_set STEP1A_PUSHED_REV "${step1a_rev}"
+        fi
       fi
     fi
 
@@ -1658,33 +1675,45 @@ cmd_step1() {
     step1b_noop=0
     log "INFO: Step 1B already pushed (rev=${step1b_rev}); skipping push and verifying against recorded baseline gen>${prev_apisix_gen}"
   else
-    local pre_apisix_blob="<pre-tls-apisix-blob>" patched_apisix="<step1b-apisix>"
+    local pre_apisix_blob="<pre-tls-apisix-blob>" patched_apisix="<step1b-apisix>" already_pushed_1b=0
     if (( DRY_RUN == 0 )); then
       pre_apisix_blob="$(state_get PRE_TLS_APISIX_BLOB)"
-      local live_apisix live_apisix_blob step1b_blob
+      local live_apisix live_apisix_blob step1b_blob recorded_1b_blob
+      recorded_1b_blob="$(state_get STEP1B_APISIX_BLOB)"
       live_apisix="$(mktemp)"
       patched_apisix="$(mktemp)"
       CLEANUP_PATHS+=("${live_apisix}" "${patched_apisix}")
       live_apisix_blob="$(gitea_fetch_file "${FILE_APISIX}" "${live_apisix}")"
-      if [[ "${live_apisix_blob}" != "${pre_apisix_blob}" ]]; then
-        die "Gitea drift detected for ${FILE_APISIX}: live blob ${live_apisix_blob} != expected pre-state blob ${pre_apisix_blob}; refusing Step 1B push"
+      if [[ -n "${recorded_1b_blob}" && "${live_apisix_blob}" == "${recorded_1b_blob}" ]]; then
+        verify_state_snapshot "$(state_get STEP1B_APISIX_FILE)" "${recorded_1b_blob}" "Step 1B post-push resume"
+        step1b_rev="$(gitea_main_sha)"
+        step1b_noop=0
+        state_set STEP1B_PUSHED_REV "${step1b_rev}"
+        already_pushed_1b=1
+        log "INFO: Step 1B live Gitea ${FILE_APISIX} matches recorded STEP1B_APISIX_BLOB (${recorded_1b_blob}); treating as already pushed (rev=${step1b_rev}) and resuming"
+      else
+        if [[ "${live_apisix_blob}" != "${pre_apisix_blob}" ]]; then
+          die "Gitea drift detected for ${FILE_APISIX}: live blob ${live_apisix_blob} != expected pre-state blob ${pre_apisix_blob}; refusing Step 1B push"
+        fi
+        python3 "${PATCH_HELPER}" apisix-step1 --input "${live_apisix}" --output "${patched_apisix}"
+        step1b_blob="$(save_state_snapshot "${patched_apisix}" "step1b.apisix.yaml")"
+        state_set STEP1B_APISIX_FILE "${STATE_DIR}/snapshots/step1b.apisix.yaml"
+        state_set STEP1B_APISIX_BLOB "${step1b_blob}"
       fi
-      python3 "${PATCH_HELPER}" apisix-step1 --input "${live_apisix}" --output "${patched_apisix}"
-      step1b_blob="$(save_state_snapshot "${patched_apisix}" "step1b.apisix.yaml")"
-      state_set STEP1B_APISIX_FILE "${STATE_DIR}/snapshots/step1b.apisix.yaml"
-      state_set STEP1B_APISIX_BLOB "${step1b_blob}"
     else
       print_dry python3 "${PATCH_HELPER}" apisix-step1 --input "<live-gitea-apisix>" --output "<step1b-apisix>"
     fi
-    push_gitops_content apisix "${FILE_APISIX}" "${pre_apisix_blob}" "${patched_apisix}" \
-      "feat(security): switch APISIX gateway to HTTPS+mTLS etcd (KISA-ETCD-02 step 1b)"
-    step1b_rev="$(gitea_main_sha)"
-    step1b_noop="${LAST_PUSH_NOOP}"
-    if (( DRY_RUN == 0 && step1b_noop == 0 )) && [[ "${step1b_rev}" == "${prev_idp_rev}" ]]; then
-      die "Step 1B: Gitea main SHA did not advance past ${prev_idp_rev}"
-    fi
-    if (( DRY_RUN == 0 )); then
-      state_set STEP1B_PUSHED_REV "${step1b_rev}"
+    if (( already_pushed_1b == 0 )); then
+      push_gitops_content apisix "${FILE_APISIX}" "${pre_apisix_blob}" "${patched_apisix}" \
+        "feat(security): switch APISIX gateway to HTTPS+mTLS etcd (KISA-ETCD-02 step 1b)"
+      step1b_rev="$(gitea_main_sha)"
+      step1b_noop="${LAST_PUSH_NOOP}"
+      if (( DRY_RUN == 0 && step1b_noop == 0 )) && [[ "${step1b_rev}" == "${prev_idp_rev}" ]]; then
+        die "Step 1B: Gitea main SHA did not advance past ${prev_idp_rev}"
+      fi
+      if (( DRY_RUN == 0 )); then
+        state_set STEP1B_PUSHED_REV "${step1b_rev}"
+      fi
     fi
   fi
 
@@ -1774,33 +1803,45 @@ cmd_step2() {
     step2_noop=0
     log "INFO: Step 2 already pushed (rev=${step2_rev}); skipping push and verifying against recorded baseline gen>${prev_etcd_gen}"
   else
-    local s1_infra_blob="<step1a-infra-blob>" patched_s2="<step2-infra>"
+    local s1_infra_blob="<step1a-infra-blob>" patched_s2="<step2-infra>" already_pushed_2=0
     if (( DRY_RUN == 0 )); then
       s1_infra_blob="$(state_get STEP1A_INFRA_BLOB)"
-      local live_infra live_infra_blob step2_blob
+      local live_infra live_infra_blob step2_blob recorded_2_blob
+      recorded_2_blob="$(state_get STEP2_INFRA_BLOB)"
       live_infra="$(mktemp)"
       patched_s2="$(mktemp)"
       CLEANUP_PATHS+=("${live_infra}" "${patched_s2}")
       live_infra_blob="$(gitea_fetch_file "${FILE_INFRA}" "${live_infra}")"
-      if [[ "${live_infra_blob}" != "${s1_infra_blob}" ]]; then
-        die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected Step 1A blob ${s1_infra_blob}; refusing Step 2 push"
+      if [[ -n "${recorded_2_blob}" && "${live_infra_blob}" == "${recorded_2_blob}" ]]; then
+        verify_state_snapshot "$(state_get STEP2_INFRA_FILE)" "${recorded_2_blob}" "Step 2 post-push resume"
+        step2_rev="$(gitea_main_sha)"
+        step2_noop=0
+        state_set STEP2_PUSHED_REV "${step2_rev}"
+        already_pushed_2=1
+        log "INFO: Step 2 live Gitea ${FILE_INFRA} matches recorded STEP2_INFRA_BLOB (${recorded_2_blob}); treating as already pushed (rev=${step2_rev}) and resuming"
+      else
+        if [[ "${live_infra_blob}" != "${s1_infra_blob}" ]]; then
+          die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected Step 1A blob ${s1_infra_blob}; refusing Step 2 push"
+        fi
+        python3 "${PATCH_HELPER}" infra-step2 --input "${live_infra}" --output "${patched_s2}"
+        step2_blob="$(save_state_snapshot "${patched_s2}" "step2.apisix-infra.yaml")"
+        state_set STEP2_INFRA_FILE "${STATE_DIR}/snapshots/step2.apisix-infra.yaml"
+        state_set STEP2_INFRA_BLOB "${step2_blob}"
       fi
-      python3 "${PATCH_HELPER}" infra-step2 --input "${live_infra}" --output "${patched_s2}"
-      step2_blob="$(save_state_snapshot "${patched_s2}" "step2.apisix-infra.yaml")"
-      state_set STEP2_INFRA_FILE "${STATE_DIR}/snapshots/step2.apisix-infra.yaml"
-      state_set STEP2_INFRA_BLOB "${step2_blob}"
     else
       print_dry python3 "${PATCH_HELPER}" infra-step2 --input "<live-gitea-infra>" --output "<step2-infra>"
     fi
-    push_gitops_content narwhal-platform "${FILE_INFRA}" "${s1_infra_blob}" "${patched_s2}" \
-      "fix(security): drop plain HTTP listener on apisix-etcd (KISA-ETCD-02 step 2)"
-    step2_rev="$(gitea_main_sha)"
-    step2_noop="${LAST_PUSH_NOOP}"
-    if (( DRY_RUN == 0 && step2_noop == 0 )) && [[ "${step2_rev}" == "${prev_plat_rev}" ]]; then
-      die "Step 2: Gitea main SHA did not advance past ${prev_plat_rev}"
-    fi
-    if (( DRY_RUN == 0 )); then
-      state_set STEP2_PUSHED_REV "${step2_rev}"
+    if (( already_pushed_2 == 0 )); then
+      push_gitops_content narwhal-platform "${FILE_INFRA}" "${s1_infra_blob}" "${patched_s2}" \
+        "fix(security): drop plain HTTP listener on apisix-etcd (KISA-ETCD-02 step 2)"
+      step2_rev="$(gitea_main_sha)"
+      step2_noop="${LAST_PUSH_NOOP}"
+      if (( DRY_RUN == 0 && step2_noop == 0 )) && [[ "${step2_rev}" == "${prev_plat_rev}" ]]; then
+        die "Step 2: Gitea main SHA did not advance past ${prev_plat_rev}"
+      fi
+      if (( DRY_RUN == 0 )); then
+        state_set STEP2_PUSHED_REV "${step2_rev}"
+      fi
     fi
   fi
 
@@ -1826,11 +1867,15 @@ cmd_verify_step2() {
 cmd_run_step1() {
   log "=== run step1: preflight -> backup -> step1 -> verify-step1 (state_dir=${STATE_DIR}) ==="
   if (( DRY_RUN == 0 )); then
-    local in_prog_1a in_prog_1b bk_ok
+    local in_prog_1a in_prog_1b in_prog_1a_blob in_prog_1b_blob in_prog_1a_done bk_ok
     in_prog_1a="$(state_get STEP1A_PUSHED_REV)"
     in_prog_1b="$(state_get STEP1B_PUSHED_REV)"
+    in_prog_1a_blob="$(state_get STEP1A_INFRA_BLOB)"
+    in_prog_1b_blob="$(state_get STEP1B_APISIX_BLOB)"
+    in_prog_1a_done="$(state_get STEP1A_DONE)"
     bk_ok="$(state_get BACKUP_OK)"
-    if preflight_is_fresh && [[ "${bk_ok}" == "1" ]] && [[ -n "${in_prog_1a}" || -n "${in_prog_1b}" ]]; then
+    if preflight_is_fresh && [[ "${bk_ok}" == "1" ]] \
+       && [[ -n "${in_prog_1a}" || -n "${in_prog_1b}" || -n "${in_prog_1a_blob}" || -n "${in_prog_1b_blob}" || "${in_prog_1a_done}" == "1" ]]; then
       log "INFO: resuming in-progress step1 (preflight & backup already recorded in ${STATE_FILE}); jumping to step1 convergence"
       cmd_step1
       return 0
@@ -1843,6 +1888,17 @@ cmd_run_step1() {
 
 cmd_run_step2() {
   log "=== run step2: verify-step1 -> step2 -> verify-step2 (state_dir=${STATE_DIR}) ==="
+  if (( DRY_RUN == 0 )); then
+    local in_prog_2 in_prog_2_blob v1_ok
+    in_prog_2="$(state_get STEP2_PUSHED_REV)"
+    in_prog_2_blob="$(state_get STEP2_INFRA_BLOB)"
+    v1_ok="$(state_get VERIFY_STEP1_OK)"
+    if [[ "${v1_ok}" == "1" ]] && [[ -n "${in_prog_2}" || -n "${in_prog_2_blob}" ]]; then
+      log "INFO: resuming in-progress step2 (verify-step1 already passed in ${STATE_FILE}); jumping to step2 convergence"
+      cmd_step2
+      return 0
+    fi
+  fi
   cmd_verify_step1
   cmd_step2
 }

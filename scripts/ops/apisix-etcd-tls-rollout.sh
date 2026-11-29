@@ -342,6 +342,27 @@ state_set() {
   mv "${tmp_state}" "${STATE_FILE}"
 }
 
+# D-ETCD-MTLS-ROLLBACK-CLEAR: a successful rollback drops the recorded step keys so a later
+# `run step1`/`run step2` starts fresh instead of taking the resume branch. Cost: the
+# rolled-back step blobs are no longer in state.env; escape hatch: snapshots/ keeps the files.
+state_clear_prefixes() {
+  (( DRY_RUN )) && return 0
+  [[ -r "${STATE_FILE}" ]] || return 0
+  local tmp_state line p keep
+  tmp_state="$(mktemp "${STATE_DIR}/.state.env.XXXXXX")"
+  CLEANUP_PATHS+=("${tmp_state}")
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ "${line}" == *"="* ]] || continue
+    keep=1
+    for p in "$@"; do
+      [[ "${line}" == "${p}"* ]] && keep=0
+    done
+    (( keep )) && printf '%s\n' "${line}" >> "${tmp_state}"
+  done < "${STATE_FILE}"
+  chmod 0600 "${tmp_state}"
+  mv "${tmp_state}" "${STATE_FILE}"
+}
+
 sleep_poll() {
   if [[ "${POLL_INTERVAL}" != "0" ]]; then
     sleep "${POLL_INTERVAL}"
@@ -1989,6 +2010,7 @@ cmd_rollback_step2() {
   if (( DRY_RUN )) || [[ -r "${STATE_DIR}/route-codes-baseline.txt" ]]; then
     probe_routes
   fi
+  state_clear_prefixes STEP2_ VERIFY_STEP2_
   log "PASS: rollback-step2 complete (apisix-etcd dual-stack HTTP+HTTPS active)"
 }
 
@@ -2124,6 +2146,7 @@ cmd_rollback_step1() {
   else
     KUBECONFIG="${KC_PATH}" "${RECOVER_SCRIPT}" "${NS_PLATFORM}" --check-divergence >&2
   fi
+  state_clear_prefixes STEP1A_ STEP1B_ STEP2_ VERIFY_STEP1_ VERIFY_STEP2_
   log "PASS: rollback-step1 complete (APISIX and apisix-etcd restored to plain HTTP)"
 }
 

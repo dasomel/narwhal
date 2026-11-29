@@ -3656,6 +3656,9 @@ PYEOF'
   # R431 (D-CILIUM-OP-RUNDIR): mount writable /var/run/cilium emptyDir in non-root cilium-operator across bootstrap and reconcile overlay.
   check R431 "cilium-operator mounts 16Mi emptyDir at /var/run/cilium for non-root 10100 Hive shell.sock in bootstrap and reconcile overlay; 14 mutations (D-CILIUM-OP-RUNDIR)" \
     python3 scripts/test/lib/check-cilium-operator-shell-sock.py --mutation-verify
+  # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
+  check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
+    python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
 }
 
 #=========================================

@@ -32,6 +32,7 @@
     "k8s-monitoring": "Monitoring integration configuration owned with the stack.",
     "gitea-ingress-policy": "Network policy configuration, not a separately upgraded component.",
     "grafana-dashboards": "Dashboard configuration owned with the observability stack.",
+    "grafana-datasources": "Datasource configuration owned with the observability stack.",
     "headlamp-policy": "Network policy configuration, not a separately upgraded component.",
     "trivy-operator": "Security add-on; no component-specific upgrade contract.",
     "dev-namespace": "Bootstrap namespace, quota and limits, not platform component runtime.",

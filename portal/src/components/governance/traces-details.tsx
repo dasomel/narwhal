@@ -5,9 +5,54 @@ import {
   durationColor,
   formatDuration,
   grafanaTraceUrl,
+  TRACES_WINDOW_LIMIT,
   type TraceEntry,
   type TraceSummary,
 } from "@/lib/traces"
+
+export type SortKey =
+  | "serviceName"
+  | "operationName"
+  | "count"
+  | "p50Ms"
+  | "p95Ms"
+  | "maxMs"
+  | "lastSeenMs"
+export type SortDir = "asc" | "desc"
+
+export function SortHeader({
+  label,
+  sortKey,
+  current,
+  dir,
+  onToggle,
+  className,
+}: {
+  label: string
+  sortKey: SortKey
+  current: SortKey
+  dir: SortDir
+  onToggle: (key: SortKey) => void
+  className?: string
+}) {
+  const active = current === sortKey
+  const icon = active ? (dir === "asc" ? "↑" : "↓") : "↕"
+  return (
+    <th
+      aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}
+      className={`pb-2 font-medium whitespace-nowrap ${className ?? ""}`}
+    >
+      <button
+        type="button"
+        className="cursor-pointer select-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => onToggle(sortKey)}
+      >
+        {label}{" "}
+        <span className={`text-xs ${active ? "text-foreground" : "opacity-60"}`}>{icon}</span>
+      </button>
+    </th>
+  )
+}
 
 export function relativeTime(
   epochMs: number,
@@ -23,7 +68,11 @@ export function relativeTime(
   return t("audit.daysAgo", { days: Math.floor(hrs / 24) })
 }
 
-export function TracesSelfTelemetryNotice() {
+export function TracesSelfTelemetryNotice({
+  traceCount = TRACES_WINDOW_LIMIT,
+}: {
+  traceCount?: number
+}) {
   const t = useT()
   return (
     <div
@@ -32,9 +81,9 @@ export function TracesSelfTelemetryNotice() {
     >
       <Info aria-hidden="true" className="size-4 shrink-0 mt-0.5 text-sky-600 dark:text-sky-400" />
       <div className="space-y-0.5">
-        <p className="font-medium">{t("traces.selfTelemetryTitle")}</p>
+        <p className="font-medium">{t("traces.selfTelemetryTitle", { count: traceCount })}</p>
         <p className="text-sky-900/80 dark:text-sky-200/80 leading-relaxed">
-          {t("traces.selfTelemetryBody")}
+          {t("traces.selfTelemetryBody", { count: traceCount })}
         </p>
       </div>
     </div>

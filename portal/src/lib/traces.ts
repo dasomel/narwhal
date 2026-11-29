@@ -38,6 +38,7 @@ export interface TraceSummary {
 
 const GRAFANA_SERVICE_NAME = "grafana"
 const TEMPO_DATASOURCE_UID = "tempo"
+export const TRACES_WINDOW_LIMIT = 100
 
 export function durationColor(ms: number): string {
   if (ms < 100) return "text-narwhal-success"

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { t } from "./i18n"
 import {
   aggregateTraces,
   durationColor,
@@ -8,6 +9,7 @@ import {
   isGrafanaOnlyServices,
   percentile,
   summarizeTraces,
+  TRACES_WINDOW_LIMIT,
   type TraceEntry,
 } from "./traces"
 
@@ -182,7 +184,9 @@ describe("grafanaTraceUrl", () => {
     expect(url.pathname).toBe("/explore")
     expect(url.searchParams.get("schemaVersion")).toBe("1")
     expect(url.searchParams.get("orgId")).toBe("1")
-    const panes = JSON.parse(url.searchParams.get("panes") ?? "{}")
+    const rawPanesParam = raw.match(/[?&]panes=([^&]+)/)?.[1]
+    expect(rawPanesParam).toBeTruthy()
+    const panes = JSON.parse(decodeURIComponent(rawPanesParam!))
     expect(panes.a).toEqual({
       datasource: "tempo",
       queries: [
@@ -206,5 +210,19 @@ describe("grafanaTraceUrl", () => {
 
     process.env.CLUSTER_BASE_DOMAIN = "server.narwhal.test"
     expect(grafanaTraceUrl("abc123")).toMatch(/^https:\/\/grafana\.server\.narwhal\.test\/explore\?/)
+  })
+})
+
+describe("self-telemetry i18n guidance", () => {
+  it.each(["ko", "en"] as const)("points %s users only to alloy-logs OTLP with latest-N wording", (locale) => {
+    const title = t(locale, "traces.selfTelemetryTitle", { count: TRACES_WINDOW_LIMIT })
+    const body = t(locale, "traces.selfTelemetryBody", { count: TRACES_WINDOW_LIMIT })
+
+    expect(title).toContain(String(TRACES_WINDOW_LIMIT))
+    expect(body).toContain(String(TRACES_WINDOW_LIMIT))
+    expect(body).toContain("k8s-monitoring-alloy-logs.monitoring.svc:4317")
+    expect(body).toContain(":4318")
+    expect(body).toContain("narwhal.io/otlp-ingest=true")
+    expect(body).not.toContain("tempo.monitoring.svc")
   })
 })

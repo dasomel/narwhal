@@ -443,6 +443,8 @@ verify_pf_listener_pid() {
     local ss_out
     ss_out="$(ss -ltnp "sport = :${port}" 2>/dev/null || true)"
     printf '%s\n' "${ss_out}" | grep -Fq "pid=${pf_pid}," || return 1
+  else
+    return 1  # fail closed: cannot prove the listener is our kubectl port-forward
   fi
   return 0
 }
@@ -1626,6 +1628,8 @@ cmd_step1() {
           if [[ "${live_infra_blob}" != "${pre_infra_blob}" ]]; then
             die "Gitea drift detected for ${FILE_INFRA}: live blob ${live_infra_blob} != expected pre-state blob ${pre_infra_blob}; refusing Step 1A push"
           fi
+          [[ "$(git hash-object "${CERT_SOURCE}")" == "$(state_get CERT_SOURCE_BLOB)" ]] \
+            || die "CERT_SOURCE ${CERT_SOURCE} changed since preflight (blob != recorded CERT_SOURCE_BLOB); refusing Step 1A; re-run preflight"
           python3 "${PATCH_HELPER}" infra-step1 --input "${live_infra}" --cert-source "${CERT_SOURCE}" --output "${patched_infra}"
           step1a_blob="$(save_state_snapshot "${patched_infra}" "step1a.apisix-infra.yaml")"
           state_set STEP1A_INFRA_FILE "${STATE_DIR}/snapshots/step1a.apisix-infra.yaml"

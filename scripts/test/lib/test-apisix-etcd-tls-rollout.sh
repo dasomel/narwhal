@@ -1361,6 +1361,27 @@ grep -q "matches recorded STEP2_INFRA_BLOB (${S2_INFRA_BLOB}); treating as alrea
 grep -q "PASS: verify-step2 complete" "${CASE_DIR}/out" || fail "Step 2 post-push resume did not finish verify-step2"
 pass "post-push crash before *_PUSHED_REV is recorded resumes cleanly via recorded post-push blob (Step 1A, 1B, Step 2)"
 
+new_case cert_source_blob_mismatch
+seed_step1_preconditions
+printf 'CERT_SOURCE_BLOB=%040d\n' 0 >> "${STATE_DIR}/state.env"
+BEFORE_SHA="$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)"
+if run_rollout step1 >"${CASE_DIR}/out" 2>&1; then
+  fail "step1 must refuse when CERT_SOURCE no longer matches recorded CERT_SOURCE_BLOB"
+fi
+grep -q "CERT_SOURCE .* changed since preflight" "${CASE_DIR}/out" || fail "missing CERT_SOURCE_BLOB mismatch refusal"
+[[ "$(git --git-dir="${GITEA_REMOTE_URL}" rev-parse main)" == "${BEFORE_SHA}" ]] || fail "step1 pushed despite CERT_SOURCE blob mismatch!"
+pass "step1 refuses to inject cert docs when CERT_SOURCE blob differs from the preflight record"
+
+new_case pf_listener_fail_closed_without_lsof_ss
+mkdir -p "${CASE_DIR}/nobin"
+ln -s "$(command -v grep)" "${CASE_DIR}/nobin/grep"
+printf 'Forwarding from 127.0.0.1:18080 -> 3000\n' > "${CASE_DIR}/pf.log"
+pf_fn="$(sed -n '/^verify_pf_listener_pid() {/,/^}/p' "${SCRIPT}")"
+if PATH="${CASE_DIR}/nobin" "${BASH_BIN}" -c "${pf_fn}; verify_pf_listener_pid \$\$ 18080 '${CASE_DIR}/pf.log'"; then
+  fail "verify_pf_listener_pid must fail closed when neither lsof nor ss is available"
+fi
+pass "port-forward listener check fails closed when neither lsof nor ss is available"
+
 # 19. Mutation-style self-checks (skipped on recursive sub-runs)
 if [[ "${ROLLOUT_MUTATION_SUBRUN:-0}" != "1" ]]; then
   # (a) Removing 'return 1' in wait_argocd_revision MUST cause this gate suite to FAIL

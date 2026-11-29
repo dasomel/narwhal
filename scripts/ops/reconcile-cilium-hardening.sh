@@ -124,6 +124,16 @@ operator:
     runAsNonRoot: true
     runAsUser: 10100
     runAsGroup: 10100
+  # D-CILIUM-OP-RUNDIR: match 03-cni-install.sh — mount writable /var/run/cilium for non-root
+  # 10100 operator Hive shell.sock (chart 1.19.4 omits it; scratch /var/run is 0:0 0755).
+  # Cost: 16Mi-bounded pod-local emptyDir; escape hatch: remove extraVolumes/extraVolumeMounts.
+  extraVolumes:
+    - name: cilium-run
+      emptyDir:
+        sizeLimit: 16Mi
+  extraVolumeMounts:
+    - name: cilium-run
+      mountPath: /var/run/cilium
 # D-CA-CILIUM-GW-OFF: match fresh bootstrap — Cilium's Gateway API controller is unused and
 # its operator Secret rule renders whenever it is enabled. Escape hatch: enabled: true.
 gatewayAPI:

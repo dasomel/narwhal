@@ -278,9 +278,24 @@ rm -rf /tmp/aic-chart
 # Deploy etcd + platform TLS Certificates (apisix-etcd-tls, apisix-etcd-client-tls,
 # narwhal-wildcard-tls) while D5 cert-manager webhooks are still paused so Certificate
 # CREATEs go through and apisix-etcd boots directly with HTTPS+mTLS Secrets present.
+# D-ETCD-MTLS-BOOTSTRAP-RETRY: bounded retry loops around apisix-infra.yaml apply and
+# deployment/apisix-etcd Available wait absorb transient bootstrap API/image-pull blips
+# while failing closed (exit 1) after attempts exhaust (never || true).
+# Cost: up to ~60s extra on persistent failure; escape hatch: inspect events and rerun 08-1.
 echo "Deploying etcd and TLS Certificates for APISIX (webhooks still disabled)..."
-helm template narwhal-platform /home/vagrant/configs/gitops/charts/narwhal-platform \
-  --set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -
+APISIX_INFRA_OK=false
+for attempt in 1 2 3 4 5; do
+  if helm template narwhal-platform /home/vagrant/configs/gitops/charts/narwhal-platform \
+    --set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -; then
+    APISIX_INFRA_OK=true; break
+  fi
+  echo "apisix-infra.yaml apply attempt ${attempt}/5 failed, waiting 15s..."
+  sleep 15
+done
+if [ "${APISIX_INFRA_OK}" != true ]; then
+  echo "ERROR: apisix-infra.yaml apply failed after 5 attempts." >&2
+  exit 1
+fi
 
 for _cert in narwhal-wildcard-tls apisix-etcd-tls apisix-etcd-client-tls; do
   echo "Waiting for ${_cert} Certificate..."
@@ -308,9 +323,20 @@ _restore_cm_webhooks
 trap - EXIT
 echo "cert-manager webhook configurations restored"
 
-# Wait for etcd to be ready (HTTPS+mTLS readinessProbe)
+# Wait for etcd to be ready (HTTPS+mTLS readinessProbe) with bounded retry
 echo "Waiting for etcd..."
-kubectl wait --for=condition=Available deployment/apisix-etcd -n platform-system --timeout=180s
+ETCD_WAIT_OK=false
+for attempt in 1 2 3; do
+  if kubectl wait --for=condition=Available deployment/apisix-etcd -n platform-system --timeout=180s; then
+    ETCD_WAIT_OK=true; break
+  fi
+  echo "apisix-etcd Available wait attempt ${attempt}/3 failed, waiting 15s..."
+  sleep 15
+done
+if [ "${ETCD_WAIT_OK}" != true ]; then
+  echo "ERROR: deployment/apisix-etcd not Available after 3 attempts." >&2
+  exit 1
+fi
 
 # Install APISIX + Ingress Controller (etcd.enabled=false → uses external etcd above)
 # APISIX Admin API keys (D-apisix-key). Generated once, stored only in the apisix-admin-key

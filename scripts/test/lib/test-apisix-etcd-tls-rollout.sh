@@ -1194,7 +1194,11 @@ git --git-dir="${GITEA_REMOTE_URL}" show main:charts/narwhal-platform/templates/
   || fail "rollback-step1 lost unrelated main change in apisix-infra.yaml!"
 git --git-dir="${GITEA_REMOTE_URL}" show main:charts/narwhal-apps/templates/apisix.yaml | grep -q "UNRELATED-MAIN-CHANGE: keep-me-apisix" \
   || fail "rollback-step1 lost unrelated main change in apisix.yaml!"
-pass "rollback-step1 from Step 2 restores exact recorded pre-TLS blobs byte-for-byte (preserving unrelated main edits)"
+if grep -Eq '^(STEP1A_|STEP1B_|STEP2_|VERIFY_STEP[12]_)' "${STATE_DIR}/state.env"; then
+  fail "rollback-step1 left STEP1A_/STEP1B_/STEP2_/VERIFY_STEP* keys in state.env (a later run step1 would take the resume branch)"
+fi
+grep -q '^PRE_TLS_INFRA_BLOB=' "${STATE_DIR}/state.env" || fail "rollback-step1 must keep the recorded PRE_TLS_* state"
+pass "rollback-step1 from Step 2 restores exact recorded pre-TLS blobs byte-for-byte and clears step state; drifted post-Step-1 edits are refused, not preserved"
 
 # 18. Review Finding 3 (MEDIUM): rollback-step1 requires ArgoCD Synced/Healthy + revision match + Deployment/Gitea blob consistency
 new_case rollback_refuses_argocd_out_of_sync

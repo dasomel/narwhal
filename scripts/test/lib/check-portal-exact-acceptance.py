@@ -73,8 +73,8 @@ def check(texts):
                 errors.append('owner must identify existing repo pin/source')
 
     binding_rules = data.get('rbacBindings')
-    if not isinstance(binding_rules, list) or len(binding_rules) < 44:
-        errors.append('rbacBindings must list >= 44 explicit bootstrap rules')
+    if not isinstance(binding_rules, list) or len(binding_rules) < 45:
+        errors.append('rbacBindings must list >= 45 explicit binding rules')
     else:
         allowed_binding_fields = {
             'id', 'scope', 'namespace', 'kind', 'name', 'roleRefKind', 'roleRefName',
@@ -102,8 +102,13 @@ def check(texts):
                 value = rule.get(field, '')
                 if value != value.strip() or re.search(r'[*?\[\]()^$|\\]', value):
                     errors.append('rbacBindings: pattern target')
-            if rule.get('requireBootstrapMetadata') is not True:
-                errors.append('rbacBindings: requireBootstrapMetadata must be true')
+            if not isinstance(rule.get('requireBootstrapMetadata'), bool):
+                errors.append('rbacBindings: requireBootstrapMetadata must be boolean')
+            elif rule.get('requireBootstrapMetadata') is False:
+                if not isinstance(rule.get('subjects'), list) or len(rule['subjects']) == 0:
+                    errors.append('rbacBindings: requireBootstrapMetadata=false requires non-empty exact subjects')
+                if rule.get('reasonKey') == 'compliance.acceptedReason.verifiedBootstrap':
+                    errors.append('rbacBindings: verifiedBootstrap rule must set requireBootstrapMetadata=true')
             if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', rule.get('reviewedAt', '')):
                 errors.append('rbacBindings: missing review date')
             checks = rule.get('checks')
@@ -122,8 +127,10 @@ def check(texts):
                         errors.append('rbacBindings: invalid subject entry')
                     elif subj.get('kind') not in ('User', 'Group', 'ServiceAccount') or not isinstance(subj.get('name'), str) or not subj['name'].strip():
                         errors.append('rbacBindings: invalid subject kind/name')
-                    elif subj['kind'] == 'ServiceAccount' and (not isinstance(subj.get('namespace'), str) or not subj['namespace'].strip()):
-                        errors.append('rbacBindings: ServiceAccount subject requires namespace')
+                    elif subj['name'] != subj['name'].strip() or re.search(r'[*?\[\]()^$|\\]', subj['name']):
+                        errors.append('rbacBindings: pattern subject name')
+                    elif subj['kind'] == 'ServiceAccount' and (not isinstance(subj.get('namespace'), str) or not subj['namespace'].strip() or subj['namespace'] != subj['namespace'].strip() or re.search(r'[*?\[\]()^$|\\]', subj['namespace'])):
+                        errors.append('rbacBindings: ServiceAccount subject requires exact namespace')
             reason = re.escape(rule.get('reasonKey', ''))
             if len(re.findall(r'"' + reason + r'": "[^"\n]+"', texts['i18n'])) != 2:
                 errors.append('rbacBindings: missing bilingual reason')
@@ -140,6 +147,7 @@ def check(texts):
             'bootstrapping !== "rbac-defaults" || autoupdate !== "true"',
             'if (!subjectsMatchExact(rule.subjects, binding.subjects))',
             'if (!normalizedChecks.every((cid) => rule.checks.has(cid)))',
+            'if (binding.requireBootstrapRule && !rule.requireBootstrapMetadata)',
         ],
         'loader': [
             'reason: common.reason',
@@ -147,6 +155,7 @@ def check(texts):
             'reviewedAt: raw.reviewedAt',
             '`${rule.scope}\\0${rule.namespace}\\0${rule.kind}\\0${rule.name}\\0${rule.roleRefKind}\\0${rule.roleRefName}`',
             'if (!Array.isArray(raw.checks) || raw.checks.length === 0)',
+            'if (!raw.requireBootstrapMetadata && subjects.length === 0)',
         ],
         'kisa_ops': [
             'if (triggeredCheckIds.length === 0) return false',
@@ -155,7 +164,12 @@ def check(texts):
         'comp': ['unusedAcceptanceRules = findUnusedAcceptanceRules(',
                  'unusedAcceptanceRuleCount: unusedAcceptanceRules.length',
                  'for (const id of classified.matchedRuleIds) matchedRuleIds.add(id)',
-                 'rbac: rbacRes.status === "fulfilled"'],
+                 'rbac: rbacRes.status === "fulfilled"',
+                 'tryComplianceK8sListPaged<RawClusterRoleBinding>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings")',
+                 'if (resolved.kind === "ClusterRoleBinding" && resolved.namespace === "")',
+                 'if (!crbMap) return { status: "actionable" }',
+                 'if (!liveBinding) return { status: "actionable" }',
+                 'matchRbacBindingException({'],
         'ui': ['summary.unusedAcceptanceRuleCount', 'summary.unusedAcceptanceRules.map',
                '{rule.id}', '{rule.kind}/{rule.name}', 'compliance.summary.unusedRulesHint'],
         'reg': ['check R395 ', 'check-portal-exact-acceptance.py --mutation-verify'],
@@ -213,7 +227,15 @@ def main():
         mutations.append((f'rbacBindings missing {field}', 'data', json.dumps(data)))
     data_noboot = json.loads(texts['data'])
     data_noboot['rbacBindings'][0]['requireBootstrapMetadata'] = False
-    mutations.append(('rbacBindings drop requireBootstrapMetadata', 'data', json.dumps(data_noboot)))
+    mutations.append(('rbacBindings drop requireBootstrapMetadata on verifiedBootstrap', 'data', json.dumps(data_noboot)))
+    data_false_nosubj = json.loads(texts['data'])
+    non_boot = next(r for r in data_false_nosubj['rbacBindings'] if r.get('requireBootstrapMetadata') is False)
+    non_boot['subjects'] = []
+    mutations.append(('rbacBindings requireBootstrapMetadata=false without exact subjects', 'data', json.dumps(data_false_nosubj)))
+    data_false_wildsubj = json.loads(texts['data'])
+    non_boot_w = next(r for r in data_false_wildsubj['rbacBindings'] if r.get('requireBootstrapMetadata') is False)
+    non_boot_w['subjects'][0]['name'] = 'kubeadm:*'
+    mutations.append(('rbacBindings requireBootstrapMetadata=false wildcard subject', 'data', json.dumps(data_false_wildsubj)))
     for field, value in (('name', 'kube-controller-manager-*'), ('kind', 'Deployment'), ('namePrefix', 'kube-')):
         data = json.loads(texts['data'])
         data['infra'][0][field] = value
@@ -226,6 +248,10 @@ def main():
         ('label-only acceptance', 'matcher', 'if (kind !== "Role" && kind !== "ClusterRole") return null',
          'if (labels["kubernetes.io/bootstrapping"]) return fakeMatch;\n  if (kind !== "Role" && kind !== "ClusterRole") return null'),
         ('drop bootstrap label+annotation check in matcher', 'matcher', 'if (bootstrapping !== "rbac-defaults" || autoupdate !== "true") {', 'if (false) {'),
+        ('drop requireBootstrapRule isolation in matcher', 'matcher', 'if (binding.requireBootstrapRule && !rule.requireBootstrapMetadata) {', 'if (false) {'),
+        ('drop requireBootstrapMetadata=false empty-subjects guard in loader', 'loader', 'if (!raw.requireBootstrapMetadata && subjects.length === 0) {', 'if (false) {'),
+        ('drop live ClusterRoleBinding fail-closed null guard in comp', 'comp', 'if (!crbMap) return { status: "actionable" }', 'if (false) return { status: "actionable" }'),
+        ('drop live ClusterRoleBinding missing guard in comp', 'comp', 'if (!liveBinding) return { status: "actionable" }', 'if (false) return { status: "actionable" }'),
         ('drop binding checks restriction in matcher', 'matcher', 'if (!normalizedChecks.every((cid) => rule.checks.has(cid))) {', 'if (false) {'),
         ('drop binding subjects pin in matcher', 'matcher', 'if (!subjectsMatchExact(rule.subjects, binding.subjects)) {', 'if (false) {'),
         ('remove roleRef pin in matcher', 'matcher', '`${scope}\\0${binding.namespace}\\0${binding.kind}\\0${binding.name}\\0${binding.roleRefKind}\\0${binding.roleRefName}`', '`${scope}\\0${binding.namespace}\\0${binding.kind}\\0${binding.name}`'),

@@ -17,6 +17,7 @@ import {
   COMPLIANCE_EXCEPTIONS_DOC_URL,
   configRuleIndex,
   findUnusedAcceptanceRules,
+  loadAcceptanceRules,
   normalizeCheckId,
   rbacBindingRuleIndex,
   rbacRuleIndex,
@@ -44,6 +45,7 @@ export {
   COMPLIANCE_EXCEPTIONS_DOC_ANCHOR,
   COMPLIANCE_EXCEPTIONS_DOC_URL,
   findUnusedAcceptanceRules,
+  loadAcceptanceRules,
   normalizeCheckId,
   type AcceptanceScope,
   type AcceptedBenchmarkRule,
@@ -229,6 +231,7 @@ export function matchRbacBindingException(binding: {
   checkIds: ReadonlyArray<string>
   labels?: Record<string, string>
   annotations?: Record<string, string>
+  requireBootstrapRule?: boolean
 }): AcceptedMatch | null {
   if (binding.kind !== "ClusterRoleBinding" && binding.kind !== "RoleBinding") return null
   if (binding.kind === "ClusterRoleBinding" && binding.namespace !== "") return null
@@ -243,6 +246,9 @@ export function matchRbacBindingException(binding: {
   )
   if (!rules) return null
   for (const rule of rules) {
+    if (binding.requireBootstrapRule && !rule.requireBootstrapMetadata) {
+      continue
+    }
     if (rule.requireBootstrapMetadata) {
       const bootstrapping = binding.labels?.["kubernetes.io/bootstrapping"]
       const autoupdate = binding.annotations?.["rbac.authorization.kubernetes.io/autoupdate"]

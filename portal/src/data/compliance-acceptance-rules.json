@@ -1999,6 +1999,29 @@
       "reviewedAt": "2026-11-24"
     },
     {
+      "id": "rbac-binding:cluster:ClusterRoleBinding:kubeadm:cluster-admins:accept",
+      "scope": "cluster",
+      "namespace": "",
+      "kind": "ClusterRoleBinding",
+      "name": "kubeadm:cluster-admins",
+      "roleRefKind": "ClusterRole",
+      "roleRefName": "cluster-admin",
+      "requireBootstrapMetadata": false,
+      "checks": [
+        "KSV111"
+      ],
+      "subjects": [
+        {
+          "kind": "Group",
+          "name": "kubeadm:cluster-admins"
+        }
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeadmAdminBindings",
+      "owner": "Kubernetes 1.35.7 / kubeadm (scripts/cluster/02-init-cluster.sh)",
+      "reviewedAt": "2026-11-28"
+    },
+    {
       "id": "rbac-binding:cluster:ClusterRoleBinding:system:basic-user:verified",
       "scope": "cluster",
       "namespace": "",

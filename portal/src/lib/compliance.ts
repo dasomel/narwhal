@@ -11,6 +11,7 @@ import {
   findUnusedAcceptanceRules,
   matchConfigAuditException,
   matchInfraException,
+  matchRbacBindingException,
   matchRbacException,
 } from "./compliance-accepted"
 import { getCatalogueCheck, resolveCanonicalCheckId, type TrivyCheckCatalogueEntry } from "./trivy-check-catalogue"
@@ -347,6 +348,23 @@ interface RawDeployment {
 
 interface RawConfigMap {
   data?: Record<string, string>
+}
+
+interface RawClusterRoleBinding {
+  metadata?: {
+    name?: string
+    labels?: Record<string, string>
+    annotations?: Record<string, string>
+  }
+  roleRef?: {
+    kind?: string
+    name?: string
+  }
+  subjects?: Array<{
+    kind?: string
+    name?: string
+    namespace?: string
+  }>
 }
 
 // --- Mapping helpers ---
@@ -1270,7 +1288,7 @@ function buildReportTargetMap(
     const labels = item.metadata.labels ?? {}
     const ownerRefs = item.metadata.ownerReferences ?? []
     const kind = labels["trivy-operator.resource.kind"] ?? ownerRefs[0]?.kind
-    const name = ownerRefs[0]?.name ?? labels["trivy-operator.resource.name"]
+    const name = ownerRefs[0]?.name ?? labels["trivy-operator.resource.name"] ?? item.metadata.annotations?.["trivy-operator.resource.name"]
     if (!kind || !name) continue
     map.set(`/${reportName}`, { namespace: "", kind, name })
   }
@@ -1321,6 +1339,7 @@ function classifyFrameworkCheck(
   rsMap: Map<string, ReplicaSetSummary> | null,
   reportTargetMap: ReadonlyMap<string, ParsedComplianceTarget>,
   missingReplicaSets: Set<string>,
+  crbMap: ReadonlyMap<string, RawClusterRoleBinding> | null,
 ): FrameworkCheckDisposition {
   const rawTarget = typeof check.target === "string" ? check.target : ""
   const resolved = reportTargetMap.get(rawTarget) ?? parseComplianceTarget(rawTarget)
@@ -1355,6 +1374,39 @@ function classifyFrameworkCheck(
     const ann = matcher(checkId)
     if (!ann.accepted) return { status: "actionable" }
     return { status: "accepted", scope: scopeForAcceptedClass(ann.acceptedClass) }
+  }
+
+  // Fail-closed ClusterRoleBinding acceptance for framework checks (e.g. CIS 5.1.1 KSV111 from
+  // clusterconfigauditreports): verify exact binding name, live roleRef, and live exact subjects.
+  if (resolved.kind === "ClusterRoleBinding" && resolved.namespace === "") {
+    if (!crbMap) return { status: "actionable" }
+    const liveBinding = crbMap.get(resolved.name)
+    if (!liveBinding) return { status: "actionable" }
+    const roleRefKind = liveBinding.roleRef?.kind
+    const roleRefName = liveBinding.roleRef?.name
+    if (typeof roleRefKind !== "string" || typeof roleRefName !== "string") {
+      return { status: "actionable" }
+    }
+    if (liveBinding.subjects !== undefined && !Array.isArray(liveBinding.subjects)) {
+      return { status: "actionable" }
+    }
+    const rawSubjects = liveBinding.subjects ?? []
+    if (rawSubjects.some((s) => !s || typeof s.kind !== "string" || typeof s.name !== "string")) {
+      return { status: "actionable" }
+    }
+    const match = matchRbacBindingException({
+      kind: "ClusterRoleBinding",
+      namespace: "",
+      name: resolved.name,
+      roleRefKind,
+      roleRefName,
+      subjects: rawSubjects as ReadonlyArray<{ kind: string; name: string; namespace?: string }>,
+      checkIds: [checkId],
+      labels: liveBinding.metadata?.labels,
+      annotations: liveBinding.metadata?.annotations,
+    })
+    if (!match) return { status: "actionable" }
+    return { status: "accepted", scope: scopeForAcceptedClass(match.class) }
   }
 
   if (resolved.kind === "Node") {
@@ -1514,6 +1566,7 @@ function buildFrameworkEvalContext(opts: {
   trivyConfigRes: TryFetchResult<RawConfigMap>
   benchmarkCmRes: TryFetchResult<RawConfigMapList>
   rsOk: boolean
+  crbOk: boolean
 }): FrameworkEvalContext {
   const {
     configRes,
@@ -1527,10 +1580,12 @@ function buildFrameworkEvalContext(opts: {
     trivyConfigRes,
     benchmarkCmRes,
     rsOk,
+    crbOk,
   } = opts
 
   const failedAuxSources: string[] = []
   if (!rsOk) failedAuxSources.push("replicasets")
+  if (!crbOk) failedAuxSources.push("clusterrolebindings")
   if (!configRes.ok) failedAuxSources.push("configauditreports")
   if (!configClusterRes.ok) failedAuxSources.push("clusterconfigauditreports")
   if (!rbacNsRes.ok) failedAuxSources.push("rbacassessmentreports")
@@ -2407,6 +2462,7 @@ function buildComplianceFrameworkData(
   reportTargetMap: ReadonlyMap<string, ParsedComplianceTarget>,
   missingReplicaSets: Set<string>,
   evalCtx: FrameworkEvalContext,
+  crbMap: ReadonlyMap<string, RawClusterRoleBinding> | null,
 ): { summary: ComplianceFramework; detail: ComplianceFrameworkDetail } {
   const passCount = item.status?.summary?.passCount ?? 0
   const rawSummaryFailCount = item.status?.summary?.failCount ?? 0
@@ -2459,7 +2515,7 @@ function buildComplianceFrameworkData(
 
     for (const failure of controlEvidenceFailures(evidenceSpec, evalCtx)) {
       ctrlFail++
-      const disp = classifyFrameworkCheck(failure, rsMap, reportTargetMap, missingReplicaSets)
+      const disp = classifyFrameworkCheck(failure, rsMap, reportTargetMap, missingReplicaSets, crbMap)
       if (disp.status === "accepted") {
         acceptedFailCount++
         scopes.add(disp.scope)
@@ -2593,6 +2649,7 @@ function buildComplianceFrameworkData(
 async function fetchFrameworkContext(): Promise<{
   list: RawComplianceList
   rsMap: Map<string, ReplicaSetSummary> | null
+  crbMap: Map<string, RawClusterRoleBinding> | null
   reportTargetMap: Map<string, ParsedComplianceTarget>
   evalCtx: FrameworkEvalContext
 }> {
@@ -2608,6 +2665,7 @@ async function fetchFrameworkContext(): Promise<{
 
   const [
     rsMap,
+    crbRes,
     configRes,
     configClusterRes,
     rbacNsRes,
@@ -2620,6 +2678,7 @@ async function fetchFrameworkContext(): Promise<{
     benchmarkCmRes,
   ] = await Promise.all([
     fetchReplicaSetMap(),
+    tryComplianceK8sListPaged<RawClusterRoleBinding>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"),
     tryComplianceK8sListPaged<RawAuditReport>("/apis/aquasecurity.github.io/v1alpha1/configauditreports"),
     tryComplianceK8sListPaged<RawAuditReport>("/apis/aquasecurity.github.io/v1alpha1/clusterconfigauditreports"),
     tryComplianceK8sListPaged<RawAuditReport>("/apis/aquasecurity.github.io/v1alpha1/rbacassessmentreports"),
@@ -2631,6 +2690,17 @@ async function fetchFrameworkContext(): Promise<{
     tryComplianceK8sFetch<RawConfigMap>("/api/v1/namespaces/security-system/configmaps/trivy-operator-trivy-config"),
     tryComplianceK8sFetch<RawConfigMapList>(BENCHMARK_CONFIGMAP_LIST_PATH),
   ])
+
+  let crbMap: Map<string, RawClusterRoleBinding> | null = null
+  if (crbRes.ok) {
+    crbMap = new Map<string, RawClusterRoleBinding>()
+    for (const item of crbRes.data.items ?? []) {
+      const name = item.metadata?.name
+      if (typeof name === "string" && name.length > 0) {
+        crbMap.set(name, item)
+      }
+    }
+  }
 
   const evalCtx = buildFrameworkEvalContext({
     configRes,
@@ -2644,11 +2714,13 @@ async function fetchFrameworkContext(): Promise<{
     trivyConfigRes,
     benchmarkCmRes,
     rsOk: rsMap !== null,
+    crbOk: crbRes.ok,
   })
 
   return {
     list,
     rsMap,
+    crbMap,
     reportTargetMap: buildReportTargetMap(
       configRes.ok ? configRes.data.items ?? [] : [],
       configClusterRes.ok ? configClusterRes.data.items ?? [] : [],
@@ -2672,10 +2744,10 @@ interface FrameworksWithMeta {
 }
 
 async function fetchComplianceFrameworksWithMeta(): Promise<FrameworksWithMeta> {
-  const { list, rsMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
+  const { list, rsMap, crbMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
   const missingReplicaSets = new Set<string>()
   const frameworks: ComplianceFramework[] = (list.items ?? []).map(
-    (item) => buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx).summary,
+    (item) => buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx, crbMap).summary,
   )
   if (missingReplicaSets.size > 0) {
     console.warn(
@@ -2726,12 +2798,12 @@ export async function getComplianceFrameworkDetail(
   if (cached) return cached
 
   try {
-    const { list, rsMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
+    const { list, rsMap, crbMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
     const item = (list.items ?? []).find((i) => i.spec.compliance.id === id)
     if (!item) return null
 
     const missingReplicaSets = new Set<string>()
-    const { detail } = buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx)
+    const { detail } = buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx, crbMap)
     if (missingReplicaSets.size > 0) {
       console.warn(
         `[compliance] ReplicaSet(s) missing from cluster list, keeping framework checks fail-safe: ${Array.from(missingReplicaSets).join(", ")}`,

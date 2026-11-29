@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### 변경
+
+- **CIS 5.1.1 `kubeadm:cluster-admins` 및 `cluster-admin` ClusterRoleBinding fail-closed 수용 확장 (R395):** `src/lib/compliance.ts`의 `fetchFrameworkContext()` / `classifyFrameworkCheck()`가 `/apis/rbac.authorization.k8s.io/v1/clusterrolebindings`(`ClusterRole/narwhal-portal` 기존 읽기 권한 내)를 함께 조회해 `clusterconfigauditreports`의 클러스터 범위 `ClusterRoleBinding` `KSV111` 항목을 `matchRbacBindingException` (`ACCEPTED_RBAC_BINDING_RULES`)으로 검증하도록 확장했다(바인딩 이름·라이브 `roleRef`·정확한 `subjects` 집합·해당 시 부트스트랩 메타데이터가 모두 일치할 때만 수용, 조회 실패/불일치 시 조치 대상 유지). `rbac-binding:cluster:ClusterRoleBinding:kubeadm:cluster-admins:accept` (`requireBootstrapMetadata: false`, 정확한 `Group/kubeadm:cluster-admins` 주체 고정 및 이중 언어 `compliance.acceptedReason.kubeadmAdminBindings` 추가; `cluster-admin`은 `requireBootstrapMetadata: true` 및 `KSV111` 포함 유지)를 추가했고, `compliance-acceptance.ts`와 `R395`는 비어 있지 않은 정확 `subjects`가 있는 경우에만 `requireBootstrapMetadata: false`를 허용하며, `KISA-RBAC-01` / `KISA-RBAC-02`는 `requireBootstrapRule: true`를 유지해 기존 KISA 동작을 변경하지 않는다.
+
 ## [1.1.36] - 2026-11-28
 
 ### 변경

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cis-511-kubeadm-bindings-20261129",
+  "task": "CIS 5.1.1 (Trivy KSV111): extend the portal acceptance engine (owner decision) so the CIS path accepts exactly the two kubeadm-required cluster-admin ClusterRoleBindings after reading the live binding.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-11-cis-511-kubeadm-admin-bindings.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/compliance-hardening.md",
+      "portal/CHANGELOG-ko.md",
+      "portal/CHANGELOG.md",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/lib/compliance-acceptance.ts",
+      "portal/src/lib/compliance-accepted.test.ts",
+      "portal/src/lib/compliance-accepted.ts",
+      "portal/src/lib/compliance-evidence.test.ts",
+      "portal/src/lib/compliance.ts",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/kisa-checks-ops.ts",
+      "scripts/test/lib/check-portal-exact-acceptance.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Not verified: HA/Kakao, a portal pod built from this code (measured with the code run locally through kubectl proxy as the portal ServiceAccount)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Portal 1.1.36 counted CIS 5.1.1 with 2 actionable findings; clusterconfigauditreports showed KSV111 on ClusterRoleBindings cluster-admin (Group system:masters) and kubeadm:cluster-admins (Group kubeadm:cluster-admins).",
+      "evidence": [
+        "test:openssl x509 -subject on /etc/kubernetes/admin.conf client cert -> O=kubeadm:cluster-admins, CN=kubernetes-admin; super-admin.conf -> O=system:masters"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "compliance.ts CIS path consults the rbacBindings rules for cluster-scoped ClusterRoleBinding findings, verifying the live binding name, roleRef and exact subjects (unreadable -> actionable); rbacBindings rule for kubeadm:cluster-admins with requireBootstrapMetadata false allowed only with exact subjects (R395 updated); KISA behaviour unchanged."
+    },
+    {
+      "id": "e4",
+      "type": "verification",
+      "status": "passed",
+      "scope": "Live cluster data, local code via kubectl proxy as system:serviceaccount:devtools:narwhal-portal (orchestrator, 2026-11-29)",
+      "summary": "getComplianceFrameworkDetail('k8s-cis-1.23') with this branch.",
+      "evidence": [
+        "test:CIS 5.1.1 -> actionable 0, accepted 2",
+        "test:k8s-cis-1.23 -> testedPass 85, fail 21, actionable 0, accepted 21, notEvaluated 10"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "portal tests, tsc, R395, R383",
+      "summary": "Checks pass.",
+      "evidence": [
+        "test:vitest compliance-accepted/compliance/compliance-evidence/kisa/kisa-live-controls -> 233 passed",
+        "test:tsc --noEmit -p portal -> exit 0",
+        "test:python3 scripts/test/lib/check-portal-exact-acceptance.py --mutation-verify -> PASS: R395 (48 mutations rejected)"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "CIS 5.1.1 accepts only the two kubeadm-required bindings after live verification; framework actionable 0 with 21 accepted and 10 not-evaluated controls (e1)."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope; shows on the portal after the next release."
+    }
+  ]
+}

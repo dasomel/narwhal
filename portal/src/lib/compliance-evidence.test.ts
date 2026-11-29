@@ -293,6 +293,227 @@ it("H3 (MAJOR 4): fetches and joins ClusterConfigAuditReport ClusterRoleBinding 
   expect(detail403!.controls[0].notEvaluatedDetail).toContain("clusterconfigauditreports")
 })
 
+it("CIS 5.1.1 accepts cluster-admin and kubeadm:cluster-admins KSV111 only when live ClusterRoleBindings match exactly and fails closed otherwise", async () => {
+  const crbPath = "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"
+  const makeRoutes = (crbItems: unknown[]) => {
+    const routes = setup(["AVD-KSV-0111"])
+    const ccr = routes[prefix + "clustercompliancereports"] as {
+      items: Array<{ metadata: { name: string }; spec: { compliance: { id: string; title: string; controls: Array<{ id: string }> } } }>
+    }
+    ccr.items[0].metadata.name = "k8s-cis-1.23"
+    ccr.items[0].spec.compliance.id = "k8s-cis-1.23"
+    ccr.items[0].spec.compliance.title = "CIS Kubernetes Benchmark v1.23"
+    ccr.items[0].spec.compliance.controls[0].id = "5.1.1"
+    routes[auxiliary[2]] = {
+      data: { "trivy.supportedConfigAuditKinds": "Workload,Role,ClusterRole,RoleBinding,ClusterRoleBinding" },
+    }
+    routes[prefix + "clusterconfigauditreports"] = {
+      items: [
+        {
+          metadata: {
+            name: "clusterrolebinding-67649766f5",
+            labels: { "trivy-operator.resource.kind": "ClusterRoleBinding", "trivy-operator.resource.name-hash": "67649766f5" },
+            ownerReferences: [{ kind: "ClusterRoleBinding", name: "kubeadm:cluster-admins" }],
+          },
+          report: {
+            summary: { criticalCount: 0, highCount: 0, mediumCount: 1, lowCount: 0 },
+            checks: [{ checkID: "KSV111", success: false, severity: "MEDIUM", title: "User with admin access" }],
+          },
+        },
+        {
+          metadata: {
+            name: "clusterrolebinding-cluster-admin",
+            labels: { "trivy-operator.resource.kind": "ClusterRoleBinding", "trivy-operator.resource.name": "cluster-admin" },
+            ownerReferences: [{ kind: "ClusterRoleBinding", name: "cluster-admin" }],
+          },
+          report: {
+            summary: { criticalCount: 0, highCount: 0, mediumCount: 1, lowCount: 0 },
+            checks: [{ checkID: "KSV111", success: false, severity: "MEDIUM", title: "User with admin access" }],
+          },
+        },
+      ],
+    }
+    routes[crbPath] = { items: crbItems }
+    return routes
+  }
+
+  // (a) Both kubeadm-required ClusterRoleBindings match live roleRef, exact subjects, and metadata -> CIS 5.1.1 accepted
+  makeRoutes([
+    {
+      metadata: { name: "kubeadm:cluster-admins" },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "kubeadm:cluster-admins" }],
+    },
+    {
+      metadata: {
+        name: "cluster-admin",
+        labels: { "kubernetes.io/bootstrapping": "rbac-defaults" },
+        annotations: { "rbac.authorization.kubernetes.io/autoupdate": "true" },
+      },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "system:masters" }],
+    },
+  ])
+  const acceptedDetail = await getComplianceFrameworkDetail("k8s-cis-1.23")
+  expect(acceptedDetail!.controls[0]).toMatchObject({
+    id: "5.1.1",
+    evaluationState: "failed",
+    failCount: 2,
+    acceptedFailCount: 2,
+    actionableFailCount: 0,
+    accepted: true,
+    acceptedScope: "accept",
+  })
+
+  // (b1) Same binding name with different/extra subject -> stays actionable
+  cache.clear()
+  makeRoutes([
+    {
+      metadata: { name: "kubeadm:cluster-admins" },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [
+        { kind: "Group", name: "kubeadm:cluster-admins" },
+        { kind: "User", name: "extra-user" },
+      ],
+    },
+    {
+      metadata: {
+        name: "cluster-admin",
+        labels: { "kubernetes.io/bootstrapping": "rbac-defaults" },
+        annotations: { "rbac.authorization.kubernetes.io/autoupdate": "true" },
+      },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "system:masters" }],
+    },
+  ])
+  const badSubj = await getComplianceFrameworkDetail("k8s-cis-1.23")
+  expect(badSubj!.controls[0]).toMatchObject({
+    id: "5.1.1",
+    failCount: 2,
+    acceptedFailCount: 1,
+    actionableFailCount: 1,
+    accepted: false,
+  })
+
+  // (b2) Same binding name with different roleRef -> stays actionable
+  cache.clear()
+  makeRoutes([
+    {
+      metadata: { name: "kubeadm:cluster-admins" },
+      roleRef: { kind: "ClusterRole", name: "edit" },
+      subjects: [{ kind: "Group", name: "kubeadm:cluster-admins" }],
+    },
+    {
+      metadata: {
+        name: "cluster-admin",
+        labels: { "kubernetes.io/bootstrapping": "rbac-defaults" },
+        annotations: { "rbac.authorization.kubernetes.io/autoupdate": "true" },
+      },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "system:masters" }],
+    },
+  ])
+  const badRoleRef = await getComplianceFrameworkDetail("k8s-cis-1.23")
+  expect(badRoleRef!.controls[0]).toMatchObject({
+    id: "5.1.1",
+    failCount: 2,
+    acceptedFailCount: 1,
+    actionableFailCount: 1,
+    accepted: false,
+  })
+
+  // (c) Another ClusterRoleBinding name with KSV111 -> stays actionable
+  cache.clear()
+  const routesOther = makeRoutes([
+    {
+      metadata: { name: "kubeadm:cluster-admins" },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "kubeadm:cluster-admins" }],
+    },
+    {
+      metadata: {
+        name: "cluster-admin",
+        labels: { "kubernetes.io/bootstrapping": "rbac-defaults" },
+        annotations: { "rbac.authorization.kubernetes.io/autoupdate": "true" },
+      },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "system:masters" }],
+    },
+    {
+      metadata: { name: "custom:cluster-admins" },
+      roleRef: { kind: "ClusterRole", name: "cluster-admin" },
+      subjects: [{ kind: "Group", name: "custom:cluster-admins" }],
+    },
+  ])
+  ;(routesOther[prefix + "clusterconfigauditreports"] as { items: unknown[] }).items.push({
+    metadata: {
+      name: "clusterrolebinding-custom",
+      labels: { "trivy-operator.resource.kind": "ClusterRoleBinding", "trivy-operator.resource.name": "custom:cluster-admins" },
+      ownerReferences: [{ kind: "ClusterRoleBinding", name: "custom:cluster-admins" }],
+    },
+    report: {
+      summary: { criticalCount: 0, highCount: 0, mediumCount: 1, lowCount: 0 },
+      checks: [{ checkID: "KSV111", success: false, severity: "MEDIUM", title: "User with admin access" }],
+    },
+  })
+  const otherCrb = await getComplianceFrameworkDetail("k8s-cis-1.23")
+  expect(otherCrb!.controls[0]).toMatchObject({
+    id: "5.1.1",
+    failCount: 3,
+    acceptedFailCount: 2,
+    actionableFailCount: 1,
+    accepted: false,
+  })
+
+  // (d) Unreadable live ClusterRoleBindings (403) -> all stay actionable (fail-closed)
+  cache.clear()
+  const routes403 = setup(["AVD-KSV-0111"], crbPath)
+  const ccr403 = routes403[prefix + "clustercompliancereports"] as {
+    items: Array<{ metadata: { name: string }; spec: { compliance: { id: string; title: string; controls: Array<{ id: string }> } } }>
+  }
+  ccr403.items[0].metadata.name = "k8s-cis-1.23"
+  ccr403.items[0].spec.compliance.id = "k8s-cis-1.23"
+  ccr403.items[0].spec.compliance.title = "CIS Kubernetes Benchmark v1.23"
+  ccr403.items[0].spec.compliance.controls[0].id = "5.1.1"
+  routes403[prefix + "clusterconfigauditreports"] = {
+    items: [
+      {
+        metadata: {
+          name: "clusterrolebinding-67649766f5",
+          labels: { "trivy-operator.resource.kind": "ClusterRoleBinding" },
+          ownerReferences: [{ kind: "ClusterRoleBinding", name: "kubeadm:cluster-admins" }],
+        },
+        report: {
+          summary: { criticalCount: 0, highCount: 0, mediumCount: 1, lowCount: 0 },
+          checks: [{ checkID: "KSV111", success: false, severity: "MEDIUM", title: "User with admin access" }],
+        },
+      },
+      {
+        metadata: {
+          name: "clusterrolebinding-cluster-admin",
+          labels: { "trivy-operator.resource.kind": "ClusterRoleBinding" },
+          ownerReferences: [{ kind: "ClusterRoleBinding", name: "cluster-admin" }],
+        },
+        report: {
+          summary: { criticalCount: 0, highCount: 0, mediumCount: 1, lowCount: 0 },
+          checks: [{ checkID: "KSV111", success: false, severity: "MEDIUM", title: "User with admin access" }],
+        },
+      },
+    ],
+  }
+  const crb403 = await getComplianceFrameworkDetail("k8s-cis-1.23")
+  expect(crb403!.coverageUnknown).toBe(true)
+  expect(crb403!.controls[0]).toMatchObject({
+    id: "5.1.1",
+    evaluationState: "failed",
+    failCount: 2,
+    acceptedFailCount: 0,
+    actionableFailCount: 2,
+    accepted: false,
+  })
+  expect(cache.size).toBe(0)
+})
+
 it("H4 (MAJOR 5): failed /api/v1/nodes read never hides existing infra failures even with explicit nodeType", async () => {
   const routes = setup(["AVD-KCV-0056", "AVD-KSV-0014"], "/api/v1/nodes")
   const ccr = routes[prefix + "clustercompliancereports"] as {

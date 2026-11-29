@@ -858,6 +858,7 @@ export async function checkRbacLive(id: "KISA-RBAC-01" | "KISA-RBAC-02"): Promis
           checkIds,
           labels: b.labels,
           annotations: b.annotations,
+          requireBootstrapRule: true,
         }) !== null
       if (accepted) acceptedCount++
       else actionable.push(b.namespace ? `${b.namespace}/${b.name}` : b.name)
@@ -908,6 +909,7 @@ export async function checkRbacLive(id: "KISA-RBAC-01" | "KISA-RBAC-02"): Promis
         checkIds: ev.triggeredCheckIds,
         labels: b.labels,
         annotations: b.annotations,
+        requireBootstrapRule: true,
       }) !== null
     const accepted =
       acceptedByBinding ||

@@ -655,14 +655,100 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             assert 'EARLIER NODE STILL APPLIED: one=u@one' in r.stderr
             for comp in ALL_STATIC_PODS:
                 assert (root / f'two/etc/kubernetes/manifests/{comp}.yaml').read_text() == sample_manifest(comp)
+            for comp in COMPONENTS:
+                assert not (root / f'two/etc/kubernetes/patches/{comp}+strategic.yaml').exists(), (
+                    f'automatic recovery on two must remove newly installed patch {comp}+strategic.yaml'
+                )
             m = re.search(r'EARLIER NODE STILL APPLIED: one=u@one backup=(/var/lib/narwhal/control-plane-security-context/run\.\S+)', r.stderr)
             assert m, r.stderr
             # Manual --rollback must succeed even when API server is completely down!
             run(nodes=('one=u@one',), extra=('--rollback', m.group(1)), ov={'API_DOWN': '1'})
             for comp in ALL_STATIC_PODS:
                 assert (root / f'one/etc/kubernetes/manifests/{comp}.yaml').read_text() == sample_manifest(comp)
+            for comp in COMPONENTS:
+                assert not (root / f'one/etc/kubernetes/patches/{comp}+strategic.yaml').exists(), (
+                    f'manual --rollback on one must remove newly installed patch {comp}+strategic.yaml'
+                )
             reset_nodes()
             if scenario == 'rollback_partial':
+                return
+
+        if scenario in ('all', 'patch_rollback'):
+            pdir = root / 'one/etc/kubernetes/patches'
+            pdir.mkdir(parents=True, exist_ok=True)
+            old_sched_patch = '# pre-existing operator strategic patch for kube-scheduler\napiVersion: v1\nkind: Pod\n'
+            shipped_api_patch = files['scripts/ops/lib/kubeadm-patches/kube-apiserver+strategic.yaml']
+            (pdir / 'kube-scheduler+strategic.yaml').write_text(old_sched_patch)
+            (pdir / 'kube-apiserver+strategic.yaml').write_text(shipped_api_patch)
+            # kube-controller-manager+strategic.yaml intentionally does not exist before --apply.
+
+            r_ap = run(nodes=('one=u@one',), extra=('--ssh-opt', 'ServerAliveInterval=15', '--apply'))
+            for comp in COMPONENTS:
+                pf = pdir / f'{comp}+strategic.yaml'
+                assert pf.is_file() and pf.read_text() == files[f'scripts/ops/lib/kubeadm-patches/{comp}+strategic.yaml']
+                assert (pf.stat().st_mode & 0o777) == 0o600
+            rb_lines = [l.strip() for l in r_ap.stderr.splitlines() if '--rollback ' in l]
+            assert len(rb_lines) == 1, f'expected printed rollback_command hint in stderr:\n{r_ap.stderr}'
+            rb_cmd = rb_lines[0]
+            assert '--ssh-opt ServerAliveInterval=15' in rb_cmd and '--ssh-opt -o' not in rb_cmd, rb_cmd
+            m_bdir = re.search(r'--rollback (/var/lib/narwhal/control-plane-security-context/(run\.\S+))', rb_cmd)
+            assert m_bdir, rb_cmd
+            remote_bdir, run_id = m_bdir.group(1), m_bdir.group(2)
+            local_bdir = root / 'one/backups' / run_id
+            assert (local_bdir / 'patches/kube-scheduler+strategic.yaml').is_file() and (local_bdir / 'patches/kube-scheduler+strategic.yaml').read_text() == old_sched_patch
+            assert (local_bdir / 'patches/kube-apiserver+strategic.yaml').is_file() and (local_bdir / 'patches/kube-apiserver+strategic.yaml').read_text() == shipped_api_patch
+            assert (local_bdir / 'patches/kube-controller-manager+strategic.yaml.absent').is_file()
+            assert not (local_bdir / 'patches/kube-controller-manager+strategic.yaml').exists()
+
+            # Execute the exact printed rollback_command hint.
+            res_rb = subprocess.run(['bash', '-c', rb_cmd], env=env, text=True, capture_output=True, timeout=45)
+            assert res_rb.returncode == 0, f'rollback_command failed:\nCMD: {rb_cmd}\nOUT:\n{res_rb.stdout}\nERR:\n{res_rb.stderr}'
+            for comp in ALL_STATIC_PODS:
+                assert (root / f'one/etc/kubernetes/manifests/{comp}.yaml').read_text() == sample_manifest(comp)
+            assert (pdir / 'kube-scheduler+strategic.yaml').read_text() == old_sched_patch
+            assert ((pdir / 'kube-scheduler+strategic.yaml').stat().st_mode & 0o777) == 0o600
+            assert (pdir / 'kube-apiserver+strategic.yaml').read_text() == shipped_api_patch
+            assert not (pdir / 'kube-controller-manager+strategic.yaml').exists()
+
+            # Re-apply so we can test fail-closed guards and legacy backward compatibility.
+            r_ap2 = run(nodes=('one=u@one',), extra=('--apply',))
+            m_bdir2 = re.search(r'--rollback (/var/lib/narwhal/control-plane-security-context/(run\.\S+))', r_ap2.stderr)
+            assert m_bdir2, r_ap2.stderr
+            remote_bdir2, run_id2 = m_bdir2.group(1), m_bdir2.group(2)
+            local_bdir2 = root / 'one/backups' / run_id2
+
+            # 1) st_dev failure on patch directory during --rollback must fail closed.
+            run(nodes=('one=u@one',), extra=('--rollback', remote_bdir2), fail=True, ov={'BAD_DEVICE': 'patch'})
+
+            # 2) Conflicting patch backup entries (both file and .absent) must fail closed.
+            conflict_abs = local_bdir2 / 'patches/kube-scheduler+strategic.yaml.absent'
+            conflict_abs.write_text('')
+            run(nodes=('one=u@one',), extra=('--rollback', remote_bdir2), fail=True)
+            conflict_abs.unlink()
+
+            # 3) Missing patch backup for a backed-up manifest inside a new backup dir must fail closed.
+            sched_pbak = local_bdir2 / 'patches/kube-scheduler+strategic.yaml'
+            saved_pbak = sched_pbak.read_text()
+            sched_pbak.unlink()
+            run(nodes=('one=u@one',), extra=('--rollback', remote_bdir2), fail=True)
+            sched_pbak.write_text(saved_pbak)
+
+            # 4) Backward compatibility: an older backup dir without patches/ must restore manifests,
+            #    refuse to touch /etc/kubernetes/patches, and print a clear message.
+            for p in (local_bdir2 / 'patches').iterdir():
+                p.unlink()
+            (local_bdir2 / 'patches').rmdir()
+            r_legacy = run(nodes=('one=u@one',), extra=('--rollback', remote_bdir2))
+            assert 'has no patch backups' in r_legacy.stderr and 'refusing to touch /etc/kubernetes/patches' in r_legacy.stderr, r_legacy.stderr
+            for comp in ALL_STATIC_PODS:
+                assert (root / f'one/etc/kubernetes/manifests/{comp}.yaml').read_text() == sample_manifest(comp)
+            for comp in COMPONENTS:
+                pf = pdir / f'{comp}+strategic.yaml'
+                assert pf.is_file() and pf.read_text() == files[f'scripts/ops/lib/kubeadm-patches/{comp}+strategic.yaml'], (
+                    f'legacy rollback without patch backups must not touch {pf}'
+                )
+            reset_nodes()
+            if scenario == 'patch_rollback':
                 return
 
         if scenario in ('all', 'rollback_health'):
@@ -979,6 +1065,14 @@ def main():
             ('dry-run mutates in ops-cp', OPS_CP, 'if ((APPLY == 0)); then\n  echo "dry-run complete', 'if ((APPLY == 99)); then\n  echo "dry-run complete', lambda fs: check_ops_cp(fs, 'dry')),
             ('skip post-write verify in ops-cp', OPS_CP, 'python3 "$HELPER" verify "$old" "$WORK/$NODE/$comp.written" "$comp"', ':', lambda fs: check_ops_cp(fs, 'corrupt')),
             ('skip rollback health check in ops-cp', OPS_CP, 'if remote restore "$comp" "$NODE_BACKUP_DIR" && wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then', 'if remote restore "$comp" "$NODE_BACKUP_DIR"; then', lambda fs: check_ops_cp(fs, 'rollback_health')),
+            ('skip patch restore in manual --rollback in ops-cp', OPS_CP, 'if [[ "$patch_mode" == restore-patches ]] && remote has-patch-backup "$ROLLBACK" "$comp+strategic.yaml"; then', 'if false; then', lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('skip patch restore in automatic recover() in ops-cp', OPS_CP, '      for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do', '      for ((i=-1; i>=0; i--)); do', lambda fs: check_ops_cp(fs, 'rollback_partial')),
+            ('skip backing up pre-existing patch file in install-patch', OPS_CP, '        install -o root -g root -m 600 "$pfile" "$pbak"', '        : > "$pabs"', lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('skip recording absent patch marker in install-patch', OPS_CP, '        : > "$pabs"', '        :', lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('skip deleting newly created patch on rollback in restore-patch', OPS_CP, '    elif [[ -f "$pabs" ]]; then\n      rm -f "$pfile"', '    elif [[ -f "$pabs" ]]; then\n      :', lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('guess and touch patches on legacy backup dir without patch backups', OPS_CP, "      printf 'legacy-no-patches\\n'", "      printf 'restore-patches\\n'", lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('drop legacy no-patch-backups warning on rollback', OPS_CP, '      echo "WARNING: $ROLLBACK has no patch backups (backup dir from an older run); refusing to touch /etc/kubernetes/patches" >&2', '      :', lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('regress rollback_command --ssh-opt printing to SSH_OPTS', OPS_CP, '  for opt in "${SSH_OPT_VALS[@]+"${SSH_OPT_VALS[@]}"}"; do printf \' --ssh-opt %q\' "$opt" >&2; done', '  for opt in "${SSH_OPTS[@]+"${SSH_OPTS[@]}"}"; do printf \' --ssh-opt %q\' "$opt" >&2; done', lambda fs: check_ops_cp(fs, 'patch_rollback')),
             ('accept conflicting allowPrivilegeEscalation in helper-cp', HELPER_CP, "assert ape is False, f'conflicting allowPrivilegeEscalation on {component}: {ape}'", "sc['allowPrivilegeEscalation'] = False", lambda fs: check_ops_cp(fs, 'refuse')),
             ('skip sysctl --system check in node-kd', NODE_KD, 'sysctl --system >/dev/null', ':', lambda fs: check_ops_kd(fs, 'sysctl_override')),
             ('dry-run mutates in ops-kd', OPS_KD, '[[ "$apply" == true ]] || { echo "dry-run complete (no remote or cluster writes)"; exit 0; }', ':', lambda fs: check_ops_kd(fs, 'dry')),

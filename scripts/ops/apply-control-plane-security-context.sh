@@ -10,7 +10,7 @@
 set -euo pipefail
 
 KUBECONFIG_PATH=""; TIMEOUT=180; APPLY=0; ROLLBACK=""; IDENTITY=""; KNOWN_HOSTS="$HOME/.ssh/known_hosts"
-NODES=(); APPLIED_NODES=(); APPLIED_DIRS=(); SSH_OPTS=()
+NODES=(); APPLIED_NODES=(); APPLIED_DIRS=(); SSH_OPTS=(); SSH_OPT_VALS=()
 ALL_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)
 SELECTED_COMPONENTS=()
 COMPONENTS=()
@@ -28,7 +28,7 @@ while (($#)); do
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --identity) IDENTITY="$2"; shift 2 ;;
     --known-hosts) KNOWN_HOSTS="$2"; shift 2 ;;
-    --ssh-opt) SSH_OPTS+=(-o "${2:?--ssh-opt requires an OpenSSH option}"); shift 2 ;;
+    --ssh-opt) SSH_OPTS+=(-o "${2:?--ssh-opt requires an OpenSSH option}"); SSH_OPT_VALS+=("$2"); shift 2 ;;
     --apply) APPLY=1; shift ;;
     --rollback) ROLLBACK="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -144,8 +144,81 @@ case "$action" in
     exit 0
     ;;
   has-backup)
-    [[ -f "$2/$3.yaml" ]]
+    [[ -f "$2/$3.yaml" && ! -L "$2/$3.yaml" ]]
     exit $?
+    ;;
+  has-patch-backup)
+    [[ ( -f "$2/patches/$3" && ! -L "$2/patches/$3" ) || ( -f "$2/patches/$3.absent" && ! -L "$2/patches/$3.absent" ) ]]
+    exit $?
+    ;;
+  patch-matches)
+    pfile="$patches_dir/$2"
+    [[ -f "$pfile" && ! -L "$pfile" ]] || exit 1
+    printf '%s' "$3" | base64 -d | cmp -s - "$pfile"
+    exit $?
+    ;;
+  check-rollback)
+    bdir="$2"; shift 2
+    if [[ ! -d "$bdir" || -L "$bdir" ]]; then
+      echo "refusing rollback: backup directory $bdir does not exist or is a symlink" >&2
+      exit 1
+    fi
+    has_any_manifest=0
+    for comp in "$@"; do
+      if [[ -L "$bdir/$comp.yaml" || ( -e "$bdir/$comp.yaml" && ! -f "$bdir/$comp.yaml" ) ]]; then
+        echo "refusing rollback: $bdir/$comp.yaml is not a regular file" >&2
+        exit 1
+      fi
+      if [[ -f "$bdir/$comp.yaml" ]]; then
+        has_any_manifest=1
+      fi
+    done
+    if [[ ! -e "$bdir/patches" && ! -L "$bdir/patches" ]]; then
+      if ((has_any_manifest == 0)); then
+        echo "refusing rollback: no backed-up manifests or patches found in $bdir" >&2
+        exit 1
+      fi
+      printf 'legacy-no-patches\n'
+      exit 0
+    fi
+    if [[ ! -d "$bdir/patches" || -L "$bdir/patches" ]]; then
+      echo "refusing rollback: $bdir/patches is not a directory" >&2
+      exit 1
+    fi
+    install -d -o root -g root -m 700 "$patches_dir" "$tmpdir"
+    tmp_dev=$(stat -c %d "$tmpdir")
+    pat_dev=$(stat -c %d "$patches_dir")
+    [[ -n "$tmp_dev" && "$tmp_dev" == "$pat_dev" ]]
+    has_any_patch=0
+    for comp in "$@"; do
+      pname="$comp+strategic.yaml"
+      pbak="$bdir/patches/$pname"
+      pabs="$bdir/patches/$pname.absent"
+      if [[ -L "$pbak" || ( -e "$pbak" && ! -f "$pbak" ) ]]; then
+        echo "refusing rollback: $pbak is not a regular file" >&2
+        exit 1
+      fi
+      if [[ -L "$pabs" || ( -e "$pabs" && ! -f "$pabs" ) ]]; then
+        echo "refusing rollback: $pabs is not a regular file" >&2
+        exit 1
+      fi
+      if [[ -f "$pbak" && -f "$pabs" ]]; then
+        echo "refusing rollback: conflicting patch backup entries ($pbak and $pabs)" >&2
+        exit 1
+      fi
+      if [[ -f "$pbak" || -f "$pabs" ]]; then
+        has_any_patch=1
+      elif [[ -f "$bdir/$comp.yaml" ]]; then
+        echo "refusing rollback: missing patch backup for $comp in $bdir/patches" >&2
+        exit 1
+      fi
+    done
+    if ((has_any_manifest == 0 && has_any_patch == 0)); then
+      echo "refusing rollback: no backed-up manifests or patches found in $bdir" >&2
+      exit 1
+    fi
+    printf 'restore-patches\n'
+    exit 0
     ;;
   current-cid)
     comp="$2"
@@ -218,26 +291,80 @@ case "$action" in
     exit 0
     ;;
   install-patch)
+    pname="$2"; pb64="$3"; bdir="$4"
+    [[ -n "$pname" && -n "$pb64" && -n "$bdir" ]] || exit 2
+    install -d -o root -g root -m 700 "$patches_dir" "$tmpdir" "$bdir" "$bdir/patches"
+    # D-CP-PATCH-ROLLBACK: back up pre-existing strategic patch content (or record its absence)
+    # in $bdir/patches before atomic same-filesystem install so --rollback and automatic recovery
+    # restore /etc/kubernetes/patches instead of leaving patches behind for the next kubeadm upgrade.
+    # Cost: per-component patch backup state in $bdir/patches; escape: manual cleanup of /etc/kubernetes/patches.
+    tmp_dev=$(stat -c %d "$tmpdir")
+    pat_dev=$(stat -c %d "$patches_dir")
+    [[ -n "$tmp_dev" && "$tmp_dev" == "$pat_dev" ]]
+    pfile="$patches_dir/$pname"
+    pbak="$bdir/patches/$pname"
+    pabs="$bdir/patches/$pname.absent"
+    if [[ -L "$pfile" || ( -e "$pfile" && ! -f "$pfile" ) ]]; then
+      echo "refusing: $pfile is not a regular file" >&2
+      exit 1
+    fi
+    ptmp=$(mktemp "$tmpdir/patch.XXXXXXXX")
+    trap 'rm -f "$ptmp"' EXIT
+    printf '%s' "$pb64" | base64 -d > "$ptmp"
+    chown root:root "$ptmp"
+    chmod 600 "$ptmp"
+    if [[ ! -e "$pbak" && ! -e "$pabs" ]]; then
+      if [[ -f "$pfile" ]]; then
+        install -o root -g root -m 600 "$pfile" "$pbak"
+      else
+        : > "$pabs"
+        chown root:root "$pabs"
+        chmod 600 "$pabs"
+      fi
+    fi
+    mv -f "$ptmp" "$pfile"
+    exit 0
+    ;;
+  restore-patch)
+    pname="$2"; bdir="$3"
+    [[ -n "$pname" && -n "$bdir" ]] || exit 2
+    pbak="$bdir/patches/$pname"
+    pabs="$bdir/patches/$pname.absent"
+    pfile="$patches_dir/$pname"
+    if [[ ! -d "$bdir/patches" || -L "$bdir/patches" ]]; then
+      echo "refusing patch restore: $bdir/patches is not a directory" >&2
+      exit 1
+    fi
+    if [[ -L "$pbak" || ( -e "$pbak" && ! -f "$pbak" ) || -L "$pabs" || ( -e "$pabs" && ! -f "$pabs" ) ]]; then
+      echo "refusing patch restore: invalid backup entry for $pname in $bdir/patches" >&2
+      exit 1
+    fi
+    if [[ -f "$pbak" && -f "$pabs" ]]; then
+      echo "refusing patch restore: conflicting backup entries for $pname in $bdir/patches" >&2
+      exit 1
+    fi
+    if [[ -L "$pfile" || ( -e "$pfile" && ! -f "$pfile" ) ]]; then
+      echo "refusing patch restore: $pfile is not a regular file" >&2
+      exit 1
+    fi
     install -d -o root -g root -m 700 "$patches_dir" "$tmpdir"
     tmp_dev=$(stat -c %d "$tmpdir")
     pat_dev=$(stat -c %d "$patches_dir")
     [[ -n "$tmp_dev" && "$tmp_dev" == "$pat_dev" ]]
-    pfile="$patches_dir/$2"
-    ptmp=$(mktemp "$tmpdir/patch.XXXXXXXX")
-    trap 'rm -f "$ptmp"' EXIT
-    printf '%s' "$3" | base64 -d > "$ptmp"
-    chown root:root "$ptmp"
-    chmod 600 "$ptmp"
-    if [[ -f "$pfile" ]] && ! cmp -s "$ptmp" "$pfile"; then
-      echo "refusing: $pfile differs from shipped patch; review scripts/ops/lib/kubeadm-patches/$2" >&2
-      exit 3
-    fi
-    if [[ ! -f "$pfile" ]]; then
+    if [[ -f "$pbak" ]]; then
+      ptmp=$(mktemp "$tmpdir/patch-restore.XXXXXXXX")
+      trap 'rm -f "$ptmp"' EXIT
+      install -o root -g root -m 600 "$pbak" "$ptmp"
+      chown root:root "$ptmp"
+      chmod 600 "$ptmp"
       mv -f "$ptmp" "$pfile"
+      printf 'restored\n'
+    elif [[ -f "$pabs" ]]; then
+      rm -f "$pfile"
+      printf 'removed\n'
     else
-      chown root:root "$pfile"
-      chmod 600 "$pfile"
-      rm -f "$ptmp"
+      echo "refusing patch restore: no patch backup entry for $pname in $bdir/patches" >&2
+      exit 1
     fi
     exit 0
     ;;
@@ -271,7 +398,7 @@ REMOTE
 }
 
 WORK=$(mktemp -d); chmod 700 "$WORK"
-NODE=""; HOST=""; NODE_BACKUP_DIR=""; NODE_CHANGED=()
+NODE=""; HOST=""; NODE_BACKUP_DIR=""; NODE_CHANGED=(); NODE_PATCH_CHANGED=()
 
 wait_health() {
   local comp="$1" old_cid="$2" expected="$3" deadline=$((SECONDS + TIMEOUT))
@@ -311,12 +438,12 @@ rollback_command() {
   printf ' --timeout %q' "$TIMEOUT" >&2
   [[ -z "$IDENTITY" ]] || printf ' --identity %q' "$IDENTITY" >&2
   local opt
-  for opt in "${SSH_OPTS[@]+"${SSH_OPTS[@]}"}"; do printf ' --ssh-opt %q' "$opt" >&2; done
+  for opt in "${SSH_OPT_VALS[@]+"${SSH_OPT_VALS[@]}"}"; do printf ' --ssh-opt %q' "$opt" >&2; done
   printf ' --rollback %q\n' "$bdir" >&2
 }
 
 recover() {
-  local rc=$? i comp
+  local rc=$? i comp patch_action
   trap - EXIT INT TERM
   if ((rc != 0)); then
     if [[ -n "$NODE_BACKUP_DIR" && ${#NODE_CHANGED[@]} -gt 0 ]]; then
@@ -338,6 +465,28 @@ recover() {
           report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
         else
           echo "ROLLBACK FAILED: $NODE/$comp" >&2
+          failed_restore=1
+        fi
+      done
+      for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do
+        comp="${NODE_PATCH_CHANGED[i]}"
+        if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$NODE_BACKUP_DIR"); then
+          echo "patch $patch_action: $NODE/$comp+strategic.yaml" >&2
+        else
+          echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2
+          failed_restore=1
+        fi
+      done
+      if ((failed_restore)); then rollback_command "$NODE=$HOST" "$NODE_BACKUP_DIR"; fi
+    elif [[ -n "$NODE_BACKUP_DIR" && ${#NODE_PATCH_CHANGED[@]} -gt 0 ]]; then
+      echo "restoring $NODE from $NODE_BACKUP_DIR" >&2
+      local failed_restore=0
+      for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do
+        comp="${NODE_PATCH_CHANGED[i]}"
+        if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$NODE_BACKUP_DIR"); then
+          echo "patch $patch_action: $NODE/$comp+strategic.yaml" >&2
+        else
+          echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2
           failed_restore=1
         fi
       done
@@ -365,6 +514,10 @@ for mapping in "${NODES[@]}"; do
   NODE=${mapping%%=*}; HOST=${mapping#*=}
   if [[ -n "$ROLLBACK" ]]; then
     remote check-prereqs
+    patch_mode=$(remote check-rollback "$ROLLBACK" "${REVERSE_COMPONENTS[@]}")
+    if [[ "$patch_mode" == legacy-no-patches ]]; then
+      echo "WARNING: $ROLLBACK has no patch backups (backup dir from an older run); refusing to touch /etc/kubernetes/patches" >&2
+    fi
     for comp in "${REVERSE_COMPONENTS[@]}"; do
       if remote has-backup "$ROLLBACK" "$comp"; then
         fetch "$ROLLBACK/$comp.yaml" > "$WORK/restore-$comp.yaml"
@@ -373,6 +526,10 @@ for mapping in "${NODES[@]}"; do
         wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"
         report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
         echo "restored and healthy: $NODE/$comp"
+      fi
+      if [[ "$patch_mode" == restore-patches ]] && remote has-patch-backup "$ROLLBACK" "$comp+strategic.yaml"; then
+        patch_action=$(remote restore-patch "$comp+strategic.yaml" "$ROLLBACK")
+        echo "patch $patch_action: $NODE/$comp+strategic.yaml"
       fi
     done
     exit 0
@@ -396,12 +553,24 @@ if ((APPLY == 0)); then
 fi
 
 for mapping in "${NODES[@]}"; do
-  NODE=${mapping%%=*}; HOST=${mapping#*=}; NODE_BACKUP_DIR=""; NODE_CHANGED=()
-  # Install kubeadm strategic patches for future kubeadm upgrades.
+  NODE=${mapping%%=*}; HOST=${mapping#*=}; NODE_BACKUP_DIR=""; NODE_CHANGED=(); NODE_PATCH_CHANGED=()
+  node_needs_apply=0
   for comp in "${COMPONENTS[@]}"; do
     pb64=$(base64 < "$PATCH_DIR/$comp+strategic.yaml" | tr -d '\n')
-    remote install-patch "$comp+strategic.yaml" "$pb64"
+    if ! cmp -s "$WORK/$NODE/$comp.old" "$WORK/$NODE/$comp.new" || ! remote patch-matches "$comp+strategic.yaml" "$pb64"; then
+      node_needs_apply=1
+      break
+    fi
   done
+  if ((node_needs_apply)); then
+    NODE_BACKUP_DIR=$(remote init-backup)
+    # Install kubeadm strategic patches for future kubeadm upgrades.
+    for comp in "${COMPONENTS[@]}"; do
+      pb64=$(base64 < "$PATCH_DIR/$comp+strategic.yaml" | tr -d '\n')
+      remote install-patch "$comp+strategic.yaml" "$pb64" "$NODE_BACKUP_DIR"
+      NODE_PATCH_CHANGED+=("$comp")
+    done
+  fi
   for comp in "${COMPONENTS[@]}"; do
     old="$WORK/$NODE/$comp.old"
     new="$WORK/$NODE/$comp.new"
@@ -424,6 +593,7 @@ for mapping in "${NODES[@]}"; do
   done
   if [[ -n "$NODE_BACKUP_DIR" ]]; then
     APPLIED_NODES+=("$mapping"); APPLIED_DIRS+=("$NODE_BACKUP_DIR")
+    rollback_command "$mapping" "$NODE_BACKUP_DIR"
   fi
-  NODE_BACKUP_DIR=""; NODE_CHANGED=()
+  NODE_BACKUP_DIR=""; NODE_CHANGED=(); NODE_PATCH_CHANGED=()
 done

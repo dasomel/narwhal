@@ -16,7 +16,6 @@ EXCLUSIONS = {
     "alertmanager-config.yaml": "prometheus-stack renders config from chart values",
     "cnpg-backup.yaml": "narwhal-db Application owns the CNPG backup configuration",
     "gitea-db.yaml": "gitea Application installs the database bootstrap Job",
-    "grafana-datasources.yaml": "k8s-monitoring Application installs datasource config",
     "harbor-db.yaml": "harbor Application installs the database bootstrap Job",
     "metallb-config.yaml": "metallb Application installs address pools and advertisements",
     "narwhal-db.yaml": "narwhal-db Application installs the CNPG cluster and services",
@@ -68,6 +67,9 @@ def main():
             (copied / "dev-namespace.yaml").unlink()
             if "dev-namespace.yaml" not in uncovered(copied):
                 raise SystemExit("removing the dev Application was not detected")
+            (copied / "grafana-datasources.yaml").unlink()
+            if "grafana-datasources.yaml" not in uncovered(copied):
+                raise SystemExit("removing the grafana-datasources Application was not detected")
     print("PASS: every GitOps resource has an Application owner; mutation detected")
 
 

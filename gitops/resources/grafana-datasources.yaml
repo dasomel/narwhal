@@ -1,3 +1,11 @@
+# D-GRAFANA-TEMPO-DS: provision Loki (uid: loki, http://loki:3100) and Tempo
+# (uid: tempo, http://tempo:3200 — Service/monitoring/tempo exposes HTTP query API
+# on 3200, not 3100) via the grafana-sc-datasources sidecar (watches ConfigMaps in
+# monitoring labeled grafana_datasource="1"). Includes tracesToLogsV2 (Tempo -> Loki
+# filtered by k8s.namespace.name->namespace and k8s.pod.name->pod populated by
+# alloy-logs k8sattributes) and Loki derivedFields (trace_id/traceID -> Tempo).
+# Cost: one ConfigMap watched by grafana-sc-datasources. Escape hatch: remove
+# tracesToLogsV2/derivedFields under jsonData or delete ConfigMap grafana-datasources-extra.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,11 +19,31 @@ data:
     datasources:
       - name: Loki
         type: loki
+        uid: loki
         access: proxy
         url: http://loki:3100
         isDefault: false
+        jsonData:
+          derivedFields:
+            - datasourceUid: tempo
+              matcherRegex: '(?:trace_id|traceID|traceId)[=":\s]+([0-9a-f]{32})'
+              name: TraceID
+              url: "$${__value.raw}"
       - name: Tempo
         type: tempo
+        uid: tempo
         access: proxy
-        url: http://tempo:3100
+        url: http://tempo:3200
         isDefault: false
+        jsonData:
+          tracesToLogsV2:
+            datasourceUid: loki
+            spanStartTimeShift: "-1m"
+            spanEndTimeShift: "1m"
+            filterByTraceID: false
+            filterBySpanID: false
+            tags:
+              - key: k8s.namespace.name
+                value: namespace
+              - key: k8s.pod.name
+                value: pod

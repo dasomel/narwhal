@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-kisa-etcd02-stage2-apisix-etcd-mtls",
+  "task": "KISA-ETCD-02 stage 2: serve apisix-etcd only over HTTPS with required client certificates, roll it out with scripts/ops/apisix-etcd-tls-rollout.sh, and make the rollout verify only the current ReplicaSet's pod",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-11-kisa-apisix-etcd-mtls.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/apisix-etcd-recovery.md",
+      "docs/common/lessons-log.md",
+      "docs/runbooks/apisix-etcd-tls.md",
+      "gitops/charts/narwhal-apps/templates/apisix.yaml",
+      "gitops/charts/narwhal-platform/templates/apisix-infra.yaml",
+      "scripts/cluster/08-1-networking.sh",
+      "scripts/ops/apisix-etcd-tls-rollout.sh",
+      "scripts/ops/lib/apisix-etcd-tls-patch.py",
+      "scripts/test/lib/check-apisix-etcd-mtls.py",
+      "scripts/test/lib/test-apisix-etcd-tls-rollout.sh",
+      "scripts/test/regression-check-kakao.sh",
+      ".agents/evals/traces/2026-11-kisa-etcd02-stage2-apisix-etcd-mtls.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "apisix-etcd listener and APISIX client TLS (GitOps charts, bootstrap script), the rollout/verify script with its offline tests and R400 check, and the runbook/recovery docs. No Kakao or HA topology change and no portal KISA-ETCD-02 check change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "apisix-etcd served plain HTTP on :2379 without client authentication, so any pod able to reach the Service could read and write the APISIX configuration store (KISA-ETCD-02 stage 2 goal). In the live trial the first run of step1 additionally died at verify because get_running_pod returned a terminating pod of the old ReplicaSet."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "apisix-etcd listens on HTTPS only with --client-cert-auth and APISIX connects with a client certificate (cert-manager leaf certs, 08-1-networking.sh waits for them); the rollout script pushes Step 1A/1B/2 through Gitea with recorded baselines, verifies HTTP is refused and mTLS is enforced, and get_running_pod now returns only a Ready, non-terminating pod of the Deployment's current ReplicaSet (revision annotation to pod-template-hash) with a bounded wait."
+    },
+    {
+      "id": "e4",
+      "type": "verification",
+      "status": "passed",
+      "scope": "pre-merge live trial on the single-node local cluster 2026-11-30 via scripts/ops/apisix-etcd-tls-rollout.sh, left in place as the merge target state",
+      "summary": "Both rollout steps completed on the live cluster; APISIX runs on HTTPS+mTLS and apisix-etcd rejects plain HTTP and certificate-less clients.",
+      "evidence": [
+        "test:run step1 -> Step 1A/1B pushed, Deployment/apisix gen 9, first run died at verify on an old terminating pod's checksum (fixed in commit A); re-run resumed -> verify-step1 complete (APISIX proven on HTTPS+mTLS), test-sso 144/0",
+        "test:run step2 -> apisix-etcd command verified https-only; probe_etcd_http expect=fail from etcd and apisix; probe_etcd_mtls with-cert ok, without-cert rejected (etcd and apisix); routes matched baseline; Deployment/apisix gen 10; disposable ApisixRoute propagation and deletion ok; test-sso 144/0; verify-step2 complete"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "offline static checks on the orchestrator host; no full make test",
+      "summary": "Syntax, lint, the offline rollout gate suite (including the old-terminating-pod case) and the R400 mutation check pass.",
+      "evidence": [
+        "test:bash -n scripts/ops/apisix-etcd-tls-rollout.sh && shellcheck -S warning scripts/ops/apisix-etcd-tls-rollout.sh scripts/test/lib/test-apisix-etcd-tls-rollout.sh -> rc=0",
+        "test:bash scripts/test/lib/test-apisix-etcd-tls-rollout.sh -> PASS: test-apisix-etcd-tls-rollout.sh (all 19 offline gate suites + 3 mutation self-checks passed)",
+        "test:python3 scripts/test/lib/check-apisix-etcd-mtls.py --mutation-verify -> PASS: R400 KISA-ETCD-02 Stage 2 apisix-etcd mTLS + helm renders (vagrant+kakao+apisix-2.13.0.tgz) + rollout-script offline gate suite (19 suites + 3 mutation self-checks) (45 mutations rejected)"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "On the single-node local cluster apisix-etcd is HTTPS-only with mandatory client certificates and APISIX routes keep working. Kakao/HA and the portal KISA-ETCD-02 status (still warn until a portal lane) are not claimed."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope."
+    }
+  ]
+}

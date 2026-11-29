@@ -8,9 +8,11 @@ import { DistributionView } from "@/components/governance/distribution-view"
 import { AuditTable } from "@/components/governance/audit-table"
 import { DoraMetricsWidget } from "@/components/governance/dora-metrics"
 import { TracesTable } from "@/components/governance/traces-table"
+import { getClusterBaseDomain } from "@/lib/tools"
 
 export default async function GovernancePage() {
   const locale = await getLocale()
+  const clusterBaseDomain = getClusterBaseDomain()
 
   return (
     <div className="space-y-6">
@@ -48,7 +50,7 @@ export default async function GovernancePage() {
           <DoraMetricsWidget />
         </TabsContent>
         <TabsContent value="traces" className="mt-4">
-          <TracesTable />
+          <TracesTable clusterBaseDomain={clusterBaseDomain} />
         </TabsContent>
       </Tabs>
     </div>

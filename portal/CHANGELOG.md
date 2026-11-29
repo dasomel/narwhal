@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Changed
+
+- **Redesign Governance Distributed Traces view for operation-level triage (`src/lib/traces.ts`, `src/components/governance/traces-table.tsx`):** add a bilingual purpose/how-to subtitle, a 4-card summary row (reporting services, traces in window, p50/p95 latency, slowest operation), and an operation-aggregated main table (`serviceName + operationName`, count/p50/p95/max/last-seen, default sorted by p95 descending) whose rows expand with single-tabstop ARIA controls (`aria-expanded`/`aria-controls`) to individual traces with direct Grafana Explore links (`tempo` datasource `uid`, reusing `getClusterBaseDomain()` from `src/lib/tools.ts` via `src/app/(dashboard)/governance/page.tsx`). Replace the blind free-text service filter with a `<select>` populated from the unfiltered query data (`?service=` API semantics unchanged, `TRACES_WINDOW_LIMIT = 100`), format durations as human-readable `ms`/`s`/`m`/`h` strings while preserving color thresholds, and display an informational self-telemetry notice scoped to the latest `N` traces pointing only to the supported `k8s-monitoring-alloy-logs.monitoring.svc` OTLP collector (`4317`/`4318`, `narwhal.io/otlp-ingest=true`) when only `grafana` is reporting.
+
 ## [1.1.37] - 2026-11-29
 
 ### Changed

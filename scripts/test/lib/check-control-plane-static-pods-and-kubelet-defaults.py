@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -896,6 +897,82 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             if scenario == 'rollback_health':
                 return
 
+        def apply_one(extra=()):
+            r_a = run(nodes=('one=u@one',), extra=(*extra, '--apply'))
+            m_a = re.search(r'--rollback (/var/lib/narwhal/control-plane-security-context/(run\.\S+))', r_a.stderr)
+            assert m_a, r_a.stderr
+            return m_a.group(1), root / 'one/backups' / m_a.group(2)
+
+        if scenario in ('all', 'rollback_continue'):
+            # Manual --rollback with a mid-way unhealthy component (order: apiserver, etcd, cm, scheduler)
+            # must still restore the remaining manifest and every patch, print the failure + hint, exit non-zero.
+            rbd, _ = apply_one()
+            r_rc = run(nodes=('one=u@one',), extra=('--rollback', rbd), fail=True,
+                       ov={'CRICTL_NOT_RUNNING': 'one/kube-controller-manager', 'ROLLBACK_NOT_READY': 'one/kube-controller-manager'})
+            assert 'ROLLBACK FAILED: one/kube-controller-manager' in r_rc.stderr, r_rc.stderr
+            hints = [l.strip() for l in r_rc.stderr.splitlines() if '--rollback ' in l]
+            assert len(hints) == 1 and rbd in hints[0], f'expected one rollback_command hint:\n{r_rc.stderr}'
+            for comp in ('kube-apiserver', 'kube-scheduler'):
+                assert (root / f'one/etc/kubernetes/manifests/{comp}.yaml').read_text() == sample_manifest(comp), (
+                    f'{comp} must be restored although kube-controller-manager rollback was unhealthy'
+                )
+            for comp in COMPONENTS:
+                assert not (root / f'one/etc/kubernetes/patches/{comp}+strategic.yaml').exists(), (
+                    f'{comp} patch must be removed although an earlier component rollback was unhealthy'
+                )
+            reset_nodes()
+            # A failed patch restore (patch path replaced by a symlink) must not stop later patches either.
+            rbd, _ = apply_one()
+            pdir_rc = root / 'one/etc/kubernetes/patches'
+            (pdir_rc / 'kube-controller-manager+strategic.yaml').unlink()
+            (pdir_rc / 'kube-controller-manager+strategic.yaml').symlink_to(pdir_rc / 'kube-scheduler+strategic.yaml')
+            r_pf = run(nodes=('one=u@one',), extra=('--rollback', rbd), fail=True)
+            assert 'ROLLBACK FAILED: one/kube-controller-manager+strategic.yaml' in r_pf.stderr, r_pf.stderr
+            assert sum('--rollback ' in l for l in r_pf.stderr.splitlines()) == 1, r_pf.stderr
+            assert not (pdir_rc / 'kube-scheduler+strategic.yaml').exists(), 'scheduler patch must still be removed'
+            assert not (pdir_rc / 'kube-apiserver+strategic.yaml').exists()
+            assert (root / 'one/etc/kubernetes/manifests/kube-scheduler.yaml').read_text() == sample_manifest('kube-scheduler')
+            reset_nodes()
+            if scenario == 'rollback_continue':
+                return
+
+        if scenario in ('all', 'rollback_prereqs'):
+            # Rollback preflight must check the etcd healthcheck certs and refuse before restoring anything.
+            rbd, _ = apply_one(('--component', 'etcd'))
+            (root / 'one/etc/kubernetes/pki/etcd/healthcheck-client.key').unlink()
+            r_pq = run(nodes=('one=u@one',), extra=('--rollback', rbd), fail=True)
+            assert 'missing or unreadable etcd healthcheck cert' in r_pq.stderr, r_pq.stderr
+            assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() != sample_manifest('etcd')
+            reset_nodes()
+            if scenario == 'rollback_prereqs':
+                return
+
+        if scenario in ('all', 'dir_modes'):
+            ek = root / 'one/etc/kubernetes'
+            pre_existing = (ek / 'patches', ek / '.narwhal-tmp', root / 'one/backups')
+            for d in pre_existing:
+                d.mkdir(parents=True, exist_ok=True)
+                d.chmod(0o755)
+            rbd, ldir = apply_one()
+            for d in pre_existing:
+                assert (d.stat().st_mode & 0o777) == 0o755, f'pre-existing {d} must not be re-chmodded'
+            reset_nodes()
+            shutil.rmtree(ek / '.narwhal-tmp')
+            # Newly created directories are 0700.
+            rbd, ldir = apply_one()
+            for d in (ek / 'patches', ek / '.narwhal-tmp', root / 'one/backups'):
+                assert (d.stat().st_mode & 0o777) == 0o700, f'new {d} must be 0700'
+            # check-rollback must not create directories: fail its preflight with absent patches/tmp dirs.
+            shutil.rmtree(ek / 'patches')
+            shutil.rmtree(ek / '.narwhal-tmp')
+            (ldir / 'patches/kube-scheduler+strategic.yaml').write_text('conflict\n')
+            run(nodes=('one=u@one',), extra=('--rollback', rbd), fail=True)
+            assert not (ek / 'patches').exists() and not (ek / '.narwhal-tmp').exists(), 'check-rollback created directories'
+            reset_nodes()
+            shutil.rmtree(ek / '.narwhal-tmp', ignore_errors=True)
+            if scenario == 'dir_modes':
+                return
+
         if scenario in ('all', 'apply'):
             run(extra=('--apply',))
             for h in ('one', 'two'):
@@ -1208,13 +1285,20 @@ def main():
             ('skip post-write verify in ops-cp', OPS_CP, 'python3 "$HELPER" verify "$old" "$WORK/$NODE/$comp.written" "$comp"', ':', lambda fs: check_ops_cp(fs, 'corrupt')),
             ('skip rollback health check in ops-cp', OPS_CP, 'if remote restore "$comp" "$NODE_BACKUP_DIR" && wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then', 'if remote restore "$comp" "$NODE_BACKUP_DIR"; then', lambda fs: check_ops_cp(fs, 'rollback_health')),
             ('skip patch restore in manual --rollback in ops-cp', OPS_CP, 'if [[ "$patch_mode" == restore-patches ]] && remote has-patch-backup "$ROLLBACK" "$comp+strategic.yaml"; then', 'if false; then', lambda fs: check_ops_cp(fs, 'patch_rollback')),
-            ('skip patch restore in automatic recover() in ops-cp', OPS_CP, '      for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do', '      for ((i=-1; i>=0; i--)); do', lambda fs: check_ops_cp(fs, 'rollback_partial')),
+            ('skip patch restore in automatic recover() in ops-cp', OPS_CP, '  for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do', '  for ((i=-1; i>=0; i--)); do', lambda fs: check_ops_cp(fs, 'rollback_partial')),
             ('skip backing up pre-existing patch file in install-patch', OPS_CP, '        install -o root -g root -m 600 "$pfile" "$pbak"', '        : > "$pabs"', lambda fs: check_ops_cp(fs, 'patch_rollback')),
             ('skip recording absent patch marker in install-patch', OPS_CP, '        : > "$pabs"', '        :', lambda fs: check_ops_cp(fs, 'patch_rollback')),
             ('skip deleting newly created patch on rollback in restore-patch', OPS_CP, '    elif [[ -f "$pabs" ]]; then\n      rm -f "$pfile"', '    elif [[ -f "$pabs" ]]; then\n      :', lambda fs: check_ops_cp(fs, 'patch_rollback')),
             ('guess and touch patches on legacy backup dir without patch backups', OPS_CP, "      printf 'legacy-no-patches\\n'", "      printf 'restore-patches\\n'", lambda fs: check_ops_cp(fs, 'patch_rollback')),
             ('drop legacy no-patch-backups warning on rollback', OPS_CP, '      echo "WARNING: $ROLLBACK has no patch backups (backup dir from an older run); refusing to touch /etc/kubernetes/patches" >&2', '      :', lambda fs: check_ops_cp(fs, 'patch_rollback')),
             ('regress rollback_command --ssh-opt printing to SSH_OPTS', OPS_CP, '  for opt in "${SSH_OPT_VALS[@]+"${SSH_OPT_VALS[@]}"}"; do printf \' --ssh-opt %q\' "$opt" >&2; done', '  for opt in "${SSH_OPTS[@]+"${SSH_OPTS[@]}"}"; do printf \' --ssh-opt %q\' "$opt" >&2; done', lambda fs: check_ops_cp(fs, 'patch_rollback')),
+            ('rollback aborts on first unhealthy component', OPS_CP, '          echo "ROLLBACK FAILED: $NODE/$comp" >&2\n          rb_failed=1', '          exit 1', lambda fs: check_ops_cp(fs, 'rollback_continue')),
+            ('rollback omits rollback_command hint on failure', OPS_CP, '      rollback_command "$mapping" "$ROLLBACK"\n      exit 1', '      exit 1', lambda fs: check_ops_cp(fs, 'rollback_continue')),
+            ('rollback exits zero after failed component', OPS_CP, 'rollback_command "$mapping" "$ROLLBACK"\n      exit 1\n    fi\n    exit 0', 'rollback_command "$mapping" "$ROLLBACK"\n      :\n    fi\n    exit 0', lambda fs: check_ops_cp(fs, 'rollback_continue')),
+            ('rollback ignores failed patch restore', OPS_CP, '          echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2\n          rb_failed=1', '          :', lambda fs: check_ops_cp(fs, 'rollback_continue')),
+            ('rollback preflight skips etcd cert check', OPS_CP, '    remote check-prereqs "${REVERSE_COMPONENTS[@]}"', '    remote check-prereqs', lambda fs: check_ops_cp(fs, 'rollback_prereqs')),
+            ('re-chmod pre-existing directories via install -d', OPS_CP, '    [[ -d "$d" ]] || install -d -o root -g root -m 700 "$d"', '    install -d -o root -g root -m 700 "$d"', lambda fs: check_ops_cp(fs, 'dir_modes')),
+            ('check-rollback creates directories', OPS_CP, '    # check-rollback is side-effect free: never create directories during preflight.', '    install -d -o root -g root -m 700 "$patches_dir" "$tmpdir"', lambda fs: check_ops_cp(fs, 'dir_modes')),
             ('accept conflicting allowPrivilegeEscalation in helper-cp', HELPER_CP, "assert ape is False, f'conflicting allowPrivilegeEscalation on {component}: {ape}'", "sc['allowPrivilegeEscalation'] = False", lambda fs: check_ops_cp(fs, 'refuse')),
             ('skip sysctl --system check in node-kd', NODE_KD, 'sysctl --system >/dev/null', ':', lambda fs: check_ops_kd(fs, 'sysctl_override')),
             ('dry-run mutates in ops-kd', OPS_KD, '[[ "$apply" == true ]] || { echo "dry-run complete (no remote or cluster writes)"; exit 0; }', ':', lambda fs: check_ops_kd(fs, 'dry')),

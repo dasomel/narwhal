@@ -101,6 +101,19 @@ backup_base=/var/lib/narwhal/control-plane-security-context
 tmpdir=/etc/kubernetes/.narwhal-tmp
 action="$1"
 
+# Create only absent directories (0700); never re-chmod a pre-existing one (e.g. /etc/kubernetes/patches).
+ensure_dir() {
+  local d
+  for d in "$@"; do
+    [[ -d "$d" ]] || install -d -o root -g root -m 700 "$d"
+  done
+}
+
+# st_dev of a path, or of its parent when it does not exist yet (keeps check-rollback side-effect free).
+dev_of() {
+  if [[ -e "$1" ]]; then stat -c %d "$1"; else stat -c %d "$(dirname "$1")"; fi
+}
+
 find_crictl() {
   local bin=""
   bin=$(command -v crictl 2>/dev/null || true)
@@ -156,7 +169,7 @@ case "$action" in
     exit 0
     ;;
   init-backup)
-    install -d -o root -g root -m 700 "$backup_base"
+    ensure_dir "$backup_base"
     mktemp -d "$backup_base/run.XXXXXXXX"
     exit 0
     ;;
@@ -202,9 +215,9 @@ case "$action" in
       echo "refusing rollback: $bdir/patches is not a directory" >&2
       exit 1
     fi
-    install -d -o root -g root -m 700 "$patches_dir" "$tmpdir"
-    tmp_dev=$(stat -c %d "$tmpdir")
-    pat_dev=$(stat -c %d "$patches_dir")
+    # check-rollback is side-effect free: never create directories during preflight.
+    tmp_dev=$(dev_of "$tmpdir")
+    pat_dev=$(dev_of "$patches_dir")
     [[ -n "$tmp_dev" && "$tmp_dev" == "$pat_dev" ]]
     has_any_patch=0
     for comp in "$@"; do
@@ -270,14 +283,14 @@ case "$action" in
       cid="${cids%%$'\n'*}"
       [[ -n "$cid" ]] || exit 1
       if [[ "$comp" == etcd ]]; then
-        "$crictl_bin" exec "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
+        timeout 15 "$crictl_bin" exec "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
       fi
       "$crictl_bin" inspect "$cid"
     else
       ctr_bin=$(find_ctr) || exit 1
       cid=$(ctr_running_cid "$comp") || exit 1
       if [[ "$comp" == etcd ]]; then
-        "$ctr_bin" -n k8s.io task exec --exec-id "narwhal-etcd-health-$$-${RANDOM}" "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
+        timeout 15 "$ctr_bin" -n k8s.io task exec --exec-id "narwhal-etcd-health-$$-${RANDOM}" "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
       fi
       "$ctr_bin" -n k8s.io containers info "$cid" | python3 -c 'import json,os,sys; d=json.load(sys.stdin); d["_ctrId"]=sys.argv[1]; d["_manifestMtimeNs"]=os.stat(sys.argv[2]).st_mtime_ns; print(json.dumps(d))' "$cid" "/etc/kubernetes/manifests/$comp.yaml"
     fi
@@ -330,7 +343,7 @@ case "$action" in
   install-patch)
     pname="$2"; pb64="$3"; bdir="$4"
     [[ -n "$pname" && -n "$pb64" && -n "$bdir" ]] || exit 2
-    install -d -o root -g root -m 700 "$patches_dir" "$tmpdir" "$bdir" "$bdir/patches"
+    ensure_dir "$patches_dir" "$tmpdir" "$bdir" "$bdir/patches"
     # D-CP-PATCH-ROLLBACK: back up pre-existing strategic patch content (or record its absence)
     # in $bdir/patches before atomic same-filesystem install so --rollback and automatic recovery
     # restore /etc/kubernetes/patches instead of leaving patches behind for the next kubeadm upgrade.
@@ -384,7 +397,7 @@ case "$action" in
       echo "refusing patch restore: $pfile is not a regular file" >&2
       exit 1
     fi
-    install -d -o root -g root -m 700 "$patches_dir" "$tmpdir"
+    ensure_dir "$patches_dir" "$tmpdir"
     tmp_dev=$(stat -c %d "$tmpdir")
     pat_dev=$(stat -c %d "$patches_dir")
     [[ -n "$tmp_dev" && "$tmp_dev" == "$pat_dev" ]]
@@ -408,7 +421,7 @@ case "$action" in
   apply|restore)
     comp="$2"
     manifest="$manifest_dir/$comp.yaml"
-    install -d -o root -g root -m 700 "$tmpdir"
+    ensure_dir "$tmpdir"
     # D8: rename must stay on one filesystem, outside kubelet's watched directory.
     # Cost: explicit st_dev check; escape: abort rather than fall back to copy.
     tmp_dev=$(stat -c %d "$tmpdir")
@@ -422,7 +435,7 @@ case "$action" in
       bdir="$3"; old_b64="$4"; new_b64="$5"
       printf '%s' "$new_b64" | base64 -d > "$candidate"
       printf '%s' "$old_b64" | base64 -d | cmp -s - "$manifest"
-      install -d -o root -g root -m 700 "$bdir"
+      ensure_dir "$bdir"
       install -o root -g root -m 600 "$manifest" "$bdir/$comp.yaml"
     fi
     chown root:root "$candidate"
@@ -479,8 +492,22 @@ rollback_command() {
   printf ' --rollback %q\n' "$bdir" >&2
 }
 
+restore_node_patches() {
+  local i comp patch_action failed=0
+  for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do
+    comp="${NODE_PATCH_CHANGED[i]}"
+    if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$NODE_BACKUP_DIR"); then
+      echo "patch $patch_action: $NODE/$comp+strategic.yaml" >&2
+    else
+      echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+
 recover() {
-  local rc=$? i comp patch_action
+  local rc=$? i comp
   trap - EXIT INT TERM
   if ((rc != 0)); then
     if [[ -n "$NODE_BACKUP_DIR" && ${#NODE_CHANGED[@]} -gt 0 ]]; then
@@ -505,28 +532,12 @@ recover() {
           failed_restore=1
         fi
       done
-      for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do
-        comp="${NODE_PATCH_CHANGED[i]}"
-        if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$NODE_BACKUP_DIR"); then
-          echo "patch $patch_action: $NODE/$comp+strategic.yaml" >&2
-        else
-          echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2
-          failed_restore=1
-        fi
-      done
+      restore_node_patches || failed_restore=1
       if ((failed_restore)); then rollback_command "$NODE=$HOST" "$NODE_BACKUP_DIR"; fi
     elif [[ -n "$NODE_BACKUP_DIR" && ${#NODE_PATCH_CHANGED[@]} -gt 0 ]]; then
       echo "restoring $NODE from $NODE_BACKUP_DIR" >&2
       local failed_restore=0
-      for ((i=${#NODE_PATCH_CHANGED[@]}-1; i>=0; i--)); do
-        comp="${NODE_PATCH_CHANGED[i]}"
-        if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$NODE_BACKUP_DIR"); then
-          echo "patch $patch_action: $NODE/$comp+strategic.yaml" >&2
-        else
-          echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2
-          failed_restore=1
-        fi
-      done
+      restore_node_patches || failed_restore=1
       if ((failed_restore)); then rollback_command "$NODE=$HOST" "$NODE_BACKUP_DIR"; fi
     fi
     for ((i=0; i<${#APPLIED_NODES[@]}; i++)); do
@@ -550,25 +561,39 @@ done
 for mapping in "${NODES[@]}"; do
   NODE=${mapping%%=*}; HOST=${mapping#*=}
   if [[ -n "$ROLLBACK" ]]; then
-    remote check-prereqs
+    remote check-prereqs "${REVERSE_COMPONENTS[@]}"
     patch_mode=$(remote check-rollback "$ROLLBACK" "${REVERSE_COMPONENTS[@]}")
     if [[ "$patch_mode" == legacy-no-patches ]]; then
       echo "WARNING: $ROLLBACK has no patch backups (backup dir from an older run); refusing to touch /etc/kubernetes/patches" >&2
     fi
+    rb_failed=0
     for comp in "${REVERSE_COMPONENTS[@]}"; do
       if remote has-backup "$ROLLBACK" "$comp"; then
-        fetch "$ROLLBACK/$comp.yaml" > "$WORK/restore-$comp.yaml"
-        pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true)
-        remote restore "$comp" "$ROLLBACK"
-        wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"
-        report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
-        echo "restored and healthy: $NODE/$comp"
+        # Keep going after a failed component so every remaining manifest and patch is still restored.
+        if fetch "$ROLLBACK/$comp.yaml" > "$WORK/restore-$comp.yaml" &&
+          pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true) &&
+          remote restore "$comp" "$ROLLBACK" &&
+          wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then
+          report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
+          echo "restored and healthy: $NODE/$comp"
+        else
+          echo "ROLLBACK FAILED: $NODE/$comp" >&2
+          rb_failed=1
+        fi
       fi
       if [[ "$patch_mode" == restore-patches ]] && remote has-patch-backup "$ROLLBACK" "$comp+strategic.yaml"; then
-        patch_action=$(remote restore-patch "$comp+strategic.yaml" "$ROLLBACK")
-        echo "patch $patch_action: $NODE/$comp+strategic.yaml"
+        if patch_action=$(remote restore-patch "$comp+strategic.yaml" "$ROLLBACK"); then
+          echo "patch $patch_action: $NODE/$comp+strategic.yaml"
+        else
+          echo "ROLLBACK FAILED: $NODE/$comp+strategic.yaml" >&2
+          rb_failed=1
+        fi
       fi
     done
+    if ((rb_failed)); then
+      rollback_command "$mapping" "$ROLLBACK"
+      exit 1
+    fi
     exit 0
   fi
   kube get node "$NODE" -o json | python3 -c 'import json,sys; n=json.load(sys.stdin); sys.exit(0 if "node-role.kubernetes.io/control-plane" in n["metadata"].get("labels",{}) else 1)'

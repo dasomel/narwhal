@@ -63,6 +63,7 @@ FILES = {
     "apisix": ROOT / "gitops/charts/narwhal-apps/templates/apisix.yaml",
     "net_sh": ROOT / "scripts/cluster/08-1-networking.sh",
     "rollout_sh": ROOT / "scripts/ops/apisix-etcd-tls-rollout.sh",
+    "patch_py": ROOT / "scripts/ops/lib/apisix-etcd-tls-patch.py",
     "recovery": ROOT / "docs/common/apisix-etcd-recovery.md",
     "runbook": ROOT / "docs/runbooks/apisix-etcd-tls.md",
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
@@ -324,6 +325,20 @@ def _check_bootstrap(net_sh: str, errors: list[str]) -> None:
         if "deployment/apisix-etcd" in line and "kubectl wait" in line and "|| true" in line:
             errors.append("08-1-networking.sh must not swallow apisix-etcd readiness wait errors with || true")
 
+    for label, flag_var, target_needle in (
+        ("apisix-infra.yaml apply", "APISIX_INFRA_OK", "templates/apisix-infra.yaml"),
+        ("apisix-etcd Available wait", "ETCD_WAIT_OK", "deployment/apisix-etcd"),
+    ):
+        m = re.search(
+            rf"{flag_var}=false\s+for\s+attempt\s+in\s+[0-9 ]+;\s*do\b(.*?)\bdone\s+if\s+\[\s*\"\$\{{{flag_var}\}}\"\s*!=\s*true\s*\];\s*then(.*?)\bfi\b",
+            code,
+            flags=re.S,
+        )
+        if not m or target_needle not in m.group(1) or not re.search(r"\bexit\s+1\b", m.group(2)):
+            errors.append(
+                f"08-1-networking.sh must wrap {label} in a bounded retry loop ({flag_var}) that fails closed (exit 1)"
+            )
+
     cert_loop = _extract_for_loop(code, r"for\s+_cert\s+in\s+([^;]+);\s*do\b")
     if not cert_loop:
         errors.append("08-1-networking.sh missing balanced Certificate readiness wait loop before starting APISIX")
@@ -399,6 +414,10 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
         errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must enforce umask 077")
     for fn in (
         "cmd_run",
+        "gitea_fetch_file",
+        "push_gitops_content",
+        "verify_pf_listener_pid",
+        "require_argocd_converged_to_gitea",
         "wait_resource_exists",
         "wait_argocd_revision",
         "wait_rollout_new_generation",
@@ -410,11 +429,21 @@ def _check_docs_and_wiring(texts: dict[str, str], errors: list[str]) -> None:
     ):
         if f"{fn}()" not in rollout_sh:
             errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh missing required gate function {fn}()")
+    if re.search(r"\b(BASE_SHA|STEP1_SHA|STEP2_SHA)=", rollout_sh):
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must not default branch commit SHAs (BASE_SHA/STEP1_SHA/STEP2_SHA)")
+    if re.search(r"\bcurl\b[^\n]*\s-u\s", rollout_sh):
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must not pass credentials via curl -u argv (use curl -K -)")
+    if "-K -" not in rollout_sh:
+        errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must pass Gitea auth via curl -K - stdin")
     if "|| printf '000'" in rollout_sh:
         errors.append("scripts/ops/apisix-etcd-tls-rollout.sh must never concatenate curl -w output with || printf '000'")
     for line in rollout_sh.splitlines():
         if "delete apisixroute" in line and "--timeout=" not in line:
             errors.append(f"scripts/ops/apisix-etcd-tls-rollout.sh kubectl delete apisixroute missing --timeout=: {line.strip()}")
+
+    for py_fn in ("def patch_infra_step1(", "def patch_infra_step2(", "def patch_apisix_step1("):
+        if py_fn not in texts["patch_py"]:
+            errors.append(f"scripts/ops/lib/apisix-etcd-tls-patch.py missing {py_fn}")
 
     runbook_low = texts["runbook"].lower()
     for needle in (
@@ -549,7 +578,10 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("expose Root CA tls.key in narwhal-root-ca volume", "apisix", "              items:\n                - key: tls.crt\n                  path: tls.crt\n", ""),
     ("revert externalEtcd.host to http in apisix.yaml", "apisix", '            - "https://apisix-etcd.platform-system.svc.cluster.local:2379"', '            - "http://apisix-etcd.platform-system.svc.cluster.local:2379"'),
     ("skip verify in 08-1-networking.sh yq patch", "net_sh", ".deployment.etcd.tls.verify = true", ".deployment.etcd.tls.verify = false"),
-    ("swallow apisix-infra apply errors in 08-1-networking.sh", "net_sh", '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -', '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f - || true'),
+    ("swallow apisix-infra apply errors in 08-1-networking.sh", "net_sh", '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -; then', '--set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f - || true; then'),
+    ("drop fail-closed exit on apisix-infra retry exhaustion in 08-1-networking.sh", "net_sh", '  echo "ERROR: apisix-infra.yaml apply failed after 5 attempts." >&2\n  exit 1', '  echo "ERROR: apisix-infra.yaml apply failed after 5 attempts." >&2'),
+    ("swallow apisix-etcd wait errors in 08-1-networking.sh", "net_sh", 'if kubectl wait --for=condition=Available deployment/apisix-etcd -n platform-system --timeout=180s; then', 'if kubectl wait --for=condition=Available deployment/apisix-etcd -n platform-system --timeout=180s || true; then'),
+    ("drop fail-closed exit on apisix-etcd wait retry exhaustion in 08-1-networking.sh", "net_sh", '  echo "ERROR: deployment/apisix-etcd not Available after 3 attempts." >&2\n  exit 1', '  echo "ERROR: deployment/apisix-etcd not Available after 3 attempts." >&2'),
     ("drop apisix-etcd-client-tls wait in 08-1-networking.sh", "net_sh", "for _cert in narwhal-wildcard-tls apisix-etcd-tls apisix-etcd-client-tls; do", "for _cert in narwhal-wildcard-tls apisix-etcd-tls; do"),
     ("weaken Ready=True check in 08-1-networking.sh cert wait loop", "net_sh", '    if [ "${_STATUS}" = "True" ]; then\n      echo "${_cert} Ready"', '    if [ -n "${_STATUS}" ]; then\n      echo "${_cert} Ready"'),
     ("invert Ready comparison = to != in 08-1-networking.sh cert wait loop", "net_sh", '    if [ "${_STATUS}" = "True" ]; then\n      echo "${_cert} Ready"', '    if [ "${_STATUS}" != "True" ]; then\n      echo "${_cert} Ready"'),
@@ -560,6 +592,12 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("drop wait_resource_exists gate from rollout script", "rollout_sh", "wait_resource_exists()", "wait_resource_removed()"),
     ("drop umask 077 from rollout script", "rollout_sh", "umask 077", "umask 022"),
     ("drop cmd_run orchestrator from rollout script", "rollout_sh", "cmd_run()", "cmd_noop()"),
+    ("reintroduce BASE_SHA default in rollout script", "rollout_sh", 'CERT_SOURCE="${CERT_SOURCE:-${REPO_ROOT}/gitops/${FILE_INFRA}}"', 'BASE_SHA="${BASE_SHA:-c266e85b}"\nCERT_SOURCE="${CERT_SOURCE:-${REPO_ROOT}/gitops/${FILE_INFRA}}"'),
+    ("reintroduce curl -u argv auth in rollout script", "rollout_sh", 'curl -sf -m 15 -K - "http://127.0.0.1:${GITEA_PF_PORT}${api_path}"', 'curl -sf -m 15 -u "gitea-admin:${pw}" "http://127.0.0.1:${GITEA_PF_PORT}${api_path}"'),
+    ("drop require_argocd_converged_to_gitea from rollout script", "rollout_sh", "require_argocd_converged_to_gitea()", "require_argocd_skipped()"),
+    ("drop push_gitops_content blob guard from rollout script", "rollout_sh", "push_gitops_content()", "push_gitops_blind()"),
+    ("drop verify_pf_listener_pid from rollout script", "rollout_sh", "verify_pf_listener_pid()", "verify_pf_skipped()"),
+    ("drop patch_infra_step1 from hunk patcher", "patch_py", "def patch_infra_step1(", "def patch_infra_removed("),
     ("drop R400 wiring", "reg", "check R400 ", "check R9999 "),
 ]
 
@@ -595,7 +633,7 @@ def verify_rollout_script_tests() -> str:
         raise AssertionError(
             f"offline rollout gate tests failed (rc={res.returncode}):\n{res.stdout}\n{res.stderr}"
         )
-    return "rollout-script offline gate suite (16 suites + 2 mutation self-checks)"
+    return "rollout-script offline gate suite (19 suites + 3 mutation self-checks)"
 
 
 def main() -> int:

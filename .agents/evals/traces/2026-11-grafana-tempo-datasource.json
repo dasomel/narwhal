@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-grafana-tempo-datasource",
+  "task": "Provision the Grafana Tempo and Loki datasources (Tempo HTTP port 3200, stable uids) with a single GitOps owner",
+  "changeContext": {
+    "paths": [
+      "gitops/resources/grafana-datasources.yaml",
+      "gitops/charts/narwhal-apps/templates/grafana-datasources.yaml",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-gitops-resource-ownership.py",
+      "scripts/test/lib/check-grafana-tempo-datasource.py",
+      "scripts/test/regression-check-kakao.sh",
+      "docs/common/upgrade-waves.json",
+      "docs/common/unified-observability-contract.md",
+      "docs/common/lessons-log.md",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      ".agents/evals/traces/2026-11-grafana-tempo-datasource.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Grafana datasource provisioning only: the datasource ConfigMap, its ArgoCD owner, the bootstrap apply and the regression checks. No Tempo, Loki or Grafana chart values change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Grafana had no Tempo or Loki datasource: the datasource ConfigMap was never applied and its Tempo URL used port 3100.",
+      "evidence": [
+        "test:kubectl -n monitoring get cm -l grafana_datasource -> only prometheus-stack-kube-prom-grafana-datasource (prometheus, alertmanager); grafana-datasources-extra absent",
+        "test:kubectl -n monitoring get svc tempo -> HTTP API on 3200/TCP, no 3100",
+        "test:Tempo search (1h) -> only service.name grafana, so the portal Traces tab had nothing to open in Grafana"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Tempo URL http://tempo:3200, uid tempo / uid loki, tracesToLogsV2 and Loki derivedFields; Application/grafana-datasources (project platform, directory.include) owns the file; 08-2-monitoring.sh applies it fail-closed; R203 no longer exempts it; R432 added."
+    },
+    {
+      "id": "e4",
+      "type": "verification",
+      "status": "passed",
+      "scope": "Pre-merge live trial on the single-node local cluster (pushed to Gitea, idp-apps refreshed); left in place as the merge target state.",
+      "summary": "The new Application synced, Grafana provisioned both datasources and both report healthy; a trace resolves through the Tempo datasource.",
+      "evidence": [
+        "test:kubectl -n devtools get application grafana-datasources -> Synced Healthy",
+        "test:grafana log -> inserting datasource from configuration name=Loki uid=loki; name=Tempo uid=tempo; sidecar reload 200",
+        "test:GET /api/datasources/uid/tempo/health -> Data source is working (OK); /uid/loki/health -> Data source successfully connected (OK)",
+        "test:GET /api/datasources/proxy/uid/tempo/api/traces/<id> -> trace batches returned"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the orchestrator host.",
+      "summary": "New and touched checks and the full static suite pass.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify -> PASS: R432 (20 mutations rejected)",
+        "test:python3 scripts/test/lib/check-gitops-resource-ownership.py --mutation-verify -> PASS",
+        "test:make test -> rc=0 on 4651c979 and on the rebased 5407c5e8"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Grafana has working Tempo and Loki datasources with stable uids, owned by one Application. Getting platform services to emit traces is out of scope."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope."
+    }
+  ]
+}

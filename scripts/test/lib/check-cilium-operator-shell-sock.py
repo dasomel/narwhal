@@ -250,6 +250,12 @@ MUTATIONS: tuple[tuple[str, str, str, str], ...] = (
 def main() -> int:
     texts = {k: p.read_text(encoding="utf-8") for k, p in FILES.items()}
     errors = check(texts, run_behavior=True, render_helm=True)
+    # The real chart render is the only proof chart 1.19.4 renders the mount; say when it was skipped
+    # (no local tgz or helm) and fail under R431_REQUIRE_RENDER=1 instead of passing silently.
+    rendered = _find_cilium_chart() is not None and shutil.which("helm") is not None
+    if not rendered and os.environ.get("R431_REQUIRE_RENDER") == "1":
+        errors.append("chart render required (R431_REQUIRE_RENDER=1) but cilium-1.19.4.tgz or helm is missing")
+    note = "" if rendered else " [chart render skipped: cilium-1.19.4.tgz or helm not found]"
     if errors:
         print("FAIL: " + "; ".join(errors), file=sys.stderr)
         return 1
@@ -263,9 +269,9 @@ def main() -> int:
             if not (check(mutated) or check(mutated, run_behavior=True, render_helm=True)):
                 print(f"FAIL: mutation escaped: {label}", file=sys.stderr)
                 return 1
-        print(f"PASS: R431 cilium-operator /var/run/cilium emptyDir parity & render ({len(MUTATIONS)} mutations rejected)")
+        print(f"PASS: R431 cilium-operator /var/run/cilium emptyDir parity & render ({len(MUTATIONS)} mutations rejected){note}")
         return 0
-    print("PASS: R431 cilium-operator /var/run/cilium emptyDir parity & render")
+    print(f"PASS: R431 cilium-operator /var/run/cilium emptyDir parity & render{note}")
     return 0
 
 

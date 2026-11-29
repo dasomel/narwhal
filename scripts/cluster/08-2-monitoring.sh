@@ -516,4 +516,15 @@ fi
 
 echo "Tempo installed"
 
+# D-GRAFANA-DATASOURCES-OWNER / D-GRAFANA-TEMPO-DS: apply the single-source Grafana
+# extra datasources ConfigMap (Loki uid=loki :3100, Tempo uid=tempo :3200) during
+# Phase 2 bootstrap so Grafana has both datasources before 14-gitops-bootstrap.sh;
+# ArgoCD Application grafana-datasources (ServerSideApply=true) takes over afterward.
+if [ ! -f "/home/vagrant/configs/gitops/resources/grafana-datasources.yaml" ]; then
+  echo "ERROR: grafana-datasources.yaml is missing from the staged configs." >&2
+  exit 1
+fi
+echo "Applying Grafana extra datasources ConfigMap (Loki, Tempo)..."
+kubectl apply -f /home/vagrant/configs/gitops/resources/grafana-datasources.yaml
+
 echo "=== Monitoring Apps Installation Complete ==="

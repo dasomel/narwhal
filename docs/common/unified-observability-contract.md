@@ -14,7 +14,7 @@
 | Traces | `tempo.yaml`은 Tempo 2.9.0, SeaweedFS S3 `tempo` bucket을 설정하고 OTLP/HTTP(`4318`) 수신기를 비활성화(`http: null`)한다. `k8s-monitoring.yaml`은 `alloy-logs` DaemonSet `extraConfig`로 OTLP(`4317`/`4318`)를 받아 `memory_limiter`(`limit=256MiB`, `spike_limit=64MiB`) → `strip_client_k8s` → `k8sattributes`(노드 로컬 캐시·connection IP 전용)를 거쳐 Tempo(`4317`)로 전달하고, `prometheus-stack.yaml`은 Grafana OTLP address를 `k8s-monitoring-alloy-logs.monitoring.svc.cluster.local:4317`로 지정한다. `gitops/resources/network-policies.yaml`의 `tempo-ingress-policy`는 Tempo 수신(`4317`)을 `alloy-logs`로만, 조회/메트릭(`3200`)을 Grafana·Prometheus·`narwhal-portal`·Tempo로만 제한한다. | 설정상 trace retention은 확인되지 않았다. `service.namespace`는 수집기에서 삭제되므로 `service.namespace` 기준 조회·그룹핑은 동작하지 않는다. |
 | Profiles | 해당 배포 manifest에서 profile backend/수집 구성을 찾지 못했다. | **PROPOSED:** profile 신호는 현 계약의 배포 범위 밖이며 별도 backend 채택 전 수집/보존을 약속하지 않는다. |
 
-`grafana-datasources.yaml`은 Loki를 `http://loki:3100`, Tempo를 `http://tempo:3100` datasource로 등록한다. `docs/common/architecture.md`는 telemetry source에 Prometheus, Loki, Tempo, Hubble을 열거한다. datasource 존재만으로 로그↔trace correlation이나 incident UI가 동작한다고 추정하지 않는다. `gitops/resources/prometheus-alerts.yaml`의 `narwhal-alerts`는 PrometheusRule 기반 인프라/플랫폼 alert의 실제 예이며 SLO 정책은 아니다.
+`grafana-datasources.yaml`은 Loki를 `http://loki:3100`(`uid: loki`), Tempo를 `http://tempo:3200`(`uid: tempo`) datasource로 등록한다. `docs/common/architecture.md`는 telemetry source에 Prometheus, Loki, Tempo, Hubble을 열거한다. datasource 존재만으로 로그↔trace correlation이나 incident UI가 동작한다고 추정하지 않는다. `gitops/resources/prometheus-alerts.yaml`의 `narwhal-alerts`는 PrometheusRule 기반 인프라/플랫폼 alert의 실제 예이며 SLO 정책은 아니다.
 
 ## 제안된 정규 telemetry 레코드
 

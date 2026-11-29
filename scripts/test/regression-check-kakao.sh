@@ -3653,6 +3653,9 @@ PYEOF'
   # R430 (lane CA): disable unused Cilium Gateway API; pin measured Alloy ClusterRole failure acceptance.
   check R430 "Cilium Gateway API and TLS Secret sync disabled in bootstrap/overlay; exact Alloy operator KSV041 ClusterRole acceptance; 6 mutations (lane CA)" \
     python3 scripts/test/lib/check-rbac-cilium-alloy-secrets.py --mutation-verify
+  # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
+  check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
+    python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
 }
 
 #=========================================

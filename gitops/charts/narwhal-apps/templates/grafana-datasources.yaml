@@ -1,0 +1,28 @@
+# D-GRAFANA-DATASOURCES-OWNER: reconcile gitops/resources/grafana-datasources.yaml via a dedicated
+# per-file Application (same convention as grafana-dashboards.yaml). k8s-monitoring is a Helm chart
+# release for Alloy and does not install this ConfigMap. Cost: one small Application; escape hatch:
+# remove this template if datasources move into prometheus-stack chart values.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grafana-datasources
+  namespace: devtools
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: HEAD
+    path: resources
+    directory:
+      include: "grafana-datasources.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

@@ -123,7 +123,17 @@ The rollback restores the exact recorded pre-state bytes (a byte-for-byte file r
 1. Compare the live Gitea file with the recorded snapshot (`<state-dir>/snapshots/pre-tls.apisix-infra.yaml`, `pre-tls.apisix.yaml`) and note the unrelated edits.
 2. Revert only the KISA-ETCD-02 hunks by hand in a normal reviewed commit on the Gitea-tracked branch (drop the etcd TLS listener, certificates and client-cert args in `apisix-infra.yaml`; restore the `http://` etcd host and drop the `tls:` block in `apisix.yaml`), keeping the unrelated edits. Do the `apisix` change first and wait for the running config to show `http://`; only then change `apisix-infra.yaml`.
 3. Alternatively land the unrelated edits elsewhere, restore the recorded blobs on `main`, then reapply the edits.
-4. Re-run `rollback-step1` afterwards (it accepts live blobs equal to the recorded pre-TLS blobs) or finish with `verify-step1`-style probes (`probe_etcd_http`, `probe_routes`) before closing the change.
+4. Re-run `rollback-step1` only after the step-3 path (live blobs equal the recorded pre-TLS blobs). After the step-2 manual revert the live blobs differ from the recorded ones, so `rollback-step1` refuses again with `Gitea drift detected`; finish with `verify-step1`-style probes (`probe_etcd_http`, `probe_routes`) before closing the change.
+5. After a manual recovery, discard the state directory (default `$TMPDIR/apisix-etcd-tls-rollout`, or the `--state-dir` you used) or remove the `STEP1A_DONE` and `*_PUSHED_REV` keys from `state.env`. Otherwise a later `run step1` enters the resume branch and stops at the dual-stack deploy-mode check.
+
+### Rollback stops after the revert push or refuses on ArgoCD state
+
+- Pre-rollback gates tolerate `Degraded`/`Progressing`, but after the revert push `wait_argocd_revision` and `wait_argocd_apisix_app` require `Synced`/`Healthy`. If `narwhal-platform` is `Degraded` for unrelated reasons the push lands and the script then times out. The intermediate state (apisix on `http://`, etcd still dual-stack) is safe; fix the unrelated health issue and re-run `rollback-step1`, which converges.
+- If a commit failed to apply (`SyncFailed`, Application `OutOfSync`), `rollback-step1` refuses. Manual procedure: read the failing resource from `kubectl -n argocd get application <app> -o yaml`, fix or revert that commit in a reviewed commit on Gitea `main`, wait until the Application is `Synced` at the Gitea `main` HEAD, then re-run `rollback-step1` (or use the drift procedure above if the blobs no longer match the recorded ones).
+
+### Crashed after a push, then more than 24 hours
+
+Preflight baselines older than `PREFLIGHT_MAX_AGE_SEC` (default `86400`) are stale, so `run step1`/`step1` refuse to continue. Re-run `preflight` (and `backup`) first, or override once: `PREFLIGHT_MAX_AGE_SEC=604800 scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" run step1`. Verify the live blobs first; the override only relaxes the age check.
 
 ## Workload facts for the follow-up Portal `KISA-ETCD-02` pass-path lane
 

@@ -410,7 +410,75 @@ get_argocd_rev() {
   kctl -n "${NS_ARGOCD}" get application "${app}" -o jsonpath='{.status.sync.revision}' 2>/dev/null || true
 }
 
-#--- GitOps delivery & Gitea HEAD resolution ------------------------------
+#--- GitOps delivery & Gitea HEAD / live blob resolution ------------------
+# D-ETCD-MTLS-GITEA-AUTH: pass Gitea credentials via `curl -K -` stdin header (never
+# `-u user:pw` on argv / ps) and verify the port-forward TCP listener belongs to our
+# kubectl PID before sending credentials. Cost: requires lsof/ss or kubectl stdout
+# confirmation; escape hatch: GITEA_REMOTE_URL for offline bare-git testing.
+verify_pf_listener_pid() {
+  local pf_pid="$1" port="$2" pf_log="$3"
+  kill -0 "${pf_pid}" 2>/dev/null || return 1
+  grep -Fq "Forwarding from 127.0.0.1:${port} ->" "${pf_log}" 2>/dev/null || return 1
+  if command -v lsof >/dev/null 2>&1; then
+    local pids
+    pids="$(lsof -nP -iTCP:"${port}" -sTCP:LISTEN -Fp 2>/dev/null || true)"
+    printf '%s\n' "${pids}" | grep -qx "p${pf_pid}" || return 1
+  elif command -v ss >/dev/null 2>&1; then
+    local ss_out
+    ss_out="$(ss -ltnp "sport = :${port}" 2>/dev/null || true)"
+    printf '%s\n' "${ss_out}" | grep -Fq "pid=${pf_pid}," || return 1
+  fi
+  return 0
+}
+
+gitea_api_get() {
+  local api_path="$1"
+  local pw auth_b64 pf_log pf_pid ready=0 i resp
+  pw="$(kctl -n "${NS_ARGOCD}" get secret gitea-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
+  [[ -n "${pw}" ]] || die "gitea-admin password empty in namespace ${NS_ARGOCD}"
+  auth_b64="$(printf '%s:%s' "gitea-admin" "${pw}" | base64 | tr -d '\n')"
+  unset pw
+
+  pf_log="$(mktemp)"
+  CLEANUP_PATHS+=("${pf_log}")
+  kubectl --kubeconfig "${KC_PATH}" -n "${NS_ARGOCD}" port-forward --address 127.0.0.1 \
+    svc/gitea-http "${GITEA_PF_PORT}:3000" >"${pf_log}" 2>&1 &
+  pf_pid=$!
+  CLEANUP_PIDS+=("${pf_pid}")
+
+  for i in $(seq 1 20); do
+    if ! kill -0 "${pf_pid}" 2>/dev/null; then
+      rm -f "${pf_log}"
+      die "port-forward to devtools/gitea-http:${GITEA_PF_PORT} exited prematurely (port conflict or API error)"
+    fi
+    if verify_pf_listener_pid "${pf_pid}" "${GITEA_PF_PORT}" "${pf_log}" \
+       && curl -sf -m 2 "http://127.0.0.1:${GITEA_PF_PORT}/" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if (( ready == 0 )) || ! verify_pf_listener_pid "${pf_pid}" "${GITEA_PF_PORT}" "${pf_log}"; then
+    kill "${pf_pid}" 2>/dev/null || true
+    wait "${pf_pid}" 2>/dev/null || true
+    rm -f "${pf_log}"
+    die "port-forward listener on 127.0.0.1:${GITEA_PF_PORT} not verified as our kubectl (pid=${pf_pid})"
+  fi
+
+  resp="$(printf 'header = "Authorization: Basic %s"\n' "${auth_b64}" | \
+    curl -sf -m 15 -K - "http://127.0.0.1:${GITEA_PF_PORT}${api_path}")" || {
+    kill "${pf_pid}" 2>/dev/null || true
+    wait "${pf_pid}" 2>/dev/null || true
+    rm -f "${pf_log}"
+    die "Gitea API query failed for ${api_path}"
+  }
+  unset auth_b64
+  kill "${pf_pid}" 2>/dev/null || true
+  wait "${pf_pid}" 2>/dev/null || true
+  rm -f "${pf_log}"
+  printf '%s' "${resp}"
+}
+
 gitea_main_sha() {
   if (( DRY_RUN )); then
     print_dry "# resolve Gitea narwhal-gitops main HEAD SHA"
@@ -426,35 +494,8 @@ gitea_main_sha() {
     return 0
   fi
 
-  local pw pf_pid sha i
-  pw="$(kctl -n "${NS_ARGOCD}" get secret gitea-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
-  [[ -n "${pw}" ]] || die "gitea-admin password empty in namespace ${NS_ARGOCD}"
-
-  kubectl --kubeconfig "${KC_PATH}" -n "${NS_ARGOCD}" port-forward svc/gitea-http "${GITEA_PF_PORT}:3000" >/dev/null 2>&1 &
-  pf_pid=$!
-  CLEANUP_PIDS+=("${pf_pid}")
-
-  local ready=0
-  for i in $(seq 1 20); do
-    if curl -sf -m 2 "http://127.0.0.1:${GITEA_PF_PORT}/" >/dev/null 2>&1; then
-      ready=1
-      break
-    fi
-    sleep 1
-  done
-  if (( ready == 0 )); then
-    kill "${pf_pid}" 2>/dev/null || true
-    die "port-forward to devtools/gitea-http:${GITEA_PF_PORT} did not become ready"
-  fi
-
-  local resp
-  resp="$(curl -sf -u "gitea-admin:${pw}" \
-    "http://127.0.0.1:${GITEA_PF_PORT}/api/v1/repos/gitea-admin/narwhal-gitops/branches/main")" || {
-    kill "${pf_pid}" 2>/dev/null || true
-    die "Gitea API query for narwhal-gitops/branches/main failed"
-  }
-  kill "${pf_pid}" 2>/dev/null || true
-
+  local resp sha
+  resp="$(gitea_api_get "/api/v1/repos/gitea-admin/narwhal-gitops/branches/main")"
   sha="$(printf '%s' "${resp}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"]["id"])')"
   [[ -n "${sha}" ]] || die "Gitea API returned empty commit SHA"
   printf '%s\n' "${sha}"

@@ -45,7 +45,7 @@
       "scope": "pre-merge live trial on the single-node local cluster 2026-11-30 via scripts/ops/apisix-etcd-tls-rollout.sh, left in place as the merge target state",
       "summary": "Both rollout steps completed on the live cluster; APISIX runs on HTTPS+mTLS and apisix-etcd rejects plain HTTP and certificate-less clients.",
       "evidence": [
-        "test:run step1 -> Step 1A/1B pushed, Deployment/apisix gen 9, first run died at verify on an old terminating pod's checksum (fixed in commit A); re-run resumed -> verify-step1 complete (APISIX proven on HTTPS+mTLS), test-sso 144/0",
+        "test:run step1 -> Step 1A/1B pushed, Deployment/apisix gen 9, first run died at verify on an old terminating pod's checksum; the re-run (still the pre-fix script) resumed and passed; the pod-selection bug was fixed afterwards in 21cc3a1a and verified offline (test 14b), not live; verify-step1 complete (APISIX proven on HTTPS+mTLS), test-sso 144/0",
         "test:run step2 -> apisix-etcd command verified https-only; probe_etcd_http expect=fail from etcd and apisix; probe_etcd_mtls with-cert ok, without-cert rejected (etcd and apisix); routes matched baseline; Deployment/apisix gen 10; disposable ApisixRoute propagation and deletion ok; test-sso 144/0; verify-step2 complete"
       ]
     },

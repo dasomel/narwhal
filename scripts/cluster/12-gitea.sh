@@ -94,6 +94,9 @@ GITEA_CHART_VERSION="${GITEA_CHART_VERSION:-12.6.0}"
 # for git/ssh/gpg state). Cost: a path outside /tmp and /data that the image writes would fail with "read-only file
 # system" (live-trial log check). Escape hatch: drop the --set; `helm upgrade` re-renders writable. The chart's
 # init still MERGES into the PVC app.ini, so nothing here changes persisted config.
+# strategy.type=Recreate is set in the chart too (deployment.yaml:18): a re-run on an existing cluster would
+# otherwise render RollingUpdate (maxSurge 100%) and briefly run two pods fighting over the LevelDB lock
+# before the kubectl patch below; the patch stays for the dataplane-mode label.
 #
 # D-pvb-exclude (#431): the gitea-shared-storage 'data' volume is excluded from Velero fs-backup (root_squash
 # makes the PodVolumeBackup Cancel and hang the Backup); it is NOT protected by Velero.
@@ -121,6 +124,7 @@ helm upgrade --install gitea "$(chart gitea)" \
   --set gitea.config.service.ENABLE_REVERSE_PROXY_AUTHENTICATION=false \
   --set gitea.config.service.ENABLE_REVERSE_PROXY_AUTO_REGISTRATION=false \
   --set gitea.config.security.REVERSE_PROXY_TRUSTED_PROXIES="${POD_NETWORK_CIDR}" \
+  --set strategy.type=Recreate \
   --set persistence.enabled=true \
   --set persistence.storageClass=nfs-csi \
   --set persistence.size=10Gi \

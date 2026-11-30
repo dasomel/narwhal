@@ -17,6 +17,7 @@ SCRIPT = ROOT / "scripts/cluster/12-gitea.sh"
 REGISTRY = ROOT / "scripts/test/regression-check-kakao.sh"
 CHART_DIR = ROOT / ".review/charts/gitea"
 FLAG = "--set containerSecurityContext.readOnlyRootFilesystem=true"
+RECREATE = "--set strategy.type=Recreate"
 CONTAINERS = {"init-directories", "init-app-ini", "configure-gitea", "gitea"}
 
 
@@ -29,6 +30,7 @@ def helm_block(text: str) -> str:
 def check_text(script: str) -> None:
     block = helm_block(script)
     assert block.count(FLAG) == 1, "bootstrap must set containerSecurityContext.readOnlyRootFilesystem=true exactly once"
+    assert block.count(RECREATE) == 1, "helm block must set strategy.type=Recreate exactly once (no two-pod LevelDB lock fight)"
     assert "readOnlyRootFilesystem=false" not in script, "readOnlyRootFilesystem must never be set false"
     assert "D-GITEA-ROFS" in script, "D-GITEA-ROFS decision comment missing"
     assert "extraVolumes[0].name=narwhal-ca" in block, "narwhal-ca CA mount must stay (read-only mount survives rofs)"
@@ -63,6 +65,7 @@ def check_render(docs: list[dict]) -> None:
         assert c["securityContext"].get("readOnlyRootFilesystem") is True, f"{c['name']}: rofs not true"
         mounts = {m["mountPath"] for m in c.get("volumeMounts", [])}
         assert {"/tmp", "/data"} <= mounts, f"{c['name']}: /tmp and /data writable mounts required, got {sorted(mounts)}"
+    assert dep["spec"]["strategy"]["type"] == "Recreate", "rendered Deployment strategy must be Recreate"
     assert seen == CONTAINERS, f"unexpected container set {sorted(seen)}"
     vols = {v["name"]: v for v in spec["volumes"]}
     assert "emptyDir" in vols["temp"], "/tmp must be an emptyDir"
@@ -83,6 +86,8 @@ def main() -> int:
         "removed flag": script.replace(FLAG, "--set containerSecurityContext.runAsGroup=1000", 1),
         "flag false": script.replace(FLAG, "--set containerSecurityContext.readOnlyRootFilesystem=false", 1),
         "removed decision id": script.replace("D-GITEA-ROFS", "D-GITEA-X"),
+        "removed Recreate": script.replace(RECREATE + " \\\n  ", "", 1),
+        "Recreate set to RollingUpdate": script.replace(RECREATE, "--set strategy.type=RollingUpdate", 1),
         "flag duplicated": script.replace(FLAG, FLAG + " \\\n  " + FLAG, 1),
     }
     for name, mutated in mutations.items():

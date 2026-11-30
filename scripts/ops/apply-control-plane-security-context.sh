@@ -143,8 +143,12 @@ find_ctr() {
   command -v ctr 2>/dev/null || { [[ -x /usr/bin/ctr ]] && printf '%s\n' /usr/bin/ctr; }
 }
 
+# D-CP-POD-MATCH: container name alone is ambiguous (platform-system/apisix-etcd also runs a container named etcd);
+# every lookup pins the kube-system namespace and the static pod name <comp>-<node>. Comma = AND in a containerd filter.
+ctr_filter() { printf 'labels."io.kubernetes.container.name"==%s,labels."io.kubernetes.pod.namespace"==kube-system,labels."io.kubernetes.pod.name"==%s-%s' "$1" "$1" "$2"; }
+
 ctr_running_cid() {
-  local comp="$1" ctr_bin cid tasks
+  local comp="$1" node="$2" ctr_bin cid tasks
   ctr_bin=$(find_ctr) || return 1
   tasks=$("$ctr_bin" -n k8s.io task ls)
   while IFS= read -r cid; do
@@ -153,7 +157,7 @@ ctr_running_cid() {
       printf '%s\n' "$cid"
       return 0
     fi
-  done < <("$ctr_bin" -n k8s.io containers ls -q "labels.\"io.kubernetes.container.name\"==$comp")
+  done < <("$ctr_bin" -n k8s.io containers ls -q "$(ctr_filter "$comp" "$node")")
   return 1
 }
 
@@ -268,17 +272,17 @@ case "$action" in
     exit 0
     ;;
   current-cid)
-    comp="$2"
+    comp="$2"; node="$3"
     if crictl_bin=$(find_crictl); then
-      cids=$("$crictl_bin" ps --name "^${comp}$" --state running -q 2>/dev/null || true)
+      cids=$("$crictl_bin" ps --name "^${comp}$" --label io.kubernetes.pod.namespace=kube-system --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)
       printf '%s\n' "${cids%%$'\n'*}"
     else
-      ctr_running_cid "$comp" || true
+      ctr_running_cid "$comp" "$node" || true
     fi
     exit 0
     ;;
   node-health)
-    comp="$2"
+    comp="$2"; node="$3"
     etcd_health_cmd=(
       /usr/local/bin/etcdctl
       --endpoints=https://127.0.0.1:2379
@@ -296,7 +300,7 @@ case "$action" in
       curl -skf --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || exit 1
     fi
     if crictl_bin=$(find_crictl); then
-      cids=$("$crictl_bin" ps --name "^${comp}$" --state running -q 2>/dev/null || true)
+      cids=$("$crictl_bin" ps --name "^${comp}$" --label io.kubernetes.pod.namespace=kube-system --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)
       cid="${cids%%$'\n'*}"
       [[ -n "$cid" ]] || exit 1
       if [[ "$comp" == etcd ]]; then
@@ -305,7 +309,7 @@ case "$action" in
       "$crictl_bin" inspect "$cid"
     else
       ctr_bin=$(find_ctr) || exit 1
-      cid=$(ctr_running_cid "$comp") || exit 1
+      cid=$(ctr_running_cid "$comp" "$node") || exit 1
       if [[ "$comp" == etcd ]]; then
         timeout 15 "$ctr_bin" -n k8s.io task exec --exec-id "narwhal-etcd-health-$$-${RANDOM}" "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1
       fi
@@ -316,16 +320,17 @@ case "$action" in
   save-diagnostics)
     comp="$2"
     bdir="$3"
+    node="$4"
     diag_dir="$bdir/diagnostics/$comp"
     install -d -o root -g root -m 700 "$diag_dir"
     if ! crictl_bin=$(find_crictl); then
       ctr_bin=$(find_ctr) || { echo "neither crictl nor ctr found" >&2; exit 1; }
-      "$ctr_bin" -n k8s.io containers ls -q "labels.\"io.kubernetes.container.name\"==$comp" > "$diag_dir/containers.txt" 2>&1 || true
+      "$ctr_bin" -n k8s.io containers ls -q "$(ctr_filter "$comp" "$node")" > "$diag_dir/containers.txt" 2>&1 || true
       while IFS= read -r cid; do
         [[ -n "$cid" ]] || continue
         "$ctr_bin" -n k8s.io containers info "$cid" > "$diag_dir/$cid-info.json" 2>&1 || true
       done < "$diag_dir/containers.txt"
-      for logfile in /var/log/pods/kube-system_${comp}-"$(hostname)"_*/"$comp"/*.log; do
+      for logfile in /var/log/pods/kube-system_${comp}-"${node}"_*/"$comp"/*.log; do
         [[ -f "$logfile" ]] || continue
         tail -n 300 "$logfile" >> "$diag_dir/container.log" 2>&1 || true
       done
@@ -333,8 +338,9 @@ case "$action" in
       printf '%s\n' "$diag_dir"
       exit 0
     fi
-    "$crictl_bin" ps -a --name "^${comp}$" > "$diag_dir/ps-a.txt" 2>&1 || true
-    all_cids=$("$crictl_bin" ps -a --name "^${comp}$" -q 2>/dev/null || true)
+    pod_labels=(--label io.kubernetes.pod.namespace=kube-system --label "io.kubernetes.pod.name=${comp}-${node}")
+    "$crictl_bin" ps -a --name "^${comp}$" "${pod_labels[@]}" > "$diag_dir/ps-a.txt" 2>&1 || true
+    all_cids=$("$crictl_bin" ps -a --name "^${comp}$" "${pod_labels[@]}" -q 2>/dev/null || true)
     cur_cid=""; prev_cid=""
     while IFS= read -r line; do
       [[ -n "$line" ]] || continue
@@ -469,7 +475,7 @@ NODE=""; HOST=""; NODE_BACKUP_DIR=""; NODE_CHANGED=(); NODE_PATCH_CHANGED=()
 
 wait_health() {
   local comp="$1" old_cid="$2" expected="$3" deadline=$((SECONDS + TIMEOUT))
-  until remote node-health "$comp" > "$WORK/inspect.json" 2>/dev/null &&
+  until remote node-health "$comp" "$NODE" > "$WORK/inspect.json" 2>/dev/null &&
     python3 "$HELPER" auto-health "$WORK/inspect.json" "$comp" "$old_cid" "$expected" 2>/dev/null; do
     if ((SECONDS >= deadline)); then
       echo "health timeout: $NODE/$comp (node-side crictl + local health endpoint)" >&2
@@ -530,7 +536,7 @@ recover() {
     if [[ -n "$NODE_BACKUP_DIR" && ${#NODE_CHANGED[@]} -gt 0 ]]; then
       local failing_comp="${NODE_CHANGED[${#NODE_CHANGED[@]}-1]}"
       local diag_path=""
-      if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR"); then
+      if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR" "$NODE"); then
         echo "saved diagnostics before restore: $NODE/$failing_comp path=$diag_path" >&2
       else
         echo "WARNING: failed to save diagnostics for $NODE/$failing_comp into $NODE_BACKUP_DIR" >&2
@@ -540,7 +546,7 @@ recover() {
       for ((i=${#NODE_CHANGED[@]}-1; i>=0; i--)); do
         comp="${NODE_CHANGED[i]}"
         fetch "$NODE_BACKUP_DIR/$comp.yaml" > "$WORK/restore-$comp.yaml" || { failed_restore=1; continue; }
-        pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true)
+        pre_restore_cid=$(remote current-cid "$comp" "$NODE" 2>/dev/null || true)
         if remote restore "$comp" "$NODE_BACKUP_DIR" && wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then
           echo "restored and healthy: $NODE/$comp" >&2
           report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
@@ -607,7 +613,7 @@ for mapping in "${NODES[@]}"; do
         # restart it, so health must not require a new container ID (empty pre_restore_cid).
         if fetch "$ROLLBACK/$comp.yaml" > "$WORK/restore-$comp.yaml" &&
           { if remote manifest-matches "$comp" "$ROLLBACK"; then pre_restore_cid=""; restore_needed=0
-            else pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true); restore_needed=1; fi; } &&
+            else pre_restore_cid=$(remote current-cid "$comp" "$NODE" 2>/dev/null || true); restore_needed=1; fi; } &&
           { ((restore_needed == 0)) || remote restore "$comp" "$ROLLBACK"; } &&
           wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then
           report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"
@@ -681,7 +687,7 @@ for mapping in "${NODES[@]}"; do
     new="$WORK/$NODE/$comp.new"
     if ! cmp -s "$old" "$new"; then
       [[ -n "$NODE_BACKUP_DIR" ]] || NODE_BACKUP_DIR=$(remote init-backup)
-      old_cid=$(remote current-cid "$comp")
+      old_cid=$(remote current-cid "$comp" "$NODE")
       old_uid=$(kube -n kube-system get pod "$comp-$NODE" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
       NODE_CHANGED+=("$comp")
       remote apply "$comp" "$NODE_BACKUP_DIR" "$(base64 < "$old" | tr -d '\n')" "$(base64 < "$new" | tr -d '\n')"

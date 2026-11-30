@@ -313,11 +313,24 @@ def find_by_cid(cid):
             return comp, cur_cid, doc
     sys.exit(f'unknown cid: {cid}')
 
+# D-CP-POD-MATCH decoys: other pods that run a container with the same name (apisix-etcd, a stray kube-system pod).
+# They are listed BEFORE the real one, so a lookup that does not pin namespace AND pod name picks a decoy and fails.
+DECOYS = [('decoyetcd-ns', 'platform-system', f'etcd-{host}'), ('decoyetcd-pod', 'kube-system', 'apisix-etcd-0')]
+
 if a[0] == 'ps':
     name_arg = a[a.index('--name') + 1]
     assert name_arg.startswith('^') and name_arg.endswith('$'), f'non-exact --name: {name_arg}'
     comp = name_arg[1:-1]
+    labels = dict(x.split('=', 1) for i, x in enumerate(a) if i and a[i - 1] == '--label')
+    if labels.get('io.kubernetes.pod.namespace') != 'kube-system' or labels.get('io.kubernetes.pod.name') != f'{comp}-{host}':
+        with events.open('a') as ef:
+            ef.write(f'crictl-ps-unpinned:{host}:{comp}\n')
     cid, hist, doc = manifest_info(comp)
+    decoys = [d[0] for d in DECOYS if comp == 'etcd' and all(
+        {'io.kubernetes.pod.namespace': d[1], 'io.kubernetes.pod.name': d[2]}.get(k) == v for k, v in labels.items())]
+    if labels.get('io.kubernetes.pod.namespace', 'kube-system') != 'kube-system' or labels.get('io.kubernetes.pod.name', f'{comp}-{host}') != f'{comp}-{host}':
+        cid, hist = None, []
+    real = [cid] if cid else []
     sc = doc['spec']['containers'][0].get('securityContext') or {}
     has_drop = (sc.get('capabilities') or {}).get('drop') == ['ALL']
     is_all = '-a' in a
@@ -328,13 +341,20 @@ if a[0] == 'ps':
         or ((not has_drop) and os.environ.get('ROLLBACK_NOT_READY') == f'{host}/{comp}')
     )
     if running_only:
+        for d in decoys:
+            print(d)
         if not not_running:
-            print(cid)
+            for c in real:
+                print(c)
     elif is_all:
         if is_quiet:
+            for d in decoys:
+                print(d)
             for h in hist:
                 print(h)
         else:
+            for d in decoys:
+                print(f'{d} etcd Running')
             for idx, h in enumerate(hist):
                 st = 'Exited' if (idx > 0 or not_running) else 'Running'
                 print(f'{h} {comp} {st}')
@@ -432,6 +452,7 @@ from pathlib import Path
 host=os.environ['CUR_HOST']; root=Path(os.environ['NODE_ROOT'])/host; events=Path(os.environ['NODE_ROOT'])/'events.log'; a=sys.argv[1:]
 assert a[:2] == ['-n','k8s.io'], a
 if a[2:4] == ['task','ls']:
+    print('decoyetcd-ns 1 RUNNING'); print('decoyetcd-pod 1 RUNNING')
     for p in sorted((root/'etc/kubernetes/manifests').glob('*.yaml')):
         comp=p.stem; raw=p.read_text(); doc=json.loads(subprocess.check_output(['yq','-o=json','.',str(p)],text=True))
         sc=doc['spec']['containers'][0].get('securityContext') or {}; has_drop=(sc.get('capabilities') or {}).get('drop') == ['ALL']
@@ -440,9 +461,15 @@ if a[2:4] == ['task','ls']:
         cid=f'{comp}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}'
         print(f'{cid} 123 {"STOPPED" if not_running else "RUNNING"}')
 elif a[2:4] == ['containers','ls']:
-    comp=a[-1].split('==')[-1]
-    p=root/f'etc/kubernetes/manifests/{comp}.yaml'; raw=p.read_text()
-    print(f'{comp}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}')
+    flt=dict(x.split('==',1) for x in a[-1].split(','))
+    comp=flt['labels."io.kubernetes.container.name"']
+    ns=flt.get('labels."io.kubernetes.pod.namespace"'); pod=flt.get('labels."io.kubernetes.pod.name"')
+    # D-CP-POD-MATCH decoys (same container name, other pod) are listed first; see the crictl stub.
+    for d, dns, dpod in (('decoyetcd-ns','platform-system',f'etcd-{host}'),('decoyetcd-pod','kube-system','apisix-etcd-0')):
+        if comp == 'etcd' and ns in (None, dns) and pod in (None, dpod): print(d)
+    if ns in (None,'kube-system') and pod in (None,f'{comp}-{host}'):
+        p=root/f'etc/kubernetes/manifests/{comp}.yaml'; raw=p.read_text()
+        print(f'{comp}-{hashlib.sha256(raw.encode()).hexdigest()[:12]}')
 elif a[2:4] == ['task','exec']:
     assert a[4] == '--exec-id' and a[5], f'missing --exec-id in ctr task exec: {a}'
     cid=a[6]; cmd=a[7:]; comp=cid.rsplit('-',1)[0]; p=root/f'etc/kubernetes/manifests/{comp}.yaml'
@@ -632,6 +659,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             assert (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').read_text() == files[ETCD_PATCH]
             ev_lines = (root / 'events.log').read_text().splitlines() if (root / 'events.log').is_file() else []
             assert any(l.startswith('crictl-exec:one:etcd:') for l in ev_lines), f'missing crictl-exec in {ev_lines}'
+            assert not any(l.startswith('crictl-ps-unpinned:') for l in ev_lines), f'crictl ps without kube-system + pod name labels: {ev_lines}'
             # Idempotent re-run
             r_idem_etcd = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'))
             assert 'healthy one/etcd backup=none' in r_idem_etcd.stdout, r_idem_etcd.stdout
@@ -654,6 +682,10 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             r_efail_cri = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'), fail=True,
                               ov={'ETCD_HEALTH_FAIL': 'one'})
             assert 'health timeout: one/etcd' in r_efail_cri.stderr and 'restored and healthy: one/etcd' in r_efail_cri.stderr, r_efail_cri.stderr
+            # D-CP-POD-MATCH: diagnostics must come from the kube-system etcd pod, never the same-named decoy containers.
+            diag_cri = list((root / 'one/backups').glob('run.*/diagnostics/etcd'))
+            assert len(diag_cri) == 1 and 'etcd-' in (diag_cri[0] / 'ps-a.txt').read_text(), diag_cri
+            assert 'decoyetcd' not in ''.join(f.read_text() for f in diag_cri[0].iterdir()), 'diagnostics picked a decoy etcd container'
             assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
             assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
             reset_nodes()
@@ -671,6 +703,8 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
                 r_ctr_fail = run(nodes=('one=u@one',), extra=('--component', 'etcd', '--apply'), fail=True,
                                  ov={'ETCD_HEALTH_FAIL': 'one'})
                 assert 'health timeout: one/etcd' in r_ctr_fail.stderr and 'restored and healthy: one/etcd' in r_ctr_fail.stderr, r_ctr_fail.stderr
+                diag_ctr = list((root / 'one/backups').glob('run.*/diagnostics/etcd/containers.txt'))
+                assert len(diag_ctr) == 1 and 'decoyetcd' not in diag_ctr[0].read_text() and diag_ctr[0].read_text().strip(), diag_ctr
                 assert (root / 'one/etc/kubernetes/manifests/etcd.yaml').read_text() == sample_manifest('etcd')
                 assert not (root / 'one/etc/kubernetes/patches/etcd+strategic.yaml').exists()
                 reset_nodes()
@@ -1293,16 +1327,22 @@ def main():
             ('disallow --component etcd in ops-cp', OPS_CP, 'kube-scheduler|kube-controller-manager|kube-apiserver|etcd) ;;', 'kube-scheduler|kube-controller-manager|kube-apiserver) ;;', lambda fs: check_ops_cp(fs, 'etcd_optin')),
             ('skip crictl etcdctl endpoint health check in ops-cp', OPS_CP, '"$crictl_bin" exec "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1', ':', lambda fs: check_ops_cp(fs, 'etcd_optin')),
             ('skip ctr etcdctl endpoint health check in ops-cp', OPS_CP, '"$ctr_bin" -n k8s.io task exec --exec-id "narwhal-etcd-health-$$-${RANDOM}" "$cid" "${etcd_health_cmd[@]}" >/dev/null 2>&1 || exit 1', ':', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('crictl current-cid ignores pod namespace in ops-cp', OPS_CP, 'ps --name "^${comp}$" --label io.kubernetes.pod.namespace=kube-system --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)\n      printf', 'ps --name "^${comp}$" --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)\n      printf', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('crictl node-health ignores pod namespace in ops-cp', OPS_CP, 'ps --name "^${comp}$" --label io.kubernetes.pod.namespace=kube-system --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)\n      cid=', 'ps --name "^${comp}$" --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)\n      cid=', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('crictl node-health ignores pod name in ops-cp', OPS_CP, '--label io.kubernetes.pod.namespace=kube-system --label "io.kubernetes.pod.name=${comp}-${node}" --state running -q 2>/dev/null || true)\n      cid=', '--label io.kubernetes.pod.namespace=kube-system --state running -q 2>/dev/null || true)\n      cid=', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('crictl diagnostics ignore pod namespace in ops-cp', OPS_CP, 'pod_labels=(--label io.kubernetes.pod.namespace=kube-system --label', 'pod_labels=(--label', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('ctr filter ignores pod namespace in ops-cp', OPS_CP, ',labels."io.kubernetes.pod.namespace"==kube-system', '', lambda fs: check_ops_cp(fs, 'etcd_optin')),
+            ('ctr filter ignores pod name in ops-cp', OPS_CP, ',labels."io.kubernetes.pod.name"==%s-%s\' "$1" "$1" "$2"', '\' "$1"', lambda fs: check_ops_cp(fs, 'etcd_optin')),
             ('ignore --component selection in ops-cp', OPS_CP, 'if ((${#SELECTED_COMPONENTS[@]} == 0)); then', 'if true; then', lambda fs: check_ops_cp(fs, 'component_select')),
             ('skip local curl health endpoint check in ops-cp', OPS_CP, 'curl -skf --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1 || exit 1', ':', lambda fs: check_ops_cp(fs, 'node_health')),
             ('skip crictl securityContext verification in helper-cp', HELPER_CP, 'if not needs_sc_check:\n        return', 'return', lambda fs: check_ops_cp(fs, 'node_health')),
-            ('remove ctr fallback from node-health', OPS_CP, '      ctr_bin=$(find_ctr) || exit 1\n      cid=$(ctr_running_cid "$comp") || exit 1', '      exit 1', lambda fs: check_ops_cp(fs, 'node_health')),
+            ('remove ctr fallback from node-health', OPS_CP, '      ctr_bin=$(find_ctr) || exit 1\n      cid=$(ctr_running_cid "$comp" "$node") || exit 1', '      exit 1', lambda fs: check_ops_cp(fs, 'node_health')),
             ('make mirror-pod report blocking in ops-cp', OPS_CP, 'echo "mirror-pod report (non-blocking): pending or API unreachable for $NODE/$comp" >&2', 'return 1', lambda fs: check_ops_cp(fs, 'node_health')),
-            ('skip saving diagnostics before restore in ops-cp', OPS_CP, 'if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR"); then', 'if false; then', lambda fs: check_ops_cp(fs, 'logs_before_restore')),
+            ('skip saving diagnostics before restore in ops-cp', OPS_CP, 'if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR" "$NODE"); then', 'if false; then', lambda fs: check_ops_cp(fs, 'logs_before_restore')),
             ('save diagnostics AFTER restore instead of before in ops-cp', OPS_CP,
              '      local failing_comp="${NODE_CHANGED[${#NODE_CHANGED[@]}-1]}"\n'
              '      local diag_path=""\n'
-             '      if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR"); then\n'
+             '      if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR" "$NODE"); then\n'
              '        echo "saved diagnostics before restore: $NODE/$failing_comp path=$diag_path" >&2\n'
              '      else\n'
              '        echo "WARNING: failed to save diagnostics for $NODE/$failing_comp into $NODE_BACKUP_DIR" >&2\n'
@@ -1312,7 +1352,7 @@ def main():
              '      for ((i=${#NODE_CHANGED[@]}-1; i>=0; i--)); do\n'
              '        comp="${NODE_CHANGED[i]}"\n'
              '        fetch "$NODE_BACKUP_DIR/$comp.yaml" > "$WORK/restore-$comp.yaml" || { failed_restore=1; continue; }\n'
-             '        pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true)\n'
+             '        pre_restore_cid=$(remote current-cid "$comp" "$NODE" 2>/dev/null || true)\n'
              '        if remote restore "$comp" "$NODE_BACKUP_DIR" && wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then\n'
              '          echo "restored and healthy: $NODE/$comp" >&2\n'
              '          report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"\n'
@@ -1326,7 +1366,7 @@ def main():
              '      for ((i=${#NODE_CHANGED[@]}-1; i>=0; i--)); do\n'
              '        comp="${NODE_CHANGED[i]}"\n'
              '        fetch "$NODE_BACKUP_DIR/$comp.yaml" > "$WORK/restore-$comp.yaml" || { failed_restore=1; continue; }\n'
-             '        pre_restore_cid=$(remote current-cid "$comp" 2>/dev/null || true)\n'
+             '        pre_restore_cid=$(remote current-cid "$comp" "$NODE" 2>/dev/null || true)\n'
              '        if remote restore "$comp" "$NODE_BACKUP_DIR" && wait_health "$comp" "$pre_restore_cid" "$WORK/restore-$comp.yaml"; then\n'
              '          echo "restored and healthy: $NODE/$comp" >&2\n'
              '          report_mirror_pod "$comp" "" "$WORK/restore-$comp.yaml"\n'
@@ -1337,7 +1377,7 @@ def main():
              '      done\n'
              '      local failing_comp="${NODE_CHANGED[${#NODE_CHANGED[@]}-1]}"\n'
              '      local diag_path=""\n'
-             '      if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR"); then\n'
+             '      if diag_path=$(remote save-diagnostics "$failing_comp" "$NODE_BACKUP_DIR" "$NODE"); then\n'
              '        echo "saved diagnostics before restore: $NODE/$failing_comp path=$diag_path" >&2\n'
              '      fi',
              lambda fs: check_ops_cp(fs, 'logs_before_restore')),

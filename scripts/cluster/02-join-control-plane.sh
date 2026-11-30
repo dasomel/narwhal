@@ -256,6 +256,8 @@ KUBEADM_PATCH_SRC="${STAGE_DIR:-/home/vagrant}/scripts/ops/lib/kubeadm-patches"
 if [[ ! -d "${KUBEADM_PATCH_SRC}" ]]; then
   KUBEADM_PATCH_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ops/lib/kubeadm-patches" 2>/dev/null && pwd || true)"
 fi
+# D-CP-READONLY-ROOTFS gap: etcd is not staged, so a fresh install has no readOnlyRootFilesystem on etcd until
+# `scripts/ops/apply-control-plane-security-context.sh --component etcd` is run (KSV014 stays flagged on etcd).
 sudo install -d -o root -g root -m 700 /etc/kubernetes/patches
 for patch_file in \
   kube-apiserver+strategic.yaml \

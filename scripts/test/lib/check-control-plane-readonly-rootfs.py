@@ -85,7 +85,7 @@ def check(texts: dict[str, str]) -> list[str]:
         h = load_helper(texts["helper"])
     except Exception as exc:  # noqa: BLE001 - a broken helper is itself the finding
         return errors + [f"helper does not load: {exc}"]
-    for comp in ("kube-scheduler", "etcd"):
+    for comp in COMPONENTS:
         out = h.expected_pod_doc(pod(comp, None), comp)
         if h.target_container(out, comp)["securityContext"].get("readOnlyRootFilesystem") is not True:
             errors.append(f"helper must render readOnlyRootFilesystem true for {comp}")
@@ -128,7 +128,11 @@ def check(texts: dict[str, str]) -> list[str]:
             errors.append("crictl_health must fail when runtimeSpec.root.readonly is false")
 
     for label in ("vip-init", "vip-join"):
-        spec = vip_pod(texts[label]).get("spec") or {}
+        vip = vip_pod(texts[label])
+        if not vip:
+            errors.append(f"{label} kube-vip heredoc not found")
+            continue
+        spec = vip.get("spec") or {}
         container = next((c for c in spec.get("containers", []) if c.get("name") == "kube-vip"), {})
         if (container.get("securityContext") or {}).get("readOnlyRootFilesystem") is not True:
             errors.append(f"{label} kube-vip must set readOnlyRootFilesystem: true")

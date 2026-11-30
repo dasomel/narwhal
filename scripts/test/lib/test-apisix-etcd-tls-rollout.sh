@@ -1101,11 +1101,11 @@ pass "step2 happy path verifies HTTPS-only, HTTP rejection, mTLS, restart, dispo
 new_case running_pod_old_terminating
 cat > "${STUB_STATE}/apisix_pods_json" <<'JSON'
 {"items":[
- {"metadata":{"name":"apisix-old-terminating","deletionTimestamp":"2026-11-30T01:00:00Z","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
- {"metadata":{"name":"apisix-old-ready","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
- {"metadata":{"name":"apisix-new-terminating","deletionTimestamp":"2026-11-30T01:00:00Z","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
- {"metadata":{"name":"apisix-new-notready","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False"}]}},
- {"metadata":{"name":"apisix-new-ready","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}
+  {"metadata":{"name":"apisix-old-terminating","deletionTimestamp":"2026-11-30T01:00:00Z","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+  {"metadata":{"name":"apisix-old-ready","labels":{"pod-template-hash":"h1"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+  {"metadata":{"name":"apisix-new-terminating","deletionTimestamp":"2026-11-30T01:00:00Z","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+  {"metadata":{"name":"apisix-new-notready","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False"}]}},
+  {"metadata":{"name":"apisix-new-ready","labels":{"pod-template-hash":"h2"}},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}
 ]}
 JSON
 printf 'new-pod-checksum' > "${STUB_STATE}/apisix_pod_checksum"

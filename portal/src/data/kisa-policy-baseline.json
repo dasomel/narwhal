@@ -142,6 +142,7 @@
     "gitops/resources/ambient-kubelet-probes-ccnp.yaml",
     "gitops/resources/apisix-admin-ingress-policy.yaml",
     "gitops/resources/apisix-etcd-ingress-policy.yaml",
+    "gitops/resources/chaos-testing-network-policies.yaml",
     "gitops/resources/database-ingress-policy.yaml",
     "gitops/resources/dev-namespace.yaml",
     "gitops/resources/gitea-ingress-policy.yaml",
@@ -165,6 +166,13 @@
     "name": "apisix-etcd"
   },
   "networkPolicies": {
+    "CiliumNetworkPolicy/chaos-testing/chaos-controller-manager-webhook-ingress": {
+      "kind": "CiliumNetworkPolicy",
+      "namespace": "chaos-testing",
+      "name": "chaos-controller-manager-webhook-ingress",
+      "sourceManifest": "gitops/resources/chaos-testing-network-policies.yaml",
+      "specSha256": "a4fbe40ef04718b6016e79bbe45ab26fecda906a404f3aaf731e804ebfe8bca9"
+    },
     "CiliumNetworkPolicy/monitoring/prometheus-operator-webhook-ingress": {
       "kind": "CiliumNetworkPolicy",
       "namespace": "monitoring",
@@ -178,6 +186,27 @@
       "name": "openbao-agent-injector-webhook-ingress",
       "sourceManifest": "gitops/resources/storage-ingress-policy.yaml",
       "specSha256": "c010357ea3b98c8ce0ce6f0564012b3a98da83e5a6e432d4e48f443fdf57a85a"
+    },
+    "NetworkPolicy/chaos-testing/chaos-controller-manager-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "chaos-testing",
+      "name": "chaos-controller-manager-ingress-policy",
+      "sourceManifest": "gitops/resources/chaos-testing-network-policies.yaml",
+      "specSha256": "49258e22e5b8cfe8933086479f6b09fbd086d29df4b2d0d9146bf6c4c4bb5cdc"
+    },
+    "NetworkPolicy/chaos-testing/chaos-daemon-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "chaos-testing",
+      "name": "chaos-daemon-ingress-policy",
+      "sourceManifest": "gitops/resources/chaos-testing-network-policies.yaml",
+      "specSha256": "82933665708d969ee233ea514c80d38e394305ef1fd432702371059fff8f4e59"
+    },
+    "NetworkPolicy/chaos-testing/chaos-testing-default-deny-ingress": {
+      "kind": "NetworkPolicy",
+      "namespace": "chaos-testing",
+      "name": "chaos-testing-default-deny-ingress",
+      "sourceManifest": "gitops/resources/chaos-testing-network-policies.yaml",
+      "specSha256": "4b7e6b1db92c43a6ae4920878d6ecd90b584641bcb427001a8eb4d57362303ae"
     },
     "NetworkPolicy/database/database-default-deny-ingress": {
       "kind": "NetworkPolicy",

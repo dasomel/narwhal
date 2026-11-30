@@ -1,5 +1,6 @@
 ---
-# D-NS-COUNT-QUOTA / D-NS-DEFAULT-REQUEST for nfs-quota-agent (NSA 4.0 / 4.1); same design as
+# D-NS-COUNT-QUOTA / D-NS-DEFAULT-REQUEST for nfs-quota-agent (NSA 4.0 / 4.1) plus its
+# NetworkPolicies (D-NQA-NETPOL, CIS 5.3.2, last two documents); same quota design as
 # gitops/resources/namespace-quotas.yaml (read its header for the reasoning, cost and rollback).
 #
 # Owner: bootstrap (05-nfs-quota-agent.sh kubectl apply right after the namespace is created).
@@ -38,3 +39,63 @@ spec:
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+---
+# D-NQA-NETPOL (CIS 5.3.2): ingress default-deny with the two measured callers. Measured
+# 2026-12-01: 1 DaemonSet pod, Service ports metrics 9090 and http 8080, not hostNetwork, not
+# ambient. Callers: APISIX (platform-system) -> :8080 web UI through the ApisixUpstream
+# nfs-quota-agent.nfs-quota-agent.svc (gitops/charts/narwhal-platform/templates/apisix-routes.yaml,
+# OIDC-gated); Prometheus (monitoring) -> :9090 metrics (no ServiceMonitor exists today, kept so
+# one can be added without a policy change). Kubelet probes arrive as Cilium `host` and are
+# admitted by default allow-localhost. The agent's own traffic (apiserver, NFS export on the host)
+# is egress, which stays unrestricted like every other platform namespace
+# (network-policies.yaml header). Rollback:
+# `kubectl -n nfs-quota-agent delete networkpolicy nfs-quota-agent-ingress-policy nfs-quota-agent-default-deny-ingress`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nfs-quota-agent-default-deny-ingress
+  namespace: nfs-quota-agent
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nfs-quota-agent-ingress-policy
+  namespace: nfs-quota-agent
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nfs-quota-agent
+      app.kubernetes.io/instance: nfs-quota-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: apisix
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 9090

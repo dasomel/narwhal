@@ -93,7 +93,8 @@ nqa_check_skew "${CHART_DIR}" "${NFS_QUOTA_AGENT_VERSION}" "${HELM_ARGS[@]}" || 
 # Create namespace
 kubectl create namespace nfs-quota-agent --dry-run=client -o yaml | kubectl apply -f -
 
-# D-NS-COUNT-QUOTA (NSA 4.0/4.1): count-based ResourceQuota + default-request LimitRange.
+# D-NS-COUNT-QUOTA / D-NQA-NETPOL (NSA 4.0/4.1, CIS 5.3.2): count-based ResourceQuota, default-request
+# LimitRange and ingress NetworkPolicies, applied before the chart so the rollout check covers them.
 # Bootstrap-owned (outside AppProject/platform destinations); fail-closed under set -e.
 kubectl apply -f /home/vagrant/scripts/cluster/nfs-quota-agent-guardrails.yaml
 

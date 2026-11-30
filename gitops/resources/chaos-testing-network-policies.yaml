@@ -1,0 +1,116 @@
+---
+# D-CHAOS-NETPOL (CIS 5.3.2): ingress default-deny for `chaos-testing` with the three measured
+# callers allowed explicitly. Measured 2026-12-01: chaos-controller-manager (ports webhook 10250,
+# http 10080, pprof 10081) and chaos-daemon (grpc 31767, http 31766), no ambient enrollment, no
+# hostNetwork. Callers:
+#   1. kube-apiserver -> controller-manager :10250 (Service :443 -> pod 10250): the 40+ chaos CRD
+#      admission/conversion webhooks, failurePolicy Fail but scoped to chaos-mesh.org kinds only,
+#      so a break here blocks creating/updating chaos experiments, not other API writes. The
+#      apiserver is hostNetwork, which a plain NetworkPolicy cannot express reliably on a
+#      multi-node Cilium cluster, so a CiliumNetworkPolicy with fromEntities (same pattern as
+#      prometheus-operator-webhook-ingress, D-KISA-NET01-HOST-WEBHOOK) carries it.
+#   2. controller-manager -> chaos-daemon :31767 (gRPC, pod to pod over the headless Service).
+#   3. Prometheus (monitoring) -> controller-manager :10080 metrics.
+# Kubelet probes reach the pods as Cilium `host` and are admitted by Cilium's default
+# allow-localhost behaviour (same assumption as the other default-deny namespaces). The
+# allow-ambient-kubelet-probes CCNP is irrelevant: this namespace is not ambient.
+#
+# Egress is deliberately NOT restricted (network-policies.yaml header: deny-by-default egress
+# conflicted with Cilium here; the manager needs the apiserver via the host entity, which a plain
+# NetworkPolicy cannot allow). Cost: ingress only. Escape hatch / rollback: delete this file's
+# objects (`kubectl delete -f gitops/resources/chaos-testing-network-policies.yaml`) or
+# remove Application/chaos-testing-network-policies; ArgoCD selfHeal recreates a hand-deleted one.
+# chaos-testing is created by Application/chaos-mesh, so the Application owning this file retries.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chaos-testing-default-deny-ingress
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chaos-daemon-ingress-policy
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chaos-mesh
+      app.kubernetes.io/instance: chaos-mesh
+      app.kubernetes.io/component: chaos-daemon
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: chaos-mesh
+              app.kubernetes.io/instance: chaos-mesh
+              app.kubernetes.io/component: controller-manager
+      ports:
+        - protocol: TCP
+          port: 31767
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chaos-controller-manager-ingress-policy
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chaos-mesh
+      app.kubernetes.io/instance: chaos-mesh
+      app.kubernetes.io/component: controller-manager
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 10080
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: chaos-controller-manager-webhook-ingress
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  description: Allow kube-apiserver chaos-mesh.org admission/conversion webhook calls on TCP 10250.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: chaos-mesh
+      app.kubernetes.io/instance: chaos-mesh
+      app.kubernetes.io/component: controller-manager
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "10250"
+              protocol: TCP

@@ -1,0 +1,33 @@
+# D-CHAOS-NETPOL: see gitops/resources/chaos-testing-network-policies.yaml. Separate from
+# Application/chaos-mesh, whose Git source is pinned to chaos-mesh-rbac.yaml (R-check
+# check-chaos-mesh-scope.py). retry: the namespace is created by Application/chaos-mesh.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: chaos-testing-network-policies
+  namespace: devtools
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: HEAD
+    path: resources
+    directory:
+      include: "chaos-testing-network-policies.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: chaos-testing
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

@@ -125,6 +125,11 @@ case "${CNI_PLUGIN}" in
       # disables shell, and keeping it preserves cilium-operator-generic shell / sysdump).
       # Cost: 16Mi-bounded pod-local emptyDir (sizeLimit also avoids Helm --set emptyDir={} list
       # coercion); escape hatch: drop extraVolumes/extraVolumeMounts or set --shell-sock-path="".
+      # D-CILIUM-RO-ROOTFS: readOnlyRootFilesystem=true on hubble-relay, hubble-ui frontend/backend and
+      # cilium-operator (Trivy KSV014). Writable paths: nginx pid/temp live under the chart /tmp emptyDir,
+      # the Go binaries (relay, backend, operator) write nothing outside /var/run/cilium (emptyDir above).
+      # Cost: a future image writing elsewhere fails at start; escape hatch: drop the four flags (the agent
+      # DaemonSet is untouched). Helm deep-merges maps, so chart defaults (drop ALL, no privilege escalation) stay.
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \
       "${topology_args[@]+"${topology_args[@]}"}" \
@@ -145,11 +150,14 @@ case "${CNI_PLUGIN}" in
       --set "envoy.extraHostPathMounts[0].readOnly=false" \
       --set "envoy.extraHostPathMounts[0].mountPropagation=HostToContainer" \
       --set hubble.relay.enabled=true \
+      --set hubble.relay.securityContext.readOnlyRootFilesystem=true \
       --set hubble.ui.enabled=true \
       --set hubble.ui.securityContext.runAsNonRoot=true \
       --set hubble.ui.securityContext.seccompProfile.type=RuntimeDefault \
       --set "hubble.ui.frontend.securityContext.capabilities.drop[0]=ALL" \
+      --set hubble.ui.frontend.securityContext.readOnlyRootFilesystem=true \
       --set "hubble.ui.backend.securityContext.capabilities.drop[0]=ALL" \
+      --set hubble.ui.backend.securityContext.readOnlyRootFilesystem=true \
       --set "ipam.operator.clusterPoolIPv4PodCIDRList[0]=${POD_NETWORK_CIDR}" \
       --set ipam.operator.clusterPoolIPv4MaskSize=24 \
       --set gatewayAPI.enabled=false \
@@ -159,6 +167,7 @@ case "${CNI_PLUGIN}" in
       --set operator.resources.requests.cpu=50m \
       --set operator.resources.requests.memory=128Mi \
       --set operator.resources.limits.memory=512Mi \
+      --set operator.securityContext.readOnlyRootFilesystem=true \
       --set operator.podSecurityContext.runAsNonRoot=true \
       --set operator.podSecurityContext.runAsUser=10100 \
       --set operator.podSecurityContext.runAsGroup=10100 \

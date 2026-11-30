@@ -102,6 +102,11 @@ envoy:
       readOnly: false
       mountPropagation: HostToContainer
 hubble:
+  # D-CILIUM-RO-ROOTFS: match 03-cni-install.sh — read-only rootfs (KSV014) on relay, ui frontend/backend
+  # and operator. Cost: an image writing outside /tmp or /var/run/cilium fails; escape hatch: remove the keys.
+  relay:
+    securityContext:
+      readOnlyRootFilesystem: true
   ui:
     securityContext:
       runAsNonRoot: true
@@ -112,12 +117,16 @@ hubble:
         capabilities:
           drop:
             - ALL
+        readOnlyRootFilesystem: true
     backend:
       securityContext:
         capabilities:
           drop:
             - ALL
+        readOnlyRootFilesystem: true
 operator:
+  securityContext:
+    readOnlyRootFilesystem: true
   podSecurityContext:
     seccompProfile:
       type: RuntimeDefault

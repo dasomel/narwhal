@@ -339,7 +339,7 @@ exit 0
             errs.append(f"merged envoy.extraHostPathMounts missing bpf-maps: {mounts!r}")
 
         hubble = merged.get("hubble") or {}
-        if hubble.get("relay") != {"enabled": True}:
+        if hubble.get("relay") != {"enabled": True, "securityContext": {"readOnlyRootFilesystem": True}}:
             errs.append(f"merged hubble.relay dropped: {hubble.get('relay')!r}")
         ui = hubble.get("ui") or {}
         if ui.get("enabled") is not True:

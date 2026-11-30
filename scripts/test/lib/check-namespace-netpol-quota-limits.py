@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """R437: every namespace carries a NetworkPolicy (CIS 5.3.2); every pod-bearing namespace
-carries a count-based ResourceQuota (NSA 4.0) and a LimitRange (NSA 4.1).
+carries a count + compute ResourceQuota (NSA 4.0, DaemonSet namespaces sized for MAX_NODES) and a LimitRange (NSA 4.1).
 
 Scope: the namespace lists below (ALL_NAMESPACES, MEASURED, COMPUTE_MEASURED) are HARDCODED snapshots of
 the 2026-12-01 cluster; a new platform namespace must be added to them, the check does not discover it.
@@ -60,9 +60,22 @@ COMPUTE_MEASURED = {
     "devtools": ((2000, 3648, 39200, 16512), _JOB), "iam": ((900, 1474, 2700, 2498), _JOB),
     "istio-system": ((250, 420, 12000, 2816), (0, 0, 0, 0)), "monitoring": ((915, 2848, 16400, 8192), _JOB),
     "nfs-quota-agent": ((50, 64, 100, 128), (0, 0, 0, 0)), "platform-system": ((1025, 1664, 9600, 6016), _JOB),
-    "security-system": ((350, 1160, 1700, 3200), (1170, 2624, 14700, 21504)),
+    "security-system": ((350, 1160, 1700, 3200), (2470, 4288, 66700, 48128)),
     "storage": ((355, 1008, 17950, 4256), (530, 896, 20500, 9920)),
 }
+# D-QUOTA-MAX-NODES: DaemonSet pods land on every node, so a quota sized on the 1-node measurement breaks
+# the extra nodes. MAX_NODES = master_count <= 5 + worker_count <= 10 (csp/kakao-cloud/terraform/variables.tf:38,49);
+# local `ha` is 3+3 and `single` 1 (Vagrantfile:71,74). Per namespace: DS1 = per-node DaemonSet container sums
+# inside the resident figure (req cpu m, req mem Mi, lim cpu m, lim mem Mi; limit-less values at the 4 CPU / 2048Mi
+# default), SURGE = extra pods of a rolling-update DaemonSet (ztunnel maxSurge 1), DS_PODS = (pods per node, surge pods).
+MAX_NODES = 15
+DS_PER_NODE = {
+    "istio-system": (150, 164, 8000, 2304), "monitoring": (160, 224, 800, 704), "storage": (50, 128, 500, 512),
+    "security-system": (100, 200, 500, 512), "chaos-testing": (50, 128, 500, 256), "platform-system": (50, 64, 200, 128),
+}
+DS_SURGE = {"istio-system": (50, 64, 4000, 256)}
+DS_PODS = {"istio-system": (2, 1), "monitoring": (2, 0), "storage": (1, 0), "security-system": (1, 0),
+           "chaos-testing": (1, 0), "platform-system": (1, 0)}
 COMPUTE_KEYS = ["requests.cpu", "requests.memory", "limits.cpu", "limits.memory"]
 COUNT_KEYS = ["pods", "services", "configmaps", "secrets", "persistentvolumeclaims"]
 GITOPS_QUOTA_NS = sorted(set(MEASURED) - {"nfs-quota-agent"})
@@ -159,14 +172,16 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
             errors.append(f"{rel}: {ns} quota has unexpected keys {sorted(extra)}")
         if compute:
             resident, burst = COMPUTE_MEASURED[ns]
-            for key, res, bur in zip(COMPUTE_KEYS, resident, burst):
-                seen = 2 * res + bur
+            ds = DS_PER_NODE.get(ns, (0, 0, 0, 0))
+            surge = DS_SURGE.get(ns, (0, 0, 0, 0))
+            for key, res, bur, d, su in zip(COMPUTE_KEYS, resident, burst, ds, surge):
+                seen = 2 * (res - d) + d * MAX_NODES + su + bur
                 if key not in hard:
                     errors.append(f"{rel}: {ns} quota missing {key} (KSV040)")
                     continue
                 value = _qty(str(hard[key]), key.endswith("cpu"))
                 if value < seen:
-                    errors.append(f"{rel}: {ns} {key}={hard[key]} is below 2x resident + burst ({seen:g})")
+                    errors.append(f"{rel}: {ns} {key}={hard[key]} is below 2 x (resident - DS1) + DS1 x {MAX_NODES} nodes + surge + burst ({seen:g})")
         for key, seen in zip(COUNT_KEYS, MEASURED.get(ns, (0,) * 5)):
             try:
                 value = int(hard.get(key, ""))
@@ -175,6 +190,11 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
                 continue
             if value < 2 * seen:
                 errors.append(f"{rel}: {ns} {key}={value} is below 2x the measured {seen}")
+            if key == "pods" and ns in DS_PODS:
+                per_node, surge_pods = DS_PODS[ns]
+                need = 2 * (seen - per_node) + per_node * MAX_NODES + surge_pods
+                if value < need:
+                    errors.append(f"{rel}: {ns} pods={value} is below the {MAX_NODES}-node DaemonSet need {need}")
         if "replicationcontrollers" not in hard:
             errors.append(f"{rel}: {ns} quota missing replicationcontrollers")
     for l in limits:
@@ -441,14 +461,19 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("dev policy loses the apisix rule", DEV_NS, "              app.kubernetes.io/name: apisix\n", "              app.kubernetes.io/name: other\n"),
     ("database quota loses limits.memory", QUOTAS, "    limits.memory: 13Gi\n", ""),
     ("devtools limits.cpu below 2x measured", QUOTAS, 'limits.cpu: "108"', 'limits.cpu: "30"'),
-    ("security-system limits.memory ignores scan Job bursts", QUOTAS, "limits.memory: 35Gi", "limits.memory: 7Gi"),
-    ("security-system limits.cpu ignores scan Job bursts", QUOTAS, 'limits.cpu: "23"', 'limits.cpu: "4"'),
-    ("storage limits.cpu ignores maintenance Job bursts", QUOTAS, 'limits.cpu: "71"', 'limits.cpu: "36"'),
-    ("platform-system requests.cpu back to 2", QUOTAS, '    requests.cpu: "3"\n    requests.memory: 5Gi', '    requests.cpu: "2"\n    requests.memory: 5Gi'),
+    ("security-system limits.memory ignores scan Job bursts", QUOTAS, "limits.memory: 75Gi", "limits.memory: 7Gi"),
+    ("security-system limits.cpu ignores scan Job bursts", QUOTAS, 'limits.cpu: "96"', 'limits.cpu: "4"'),
+    ("storage limits.cpu ignores maintenance Job bursts", QUOTAS, 'limits.cpu: "79"', 'limits.cpu: "36"'),
+    ("platform-system requests.cpu back to 2", QUOTAS, '    requests.cpu: "4"\n    requests.memory: 6Gi', '    requests.cpu: "2"\n    requests.memory: 6Gi'),
+    ("istio-system limits.memory sized for one node (ha/Kakao DaemonSets rejected)", QUOTAS, "limits.memory: 44Gi", "limits.memory: 7Gi"),
+    ("istio-system limits.cpu sized for one node", QUOTAS, 'limits.cpu: "165"', 'limits.cpu: "30"'),
+    ("istio-system pods below the DaemonSet need at MAX_NODES", QUOTAS, '    pods: "40"', '    pods: "30"'),
+    ("chaos-testing limits.cpu too tight at ha", QUOTAS, 'limits.cpu: "11"', 'limits.cpu: "4"'),
+    ("monitoring limits.memory sized for one node", QUOTAS, "limits.memory: 37Gi", "limits.memory: 25Gi"),
     ("LimitRange loses sync-wave", QUOTAS, '    argocd.argoproj.io/sync-wave: "-1"\n', "", ),
     ("cilium-secrets policy folded back into the unconditional file", EMPTY_NS, "  ingress: []\n  egress: []\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress-egress\n  namespace: kube-public", "  ingress: []\n  egress: []\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress-egress\n  namespace: cilium-secrets\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress-egress\n  namespace: kube-public"),
     ("cilium-secrets policy applied unconditionally", BOOT14, 'if kubectl get namespace cilium-secrets >/dev/null 2>&1; then', 'if true; then'),
-    ("monitoring requests.memory below 2x measured", QUOTAS, "requests.memory: 8Gi", "requests.memory: 4Gi"),
+    ("monitoring requests.memory below 2x measured", QUOTAS, "requests.memory: 11Gi", "requests.memory: 4Gi"),
     ("nfs LimitRange loses max (KSV039)", NQA_GUARD, '      max:\n        cpu: "8"\n        memory: 16Gi\n', ""),
     ("nfs LimitRange loses default limit", NQA_GUARD, '      default:\n        cpu: "4"\n        memory: 2Gi\n', ""),
     ("nfs LimitRange min raised", NQA_GUARD, "      min:\n        cpu: 1m\n        memory: 1Mi\n", "      min:\n        cpu: 500m\n        memory: 1Mi\n"),

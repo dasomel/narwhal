@@ -10,21 +10,36 @@
 # namespace here EXCEPT kube-system (see D-KUBE-SYSTEM-LIMITRANGE), together with the object counts.
 #
 # ResourceQuota: counts are >= 3x the counts measured 2026-12-01 (comment on each quota).
-# Compute hard values = 1.25 x (2 x RESIDENT + BURST), per namespace, in requests.cpu, requests.memory,
-# limits.cpu, limits.memory (comment on each quota lists both inputs):
+# D-QUOTA-MAX-NODES: MAX_NODES = 15, the largest supported fleet: Kakao terraform allows
+# master_count <= 5 and worker_count <= 10 (csp/kakao-cloud/terraform/variables.tf:38,49); the local
+# default topology `ha` is 3+3 = 6 nodes (Vagrantfile:71,74) and `single` is 1. A DaemonSet pod lands
+# on every node, so a quota sized on the single-node measurement would reject the DaemonSet pods on
+# the extra nodes ("exceeded quota"), breaking the mesh/CNI/log shipping there.
+# Compute hard values = 1.25 x (2 x (RESIDENT - DS1) + DS1 x MAX_NODES + SURGE + BURST), per namespace, in
+# requests.cpu, requests.memory, limits.cpu, limits.memory (comment on each quota lists the inputs):
 #   RESIDENT = effective pod usage of every running pod: max(sum of containers, largest init
 #   container), a container without a limit counted at the 4 CPU / 2Gi default it receives on its next
 #   restart (init containers too, so a limit-less init container makes its pod count 4 CPU / 2Gi).
-#   2x covers rolling-update surge.
+#   2x covers rolling-update surge of Deployments/StatefulSets.
+#   DS1 = the per-node DaemonSet containers inside RESIDENT (measured on the 1-node cluster); they scale
+#   with MAX_NODES instead of doubling. SURGE = extra DaemonSet pods during a rolling update
+#   (ztunnel maxSurge 1; every other DaemonSet has maxSurge 0).
+#   DaemonSets (per node, limit-less values at the default): istio-system istio-cni-node 4 CPU/2Gi
+#   (no limits) + ztunnel 4 CPU/256Mi (memory limit only) = 8 CPU/2304Mi; monitoring alloy-logs +
+#   node-exporter 800m/704Mi; storage node-agent 500m/512Mi; security-system falco 500m/512Mi;
+#   chaos-testing chaos-daemon 500m/256Mi; platform-system metallb-speaker 200m/128Mi. kube-system
+#   (cilium etc.) is count-only. The check R437 recomputes this arithmetic from its own table.
 #   BURST = pods that controllers create on top of the resident set. Bursts are INCLUDED, not left to
 #   headroom, because a Job pod that hits the quota is silently never created:
 #   - security-system: trivy-operator scan Jobs, scanJobsConcurrentLimit 2 x 8 containers (max workload
 #     measured: cilium DaemonSet 6 containers, csi-nfs-controller 5, gitea 4 incl. init; 8 leaves growth
 #     room) x 300m/1Gi limits and 50m/128Mi requests (trivy-operator.yaml) = 4800m/16Gi limits,
-#     800m/2Gi requests; node-collector Job: resources not pinned in trivy-operator.yaml and the live
-#     Job was gone, so 2 Jobs at the 4 CPU / 2Gi default (1 node + 1 spare) = 8000m/4Gi limits; cis-bench
+#     800m/2Gi requests; node-collector Jobs: one per node on the 6h cron, resources not pinned in
+#     trivy-operator.yaml (default 4 CPU / 2Gi limits, 100m/128Mi requests) and whether
+#     scanJobsConcurrentLimit also bounds them could not be proven offline, so the worst case is
+#     MAX_NODES Jobs at once = 60000m/30Gi limits, 1500m/1920Mi requests; cis-bench
 #     CronJob 3 containers 1400m/512Mi limits; trivy-db-refresh CronJob 500m/512Mi.
-#     Total 14700m/21504Mi limits, 1170m/2624Mi requests.
+#     Total 66700m/48128Mi limits, 2470m/4288Mi requests.
 #   - storage: Velero repository-maintenance Jobs (one per BackupRepository, 9 today, started ~5 s apart,
 #     no resources set so each gets the default; 4 concurrent assumed) = 16000m/8Gi limits; one data-mover
 #     (node-agent loadConcurrency globalConfig 1, velero.yaml: memoryLimit 1Gi, cpu default) = 4000m/1Gi;
@@ -35,8 +50,8 @@
 #     requests.
 #   - kube-system (count-only, no compute quota) and chaos-testing/istio-system/nfs-quota-agent (no Jobs)
 #     have no burst.
-# Quotas are ceilings, not reservations, so they cannot make the node unschedulable (node allocatable
-# 10 CPU / 23353Mi; scheduling is still limited by real capacity). Because the quotas now name compute
+# Quotas are ceilings, not reservations, so they cannot make a node unschedulable (scheduling is still
+# limited by real capacity; the large MAX_NODES ceilings only matter if the fleet really grows). Because the quotas now name compute
 # resources, every NEW pod must carry requests AND limits; the LimitRange supplies them (LimitRanger
 # runs before ResourceQuota; sync-wave -1 puts LimitRanges first in one sync). Cost: a namespace that
 # outgrows its quota fails pod creation with "exceeded quota" -- raise the number here (ArgoCD selfHeal
@@ -80,12 +95,13 @@ spec:
   # Measured 2026-12-01: pods 2, services 2, configmaps 3, secrets 4, pvc 0, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 100m/256Mi, limits 1000m/512Mi.
   # Burst budget: none (no Jobs).
-  # hard = 1.25 x (2 x resident + burst), see the header.
+  # DS1 (chaos-daemon): requests 50m/128Mi, limits 500m/256Mi; no surge.
+  # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi
-    limits.cpu: "4"
-    limits.memory: 4Gi
+    limits.cpu: "11"
+    limits.memory: 6Gi
     pods: "20"
     services: "20"
     configmaps: "50"
@@ -280,13 +296,15 @@ spec:
   # Measured 2026-12-01: pods 3, services 1, configmaps 10, secrets 5, pvc 0, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 250m/420Mi, limits 12000m/2816Mi.
   # Burst budget: none (no Jobs).
-  # hard = 1.25 x (2 x resident + burst), see the header.
+  # DS1 (istio-cni-node + ztunnel): requests 150m/164Mi, limits 8000m/2304Mi; ztunnel surge: requests 50m/64Mi, limits 4000m/256Mi;
+  # istiod (resident - DS1): requests 100m/256Mi, limits 4000m/512Mi. pods: 2 x 15 DaemonSet pods + 1 surge + 2 istiod x 2 = 35.
+  # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
   hard:
-    requests.cpu: "2"
+    requests.cpu: "4"
     requests.memory: 4Gi
-    limits.cpu: "30"
-    limits.memory: 7Gi
-    pods: "30"
+    limits.cpu: "165"
+    limits.memory: 44Gi
+    pods: "40"
     services: "20"
     configmaps: "50"
     secrets: "50"
@@ -364,12 +382,13 @@ spec:
   # Measured 2026-12-01: pods 11, services 15, configmaps 43, secrets 21, pvc 5, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 915m/2848Mi, limits 16400m/8192Mi.
   # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
-  # hard = 1.25 x (2 x resident + burst), see the header.
+  # DS1 (alloy-logs + node-exporter): requests 160m/224Mi, limits 800m/704Mi; no surge.
+  # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
   hard:
-    requests.cpu: "3"
-    requests.memory: 8Gi
-    limits.cpu: "51"
-    limits.memory: 25Gi
+    requests.cpu: "6"
+    requests.memory: 11Gi
+    limits.cpu: "64"
+    limits.memory: 37Gi
     pods: "60"
     services: "45"
     configmaps: "129"
@@ -414,12 +433,13 @@ spec:
   # Measured 2026-12-01: pods 15, services 18, configmaps 11, secrets 29, pvc 1, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 1025m/1664Mi, limits 9600m/6016Mi.
   # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
-  # hard = 1.25 x (2 x resident + burst), see the header.
+  # DS1 (metallb-speaker): requests 50m/64Mi, limits 200m/128Mi; no surge.
+  # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
   hard:
-    requests.cpu: "3"
-    requests.memory: 5Gi
-    limits.cpu: "34"
-    limits.memory: 20Gi
+    requests.cpu: "4"
+    requests.memory: 6Gi
+    limits.cpu: "38"
+    limits.memory: 22Gi
     pods: "60"
     services: "54"
     configmaps: "50"
@@ -463,13 +483,14 @@ metadata:
 spec:
   # Measured 2026-12-01: pods 8, services 4, configmaps 11, secrets 5, pvc 1, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 350m/1160Mi, limits 1700m/3200Mi.
-  # Burst budget: requests 1170m/2624Mi, limits 14700m/21504Mi.
-  # hard = 1.25 x (2 x resident + burst), see the header.
+  # Burst budget: requests 2470m/4288Mi, limits 66700m/48128Mi.
+  # DS1 (falco): requests 100m/200Mi, limits 500m/512Mi; no surge. Burst includes MAX_NODES node-collector Jobs.
+  # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
   hard:
-    requests.cpu: "3"
-    requests.memory: 7Gi
-    limits.cpu: "23"
-    limits.memory: 35Gi
+    requests.cpu: "6"
+    requests.memory: 12Gi
+    limits.cpu: "96"
+    limits.memory: 75Gi
     pods: "80"
     services: "20"
     configmaps: "50"
@@ -514,12 +535,13 @@ spec:
   # Measured 2026-12-01: pods 39, services 11, configmaps 10, secrets 12, pvc 5, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 355m/1008Mi, limits 17950m/4256Mi.
   # Burst budget: requests 530m/896Mi, limits 20500m/9920Mi.
-  # hard = 1.25 x (2 x resident + burst), see the header.
+  # DS1 (node-agent): requests 50m/128Mi, limits 500m/512Mi; no surge.
+  # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
   hard:
-    requests.cpu: "2"
-    requests.memory: 4Gi
-    limits.cpu: "71"
-    limits.memory: 23Gi
+    requests.cpu: "3"
+    requests.memory: 6Gi
+    limits.cpu: "79"
+    limits.memory: 31Gi
     pods: "120"
     services: "33"
     configmaps: "50"

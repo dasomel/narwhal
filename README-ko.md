@@ -7,18 +7,40 @@
 
 > **Narwhal**(일각고래) - 북극해에 서식하는 고래로, 머리에서 나선형으로 자라는 하나의 긴 엄니(tusk)가 특징입니다. "바다의 유니콘"이라 불리며, 이 프로젝트처럼 단일 클러스터에서 강력한 플랫폼을 제공합니다.
 
-**오픈소스로 만드는 재현 가능한 Kubernetes Internal Developer Platform.**
+**Cloud Native Integration & Verification Platform**
+ 
+Narwhal은 독립적으로 개발되는 Cloud Native 프로젝트 간의 통합 계약을 정의하고, 호환성·운영 동작·
+업그레이드 준비 상태를 재현 가능한 방식으로 검증하는 오픈소스 플랫폼입니다.
+Kubernetes, GitOps 및 검증된 업스트림 프로젝트를 통합 환경으로 활용하며, 이들 프로젝트를 대체하거나
+불필요하게 포크하는 것을 목표로 하지 않습니다.
 
-Narwhal은 Kubernetes 위에 GitOps, IAM/SSO, 서비스 메시, 관측성, 레지스트리, 스토리지, 백업, 정책,
-API Gateway, 관리 포털을 통합하여 **설치부터 검증·운영까지 하나의 재현 가능한 플랫폼**으로
-제공합니다. 노트북, 클라우드, 온프레미스, 완전 폐쇄망에서 동일한 플랫폼 모델을 구축할 수 있습니다.
+Narwhal은 GitOps, IAM/SSO, 서비스 메시, 관측성, 레지스트리, 스토리지, 백업, 정책, API Gateway,
+관리 포털을 통합합니다. 노트북, 클라우드, 온프레미스 및 완전 폐쇄망 배포를 지원합니다.
+업그레이드·롤백과 일부 라이브 E2E 검증은 아직 수동 단계가 남아 있습니다. 자동화된 CI 검사와
+실제 클러스터가 필요한 검증의 경계는 [`docs/common/test-strategy.md`](docs/common/test-strategy.md)를
+참고하세요.
 
-> **Narwhal은 Kubernetes 설치 도구가 아닙니다.**
-> Kubernetes를 올리는 것은 쉬운 부분입니다. 어려운 것은 서로 독립적으로 개발된 프로젝트들이 DNS,
-> 인증서, 아이덴티티, 네트워크, 기동 순서, 버전 호환성에서 함께 동작하도록 만들고, 업그레이드
-> 때마다 그 통합을 다시 검증하는 일입니다.
->
-> **Narwhal은 바로 그 통합과 운영을 오픈소스로 제공합니다.**
+### 핵심 책임
+
+- **Integration Compatibility** — 아이덴티티, 인증서, DNS, 네트워크, 스토리지, 버전 호환성 등
+  업스트림 프로젝트 사이의 통합 경계를 정의하고 검증합니다.
+- **End-to-End Verification** — 클러스터, 플랫폼 서비스, SSO, 백업, 네트워크 격리까지의 동작을
+  검증하고 정적 검사와 라이브 클러스터 증거를 구분합니다.
+- **GitOps-based Reconciliation** — 플랫폼의 목표 상태를 선언적으로 관리하고 Argo CD로 조정합니다.
+- **Air-gapped Reproducibility** — 이미지, 차트, 바이너리, 매니페스트, OS 패키지를 번들링하고
+  네트워크 격리가 강제된 환경에서 설치를 검증합니다.
+- **Regression Knowledge Automation** — 진단된 통합 실패를 원인 판별 정보와 반복 가능한 회귀 검사로
+  전환합니다.
+- **Operational Readiness** — 운영 점검, 검증 증거, 알려진 한계를 제공해 사용자가 운영 준비도를
+  판단할 수 있게 합니다. 업그레이드·롤백·전체 라이프사이클 검증 자동화는 계속 개선 중입니다.
+
+> **프로젝트 경계:** Narwhal은 업스트림 프로젝트를 조합하고 검증합니다. Kubernetes 스케줄러,
+> CNI, 서비스 메시, 관측성 백엔드, 아이덴티티 공급자, 스토리지 엔진, 백업 컨트롤러를
+> 재구현하는 프로젝트가 아닙니다.
+
+문제 정의, 범위, 비목표, 설계 원칙 및 현재 구현 경계는 [프로젝트 헌장](docs/common/project-charter.md)을
+참고하세요. 실제 구성과 검증 범위는 [플랫폼 아키텍처](docs/common/architecture.md) 및
+[테스트 전략](docs/common/test-strategy.md)에 정리되어 있습니다.
 
 ## 왜 Narwhal인가
 

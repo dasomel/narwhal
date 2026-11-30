@@ -1,11 +1,12 @@
 # Narwhal
 
-Narwhal is a reproducible Kubernetes Internal Developer Platform.
-It integrates GitOps, IAM, networking, observability, security, and storage/backup into one
-installable unit.
-Integration failures are converted into regression tests and continuously revalidated across
-upgrades.
-It runs on ARM64/AMD64, in the cloud or on-premises, and fully air-gapped.
+Narwhal is an open-source **Cloud Native Integration & Verification Platform**.
+It makes independently developed Cloud Native projects work together predictably by defining,
+reproducing, and verifying their integration, compatibility, operational behavior, and upgrade
+readiness.
+Narwhal uses Kubernetes, GitOps, and established upstream projects as its integration environment;
+it does not replace or fork those projects. It supports ARM64/AMD64, cloud and on-premises
+deployments, and air-gapped environments.
 
 **Verified against this repo as of v1.3.0:** 1207 commits (`git rev-list --count v1.3.0`), 6 tags
 (`git tag | wc -l`), 440 dated integration incidents in
@@ -20,22 +21,42 @@ English | [한국어](README-ko.md)
 
 > **Narwhal** - A whale inhabiting the Arctic Ocean, characterized by a single long spiral tusk growing from its head. Called the "unicorn of the sea," it provides a powerful platform in a single cluster, just like this project.
 
-**An open-source, reproducible Kubernetes Internal Developer Platform.**
+**Cloud Native Integration & Verification Platform**
 
-Narwhal adds GitOps, IAM/SSO, service mesh, observability, registry, storage, backup, policy, an
-API gateway and a management portal on top of Kubernetes, and delivers them as **one platform that
-installs as a single unit, with integration failures captured as regression tests re-run on every
-change** — on a laptop, in a cloud, on-premises, or in a fully air-gapped network. Upgrade/rollback
-and live end-to-end verification are still partly manual; see
-[`docs/common/test-strategy.md`](docs/common/test-strategy.md) for exactly what's covered by CI
-today versus what requires a live cluster.
+Narwhal provides a reproducible environment and an evidence-driven workflow for integrating
+independent Cloud Native projects. Its product is the integration contract and the verification
+that proves whether the combined system behaves as expected—not a replacement for Kubernetes or
+the upstream projects it brings together.
 
-> **Narwhal is not a Kubernetes installer.**
-> Installing Kubernetes is the easy part. The hard part is making independently developed projects
-> agree on DNS, certificates, identity, networking, startup order and version compatibility — and
-> re-proving that agreement at every upgrade.
->
-> **Narwhal provides that integration and operation, as open source.**
+The platform currently integrates GitOps, IAM/SSO, service mesh, observability, registry, storage,
+backup, policy, an API gateway, and a management portal. It can be deployed on a laptop, in a cloud,
+on-premises, or in a fully air-gapped network. Upgrade/rollback and parts of live end-to-end
+verification remain manual; see [`docs/common/test-strategy.md`](docs/common/test-strategy.md)
+for the exact boundary between automated CI checks and tests that require a live cluster.
+
+### Core responsibilities
+
+- **Integration Compatibility** — define and validate the contracts at boundaries between upstream
+  projects, including identity, certificates, DNS, networking, storage, and version compatibility.
+- **End-to-End Verification** — verify platform behavior across cluster, platform services, SSO,
+  backup, and network isolation; distinguish static checks from live-cluster evidence.
+- **GitOps-based Reconciliation** — express platform desired state declaratively and reconcile it
+  through Argo CD.
+- **Air-gapped Reproducibility** — package required images, charts, binaries, manifests, and OS
+  packages, then verify installation under enforced network isolation.
+- **Regression Knowledge Automation** — turn diagnosed integration failures into documented
+  discriminators and repeatable regression checks.
+- **Operational Readiness** — expose operational checks, evidence, and known limitations so users
+  can assess readiness; full automated upgrade, rollback, and lifecycle validation remain a work
+  in progress.
+
+> **Project boundary:** Narwhal composes and verifies upstream projects. It does not aim to
+> reimplement their schedulers, CNI, service mesh, observability backends, identity providers,
+> storage engines, or backup controllers.
+
+See the [Project Charter](docs/common/project-charter.md) for the problem statement, scope,
+non-goals, design principles, and current implementation boundary. The [platform architecture](docs/common/architecture.md)
+and [test strategy](docs/common/test-strategy.md) describe the implementation and its verified coverage.
 
 ## Why Narwhal
 

@@ -8,12 +8,6 @@ Narwhal uses Kubernetes, GitOps, and established upstream projects as its integr
 it does not replace or fork those projects. It supports ARM64/AMD64, cloud and on-premises
 deployments, and air-gapped environments.
 
-**Verified against this repo as of v1.3.0:** 1207 commits (`git rev-list --count v1.3.0`), 6 tags
-(`git tag | wc -l`), 440 dated integration incidents in
-[`lessons-log.md`](docs/common/lessons-log.md) (rows matching `| YYYY-MM-DD |`), and 393 regression
-checks in [`scripts/test/regression-check-kakao.sh`](scripts/test/regression-check-kakao.sh)
-(`check`/`check_not` call sites).
-
 [![GitHub Release](https://img.shields.io/github/v/release/dasomel/narwhal)](https://github.com/dasomel/narwhal/releases/latest)
 [![License](https://img.shields.io/github/license/dasomel/narwhal)](LICENSE)
 

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.1.39",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.1.39",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/README.md",
+      "gitops/README-ko.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "VERSIONS.md",
+      "SECURITY.md",
+      "docs/common/compatibility-matrix.md",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "portal/src/data/oss-versions.generated.json",
+      ".agents/evals/traces/2026-12-portal-pin-1.1.39.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: every place the previous pin commit 879f6ad2 bumped now moves 1.1.38 -> 1.1.39; no portal code changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The GitOps chart still pinned 1.1.38 after tag portal/v1.1.39 was published on 0e5ded0a (#875, #880, #882).",
+      "evidence": [
+        "test:grep narwhal-portal:1.1.38 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> 1 match before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Mirrored the file set of 879f6ad2; image-digests.tsv row 1.1.39 sha256:8ccd871851efb2eeab1f4279bea2d87358527002d7a26fcafcb7ab369f41d64e recorded from crane digest; oss-versions.generated.json updated. Also moved the unprefixed 1.1.38 occurrence in compatibility-matrix.md and the 'currently 1.1.38' sentence in gitops/README.md."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and registry reads on the author host; nothing applied to a cluster and nothing pushed.",
+      "summary": "Version consistency, generated data, portal unit tests and the full static suite pass; digest and signature evidence were measured by the orchestrator.",
+      "evidence": [
+        "test:make test -> passed 549   failed 0 (warnings 3)",
+        "test:crane digest ghcr.io/dasomel/narwhal-portal:1.1.39 -> sha256:8ccd871851efb2eeab1f4279bea2d87358527002d7a26fcafcb7ab369f41d64e; release workflow Portal Build & Publish Container (GHCR) run 46515861751 succeeded (orchestrator)",
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub --insecure-ignore-tlog=true and cosign verify-attestation --type cyclonedx on the digest -> rc=0 (orchestrator)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The pin is prepared in a local commit and is consistent across docs and air-gap lists. It is not pushed. The live rollout (Gitea push, ArgoCD sync), in-cluster image verification and SSO checks have NOT happened yet; the orchestrator pushes to Gitea after review, and none of that is claimed here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin commit prepared; live rollout pending)."
+    }
+  ]
+}

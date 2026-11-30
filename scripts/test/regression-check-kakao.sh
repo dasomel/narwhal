@@ -3673,6 +3673,9 @@ PYEOF'
   # R435 (D-ISTIO-CNI-APPARMOR-ACCEPT): istio-cni AppArmor Unconfined stays an honest, documented acceptance; no field-form value that only hides KSV002.
   check R435 "istio-cni keeps the chart AppArmor annotation (Unconfined) with an honest-acceptance comment in GitOps and 09-istio-ambient.sh; useAppArmorAnnotation=false (Trivy-invisible field form) and any KSV002 fix claim are rejected; mutations rejected (D-ISTIO-CNI-APPARMOR-ACCEPT)" \
     python3 scripts/test/lib/check-istio-cni-apparmor-field.py --mutation-verify
+  # R436 (D-CILIUM-RO-ROOTFS): readOnlyRootFilesystem on hubble-relay, hubble-ui frontend/backend and cilium-operator; agent DaemonSet unchanged.
+  check R436 "hubble-relay, hubble-ui frontend/backend and cilium-operator set readOnlyRootFilesystem=true in bootstrap and reconcile overlay (other hardening keys and the agent DaemonSet unchanged); 19 mutations (D-CILIUM-RO-ROOTFS)" \
+    python3 scripts/test/lib/check-cilium-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

@@ -23,8 +23,15 @@ FILES = {
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
 }
 
-EXPECTED_VOLUMES = [{"name": "cilium-run", "emptyDir": {"sizeLimit": "16Mi"}}]
-EXPECTED_MOUNTS = [{"name": "cilium-run", "mountPath": "/var/run/cilium"}]
+# D-CILIUM-RO-ROOTFS (R436) appends the gops emptyDir at index 1; cilium-run stays first.
+EXPECTED_VOLUMES = [
+    {"name": "cilium-run", "emptyDir": {"sizeLimit": "16Mi"}},
+    {"name": "gops", "emptyDir": {"sizeLimit": "16Mi"}},
+]
+EXPECTED_MOUNTS = [
+    {"name": "cilium-run", "mountPath": "/var/run/cilium"},
+    {"name": "gops", "mountPath": "/home/gops"},
+]
 REQUIRED_CNI_FLAGS = (
     '--set "operator.extraVolumes[0].name=cilium-run"',
     '--set "operator.extraVolumes[0].emptyDir.sizeLimit=16Mi"',
@@ -175,8 +182,8 @@ def _verify_ops_and_render(cni_text: str, ops_text: str, *, render_helm: bool) -
                     errs.append(f"helm template ({label}) expected 1 Deployment, got {len(docs)}")
                     continue
                 spec = docs[0]["spec"]["template"]["spec"]
-                vols = [v for v in (spec.get("volumes") or []) if v.get("name") == "cilium-run"]
-                mounts = [m for m in (spec["containers"][0].get("volumeMounts") or []) if m.get("name") == "cilium-run"]
+                vols = [v for v in (spec.get("volumes") or []) if v.get("name") in ("cilium-run", "gops")]
+                mounts = [m for m in (spec["containers"][0].get("volumeMounts") or []) if m.get("name") in ("cilium-run", "gops")]
                 if vols != EXPECTED_VOLUMES or not isinstance(vols[0].get("emptyDir"), dict):
                     errs.append(f"rendered ({label}) cilium-run volume mismatch: {vols!r}")
                 if mounts != EXPECTED_MOUNTS or mounts[0].get("readOnly") is True:
@@ -231,17 +238,17 @@ def check(texts: dict[str, str], *, run_behavior: bool = False, render_helm: boo
 
 MUTATIONS: tuple[tuple[str, str, str, str], ...] = (
     ("cni drops extraVolumes name", "cni", '      --set "operator.extraVolumes[0].name=cilium-run" \\\n', ""),
-    ("cni uses broken emptyDir={} list syntax", "cni", "emptyDir.sizeLimit=16Mi", "emptyDir={}"),
+    ("cni uses broken emptyDir={} list syntax", "cni", "operator.extraVolumes[0].emptyDir.sizeLimit=16Mi", "operator.extraVolumes[0].emptyDir={}"),
     ("cni drops extraVolumeMounts name", "cni", '      --set "operator.extraVolumeMounts[0].name=cilium-run" \\\n', ""),
     ("cni mounts wrong path", "cni", "mountPath=/var/run/cilium", "mountPath=/tmp/cilium-run"),
     ("cni sets readOnly=true on /var/run/cilium", "cni", '--set "operator.extraVolumeMounts[0].mountPath=/var/run/cilium"', '--set "operator.extraVolumeMounts[0].mountPath=/var/run/cilium" \\\n      --set "operator.extraVolumeMounts[0].readOnly=true"'),
-    ("cni sizeLimit drifts from overlay", "cni", "emptyDir.sizeLimit=16Mi", "emptyDir.sizeLimit=32Mi"),
+    ("cni sizeLimit drifts from overlay", "cni", "operator.extraVolumes[0].emptyDir.sizeLimit=16Mi", "operator.extraVolumes[0].emptyDir.sizeLimit=32Mi"),
     ("cni drops D-CILIUM-OP-RUNDIR comment", "cni", "D-CILIUM-OP-RUNDIR", "REMOVED-DECISION"),
-    ("ops drops extraVolumes block", "ops", "  extraVolumes:\n    - name: cilium-run\n      emptyDir:\n        sizeLimit: 16Mi\n", ""),
-    ("ops drops extraVolumeMounts block", "ops", "  extraVolumeMounts:\n    - name: cilium-run\n      mountPath: /var/run/cilium\n", ""),
+    ("ops drops extraVolumes block", "ops", "  extraVolumes:\n    - name: cilium-run\n      emptyDir:\n        sizeLimit: 16Mi\n    - name: gops\n      emptyDir:\n        sizeLimit: 16Mi\n  extraVolumeMounts:\n    - name: cilium-run\n      mountPath: /var/run/cilium\n    - name: gops\n      mountPath: /home/gops\n", ""),
+    ("ops drops extraVolumeMounts block", "ops", "  extraVolumeMounts:\n    - name: cilium-run\n      mountPath: /var/run/cilium\n    - name: gops\n      mountPath: /home/gops\n", ""),
     ("ops mounts wrong path", "ops", "mountPath: /var/run/cilium", "mountPath: /var/run/other"),
     ("ops sets readOnly: true on /var/run/cilium", "ops", "      mountPath: /var/run/cilium", "      mountPath: /var/run/cilium\n      readOnly: true"),
-    ("ops sizeLimit drifts from bootstrap", "ops", "sizeLimit: 16Mi", "sizeLimit: 64Mi"),
+    ("ops sizeLimit drifts from bootstrap", "ops", "        sizeLimit: 16Mi\n    - name: gops", "        sizeLimit: 64Mi\n    - name: gops"),
     ("ops post-merge strips operator.extraVolumes", "ops", '> "${WORK}/merged-values.yaml"', '| "${YQ}" \'del(.operator.extraVolumes)\' > "${WORK}/merged-values.yaml"'),
     ("reg drops R431 wiring", "reg", "check R431 ", "check R9999 "),
 )

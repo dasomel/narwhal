@@ -173,9 +173,9 @@ def check_rbac(values):
             "apiGroup": "rbac.authorization.k8s.io", "kind": kind, "name": role["metadata"]["name"],
         }
         assert binding["subjects"] == [{
-            "kind": "ServiceAccount", "name": values["serviceAccount"]["name"], "namespace": "kube-system",
+            "kind": "ServiceAccount", "name": values["serviceAccount"]["name"], "namespace": "platform-system",
         }]
-    assert all(objects[kind]["metadata"]["namespace"] == "kube-system" for kind in ("Role", "RoleBinding"))
+    assert all(objects[kind]["metadata"]["namespace"] == "platform-system" for kind in ("Role", "RoleBinding"))
 
 
 def check_policy(chart, fixtures):
@@ -183,7 +183,7 @@ def check_policy(chart, fixtures):
         spec = app_values(chart, provider, topology, nodes)
         source = spec["source"]
         assert source["chart"] == "kubelet-csr-approver" and source["targetRevision"] == "1.2.16"
-        assert spec["destination"]["namespace"] == "kube-system" and source["helm"]["skipTests"]
+        assert spec["destination"]["namespace"] == "platform-system" and source["helm"]["skipTests"]
         values = source["helm"]["valuesObject"]
         assert values["providerRegex"] == "^(" + "|".join(sorted(nodes)) + ")$"
         check_prefixes(values["providerIpPrefixes"], nodes, blocked)
@@ -299,7 +299,7 @@ def check_wiring(files):
             'mv "${serving_state}/bootstrap-pending" "${serving_state}/join-pending"', 'mv "${join_file}.pending"')
     ordered(install, "--show-only templates/kubelet-csr-approver.yaml", "valuesObject",
             "$(chart kubelet-csr-approver)", 'helm template kubelet-csr-approver "$package"',
-            "kubectl apply", "rollout status deploy/kubelet-csr-approver")
+            "kubectl apply --server-side", "rollout status deploy/kubelet-csr-approver")
     assert "--dry-run) dry_run=true" in ops
     assert "--rollback) target=false" in ops
     assert '--ssh-opt) ssh_opts+=(-o "${2:?' in ops
@@ -342,6 +342,9 @@ def verify_mutations(files, fixtures):
         (APP, render_prefixes, 'providerIpPrefixes: {{ if $kakao }}'
          f'["{kakao_vip}/32"]' '{{ else }}{{ $prefixes | toJson }}{{ end }}'),
         (APP, "manage: false", "manage: true"),
+        (APP, "    namespace: platform-system\n  syncPolicy", "    namespace: kube-system\n  syncPolicy"),
+        (APP, "kind: Role\n            metadata:\n              name: kubelet-csr-approver\n              namespace: platform-system",
+         "kind: Role\n            metadata:\n              name: kubelet-csr-approver\n              namespace: kube-system"),
         (APP, "resources: [certificatesigningrequests]", "resources: [certificatesigningrequests, leases]"),
         (KAKAO, "sys.argv[3:6]", "sys.argv[5:6]"),
         (KAKAO, '"${actual_hostname}" != "${expected_hostname}"', '"${actual_hostname}" != "${actual_hostname}"'),

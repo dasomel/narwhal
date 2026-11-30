@@ -3477,7 +3477,7 @@ PYEOF'
   check R352 "apisix-etcd, narwhal-portal-valkey and narwhal-portal harden securityContext (non-root, allowPrivilegeEscalation=false, drop ALL, RuntimeDefault seccomp, readOnlyRootFilesystem; etcd uid/gid/fsGroup >10000; portal gid/fsGroup 1001 + /tmp and /app/.next/cache emptyDir); 14 mutations caught" python3 scripts/test/lib/check-platform-manifest-hardening.py --mutation-verify
   check R358 "Lane 5 compliance hardening: falcosidekick full securityContext (non-root uid/gid 1234, ro rootfs, drop ALL, RuntimeDefault), trivy-operator podSecurityContext + limits.cpu, trivy-server allowPrivilegeEscalation/drop ALL/RuntimeDefault, kyverno 4-controller limits.cpu with bootstrap/GitOps parity, and istiod gateways.seccompProfile RuntimeDefault in both GitOps and 09-istio-ambient.sh; 14 mutations caught" \
     python3 scripts/test/lib/check-lane5-security-charts.py --mutation-verify
-  check R359 "Keycloak operator & CR securityContext (allowPrivilegeEscalation=false, runAsNonRoot=true, runAsUser=1000, drop ALL, RuntimeDefault; keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir; CR readOnlyRootFilesystem unset) with bootstrap/GitOps parity and idempotent stub-kubectl verification; 11 mutations caught" \
+  check R359 "Keycloak operator & CR securityContext (allowPrivilegeEscalation=false, runAsNonRoot=true, runAsUser=1000, drop ALL, RuntimeDefault; keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir; CR readOnlyRootFilesystem=true, details in R438) with bootstrap/GitOps parity and idempotent stub-kubectl verification; 13 mutations caught" \
     python3 scripts/test/lib/check-keycloak-security-context.py --mutation-verify
   # 2026-11-18 (D-MON-HARDENING): prometheus-stack, k8s-monitoring, loki resource requests/limits, readOnlyRootFilesystem, NET_RAW drop, and bootstrap parity
   check R360 "monitoring stack compliance hardening: prometheus-node-exporter, kube-state-metrics, prometheusOperator, alertmanager, grafana (main + sidecars) have resources and readOnlyRootFilesystem where safe; alloy-logs configReloader synchronized, NET_RAW dropped, /tmp mounted; loki sidecar limits.cpu set; bootstrap parity in 08-2; 21 mutations caught (D-MON-HARDENING)" \
@@ -3489,7 +3489,7 @@ PYEOF'
     python3 scripts/test/lib/check-node-hardening.py --mutation-verify
   check R366 "Round-2 workload compliance hardening: Gitea non-root uid/gid 1000 and readOnlyRootFilesystem (R434) on all 4 containers, Tempo tempo.securityContext allowPrivilegeEscalation=false + readOnlyRootFilesystem (/var/tempo, /tmp emptyDir) with 08-2 parity, APISIX-IC runAsGroup 65532 + non-root/ro-rootfs, and Velero real cnb uid 1002/gid 1000 without fsGroup (+ round-3 ro-rootfs with /home/cnb) + 08-4 parity; offline helm renders and 16 mutations caught" \
     python3 scripts/test/lib/check-round2-compliance-hardening.py --mutation-verify
-  check R370 "Round-3 compliance hardening (KSV014): Velero server readOnlyRootFilesystem=true + /home/cnb emptyDir (no second /tmp mount; nodeAgent hardened in R371) across velero.yaml & 08-4-storage.sh with offline helm renders, and keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir in 11-keycloak.sh (idempotent with pre-existing volumes; Keycloak CR untouched); 11 mutations caught" \
+  check R370 "Round-3 compliance hardening (KSV014): Velero server readOnlyRootFilesystem=true + /home/cnb emptyDir (no second /tmp mount; nodeAgent hardened in R371) across velero.yaml & 08-4-storage.sh with offline helm renders, and keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir in 11-keycloak.sh (idempotent with pre-existing volumes; Keycloak CR covered by R438); 9 mutations caught" \
     python3 scripts/test/lib/check-round3-compliance-hardening.py --mutation-verify
   check R374 "apisix-etcd PVC persistence (Recreate + apisix-etcd-data nfs-csi ReadWriteOnce + Velero exclude), IC resync intervals (5m/15m), and divergence recovery mode in recover-apisix-resource-sync.sh (#714); offline helm render + behavioral stub tests + 12 mutations caught" \
     python3 scripts/test/lib/check-apisix-etcd-persistence.py --mutation-verify
@@ -3676,6 +3676,9 @@ PYEOF'
   # R436 (D-CILIUM-RO-ROOTFS): readOnlyRootFilesystem on hubble-relay, hubble-ui frontend/backend and cilium-operator; agent DaemonSet unchanged.
   check R436 "hubble-relay, hubble-ui frontend/backend and cilium-operator set readOnlyRootFilesystem=true in bootstrap and reconcile overlay (other hardening keys and the agent DaemonSet unchanged); 19 mutations (D-CILIUM-RO-ROOTFS)" \
     python3 scripts/test/lib/check-cilium-readonly-rootfs.py --mutation-verify
+  # R438 (D-KC-ROFS, lane KC): Keycloak CR readOnlyRootFilesystem with exact writable emptyDirs (/tmp, data, lib/quarkus seeded by an init container from the same image).
+  check R438 "Keycloak CR readOnlyRootFilesystem=true with emptyDirs for /tmp, /opt/keycloak/data and /opt/keycloak/lib/quarkus (seeded by a same-image cp initContainer pinned to KEYCLOAK_VERSION; no spec.image) in bootstrap and GitOps with parity and bounded sizeLimit on all three; 28 mutations (D-KC-ROFS)" \
+    python3 scripts/test/lib/check-keycloak-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

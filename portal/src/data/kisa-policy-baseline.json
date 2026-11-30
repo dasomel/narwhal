@@ -147,8 +147,10 @@
     "gitops/resources/dev-namespace.yaml",
     "gitops/resources/gitea-ingress-policy.yaml",
     "gitops/resources/iam-ingress-policy.yaml",
+    "gitops/resources/istio-system-ingress-policy.yaml",
     "gitops/resources/monitoring-ingress-policy.yaml",
     "gitops/resources/network-policies.yaml",
+    "gitops/resources/security-system-ingress-policy.yaml",
     "gitops/resources/storage-ingress-policy.yaml",
     "gitops/resources/tuning-job-network-policy.yaml"
   ],
@@ -172,6 +174,13 @@
       "name": "chaos-controller-manager-webhook-ingress",
       "sourceManifest": "gitops/resources/chaos-testing-network-policies.yaml",
       "specSha256": "a4fbe40ef04718b6016e79bbe45ab26fecda906a404f3aaf731e804ebfe8bca9"
+    },
+    "CiliumNetworkPolicy/istio-system/istiod-webhook-ingress": {
+      "kind": "CiliumNetworkPolicy",
+      "namespace": "istio-system",
+      "name": "istiod-webhook-ingress",
+      "sourceManifest": "gitops/resources/istio-system-ingress-policy.yaml",
+      "specSha256": "1e2e6c044e46645940f2ba54b0c5fba86858b15b781df58bd5f831312ec871c4"
     },
     "CiliumNetworkPolicy/monitoring/prometheus-operator-webhook-ingress": {
       "kind": "CiliumNetworkPolicy",
@@ -292,6 +301,27 @@
       "sourceManifest": "gitops/resources/iam-ingress-policy.yaml",
       "specSha256": "e9557537384a764442df26f2ee7436266b5c62f932c6b1bdc71b3d54259b123a"
     },
+    "NetworkPolicy/istio-system/istio-system-default-deny-ingress": {
+      "kind": "NetworkPolicy",
+      "namespace": "istio-system",
+      "name": "istio-system-default-deny-ingress",
+      "sourceManifest": "gitops/resources/istio-system-ingress-policy.yaml",
+      "specSha256": "4b7e6b1db92c43a6ae4920878d6ecd90b584641bcb427001a8eb4d57362303ae"
+    },
+    "NetworkPolicy/istio-system/istiod-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "istio-system",
+      "name": "istiod-ingress-policy",
+      "sourceManifest": "gitops/resources/istio-system-ingress-policy.yaml",
+      "specSha256": "eaf238392f56d252bc6b4836b95cfb50ab6fe08203661e2f676e2b30fe07f82d"
+    },
+    "NetworkPolicy/istio-system/ztunnel-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "istio-system",
+      "name": "ztunnel-ingress-policy",
+      "sourceManifest": "gitops/resources/istio-system-ingress-policy.yaml",
+      "specSha256": "79acf2eb210a22c7de25a39e59a1acaeda485c3a987446795d88f8a44eff8f43"
+    },
     "NetworkPolicy/monitoring/alertmanager-ingress-policy": {
       "kind": "NetworkPolicy",
       "namespace": "monitoring",
@@ -382,6 +412,41 @@
       "name": "apisix-etcd-ingress-policy",
       "sourceManifest": "gitops/resources/apisix-etcd-ingress-policy.yaml",
       "specSha256": "6de1a2068d8f16a9ef71c977936b6675393972e4954d16a2c0af3b2099966d36"
+    },
+    "NetworkPolicy/security-system/falco-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "security-system",
+      "name": "falco-ingress-policy",
+      "sourceManifest": "gitops/resources/security-system-ingress-policy.yaml",
+      "specSha256": "bd656990b7cc52c3bfff0f756b38f4c8be02502dcd1202293387657b37b819ee"
+    },
+    "NetworkPolicy/security-system/falcosidekick-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "security-system",
+      "name": "falcosidekick-ingress-policy",
+      "sourceManifest": "gitops/resources/security-system-ingress-policy.yaml",
+      "specSha256": "a9b96486a1ddc84c7bf5c81643518aa705962d3fc9ef32db1d67a5c7e59360e9"
+    },
+    "NetworkPolicy/security-system/security-system-default-deny-ingress": {
+      "kind": "NetworkPolicy",
+      "namespace": "security-system",
+      "name": "security-system-default-deny-ingress",
+      "sourceManifest": "gitops/resources/security-system-ingress-policy.yaml",
+      "specSha256": "4b7e6b1db92c43a6ae4920878d6ecd90b584641bcb427001a8eb4d57362303ae"
+    },
+    "NetworkPolicy/security-system/trivy-operator-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "security-system",
+      "name": "trivy-operator-ingress-policy",
+      "sourceManifest": "gitops/resources/security-system-ingress-policy.yaml",
+      "specSha256": "797ce687f73e0947ade6e3c4062b86ff1a3835376f4896351d6874a9ed617100"
+    },
+    "NetworkPolicy/security-system/trivy-server-ingress-policy": {
+      "kind": "NetworkPolicy",
+      "namespace": "security-system",
+      "name": "trivy-server-ingress-policy",
+      "sourceManifest": "gitops/resources/security-system-ingress-policy.yaml",
+      "specSha256": "9d93d4d1d28d625509d412e47117f25867b56f8d230f1784d0cf13ce1a311aa6"
     },
     "NetworkPolicy/storage/openbao-ingress-policy": {
       "kind": "NetworkPolicy",

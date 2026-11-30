@@ -6,6 +6,8 @@ Sections (one commit each, see docs of the D-ids in the manifests):
   C1  empty namespaces (default, kube-node-lease, kube-public, cilium-secrets, dev)
   C2  count-based ResourceQuota + defaultRequest-only LimitRange in every pod-bearing namespace
   C3  chaos-testing and nfs-quota-agent ingress default-deny with measured allows
+  C4  istio-system and security-system ingress default-deny with measured allows
+  Cov every namespace except kube-system holds a NetworkPolicy (kube-system: portal exact acceptance, D-KUBE-SYSTEM-NO-NETPOL)
 """
 from __future__ import annotations
 
@@ -29,7 +31,11 @@ WAVES = "docs/common/upgrade-waves.json"
 PROJECTS = "gitops/resources/argocd-projects.yaml"
 CHAOS_NP = "gitops/resources/chaos-testing-network-policies.yaml"
 CHAOS_APP = "gitops/charts/narwhal-apps/templates/chaos-testing-network-policies.yaml"
-FILES = [CHAOS_NP, CHAOS_APP, EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS]
+ISTIO_NP = "gitops/resources/istio-system-ingress-policy.yaml"
+SEC_NP = "gitops/resources/security-system-ingress-policy.yaml"
+ISTIO_APP = "gitops/charts/narwhal-apps/templates/istio-system-ingress-policy.yaml"
+SEC_APP = "gitops/charts/narwhal-apps/templates/security-system-ingress-policy.yaml"
+FILES = [ISTIO_NP, SEC_NP, ISTIO_APP, SEC_APP, CHAOS_NP, CHAOS_APP, EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS]
 
 # Object counts measured 2026-12-01 (pods, services, configmaps, secrets, pvc); every hard value
 # must stay >= 2x these so a quota can never block today's workloads.
@@ -245,6 +251,100 @@ def _check_c3(root: Path, errors: list[str]) -> None:
         errors.append(f"{NQA_GUARD}: nfs-quota-agent must accept only APISIX on 8080 and Prometheus on 9090")
 
 
+PROM = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}},
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "prometheus", "prometheus": "prometheus-stack-kube-prom-prometheus"}}}
+
+
+def _ns_policies(root: Path, rel: str, ns: str, errors: list[str]) -> dict[str, dict]:
+    ds = docs(root, rel)
+    if any(d["metadata"].get("namespace") != ns for d in ds):
+        errors.append(f"{rel}: every object must be in {ns}")
+    pols = {d["metadata"]["name"]: d.get("spec", {}) for d in ds if d.get("kind") == "NetworkPolicy"}
+    deny = pols.get(f"{ns}-default-deny-ingress", {})
+    if deny.get("podSelector") != {} or deny.get("policyTypes") != ["Ingress"] or deny.get("ingress"):
+        errors.append(f"{rel}: {ns}-default-deny-ingress must select all pods and allow no ingress")
+    return pols
+
+
+def _rule_ok(spec: dict, selector: dict, expect: list[tuple[list[dict], list[tuple[str, int]]]]) -> bool:
+    rules = spec.get("ingress") or []
+    return (spec.get("podSelector") == {"matchLabels": selector} and spec.get("policyTypes") == ["Ingress"]
+            and [(r.get("from"), _ports(r)) for r in rules] == [(f, p) for f, p in expect])
+
+
+def _check_c4(root: Path, errors: list[str]) -> None:
+    pols = _ns_policies(root, ISTIO_NP, "istio-system", errors)
+    mesh = [{"podSelector": {"matchLabels": {"app": "ztunnel"}}},
+            {"namespaceSelector": {}, "podSelector": {"matchLabels": {"gateway.istio.io/managed": "istio.io-mesh-controller"}}}]
+    if not _rule_ok(pols.get("istiod-ingress-policy", {}), {"app": "istiod", "istio": "pilot"},
+                    [(mesh, [("TCP", 15012)]), ([PROM], [("TCP", 15014)])]):
+        errors.append(f"{ISTIO_NP}: istiod must accept only ztunnel/managed proxies on 15012 and Prometheus on 15014 (no plaintext xDS 15010)")
+    if not _rule_ok(pols.get("ztunnel-ingress-policy", {}), {"app": "ztunnel"}, [([PROM], [("TCP", 15020)])]):
+        errors.append(f"{ISTIO_NP}: ztunnel must accept only Prometheus on 15020")
+    hook = next((d.get("spec", {}) for d in docs(root, ISTIO_NP) if d.get("kind") == "CiliumNetworkPolicy"
+                 and d["metadata"]["name"] == "istiod-webhook-ingress"), {})
+    rules = hook.get("ingress") or []
+    if not (hook.get("endpointSelector") == {"matchLabels": {"app": "istiod", "istio": "pilot"}} and len(rules) == 1
+            and sorted(rules[0].get("fromEntities", [])) == ["host", "kube-apiserver", "remote-node"]
+            and rules[0].get("toPorts") == [{"ports": [{"port": "15017", "protocol": "TCP"}]}]
+            and hook.get("enableDefaultDeny") == {"ingress": False, "egress": False}):
+        errors.append(f"{ISTIO_NP}: istiod webhook CiliumNetworkPolicy must admit kube-apiserver/host/remote-node on TCP 15017 only, without default deny (fail-safe)")
+
+    pols = _ns_policies(root, SEC_NP, "security-system", errors)
+    inst = {"app.kubernetes.io/instance": "falco"}
+    if not _rule_ok(pols.get("falco-ingress-policy", {}), {"app.kubernetes.io/name": "falco", **inst}, [([PROM], [("TCP", 8765)])]):
+        errors.append(f"{SEC_NP}: falco must accept only Prometheus on 8765")
+    falco_pod = {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "falco", **inst}}}
+    if not _rule_ok(pols.get("falcosidekick-ingress-policy", {}), {"app.kubernetes.io/name": "falcosidekick", **inst},
+                    [([falco_pod, PROM], [("TCP", 2801)])]):
+        errors.append(f"{SEC_NP}: falcosidekick must accept only falco pods and Prometheus on 2801")
+    if not _rule_ok(pols.get("trivy-operator-ingress-policy", {}),
+                    {"app.kubernetes.io/name": "trivy-operator", "app.kubernetes.io/instance": "trivy-operator"}, [([PROM], [("TCP", 8080)])]):
+        errors.append(f"{SEC_NP}: trivy-operator must accept only Prometheus on 8080")
+    scanners = [{"podSelector": {"matchLabels": {"app.kubernetes.io/managed-by": "trivy-operator"}}},
+                {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "trivy-operator", "app.kubernetes.io/instance": "trivy-operator"}}}]
+    if not _rule_ok(pols.get("trivy-server-ingress-policy", {}),
+                    {"app.kubernetes.io/name": "trivy-server", "app.kubernetes.io/instance": "trivy-server"}, [(scanners, [("TCP", 4954)])]):
+        errors.append(f"{SEC_NP}: trivy-server must accept only trivy-operator and its scan Jobs (same namespace) on 4954")
+
+    for app_rel, name, ns in ((ISTIO_APP, "istio-system-ingress-policy", "istio-system"),
+                              (SEC_APP, "security-system-ingress-policy", "security-system")):
+        app = _app(root, app_rel)
+        spec = app.get("spec", {})
+        sync = spec.get("syncPolicy", {})
+        if (app.get("metadata", {}).get("name") != name or spec.get("project") != "platform"
+                or spec.get("source", {}).get("directory", {}).get("include") != f"{name}.yaml"
+                or spec.get("destination", {}).get("namespace") != ns
+                or "ServerSideApply=true" not in (sync.get("syncOptions") or [])
+                or not (sync.get("automated", {}).get("prune") and sync.get("automated", {}).get("selfHeal"))):
+            errors.append(f"{app_rel}: Application/{name} must own {name}.yaml in project platform, destination {ns}, automated + ServerSideApply")
+        if name not in (root / WAVES).read_text(encoding="utf-8"):
+            errors.append(f"{WAVES}: {name} is not registered")
+
+
+ALL_NAMESPACES = {"chaos-testing", "cilium-secrets", "database", "default", "dev", "devtools", "iam", "istio-system",
+                  "kube-node-lease", "kube-public", "monitoring", "nfs-quota-agent", "platform-system", "security-system", "storage"}
+
+
+def _check_coverage(root: Path, errors: list[str]) -> None:
+    """Every namespace except kube-system holds a NetworkPolicy in some repo-owned source.
+
+    kube-system is deliberately excluded: host-network control plane, CoreDNS and the CNI itself live
+    there and the portal carries an exact acceptance with that reason (D-KUBE-SYSTEM-NO-NETPOL).
+    """
+    covered: set[str] = set()
+    sources = sorted((root / "gitops/resources").glob("*.yaml")) + sorted((root / "scripts/cluster").glob("*.yaml"))
+    for path in sources:
+        for d in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if isinstance(d, dict) and d.get("kind") == "NetworkPolicy":
+                covered.add(d["metadata"].get("namespace", ""))
+    missing = sorted(ALL_NAMESPACES - covered)
+    if missing:
+        errors.append(f"namespaces without a repo-owned NetworkPolicy: {missing}")
+    if "kube-system" in covered:
+        errors.append("kube-system must not get a NetworkPolicy here (D-KUBE-SYSTEM-NO-NETPOL: portal exact acceptance owns it)")
+
+
 def validate(root: Path) -> list[str]:
     errors: list[str] = []
     for rel in FILES:
@@ -255,6 +355,8 @@ def validate(root: Path) -> list[str]:
     _check_c1(root, errors)
     _check_c2(root, errors)
     _check_c3(root, errors)
+    _check_c4(root, errors)
+    _check_coverage(root, errors)
     return errors
 
 
@@ -297,6 +399,23 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("nfs default-deny removed", NQA_GUARD, "  name: nfs-quota-agent-default-deny-ingress\n", "  name: nfs-quota-agent-default-deny-ingressx\n"),
     ("nfs web UI port opened to prometheus", NQA_GUARD, "          port: 8080", "          port: 9090"),
     ("nfs APISIX selector widened", NQA_GUARD, "              app.kubernetes.io/name: apisix\n", "              app.kubernetes.io/name: other\n"),
+    ("istiod plaintext xDS 15010 opened", ISTIO_NP, "          port: 15012\n", "          port: 15012\n        - protocol: TCP\n          port: 15010\n"),
+    ("istiod xDS opened to every pod", ISTIO_NP, "    - from:\n        - podSelector:\n            matchLabels:\n              app: ztunnel\n        - namespaceSelector: {}\n          podSelector:\n            matchLabels:\n              gateway.istio.io/managed: istio.io-mesh-controller\n      ports:", "    - ports:"),
+    ("istiod loses managed-proxy rule", ISTIO_NP, "              gateway.istio.io/managed: istio.io-mesh-controller\n", "              gateway.istio.io/managed: other\n"),
+    ("istio-system default-deny removed", ISTIO_NP, "  name: istio-system-default-deny-ingress\n", "  name: istio-system-default-deny-ingressx\n"),
+    ("istiod webhook CNP turns on default deny", ISTIO_NP, "    ingress: false\n    egress: false", "    ingress: true\n    egress: false"),
+    ("istiod webhook CNP loses kube-apiserver", ISTIO_NP, "        - kube-apiserver\n", ""),
+    ("istiod webhook CNP port changed", ISTIO_NP, 'port: "15017"', 'port: "15012"'),
+    ("ztunnel metrics port changed", ISTIO_NP, "          port: 15020", "          port: 15021"),
+    ("security-system default-deny allows all", SEC_NP, "  policyTypes:\n    - Ingress\n  ingress: []\n", "  policyTypes:\n    - Ingress\n  ingress:\n    - {}\n"),
+    ("falcosidekick opened beyond falco and Prometheus", SEC_NP, "          port: 2801\n", "          port: 2801\n        - protocol: TCP\n          port: 2810\n"),
+    ("trivy-server opened to Prometheus", SEC_NP, "        - podSelector:\n            matchLabels:\n              app.kubernetes.io/managed-by: trivy-operator\n", "        - podSelector:\n            matchLabels:\n              app.kubernetes.io/managed-by: trivy-operator\n        - podSelector: {}\n"),
+    ("trivy-operator metrics port changed", SEC_NP, "          port: 8080", "          port: 9090"),
+    ("falco metrics port changed", SEC_NP, "          port: 8765", "          port: 8766"),
+    ("istio Application include broken", ISTIO_APP, 'include: "istio-system-ingress-policy.yaml"', 'include: "other.yaml"'),
+    ("security Application destination wrong", SEC_APP, "    namespace: security-system\n", "    namespace: devtools\n"),
+    ("dev policy moved out of the dev namespace", DEV_NS, "  name: dev-default-deny-ingress\n  namespace: dev\n", "  name: dev-default-deny-ingress\n  namespace: devx\n"),
+    ("istio Application unregistered", WAVES, '    "istio-system-ingress-policy": "Network policy configuration, not a separately upgraded component.",\n', ""),
 ]
 
 
@@ -307,6 +426,11 @@ def run_mutations(root: Path) -> int:
             dst = tmp_root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / rel, dst)
+        for src in sorted((root / "gitops/resources").glob("*.yaml")) + sorted((root / "scripts/cluster").glob("*.yaml")):
+            dst = tmp_root / src.relative_to(root)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.exists():
+                shutil.copy2(src, dst)
         base = validate(tmp_root)
         if base:
             raise AssertionError(f"clean copy failed validation: {base}")

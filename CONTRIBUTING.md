@@ -1,5 +1,8 @@
 # Contributing to Narwhal
 
+Narwhal is a Cloud Native Integration & Verification Platform. Read the [Project Charter](docs/common/project-charter.md)
+for its scope and upstream-first design principles before proposing cross-component changes.
+
 Narwhal provisions a full Kubernetes IDP stack (GitOps, SSO, monitoring, storage, backup) onto
 Vagrant VMs, and separately onto Kakao Cloud. This document is the human-facing entrypoint;
 `AGENTS.md` (loaded by `CLAUDE.md`) and `docs/common/agent-operational-rules.md` carry the same

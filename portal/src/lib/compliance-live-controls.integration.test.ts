@@ -268,6 +268,37 @@ describe("vacuous Trivy KSV038 pass records", () => {
     expect(kisa!.testedPassCount).toBeUndefined()
   })
 
+  // Live form of the id is `AVD-KSV-0038`; the coverage gate must read it (measured 2026-12-01: 54 NetworkPolicy reports).
+  const avdNp = (namespace: string, name: string, success: boolean) => ({
+    metadata: { namespace, name: `networkpolicy-${name}`, labels: { "trivy-operator.resource.kind": "NetworkPolicy", "trivy-operator.resource.name": name, "trivy-operator.resource.namespace": namespace } },
+    report: { summary: { criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0 }, checks: [{ checkID: "AVD-KSV-0038", severity: "MEDIUM", success, title: "np" }] },
+  })
+
+  it("AVD-KSV-0038 records on every NetworkPolicy: NSA 2.0 / KISA-NET-01 pass as no_failure_recorded, CIS 5.3.2 is not turned into a pass", async () => {
+    setup({ [TRIVY + "configauditreports"]: { items: [ksv038Pass("Pod", "app", "web-1"), avdNp("app", "deny", true), avdNp("default", "deny", true)] } })
+    const nsa = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
+    expect(nsa.get("2.0")).toMatchObject({ evaluationState: "passed" })
+    expect(nsa.get("2.0")!.liveEvidence?.label).toBe("no_failure_recorded")
+    expect(nsa.get("2.0")!.testedByLive).toBeUndefined()
+    // D-LIVE-VACUOUS-KSV038: the Trivy record never makes CIS 5.3.2 / KISA-NET-01 a report-tested pass.
+    const cis = byId(await getComplianceFrameworkDetail("k8s-cis-1.23"))
+    expect(cis.get("5.3.2")!.testedByReport).toBeUndefined()
+    const kisa = await getComplianceFrameworkDetail("k8s-kisa-1.0")
+    expect(kisa!.controls[0].testedByReport).toBeUndefined()
+  })
+
+  it("one NetworkPolicy without a record keeps NSA 2.0 not evaluated", async () => {
+    setup({ [TRIVY + "configauditreports"]: { items: [avdNp("app", "deny", true)] } })
+    const nsa = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
+    expect(nsa.get("2.0")).toMatchObject({ evaluationState: "not_evaluated", notEvaluatedReason: "coverage_unknown" })
+  })
+
+  it("an AVD-KSV-0038 failure on a NetworkPolicy fails NSA 2.0", async () => {
+    setup({ [TRIVY + "configauditreports"]: { items: [avdNp("app", "deny", false), avdNp("default", "deny", true)] } })
+    const nsa = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
+    expect(nsa.get("2.0")).toMatchObject({ evaluationState: "failed" })
+  })
+
   it("when the live lists fail the vacuous report pass is not kept", async () => {
     setup(
       { [TRIVY + "configauditreports"]: { items: [ksv038Pass("Pod", "app", "web-1")] } },

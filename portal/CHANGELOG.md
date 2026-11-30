@@ -9,6 +9,11 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Fixed
+
+- **NSA 2.0 / KISA-NET-01 coverage gate read Trivy check ids raw (`D-LIVE-RECONCILE`):** trivy-operator writes ConfigAuditReport `checkID` as `AVD-KSV-0038` (6588 of about 6600 live check records), but the NetworkPolicy reconciliation compared `=== "KSV038"`, so it counted 0 NetworkPolicies as covered and NSA 2.0 / KISA-NET-01 stayed `not_evaluated: coverage_unknown` although all 54 NetworkPolicy reports carried `AVD-KSV-0038 success: true`. The id now goes through `normalizeCheckId`. The gate meaning is unchanged (pass only when every NetworkPolicy has a scanner record and none fails; the weaker `no_failure_recorded` label, never counted as tested), and `D-LIVE-VACUOUS-KSV038` still keeps the every-kind KSV038 pass from making CIS 5.3.2 a report-tested pass.
+- **Changelog correction for 1.1.39:** the 1.1.39 entry omitted that it added the NSA 2.0 / KISA-NET-01 KSV038 coverage gate (`D-LIVE-RECONCILE`); the fix above depends on it.
+
 ## [1.1.39] - 2026-12-01
 
 ### Added

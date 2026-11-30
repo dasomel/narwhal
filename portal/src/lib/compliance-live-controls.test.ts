@@ -80,7 +80,7 @@ function snapshot(overrides: Partial<LiveSnapshot> = {}): LiveSnapshot {
   }
 }
 
-function npReport(namespace: string, name: string, withKsv038 = true): LiveObject {
+function npReport(namespace: string, name: string, withKsv038 = true, checkID = "KSV038"): LiveObject {
   return {
     metadata: {
       namespace,
@@ -91,7 +91,7 @@ function npReport(namespace: string, name: string, withKsv038 = true): LiveObjec
         "trivy-operator.resource.namespace": namespace,
       },
     },
-    report: { checks: withKsv038 ? [{ checkID: "KSV038" }] : [] },
+    report: { checks: withKsv038 ? [{ checkID }] : [] },
   }
 }
 
@@ -280,6 +280,22 @@ describe("NSA 2.0 / KISA-NET-01 reconciliation (no failure recorded, never teste
   it.each([[NSA, "2.0"], [KISA, "KISA-NET-01"]])("%s %s is the weaker label when every NetworkPolicy has a report", (fw, id) => {
     const out = evalOne(fw, id, snapshot())
     expect(out).toMatchObject({ state: "passed", label: "no_failure_recorded" })
+  })
+
+  // Live trivy-operator form: `AVD-KSV-0038` (6588 of ~6600 live check records use the AVD- prefix).
+  it.each([[NSA, "2.0"], [KISA, "KISA-NET-01"]])("%s %s passes when every NetworkPolicy has an AVD-KSV-0038 record", (fw, id) => {
+    const AVD = "AVD-KSV-0038"
+    const reports = ok([npReport("default", "np", true, AVD), npReport("a", "np", true, AVD), npReport("b", "np", true, AVD)])
+    expect(evalOne(fw, id, snapshot({ networkPolicyReports: reports }))).toMatchObject({ state: "passed", label: "no_failure_recorded" })
+  })
+
+  it("is not evaluated when one NetworkPolicy has no AVD-KSV-0038 record, and ignores other AVD ids", () => {
+    const AVD = "AVD-KSV-0038"
+    const reports = ok([npReport("default", "np", true, AVD), npReport("a", "np", true, AVD), npReport("b", "np", true, "AVD-KSV-0001")])
+    const out = evalOne(NSA, "2.0", snapshot({ networkPolicyReports: reports }))
+    expect(out).toMatchObject({ state: "not_evaluated", reason: "coverage_unknown" })
+    expect(out.state === "not_evaluated" && out.detail).toContain("2/3 NetworkPolicies")
+    expect(out.state === "not_evaluated" && out.detail).toContain("b/np")
   })
 
   it("is not evaluated, with the covered count, when a report lacks a KSV038 record (3 of 3 reports exist, 1 of 3 records)", () => {

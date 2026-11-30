@@ -9,6 +9,11 @@
 
 ## [Unreleased]
 
+### 수정
+
+- **NSA 2.0 / KISA-NET-01 커버리지 게이트가 Trivy 검사 ID를 정규화 없이 비교 (`D-LIVE-RECONCILE`):** trivy-operator는 ConfigAuditReport `checkID`를 `AVD-KSV-0038` 형태로 기록한다(실측 약 6600건 중 6588건). 그러나 NetworkPolicy 대조 로직이 `=== "KSV038"`로 비교해 커버된 NetworkPolicy를 0개로 세었고, NetworkPolicy 리포트 54개가 모두 `AVD-KSV-0038 success: true`를 가졌는데도 NSA 2.0 / KISA-NET-01이 `not_evaluated: coverage_unknown`에 머물렀다. 이제 ID가 `normalizeCheckId`를 거친다. 게이트 의미는 그대로다(모든 NetworkPolicy에 스캐너 기록이 있고 실패가 없을 때만 통과, 더 약한 `no_failure_recorded` 라벨이며 tested로 세지 않음). `D-LIVE-VACUOUS-KSV038`도 유지되어 모든 종류에 기록되는 KSV038 통과가 CIS 5.3.2를 리포트 tested 통과로 만들지 않는다.
+- **1.1.39 변경 이력 정정:** 1.1.39 항목에는 NSA 2.0 / KISA-NET-01 KSV038 커버리지 게이트(`D-LIVE-RECONCILE`)가 추가되었다는 내용이 빠져 있었다. 위 수정이 이 게이트에 의존한다.
+
 ## [1.1.39] - 2026-12-01
 
 ### 추가

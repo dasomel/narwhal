@@ -14,11 +14,27 @@ import {
   matchRbacBindingException,
   matchRbacException,
 } from "./compliance-accepted"
+import {
+  applyLiveOutcome,
+  applyNotApplicable,
+  demoteVacuousReportPass,
+  evaluateLiveControl,
+  fetchLiveSnapshot,
+  NSA_FRAMEWORK_ID,
+  type LiveDisposition,
+  type LiveFinding,
+  type LiveList,
+  type LiveObject,
+  type LiveSnapshot,
+} from "./compliance-live-controls"
 import { getCatalogueCheck, resolveCanonicalCheckId, type TrivyCheckCatalogueEntry } from "./trivy-check-catalogue"
 import {
   BENCHMARK_CONFIGMAP_LIST_PATH,
   buildBenchmarkStore,
+  kubernetesVersionFloor,
   mergeCisControlWithBenchmark,
+  mergeMappedControlWithBenchmark,
+  NSA_BENCHMARK_MAP,
   type BenchmarkStore,
   type RawConfigMapList,
 } from "./kube-bench"
@@ -1218,11 +1234,14 @@ const COMPLIANCE_TARGET_KINDS: Readonly<Record<string, string>> = {
   clusterrolebinding: "ClusterRoleBinding",
   networkpolicy: "NetworkPolicy",
   service: "Service",
+  limitrange: "LimitRange",
+  resourcequota: "ResourceQuota",
+  namespace: "Namespace",
   configmap: "ConfigMap",
   node: "Node",
 }
 
-const CLUSTER_SCOPED_TARGET_KINDS = new Set(["ClusterRole", "ClusterRoleBinding", "Node"])
+const CLUSTER_SCOPED_TARGET_KINDS = new Set(["ClusterRole", "ClusterRoleBinding", "Node", "Namespace"])
 const WORKLOAD_TARGET_KINDS = new Set([
   "ReplicaSet",
   "DaemonSet",
@@ -1231,6 +1250,10 @@ const WORKLOAD_TARGET_KINDS = new Set([
   "Deployment",
   "CronJob",
   "Job",
+  "Service",
+  "LimitRange",
+  "ResourceQuota",
+  "Namespace",
 ])
 const RBAC_TARGET_KINDS = new Set(["Role", "ClusterRole"])
 
@@ -1446,6 +1469,8 @@ interface FrameworkEvalContext {
   nodeRoles: ReadonlyMap<string, "master" | "worker">
   evidenceReports: { config: readonly RawAuditReport[]; rbac: readonly RawAuditReport[]; infra: readonly RawAuditReport[] }
   benchmarkStore: BenchmarkStore
+  /** Live Kubernetes API snapshot for portal-side controls (absent in unit contexts that do not need it). */
+  live?: LiveSnapshot
   operatorConfigError: boolean
   hasHttpError: boolean
   failedAuxSources: string[]
@@ -2377,6 +2402,7 @@ export function summarizeComplianceControls(
   evaluatedPassCount: number
   benchmarkTestedPassCount: number
   reportTestedPassCount: number
+  liveTestedPassCount: number
   testedPassCount: number
   benchmarkTestedFailCount: number
   noFailureRecordedPassCount: number
@@ -2425,14 +2451,23 @@ export function summarizeComplianceControls(
   const reportTestedPassCount = controls.filter(
     (c) => c.evaluationState === "passed" && c.testedByReport === true,
   ).length
+  const liveTestedPassCount = controls.filter(
+    (c) => c.evaluationState === "passed" && c.testedByLive === true,
+  ).length
   const testedPassCount = controls.filter(
-    (c) => c.evaluationState === "passed" && (c.testedByBenchmark === true || c.testedByReport === true),
+    (c) =>
+      c.evaluationState === "passed" &&
+      (c.testedByBenchmark === true || c.testedByReport === true || c.testedByLive === true),
   ).length
   const benchmarkTestedFailCount = controls.filter(
     (c) => c.evaluationState === "failed" && c.benchmarkEvidence?.verdict === "failed",
   ).length
   const noFailureRecordedPassCount = controls.filter(
-    (c) => c.evaluationState === "passed" && c.testedByBenchmark !== true && c.testedByReport !== true,
+    (c) =>
+      c.evaluationState === "passed" &&
+      c.testedByBenchmark !== true &&
+      c.testedByReport !== true &&
+      c.testedByLive !== true,
   ).length
   const notEvaluatedCount =
     controls.length > 0
@@ -2443,6 +2478,7 @@ export function summarizeComplianceControls(
     evaluatedPassCount,
     benchmarkTestedPassCount,
     reportTestedPassCount,
+    liveTestedPassCount,
     testedPassCount,
     benchmarkTestedFailCount,
     noFailureRecordedPassCount,
@@ -2578,6 +2614,41 @@ function buildComplianceFrameworkData(
   if (item.spec.compliance.id === "k8s-cis-1.23") {
     controls = controls.map((ctrl) => mergeCisControlWithBenchmark(ctrl, evalCtx.benchmarkStore))
   }
+  // D-NSA-BENCH-MAP: NSA 6.0 / 8.0 consume the same kube-bench records as CIS (all mapped ids must PASS).
+  if (item.spec.compliance.id === NSA_FRAMEWORK_ID) {
+    controls = controls.map((ctrl) => {
+      const mapped = Object.hasOwn(NSA_BENCHMARK_MAP, ctrl.id) ? NSA_BENCHMARK_MAP[ctrl.id] : undefined
+      return mapped ? mergeMappedControlWithBenchmark(ctrl, mapped, evalCtx.benchmarkStore) : ctrl
+    })
+  }
+  // D-NOT-APPLICABLE then D-LIVE-CONTROLS (failure-first; live pass only upgrades not_evaluated).
+  const versionFloor = kubernetesVersionFloor(evalCtx.benchmarkStore)
+  const liveSnapshot = evalCtx.live
+  controls = controls.map((ctrl) => {
+    if (!liveSnapshot) return applyNotApplicable(item.spec.compliance.id, ctrl, versionFloor)
+    const liveOutcome = evaluateLiveControl(item.spec.compliance.id, ctrl.id, liveSnapshot)
+    const notApplicable = applyNotApplicable(
+      item.spec.compliance.id,
+      liveOutcome ? demoteVacuousReportPass(item.spec.compliance.id, ctrl) : ctrl,
+      versionFloor,
+    )
+    return applyLiveOutcome(
+      notApplicable,
+      liveOutcome,
+      liveSnapshot.measuredAt,
+      (finding: LiveFinding): LiveDisposition =>
+        classifyFrameworkCheck(
+          { checkID: finding.checkId, target: `${finding.namespace}/${finding.kind.toLowerCase()}-${finding.name}` },
+          rsMap,
+          reportTargetMap,
+          missingReplicaSets,
+          crbMap,
+        ),
+      liveOutcome?.state === "failed"
+        ? new Set(controlEvidenceFailures(specControlMap.get(ctrl.id), evalCtx).map((f) => f.target))
+        : undefined,
+    )
+  })
 
   // When spec.compliance.controls carries check mappings, per-resource reports (and kube-bench)
   // are the sole verdict source; ignore status.summary.failCount because trivy-operator 0.36.1
@@ -2589,6 +2660,7 @@ function buildComplianceFrameworkData(
     evaluatedPassCount,
     benchmarkTestedPassCount,
     reportTestedPassCount,
+    liveTestedPassCount,
     testedPassCount,
     benchmarkTestedFailCount,
     noFailureRecordedPassCount,
@@ -2617,7 +2689,13 @@ function buildComplianceFrameworkData(
     rawPassCount: passCount,
     evaluatedPassCount,
     benchmarkTestedPassCount,
-    ...(reportTestedPassCount > 0 ? { reportTestedPassCount, testedPassCount } : {}),
+    ...(reportTestedPassCount > 0 || liveTestedPassCount > 0
+      ? {
+          ...(reportTestedPassCount > 0 ? { reportTestedPassCount } : {}),
+          ...(liveTestedPassCount > 0 ? { liveTestedPassCount } : {}),
+          testedPassCount,
+        }
+      : {}),
     benchmarkTestedFailCount,
     noFailureRecordedPassCount,
     notEvaluatedCount,
@@ -2716,6 +2794,24 @@ async function fetchFrameworkContext(): Promise<{
     rsOk: rsMap !== null,
     crbOk: crbRes.ok,
   })
+
+  // D-LIVE-CONTROLS: lists for the portal-side controls. Each list fails independently; a failed or
+  // truncated list reaches the rules as not_evaluated, never as an empty (passing) set.
+  const liveList = async <T,>(path: string): Promise<LiveList<T>> => {
+    const res = await tryComplianceK8sListPaged<T>(path)
+    return res.ok
+      ? { ok: true, items: res.data.items }
+      : { ok: false, error: res.error, ...(res.status !== undefined ? { status: res.status } : {}) }
+  }
+  const networkPolicyReports: LiveList<LiveObject> = configRes.ok
+    ? {
+        ok: true,
+        items: (configRes.data.items ?? []).filter(
+          (r) => r.metadata.labels?.["trivy-operator.resource.kind"] === "NetworkPolicy",
+        ),
+      }
+    : { ok: false, error: configRes.error, ...(configRes.status !== undefined ? { status: configRes.status } : {}) }
+  evalCtx.live = await fetchLiveSnapshot(liveList, networkPolicyReports)
 
   return {
     list,

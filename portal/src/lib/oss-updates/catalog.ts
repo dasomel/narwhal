@@ -279,8 +279,8 @@ export const OSS_COMPONENTS: readonly OssComponent[] = [
   {
     name: "metrics-server",
     repo: "kubernetes-sigs/metrics-server",
-    runningSource: { kind: "workload", resource: "Deployment", namespace: "kube-system", name: "metrics-server", container: "metrics-server" },
+    runningSource: { kind: "workload", resource: "Deployment", namespace: "platform-system", name: "metrics-server", container: "metrics-server" },
     imageMatch: "metrics-server/metrics-server",
-    cveNamespace: "kube-system",
+    cveNamespace: "platform-system",
   },
 ]

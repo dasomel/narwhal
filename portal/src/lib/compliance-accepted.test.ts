@@ -163,7 +163,7 @@ describe("exact acceptance (D-P2-1/2/3)", () => {
 
   it("leaves audited false and unverifiable reasons actionable", () => {
     for (const [ns, kind, name, check, owners] of [
-      ["devtools", "ReplicaSet", "harbor-core-95b9f6d79", "KSV014", ["harbor-core"]],
+      ["devtools", "ReplicaSet", "harbor-core-95b9f6d79", "KSV012", ["harbor-core"]],
       ["storage", "ReplicaSet", "velero-dbc67d57", "KSV012", ["velero"]],
       ["platform-system", "ReplicaSet", "apisix-ingress-controller-7c95479b49", "KSV020", ["apisix-ingress-controller"]],
       ["platform-system", "ReplicaSet", "apisix-ingress-controller-7c95479b49", "KSV021", ["apisix-ingress-controller"]],
@@ -179,7 +179,7 @@ describe("exact acceptance (D-P2-1/2/3)", () => {
     expect(matchConfigAuditException("istio-system", "DaemonSet", "ztunnel", "KSV005", [])?.reason).toContain("network namespaces")
     expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV017", [])).toBeNull()
     expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV024", [])?.owner).toContain("1.19.4")
-    expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV014", [])).toBeNull()
+    expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV014", [])?.ruleId).toBe("configAudit:kube-system:DaemonSet:cilium:ksv014-chart")
     expect(matchRbacException("system:controller:deployment-controller", "KSV048", "", "ClusterRole")?.reason).toContain("reconciled by kube-apiserver")
     expect(matchRbacException("system:controller:deployment-controller-evil", "KSV048", "", "ClusterRole")).toBeNull()
     expect(matchRbacException("system:controller:deployment-controller", "KSV041", "", "ClusterRole")).toBeNull()
@@ -642,7 +642,7 @@ describe("node-agent acceptances (pod-security Batch C, measured 2026-11-26)", (
   // [namespace, kind, name, newly accepted checks, a check that must stay actionable]
   const cases = [
     ["platform-system", "DaemonSet", "metallb-speaker", ["KSV009", "KSV012", "KSV020", "KSV022", "KSV105"], "KSV119"],
-    ["chaos-testing", "DaemonSet", "chaos-daemon", ["KSV004"], "KSV014"],
+    ["chaos-testing", "DaemonSet", "chaos-daemon", ["KSV004"], "KSV030"],
     ["nfs-quota-agent", "DaemonSet", "nfs-quota-agent", ["KSV004"], "KSV030"],
     ["istio-system", "DaemonSet", "istio-cni-node", ["KSV001"], "KSV030"],
     ["istio-system", "DaemonSet", "ztunnel", ["KSV001", "KSV030", "KSV104"], "KSV014"],
@@ -805,7 +805,7 @@ describe("Lane E2/E3 stateful UID/GID and Harbor exact acceptances (R429)", () =
       const rule = matchConfigAuditException(ns, kind, name, checkId, [...owners])
       expect(rule, `${name} ${checkId}`).toMatchObject({ ruleId: expectedId, reviewedAt: "2026-11-28" })
     }
-    expect(matchConfigAuditException(ns, kind, name, "KSV014", [...owners])).toBeNull()
+    expect(matchConfigAuditException(ns, kind, name, "KSV012", [...owners])).toBeNull()
     expect(matchConfigAuditException("default", kind, name, "KSV020", [...owners])).toBeNull()
     if (kind === "ReplicaSet") {
       expect(matchConfigAuditException(ns, kind, name, "KSV020", [])).toBeNull()

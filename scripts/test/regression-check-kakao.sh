@@ -3682,6 +3682,9 @@ PYEOF'
   # R438 (D-KC-ROFS, lane KC): Keycloak CR readOnlyRootFilesystem with exact writable emptyDirs (/tmp, data, lib/quarkus seeded by an init container from the same image).
   check R438 "Keycloak CR readOnlyRootFilesystem=true with emptyDirs for /tmp, /opt/keycloak/data and /opt/keycloak/lib/quarkus (seeded by a same-image cp initContainer pinned to KEYCLOAK_VERSION; no spec.image) in bootstrap and GitOps with parity and bounded sizeLimit on all three; 28 mutations (D-KC-ROFS)" \
     python3 scripts/test/lib/check-keycloak-readonly-rootfs.py --mutation-verify
+  # R433 (lane portal-live, D-LIVE-CONTROLS, D-NSA-BENCH-MAP, D-NOT-APPLICABLE, D-LIVE-LIMITRANGES): Compliance > Frameworks live Kubernetes API controls, NSA kube-bench mapping, evidence-gated not-applicable, limitranges RBAC, Service-kind acceptance and 31 exact upstream/inherent rules.
+  check R433 "Compliance live controls: fetch error/empty list never pass, failure-first merge via exact acceptance, no-failure label never tested, summary_only not relaxed, NSA 6.0/8.0 kube-bench map, evidence-gated not-applicable, limitranges get/list only, Service acceptance kind and 39 exact rules, fixable rows not accepted; mutations rejected (D-LIVE-CONTROLS)" \
+    python3 scripts/test/lib/check-portal-compliance-live-controls.py --mutation-verify
 }
 
 #=========================================

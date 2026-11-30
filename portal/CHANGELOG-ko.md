@@ -9,6 +9,16 @@
 
 ## [Unreleased]
 
+### 추가
+
+- **필드 형태 Unconfined AppArmor는 실패 (`D-LIVE-APPARMOR`):** Trivy KSV002는 어노테이션만 지적해 cilium과 cilium-envoy(Pod 수준 `appArmorProfile: Unconfined`)가 통과로 보였다. NSA 1.8, PSS baseline 7, PSS restricted 7은 이제 실행 중 모든 컨테이너의 유효 AppArmor 프로파일(컨테이너 필드, Pod 필드, 어노테이션)을 직접 읽는다. 실패는 이중 집계 없이 실패 우선으로 병합되어 정확 수용 엔진을 거치며, istio-cni-node(차트가 Unconfined만 제공, `D-ISTIO-CNI-APPARMOR-ACCEPT`), cilium·cilium-envoy(차트 기본값, 필요성 미증명), Falco(기존)에 실측 사유의 정확 수용을 둔다.
+- **kube-system 정확 수용 (`D-KUBE-SYSTEM-LIMITRANGE`):** 개수 기반 `kube-system` LimitRange·ResourceQuota의 KSV039/KSV040/KSV037과 `Namespace/kube-system`의 CIS 5.3.2(호스트 네트워크 컨트롤 플레인, CoreDNS, Cilium; default-deny는 클러스터 전체 중단 위험)를 새 정확 종류 `LimitRange`, `ResourceQuota`, `Namespace`로 수용한다. 다른 네임스페이스는 수용하지 않는다.
+- **Compliance > Frameworks 라이브 Kubernetes API 컨트롤 (`src/lib/compliance-live-controls.ts`, `D-LIVE-CONTROLS`):** trivy-operator가 판단하지 못하는 9개 컨트롤을 포털이 읽기 전용 목록으로 직접 평가하고 **테스트 통과 (라이브 API)** 배지와 항목별 증거 줄을 표시한다. CIS 5.3.1 / NSA 3.0(Cilium 에이전트 DaemonSet 준비 상태, 적용이 아닌 지원 여부), CIS 5.3.2(모든 네임스페이스에 NetworkPolicy), CIS 5.7.4(default 네임스페이스 미사용), NSA 1.6(실행 중 Pod의 명시적 GID 0), NSA 4.0 / 4.1(Pod가 있는 모든 네임스페이스의 ResourceQuota / LimitRange)이며, NSA 2.0과 KISA-NET-01은 테스트 통과로 세지 않는 더 약한 **실패 기록 없음** 라벨로 NetworkPolicy와 스캐너 리포트를 대조한다. 조회 실패·403·빈 목록은 통과가 아니며(`coverage_unknown`, 403은 `rbac_not_granted`), 라이브 실패는 항상 노출되어 기존 정확 수용 엔진을 거친다. `summary_only` 조기 반환은 의도적으로 바꾸지 않았다. 조치 필요 건수가 먼저 늘 수 있다(CIS 5.3.2, NSA 4.0, 차트가 `limitranges`를 부여한 뒤 NSA 4.1은 수동/요약으로 가려져 있던 실제 격차).
+- **공허한 KSV038 리포트 통과를 강등 (`D-LIVE-VACUOUS-KSV038`):** trivy-operator는 스캔한 모든 종류에 KSV038 `success: true`를 기록하므로 CIS 5.3.2, NSA 2.0, KISA-NET-01의 Trivy "테스트 통과"(워크로드 약 100건, NetworkPolicy는 41개 중 3건 실측)는 NetworkPolicy에 대한 증거가 아니었다. 라이브 판정 전에 미평가로 강등하여 CIS 5.3.2는 실제 실패로, NSA 2.0 / KISA-NET-01은 더 약한 실패 기록 없음 통과로 표시된다.
+- **NSA 6.0 / 8.0이 kube-bench 사용 (`D-NSA-BENCH-MAP`):** kubeconfig 권한·소유자(CIS `1.1.13`~`1.1.18`, `4.1.5`, `4.1.6`)와 감사 정책 설정(`3.2.1`)은 CIS 병합과 같은 만료·스키마·노드 검증 아래 매핑된 모든 ID가 PASS일 때만 통과한다.
+- **증거 기반 해당 없음 상태 (`D-NOT-APPLICABLE`):** CIS 1.2.13(`SecurityContextDeny`는 Kubernetes 1.30에서 제거)과 NSA 5.0(`--insecure-port`는 1.24에서 제거)은 kube-bench가 기록한 `kubernetesVersion`이 기준을 넘을 때만 `not_applicable`로 표시되며 미평가·분모 포함 상태를 유지한다.
+- **`Service` 수용 종류와 정확한 상위·고유 수용 31건 (2026-12-01 검토):** 차트가 막는 워크로드(chaos-mesh, Harbor, istio-cni, Cilium agent/envoy)의 KSV014, nfs-quota-agent·metallb-speaker·chaos-controller-manager·cis-bench의 KSV106/KSV105, `DaemonSet/istio-cni-node`의 NSA 1.6 `KSV029`, Cilium/Hubble 릴리스·kube-vip·CoreDNS/kube-dns·kube-prometheus-stack 스크레이프 Service(`kube-system`)의 KSV037. 수정 가능한 항목은 조치 필요로 유지한다. ko/en 사유와 `rbac_not_granted` / `not_applicable` 라벨 추가.
+
 ### 변경
 
 - **인프라 감사 카드의 상태 표시를 이름 아래 별도 줄로 이동 (`src/components/compliance/infra-audit-list.tsx`):** 수용 배지, 상태 문구(수용 건수·미평가·실패 기록 없음), 심각도 칩을 리소스 이름 아래 한 줄에 줄바꿈 없이 두고 이름만 줄바꿈되게 해, `prometheus-stack-kube-prom-kube-controller-manager`처럼 긴 이름에서 상태 문구가 글자 단위로 꺾이지 않는다.

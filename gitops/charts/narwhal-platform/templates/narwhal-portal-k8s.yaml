@@ -28,6 +28,12 @@ rules:
   - apiGroups: [""]
     resources: [resourcequotas]
     verbs: [get, list]
+  # D-LIVE-LIMITRANGES (owner-approved 2026-12-01, NSA 4.1 live control): Compliance > Frameworks lists
+  # LimitRange objects per namespace to test "every namespace with pods has a LimitRange". Read-only get/list;
+  # without it the control stays not evaluated (rbac_not_granted), never pass. Remove with the live control.
+  - apiGroups: [""]
+    resources: [limitranges]
+    verbs: [get, list]
   # D2: portal#30 PVC expansion preflight allowVolumeExpansion evidence; the portal route must scope-check the caller's namespace before any use (the read is not wired yet, so this is a requirement, not a current fact).
   # get/list only limits read access; remove this rule if the preflight is retired.
   - apiGroups: ["storage.k8s.io"]

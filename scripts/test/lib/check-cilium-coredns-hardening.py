@@ -51,6 +51,38 @@ REQUIRED_CNI_FLAGS = (
     "--set operator.podSecurityContext.runAsGroup=10100",
 )
 
+# D-LIVE-CONTROLS lane rules (2026-12-01, KSV014/KSV037 placement) are pinned by R433; only these exact ids are skipped here.
+LIVE_CONTROLS_RULE_IDS = frozenset({
+    "configAudit:chaos-testing:DaemonSet:chaos-daemon:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-core:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-jobservice:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-nginx:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-portal:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-registry:ksv014-chart",
+    "configAudit:devtools:StatefulSet:harbor-redis:ksv014-chart",
+    "configAudit:kube-system:DaemonSet:cilium:ksv014-chart",
+    "configAudit:kube-system:DaemonSet:cilium-envoy:ksv014-chart",
+    "configAudit:kube-system:DaemonSet:cilium:ksv037-kube-system",
+    "configAudit:kube-system:DaemonSet:cilium-envoy:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:cilium-operator:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:hubble-relay:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:hubble-ui:ksv037-kube-system",
+    "configAudit:kube-system:Service:hubble-relay:ksv037-kube-system",
+    "configAudit:kube-system:Service:hubble-ui:ksv037-kube-system",
+    "configAudit:kube-system:Service:hubble-peer:ksv037-kube-system",
+    "configAudit:kube-system:Service:cilium-envoy:ksv037-kube-system",
+    "configAudit:kube-system:Pod:kube-vip-narwhal-master-1:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:coredns:ksv037-kube-system",
+    "configAudit:kube-system:Service:kube-dns:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-coredns:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-controller-manager:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-etcd:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-scheduler:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kubelet:ksv037-kube-system",
+    "configAudit:kube-system:LimitRange:kube-system-default-requests:ksv037-kube-system",
+    "configAudit:kube-system:ResourceQuota:kube-system-object-counts:ksv037-kube-system",
+})
+
 EXPECTED_RULES = {
     ("kube-system", "DaemonSet", "cilium", "accept"): {
         "KSV001", "KSV005", "KSV009", "KSV012", "KSV020", "KSV021",
@@ -451,6 +483,8 @@ def check(texts: dict[str, str], *, render_helm: bool = False, run_ops_behavior:
     rules = json.loads(texts["accepted"])["configAudit"]
     found: dict[tuple[str, str, str, str], set[str]] = {}
     for r in rules:
+        if r["id"] in LIVE_CONTROLS_RULE_IDS:
+            continue
         key = (r["namespace"], r["kind"], r["name"], r["class"])
         if key in EXPECTED_RULES:
             found[key] = set(r["checks"])

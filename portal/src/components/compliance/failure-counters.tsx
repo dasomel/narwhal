@@ -96,7 +96,8 @@ export function FailureCounters({ summary, locale }: Props) {
   )
   const testedPassTotal = hasReportTestedPass
     ? summary.frameworks.reduce(
-        (acc, f) => acc + (f.testedPassCount ?? (f.benchmarkTestedPassCount ?? 0) + (f.reportTestedPassCount ?? 0)),
+        (acc, f) => acc + (f.testedPassCount ??
+          (f.benchmarkTestedPassCount ?? 0) + (f.reportTestedPassCount ?? 0) + (f.liveTestedPassCount ?? 0)),
         0,
       )
     : benchmarkTestedPassTotal

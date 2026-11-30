@@ -1,6 +1,6 @@
 # Narwhal
 
-Narwhal is an open-source **Cloud Native Integration & Verification Platform**.
+Narwhal is an open-source ## Cloud Native Integration & Verification Platform.
 It makes independently developed Cloud Native projects work together predictably by defining,
 reproducing, and verifying their integration, compatibility, operational behavior, and upgrade
 readiness.

@@ -179,7 +179,8 @@ def merge(dst, patch):
         if isinstance(v, dict) and isinstance(dst.get(k), dict): merge(dst[k], v)
         else: dst[k] = v
 verb = pos[0]
-open(log_path, "a").write(json.dumps({"verb": verb, "ns": ns, "args": sys.argv[1:]}) + "\n")
+pods = sum(1 for o in state.values() if o["kind"] == "Pod" and o["metadata"].get("namespace") == ns)
+open(log_path, "a").write(json.dumps({"verb": verb, "ns": ns, "args": sys.argv[1:], "pods": pods}) + "\n")
 if verb == "get":
     kinds = [KINDS[k] for k in pos[1].split(",")]
     if len(pos) > 2:
@@ -208,7 +209,11 @@ elif verb == "scale":
     if os.environ.get("STUB_CRASH_ON_SCALE") and "--replicas=0" in args:
         sys.exit("stub: simulated crash")
     state[key("Deployment", pos[1].split("/")[1], ns)]["spec"]["replicas"] = int(
-        [a for a in args if a.startswith("--replicas=")][0].split("=")[1]); save()
+        [a for a in args if a.startswith("--replicas=")][0].split("=")[1])
+    if "--replicas=0" in args:  # the drain: pods of a Deployment scaled to 0 are gone
+        for k in [k for k, o in state.items() if o["kind"] == "Pod" and o["metadata"].get("namespace") == ns]:
+            del state[k]
+    save()
 elif verb == "create":
     state[key("Namespace", pos[2], None)] = {"kind": "Namespace", "metadata": {"name": pos[2]}}; save()
 elif verb in ("wait", "rollout", "top"):
@@ -405,6 +410,29 @@ def check_script(script_text: str) -> list[str]:
         expect(restored["spec"].get("replicas") == 2, "rollback after a crash left the kube-system approver scaled down")
         expect("narwhal.io/move-original-replicas" not in restored["metadata"].get("annotations", {}), "rollback after a crash leaked the replica annotation")
 
+        # 2e. D-MOVE-RESTORE: both copies exist and the destination carries the replicas annotation (crashed
+        # rollback): the source drains to 0 with no pods left BEFORE the destination scales back up.
+        sb.load(initial_state())
+        state = sb.state
+        dst_dep = json.loads(json.dumps(state["Deployment|kube-system|kubelet-csr-approver"]))
+        dst_dep["metadata"] = meta("Deployment", "kubelet-csr-approver", "platform-system",
+                                   annotations={"narwhal.io/move-original-replicas": "2"})
+        dst_dep["spec"]["replicas"] = 0
+        state["Deployment|platform-system|kubelet-csr-approver"] = dst_dep
+        state["Pod|kube-system|kubelet-csr-approver-0"] = {"kind": "Pod", "metadata": meta("Pod", "kubelet-csr-approver-0", "kube-system")}
+        sb.load(state)
+        run = sb.run("--apply", "--only", "kubelet-csr-approver")
+        expect(run.returncode == 0, f"--apply with both approver copies failed: {run.stderr[-300:]}")
+        try:
+            src_scale = index(sb.log, lambda e: e["verb"] == "scale" and e["ns"] == "kube-system" and "--replicas=0" in e["args"])
+            dst_scale = index(sb.log, lambda e: e["verb"] == "scale" and e["ns"] == "platform-system")
+            expect(src_scale < dst_scale, "source approver must scale to 0 before the destination is restored (never two approvers)")
+            expect(sb.log[dst_scale]["pods"] == 0 and "Pod|kube-system|kubelet-csr-approver-0" not in sb.state,
+                   "source approver pods must be gone before the destination scales up")
+            expect("--replicas=2" in sb.log[dst_scale]["args"], "destination not restored to the annotated replicas")
+        except AssertionError as exc:
+            errs.append(str(exc))
+
         # 2c. --only is honored by the final emptiness check: the other component may stay in the source.
         sb.load(initial_state())
         run = sb.run("--apply", "--only", "kubelet-csr-approver")
@@ -444,6 +472,7 @@ SCRIPT_MUTATIONS = [
     ("auth-reader old subject never removed", "set_subjects rolebinding metrics-server-auth-reader kube-system metrics-server narrow\n", ""),
     ("original replicas annotation never recorded", '    if [[ -z "$noted" && "$orig" != 0 ]]; then', '    if false; then'),
     ("original replicas not restored in the clone", "(if $orig != null then .spec.replicas = ($orig | tonumber) else . end)", "."),
+    ("D-MOVE-RESTORE source scale-down dropped", '        act kube -n "$src" scale deployment/kubelet-csr-approver --replicas=0\n        wait_gone "$sel" pods\n      fi', '        wait_gone "$sel" pods\n      fi'),
     ("replicas not restored on an existing destination", '      act kube -n "$dst" scale deployment/kubelet-csr-approver --replicas="$dst_noted"\n', ""),
     ("final emptiness check ignores --only", '[[ "$only" == all ]] || names="$only"', ""),
     ("stale Argo tracking-id kept", '        .metadata.annotations["argocd.argoproj.io/tracking-id"])', "        .metadata.annotations[\"x\"])"),

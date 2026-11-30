@@ -49,7 +49,8 @@
       "evidence": [
         "test:make test -> passed 549   failed 0 (warnings 3)",
         "test:crane digest ghcr.io/dasomel/narwhal-portal:1.1.39 -> sha256:8ccd871851efb2eeab1f4279bea2d87358527002d7a26fcafcb7ab369f41d64e; release workflow Portal Build & Publish Container (GHCR) run 46515861751 succeeded (orchestrator)",
-        "test:cosign verify --key scripts/airgap/keys/cosign.pub --insecure-ignore-tlog=true and cosign verify-attestation --type cyclonedx on the digest -> rc=0 (orchestrator)"
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub --insecure-ignore-tlog=true and cosign verify-attestation --type cyclonedx on the digest -> rc=0 (orchestrator)",
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub ghcr.io/dasomel/narwhal-portal@sha256:8ccd871851efb2eeab1f4279bea2d87358527002d7a26fcafcb7ab369f41d64e (no --insecure-ignore-tlog; transparency log checked) -> rc=0 (independent reviewer 2026-12-01; re-run by the follow-up lane with cosign v3.1.4 -> rc=0)"
       ]
     },
     {

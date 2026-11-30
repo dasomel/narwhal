@@ -33,8 +33,21 @@ BACKUP_PATTERNS = (
 )
 
 
-def contains_backup_operation(script):
-    return any(pattern.search(line) for pattern in BACKUP_PATTERNS for line in script.splitlines())
+# D-APISIX-ETCD-SNAPSHOT: the claim above covers the kube-system control-plane etcd only. The
+# platform-system/apisix-etcd rollout takes an in-PVC pre-TLS snapshot of that separate etcd. Reason:
+# stage-2 mTLS needs a rollback point. Cost: one exempt line; any other snapshot line in that file, or a
+# literal snapshot target (e.g. a kube-system one), is still caught. Escape hatch: delete the entry.
+APISIX_ETCD_EXEMPT = {"scripts/ops/apisix-etcd-tls-rollout.sh": 'snapshot save "${ETCD_SNAPSHOT_IN_POD}"'}
+
+
+def contains_backup_operation(script, relative=""):
+    exempt = APISIX_ETCD_EXEMPT.get(relative)
+    return any(
+        pattern.search(line)
+        for pattern in BACKUP_PATTERNS
+        for line in script.splitlines()
+        if not (exempt and exempt in line)
+    )
 
 
 def evaluate(root):
@@ -67,7 +80,7 @@ def evaluate(root):
         scanned_files += len(scripts)
         if not scripts:
             failures.append("backup-scan: no shell scripts evaluated")
-        elif any(contains_backup_operation(path.read_text()) for path in scripts):
+        elif any(contains_backup_operation(path.read_text(), str(path.relative_to(root))) for path in scripts):
             failures.append("backup-scan: etcd snapshot or /var/lib/etcd copy/archive command found")
 
     assertions += 1
@@ -105,6 +118,7 @@ def mutation_verify(root):
             ("backup-scan", "scripts/ops/r230-mutant.sh", "", "etcdctl snapshot save"),
             ("backup-scan", "scripts/ops/r230-mutant.sh", "", "etcdutl snapshot save"),
             ("backup-scan", "scripts/ops/r230-mutant.sh", "", "ETCDCTL_API=3 etcdctl snapshot restore"),
+            ("backup-scan", "scripts/ops/apisix-etcd-tls-rollout.sh", 'snapshot save "${ETCD_SNAPSHOT_IN_POD}"', "snapshot save /var/lib/etcd-kube-system.db"),
             ("quorum-doc", "docs/common/architecture.md", "etcd 3-node: quorum=2/3", "R230_MUTATED"),
         ])
         for rule, relative, expected, replacement in mutations:
@@ -134,7 +148,7 @@ def main():
     args = parser.parse_args()
     if args.mutation_verify:
         mutation_verify(ROOT)
-        print(f"Mutation verification: {len(RULES) + 5} mutations rejected (source rules, backup scan cases, quorum doc, guarded doc deletion)")
+        print(f"Mutation verification: {len(RULES) + 6} mutations rejected (source rules, backup scan cases, quorum doc, guarded doc deletion)")
     assertions, scanned_files, failures = evaluate(ROOT)
     print(f"Evaluated assertions: {assertions}")
     print(f"Scanned files: {scanned_files}")

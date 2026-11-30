@@ -49,9 +49,9 @@ def check_text(gitops: str, boot: str, registry: str, changelogs: list[str]) -> 
     for text in changelogs:
         for line in text.splitlines():
             low = line.lower()
-            if ID.lower() in low:
-                continue  # this decision's own entry explains why no fix is claimed
-            if "istio-cni" in low and "ksv002" in low and re.search(r"\b(fix|fixed|resolv|해소|사라)", low):
+            # D-ISTIO-CNI-APPARMOR-ACCEPT's own entry may say "no fix"; any other fix claim fails, even on that line.
+            negated = re.search(r"not (used|a fix)|no fix|사용하지 않|해결 주장", low)
+            if "istio-cni" in low and "ksv002" in low and not negated and re.search(r"\b(fix|fixed|resolv|해소|사라)", low):
                 raise AssertionError("changelog must not claim an istio-cni KSV002 fix")
 
 
@@ -81,6 +81,7 @@ def main() -> int:
         "gitops comment removed": (gitops.replace(ID, "D-X"), boot, cls),
         "bootstrap comment removed": (gitops, boot.replace(ID, "D-X"), cls),
         "changelog claims KSV002 fix": (gitops, boot, [cls[0] + claim, cls[1]]),
+        "accept entry rewritten to claim fix": (gitops, boot, [cls[0].replace("it is NOT used", "istio-cni KSV002 is fixed by the field form", 1), cls[1]]),
     }
     for name, (g, b, c) in mutations.items():
         try:

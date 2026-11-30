@@ -7,8 +7,8 @@
 
 > **Narwhal**(일각고래) - 북극해에 서식하는 고래로, 머리에서 나선형으로 자라는 하나의 긴 엄니(tusk)가 특징입니다. "바다의 유니콘"이라 불리며, 이 프로젝트처럼 단일 클러스터에서 강력한 플랫폼을 제공합니다.
 
-**Cloud Native Integration & Verification Platform**
- 
+## Cloud Native Integration & Verification Platform
+
 Narwhal은 독립적으로 개발되는 Cloud Native 프로젝트 간의 통합 계약을 정의하고, 호환성·운영 동작·
 업그레이드 준비 상태를 재현 가능한 방식으로 검증하는 오픈소스 플랫폼입니다.
 Kubernetes, GitOps 및 검증된 업스트림 프로젝트를 통합 환경으로 활용하며, 이들 프로젝트를 대체하거나

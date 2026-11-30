@@ -122,7 +122,8 @@ AUDEOF
 
 # D-CP-STATIC-POD-SC / D-CP-ETCD-OPTIN: install kubeadm v1beta4 strategic patches for the three
 # API/controller/scheduler static Pods BEFORE kubeadm init; etcd is intentionally left untouched
-# (2026-11-28 live trial timed out on etcd with root cause unestablished).
+# (2026-11-28 trial: the 2026-11-29 RCA established kube-apiserver without NET_BIND_SERVICE as the
+# cause, not etcd; etcd stays opt-in because a restart takes a single-node API down).
 # D-CP-READONLY-ROOTFS gap: etcd gets no readOnlyRootFilesystem on a fresh install until
 # `scripts/ops/apply-control-plane-security-context.sh --component etcd` is run (KSV014 stays flagged on etcd).
 KUBEADM_PATCH_SRC="${STAGE_DIR:-/home/vagrant}/scripts/ops/lib/kubeadm-patches"

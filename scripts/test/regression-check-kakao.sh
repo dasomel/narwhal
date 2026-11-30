@@ -3487,7 +3487,7 @@ PYEOF'
   # 2026-11-18 (D-NODE-HARDENING): harden-node-files.sh wired into provisioning path (02-init, 02-join-cp, 02-join-worker, 03-cni-install) with CNI wait on joins
   check R368 "Node file permission hardening (harden-node-files.sh) wired into provisioning path (02-init, 02-join-cp, 02-join-worker, 03-cni-install) non-fatally and idempotently with join CNI wait; 30 mutations + behavioural checks" \
     python3 scripts/test/lib/check-node-hardening.py --mutation-verify
-  check R366 "Round-2 workload compliance hardening: Gitea non-root uid/gid 1000 on all 4 containers, Tempo tempo.securityContext allowPrivilegeEscalation=false + readOnlyRootFilesystem (/var/tempo, /tmp emptyDir) with 08-2 parity, APISIX-IC runAsGroup 65532 + non-root/ro-rootfs, and Velero real cnb uid 1002/gid 1000 without fsGroup (+ round-3 ro-rootfs with /home/cnb) + 08-4 parity; offline helm renders and 15 mutations caught" \
+  check R366 "Round-2 workload compliance hardening: Gitea non-root uid/gid 1000 and readOnlyRootFilesystem (R434) on all 4 containers, Tempo tempo.securityContext allowPrivilegeEscalation=false + readOnlyRootFilesystem (/var/tempo, /tmp emptyDir) with 08-2 parity, APISIX-IC runAsGroup 65532 + non-root/ro-rootfs, and Velero real cnb uid 1002/gid 1000 without fsGroup (+ round-3 ro-rootfs with /home/cnb) + 08-4 parity; offline helm renders and 16 mutations caught" \
     python3 scripts/test/lib/check-round2-compliance-hardening.py --mutation-verify
   check R370 "Round-3 compliance hardening (KSV014): Velero server readOnlyRootFilesystem=true + /home/cnb emptyDir (no second /tmp mount; nodeAgent hardened in R371) across velero.yaml & 08-4-storage.sh with offline helm renders, and keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir in 11-keycloak.sh (idempotent with pre-existing volumes; Keycloak CR untouched); 11 mutations caught" \
     python3 scripts/test/lib/check-round3-compliance-hardening.py --mutation-verify
@@ -3667,6 +3667,9 @@ PYEOF'
   # R441 (D-NSA-112-CSR-NS, D-NSA-112-MS-NS): NSA 1.12 / KSV037 flags every workload and Service in kube-system; metrics-server and kubelet-csr-approver move to platform-system.
   check R441 "metrics-server and kubelet-csr-approver run in platform-system (GitOps destination + Role, bootstrap installer, serving-TLS rollout, rewritten upstream manifest with the auth-reader RoleBinding kept in kube-system), scripts/ops/move-system-addons.sh dry-run/apply/idempotent/rollback against a stateful kubectl stub; mutations rejected (D-NSA-112-CSR-NS, D-NSA-112-MS-NS)" \
     python3 scripts/test/lib/check-move-system-addons.py --mutation-verify
+  # R434 (D-GITEA-ROFS): Gitea init + app containers run with readOnlyRootFilesystem (KSV014); writable /tmp emptyDir and /data PVC unchanged.
+  check R434 "Gitea 12.6.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
+    python3 scripts/test/lib/check-gitea-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

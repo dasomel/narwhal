@@ -3,7 +3,7 @@
 
 Pins:
 1. devtools/gitea (12-gitea.sh): containerSecurityContext runAsNonRoot=true, runAsUser=1000,
-   runAsGroup=1000 across all 4 containers; readOnlyRootFilesystem remains unset.
+   runAsGroup=1000 across all 4 containers; readOnlyRootFilesystem=true since R434 (D-GITEA-ROFS).
 2. monitoring/tempo (tempo.yaml & 08-2-monitoring.sh): tempo.securityContext
    allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL; pod seccomp
    RuntimeDefault; GitOps mounts a /tmp emptyDir next to the chart's /var/tempo storage claim (persistence=true, same as 08-2) and
@@ -63,11 +63,9 @@ def _verify_gitea(gitea_sh: str) -> None:
         "--set containerSecurityContext.runAsNonRoot=true",
         "--set containerSecurityContext.runAsUser=1000",
         "--set containerSecurityContext.runAsGroup=1000",
+        "--set containerSecurityContext.readOnlyRootFilesystem=true",
     ):
         assert flag in active, f"12-gitea.sh missing {flag}"
-    assert "containerSecurityContext.readOnlyRootFilesystem" not in active, (
-        "12-gitea.sh must not set readOnlyRootFilesystem on gitea"
-    )
 
 
 def _verify_tempo(tempo_yaml: str, mon_sh: str) -> None:
@@ -198,6 +196,7 @@ def verify_helm_renders(root: Path) -> bool:
             "--set", "containerSecurityContext.runAsNonRoot=true",
             "--set", "containerSecurityContext.runAsUser=1000",
             "--set", "containerSecurityContext.runAsGroup=1000",
+            "--set", "containerSecurityContext.readOnlyRootFilesystem=true",
             "--show-only", "templates/gitea/deployment.yaml",
         ],
         capture_output=True, text=True, check=True,
@@ -208,7 +207,7 @@ def verify_helm_renders(root: Path) -> bool:
     for c in pod_spec["initContainers"] + pod_spec["containers"]:
         sc = c["securityContext"]
         assert sc["runAsNonRoot"] is True and sc["runAsUser"] == 1000 and sc["runAsGroup"] == 1000, c["name"]
-        assert "readOnlyRootFilesystem" not in sc, c["name"]
+        assert sc["readOnlyRootFilesystem"] is True, c["name"]
 
     # 2. Tempo offline render (GitOps)
     tempo_vals = _app_values((root / FILES["tempo_yaml"]).read_text())
@@ -311,6 +310,7 @@ def mutation_verify(root: Path) -> int:
         ("gitea_sh", "--set containerSecurityContext.runAsNonRoot=true", "--set containerSecurityContext.runAsNonRoot=false"),
         ("gitea_sh", "--set containerSecurityContext.runAsUser=1000", "--set containerSecurityContext.runAsUser=0"),
         ("gitea_sh", "--set containerSecurityContext.runAsGroup=1000", "--set containerSecurityContext.runAsGroup=0"),
+        ("gitea_sh", "--set containerSecurityContext.readOnlyRootFilesystem=true", "--set containerSecurityContext.readOnlyRootFilesystem=false"),
         ("tempo_yaml", "allowPrivilegeEscalation: false", "allowPrivilegeEscalation: true"),
         ("tempo_yaml", "readOnlyRootFilesystem: true", "readOnlyRootFilesystem: false"),
         ("tempo_yaml", "mountPath: /tmp", "mountPath: /var/tmp"),

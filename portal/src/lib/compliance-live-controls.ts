@@ -13,6 +13,7 @@
 // Cost: one extra read-only list per resource kind on a framework cache miss (60s TTL).
 // Escape hatch: delete the control from LIVE_CONTROL_IDS to hand it back to Trivy/kube-bench.
 
+import { normalizeCheckId } from "./compliance-acceptance"
 import type {
   AcceptedScope,
   ComplianceControl,
@@ -511,7 +512,8 @@ function evaluatePodNamespacesHaveObject(
 // a KSV038 check, and no KSV038 failure exists (a failure already makes the control failed before this
 // rule is consulted). A report without a KSV038 record (measured 2026-12-01: 3 of 41) is incomplete
 // coverage, not a pass. Cost: weak label, never counted as tested; a NetworkPolicy without a report or
-// KSV038 record yet is not evaluated.
+// KSV038 record yet is not evaluated. trivy-operator writes the id as `AVD-KSV-0038`, so ids go through
+// normalizeCheckId (a raw === "KSV038" matched 0 of 54 live reports; measured 2026-12-01).
 function evaluateNetworkPolicyReconciliation(snap: LiveSnapshot): LiveOutcome {
   const err = firstListError([
     ["networkpolicies", snap.networkPolicies],
@@ -522,7 +524,7 @@ function evaluateNetworkPolicyReconciliation(snap: LiveSnapshot): LiveOutcome {
   if (nps.length === 0) return notEvaluated("coverage_unknown", "no NetworkPolicy objects to reconcile")
   const reported = new Set(
     (snap.networkPolicyReports as { ok: true; items: LiveObject[] }).items
-      .filter((r) => r.report?.checks?.some((c) => c.checkID === "KSV038"))
+      .filter((r) => r.report?.checks?.some((c) => normalizeCheckId(c.checkID ?? "") === "KSV038"))
       .map((r) => {
         const l = r.metadata?.labels ?? {}
         return `${l["trivy-operator.resource.namespace"] ?? nsOf(r)}/${l["trivy-operator.resource.name"] ?? ""}`

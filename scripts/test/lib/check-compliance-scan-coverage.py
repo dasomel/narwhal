@@ -3,8 +3,8 @@
 
 Verifies:
 1. gitops/charts/narwhal-apps/templates/trivy-operator.yaml:
-   - excludes only zero-value namespaces (kube-public, kube-node-lease, trivy-system);
-     kube-system and istio-system are scanned in-operator.
+   - excludes only trivy-system (D-SCAN-KUBE-PUBLIC-LEASE: kube-public and kube-node-lease hold a
+     NetworkPolicy, so they are scanned); kube-system and istio-system are scanned in-operator.
    - trivyOperator.excludeImages suppresses vulnerability scan Jobs for the 21 exact live
      system image repositories in kube-system/istio-system using `<registry>/<repo>:*`
      tag globs only (no `/*` org wildcards) and does NOT exclude shared/tenant repos
@@ -518,9 +518,11 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
     for must_scan in ("kube-system", "istio-system"):
         if must_scan in excl_ns:
             errors.append(f"trivy-operator.yaml must not exclude {must_scan} from scanning")
-    for must_excl in ("kube-public", "kube-node-lease", "trivy-system"):
-        if must_excl not in excl_ns:
-            errors.append(f"trivy-operator.yaml should keep {must_excl} in excludeNamespaces")
+    for must_scan in ("kube-public", "kube-node-lease"):
+        if must_scan in excl_ns:
+            errors.append(f"trivy-operator.yaml must not exclude {must_scan} (holds a NetworkPolicy needing a KSV038 report)")
+    if "trivy-system" not in excl_ns:
+        errors.append("trivy-operator.yaml should keep trivy-system in excludeNamespaces")
 
     top_op = vals.get("trivyOperator") or {}
     skip_labels = [k.strip() for k in str(top_op.get("skipResourceByLabels") or "").split(",") if k.strip()]
@@ -708,9 +710,11 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
-    ("re-exclude kube-system", "trivy", 'excludeNamespaces: "kube-public,kube-node-lease,trivy-system"', 'excludeNamespaces: "kube-system,kube-public,kube-node-lease,trivy-system"'),
-    ("re-exclude istio-system", "trivy", 'excludeNamespaces: "kube-public,kube-node-lease,trivy-system"', 'excludeNamespaces: "kube-public,kube-node-lease,trivy-system,istio-system"'),
-    ("drop kube-public exclusion", "trivy", 'excludeNamespaces: "kube-public,kube-node-lease,trivy-system"', 'excludeNamespaces: "kube-node-lease,trivy-system"'),
+    ("re-exclude kube-system", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "kube-system,trivy-system"'),
+    ("re-exclude istio-system", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "trivy-system,istio-system"'),
+    ("re-exclude kube-public", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "kube-public,trivy-system"'),
+    ("re-exclude kube-node-lease", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "kube-node-lease,trivy-system"'),
+    ("drop trivy-system exclusion", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: ""'),
     ("broad cilium/* wildcard in excludeImages", "trivy", "quay.io/cilium/cilium:*,quay.io/cilium/cilium-envoy:*,quay.io/cilium/hubble-relay:*,quay.io/cilium/hubble-ui:*,quay.io/cilium/hubble-ui-backend:*,quay.io/cilium/operator-generic:*", "quay.io/cilium/*"),
     ("broad sig-storage/* wildcard in excludeImages", "trivy", "registry.k8s.io/sig-storage/csi-node-driver-registrar:*,registry.k8s.io/sig-storage/csi-provisioner:*,registry.k8s.io/sig-storage/csi-resizer:*,registry.k8s.io/sig-storage/csi-snapshotter:*,registry.k8s.io/sig-storage/livenessprobe:*,registry.k8s.io/sig-storage/nfsplugin:*", "registry.k8s.io/sig-storage/*"),
     ("exclude shared registry.k8s.io/etcd repo", "trivy", "registry.k8s.io/kube-scheduler:*", "registry.k8s.io/kube-scheduler:*,registry.k8s.io/etcd:*"),

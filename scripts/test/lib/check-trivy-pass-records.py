@@ -92,7 +92,7 @@ def check(texts: dict[str, str]) -> list[str]:
         errors.append("trivy-operator.yaml missing D-CCR-SUMMARY decision comment")
 
     # Preserve critical overrides
-    if vals.get("excludeNamespaces") != "kube-public,kube-node-lease,trivy-system":
+    if vals.get("excludeNamespaces") != "trivy-system":
         errors.append("trivy-operator.yaml excludeNamespaces override drifted")
     if "narwhal.dasomel.io/skip-ephemeral-job-scan" not in str(top_op.get("skipResourceByLabels") or ""):
         errors.append("trivy-operator.yaml skipResourceByLabels override drifted")

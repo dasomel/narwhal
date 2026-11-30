@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-trivy-scan-kube-public-lease-20261201",
+  "task": "Let the portal NSA 2.0 / KISA-NET-01 KSV038 coverage gate be evaluated honestly by scanning kube-public and kube-node-lease, whose default-deny NetworkPolicies (#880) had no ConfigAuditReport because trivy-operator excluded both namespaces. The gate itself is not loosened.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-trivy-scan-kube-public-lease.json",
+      "gitops/charts/narwhal-apps/templates/trivy-operator.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One value: trivy-operator excludeNamespaces from 'kube-public,kube-node-lease,trivy-system' to 'trivy-system' (D-SCAN-KUBE-PUBLIC-LEASE), plus R388/R404 pins, changelog and a lessons-log row. Left alone: the portal gate logic, trivy-system exclusion, every other scanner setting."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured 2026-12-01 on the local cluster: 56 NetworkPolicies, 54 NetworkPolicy ConfigAuditReports, all 54 carrying AVD-KSV-0038 success:true; the two without a report are default-deny-ingress-egress in kube-public and kube-node-lease, both excluded by excludeNamespaces. With #884 the gate therefore reports coverage_unknown 54/56."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed kube-public and kube-node-lease from excludeNamespaces; the 'zero-value namespace' premise no longer holds since #880 added NetworkPolicies there. Objects newly in scope are listed in the decision comment; any new findings stay visible."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static suite and the two checks that pin the exclusion. NOT covered: live rollout and the resulting reports (orchestrator applies via push-to-gitea after review).",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-compliance-scan-coverage.py --mutation-verify -> PASS R388 (35 mutations rejected)",
+        "test:python3 scripts/test/lib/check-trivy-pass-records.py --mutation-verify -> PASS R404 (12 mutations rejected)",
+        "test:RESEARCH_EVIDENCE_DIR=$(mktemp -d) make test -> passed 549 failed 0 warnings 3"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the repository the scan scope includes kube-public and kube-node-lease and the pins enforce it; not yet applied live."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within repository scope; live rollout and independent review remain."
+    }
+  ]
+}

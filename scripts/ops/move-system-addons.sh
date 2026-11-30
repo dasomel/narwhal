@@ -231,6 +231,11 @@ move_approver() {
     dst_noted=$(fetch deployment kubelet-csr-approver "$dst" |
       jq -r '.metadata.annotations["narwhal.io/move-original-replicas"] // ""')
     if [[ -n "$dst_noted" ]]; then
+      # Never two approvers: drain a surviving source copy before the destination scales back up.
+      if [[ "$old" == true ]]; then
+        act kube -n "$src" scale deployment/kubelet-csr-approver --replicas=0
+        wait_gone "$sel" pods
+      fi
       act kube -n "$dst" scale deployment/kubelet-csr-approver --replicas="$dst_noted"
       act kube -n "$dst" annotate deployment kubelet-csr-approver narwhal.io/move-original-replicas-
     fi

@@ -120,7 +120,7 @@ AUDEOF
   sudo install -o vagrant -g vagrant -m 600 /etc/kubernetes/admission/admission-config.yaml /home/vagrant/admission-config.yaml
 )
 
-# D-CP-STATIC-POD-SC / D-CP-ETCD-DEFER: install kubeadm v1beta4 strategic patches for the three
+# D-CP-STATIC-POD-SC / D-CP-ETCD-OPTIN: install kubeadm v1beta4 strategic patches for the three
 # API/controller/scheduler static Pods BEFORE kubeadm init; etcd is intentionally left untouched
 # (2026-11-28 live trial timed out on etcd with root cause unestablished).
 # D-CP-READONLY-ROOTFS gap: etcd gets no readOnlyRootFilesystem on a fresh install until
@@ -275,7 +275,7 @@ localAPIEndpoint:
   bindPort: 6443
 nodeRegistration:
   criSocket: "unix:///run/containerd/containerd.sock"
-# D-CP-STATIC-POD-SC / D-CP-ETCD-DEFER: apply strategic patches for allowPrivilegeEscalation: false,
+# D-CP-STATIC-POD-SC / D-CP-ETCD-OPTIN: apply strategic patches for allowPrivilegeEscalation: false,
 # capabilities.drop: [ALL], and RuntimeDefault seccomp to kube-apiserver, kube-controller-manager,
 # and kube-scheduler. etcd is deferred and rendered unmodified by kubeadm.
 # Cost: KSV012/020/021 stay accepted until kubeadm RootlessControlPlane is GA; etcd KSV001/003/004 remain actionable.

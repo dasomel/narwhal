@@ -41,7 +41,7 @@
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Every change applied live on the single-node local cluster; static suite on the integration branch. NOT covered: ha or Kakao multi-node runtime, fresh install from scratch.",
+      "scope": "Applied live on the single-node local cluster: np (incl. MAX_NODES quotas 0224c9fa and kube-system pods 120 a4fc09e8), mv (d8090905 move), gt, ic (annotation form), cl (rofs, before follow-up c99a9262 which is test-only), kc (incl. sizeLimit e9593daf), cs, cp (all five components incl. kube-vip by the manual recipe). NOT applied live: the pa portal evaluator, acceptances and catalog change (needs the portal 1.1.39 release; GitOps pin is still 1.1.38), mv follow-ups 6bdbb011/5734127d and the approver drain-before-restore change (stub-tested only). Static suite on the integration branch. NOT covered: ha or Kakao multi-node runtime, fresh install from scratch.",
       "evidence": [
         "test:live single-node 2026-12-01 control-plane rofs scheduler/controller-manager/kube-vip/apiserver/etcd -> Ready, root ro, apiserver CapEff 0x400 audit log growing, etcd CapEff 0x2, VIP readyz ok, lease renewing",
         "test:scripts/test/test-sso.sh after each live trial -> PASS 144 FAIL 0",
@@ -52,10 +52,10 @@
     {
       "id": "e5",
       "type": "verification",
-      "summary": "Independent fresh-context Opus review per branch (owner-approved vendor exception 2026-11-30 while Gemini and Codex quotas are exhausted); every BLOCKER/MAJOR fixed and re-reviewed PASS. The integration PR head gets its own independent review before merge (recorded as the independent-review commit status, not in this trace).",
-      "scope": "all nine branches",
+      "summary": "Independent fresh-context Opus review per branch (owner-approved vendor exception 2026-11-30 while Gemini and Codex quotas are exhausted); every BLOCKER/MAJOR raised on the branches was fixed and re-reviewed PASS. Follow-up commits after the last per-branch review (c99a9262, b951e8fa, a4fc09e8, 5734127d, a696950f and the integration fixes) are covered by the independent review of the integration PR head, recorded as the independent-review commit status rather than in this trace.",
+      "scope": "per-branch reviews of all nine branches",
       "evidence": [
-        "review:opus per-branch PASS np 0224c9fa, mv 6bdbb011, gt 9b4827e1, ic 7c1118cb, kc e9593daf, pa 075b9618, cp 36e4dbf9"
+        "review:opus per-branch PASS np 0224c9fa, mv 6bdbb011, gt 9b4827e1, ic 7c1118cb, cl 2926c75c (re-review of 04b1ae74 found a BLOCKER fixed in c99a9262), kc e9593daf, cs 471f2ef6, pa 075b9618, cp 36e4dbf9"
       ],
       "status": "passed"
     },

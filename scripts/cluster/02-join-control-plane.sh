@@ -248,7 +248,7 @@ fi
 echo "Local advertise address: ${LOCAL_IP}"
 
 #=========================================
-# D-CP-STATIC-POD-SC / D-CP-ETCD-DEFER + D-KUBELET-KERNEL-DEFAULTS: stage kubeadm strategic patches
+# D-CP-STATIC-POD-SC / D-CP-ETCD-OPTIN + D-KUBELET-KERNEL-DEFAULTS: stage kubeadm strategic patches
 # (kube-apiserver, kube-controller-manager, kube-scheduler; etcd untouched) and enforce CIS 4.2.6
 # kernel sysctls BEFORE kubeadm join starts kubelet and renders static Pods.
 #=========================================

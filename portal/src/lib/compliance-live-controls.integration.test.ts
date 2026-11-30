@@ -26,6 +26,7 @@ const BENCH_CM = "/api/v1/namespaces/security-system/configmaps"
 
 const NSA_CONTROLS = [
   { id: "1.6", name: "Run with root privileges or with root group member", severity: "MEDIUM", checks: [{ id: "AVD-KSV-0029" }] },
+  { id: "1.8", name: "Sets the SELinux context of the container", severity: "MEDIUM", checks: [{ id: "AVD-KSV-0002" }] },
   { id: "1.12", name: "Namespace kube-system should not be used by users", severity: "MEDIUM", checks: [{ id: "AVD-KSV-0037" }] },
   { id: "2.0", name: "Pod and/or namespace Selectors usage", severity: "MEDIUM", checks: [{ id: "AVD-KSV-0038" }] },
   { id: "3.0", name: "Use CNI plugin that supports NetworkPolicy API (Manual)", severity: "MEDIUM" },
@@ -179,10 +180,10 @@ describe("live controls through getComplianceFrameworkDetail (D-LIVE-CONTROLS)",
     expect(c.get("8.0")).toMatchObject({ evaluationState: "passed", testedByBenchmark: true })
     expect(c.get("5.0")).toMatchObject({ evaluationState: "not_evaluated", notEvaluatedReason: "not_applicable" })
 
-    // tested = 3.0, 6.0, 8.0; 2.0 is weaker; 4.0/1.6 are failures; 4.1/5.0 and 1.12 stay not evaluated.
-    expect(nsa).toMatchObject({ liveTestedPassCount: 1, benchmarkTestedPassCount: 2, testedPassCount: 3, noFailureRecordedPassCount: 1 })
-    expect(nsa!.notEvaluatedCount).toBe(c.size - 3 - 1 - 2)
-    expect(nsa!.evaluatedPassCount).toBe(4)
+    // tested = 3.0, 1.8 (live), 6.0, 8.0 (kube-bench); 2.0 is weaker; 4.0/1.6 are failures; 4.1/5.0 and 1.12 stay not evaluated.
+    expect(nsa).toMatchObject({ liveTestedPassCount: 2, benchmarkTestedPassCount: 2, testedPassCount: 4, noFailureRecordedPassCount: 1 })
+    expect(nsa!.notEvaluatedCount).toBe(c.size - 4 - 1 - 2)
+    expect(nsa!.evaluatedPassCount).toBe(5)
   })
 
   it("a failed live list is never a pass: every dependent control is not evaluated", async () => {
@@ -274,5 +275,73 @@ describe("vacuous Trivy KSV038 pass records", () => {
     )
     const nsa = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
     expect(nsa.get("2.0")).toMatchObject({ evaluationState: "not_evaluated", notEvaluatedReason: "coverage_unknown" })
+  })
+})
+
+describe("Unconfined AppArmor field form through the framework detail", () => {
+  const ciliumPod = {
+    metadata: { namespace: "kube-system", name: "cilium-x", ownerReferences: [{ kind: "DaemonSet", name: "cilium", controller: true }] },
+    spec: { securityContext: { appArmorProfile: { type: "Unconfined" } }, containers: [{ name: "cilium-agent" }] },
+    status: { phase: "Running" },
+  }
+  const falcoPod = {
+    metadata: { namespace: "security-system", name: "falco-x", ownerReferences: [{ kind: "DaemonSet", name: "falco", controller: true }], annotations: { "container.apparmor.security.beta.kubernetes.io/falco": "unconfined" } },
+    spec: { containers: [{ name: "falco", securityContext: { appArmorProfile: { type: "Unconfined" } } }] },
+    status: { phase: "Running" },
+  }
+  const strayPod = {
+    metadata: { namespace: "app", name: "bad-1", ownerReferences: [{ kind: "ReplicaSet", name: "bad-5b44f8765f", controller: true }] },
+    spec: { securityContext: { appArmorProfile: { type: "Unconfined" } }, containers: [{ name: "c" }] },
+    status: { phase: "Running" },
+  }
+  const ksv002Pass = {
+    metadata: { namespace: "kube-system", name: "daemonset-cilium", labels: { "trivy-operator.resource.kind": "DaemonSet", "trivy-operator.resource.name": "cilium" } },
+    report: { summary: { criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0 }, checks: [{ checkID: "KSV002", severity: "MEDIUM", success: true, title: "apparmor" }] },
+  }
+
+  it("cilium and falco fail live (never a Trivy pass) and are accepted by exact rules; an unlisted workload stays actionable", async () => {
+    setup({
+      "/api/v1/pods": { items: [ciliumPod, falcoPod] },
+      [TRIVY + "configauditreports"]: { items: [ksv002Pass] },
+    })
+    const nsa = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
+    expect(nsa.get("1.8")).toMatchObject({ evaluationState: "failed", failCount: 2, actionableFailCount: 0, acceptedFailCount: 2, accepted: true })
+    expect(nsa.get("1.8")!.testedByReport).toBeUndefined()
+    cache.clear()
+    setup({ "/api/v1/pods": { items: [strayPod] } })
+    const stray = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
+    expect(stray.get("1.8")).toMatchObject({ evaluationState: "failed", actionableFailCount: 1, accepted: false })
+  })
+})
+
+describe("kube-system exact acceptances (D-KUBE-SYSTEM-LIMITRANGE, CIS 5.3.2)", () => {
+  const nsList = (...names: string[]) => ({ items: names.map((n) => ({ metadata: { name: n }, status: { phase: "Active" } })) })
+  const quotaFail = (kind: string, name: string, check: string) => ({
+    metadata: { namespace: "kube-system", name: `${kind.toLowerCase()}-${name}`, labels: { "trivy-operator.resource.kind": kind, "trivy-operator.resource.name": name } },
+    report: { summary: { criticalCount: 0, highCount: 0, mediumCount: 1, lowCount: 0 }, checks: [{ checkID: check, severity: "MEDIUM", success: false, title: check }] },
+  })
+
+  it("Namespace/kube-system without a NetworkPolicy is accepted, any other namespace without one stays actionable", async () => {
+    setup({ "/api/v1/namespaces": nsList("default", "app", "kube-system", "bare") })
+    const cis = byId(await getComplianceFrameworkDetail("k8s-cis-1.23"))
+    expect(cis.get("5.3.2")).toMatchObject({ evaluationState: "failed", failCount: 2, actionableFailCount: 1, acceptedFailCount: 1, accepted: false })
+    cache.clear()
+    setup({ "/api/v1/namespaces": nsList("default", "app", "kube-system") })
+    const only = byId(await getComplianceFrameworkDetail("k8s-cis-1.23"))
+    expect(only.get("5.3.2")).toMatchObject({ evaluationState: "failed", actionableFailCount: 0, acceptedFailCount: 1, accepted: true })
+  })
+
+  it("KSV039/KSV040 on the exact kube-system objects are accepted; the same finding in another namespace is not", async () => {
+    const other = quotaFail("LimitRange", "app-default-requests", "KSV039")
+    other.metadata.namespace = "app"
+    setup({
+      [TRIVY + "configauditreports"]: {
+        items: [quotaFail("LimitRange", "kube-system-default-requests", "KSV039"), quotaFail("ResourceQuota", "kube-system-object-counts", "KSV040"), other, npReport("app", "deny"), npReport("default", "deny")],
+      },
+    })
+    const nsa = byId(await getComplianceFrameworkDetail("k8s-nsa-1.0"))
+    expect(nsa.get("4.1")).toMatchObject({ evaluationState: "failed", failCount: 3, acceptedFailCount: 1, actionableFailCount: 2 })
+    // actionable = the app-namespace LimitRange finding + the live finding for istio-system (no LimitRange in the fixture).
+    expect(nsa.get("4.0")).toMatchObject({ evaluationState: "failed", acceptedFailCount: 1 })
   })
 })

@@ -101,12 +101,13 @@ const evalOne = (fw: string, id: string, snap: LiveSnapshot): LiveOutcome => {
 }
 
 describe("evaluateLiveControl registry", () => {
-  it("covers exactly the nine live controls and nothing else", () => {
+  it("covers exactly the twelve live controls and nothing else", () => {
     expect(Array.from(LIVE_CONTROL_IDS).sort()).toEqual(
       [
         `${CIS}:5.3.1`, `${CIS}:5.3.2`, `${CIS}:5.7.4`,
         `${NSA}:1.6`, `${NSA}:2.0`, `${NSA}:3.0`, `${NSA}:4.0`, `${NSA}:4.1`,
         `${KISA}:KISA-NET-01`,
+        `${NSA}:1.8`, "k8s-pss-baseline-0.1:7", "k8s-pss-restricted-0.1:7",
       ].sort(),
     )
   })
@@ -532,5 +533,58 @@ describe("vacuous KSV038 report passes are demoted before the live merge", () =>
     expect(demoteVacuousReportPass(CIS, bench)).toBe(bench)
     const ne: ComplianceControl = { ...reportPassed("5.3.2"), evaluationState: "not_evaluated", testedByReport: undefined }
     expect(demoteVacuousReportPass(CIS, ne)).toBe(ne)
+  })
+})
+
+describe("NSA 1.8 / PSS baseline 7 / PSS restricted 7 Unconfined AppArmor (field form is a fail)", () => {
+  const PSS_B = "k8s-pss-baseline-0.1"
+  const PSS_R = "k8s-pss-restricted-0.1"
+  const apparmorPod = (spec: LivePod["spec"], annotations?: Record<string, string>, owner = { kind: "DaemonSet", name: "cilium" }): LivePod => ({
+    metadata: { namespace: "kube-system", name: "cilium-x", ownerReferences: [{ kind: owner.kind, name: owner.name, controller: true }], ...(annotations ? { annotations } : {}) },
+    spec,
+    status: { phase: "Running" },
+  })
+  const withPods = (...pods: LivePod[]) => snapshot({ pods: ok([pod("a", "a-1"), ...pods]) })
+  const targets: Array<[string, string]> = [[NSA, "1.8"], [PSS_B, "7"], [PSS_R, "7"]]
+
+  it.each(targets)("%s %s passes when nothing is Unconfined", (fw, id) => {
+    expect(evalOne(fw, id, snapshot())).toMatchObject({ state: "passed", label: "tested" })
+    const rd = apparmorPod({ securityContext: { appArmorProfile: { type: "RuntimeDefault" } }, containers: [{ name: "c" }] })
+    expect(evalOne(fw, id, withPods(rd))).toMatchObject({ state: "passed" })
+  })
+
+  it.each(targets)("%s %s fails on pod-level field-form Unconfined (Trivy KSV002 misses it)", (fw, id) => {
+    const out = evalOne(fw, id, withPods(apparmorPod({ securityContext: { appArmorProfile: { type: "Unconfined" } }, containers: [{ name: "cilium-agent" }] })))
+    expect(out.state).toBe("failed")
+    expect(out.state === "failed" && out.findings).toEqual([
+      expect.objectContaining({ namespace: "kube-system", kind: "DaemonSet", name: "cilium", checkId: "KSV002" }),
+    ])
+    expect(out.state === "failed" && out.findings[0].message).toContain("field")
+  })
+
+  it("fails on container-level field form and on the annotation form, but a container RuntimeDefault overrides the pod field", () => {
+    const c = evalOne(NSA, "1.8", withPods(apparmorPod({ containers: [{ name: "x", securityContext: { appArmorProfile: { type: "Unconfined" } } }] })))
+    expect(c.state).toBe("failed")
+    const a = evalOne(NSA, "1.8", withPods(apparmorPod({ containers: [{ name: "install-cni" }] }, { "container.apparmor.security.beta.kubernetes.io/install-cni": "unconfined" })))
+    expect(a.state === "failed" && a.findings[0].message).toContain("annotation")
+    const over = evalOne(NSA, "1.8", withPods(apparmorPod({ securityContext: { appArmorProfile: { type: "Unconfined" } }, containers: [{ name: "x", securityContext: { appArmorProfile: { type: "RuntimeDefault" } } }] })))
+    expect(over.state).toBe("passed")
+  })
+
+  it("init containers count, finished pods do not, and failed/empty pod lists are not evaluated", () => {
+    expect(evalOne(NSA, "1.8", withPods(apparmorPod({ containers: [{ name: "c" }], initContainers: [{ name: "i", securityContext: { appArmorProfile: { type: "Unconfined" } } }] }))).state).toBe("failed")
+    const done = { ...apparmorPod({ securityContext: { appArmorProfile: { type: "Unconfined" } }, containers: [{ name: "c" }] }), status: { phase: "Succeeded" } }
+    expect(evalOne(NSA, "1.8", withPods(done)).state).toBe("passed")
+    expect(evalOne(PSS_B, "7", snapshot({ pods: err("boom") }))).toMatchObject({ state: "not_evaluated", reason: "coverage_unknown" })
+    expect(evalOne(PSS_R, "7", snapshot({ pods: ok([]) }))).toMatchObject({ state: "not_evaluated" })
+  })
+
+  it("does not double count a resource Trivy already failed on the same target", () => {
+    const ctl: ComplianceControl = { id: "1.8", name: "x", severity: "Medium", passCount: 0, failCount: 1, actionableFailCount: 1, acceptedFailCount: 0, evaluationState: "failed" }
+    const out: LiveOutcome = { state: "failed", summary: "s", findings: [{ namespace: "istio-system", kind: "DaemonSet", name: "istio-cni-node", checkId: "KSV002", message: "m" }] }
+    const same = applyLiveOutcome(ctl, out, "t", () => ({ status: "actionable" }), new Set(["istio-system/daemonset-istio-cni-node"]))
+    expect(same).toBe(ctl)
+    const other = applyLiveOutcome(ctl, out, "t", () => ({ status: "actionable" }), new Set(["x/daemonset-y"]))
+    expect(other.failCount).toBe(2)
   })
 })

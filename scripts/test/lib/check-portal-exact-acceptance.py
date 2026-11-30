@@ -46,7 +46,7 @@ def check(texts):
                     ('Node', 'cluster'), ('Pod', 'namespace')):
                 errors.append('infra kind/scope mismatch')
             if domain == 'configAudit' and rule.get('kind') not in (
-                    'Pod', 'ReplicaSet', 'DaemonSet', 'StatefulSet', 'CronJob', 'Service'):
+                    'Pod', 'ReplicaSet', 'DaemonSet', 'StatefulSet', 'CronJob', 'Service', 'LimitRange', 'ResourceQuota', 'Namespace'):
                 errors.append('invalid workload kind')
             for field in ('name', 'namespace'):
                 value = rule.get(field, '')

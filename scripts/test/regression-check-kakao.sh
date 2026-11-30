@@ -3662,7 +3662,7 @@ PYEOF'
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
   # R433 (lane portal-live, D-LIVE-CONTROLS, D-NSA-BENCH-MAP, D-NOT-APPLICABLE, D-LIVE-LIMITRANGES): Compliance > Frameworks live Kubernetes API controls, NSA kube-bench mapping, evidence-gated not-applicable, limitranges RBAC, Service-kind acceptance and 31 exact upstream/inherent rules.
-  check R433 "Compliance live controls: fetch error/empty list never pass, failure-first merge via exact acceptance, no-failure label never tested, summary_only not relaxed, NSA 6.0/8.0 kube-bench map, evidence-gated not-applicable, limitranges get/list only, Service acceptance kind and 31 exact rules, fixable rows not accepted; mutations rejected (D-LIVE-CONTROLS)" \
+  check R433 "Compliance live controls: fetch error/empty list never pass, failure-first merge via exact acceptance, no-failure label never tested, summary_only not relaxed, NSA 6.0/8.0 kube-bench map, evidence-gated not-applicable, limitranges get/list only, Service acceptance kind and 39 exact rules, fixable rows not accepted; mutations rejected (D-LIVE-CONTROLS)" \
     python3 scripts/test/lib/check-portal-compliance-live-controls.py --mutation-verify
 }
 

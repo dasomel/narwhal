@@ -12,7 +12,7 @@ Verifies, without helm or a cluster:
    NSA 5.0 are not_applicable only when the measured kube-bench kubernetesVersion passes the pinned gate,
    stay not_evaluated (never pass), and remain in the denominator.
 4. RBAC: ClusterRole/narwhal-portal gets limitranges get/list only; live reads never touch secrets.
-5. Acceptance: Service is an exact acceptance kind; the 31 exact upstream/inherent rules exist with their
+5. Acceptance: Service is an exact acceptance kind; the 39 exact upstream/inherent rules exist with their
    checks; FIXABLE rows owned by other lanes are not accepted; no wildcard/name patterns.
 6. UI/i18n: new reasons and live badge exist in ko+en, tested/total stays primary (no 100% / all-passed text).
 """
@@ -46,7 +46,7 @@ FILES = {
 }
 
 LIVE_IDS = (
-    "5.3.1", "5.3.2", "5.7.4", "1.6", "2.0", "3.0", "4.0", "4.1", "KISA-NET-01",
+    "5.3.1", "5.3.2", "5.7.4", "1.6", "2.0", "3.0", "4.0", "4.1", "KISA-NET-01", "1.8",
 )
 
 # (namespace, kind, name) -> checks that must be exactly accepted (new rules of this change).
@@ -59,9 +59,12 @@ EXPECTED_RULES: dict[tuple[str, str, str], list[str]] = {
     ("devtools", "ReplicaSet", "harbor-portal"): ["KSV014"],
     ("devtools", "ReplicaSet", "harbor-registry"): ["KSV014"],
     ("devtools", "StatefulSet", "harbor-redis"): ["KSV014"],
-    ("istio-system", "DaemonSet", "istio-cni-node"): ["KSV014", "KSV029"],
-    ("kube-system", "DaemonSet", "cilium"): ["KSV014", "KSV037"],
-    ("kube-system", "DaemonSet", "cilium-envoy"): ["KSV014", "KSV037"],
+    ("istio-system", "DaemonSet", "istio-cni-node"): ["KSV002", "KSV014", "KSV029"],
+    ("kube-system", "DaemonSet", "cilium"): ["KSV002", "KSV014", "KSV037"],
+    ("kube-system", "DaemonSet", "cilium-envoy"): ["KSV002", "KSV014", "KSV037"],
+    ("kube-system", "LimitRange", "kube-system-default-requests"): ["KSV039", "KSV037"],
+    ("kube-system", "ResourceQuota", "kube-system-object-counts"): ["KSV040", "KSV037"],
+    ("", "Namespace", "kube-system"): ["KSV038"],
     ("kube-system", "ReplicaSet", "cilium-operator"): ["KSV037"],
     ("kube-system", "ReplicaSet", "hubble-relay"): ["KSV037"],
     ("kube-system", "ReplicaSet", "hubble-ui"): ["KSV037"],
@@ -84,6 +87,9 @@ EXPECTED_RULES: dict[tuple[str, str, str], list[str]] = {
 
 # FIXABLE rows owned by other lanes: this change must not accept them.
 NOT_ACCEPTED: tuple[tuple[str, str, str, str], ...] = (
+    ("devtools", "LimitRange", "devtools-default-requests", "KSV039"),
+    ("devtools", "ResourceQuota", "devtools-object-counts", "KSV040"),
+    ("", "Namespace", "default", "KSV038"),
     ("devtools", "ReplicaSet", "gitea", "KSV014"),
     ("kube-system", "ReplicaSet", "hubble-relay", "KSV014"),
     ("kube-system", "ReplicaSet", "hubble-ui", "KSV014"),
@@ -96,7 +102,6 @@ NOT_ACCEPTED: tuple[tuple[str, str, str, str], ...] = (
     ("kube-system", "Service", "kubelet-csr-approver", "KSV037"),
     ("kube-system", "ReplicaSet", "metrics-server", "KSV037"),
     ("kube-system", "Service", "metrics-server", "KSV037"),
-    ("istio-system", "DaemonSet", "istio-cni-node", "KSV002"),
 )
 
 
@@ -112,9 +117,12 @@ def check(t: dict[str, str]) -> list[str]:
     for cid in LIVE_IDS:
         if f"`${{CIS_FRAMEWORK_ID}}:{cid}`" not in live and f"`${{NSA_FRAMEWORK_ID}}:{cid}`" not in live and f"`${{KISA_FRAMEWORK_ID}}:{cid}`" not in live:
             errors.append(f"live module LIVE_CONTROL_IDS missing {cid}")
+    for pss in ("PSS_BASELINE_FRAMEWORK_ID}:7", "PSS_RESTRICTED_FRAMEWORK_ID}:7"):
+        if pss not in live.split("export const LIVE_CONTROL_IDS", 1)[-1].split("])", 1)[0]:
+            errors.append(f"LIVE_CONTROL_IDS missing {pss}")
     ids_block = live.split("export const LIVE_CONTROL_IDS", 1)[-1].split("])", 1)[0]
-    if ids_block.count("FRAMEWORK_ID}:") != 9:
-        errors.append("LIVE_CONTROL_IDS must contain exactly the nine owner-approved controls")
+    if ids_block.count("FRAMEWORK_ID}:") != 12:
+        errors.append("LIVE_CONTROL_IDS must contain exactly the twelve approved controls (nine plus AppArmor 1.8/baseline 7/restricted 7)")
     for manual in ("3.1.1", "3.2.2", "5.4.1", "5.4.2", "5.5.1", "5.7.1", "1.2.13", "6.0", "8.0"):
         if re.search(rf"FRAMEWORK_ID}}:{re.escape(manual)}`", ids_block):
             errors.append(f"control {manual} must stay manual/benchmark-owned, not a live API rule")
@@ -122,7 +130,7 @@ def check(t: dict[str, str]) -> list[str]:
         errors.append("a failed list must yield not_evaluated (rbac_not_granted on 403, coverage_unknown otherwise)")
     if count(live, "firstListError(") < 7:
         errors.append("every live rule must call firstListError before reading a list (fetch error is never a pass)")
-    if count(live, "pod list returned no running pods") < 2:
+    if count(live, "pod list returned no running pods") < 3:
         errors.append("rules over pods (1.6, 4.0, 4.1) must not pass on an empty pod list")
     vac = live.split("const VACUOUS_REPORT_PASS_IDS", 1)[-1].split("])", 1)[0]
     for vid in ("CIS_FRAMEWORK_ID}:5.3.2", "NSA_FRAMEWORK_ID}:2.0", "KISA_FRAMEWORK_ID}:KISA-NET-01"):
@@ -150,7 +158,16 @@ def check(t: dict[str, str]) -> list[str]:
         errors.append("live failures must be classified through the exact-acceptance engine")
     if "secrets" in re.sub(r"//[^\n]*", "", live.split("const LIVE_PATHS", 1)[-1].split("} as const", 1)[0]):
         errors.append("live reads must never list secrets")
-    if "LIVE-NP-PER-NAMESPACE" not in live or 'kind: "Namespace"' not in live:
+    # D-LIVE-APPARMOR: field-form Unconfined is a failure (Trivy KSV002 reads only the annotation)
+    if 'fieldType === "Unconfined" || annotated' not in live:
+        errors.append("AppArmor rule must fail on field-form Unconfined as well as the annotation")
+    if 'c.securityContext?.appArmorProfile?.type ?? podType' not in live:
+        errors.append("AppArmor rule must evaluate the container field, else the pod field")
+    if "evaluateUnconfinedAppArmor(snap)" not in live:
+        errors.append("AppArmor rule must be wired for NSA 1.8 and PSS baseline/restricted 7")
+    if "alreadyCounted.has(liveFindingTarget(f))" not in live:
+        errors.append("live findings must not double count a resource Trivy already failed")
+    if 'checkId: "KSV038"' not in live or 'kind: "Namespace"' not in live:
         errors.append("CIS 5.3.2 failures must be reported per Namespace")
 
     # 2. compliance.ts wiring ----------------------------------------------------------------
@@ -177,7 +194,7 @@ def check(t: dict[str, str]) -> list[str]:
         errors.append("vacuous KSV038 report passes (CIS 5.3.2, NSA 2.0, KISA-NET-01) must be demoted before the live merge")
     if "classifyFrameworkCheck(\n          { checkID: finding.checkId" not in comp:
         errors.append("live findings must use classifyFrameworkCheck")
-    if '"Service",\n])\nconst RBAC_TARGET_KINDS' not in comp:
+    if '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS' not in comp:
         errors.append("WORKLOAD_TARGET_KINDS must include Service so Service KSV037 can be accepted")
 
     # 3. kube-bench mapping and not-applicable gate -------------------------------------------
@@ -218,6 +235,8 @@ def check(t: dict[str, str]) -> list[str]:
     # 5. acceptance --------------------------------------------------------------------------
     if '"Service"' not in acc.split("const VALID_WORKLOAD_KINDS", 1)[-1].split("\n", 1)[0] or 'WorkloadKind = "ReplicaSet" | "DaemonSet" | "StatefulSet" | "Pod" | "CronJob" | "Service"' not in acc:
         errors.append("acceptance schema must support the exact Service kind")
+    if '"Service" | "LimitRange" | "ResourceQuota" | "Namespace"' not in acc:
+        errors.append("acceptance schema must support LimitRange, ResourceQuota and Namespace kinds")
     rules = json.loads(t["rules"])["configAudit"]
     by_target: dict[tuple[str, str, str], set[str]] = {}
     for r in rules:
@@ -230,10 +249,13 @@ def check(t: dict[str, str]) -> list[str]:
             if c not in got:
                 errors.append(f"missing exact acceptance {target} {c}")
     new_rules = [r for r in rules if r["reviewedAt"] == "2026-12-01"]
-    if len(new_rules) != 31:
-        errors.append(f"expected 31 exact rules reviewed 2026-12-01, found {len(new_rules)}")
+    if len(new_rules) != 39:
+        errors.append(f"expected 39 exact rules reviewed 2026-12-01, found {len(new_rules)}")
     for r in new_rules:
-        if r["scope"] != "namespace" or not r["namespace"]:
+        if r["kind"] == "Namespace":
+            if r["scope"] != "cluster" or r["namespace"] != "" or r["name"] != "kube-system":
+                errors.append(f"rule {r['id']} must be the cluster-scoped Namespace/kube-system rule")
+        elif r["scope"] != "namespace" or not r["namespace"]:
             errors.append(f"rule {r['id']} must be namespace-scoped")
         if not r["owner"].strip():
             errors.append(f"rule {r['id']} needs an owner")
@@ -296,12 +318,18 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("vacuous report pass kept", "compliance", "liveOutcome ? demoteVacuousReportPass(item.spec.compliance.id, ctrl) : ctrl", "ctrl"),
     ("NSA 2.0 removed from demotion", "live", "  `${NSA_FRAMEWORK_ID}:2.0`,\n  `${KISA_FRAMEWORK_ID}:KISA-NET-01`,\n])\n\nexport function demoteVacuousReportPass", "  `${KISA_FRAMEWORK_ID}:KISA-NET-01`,\n])\n\nexport function demoteVacuousReportPass"),
     ("benchmark pass demoted", "live", "control.testedByReport !== true || control.testedByBenchmark === true", "control.testedByReport !== true"),
+    ("field-form Unconfined no longer fails", "live", 'if (fieldType === "Unconfined" || annotated) {', 'if (annotated) {'),
+    ("annotation form no longer fails", "live", 'if (fieldType === "Unconfined" || annotated) {', 'if (fieldType === "Unconfined") {'),
+    ("container field ignored", "live", "c.securityContext?.appArmorProfile?.type ?? podType", "podType"),
+    ("AppArmor rule unwired", "live", "return evaluateUnconfinedAppArmor(snap)", "return null"),
+    ("double counting allowed", "live", "alreadyCounted.has(liveFindingTarget(f))", "false"),
+    ("LimitRange kind removed", "acceptance", '"Service" | "LimitRange" | "ResourceQuota" | "Namespace"', '"Service"'),
     ("live merge dropped", "compliance", "evaluateLiveControl(item.spec.compliance.id, ctrl.id, liveSnapshot)", "null"),
     ("not-applicable dropped", "compliance", "applyNotApplicable(item.spec.compliance.id, ctrl, versionFloor)", "ctrl"),
     ("live counted in no-failure bucket", "compliance", "c.testedByLive !== true", "true"),
     ("tested count loses live", "compliance", "(c.testedByBenchmark === true || c.testedByReport === true || c.testedByLive === true)", "(c.testedByBenchmark === true || c.testedByReport === true)"),
     ("effective numerator changed", "compliance", "evaluatedPassCount + acceptedFailCount + droppedFailCount - unaccountedFailTotal", "evaluatedPassCount + acceptedFailCount + droppedFailCount + 1 - unaccountedFailTotal"),
-    ("Service dropped from acceptance targets", "compliance", '"Service",\n])\nconst RBAC_TARGET_KINDS', '])\nconst RBAC_TARGET_KINDS'),
+    ("Service dropped from acceptance targets", "compliance", '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS', '"LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS'),
     ("NSA 6.0 map shortened", "bench", '"4.1.5", "4.1.6"]', '"4.1.5"]'),
     ("NSA 8.0 map changed", "bench", '"8.0": ["3.2.1"]', '"8.0": ["3.2.2"]'),
     ("missing record no longer leaves control unchanged", "bench", "if (!ev) return control", "if (!ev) continue"),
@@ -313,7 +341,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("limitranges rbac removed", "rbac", "    resources: [limitranges]\n", "    resources: [pods]\n"),
     ("limitranges write verb", "rbac", "    resources: [limitranges]\n    verbs: [get, list]", "    resources: [limitranges]\n    verbs: [get, list, delete]"),
     ("secrets granted", "rbac", "    resources: [limitranges]\n", "    resources: [limitranges, secrets]\n"),
-    ("Service kind removed from schema", "acceptance", '"Pod", "CronJob", "Service"])', '"Pod", "CronJob"])'),
+    ("Service kind removed from schema", "acceptance", '"CronJob", "Service", "LimitRange"', '"CronJob", "LimitRange"'),
     ("hubble-relay Service rule removed", "rules", '"name": "hubble-peer"', '"name": "hubble-peer-x"'),
     ("istio-cni GID acceptance removed", "rules", '"KSV029"', '"KSV0290"'),
     ("not_applicable i18n removed", "i18n", '"compliance.framework.notEvaluatedReason.not_applicable": "Not applicable', '"compliance.framework.notEvaluatedReason.not_applicable_x": "Not applicable'),
@@ -349,6 +377,25 @@ def extra_mutations(base: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
     m3 = dict(base)
     m3["rules"] = json.dumps(d3)
     out.append(("kube-dns Service rule removed", m3))
+    d4 = copy.deepcopy(data)
+    d4["configAudit"].append({
+        "id": "configAudit:devtools:LimitRange:devtools-default-requests:bad", "scope": "namespace", "namespace": "devtools",
+        "kind": "LimitRange", "name": "devtools-default-requests", "checks": ["KSV039"], "class": "accept",
+        "reasonKey": "compliance.acceptedReason.kubeSystemCountOnlyQuota", "owner": "x", "reviewedAt": "2026-12-02",
+    })
+    m4 = dict(base)
+    m4["rules"] = json.dumps(d4)
+    out.append(("LimitRange of another namespace accepted", m4))
+    d5 = copy.deepcopy(data)
+    d5["configAudit"] = [r for r in d5["configAudit"] if r["id"] != "configAudit:istio-system:DaemonSet:istio-cni-node:ksv002-apparmor"]
+    m5 = dict(base)
+    m5["rules"] = json.dumps(d5)
+    out.append(("istio-cni KSV002 acceptance removed", m5))
+    d6 = copy.deepcopy(data)
+    d6["configAudit"] = [r for r in d6["configAudit"] if r["kind"] != "Namespace"]
+    m6 = dict(base)
+    m6["rules"] = json.dumps(d6)
+    out.append(("kube-system Namespace acceptance removed", m6))
     return out
 
 

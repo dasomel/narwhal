@@ -40,9 +40,9 @@ export const COMPLIANCE_EXCEPTIONS_DOC_ANCHOR = "docs/common/compliance-hardenin
 export const COMPLIANCE_EXCEPTIONS_DOC_URL = `https://github.com/dasomel/narwhal/blob/main/${COMPLIANCE_EXCEPTIONS_DOC_ANCHOR}`
 
 export type AcceptanceScope = "cluster" | "namespace"
-// D-ACCEPT-SERVICE-KIND: "Service" is accepted as an exact kind (KSV037 flags Services placed in kube-system);
+// D-ACCEPT-SERVICE-KIND: "Service", "LimitRange", "ResourceQuota" and "Namespace" (live controls) are accepted as an exact kind (KSV037 flags Services placed in kube-system);
 // still exact scope+namespace+name+check, no pattern. Cost: one more kind to review; escape hatch: delete the rules.
-export type WorkloadKind = "ReplicaSet" | "DaemonSet" | "StatefulSet" | "Pod" | "CronJob" | "Service"
+export type WorkloadKind = "ReplicaSet" | "DaemonSet" | "StatefulSet" | "Pod" | "CronJob" | "Service" | "LimitRange" | "ResourceQuota" | "Namespace"
 export type RbacRuleKind = "ClusterRole" | "Role"
 export type RbacBindingKind = "ClusterRoleBinding" | "RoleBinding"
 export type AcceptedReasonKey = Extract<TranslationKey, `compliance.acceptedReason.${string}`>
@@ -201,7 +201,7 @@ interface RawAcceptanceRulesFile {
   benchmark?: RawBenchmarkRuleEntry[]
 }
 
-const VALID_WORKLOAD_KINDS = new Set<string>(["ReplicaSet", "DaemonSet", "StatefulSet", "Pod", "CronJob", "Service"])
+const VALID_WORKLOAD_KINDS = new Set<string>(["ReplicaSet", "DaemonSet", "StatefulSet", "Pod", "CronJob", "Service", "LimitRange", "ResourceQuota", "Namespace"])
 const VALID_RBAC_KINDS = new Set<string>(["ClusterRole", "Role"])
 const VALID_RBAC_BINDING_KINDS = new Set<string>(["ClusterRoleBinding", "RoleBinding"])
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/

@@ -1234,11 +1234,14 @@ const COMPLIANCE_TARGET_KINDS: Readonly<Record<string, string>> = {
   clusterrolebinding: "ClusterRoleBinding",
   networkpolicy: "NetworkPolicy",
   service: "Service",
+  limitrange: "LimitRange",
+  resourcequota: "ResourceQuota",
+  namespace: "Namespace",
   configmap: "ConfigMap",
   node: "Node",
 }
 
-const CLUSTER_SCOPED_TARGET_KINDS = new Set(["ClusterRole", "ClusterRoleBinding", "Node"])
+const CLUSTER_SCOPED_TARGET_KINDS = new Set(["ClusterRole", "ClusterRoleBinding", "Node", "Namespace"])
 const WORKLOAD_TARGET_KINDS = new Set([
   "ReplicaSet",
   "DaemonSet",
@@ -1248,6 +1251,9 @@ const WORKLOAD_TARGET_KINDS = new Set([
   "CronJob",
   "Job",
   "Service",
+  "LimitRange",
+  "ResourceQuota",
+  "Namespace",
 ])
 const RBAC_TARGET_KINDS = new Set(["Role", "ClusterRole"])
 
@@ -2638,6 +2644,9 @@ function buildComplianceFrameworkData(
           missingReplicaSets,
           crbMap,
         ),
+      liveOutcome?.state === "failed"
+        ? new Set(controlEvidenceFailures(specControlMap.get(ctrl.id), evalCtx).map((f) => f.target))
+        : undefined,
     )
   })
 

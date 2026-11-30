@@ -34,6 +34,7 @@ export interface LiveObject {
     namespace?: string
     ownerReferences?: LiveOwnerRef[]
     labels?: Record<string, string>
+    annotations?: Record<string, string>
   }
 }
 
@@ -41,7 +42,12 @@ export interface LiveNamespace extends LiveObject {
   status?: { phase?: string }
 }
 
+interface LiveAppArmor {
+  type?: string
+}
+
 interface LiveSecurityContext {
+  appArmorProfile?: LiveAppArmor
   runAsGroup?: number
   fsGroup?: number
   supplementalGroups?: number[]
@@ -50,7 +56,7 @@ interface LiveSecurityContext {
 interface LiveContainer {
   name?: string
   image?: string
-  securityContext?: { runAsGroup?: number }
+  securityContext?: { runAsGroup?: number; appArmorProfile?: LiveAppArmor }
 }
 
 export interface LivePod extends LiveObject {
@@ -110,6 +116,8 @@ export type LiveDisposition =
 export const CIS_FRAMEWORK_ID = "k8s-cis-1.23"
 export const NSA_FRAMEWORK_ID = "k8s-nsa-1.0"
 export const KISA_FRAMEWORK_ID = "k8s-kisa-1.0"
+export const PSS_BASELINE_FRAMEWORK_ID = "k8s-pss-baseline-0.1"
+export const PSS_RESTRICTED_FRAMEWORK_ID = "k8s-pss-restricted-0.1"
 
 export const LIVE_CONTROL_IDS: ReadonlySet<string> = new Set([
   `${CIS_FRAMEWORK_ID}:5.3.1`,
@@ -121,6 +129,10 @@ export const LIVE_CONTROL_IDS: ReadonlySet<string> = new Set([
   `${NSA_FRAMEWORK_ID}:4.0`,
   `${NSA_FRAMEWORK_ID}:4.1`,
   `${KISA_FRAMEWORK_ID}:KISA-NET-01`,
+  // D-LIVE-APPARMOR: Trivy KSV002 only reads the annotation form; see evaluateUnconfinedAppArmor.
+  `${NSA_FRAMEWORK_ID}:1.8`,
+  `${PSS_BASELINE_FRAMEWORK_ID}:7`,
+  `${PSS_RESTRICTED_FRAMEWORK_ID}:7`,
 ])
 
 const MAX_EVIDENCE_ITEMS = 25
@@ -297,7 +309,7 @@ function evaluateNamespacesHaveNetworkPolicy(snap: LiveSnapshot): LiveOutcome {
       namespace: "",
       kind: "Namespace",
       name: n,
-      checkId: "LIVE-NP-PER-NAMESPACE",
+      checkId: "KSV038",
       message: "no NetworkPolicy in namespace",
     })),
   )
@@ -399,6 +411,57 @@ function evaluateRootGroup(snap: LiveSnapshot): LiveOutcome {
   return failed(`${byOwner.size} workload(s) set GID 0 explicitly`, Array.from(byOwner.values()))
 }
 
+// --- NSA 1.8 / PSS baseline 7 / PSS restricted 7: Unconfined AppArmor (field form) -----------------
+
+// D-LIVE-APPARMOR: trivy KSV002 flags only the annotation
+// `container.apparmor.security.beta.kubernetes.io/<c>: unconfined`; a pod or container that sets
+// `securityContext.appArmorProfile.type: Unconfined` (measured live 2026-12-01: cilium, cilium-envoy)
+// reads as KSV002 "success" although the runtime is unconfined, and PSS baseline treats Unconfined as a
+// violation in either form. This rule reads the effective profile of every running container (container
+// field, else pod field, plus the annotation) and fails on Unconfined. Cost: pods that really need
+// Unconfined must be accepted explicitly; escape hatch: remove the three ids from LIVE_CONTROL_IDS.
+const APPARMOR_ANNOTATION_PREFIX = "container.apparmor.security.beta.kubernetes.io/"
+
+function unconfinedContainers(pod: LivePod): string[] {
+  const podType = pod.spec?.securityContext?.appArmorProfile?.type
+  const annotations = pod.metadata?.annotations ?? {}
+  const out: string[] = []
+  for (const c of [...(pod.spec?.containers ?? []), ...(pod.spec?.initContainers ?? [])]) {
+    const name = c.name ?? "?"
+    const fieldType = c.securityContext?.appArmorProfile?.type ?? podType
+    const annotated = (annotations[`${APPARMOR_ANNOTATION_PREFIX}${name}`] ?? "").toLowerCase() === "unconfined"
+    if (fieldType === "Unconfined" || annotated) {
+      out.push(`${name} (${fieldType === "Unconfined" ? "field" : "annotation"})`)
+    }
+  }
+  return out
+}
+
+function evaluateUnconfinedAppArmor(snap: LiveSnapshot): LiveOutcome {
+  const err = firstListError([["pods", snap.pods]])
+  if (err) return err
+  const pods = (snap.pods as { ok: true; items: LivePod[] }).items.filter(isActivePod)
+  if (pods.length === 0) return notEvaluated("coverage_unknown", "pod list returned no running pods")
+  const byOwner = new Map<string, LiveFinding>()
+  for (const pod of pods) {
+    const hits = unconfinedContainers(pod)
+    if (hits.length === 0) continue
+    const owner = podOwner(pod)
+    const key = `${nsOf(pod)}\0${owner.kind}\0${owner.name}`
+    if (!byOwner.has(key)) {
+      byOwner.set(key, { namespace: nsOf(pod), kind: owner.kind, name: owner.name, checkId: "KSV002", message: `AppArmor Unconfined: ${hits.join(", ")}` })
+    }
+  }
+  if (byOwner.size === 0) {
+    return {
+      state: "passed",
+      label: "tested",
+      summary: `${pods.length} pods checked: no container runs with an Unconfined AppArmor profile (field at pod or container level, or annotation)`,
+    }
+  }
+  return failed(`${byOwner.size} workload(s) run with an Unconfined AppArmor profile`, Array.from(byOwner.values()))
+}
+
 // --- NSA 4.0 / 4.1: ResourceQuota / LimitRange in every namespace that runs pods -------------------
 
 function evaluatePodNamespacesHaveObject(
@@ -481,6 +544,10 @@ export function evaluateLiveControl(
       return evaluateDefaultNamespaceUnused(snap)
     case `${NSA_FRAMEWORK_ID}:1.6`:
       return evaluateRootGroup(snap)
+    case `${NSA_FRAMEWORK_ID}:1.8`:
+    case `${PSS_BASELINE_FRAMEWORK_ID}:7`:
+    case `${PSS_RESTRICTED_FRAMEWORK_ID}:7`:
+      return evaluateUnconfinedAppArmor(snap)
     case `${NSA_FRAMEWORK_ID}:4.0`:
       return evaluatePodNamespacesHaveObject(snap, snap.resourceQuotas, "ResourceQuota", "KSV040")
     case `${NSA_FRAMEWORK_ID}:4.1`:
@@ -522,6 +589,11 @@ export function demoteVacuousReportPass(frameworkId: string, control: Compliance
   }
 }
 
+/** Same target string trivy uses for a report (`<namespace>/<kind>-<name>`), for de-duplication. */
+export function liveFindingTarget(f: LiveFinding): string {
+  return `${f.namespace}/${f.kind.toLowerCase()}-${f.name}`
+}
+
 function evidenceFor(outcome: LiveOutcome, measuredAt: string): ComplianceLiveEvidence | undefined {
   if (outcome.state === "not_evaluated") return undefined
   const items =
@@ -549,11 +621,16 @@ export function applyLiveOutcome(
   outcome: LiveOutcome | null,
   measuredAt: string,
   classify: (finding: LiveFinding) => LiveDisposition,
+  alreadyCounted: ReadonlySet<string> = new Set(),
 ): ComplianceControl {
   if (!outcome) return control
   const state = control.evaluationState ?? (control.failCount > 0 ? "failed" : "not_evaluated")
 
   if (outcome.state === "failed") {
+    // A resource Trivy already failed on this control (same target) is not counted twice.
+    const fresh = outcome.findings.filter((f) => !alreadyCounted.has(liveFindingTarget(f)))
+    if (fresh.length === 0 && state === "failed") return control
+    outcome = { ...outcome, findings: fresh.length > 0 ? fresh : outcome.findings }
     let actionable = 0
     let accepted = 0
     let dropped = 0

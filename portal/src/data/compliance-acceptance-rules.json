@@ -1562,6 +1562,118 @@
       "reasonKey": "compliance.acceptedReason.metallbSpeakerNetRaw",
       "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:DaemonSet:cilium:ksv002-apparmor",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "DaemonSet",
+      "name": "cilium",
+      "checks": [
+        "KSV002"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.ciliumAppArmorUnconfined",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:DaemonSet:cilium-envoy:ksv002-apparmor",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "DaemonSet",
+      "name": "cilium-envoy",
+      "checks": [
+        "KSV002"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.ciliumAppArmorUnconfined",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:istio-system:DaemonSet:istio-cni-node:ksv002-apparmor",
+      "scope": "namespace",
+      "namespace": "istio-system",
+      "kind": "DaemonSet",
+      "name": "istio-cni-node",
+      "checks": [
+        "KSV002"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.istioCniApparmorUnconfined",
+      "owner": "istio-cni 1.30.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:LimitRange:kube-system-default-requests:ksv039-count-only",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "LimitRange",
+      "name": "kube-system-default-requests",
+      "checks": [
+        "KSV039"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCountOnlyQuota",
+      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:ResourceQuota:kube-system-object-counts:ksv040-count-only",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "ResourceQuota",
+      "name": "kube-system-object-counts",
+      "checks": [
+        "KSV040"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCountOnlyQuota",
+      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:LimitRange:kube-system-default-requests:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "LimitRange",
+      "name": "kube-system-default-requests",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemQuotaObjects",
+      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:ResourceQuota:kube-system-object-counts:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "ResourceQuota",
+      "name": "kube-system-object-counts",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemQuotaObjects",
+      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:cluster:Namespace:kube-system:live-np-per-namespace",
+      "scope": "cluster",
+      "namespace": "",
+      "kind": "Namespace",
+      "name": "kube-system",
+      "checks": [
+        "KSV038"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemNoNetworkPolicy",
+      "owner": "scripts/cluster/02-init-cluster.sh",
+      "reviewedAt": "2026-12-01"
     }
   ],
   "rbac": [

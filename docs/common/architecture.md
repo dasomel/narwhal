@@ -1,7 +1,12 @@
-# Narwhal - Platform Architecture
+# Narwhal - Cloud Native Integration & Verification Architecture
 
-Narwhal은 Vagrant VM 기반의 Kubernetes Internal Developer Platform (IDP) 클러스터 자동 구축 프로젝트입니다.
-로컬 환경에서 프로덕션 수준의 IDP 스택을 원클릭으로 프로비저닝합니다.
+Narwhal은 독립적인 Cloud Native 프로젝트 간의 통합, 호환성, 운영 동작 및 업그레이드 준비 상태를
+재현하고 검증하는 오픈소스 플랫폼입니다. Kubernetes 기반 IDP 스택은 이 통합 계약을 실행하고
+검증하기 위한 참조 환경(reference environment)이며, 프로젝트의 핵심 가치는 개별 컴포넌트의
+설치 자체가 아니라 컴포넌트 경계에서의 통합 동작을 지속적으로 검증하는 데 있습니다.
+
+Vagrant VM과 클라우드 배포는 참조 환경을 재현하는 두 가지 실행 경로입니다. 인프라 프로비저닝은
+검증 환경을 제공하며, Narwhal의 책임 범위는 선언적 구성, 통합 계약, 검증 및 운영 증거까지입니다.
 
 > 이 문서의 인프라 계층(노드 IP, kube-vip, MetalLB)은 **Vagrant 기준**입니다. 플랫폼 계층
 > (APISIX, Keycloak, ArgoCD, 스토리지 등)은 배포 대상과 무관하게 동일합니다.

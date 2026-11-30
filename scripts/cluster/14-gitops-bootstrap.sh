@@ -615,6 +615,16 @@ if ! kubectl apply -f "${CIS_MANIFEST}"; then
   echo "WARN: CIS resource seed failed; ArgoCD will retry. Phase 2 continues." >&2
 fi
 
+# D-EMPTY-NS-NETPOL (CIS 5.3.2): default-deny NetworkPolicies for the pod-less namespaces
+# default, kube-node-lease, kube-public and cilium-secrets. Bootstrap-owned because
+# AppProject/platform does not list them as destinations. Fail-closed: all four namespaces
+# exist by now (installed with the CNI in Phase 1).
+EMPTY_NS_NETPOL="/home/vagrant/scripts/cluster/empty-namespace-netpol.yaml"
+if [ ! -f "${EMPTY_NS_NETPOL}" ]; then
+  EMPTY_NS_NETPOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/empty-namespace-netpol.yaml"
+fi
+kubectl apply -f "${EMPTY_NS_NETPOL}"
+
 # D-PSA-LABELS-14 (KISA-POD-01): strict final PSA convergence pass (--require-all).
 # The earlier call in 08-3-security.sh is tolerant (no --require-all) because security-system,
 # istio-system, iam, dev, and chaos-testing do not exist yet at step 08-3. By this point every

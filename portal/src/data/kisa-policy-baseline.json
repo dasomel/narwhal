@@ -143,6 +143,7 @@
     "gitops/resources/apisix-admin-ingress-policy.yaml",
     "gitops/resources/apisix-etcd-ingress-policy.yaml",
     "gitops/resources/database-ingress-policy.yaml",
+    "gitops/resources/dev-namespace.yaml",
     "gitops/resources/gitea-ingress-policy.yaml",
     "gitops/resources/iam-ingress-policy.yaml",
     "gitops/resources/monitoring-ingress-policy.yaml",
@@ -198,6 +199,13 @@
       "name": "database-prometheus-ingress",
       "sourceManifest": "gitops/resources/database-ingress-policy.yaml",
       "specSha256": "f477774134f3e46e2be67e386c2f091dffe4c55badcdb66978102486fcd8ec76"
+    },
+    "NetworkPolicy/dev/dev-default-deny-ingress": {
+      "kind": "NetworkPolicy",
+      "namespace": "dev",
+      "name": "dev-default-deny-ingress",
+      "sourceManifest": "gitops/resources/dev-namespace.yaml",
+      "specSha256": "3ad08d81bc67e48ce580e8d22d8caa3080e676f7b8530a17d1875d3ce93faca8"
     },
     "NetworkPolicy/devtools/devtools-egress": {
       "kind": "NetworkPolicy",

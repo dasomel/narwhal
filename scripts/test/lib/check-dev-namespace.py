@@ -28,8 +28,9 @@ def main():
     gitops = ROOT / "gitops"
     resources = documents((gitops / "resources/dev-namespace.yaml").read_text())
     expected = {("Namespace", "", "dev"), ("ResourceQuota", "dev", "dev-quota"),
-                ("LimitRange", "dev", "dev-limits")}
-    assert len(resources) == 3 and {identity(doc) for doc in resources} == expected
+                ("LimitRange", "dev", "dev-limits"),
+                ("NetworkPolicy", "dev", "dev-default-deny-ingress")}
+    assert len(resources) == 4 and {identity(doc) for doc in resources} == expected
     namespace = next(doc for doc in resources if doc["kind"] == "Namespace")
     assert namespace["metadata"]["labels"]["istio.io/dataplane-mode"] == "none"
     wave = lambda doc: int(doc["metadata"].get("annotations", {}).get(WAVE, "0"))
@@ -69,7 +70,7 @@ def main():
     for key in expected:
         matches = [doc for doc in all_docs if identity(doc) == key]
         assert len(matches) == 1, (key, len(matches))
-    print("PASS: R301 one SSA owner, 3 unique objects, Namespace before quota/limits and RBAC")
+    print("PASS: R301 one SSA owner, 4 unique objects, Namespace before quota/limits and RBAC")
 
 
 if __name__ == "__main__":

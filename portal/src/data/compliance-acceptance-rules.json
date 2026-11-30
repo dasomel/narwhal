@@ -1616,7 +1616,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCountOnlyQuota",
-      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "owner": "gitops/resources/namespace-quotas.yaml, gitops/charts/narwhal-apps/templates/namespace-quotas.yaml (D-KUBE-SYSTEM-LIMITRANGE; branch feat/namespace-netpol-quota-limits)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1630,7 +1630,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCountOnlyQuota",
-      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "owner": "gitops/resources/namespace-quotas.yaml, gitops/charts/narwhal-apps/templates/namespace-quotas.yaml (D-KUBE-SYSTEM-LIMITRANGE; branch feat/namespace-netpol-quota-limits)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1644,7 +1644,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemQuotaObjects",
-      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "owner": "gitops/resources/namespace-quotas.yaml, gitops/charts/narwhal-apps/templates/namespace-quotas.yaml (D-KUBE-SYSTEM-LIMITRANGE; branch feat/namespace-netpol-quota-limits)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1658,7 +1658,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemQuotaObjects",
-      "owner": "portal/src/lib/compliance-live-controls.ts (kube-system quota objects are owned by the quota lane; see D-KUBE-SYSTEM-LIMITRANGE)",
+      "owner": "gitops/resources/namespace-quotas.yaml, gitops/charts/narwhal-apps/templates/namespace-quotas.yaml (D-KUBE-SYSTEM-LIMITRANGE; branch feat/namespace-netpol-quota-limits)",
       "reviewedAt": "2026-12-01"
     },
     {

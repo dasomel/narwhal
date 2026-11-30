@@ -80,7 +80,7 @@ function snapshot(overrides: Partial<LiveSnapshot> = {}): LiveSnapshot {
   }
 }
 
-function npReport(namespace: string, name: string): LiveObject {
+function npReport(namespace: string, name: string, withKsv038 = true): LiveObject {
   return {
     metadata: {
       namespace,
@@ -91,6 +91,7 @@ function npReport(namespace: string, name: string): LiveObject {
         "trivy-operator.resource.namespace": namespace,
       },
     },
+    report: { checks: withKsv038 ? [{ checkID: "KSV038" }] : [] },
   }
 }
 
@@ -216,6 +217,17 @@ describe("NSA 1.6 root group (GID 0)", () => {
     ])
   })
 
+  it("reports a CronJob run under the CronJob name, and a plain Job under its own name", () => {
+    const bad = { containers: [{ name: "c", securityContext: { runAsGroup: 0 } }] }
+    const out = evalOne(NSA, "1.6", snapshot({
+      pods: ok([
+        pod("x", "cis-bench-29412345-abcde", { spec: bad, owner: { kind: "Job", name: "cis-bench-29412345" } }),
+        pod("x", "migrate-abcde", { spec: bad, owner: { kind: "Job", name: "migrate" } }),
+      ]),
+    }))
+    expect(out.state === "failed" && out.findings.map((f) => `${f.kind}/${f.name}`).sort()).toEqual(["CronJob/cis-bench", "Job/migrate"])
+  })
+
   it("deduplicates pods of one controller and ignores finished pods", () => {
     const bad = { containers: [{ name: "c", securityContext: { runAsGroup: 0 } }] }
     const out = evalOne(NSA, "1.6", snapshot({
@@ -268,6 +280,16 @@ describe("NSA 2.0 / KISA-NET-01 reconciliation (no failure recorded, never teste
   it.each([[NSA, "2.0"], [KISA, "KISA-NET-01"]])("%s %s is the weaker label when every NetworkPolicy has a report", (fw, id) => {
     const out = evalOne(fw, id, snapshot())
     expect(out).toMatchObject({ state: "passed", label: "no_failure_recorded" })
+  })
+
+  it("is not evaluated, with the covered count, when a report lacks a KSV038 record (3 of 3 reports exist, 1 of 3 records)", () => {
+    const reports = ok([npReport("default", "np"), npReport("a", "np", false), npReport("b", "np", false)])
+    for (const [fw, id] of [[NSA, "2.0"], [KISA, "KISA-NET-01"]] as const) {
+      const out = evalOne(fw, id, snapshot({ networkPolicyReports: reports }))
+      expect(out).toMatchObject({ state: "not_evaluated", reason: "coverage_unknown" })
+      expect(out.state === "not_evaluated" && out.detail).toContain("1/3 NetworkPolicies")
+      expect(out.state === "not_evaluated" && out.detail).toContain("a/np")
+    }
   })
 
   it("is not evaluated when a NetworkPolicy has no report yet, or inputs are missing", () => {
@@ -577,6 +599,13 @@ describe("NSA 1.8 / PSS baseline 7 / PSS restricted 7 Unconfined AppArmor (field
     expect(evalOne(NSA, "1.8", withPods(done)).state).toBe("passed")
     expect(evalOne(PSS_B, "7", snapshot({ pods: err("boom") }))).toMatchObject({ state: "not_evaluated", reason: "coverage_unknown" })
     expect(evalOne(PSS_R, "7", snapshot({ pods: ok([]) }))).toMatchObject({ state: "not_evaluated" })
+  })
+
+  it("does not recount live findings Trivy already counted when its failure was dropped (control not failed)", () => {
+    const ctl: ComplianceControl = { id: "1.8", name: "x", severity: "Medium", passCount: 0, failCount: 0, droppedFailCount: 1, evaluationState: "not_evaluated", notEvaluatedReason: "summary_only" }
+    const out: LiveOutcome = { state: "failed", summary: "s", findings: [{ namespace: "istio-system", kind: "DaemonSet", name: "istio-cni-node", checkId: "KSV002", message: "m" }] }
+    expect(applyLiveOutcome(ctl, out, "t", () => ({ status: "actionable" }), new Set(["istio-system/daemonset-istio-cni-node"]))).toBe(ctl)
+    expect(applyLiveOutcome(ctl, out, "t", () => ({ status: "actionable" }), new Set())).toMatchObject({ evaluationState: "failed", failCount: 1 })
   })
 
   it("does not double count a resource Trivy already failed on the same target", () => {

@@ -86,7 +86,7 @@ const npReport = (namespace: string, name: string) => ({
       "trivy-operator.resource.namespace": namespace,
     },
   },
-  report: { summary: { criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0 }, checks: [] },
+  report: { summary: { criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0 }, checks: [{ checkID: "KSV038", success: true }] },
 })
 
 function ccr(id: string, controls: unknown[]) {

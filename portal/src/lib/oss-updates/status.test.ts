@@ -110,7 +110,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
       ["liveness-probe", "registry.k8s.io/sig-storage/livenessprobe:v2.17.0"],
       ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.2"],
     ]),
-    wl("kube-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.8.1"]]),
+    wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.8.1"]]),
     wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
     wl("platform-system", "apisix-ingress-controller", [["apisix-ingress-controller", "apache/apisix-ingress-controller:1.8.0"]], [["wait-apisix-admin", "busybox:1.28"]]),
     wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.1"]]),
@@ -357,7 +357,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       cves: { critical: 6, high: 99 },
     })
     expect(byName.get("metrics-server")).toMatchObject({
-      running: { version: "0.8.1", rawTag: "v0.8.1", source: "deploy/kube-system/metrics-server (metrics-server)", reason: null },
+      running: { version: "0.8.1", rawTag: "v0.8.1", source: "deploy/platform-system/metrics-server (metrics-server)", reason: null },
       drift: "in-sync",
       cves: null,
       cveReason: "no-scan-for-running",

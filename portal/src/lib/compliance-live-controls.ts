@@ -29,6 +29,8 @@ interface LiveOwnerRef {
 }
 
 export interface LiveObject {
+  /** trivy-operator ConfigAuditReport body (only present on the NetworkPolicy report list). */
+  report?: { checks?: Array<{ checkID?: string }> }
   metadata?: {
     name?: string
     namespace?: string
@@ -382,6 +384,14 @@ function podOwner(pod: LivePod): { kind: string; name: string } {
   const refs = pod.metadata?.ownerReferences ?? []
   const owner = refs.find((r) => r.controller === true) ?? refs[0]
   // Node-owned (mirror/static) pods are accepted per Pod, not per Node.
+  if (owner?.kind === "Job" && owner.name) {
+    // D-LIVE-CRONJOB-OWNER: Jobs are not listed (no RBAC), so a CronJob run is recognised by the
+    // controller-generated name `<cronjob>-<scheduled minute since epoch, 8+ digits>`; exact acceptance
+    // then matches the stable CronJob name. Cost: a hand-made Job named like that reads as a CronJob;
+    // escape hatch: it is still matched on the exact name, never a pattern.
+    const m = /^(.+)-\d{8,}$/.exec(owner.name)
+    if (m?.[1]) return { kind: "CronJob", name: m[1] }
+  }
   if (owner?.kind && owner.name && owner.kind !== "Node") return { kind: owner.kind, name: owner.name }
   return { kind: "Pod", name: nameOf(pod) }
 }
@@ -497,9 +507,11 @@ function evaluatePodNamespacesHaveObject(
 // --- NSA 2.0 / KISA-NET-01: reconciliation (weaker "no failure recorded") -------------------------
 
 // D-LIVE-RECONCILE: Trivy cannot say "this NetworkPolicy selects pods"; its KSV038 pass records are
-// vacuous. This only reconciles coverage: every API NetworkPolicy has a ConfigAuditReport and no
-// KSV038 failure exists (a failure already makes the control failed before this rule is consulted).
-// Cost: weak label, never counted as tested; a new NetworkPolicy without a report yet is not evaluated.
+// vacuous. This only reconciles coverage: every API NetworkPolicy has a ConfigAuditReport that records
+// a KSV038 check, and no KSV038 failure exists (a failure already makes the control failed before this
+// rule is consulted). A report without a KSV038 record (measured 2026-12-01: 3 of 41) is incomplete
+// coverage, not a pass. Cost: weak label, never counted as tested; a NetworkPolicy without a report or
+// KSV038 record yet is not evaluated.
 function evaluateNetworkPolicyReconciliation(snap: LiveSnapshot): LiveOutcome {
   const err = firstListError([
     ["networkpolicies", snap.networkPolicies],
@@ -509,22 +521,24 @@ function evaluateNetworkPolicyReconciliation(snap: LiveSnapshot): LiveOutcome {
   const nps = (snap.networkPolicies as { ok: true; items: LiveObject[] }).items
   if (nps.length === 0) return notEvaluated("coverage_unknown", "no NetworkPolicy objects to reconcile")
   const reported = new Set(
-    (snap.networkPolicyReports as { ok: true; items: LiveObject[] }).items.map((r) => {
-      const l = r.metadata?.labels ?? {}
-      return `${l["trivy-operator.resource.namespace"] ?? nsOf(r)}/${l["trivy-operator.resource.name"] ?? ""}`
-    }),
+    (snap.networkPolicyReports as { ok: true; items: LiveObject[] }).items
+      .filter((r) => r.report?.checks?.some((c) => c.checkID === "KSV038"))
+      .map((r) => {
+        const l = r.metadata?.labels ?? {}
+        return `${l["trivy-operator.resource.namespace"] ?? nsOf(r)}/${l["trivy-operator.resource.name"] ?? ""}`
+      }),
   )
   const unreported = nps.filter((np) => !reported.has(`${nsOf(np)}/${nameOf(np)}`))
   if (unreported.length > 0) {
     return notEvaluated(
       "coverage_unknown",
-      `${unreported.length}/${nps.length} NetworkPolicies have no ConfigAuditReport yet: ${boundedItems(unreported.map((np) => `${nsOf(np)}/${nameOf(np)}`)).join(", ")}`,
+      `incomplete scanner coverage: ${nps.length - unreported.length}/${nps.length} NetworkPolicies have a ConfigAuditReport with a KSV038 record; missing: ${boundedItems(unreported.map((np) => `${nsOf(np)}/${nameOf(np)}`)).join(", ")}`,
     )
   }
   return {
     state: "passed",
     label: "no_failure_recorded",
-    summary: `${nps.length}/${nps.length} NetworkPolicies have a scanner report and none records a KSV038 failure (selector semantics are not tested; default-deny coverage is a separate control)`,
+    summary: `${nps.length}/${nps.length} NetworkPolicies have a KSV038 scanner record and none records a KSV038 failure (selector semantics are not tested; default-deny coverage is a separate control)`,
   }
 }
 
@@ -627,10 +641,11 @@ export function applyLiveOutcome(
   const state = control.evaluationState ?? (control.failCount > 0 ? "failed" : "not_evaluated")
 
   if (outcome.state === "failed") {
-    // A resource Trivy already failed on this control (same target) is not counted twice.
+    // A resource Trivy already counted on this control (same target) is not counted twice, even when the
+    // Trivy failure was dropped and the control is therefore not "failed".
     const fresh = outcome.findings.filter((f) => !alreadyCounted.has(liveFindingTarget(f)))
-    if (fresh.length === 0 && state === "failed") return control
-    outcome = { ...outcome, findings: fresh.length > 0 ? fresh : outcome.findings }
+    if (fresh.length === 0) return control
+    outcome = { ...outcome, findings: fresh }
     let actionable = 0
     let accepted = 0
     let dropped = 0

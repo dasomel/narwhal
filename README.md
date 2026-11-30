@@ -21,7 +21,7 @@ English | [한국어](README-ko.md)
 
 > **Narwhal** - A whale inhabiting the Arctic Ocean, characterized by a single long spiral tusk growing from its head. Called the "unicorn of the sea," it provides a powerful platform in a single cluster, just like this project.
 
-**Cloud Native Integration & Verification Platform**
+## Cloud Native Integration & Verification Platform
 
 Narwhal provides a reproducible environment and an evidence-driven workflow for integrating
 independent Cloud Native projects. Its product is the integration contract and the verification

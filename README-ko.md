@@ -38,6 +38,10 @@ Narwhal은 GitOps, IAM/SSO, 서비스 메시, 관측성, 레지스트리, 스토
 > CNI, 서비스 메시, 관측성 백엔드, 아이덴티티 공급자, 스토리지 엔진, 백업 컨트롤러를
 > 재구현하는 프로젝트가 아닙니다.
 
+문제 정의, 범위, 비목표, 설계 원칙 및 현재 구현 경계는 [프로젝트 헌장](docs/common/project-charter.md)을
+참고하세요. 실제 구성과 검증 범위는 [플랫폼 아키텍처](docs/common/architecture.md) 및
+[테스트 전략](docs/common/test-strategy.md)에 정리되어 있습니다.
+
 ## 왜 Narwhal인가
 
 아래 표의 컴포넌트는 하나하나가 훌륭합니다. 비용은 개별 컴포넌트가 아니라 **그 사이의 이음매**에서

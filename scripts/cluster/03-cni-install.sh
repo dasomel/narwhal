@@ -127,10 +127,11 @@ case "${CNI_PLUGIN}" in
       # coercion); escape hatch: drop extraVolumes/extraVolumeMounts or set --shell-sock-path="".
       # D-CILIUM-RO-ROOTFS: readOnlyRootFilesystem=true on hubble-relay, hubble-ui frontend/backend and
       # cilium-operator (Trivy KSV014). Writable paths: nginx pid/temp live under the chart /tmp emptyDir,
-      # the Go binaries (relay, backend, operator) write nothing outside /var/run/cilium (emptyDir above).
+      # the Go binaries (relay, backend, operator) write nothing outside /var/run/cilium (emptyDir above,
+      # operator only) and /home/gops (relay and operator, emptyDir below).
       # Cost: a future image writing elsewhere fails at start; escape hatch: drop the four flags (the agent
       # DaemonSet is untouched). Both images set GOPS_CONFIG_DIR=/home/gops and the gops cell is fatal when
-      # it cannot create /home/gops/<pid> (live trial 2026-12-01), so relay and operator mount a 16Mi emptyDir
+      # it cannot create /home/gops/<pid> (live trial 2026-11-30), so relay and operator mount a 16Mi emptyDir
       # there; the gops diagnostics stay enabled. Helm deep-merges maps, so chart defaults (drop ALL, no privilege escalation) stay.
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \

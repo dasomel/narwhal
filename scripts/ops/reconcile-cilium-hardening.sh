@@ -191,7 +191,7 @@ apply_failed=false
 if ! "${HELM}" upgrade cilium "${WORK}/cilium" -n kube-system --version "${CILIUM_VERSION}" -f "${WORK}/merged-values.yaml"; then
   apply_failed=true
 else
-  for res in ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui; do
+  for res in ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui; do
     if ! "${KUBECTL}" -n kube-system rollout status "${res}" --timeout=180s; then
       apply_failed=true
       break

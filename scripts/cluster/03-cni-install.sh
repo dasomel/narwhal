@@ -129,7 +129,9 @@ case "${CNI_PLUGIN}" in
       # cilium-operator (Trivy KSV014). Writable paths: nginx pid/temp live under the chart /tmp emptyDir,
       # the Go binaries (relay, backend, operator) write nothing outside /var/run/cilium (emptyDir above).
       # Cost: a future image writing elsewhere fails at start; escape hatch: drop the four flags (the agent
-      # DaemonSet is untouched). Helm deep-merges maps, so chart defaults (drop ALL, no privilege escalation) stay.
+      # DaemonSet is untouched). Both images set GOPS_CONFIG_DIR=/home/gops and the gops cell is fatal when
+      # it cannot create /home/gops/<pid> (live trial 2026-12-01), so relay and operator mount a 16Mi emptyDir
+      # there; the gops diagnostics stay enabled. Helm deep-merges maps, so chart defaults (drop ALL, no privilege escalation) stay.
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \
       "${topology_args[@]+"${topology_args[@]}"}" \
@@ -151,6 +153,10 @@ case "${CNI_PLUGIN}" in
       --set "envoy.extraHostPathMounts[0].mountPropagation=HostToContainer" \
       --set hubble.relay.enabled=true \
       --set hubble.relay.securityContext.readOnlyRootFilesystem=true \
+      --set "hubble.relay.extraVolumes[0].name=gops" \
+      --set "hubble.relay.extraVolumes[0].emptyDir.sizeLimit=16Mi" \
+      --set "hubble.relay.extraVolumeMounts[0].name=gops" \
+      --set "hubble.relay.extraVolumeMounts[0].mountPath=/home/gops" \
       --set hubble.ui.enabled=true \
       --set hubble.ui.securityContext.runAsNonRoot=true \
       --set hubble.ui.securityContext.seccompProfile.type=RuntimeDefault \
@@ -175,6 +181,10 @@ case "${CNI_PLUGIN}" in
       --set "operator.extraVolumes[0].emptyDir.sizeLimit=16Mi" \
       --set "operator.extraVolumeMounts[0].name=cilium-run" \
       --set "operator.extraVolumeMounts[0].mountPath=/var/run/cilium" \
+      --set "operator.extraVolumes[1].name=gops" \
+      --set "operator.extraVolumes[1].emptyDir.sizeLimit=16Mi" \
+      --set "operator.extraVolumeMounts[1].name=gops" \
+      --set "operator.extraVolumeMounts[1].mountPath=/home/gops" \
       --set image.useDigest=false \
       --set operator.image.useDigest=false \
       --set envoy.image.useDigest=false \

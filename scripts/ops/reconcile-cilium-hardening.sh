@@ -107,6 +107,14 @@ hubble:
   relay:
     securityContext:
       readOnlyRootFilesystem: true
+    # gops cell is fatal without a writable GOPS_CONFIG_DIR (/home/gops) under a read-only rootfs.
+    extraVolumes:
+      - name: gops
+        emptyDir:
+          sizeLimit: 16Mi
+    extraVolumeMounts:
+      - name: gops
+        mountPath: /home/gops
   ui:
     securityContext:
       runAsNonRoot: true
@@ -140,9 +148,14 @@ operator:
     - name: cilium-run
       emptyDir:
         sizeLimit: 16Mi
+    - name: gops
+      emptyDir:
+        sizeLimit: 16Mi
   extraVolumeMounts:
     - name: cilium-run
       mountPath: /var/run/cilium
+    - name: gops
+      mountPath: /home/gops
 # D-CA-CILIUM-GW-OFF: match fresh bootstrap — Cilium's Gateway API controller is unused and
 # its operator Secret rule renders whenever it is enabled. Escape hatch: enabled: true.
 gatewayAPI:

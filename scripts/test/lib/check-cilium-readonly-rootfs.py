@@ -26,6 +26,19 @@ RO_FLAGS = (
     "hubble.ui.backend.securityContext.readOnlyRootFilesystem=true",
     "operator.securityContext.readOnlyRootFilesystem=true",
 )
+# Both images set GOPS_CONFIG_DIR=/home/gops and the gops cell is fatal when it cannot write there.
+GOPS_FLAGS = (
+    '--set "hubble.relay.extraVolumes[0].name=gops"',
+    '--set "hubble.relay.extraVolumes[0].emptyDir.sizeLimit=16Mi"',
+    '--set "hubble.relay.extraVolumeMounts[0].name=gops"',
+    '--set "hubble.relay.extraVolumeMounts[0].mountPath=/home/gops"',
+    '--set "operator.extraVolumes[1].name=gops"',
+    '--set "operator.extraVolumes[1].emptyDir.sizeLimit=16Mi"',
+    '--set "operator.extraVolumeMounts[1].name=gops"',
+    '--set "operator.extraVolumeMounts[1].mountPath=/home/gops"',
+)
+GOPS_VOLUME = {"name": "gops", "emptyDir": {"sizeLimit": "16Mi"}}
+GOPS_MOUNT = {"name": "gops", "mountPath": "/home/gops"}
 # (deployment template, container) -> must render readOnlyRootFilesystem=true
 TARGETS = (
     ("templates/hubble-relay/deployment.yaml", "hubble-relay"),
@@ -100,6 +113,11 @@ def _verify_render(cni_text: str, ops_text: str) -> list[str]:
                     errs.append(f"{label}: {container} lost capabilities drop ALL: {sc!r}")
                 if container == "hubble-relay" and (sc.get("runAsNonRoot") is not True or sc.get("runAsUser") != 65532):
                     errs.append(f"{label}: hubble-relay lost runAsNonRoot/65532: {sc!r}")
+                if container in ("hubble-relay", "cilium-operator"):
+                    vols = [v for v in dep["spec"]["template"]["spec"].get("volumes") or [] if v.get("name") == "gops"]
+                    mnts = [m for m in cont.get("volumeMounts") or [] if m.get("name") == "gops"]
+                    if vols != [GOPS_VOLUME] or mnts != [GOPS_MOUNT]:
+                        errs.append(f"{label}: {container} gops emptyDir mismatch: {vols!r} {mnts!r}")
                 if container == "frontend":
                     mounts = [m["mountPath"] for m in cont.get("volumeMounts") or []]
                     if "/tmp" not in mounts:
@@ -125,6 +143,9 @@ def check(texts: dict[str, str], *, render: bool = False) -> list[str]:
     for flag in RO_FLAGS:
         if f"--set {flag} " not in block:
             errors.append(f"03-cni-install.sh cilium install block missing --set {flag}")
+    for flag in GOPS_FLAGS:
+        if flag not in block:
+            errors.append(f"03-cni-install.sh cilium install block missing {flag}")
     parts = ops.split("cat > \"${WORK}/hardening-overlay.yaml\" <<'EOF'\n", 1)
     if len(parts) != 2 or "\nEOF\n" not in parts[1]:
         return [*errors, "reconcile-cilium-hardening.sh missing hardening-overlay.yaml heredoc"]
@@ -136,6 +157,12 @@ def check(texts: dict[str, str], *, render: bool = False) -> list[str]:
         "hubble.ui.backend": ((hubble.get("ui") or {}).get("backend") or {}).get("securityContext"),
         "operator": (overlay.get("operator") or {}).get("securityContext"),
     }
+    relay = hubble.get("relay") or {}
+    if relay.get("extraVolumes") != [GOPS_VOLUME] or relay.get("extraVolumeMounts") != [GOPS_MOUNT]:
+        errors.append("overlay hubble.relay lacks the gops emptyDir volume/mount")
+    op_overlay = overlay.get("operator") or {}
+    if GOPS_VOLUME not in (op_overlay.get("extraVolumes") or []) or GOPS_MOUNT not in (op_overlay.get("extraVolumeMounts") or []):
+        errors.append("overlay operator lacks the gops emptyDir volume/mount")
     for name, sc in paths.items():
         if (sc or {}).get("readOnlyRootFilesystem") is not True:
             errors.append(f"overlay {name}.securityContext.readOnlyRootFilesystem is not true")
@@ -156,12 +183,18 @@ MUTATIONS: tuple[tuple[str, str, str, str], ...] = (
     ("cni drops operator flag", "cni", "      --set operator.securityContext.readOnlyRootFilesystem=true \\\n", ""),
     ("cni flips operator flag to false", "cni", "operator.securityContext.readOnlyRootFilesystem=true", "operator.securityContext.readOnlyRootFilesystem=false"),
     ("cni drops decision comment", "cni", "D-CILIUM-RO-ROOTFS", "REMOVED-DECISION"),
-    ("ops drops relay key", "ops", "  relay:\n    securityContext:\n      readOnlyRootFilesystem: true\n", ""),
+    ("ops drops relay key", "ops", "  relay:\n    securityContext:\n      readOnlyRootFilesystem: true\n", "  relay:\n"),
     ("ops frontend key false", "ops", "            - ALL\n        readOnlyRootFilesystem: true\n    backend:", "            - ALL\n        readOnlyRootFilesystem: false\n    backend:"),
     ("ops drops backend key", "ops", "            - ALL\n        readOnlyRootFilesystem: true\noperator:", "            - ALL\noperator:"),
     ("ops drops operator key", "ops", "operator:\n  securityContext:\n    readOnlyRootFilesystem: true\n", "operator:\n"),
     ("ops drops frontend drop ALL", "ops", "    frontend:\n      securityContext:\n        capabilities:\n          drop:\n            - ALL\n", "    frontend:\n      securityContext:\n"),
     ("ops drops decision comment", "ops", "D-CILIUM-RO-ROOTFS", "REMOVED-DECISION"),
+    ("cni drops relay gops volume", "cni", '      --set "hubble.relay.extraVolumes[0].name=gops" \\\n', ""),
+    ("cni relay gops wrong path", "cni", "hubble.relay.extraVolumeMounts[0].mountPath=/home/gops", "hubble.relay.extraVolumeMounts[0].mountPath=/tmp/gops"),
+    ("cni drops operator gops mount", "cni", '      --set "operator.extraVolumeMounts[1].mountPath=/home/gops" \\\n', ""),
+    ("cni operator gops sizeLimit drifts", "cni", "operator.extraVolumes[1].emptyDir.sizeLimit=16Mi", "operator.extraVolumes[1].emptyDir.sizeLimit=32Mi"),
+    ("ops drops relay gops block", "ops", "    extraVolumes:\n      - name: gops\n        emptyDir:\n          sizeLimit: 16Mi\n    extraVolumeMounts:\n      - name: gops\n        mountPath: /home/gops\n", ""),
+    ("ops operator gops wrong path", "ops", "    - name: gops\n      mountPath: /home/gops", "    - name: gops\n      mountPath: /home/other"),
     ("reg drops R436 wiring", "reg", "check R436 ", "check R9999 "),
 )
 

@@ -3662,7 +3662,7 @@ PYEOF'
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
   # R436 (D-CILIUM-RO-ROOTFS): readOnlyRootFilesystem on hubble-relay, hubble-ui frontend/backend and cilium-operator; agent DaemonSet unchanged.
-  check R436 "hubble-relay, hubble-ui frontend/backend and cilium-operator set readOnlyRootFilesystem=true in bootstrap and reconcile overlay (other hardening keys and the agent DaemonSet unchanged); 13 mutations (D-CILIUM-RO-ROOTFS)" \
+  check R436 "hubble-relay, hubble-ui frontend/backend and cilium-operator set readOnlyRootFilesystem=true in bootstrap and reconcile overlay (other hardening keys and the agent DaemonSet unchanged); 19 mutations (D-CILIUM-RO-ROOTFS)" \
     python3 scripts/test/lib/check-cilium-readonly-rootfs.py --mutation-verify
 }
 

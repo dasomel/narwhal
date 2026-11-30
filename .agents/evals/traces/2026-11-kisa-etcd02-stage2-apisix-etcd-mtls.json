@@ -19,6 +19,8 @@
       "scripts/test/lib/check-apisix-etcd-mtls.py",
       "scripts/test/lib/test-apisix-etcd-tls-rollout.sh",
       "scripts/test/regression-check-kakao.sh",
+      "scripts/test/lib/check-etcd-operations.py",
+      "scripts/test/lib/check-round2-compliance-hardening.py",
       ".agents/evals/traces/2026-11-kisa-etcd02-stage2-apisix-etcd-mtls.json"
     ]
   },

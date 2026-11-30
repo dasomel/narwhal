@@ -3661,6 +3661,9 @@ PYEOF'
   # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
+  # R439 (D-CP-READONLY-ROOTFS): readOnlyRootFilesystem on kube-scheduler/controller-manager/apiserver/etcd kubeadm patches and kube-vip static Pod generators
+  check R439 "Control-plane static Pods read-only root filesystem (4 kubeadm patches, ops helper render/ctr/crictl health, kube-vip init/join generators with only the read-only kubeconfig mount)" \
+    python3 scripts/test/lib/check-control-plane-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

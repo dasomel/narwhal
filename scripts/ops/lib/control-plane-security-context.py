@@ -17,6 +17,12 @@ import sys
 # keeps etcd opt-in (`--component etcd`) because restarting etcd on a single node downs the API.
 # Cost: explicit `--component etcd` needed per rollout; KSV022/KSV106 fire on DAC_OVERRIDE.
 # Escape hatch: `apply-control-plane-security-context.sh --component etcd --rollback <BACKUP_DIR>`.
+# D-CP-READONLY-ROOTFS (R439): every component also gets readOnlyRootFilesystem: true. Measured 2026-12-01
+# from the live manifests: no component writes outside a mounted hostPath (apiserver audit-log, etcd-data,
+# controller-manager flexvolume-dir); scheduler/controller-manager/apiserver pass explicit cert files so none
+# falls back to a self-signed --cert-dir under /var/run/kubernetes.
+# Cost: a component that writes to its image layer (e.g. /tmp) crash-loops; escape hatch is the script's
+# automatic restore from the node backup, or `--rollback <BACKUP_DIR>`.
 COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'etcd', 'kube-apiserver')
 # D-CP-APISERVER-FILECAP + D-CP-ETCD-DAC: kube-apiserver keeps NET_BIND_SERVICE because its v1.35.7
 # image binary carries cap_net_bind_service=ep (getcap, 2026-11-28); etcd keeps DAC_OVERRIDE for
@@ -60,6 +66,13 @@ def expected_pod_doc(before, component):
     else:
         assert ape is False, f'conflicting allowPrivilegeEscalation on {component}: {ape}'
 
+    # D-CP-READONLY-ROOTFS: a pre-set false is a conflict, never silently flipped.
+    rofs = sc.get('readOnlyRootFilesystem')
+    if rofs is None:
+        sc['readOnlyRootFilesystem'] = True
+    else:
+        assert rofs is True, f'conflicting readOnlyRootFilesystem on {component}: {rofs}'
+
     caps = sc.setdefault('capabilities', {})
     assert isinstance(caps, dict), f'{component} capabilities must be a mapping'
     added = caps.get('add')
@@ -89,6 +102,7 @@ def render(src, dst, component):
         expr = r'''
         .spec.securityContext.seccompProfile = {"type": "RuntimeDefault"} |
         (.spec.containers[] | select(.name == strenv(COMP)) | .securityContext.allowPrivilegeEscalation) = false |
+        (.spec.containers[] | select(.name == strenv(COMP)) | .securityContext.readOnlyRootFilesystem) = true |
         (.spec.containers[] | select(.name == strenv(COMP)) | .securityContext.capabilities.drop) = ["ALL"]
         '''
         if ADD_CAPS.get(component):
@@ -138,6 +152,7 @@ def crictl_health(inspect_path, component, old_cid, expected_path):
     needs_sc_check = bool(
         exp_pod_sc.get('seccompProfile')
         or 'allowPrivilegeEscalation' in exp_sc
+        or 'readOnlyRootFilesystem' in exp_sc
         or 'capabilities' in exp_sc
     )
     if not needs_sc_check:
@@ -173,6 +188,16 @@ def crictl_health(inspect_path, component, old_cid, expected_path):
         if isinstance(cri_sc, dict):
             assert cri_sc.get('no_new_privs') is True, (
                 f'{component} CRI security_context.no_new_privs is not true'
+            )
+
+    if exp_sc.get('readOnlyRootFilesystem') is True:
+        if isinstance(runtime_spec, dict):
+            assert (runtime_spec.get('root') or {}).get('readonly') is True, (
+                f'{component} runtimeSpec.root.readonly is not true'
+            )
+        if isinstance(cri_sc, dict):
+            assert cri_sc.get('readonly_rootfs') is True, (
+                f'{component} CRI security_context.readonly_rootfs is not true'
             )
 
     exp_caps = exp_sc.get('capabilities') or {}
@@ -235,6 +260,8 @@ def ctr_health(inspect_path, component, old_cid, expected_path):
     exp_caps = exp_sc.get('capabilities') or {}
     if exp_sc.get('allowPrivilegeEscalation') is False:
         assert process.get('noNewPrivileges') is True, f'{component} noNewPrivileges is not true'
+    if exp_sc.get('readOnlyRootFilesystem') is True:
+        assert (spec.get('root') or {}).get('readonly') is True, f'{component} ctr spec root.readonly is not true'
     if exp_caps.get('drop') == ['ALL']:
         want = sorted('CAP_' + str(c).upper() for c in (exp_caps.get('add') or []))
         caps = process.get('capabilities') or {}
@@ -280,6 +307,10 @@ def health(pod_path, node, component, old_uid, expected_path):
     if 'allowPrivilegeEscalation' in exp_sc:
         assert act_sc.get('allowPrivilegeEscalation') is exp_sc['allowPrivilegeEscalation'], (
             f'{component} live allowPrivilegeEscalation mismatch'
+        )
+    if 'readOnlyRootFilesystem' in exp_sc:
+        assert act_sc.get('readOnlyRootFilesystem') is exp_sc['readOnlyRootFilesystem'], (
+            f'{component} live readOnlyRootFilesystem mismatch'
         )
     if 'capabilities' in exp_sc:
         assert act_sc.get('capabilities') == exp_sc['capabilities'], (

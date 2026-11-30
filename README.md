@@ -90,7 +90,7 @@ count — is how this project is maintained.
 |---|---|
 | Activity | Active development since 2026-02-08; see the [commit history](https://github.com/dasomel/narwhal/commits/main/) and [CHANGELOG](CHANGELOG.md) |
 | Verification | 51-check regression suite runs in CI on every push, plus cluster, SSO, backup and network-isolation test scripts |
-| Integration knowledge | [440 documented incidents](docs/common/lessons-log.md), newest first, each with a discriminator |
+| Integration knowledge | [Documented incidents](docs/common/lessons-log.md), newest first, each with a discriminator |
 | Deployment targets | Vagrant (ARM64) · Kakao Cloud (AMD64) · fully air-gapped |
 | Offline install | 104 container images, 27 Helm charts, binaries, remote manifests and OS packages, bundled per architecture |
 | Integrated components | 35 GitOps-managed applications |
@@ -347,7 +347,7 @@ breaks — the practice that keeps fixed defects from returning silently.
 
 Not every incident becomes its own CI check: many are covered by a shared check, and some are only
 observable against a live cluster, so they live in the cluster or SSO suites instead. The count
-differs from 440 for that reason, not because the rest were forgotten.
+differs from the incident count for that reason, not because the rest were forgotten.
 
 ## Air-Gapped Installation
 

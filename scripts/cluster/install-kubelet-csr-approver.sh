@@ -22,7 +22,9 @@ package="$(chart kubelet-csr-approver)"
 # D3: apply the same Helm-rendered objects Argo CD will adopt without creating
 # a separate Helm release. Cost: bootstrap cannot use Helm rollback. Escape
 # hatch: revert the GitOps Application after rolling back serving TLS.
-helm template kubelet-csr-approver "$package" --namespace kube-system \
+# D-NSA-112-CSR-NS: runs in platform-system, not kube-system (NSA 1.12 / KSV037).
+kubectl create namespace platform-system --dry-run=client -o yaml | kubectl apply -f -
+helm template kubelet-csr-approver "$package" --namespace platform-system \
   --skip-tests -f "$tmp/values" > "$tmp/objects"
 kubectl apply --server-side --field-manager=narwhal-bootstrap -f "$tmp/objects"
-kubectl -n kube-system rollout status deploy/kubelet-csr-approver --timeout=300s
+kubectl -n platform-system rollout status deploy/kubelet-csr-approver --timeout=300s

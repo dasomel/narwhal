@@ -160,9 +160,9 @@ openssl x509 -in "$work/ca.pem" -noout
 
 if [[ "$target" == true ]]; then
   if [[ "$dry_run" == false ]]; then
-    kube -n kube-system rollout status deploy/kubelet-csr-approver --timeout="${timeout}s"
+    kube -n platform-system rollout status deploy/kubelet-csr-approver --timeout="${timeout}s"
   fi
-  kube -n kube-system get deploy kubelet-csr-approver -o json > "$work/approver.json"
+  kube -n platform-system get deploy kubelet-csr-approver -o json > "$work/approver.json"
   env_values='.spec.template.spec.containers[] | select(.name == "kubelet-csr-approver") | .env[]'
   name_regex=$(jq -er "$env_values | select(.name == \"PROVIDER_REGEX\") | .value" "$work/approver.json")
   prefixes=$(jq -er "$env_values | select(.name == \"PROVIDER_IP_PREFIXES\") | .value" "$work/approver.json")

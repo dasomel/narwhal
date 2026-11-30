@@ -625,7 +625,7 @@ if should_run "core"; then
     fail "CoreDNS forward rule: ${DOMAIN} MISSING"
   fi
 
-  check_ready "deployment" "kube-system" "metrics-server" "metrics-server"
+  check_ready "deployment" "platform-system" "metrics-server" "metrics-server"
   check_ready "deployment" "kube-system" "csi-nfs-controller" "csi-nfs-controller"
 
   # CSI NFS node agents

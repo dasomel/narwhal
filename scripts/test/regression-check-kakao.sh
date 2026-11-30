@@ -3664,6 +3664,9 @@ PYEOF'
   # R437 (lane NP, D-EMPTY-NS-NETPOL, D-DEV-NETPOL): CIS 5.3.2 / NSA 4.0 / NSA 4.1 namespace guardrails.
   check R437 "Every namespace carries a NetworkPolicy and every pod-bearing namespace a count + compute ResourceQuota (DaemonSet namespaces sized for MAX_NODES = 15) and LimitRange: default-deny for the pod-less default/kube-node-lease/kube-public and cilium-secrets (applied only when that namespace exists; default keeps DNS egress only) and ingress default-deny for dev; mutations rejected (D-EMPTY-NS-NETPOL, D-DEV-NETPOL)" \
     python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify
+  # R441 (D-NSA-112-CSR-NS, D-NSA-112-MS-NS): NSA 1.12 / KSV037 flags every workload and Service in kube-system; metrics-server and kubelet-csr-approver move to platform-system.
+  check R441 "metrics-server and kubelet-csr-approver run in platform-system (GitOps destination + Role, bootstrap installer, serving-TLS rollout, rewritten upstream manifest with the auth-reader RoleBinding kept in kube-system), scripts/ops/move-system-addons.sh dry-run/apply/idempotent/rollback against a stateful kubectl stub; mutations rejected (D-NSA-112-CSR-NS, D-NSA-112-MS-NS)" \
+    python3 scripts/test/lib/check-move-system-addons.py --mutation-verify
 }
 
 #=========================================

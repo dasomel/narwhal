@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.1.38",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.1.38",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/README.md",
+      "gitops/README-ko.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "VERSIONS.md",
+      "SECURITY.md",
+      "docs/common/compatibility-matrix.md",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "portal/src/data/oss-versions.generated.json",
+      ".agents/evals/traces/2026-11-portal-pin-1.1.38.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: every place the previous pin commit c266e85b bumped now moves 1.1.37 -> 1.1.38; no portal code changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The GitOps chart still pinned 1.1.37 after tag portal/v1.1.38 was published on 96c69d7a (#867, #869, #870).",
+      "evidence": [
+        "test:grep narwhal-portal:1.1.37 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> 1 match before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Mirrored the file set of c266e85b; image-digests.tsv row 1.1.38 sha256:01f257464481cdfee2afbe8d5d1897b481cced749c3e3b273d6f83504d6849cd recorded 2026-11-30T02:24:21Z (crane digest and cosign verify by the orchestrator); oss-versions.generated.json regenerated."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the orchestrator host; nothing applied to a cluster.",
+      "summary": "Version consistency, generated data, validation and the full static suite pass.",
+      "evidence": [
+        "test:make test -> passed 539   failed 0",
+        "test:make validate, check-version-consistency.sh, gen-oss-versions.mjs --check -> exit 0",
+        "test:crane digest ghcr.io/dasomel/narwhal-portal:1.1.38 -> sha256:01f257464481cdfee2afbe8d5d1897b481cced749c3e3b273d6f83504d6849cd at 2026-11-30T02:24:21Z after publish run 46340038421; cosign verify --key scripts/airgap/keys/cosign.pub -> verified (orchestrator)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The pin is in GitOps and consistent across docs and air-gap lists. Live rollout, in-cluster image verification and SSO checks happen after merge and are not claimed here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin only)."
+    }
+  ]
+}

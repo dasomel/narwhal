@@ -106,7 +106,7 @@ def _assert_container_sc(sc: dict, where: str, errs: list[str], require_ro_rootf
         if sc.get("readOnlyRootFilesystem") is not True:
             errs.append(f"{where}: securityContext.readOnlyRootFilesystem must be true")
     elif sc.get("readOnlyRootFilesystem") is True:
-        errs.append(f"{where}: readOnlyRootFilesystem must stay unset (stock image re-augments at start)")
+        errs.append(f"{where}: readOnlyRootFilesystem must be unset")
 
 
 def _assert_tmp_mount(pod_spec: dict, container: dict, where: str, errs: list[str]) -> None:
@@ -238,12 +238,20 @@ def check(sh_text: str, cr_text: str, run_stub: bool = True) -> list[str]:
     gitops_cr = _load_gitops_cr(cr_text)
     boot_sc = boot_cr["spec"]["unsupported"]["podTemplate"]["spec"]["containers"][0].get("securityContext")
     gitops_sc = gitops_cr["spec"]["unsupported"]["podTemplate"]["spec"]["containers"][0].get("securityContext")
-    _assert_container_sc(boot_sc, "11-keycloak.sh:keycloak-cr", errs)
-    _assert_container_sc(gitops_sc, "keycloak-cr.yaml", errs)
+    # D-KC-ROFS (R438): the CR container is read-only too; the writable paths are pinned in R438.
+    _assert_container_sc(boot_sc, "11-keycloak.sh:keycloak-cr", errs, require_ro_rootfs=True)
+    _assert_container_sc(gitops_sc, "keycloak-cr.yaml", errs, require_ro_rootfs=True)
     if boot_sc != gitops_sc:
         errs.append(f"Keycloak CR securityContext parity mismatch: bootstrap={boot_sc!r} vs gitops={gitops_sc!r}")
 
     return errs
+
+
+def _replace_last(text: str, old: str, new: str) -> str:
+    # D-KC-ROFS: the seed initContainer carries the same securityContext lines and comes first in the
+    # file, so a mutation must hit the LAST occurrence (the keycloak container) to prove the check reads it.
+    head, sep, tail = text.rpartition(old)
+    return head + new + tail
 
 
 def main() -> int:
@@ -265,8 +273,10 @@ def main() -> int:
             ('"drop": ["ALL"]', '"drop": []'),
             ("            securityContext:\n              allowPrivilegeEscalation: false", "            securityContext:\n              allowPrivilegeEscalation: true"),
             ("              runAsUser: 1000", "              runAsUser: 0"),
+            ("              readOnlyRootFilesystem: true\n", ""),
         ]
         cr_mutations = [
+            ("              readOnlyRootFilesystem: true\n", ""),
             ("            securityContext:\n              allowPrivilegeEscalation: false", "            securityContext:\n              allowPrivilegeEscalation: true"),
             ("              runAsNonRoot: true", "              runAsNonRoot: false"),
             ("              capabilities:\n                drop:\n                  - ALL", "              capabilities:\n                drop: []"),
@@ -274,13 +284,13 @@ def main() -> int:
         caught = 0
         for old, new in sh_mutations:
             assert old in sh_text, f"missing in 11-keycloak.sh: {old!r}"
-            if not check(sh_text.replace(old, new, 1), cr_text, run_stub=False):
+            if not check(_replace_last(sh_text, old, new), cr_text, run_stub=False):
                 print(f"mutation survived (11-keycloak.sh): {old!r}", file=sys.stderr)
                 return 1
             caught += 1
         for old, new in cr_mutations:
             assert old in cr_text, f"missing in keycloak-cr.yaml: {old!r}"
-            if not check(sh_text, cr_text.replace(old, new, 1), run_stub=False):
+            if not check(sh_text, _replace_last(cr_text, old, new), run_stub=False):
                 print(f"mutation survived (keycloak-cr.yaml): {old!r}", file=sys.stderr)
                 return 1
             caught += 1

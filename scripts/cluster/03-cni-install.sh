@@ -125,6 +125,14 @@ case "${CNI_PLUGIN}" in
       # disables shell, and keeping it preserves cilium-operator-generic shell / sysdump).
       # Cost: 16Mi-bounded pod-local emptyDir (sizeLimit also avoids Helm --set emptyDir={} list
       # coercion); escape hatch: drop extraVolumes/extraVolumeMounts or set --shell-sock-path="".
+      # D-CILIUM-RO-ROOTFS: readOnlyRootFilesystem=true on hubble-relay, hubble-ui frontend/backend and
+      # cilium-operator (Trivy KSV014). Writable paths: nginx pid/temp live under the chart /tmp emptyDir,
+      # the Go binaries (relay, backend, operator) write nothing outside /var/run/cilium (emptyDir above,
+      # operator only) and /home/gops (relay and operator, emptyDir below).
+      # Cost: a future image writing elsewhere fails at start; escape hatch: drop the four flags (the agent
+      # DaemonSet is untouched). Both images set GOPS_CONFIG_DIR=/home/gops and the gops cell is fatal when
+      # it cannot create /home/gops/<pid> (live trial 2026-11-30), so relay and operator mount a 16Mi emptyDir
+      # there; the gops diagnostics stay enabled. Helm deep-merges maps, so chart defaults (drop ALL, no privilege escalation) stay.
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \
       "${topology_args[@]+"${topology_args[@]}"}" \
@@ -145,11 +153,18 @@ case "${CNI_PLUGIN}" in
       --set "envoy.extraHostPathMounts[0].readOnly=false" \
       --set "envoy.extraHostPathMounts[0].mountPropagation=HostToContainer" \
       --set hubble.relay.enabled=true \
+      --set hubble.relay.securityContext.readOnlyRootFilesystem=true \
+      --set "hubble.relay.extraVolumes[0].name=gops" \
+      --set "hubble.relay.extraVolumes[0].emptyDir.sizeLimit=16Mi" \
+      --set "hubble.relay.extraVolumeMounts[0].name=gops" \
+      --set "hubble.relay.extraVolumeMounts[0].mountPath=/home/gops" \
       --set hubble.ui.enabled=true \
       --set hubble.ui.securityContext.runAsNonRoot=true \
       --set hubble.ui.securityContext.seccompProfile.type=RuntimeDefault \
       --set "hubble.ui.frontend.securityContext.capabilities.drop[0]=ALL" \
+      --set hubble.ui.frontend.securityContext.readOnlyRootFilesystem=true \
       --set "hubble.ui.backend.securityContext.capabilities.drop[0]=ALL" \
+      --set hubble.ui.backend.securityContext.readOnlyRootFilesystem=true \
       --set "ipam.operator.clusterPoolIPv4PodCIDRList[0]=${POD_NETWORK_CIDR}" \
       --set ipam.operator.clusterPoolIPv4MaskSize=24 \
       --set gatewayAPI.enabled=false \
@@ -159,6 +174,7 @@ case "${CNI_PLUGIN}" in
       --set operator.resources.requests.cpu=50m \
       --set operator.resources.requests.memory=128Mi \
       --set operator.resources.limits.memory=512Mi \
+      --set operator.securityContext.readOnlyRootFilesystem=true \
       --set operator.podSecurityContext.runAsNonRoot=true \
       --set operator.podSecurityContext.runAsUser=10100 \
       --set operator.podSecurityContext.runAsGroup=10100 \
@@ -166,6 +182,10 @@ case "${CNI_PLUGIN}" in
       --set "operator.extraVolumes[0].emptyDir.sizeLimit=16Mi" \
       --set "operator.extraVolumeMounts[0].name=cilium-run" \
       --set "operator.extraVolumeMounts[0].mountPath=/var/run/cilium" \
+      --set "operator.extraVolumes[1].name=gops" \
+      --set "operator.extraVolumes[1].emptyDir.sizeLimit=16Mi" \
+      --set "operator.extraVolumeMounts[1].name=gops" \
+      --set "operator.extraVolumeMounts[1].mountPath=/home/gops" \
       --set image.useDigest=false \
       --set operator.image.useDigest=false \
       --set envoy.image.useDigest=false \

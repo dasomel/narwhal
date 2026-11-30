@@ -4,7 +4,7 @@
 Verifies:
 1. ArgoCD 6 stateless workloads in scripts/cluster/13-argocd.sh patch pod+container(+initContainer)
    to UID/GID 10100 (argocd-redis stays untouched).
-2. kube-system/metrics-server in scripts/cluster/04-addons.sh moves runAsUser 1000 -> 10100 and sets
+2. platform-system/metrics-server in scripts/cluster/04-addons.sh moves runAsUser 1000 -> 10100 and sets
    runAsGroup 10100 inside the single D10 JSON patch.
 3. iam/keycloak-operator in scripts/cluster/11-keycloak.sh runs as 10100:10100 (pod + container),
    while the Keycloak CR stays at 1000.
@@ -83,7 +83,7 @@ def _check_argocd(text: str, errs: list[str]) -> None:
 
 
 def _check_addons(text: str, errs: list[str]) -> None:
-    m = re.search(r"kubectl patch deployment metrics-server -n kube-system --type='json' -p='(\[.*?\])'", text, re.S)
+    m = re.search(r"kubectl patch deployment metrics-server -n platform-system --type='json' -p='(\[.*?\])'", text, re.S)
     if not m:
         errs.append("04-addons.sh missing metrics-server JSON patch")
         return
@@ -227,7 +227,7 @@ def _check_acceptances(rules_text: str, i18n_text: str, doc_text: str, errs: lis
         if r.get("namespace") == "devtools" and r.get("name", "").startswith("argocd-") and r.get("name") != "argocd-redis":
             if any(c in (r.get("checks") or []) for c in ("KSV020", "KSV021")):
                 errs.append(f"stateless {target} must not accept KSV020/KSV021")
-        if target in {("kube-system", "ReplicaSet", "metrics-server"), ("iam", "ReplicaSet", "keycloak-operator")} or r.get("name") == "waypoint":
+        if target in {("kube-system", "ReplicaSet", "metrics-server"), ("platform-system", "ReplicaSet", "metrics-server"), ("iam", "ReplicaSet", "keycloak-operator")} or r.get("name") == "waypoint":
             errs.append(f"stateless {target} must not be in acceptance rules")
     summary = f"{len(rules)} Config Audit rules across {len({(r['namespace'], r['kind'], r['name']) for r in rules})} workloads"
     if summary not in doc_text:

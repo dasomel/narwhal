@@ -38,6 +38,7 @@ EXPECTED_CLUSTERROLE_RULES: set[RuleTuple] = {
         frozenset(),
     ),
     (frozenset({""}), frozenset({"resourcequotas"}), frozenset({"get", "list"}), frozenset()),
+    (frozenset({""}), frozenset({"limitranges"}), frozenset({"get", "list"}), frozenset()),
     (frozenset({"storage.k8s.io"}), frozenset({"storageclasses"}), frozenset({"get", "list"}), frozenset()),
     (frozenset({""}), frozenset({"pods/log"}), frozenset({"get"}), frozenset()),
     (frozenset({"policy"}), frozenset({"poddisruptionbudgets"}), frozenset({"get", "list", "watch"}), frozenset()),
@@ -176,6 +177,11 @@ def _core_workloads_rule(docs: list[dict]) -> dict:
     return next(r for r in cr["rules"] if "" in r.get("apiGroups", []) and "nodes" in r.get("resources", []))
 
 
+def _limitranges_rule(docs: list[dict]) -> dict:
+    cr = next(d for d in docs if d.get("kind") == "ClusterRole" and (d.get("metadata") or {}).get("name") == "narwhal-portal")
+    return next(r for r in cr["rules"] if "limitranges" in r.get("resources", []))
+
+
 def _crd_rule(docs: list[dict]) -> dict:
     cr = next(d for d in docs if d.get("kind") == "ClusterRole" and (d.get("metadata") or {}).get("name") == "narwhal-portal")
     return next(r for r in cr["rules"] if "apiextensions.k8s.io" in r.get("apiGroups", []))
@@ -218,6 +224,8 @@ MUTATIONS = [
     "watch verb added to ciliumnetworkpolicies",
     "ciliumclusterwidenetworkpolicies removed from cilium.io rule",
     "extra resource ciliumendpoints in cilium.io rule",
+    "limitranges rule removed",
+    "watch verb added to limitranges",
 ]
 
 
@@ -287,6 +295,10 @@ def mutate(name: str, base_docs: list[dict], base_doc_text: str) -> tuple[list[d
         _group_rule(docs, "cilium.io")["resources"].remove("ciliumclusterwidenetworkpolicies")
     elif name == "extra resource ciliumendpoints in cilium.io rule":
         _group_rule(docs, "cilium.io")["resources"].append("ciliumendpoints")
+    elif name == "limitranges rule removed":
+        cr["rules"].remove(_limitranges_rule(docs))
+    elif name == "watch verb added to limitranges":
+        _limitranges_rule(docs)["verbs"].append("watch")
     return docs, doc_text
 
 

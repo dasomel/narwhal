@@ -9,8 +9,7 @@ Pins:
    bundle is present.
 2. iam/keycloak-operator (11-keycloak.sh): strategic patch sets
    readOnlyRootFilesystem=true, tmp emptyDir volume and /tmp volumeMount; idempotent
-   on re-run and when volumes already exist; Keycloak StatefulSet CR stays without
-   readOnlyRootFilesystem in both 11-keycloak.sh and keycloak-cr.yaml.
+   on re-run and when volumes already exist. The Keycloak StatefulSet CR is covered by R438.
 """
 import argparse
 import copy
@@ -195,11 +194,7 @@ def _verify_keycloak(root: Path, keycloak_sh: str, keycloak_cr: str, run_stub: b
     patch_spec = patch_obj["spec"]["template"]["spec"]
     _assert_operator_hardened(patch_spec, patch_spec["containers"][0], "11-keycloak.sh patch")
 
-    # Keycloak StatefulSet CR stays without readOnlyRootFilesystem (re-augments at start).
-    for label, cr in (("11-keycloak.sh CR", _extract_keycloak_cr_heredoc(keycloak_sh)),
-                      ("keycloak-cr.yaml", _load_gitops_keycloak_cr(keycloak_cr))):
-        kc_sc = cr["spec"]["unsupported"]["podTemplate"]["spec"]["containers"][0].get("securityContext") or {}
-        assert "readOnlyRootFilesystem" not in kc_sc, f"{label}: Keycloak StatefulSet must not set readOnlyRootFilesystem"
+    # The Keycloak StatefulSet CR is read-only too since D-KC-ROFS; R438 owns that contract.
 
     if not run_stub:
         return
@@ -307,8 +302,6 @@ def mutation_verify(root: Path) -> int:
         ("keycloak_sh", '"readOnlyRootFilesystem": true', '"readOnlyRootFilesystem": false'),
         ("keycloak_sh", '"mountPath": "/tmp"', '"mountPath": "/var/tmp"'),
         ("keycloak_sh", '"name": "tmp"', '"name": "other"'),
-        ("keycloak_sh", "              runAsUser: 1000\n              runAsGroup: 10100\n              capabilities:", "              runAsUser: 1000\n              runAsGroup: 10100\n              readOnlyRootFilesystem: true\n              capabilities:"),
-        ("keycloak_cr", "              runAsUser: 1000\n              runAsGroup: 10100\n              capabilities:", "              runAsUser: 1000\n              runAsGroup: 10100\n              readOnlyRootFilesystem: true\n              capabilities:"),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         fixture = Path(tmp)

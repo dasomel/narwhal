@@ -561,8 +561,8 @@ make validate  # Vagrantfile + yq 검증
 ## Namespace Topology
 
 ```text
-kube-system          Cilium, Hubble, CoreDNS, CSI-NFS, metrics-server, nfs-quota-agent
-platform-system      CloudNative-PG Operator, MetalLB, APISIX, cert-manager, Kyverno
+kube-system          Cilium, Hubble, CoreDNS, CSI-NFS, nfs-quota-agent
+platform-system      CloudNative-PG Operator, MetalLB, APISIX, cert-manager, Kyverno, metrics-server, kubelet-csr-approver
 istio-system         Istio control plane (istiod, istio-cni, ztunnel)
 iam                  Keycloak, OAuth2-Proxy
 devtools             ArgoCD, Gitea + Valkey, Harbor, Headlamp

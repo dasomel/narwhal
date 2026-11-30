@@ -51,6 +51,38 @@ REQUIRED_CNI_FLAGS = (
     "--set operator.podSecurityContext.runAsGroup=10100",
 )
 
+# D-LIVE-CONTROLS lane rules (2026-12-01, KSV014/KSV037 placement) are pinned by R433; only these exact ids are skipped here.
+LIVE_CONTROLS_RULE_IDS = frozenset({
+    "configAudit:chaos-testing:DaemonSet:chaos-daemon:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-core:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-jobservice:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-nginx:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-portal:ksv014-chart",
+    "configAudit:devtools:ReplicaSet:harbor-registry:ksv014-chart",
+    "configAudit:devtools:StatefulSet:harbor-redis:ksv014-chart",
+    "configAudit:kube-system:DaemonSet:cilium:ksv014-chart",
+    "configAudit:kube-system:DaemonSet:cilium-envoy:ksv014-chart",
+    "configAudit:kube-system:DaemonSet:cilium:ksv037-kube-system",
+    "configAudit:kube-system:DaemonSet:cilium-envoy:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:cilium-operator:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:hubble-relay:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:hubble-ui:ksv037-kube-system",
+    "configAudit:kube-system:Service:hubble-relay:ksv037-kube-system",
+    "configAudit:kube-system:Service:hubble-ui:ksv037-kube-system",
+    "configAudit:kube-system:Service:hubble-peer:ksv037-kube-system",
+    "configAudit:kube-system:Service:cilium-envoy:ksv037-kube-system",
+    "configAudit:kube-system:Pod:kube-vip-narwhal-master-1:ksv037-kube-system",
+    "configAudit:kube-system:ReplicaSet:coredns:ksv037-kube-system",
+    "configAudit:kube-system:Service:kube-dns:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-coredns:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-controller-manager:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-etcd:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-scheduler:ksv037-kube-system",
+    "configAudit:kube-system:Service:prometheus-stack-kube-prom-kubelet:ksv037-kube-system",
+    "configAudit:kube-system:LimitRange:kube-system-default-requests:ksv037-kube-system",
+    "configAudit:kube-system:ResourceQuota:kube-system-object-counts:ksv037-kube-system",
+})
+
 EXPECTED_RULES = {
     ("kube-system", "DaemonSet", "cilium", "accept"): {
         "KSV001", "KSV005", "KSV009", "KSV012", "KSV020", "KSV021",
@@ -339,7 +371,12 @@ exit 0
             errs.append(f"merged envoy.extraHostPathMounts missing bpf-maps: {mounts!r}")
 
         hubble = merged.get("hubble") or {}
-        if hubble.get("relay") != {"enabled": True}:
+        if hubble.get("relay") != {
+            "enabled": True,
+            "securityContext": {"readOnlyRootFilesystem": True},
+            "extraVolumes": [{"name": "gops", "emptyDir": {"sizeLimit": "16Mi"}}],
+            "extraVolumeMounts": [{"name": "gops", "mountPath": "/home/gops"}],
+        }:
             errs.append(f"merged hubble.relay dropped: {hubble.get('relay')!r}")
         ui = hubble.get("ui") or {}
         if ui.get("enabled") is not True:
@@ -377,7 +414,7 @@ exit 0
             if "--dry-run=server" in helm_log_apply or "--reuse-values" in helm_log_apply:
                 errs.append(f"reconcile-cilium-hardening.sh --apply passed forbidden flags: {helm_log_apply!r}")
             k_log = kubectl_calls.read_text(encoding="utf-8") if kubectl_calls.is_file() else ""
-            for target in ("ds/cilium", "ds/cilium-envoy", "deploy/cilium-operator", "deploy/hubble-ui"):
+            for target in ("ds/cilium", "ds/cilium-envoy", "deploy/cilium-operator", "deploy/hubble-relay", "deploy/hubble-ui"):
                 if f"-n kube-system rollout status {target}" not in k_log:
                     errs.append(f"reconcile-cilium-hardening.sh --apply did not wait for {target}")
 
@@ -446,6 +483,8 @@ def check(texts: dict[str, str], *, render_helm: bool = False, run_ops_behavior:
     rules = json.loads(texts["accepted"])["configAudit"]
     found: dict[tuple[str, str, str, str], set[str]] = {}
     for r in rules:
+        if r["id"] in LIVE_CONTROLS_RULE_IDS:
+            continue
         key = (r["namespace"], r["kind"], r["name"], r["class"])
         if key in EXPECTED_RULES:
             found[key] = set(r["checks"])
@@ -496,7 +535,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("ops helper apply ignores missing bpffs", "ops", 'aborting before disabling bpf.autoMount" >&2\n    exit 1', 'aborting before disabling bpf.autoMount" >&2\n    true'),
     ("ops helper uses --reuse-values", "ops", ' -f "${WORK}/merged-values.yaml"', ' --reuse-values -f "${WORK}/merged-values.yaml"'),
     ("ops helper skips unified diff in dry-run", "ops", 'diff -u "${WORK}/live-values.yaml" "${WORK}/merged-values.yaml"', 'true'),
-    ("ops helper drops hubble-ui rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator'),
+    ("ops helper drops hubble-ui rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay'),
+    ("ops helper drops hubble-relay rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui'),
     ("ops helper drops exact helm rollback command", "ops", '  helm rollback cilium ${PREV_REV} -n kube-system --wait', '  echo "rollback manually"'),
     ("drop i18n ciliumOperatorHost", "i18n", '"compliance.acceptedReason.ciliumOperatorHost"', '"compliance.acceptedReason.removed"'),
     ("drop i18n corednsKubeadm", "i18n", '"compliance.acceptedReason.corednsKubeadm"', '"compliance.acceptedReason.removed"'),

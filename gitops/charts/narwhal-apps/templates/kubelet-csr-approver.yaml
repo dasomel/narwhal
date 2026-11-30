@@ -46,6 +46,12 @@ spec:
         bypassDnsResolution: true
         allowedDnsNames: 1
         replicas: {{ if eq .Values.kubeletCsrTopology "ha" }}2{{ else }}1{{ end }}
+        # D-NSA-112-CSR-NS: NSA 1.12 (KSV037) flags every workload in kube-system and the
+        # approver only needs the API, so it runs in platform-system. Cost: the Lease/Event
+        # Role moves with it. Escape hatch: scripts/ops/move-system-addons.sh --rollback.
+        # Opt out of the ambient mesh: node certificate renewal must not depend on ztunnel.
+        podLabels:
+          istio.io/dataplane-mode: none
         image:
           repository: ghcr.io/postfinance/kubelet-csr-approver
           tag: v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6
@@ -104,12 +110,12 @@ spec:
             subjects:
               - kind: ServiceAccount
                 name: kubelet-csr-approver
-                namespace: kube-system
+                namespace: platform-system
           - apiVersion: rbac.authorization.k8s.io/v1
             kind: Role
             metadata:
               name: kubelet-csr-approver
-              namespace: kube-system
+              namespace: platform-system
             rules:
               - apiGroups: [coordination.k8s.io]
                 resources: [leases]
@@ -121,7 +127,7 @@ spec:
             kind: RoleBinding
             metadata:
               name: kubelet-csr-approver
-              namespace: kube-system
+              namespace: platform-system
             roleRef:
               apiGroup: rbac.authorization.k8s.io
               kind: Role
@@ -129,10 +135,10 @@ spec:
             subjects:
               - kind: ServiceAccount
                 name: kubelet-csr-approver
-                namespace: kube-system
+                namespace: platform-system
   destination:
     server: https://kubernetes.default.svc
-    namespace: kube-system
+    namespace: platform-system
   syncPolicy:
     automated:
       prune: true

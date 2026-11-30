@@ -44,7 +44,24 @@ fi
 #=========================================
 echo "=== Installing Metrics Server ${METRICS_SERVER_VERSION} ==="
 
-kubectl apply -f "$(manifest metrics-server.yaml)"
+# D-NSA-112-MS-NS: NSA 1.12 (KSV037) flags every workload and Service in kube-system, so
+# metrics-server runs in platform-system. The upstream manifest is rewritten on apply: all
+# namespaced objects move, every subject and the APIService service ref follow, and only the
+# metrics-server-auth-reader RoleBinding stays in kube-system (it grants
+# extension-apiserver-authentication-reader, a kube-system Role). Cost: the checksum-pinned
+# upstream file is transformed here instead of applied verbatim. Escape hatch:
+# scripts/ops/move-system-addons.sh --rollback, or replace the yq filter with a plain cat.
+# Refuse on a cluster that was never moved: applying here would create a second metrics-server
+# in platform-system and orphan the kube-system copy. Fresh installs have no kube-system copy.
+if kubectl get deployment metrics-server -n kube-system >/dev/null 2>&1; then
+  echo "ERROR: Deployment metrics-server exists in kube-system; run scripts/ops/move-system-addons.sh (--apply) instead of re-running 04-addons.sh" >&2
+  exit 1
+fi
+kubectl create namespace platform-system --dry-run=client -o yaml | kubectl apply -f -
+yq '(select(.kind != "RoleBinding" and .metadata.namespace == "kube-system") | .metadata.namespace) = "platform-system"
+  | (select(.subjects) | .subjects[] | select(.namespace == "kube-system") | .namespace) = "platform-system"
+  | (select(.kind == "APIService") | .spec.service.namespace) = "platform-system"' \
+  "$(manifest metrics-server.yaml)" | kubectl apply -f -
 
 # D10: Apply insecure-TLS + probe-loosening in a SINGLE patch so metrics-server rolls
 # out exactly ONE new ReplicaSet (two separate patches created two rollouts, leaving a
@@ -58,7 +75,11 @@ kubectl apply -f "$(manifest metrics-server.yaml)"
 # from upstream UID 1000 (no runAsGroup) to 10100:10100 inside the same D10 patch
 # (single rollout). Secure port is 10250 (>1024); /tmp is emptyDir. Escape hatch: revert
 # these three JSON ops to runAsUser 1000.
-kubectl patch deployment metrics-server -n kube-system --type='json' -p='[
+# D-NSA-112-MS-MESH: the first op below opts the pod out of the ambient mesh (platform-system
+# is ambient); the API server reaches it as a host-network client and kubelet scraping is
+# plain node traffic. Cost: no mTLS to the pod. Escape hatch: drop the label op.
+kubectl patch deployment metrics-server -n platform-system --type='json' -p='[
+  {"op": "add",     "path": "/spec/template/metadata/labels/istio.io~1dataplane-mode", "value": "none"},
   {"op": "add",     "path": "/spec/template/spec/securityContext", "value": {"runAsNonRoot": true, "runAsUser": 10100, "runAsGroup": 10100, "fsGroup": 10100}},
   {"op": "replace", "path": "/spec/template/spec/containers/0/securityContext/runAsUser", "value": 10100},
   {"op": "add",     "path": "/spec/template/spec/containers/0/securityContext/runAsGroup", "value": 10100},
@@ -76,7 +97,7 @@ kubectl patch deployment metrics-server -n kube-system --type='json' -p='[
 # Phase 1 completes, so downstream Phase-2 readiness waits never match a transient
 # terminating/starting metrics-server pod. Non-fatal: metrics-server is not a hard
 # dependency for the control plane, so a slow rollout shouldn't abort provisioning.
-kubectl rollout status deployment/metrics-server -n kube-system --timeout=180s \
+kubectl rollout status deployment/metrics-server -n platform-system --timeout=180s \
   || echo "WARN: metrics-server rollout not settled in 180s; continuing (non-critical addon)"
 
 #=========================================

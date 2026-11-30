@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-compliance-pass-rate-20261201",
+  "task": "Raise portal Compliance Frameworks pass rates (CIS/KISA/NSA/PSS) through real Trivy/kube-bench fixes and exact, reasoned acceptances, never faked passes: namespace NetworkPolicy/LimitRange/ResourceQuota coverage sized for MAX_NODES=15, readOnlyRootFilesystem on gitea/keycloak/csi-nfs/cilium hubble+operator/control-plane static Pods/kube-vip, metrics-server and kubelet-csr-approver moved to platform-system, portal live-control evaluator.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-compliance-pass-rate.json",
+      "gitops/charts/narwhal-apps/templates/chaos-testing-network-policies.yaml",
+      "gitops/charts/narwhal-apps/templates/istio-cni.yaml",
+      "gitops/charts/narwhal-apps/templates/istio-system-ingress-policy.yaml",
+      "gitops/charts/narwhal-apps/templates/kubelet-csr-approver.yaml",
+      "gitops/charts/narwhal-apps/templates/namespace-quotas.yaml",
+      "gitops/charts/narwhal-apps/templates/security-system-ingress-policy.yaml",
+      "gitops/charts/narwhal-platform/templates/keycloak-cr.yaml",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/resources/chaos-testing-network-policies.yaml",
+      "gitops/resources/dev-namespace.yaml",
+      "gitops/resources/istio-system-ingress-policy.yaml",
+      "gitops/resources/namespace-quotas.yaml",
+      "gitops/resources/security-system-ingress-policy.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Nine branches integrated (np, mv, gt, ic, cl, kc, cs, pa, cp). Deliberately left alone: kube-system compute quota (D-KUBE-SYSTEM-LIMITRANGE, count-only), istio-cni KSV002 (annotation kept, exact acceptance; field form only hides the finding), etcd fresh-install rofs (D-CP-ETCD-DEFER, ops script only), Istio component limits, R215 duplicate id and main's yamllint line-length findings (reported only)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured the actionable inventory via the portal SA (kubectl proxy --as=system:serviceaccount:devtools:narwhal-portal) before changes; each failing KSV id was traced to its owning chart/manifest. Live trials reproduced two failure modes: cilium relay/operator crash 'open /home/gops/1: read-only file system' (rolled back via helm rollback cilium 4) and metrics-server move blocked by platform-system quota 'requested: limits'."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Fixes per branch with regression checks R434-R441 and R433/R437 (mutation-verified). Review-driven corrections: quotas re-sized for 15 nodes (istio-system DaemonSets take LimitRange defaults), Job-burst budget in security-system, move-script crash/rollback replica restore, NSA 2.0/KISA-NET-01 pass only with complete KSV038 report coverage, metrics-server CVE namespace."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Applied live on the single-node local cluster: np (incl. MAX_NODES quotas 0224c9fa and kube-system pods 120 a4fc09e8), mv (d8090905 move), gt, ic (annotation form), cl (rofs, before follow-up c99a9262 which is test-only), kc (incl. sizeLimit e9593daf), cs, cp (all five components incl. kube-vip by the manual recipe). NOT applied live: the pa portal evaluator, acceptances and catalog change (needs the portal 1.1.39 release; GitOps pin is still 1.1.38), mv follow-ups 6bdbb011/5734127d and the approver drain-before-restore change (stub-tested only). Static suite on the integration branch. NOT covered: ha or Kakao multi-node runtime, fresh install from scratch.",
+      "evidence": [
+        "test:live single-node 2026-12-01 control-plane rofs scheduler/controller-manager/kube-vip/apiserver/etcd -> Ready, root ro, apiserver CapEff 0x400 audit log growing, etcd CapEff 0x2, VIP readyz ok, lease renewing",
+        "test:scripts/test/test-sso.sh after each live trial -> PASS 144 FAIL 0",
+        "test:argocd applications -> 61 Synced/Healthy after each trial",
+        "test:server dry-run 8-container 1Gi pod in security-system admitted by quota"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "verification",
+      "summary": "Independent fresh-context Opus review per branch (owner-approved vendor exception 2026-11-30 while Gemini and Codex quotas are exhausted); every BLOCKER/MAJOR raised on the branches was fixed and re-reviewed PASS. Follow-up commits after the last per-branch review (c99a9262, b951e8fa, a4fc09e8, 5734127d, a696950f and the integration fixes) are covered by the independent review of the integration PR head, recorded as the independent-review commit status rather than in this trace.",
+      "scope": "per-branch reviews of all nine branches",
+      "evidence": [
+        "review:opus per-branch PASS np 0224c9fa, mv 6bdbb011, gt 9b4827e1, ic 7c1118cb, cl 2926c75c (re-review of 04b1ae74 found a BLOCKER fixed in c99a9262), kc e9593daf, cs 471f2ef6, pa 075b9618, cp 36e4dbf9"
+      ],
+      "status": "passed"
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "In repository and on the local cluster, the listed fixes are in place and verified within the stated scope; pass-rate gains are reported as tested-pass/total after the portal 1.1.39 release and a Trivy rescan, never as all passed."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the verified scope; multi-node runtime unmeasured."
+    }
+  ]
+}

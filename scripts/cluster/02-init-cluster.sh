@@ -120,9 +120,11 @@ AUDEOF
   sudo install -o vagrant -g vagrant -m 600 /etc/kubernetes/admission/admission-config.yaml /home/vagrant/admission-config.yaml
 )
 
-# D-CP-STATIC-POD-SC / D-CP-ETCD-DEFER: install kubeadm v1beta4 strategic patches for the three
+# D-CP-STATIC-POD-SC / D-CP-ETCD-OPTIN: install kubeadm v1beta4 strategic patches for the three
 # API/controller/scheduler static Pods BEFORE kubeadm init; etcd is intentionally left untouched
 # (2026-11-28 live trial timed out on etcd with root cause unestablished).
+# D-CP-READONLY-ROOTFS gap: etcd gets no readOnlyRootFilesystem on a fresh install until
+# `scripts/ops/apply-control-plane-security-context.sh --component etcd` is run (KSV014 stays flagged on etcd).
 KUBEADM_PATCH_SRC="${STAGE_DIR:-/home/vagrant}/scripts/ops/lib/kubeadm-patches"
 if [[ ! -d "${KUBEADM_PATCH_SRC}" ]]; then
   KUBEADM_PATCH_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ops/lib/kubeadm-patches" 2>/dev/null && pwd || true)"
@@ -273,7 +275,7 @@ localAPIEndpoint:
   bindPort: 6443
 nodeRegistration:
   criSocket: "unix:///run/containerd/containerd.sock"
-# D-CP-STATIC-POD-SC / D-CP-ETCD-DEFER: apply strategic patches for allowPrivilegeEscalation: false,
+# D-CP-STATIC-POD-SC / D-CP-ETCD-OPTIN: apply strategic patches for allowPrivilegeEscalation: false,
 # capabilities.drop: [ALL], and RuntimeDefault seccomp to kube-apiserver, kube-controller-manager,
 # and kube-scheduler. etcd is deferred and rendered unmodified by kubeadm.
 # Cost: KSV012/020/021 stay accepted until kubeadm RootlessControlPlane is GA; etcd KSV001/003/004 remain actionable.
@@ -473,6 +475,8 @@ spec:
     # 02-join-control-plane.sh (R411). Escape hatch: delete drop/allowPrivilegeEscalation and the pod-level block.
     securityContext:
       allowPrivilegeEscalation: false
+      # D-CP-READONLY-ROOTFS (R439, KSV014): kube-vip writes nothing locally (kubeconfig mount is read-only; leases go via the API).
+      readOnlyRootFilesystem: true
       # D1 (KSV021): UID 0 owns the 0600 kubeconfig and uses its owner-read bit.
       # A separate primary GID clears the finding. Remove runAsGroup to revert the GID.
       runAsUser: 0

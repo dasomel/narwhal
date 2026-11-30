@@ -196,7 +196,7 @@ describe("compliance accepted exceptions", () => {
             kind: "ReplicaSet",
             name: "harbor-core-99b8c7d6f",
             checks: [
-              { checkID: "AVD-KSV-0014", severity: "HIGH", success: false },
+              { checkID: "AVD-KSV-0012", severity: "HIGH", success: false },
               { checkID: "KSV011", severity: "LOW", success: false },
               { checkID: "KSV020", severity: "LOW", success: false },
             ],
@@ -218,7 +218,7 @@ describe("compliance accepted exceptions", () => {
             kind: "ReplicaSet",
             name: "harbor-nginx-67d8f97945",
             checks: [
-              { checkID: "KSV014", severity: "HIGH", success: false },
+              { checkID: "KSV012", severity: "HIGH", success: false },
               { checkID: "KSV017", severity: "HIGH", success: false },
             ],
           }),
@@ -304,7 +304,7 @@ describe("compliance accepted exceptions", () => {
             kind: "ReplicaSet",
             name: "harbor-core-b569bd8dd",
             checks: [
-              { checkID: "KSV014", severity: "HIGH", success: false },
+              { checkID: "KSV012", severity: "HIGH", success: false },
               { checkID: "KSV011", severity: "LOW", success: false },
               { checkID: "KSV020", severity: "LOW", success: false },
             ],
@@ -1357,9 +1357,9 @@ describe("compliance framework actionable vs accepted split", () => {
             checks: [{ checkID: "KSV020", severity: "HIGH", success: false }],
           }),
           makeCar({
-            namespace: "kube-system",
+            namespace: "istio-system",
             kind: "DaemonSet",
-            name: "cilium",
+            name: "ztunnel",
             checks: [{ checkID: "KSV014", severity: "MEDIUM", success: false }],
           }),
         ],
@@ -1706,11 +1706,15 @@ describe("compliance framework actionable vs accepted split", () => {
       acceptedFailCount: 0,
       coverageUnknown: true,
     })
+    // D-LIVE-CONTROLS: the mock answers every unlisted path with an empty successful list, so the only live
+    // control whose empty set is positive evidence (CIS 5.7.4 default namespace unused) passes; all other
+    // live rules stay not evaluated on empty lists.
     expect(byId.get("k8s-cis-1.23")).toMatchObject({
       passCount: 101,
       failCount: 15,
-      evaluatedPassCount: 0,
-      notEvaluatedCount: 116,
+      evaluatedPassCount: 1,
+      liveTestedPassCount: 1,
+      notEvaluatedCount: 115,
       actionableFailCount: 15,
       acceptedFailCount: 0,
       coverageUnknown: true,
@@ -2316,10 +2320,11 @@ describe("honest 3-state compliance, unaccepted LOW, RS reconciliation, and data
     expect(summary.scannedWorkloads).toBe(3)
     expect(summary.scannedRbacObjects).toBe(2)
     expect(summary.scannedNodes).toBe(1)
-    expect(summary.totalConfigAuditFailures).toEqual({ Critical: 0, High: 2, Medium: 1, Low: 0 })
+    // High 2 -> 1: harbor-core KSV014 is now an exact upstream acceptance (chart has one global containerSecurityContext).
+    expect(summary.totalConfigAuditFailures).toEqual({ Critical: 0, High: 1, Medium: 1, Low: 0 })
     expect(summary.unacceptedLowConfigAuditFailures).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 2 })
     expect(summary.lowSeverityConfigAuditFailures).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 1 })
-    expect(summary.acceptedSystemConfigAuditFailures).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 0 })
+    expect(summary.acceptedSystemConfigAuditFailures).toEqual({ Critical: 0, High: 1, Medium: 0, Low: 0 })
     expect(summary.droppedConfigAuditReports).toBe(1)
     expect(summary.droppedConfigAuditFailures).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 2 })
     expect(summary.totalRbacFailures).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 0 })

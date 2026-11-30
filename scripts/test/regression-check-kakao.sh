@@ -3477,7 +3477,7 @@ PYEOF'
   check R352 "apisix-etcd, narwhal-portal-valkey and narwhal-portal harden securityContext (non-root, allowPrivilegeEscalation=false, drop ALL, RuntimeDefault seccomp, readOnlyRootFilesystem; etcd uid/gid/fsGroup >10000; portal gid/fsGroup 1001 + /tmp and /app/.next/cache emptyDir); 14 mutations caught" python3 scripts/test/lib/check-platform-manifest-hardening.py --mutation-verify
   check R358 "Lane 5 compliance hardening: falcosidekick full securityContext (non-root uid/gid 1234, ro rootfs, drop ALL, RuntimeDefault), trivy-operator podSecurityContext + limits.cpu, trivy-server allowPrivilegeEscalation/drop ALL/RuntimeDefault, kyverno 4-controller limits.cpu with bootstrap/GitOps parity, and istiod gateways.seccompProfile RuntimeDefault in both GitOps and 09-istio-ambient.sh; 14 mutations caught" \
     python3 scripts/test/lib/check-lane5-security-charts.py --mutation-verify
-  check R359 "Keycloak operator & CR securityContext (allowPrivilegeEscalation=false, runAsNonRoot=true, runAsUser=1000, drop ALL, RuntimeDefault; keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir; CR readOnlyRootFilesystem unset) with bootstrap/GitOps parity and idempotent stub-kubectl verification; 11 mutations caught" \
+  check R359 "Keycloak operator & CR securityContext (allowPrivilegeEscalation=false, runAsNonRoot=true, runAsUser=1000, drop ALL, RuntimeDefault; keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir; CR readOnlyRootFilesystem=true, details in R438) with bootstrap/GitOps parity and idempotent stub-kubectl verification; 13 mutations caught" \
     python3 scripts/test/lib/check-keycloak-security-context.py --mutation-verify
   # 2026-11-18 (D-MON-HARDENING): prometheus-stack, k8s-monitoring, loki resource requests/limits, readOnlyRootFilesystem, NET_RAW drop, and bootstrap parity
   check R360 "monitoring stack compliance hardening: prometheus-node-exporter, kube-state-metrics, prometheusOperator, alertmanager, grafana (main + sidecars) have resources and readOnlyRootFilesystem where safe; alloy-logs configReloader synchronized, NET_RAW dropped, /tmp mounted; loki sidecar limits.cpu set; bootstrap parity in 08-2; 21 mutations caught (D-MON-HARDENING)" \
@@ -3487,9 +3487,9 @@ PYEOF'
   # 2026-11-18 (D-NODE-HARDENING): harden-node-files.sh wired into provisioning path (02-init, 02-join-cp, 02-join-worker, 03-cni-install) with CNI wait on joins
   check R368 "Node file permission hardening (harden-node-files.sh) wired into provisioning path (02-init, 02-join-cp, 02-join-worker, 03-cni-install) non-fatally and idempotently with join CNI wait; 30 mutations + behavioural checks" \
     python3 scripts/test/lib/check-node-hardening.py --mutation-verify
-  check R366 "Round-2 workload compliance hardening: Gitea non-root uid/gid 1000 on all 4 containers, Tempo tempo.securityContext allowPrivilegeEscalation=false + readOnlyRootFilesystem (/var/tempo, /tmp emptyDir) with 08-2 parity, APISIX-IC runAsGroup 65532 + non-root/ro-rootfs, and Velero real cnb uid 1002/gid 1000 without fsGroup (+ round-3 ro-rootfs with /home/cnb) + 08-4 parity; offline helm renders and 15 mutations caught" \
+  check R366 "Round-2 workload compliance hardening: Gitea non-root uid/gid 1000 and readOnlyRootFilesystem (R434) on all 4 containers, Tempo tempo.securityContext allowPrivilegeEscalation=false + readOnlyRootFilesystem (/var/tempo, /tmp emptyDir) with 08-2 parity, APISIX-IC runAsGroup 65532 + non-root/ro-rootfs, and Velero real cnb uid 1002/gid 1000 without fsGroup (+ round-3 ro-rootfs with /home/cnb) + 08-4 parity; offline helm renders and 16 mutations caught" \
     python3 scripts/test/lib/check-round2-compliance-hardening.py --mutation-verify
-  check R370 "Round-3 compliance hardening (KSV014): Velero server readOnlyRootFilesystem=true + /home/cnb emptyDir (no second /tmp mount; nodeAgent hardened in R371) across velero.yaml & 08-4-storage.sh with offline helm renders, and keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir in 11-keycloak.sh (idempotent with pre-existing volumes; Keycloak CR untouched); 11 mutations caught" \
+  check R370 "Round-3 compliance hardening (KSV014): Velero server readOnlyRootFilesystem=true + /home/cnb emptyDir (no second /tmp mount; nodeAgent hardened in R371) across velero.yaml & 08-4-storage.sh with offline helm renders, and keycloak-operator readOnlyRootFilesystem=true + /tmp emptyDir in 11-keycloak.sh (idempotent with pre-existing volumes; Keycloak CR covered by R438); 9 mutations caught" \
     python3 scripts/test/lib/check-round3-compliance-hardening.py --mutation-verify
   check R374 "apisix-etcd PVC persistence (Recreate + apisix-etcd-data nfs-csi ReadWriteOnce + Velero exclude), IC resync intervals (5m/15m), and divergence recovery mode in recover-apisix-resource-sync.sh (#714); offline helm render + behavioral stub tests + 12 mutations caught" \
     python3 scripts/test/lib/check-apisix-etcd-persistence.py --mutation-verify
@@ -3619,6 +3619,9 @@ PYEOF'
     python3 scripts/test/lib/check-kubelet-serving-tls-control-plane.py --mutation-verify
   check R417 "CSI NFS bootstrap post-render hardens sidecars, adds CPU limits, preserves nfs context, and fails closed; mutation checks" \
     python3 scripts/test/lib/check-csi-nfs-hardening.py --mutation-verify
+  # R440 (D-CSI-NFS-NFS-ROOTFS): csi-driver-nfs `nfs` plugin container read-only rootfs + /run, /var/lib/nfs, /tmp emptyDirs (KSV014).
+  check R440 "CSI NFS nfs plugin container: readOnlyRootFilesystem with /run, /var/lib/nfs and /tmp emptyDirs in node and controller, propagation/privileged untouched, trivy KSV014 clear; 10 mutations (D-CSI-NFS-NFS-ROOTFS)" \
+    python3 scripts/test/lib/check-csi-nfs-nfs-rootfs.py --mutation-verify
   # 2026-11-26: monitoring RBAC secrets access (CIS 5.1.2 KSV041): loki, grafana sidecars configmap-only + kube-state-metrics without secrets collector
   check R418 "Monitoring RBAC secrets access removed (CIS 5.1.2 KSV041): loki-clusterrole and prometheus-stack-grafana-clusterrole narrowed to configmaps with sidecar RESOURCE=configmap, prometheus-stack-kube-state-metrics drops the secrets collector across GitOps and 08-2-monitoring.sh; 23 mutations caught (D-LOKI-RBAC, D-GRAFANA-RBAC, D-KSM-RBAC)" \
     python3 scripts/test/lib/check-rbac-monitoring-secrets.py --mutation-verify
@@ -3661,6 +3664,30 @@ PYEOF'
   # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
+  # R437 (lane NP, D-EMPTY-NS-NETPOL, D-DEV-NETPOL): CIS 5.3.2 / NSA 4.0 / NSA 4.1 namespace guardrails.
+  check R437 "Every namespace carries a NetworkPolicy and every pod-bearing namespace a count + compute ResourceQuota (DaemonSet namespaces sized for MAX_NODES = 15) and LimitRange: default-deny for the pod-less default/kube-node-lease/kube-public and cilium-secrets (applied only when that namespace exists; default keeps DNS egress only) and ingress default-deny for dev; mutations rejected (D-EMPTY-NS-NETPOL, D-DEV-NETPOL)" \
+    python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify
+  # R441 (D-NSA-112-CSR-NS, D-NSA-112-MS-NS): NSA 1.12 / KSV037 flags every workload and Service in kube-system; metrics-server and kubelet-csr-approver move to platform-system.
+  check R441 "metrics-server and kubelet-csr-approver run in platform-system (GitOps destination + Role, bootstrap installer, serving-TLS rollout, rewritten upstream manifest with the auth-reader RoleBinding kept in kube-system), scripts/ops/move-system-addons.sh dry-run/apply/idempotent/rollback against a stateful kubectl stub; mutations rejected (D-NSA-112-CSR-NS, D-NSA-112-MS-NS)" \
+    python3 scripts/test/lib/check-move-system-addons.py --mutation-verify
+  # R434 (D-GITEA-ROFS): Gitea init + app containers run with readOnlyRootFilesystem (KSV014); writable /tmp emptyDir and /data PVC unchanged.
+  check R434 "Gitea 12.6.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
+    python3 scripts/test/lib/check-gitea-readonly-rootfs.py --mutation-verify
+  # R435 (D-ISTIO-CNI-APPARMOR-ACCEPT): istio-cni AppArmor Unconfined stays an honest, documented acceptance; no field-form value that only hides KSV002.
+  check R435 "istio-cni keeps the chart AppArmor annotation (Unconfined) with an honest-acceptance comment in GitOps and 09-istio-ambient.sh; useAppArmorAnnotation=false (Trivy-invisible field form) and any KSV002 fix claim are rejected; mutations rejected (D-ISTIO-CNI-APPARMOR-ACCEPT)" \
+    python3 scripts/test/lib/check-istio-cni-apparmor-field.py --mutation-verify
+  # R436 (D-CILIUM-RO-ROOTFS): readOnlyRootFilesystem on hubble-relay, hubble-ui frontend/backend and cilium-operator; agent DaemonSet unchanged.
+  check R436 "hubble-relay, hubble-ui frontend/backend and cilium-operator set readOnlyRootFilesystem=true in bootstrap and reconcile overlay (other hardening keys and the agent DaemonSet unchanged); 19 mutations (D-CILIUM-RO-ROOTFS)" \
+    python3 scripts/test/lib/check-cilium-readonly-rootfs.py --mutation-verify
+  # R438 (D-KC-ROFS, lane KC): Keycloak CR readOnlyRootFilesystem with exact writable emptyDirs (/tmp, data, lib/quarkus seeded by an init container from the same image).
+  check R438 "Keycloak CR readOnlyRootFilesystem=true with emptyDirs for /tmp, /opt/keycloak/data and /opt/keycloak/lib/quarkus (seeded by a same-image cp initContainer pinned to KEYCLOAK_VERSION; no spec.image) in bootstrap and GitOps with parity and bounded sizeLimit on all three; 28 mutations (D-KC-ROFS)" \
+    python3 scripts/test/lib/check-keycloak-readonly-rootfs.py --mutation-verify
+  # R433 (lane portal-live, D-LIVE-CONTROLS, D-NSA-BENCH-MAP, D-NOT-APPLICABLE, D-LIVE-LIMITRANGES): Compliance > Frameworks live Kubernetes API controls, NSA kube-bench mapping, evidence-gated not-applicable, limitranges RBAC, Service-kind acceptance and 31 exact upstream/inherent rules.
+  check R433 "Compliance live controls: fetch error/empty list never pass, failure-first merge via exact acceptance, no-failure label never tested, summary_only not relaxed, NSA 6.0/8.0 kube-bench map, evidence-gated not-applicable, limitranges get/list only, Service acceptance kind and 39 exact rules, fixable rows not accepted; mutations rejected (D-LIVE-CONTROLS)" \
+    python3 scripts/test/lib/check-portal-compliance-live-controls.py --mutation-verify
+  # R439 (D-CP-READONLY-ROOTFS): readOnlyRootFilesystem on kube-scheduler/controller-manager/apiserver/etcd kubeadm patches and kube-vip static Pod generators
+  check R439 "Control-plane static Pods read-only root filesystem (4 kubeadm patches, ops helper render/ctr/crictl health, kube-vip init/join generators with only the read-only kubeconfig mount)" \
+    python3 scripts/test/lib/check-control-plane-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

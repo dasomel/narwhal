@@ -1,0 +1,27 @@
+# D-SECURITY-NETPOL: see gitops/resources/security-system-ingress-policy.yaml.
+# Its own Application (not bundled in network-policies) so each namespace can be tried, and
+# rolled back, independently.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: security-system-ingress-policy
+  namespace: devtools
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: HEAD
+    path: resources
+    directory:
+      include: "security-system-ingress-policy.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: security-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

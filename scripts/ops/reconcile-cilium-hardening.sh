@@ -102,6 +102,19 @@ envoy:
       readOnly: false
       mountPropagation: HostToContainer
 hubble:
+  # D-CILIUM-RO-ROOTFS: match 03-cni-install.sh — read-only rootfs (KSV014) on relay, ui frontend/backend
+  # and operator. Cost: an image writing outside /tmp or /var/run/cilium fails; escape hatch: remove the keys.
+  relay:
+    securityContext:
+      readOnlyRootFilesystem: true
+    # gops cell is fatal without a writable GOPS_CONFIG_DIR (/home/gops) under a read-only rootfs.
+    extraVolumes:
+      - name: gops
+        emptyDir:
+          sizeLimit: 16Mi
+    extraVolumeMounts:
+      - name: gops
+        mountPath: /home/gops
   ui:
     securityContext:
       runAsNonRoot: true
@@ -112,12 +125,16 @@ hubble:
         capabilities:
           drop:
             - ALL
+        readOnlyRootFilesystem: true
     backend:
       securityContext:
         capabilities:
           drop:
             - ALL
+        readOnlyRootFilesystem: true
 operator:
+  securityContext:
+    readOnlyRootFilesystem: true
   podSecurityContext:
     seccompProfile:
       type: RuntimeDefault
@@ -131,9 +148,14 @@ operator:
     - name: cilium-run
       emptyDir:
         sizeLimit: 16Mi
+    - name: gops
+      emptyDir:
+        sizeLimit: 16Mi
   extraVolumeMounts:
     - name: cilium-run
       mountPath: /var/run/cilium
+    - name: gops
+      mountPath: /home/gops
 # D-CA-CILIUM-GW-OFF: match fresh bootstrap — Cilium's Gateway API controller is unused and
 # its operator Secret rule renders whenever it is enabled. Escape hatch: enabled: true.
 gatewayAPI:
@@ -169,7 +191,7 @@ apply_failed=false
 if ! "${HELM}" upgrade cilium "${WORK}/cilium" -n kube-system --version "${CILIUM_VERSION}" -f "${WORK}/merged-values.yaml"; then
   apply_failed=true
 else
-  for res in ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui; do
+  for res in ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui; do
     if ! "${KUBECTL}" -n kube-system rollout status "${res}" --timeout=180s; then
       apply_failed=true
       break

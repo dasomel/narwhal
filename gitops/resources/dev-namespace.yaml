@@ -117,3 +117,46 @@ spec:
         storage: 10Gi
       min:
         storage: 100Mi
+
+---
+# -----------------------------------------------
+# 4. NetworkPolicy (D-DEV-NETPOL, CIS 5.3.2)
+# -----------------------------------------------
+# Ingress default-deny with three baseline allows: same-namespace pods, the APISIX gateway
+# (platform-system) that fronts developer apps, and Prometheus (monitoring) scrapes.
+# `dev` is ambient opt-out (istio.io/dataplane-mode: none), so no HBONE 15008 rule is needed.
+# Egress is deliberately NOT restricted: developer workloads need DNS, registries and APIs,
+# and the platform baseline keeps egress open (network-policies.yaml header: Cilium
+# deny-by-default conflict). No pods run here today (measured 2026-12-01: 0), so this changes
+# no live traffic. Developers may add their own allow policies (rbac-policies.yaml grants
+# networkpolicies in dev). Cost: an app exposed some other way (e.g. NodePort/another
+# namespace) needs its own allow rule. Rollback: delete this policy or revert the file.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dev-default-deny-ingress
+  namespace: dev
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: apisix
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus

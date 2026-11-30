@@ -159,6 +159,21 @@ export type ControlNotEvaluatedReason =
   | "benchmark_malformed"
   | "benchmark_list_forbidden"
   | "benchmark_info"
+  | "not_applicable"
+  | "rbac_not_granted"
+
+/**
+ * D-LIVE-CONTROLS: portal-side evaluation of a control from the Kubernetes API (not a Trivy
+ * or kube-bench record). `tested` = a rule with a positive observation (e.g. a successful list that
+ * returned zero offenders); `no_failure_recorded` = weaker reconciliation, never a tested pass.
+ */
+export interface ComplianceLiveEvidence {
+  source: "k8s-api"
+  label: "tested" | "no_failure_recorded"
+  measuredAt: string
+  summary: string
+  items?: string[]
+}
 
 export interface BenchmarkControlFinding {
   node: string
@@ -206,6 +221,8 @@ export interface ComplianceFramework {
   evaluatedPassCount?: number
   /** Controls passed by active benchmark test execution (e.g. kube-bench PASS on all expected nodes with zero Trivy failures). */
   benchmarkTestedPassCount?: number
+  /** Controls passed by a portal-side live Kubernetes API rule (CIS 5.3.1/5.7.4, NSA 1.6/3.0/4.0/4.1 ...); omitted when 0. */
+  liveTestedPassCount?: number
   /** Controls passed with explicit `success: true` records in per-resource Trivy reports and zero failures (omitted when 0). */
   reportTestedPassCount?: number
   /** Total actively tested passing controls across kube-bench and per-resource Trivy reports without double-counting (omitted when reportTestedPassCount is 0). */
@@ -259,6 +276,10 @@ export interface ComplianceControl {
   evaluationState?: ControlEvaluationState
   /** True when the control was actively tested by a benchmark runner (e.g. kube-bench) rather than inferred from failure-only absence. */
   testedByBenchmark?: boolean
+  /** True when a portal-side live Kubernetes API rule tested the control and it passed (omitted when false). */
+  testedByLive?: boolean
+  /** Live API evidence (tested pass, weaker no-failure-recorded reconciliation, or the measured failure summary). */
+  liveEvidence?: ComplianceLiveEvidence
   /** True when at least one mapped check has an explicit `success: true` record in per-resource Trivy reports and none failed (omitted when false). */
   testedByReport?: boolean
   /** Active benchmark test evidence summary (e.g. kube-bench v0.16.0, node count, finishedAt, FAIL excerpts, source disagreement). */

@@ -263,13 +263,29 @@ spec:
   unsupported:
     podTemplate:
       spec:
-        containers:
-          - name: keycloak
-            # D-E2-KC-GID (CIS 5.7.3 KSV021): parity with keycloak-cr.yaml; drops image default GID 0
-            # while keeping runAsUser 1000 (KSV020 accepted: stock image owns /opt/keycloak 1000:0).
-            # Cost: one stateless pod rollout. Escape hatch: remove runAsGroup.
+        # D-KC-ROFS (KSV014 / NSA 1.1): readOnlyRootFilesystem=true. Writable paths of the stock image at
+        # start (start-optimized=false re-augments because KC_DB/KC_HEALTH_ENABLED differ from
+        # the image build): /opt/keycloak/lib/quarkus (4 files, 4.2 MiB: build-system.properties,
+        # generated-bytecode.jar, transformed-bytecode.jar, quarkus-application.dat; augmentation took
+        # ~6.3s live; measured) plus /opt/keycloak/data (empty in the image) and /tmp (JVM/Quarkus
+        # temp; precautionary, not individually measured).
+        # Each gets an emptyDir. The quarkus emptyDir would hide the image's pre-built files, so the
+        # init container seeds it from the same image first and the augmentation output is then
+        # identical to today's. The init image MUST equal the operator-chosen server image
+        # (quay.io/keycloak/keycloak:<KEYCLOAK_VERSION>; the Keycloak CR sets no spec.image, because a
+        # custom image makes the operator add --optimized); R438 pins it to KEYCLOAK_VERSION.
+        # sizeLimit: measured live 2026-11-30 (du -sk) /tmp 32K, data 196K, lib/quarkus 2876K; limits are
+        # >=4x headroom (128Mi/64Mi/64Mi) so a runaway writer is evicted instead of filling node disk.
+        # Cost: ~1s init + 3 emptyDirs lost on pod restart (all regenerated; state lives in CNPG).
+        # Escape hatch: delete readOnlyRootFilesystem, the 3 mounts/volumes and the init container.
+        initContainers:
+          - name: keycloak-seed-quarkus
+            image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
+            imagePullPolicy: IfNotPresent
+            command: ["cp", "-r", "/opt/keycloak/lib/quarkus/.", "/seed/quarkus/"]
             securityContext:
               allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
               runAsNonRoot: true
               runAsUser: 1000
               runAsGroup: 10100
@@ -278,6 +294,49 @@ spec:
                   - ALL
               seccompProfile:
                 type: RuntimeDefault
+            resources:
+              requests:
+                cpu: "50m"
+                memory: "64Mi"
+              limits:
+                cpu: "200m"
+                memory: "128Mi"
+            volumeMounts:
+              - name: keycloak-quarkus
+                mountPath: /seed/quarkus
+        volumes:
+          - name: keycloak-tmp
+            emptyDir:
+              sizeLimit: 128Mi
+          - name: keycloak-data
+            emptyDir:
+              sizeLimit: 64Mi
+          - name: keycloak-quarkus
+            emptyDir:
+              sizeLimit: 64Mi
+        containers:
+          - name: keycloak
+            # D-E2-KC-GID (CIS 5.7.3 KSV021): parity with keycloak-cr.yaml; drops image default GID 0
+            # while keeping runAsUser 1000 (KSV020 accepted: stock image owns /opt/keycloak 1000:0).
+            # Cost: one stateless pod rollout. Escape hatch: remove runAsGroup.
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 10100
+              capabilities:
+                drop:
+                  - ALL
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - name: keycloak-tmp
+                mountPath: /tmp
+              - name: keycloak-data
+                mountPath: /opt/keycloak/data
+              - name: keycloak-quarkus
+                mountPath: /opt/keycloak/lib/quarkus
             env:
               - name: KC_DB_URL
                 value: "jdbc:postgresql://narwhal-db-rw.database.svc.cluster.local:5432/keycloak?sslmode=disable"

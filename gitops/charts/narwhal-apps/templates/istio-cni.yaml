@@ -32,6 +32,13 @@ spec:
           # the chart has no ztunnel equivalent. Pinned by R411.
           seccompProfile:
             type: RuntimeDefault
+          # D-ISTIO-CNI-APPARMOR-ACCEPT (KSV002, R435): install-cni stays AppArmor Unconfined, rendered by the chart
+          # as the container.apparmor.security.beta.kubernetes.io/install-cni annotation. Do NOT set
+          # useAppArmorAnnotation=false: the chart then hardcodes securityContext.appArmorProfile Unconfined, the same
+          # runtime profile, which Trivy simply does not report (hides the finding, fixes nothing). The chart has no
+          # value for RuntimeDefault/Localhost, and the containerd default profile is expected to deny the setns/ptrace
+          # work ambient redirection needs. Revisit when the chart exposes a profile value or a live trial proves
+          # RuntimeDefault works. Cost: KSV002 stays an exact, reasoned acceptance. Escape hatch: none needed.
         tolerations:
           - key: node-role.kubernetes.io/control-plane
             operator: Exists

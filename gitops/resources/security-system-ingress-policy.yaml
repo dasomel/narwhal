@@ -1,0 +1,146 @@
+---
+# D-SECURITY-NETPOL (CIS 5.3.2): namespace-wide ingress default-deny for `security-system`
+# with the measured callers allowed explicitly. Not ambient-enrolled (no R200 HBONE rule).
+# No admission webhook lives here (Kyverno is in platform-system; verified against the live
+# webhook configurations 2026-12-01), so a mistake cannot block API writes; the worst case
+# is lost metrics or a failing scan.
+# Pods (measured 2026-12-01): falco DaemonSet (web 8765), falcosidekick (http 2801),
+# trivy-operator (metrics 8080, probes 9090), trivy-server StatefulSet (4954), plus short-lived
+# trivy-operator scan/node-collector Jobs and the cis-bench / trivy-db-refresh CronJob pods
+# (egress only).
+#   - falco :8765        <- Prometheus (ServiceMonitor falco).
+#   - falcosidekick :2801 <- falco pods (http_output) and Prometheus (ServiceMonitor falco-falcosidekick).
+#   - trivy-operator :8080 <- Prometheus (ServiceMonitor trivy-operator).
+#   - trivy-server :4954  <- trivy-operator and its scan Jobs (app.kubernetes.io/managed-by=trivy-operator;
+#                           ClientServer mode, trivy-operator.yaml), same namespace only.
+# Kubelet probes (falco, trivy-operator :9090, trivy-server) arrive as Cilium `host` and are
+# admitted by Cilium's allow-localhost default (same assumption as the other default-deny
+# namespaces). Egress is NOT restricted: scans, DB mirror pulls, the registry and the
+# Alertmanager push all need it (network-policies.yaml header).
+# Cost: a new scanner/exporter in this namespace needs its own allow rule. Escape hatch /
+# rollback: delete NetworkPolicy/security-system-default-deny-ingress first (restores the open
+# posture), then the rest; or remove Application/security-system-ingress-policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: security-system-default-deny-ingress
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: falco-ingress-policy
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: falco
+      app.kubernetes.io/instance: falco
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 8765
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: falcosidekick-ingress-policy
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: falcosidekick
+      app.kubernetes.io/instance: falco
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: falco
+              app.kubernetes.io/instance: falco
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 2801
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trivy-operator-ingress-policy
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trivy-operator
+      app.kubernetes.io/instance: trivy-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trivy-server-ingress-policy
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trivy-server
+      app.kubernetes.io/instance: trivy-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/managed-by: trivy-operator
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: trivy-operator
+              app.kubernetes.io/instance: trivy-operator
+      ports:
+        - protocol: TCP
+          port: 4954

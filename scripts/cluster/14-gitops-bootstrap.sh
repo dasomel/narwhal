@@ -616,14 +616,19 @@ if ! kubectl apply -f "${CIS_MANIFEST}"; then
 fi
 
 # D-EMPTY-NS-NETPOL (CIS 5.3.2): default-deny NetworkPolicies for the pod-less namespaces
-# default, kube-node-lease, kube-public and cilium-secrets. Bootstrap-owned because
-# AppProject/platform does not list them as destinations. Fail-closed: all four namespaces
-# exist by now (installed with the CNI in Phase 1).
+# default, kube-node-lease and kube-public (+ cilium-secrets when present). Bootstrap-owned because
+# AppProject/platform does not list them as destinations. Fail-closed: the three always exist.
 EMPTY_NS_NETPOL="/home/vagrant/scripts/cluster/empty-namespace-netpol.yaml"
 if [ ! -f "${EMPTY_NS_NETPOL}" ]; then
   EMPTY_NS_NETPOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/empty-namespace-netpol.yaml"
 fi
 kubectl apply -f "${EMPTY_NS_NETPOL}"
+# cilium-secrets is feature-dependent (Cilium chart creates it only when secret sync/policy secrets
+# are configured): apply its policy only if the namespace exists.
+CILIUM_SECRETS_NETPOL="${EMPTY_NS_NETPOL%/*}/cilium-secrets-netpol.yaml"
+if kubectl get namespace cilium-secrets >/dev/null 2>&1; then
+  kubectl apply -f "${CILIUM_SECRETS_NETPOL}"
+fi
 
 # D-PSA-LABELS-14 (KISA-POD-01): strict final PSA convergence pass (--require-all).
 # The earlier call in 08-3-security.sh is tolerant (no --require-all) because security-system,

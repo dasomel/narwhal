@@ -2,6 +2,9 @@
 """R437: every namespace carries a NetworkPolicy (CIS 5.3.2); every pod-bearing namespace
 carries a count-based ResourceQuota (NSA 4.0) and a LimitRange (NSA 4.1).
 
+Scope: the namespace lists below (ALL_NAMESPACES, MEASURED, COMPUTE_MEASURED) are HARDCODED snapshots of
+the 2026-12-01 cluster; a new platform namespace must be added to them, the check does not discover it.
+
 Sections (one commit each, see docs of the D-ids in the manifests):
   C1  empty namespaces (default, kube-node-lease, kube-public, cilium-secrets, dev)
   C2  count-based ResourceQuota + defaultRequest-only LimitRange in every pod-bearing namespace
@@ -13,6 +16,7 @@ Sections (one commit each, see docs of the D-ids in the manifests):
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
 import tempfile
@@ -22,6 +26,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 EMPTY_NS = "scripts/cluster/empty-namespace-netpol.yaml"
+CILIUM_NS = "scripts/cluster/cilium-secrets-netpol.yaml"
 BOOT14 = "scripts/cluster/14-gitops-bootstrap.sh"
 DEV_NS = "gitops/resources/dev-namespace.yaml"
 QUOTAS = "gitops/resources/namespace-quotas.yaml"
@@ -36,7 +41,7 @@ ISTIO_NP = "gitops/resources/istio-system-ingress-policy.yaml"
 SEC_NP = "gitops/resources/security-system-ingress-policy.yaml"
 ISTIO_APP = "gitops/charts/narwhal-apps/templates/istio-system-ingress-policy.yaml"
 SEC_APP = "gitops/charts/narwhal-apps/templates/security-system-ingress-policy.yaml"
-FILES = [ISTIO_NP, SEC_NP, ISTIO_APP, SEC_APP, CHAOS_NP, CHAOS_APP, EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS]
+FILES = [CILIUM_NS, ISTIO_NP, SEC_NP, ISTIO_APP, SEC_APP, CHAOS_NP, CHAOS_APP, EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS]
 
 # Object counts measured 2026-12-01 (pods, services, configmaps, secrets, pvc); every hard value
 # must stay >= 2x these so a quota can never block today's workloads.
@@ -46,13 +51,17 @@ MEASURED = {
     "monitoring": (11, 15, 43, 21, 5), "platform-system": (15, 18, 11, 29, 1),
     "security-system": (8, 4, 11, 5, 1), "storage": (39, 11, 10, 12, 5), "nfs-quota-agent": (1, 1, 3, 1, 0),
 }
-# Sum of live container requests/limits 2026-12-01 (cpu millicores, memory Mi); limit-less containers
-# counted at the 4 CPU / 2048Mi default limit. Compute hard values must stay >= 2x these.
+# Per namespace: (resident, burst) as (req cpu m, req mem Mi, lim cpu m, lim mem Mi). Resident = effective
+# pod usage 2026-12-01 with limit-less containers (init included) at the 4 CPU / 2048Mi default; burst =
+# Job/CronJob pods created on top (see the namespace-quotas.yaml header). Hard must stay >= 2x resident + burst.
+_JOB = (200, 256, 8000, 4096)
 COMPUTE_MEASURED = {
-    "chaos-testing": (100, 256, 1000, 512), "database": (300, 576, 4200, 1152), "devtools": (1875, 3520, 28500, 11776),
-    "iam": (900, 1474, 2700, 2498), "istio-system": (250, 420, 12000, 2816), "monitoring": (915, 2848, 16400, 8192),
-    "nfs-quota-agent": (50, 64, 100, 128), "platform-system": (975, 1664, 5800, 4480),
-    "security-system": (350, 1160, 1700, 3200), "storage": (355, 1008, 17950, 4256),
+    "chaos-testing": ((100, 256, 1000, 512), (0, 0, 0, 0)), "database": ((350, 640, 8000, 3072), _JOB),
+    "devtools": ((2000, 3648, 39200, 16512), _JOB), "iam": ((900, 1474, 2700, 2498), _JOB),
+    "istio-system": ((250, 420, 12000, 2816), (0, 0, 0, 0)), "monitoring": ((915, 2848, 16400, 8192), _JOB),
+    "nfs-quota-agent": ((50, 64, 100, 128), (0, 0, 0, 0)), "platform-system": ((1025, 1664, 9600, 6016), _JOB),
+    "security-system": ((350, 1160, 1700, 3200), (1170, 2624, 14700, 21504)),
+    "storage": ((355, 1008, 17950, 4256), (530, 896, 20500, 9920)),
 }
 COMPUTE_KEYS = ["requests.cpu", "requests.memory", "limits.cpu", "limits.memory"]
 COUNT_KEYS = ["pods", "services", "configmaps", "secrets", "persistentvolumeclaims"]
@@ -72,11 +81,15 @@ def netpols(root: Path, rel: str) -> dict[tuple[str, str], dict]:
 
 
 def _check_c1(root: Path, errors: list[str]) -> None:
-    pols = netpols(root, EMPTY_NS)
+    pols = {**netpols(root, EMPTY_NS), **netpols(root, CILIUM_NS)}
     want = {"default", "kube-node-lease", "kube-public", "cilium-secrets"}
     got = {ns for ns, _ in pols}
     if got != want or len(pols) != len(want):
-        errors.append(f"{EMPTY_NS}: expected exactly one NetworkPolicy in {sorted(want)}, got {sorted(pols)}")
+        errors.append(f"{EMPTY_NS}+{CILIUM_NS}: expected exactly one NetworkPolicy in {sorted(want)}, got {sorted(pols)}")
+    if "cilium-secrets" in {ns for ns, _ in netpols(root, EMPTY_NS)}:
+        errors.append(f"{EMPTY_NS}: must not carry cilium-secrets (feature-dependent namespace, applied conditionally)")
+    if {ns for ns, _ in netpols(root, CILIUM_NS)} != {"cilium-secrets"}:
+        errors.append(f"{CILIUM_NS}: must hold only the cilium-secrets policy (applied only when the namespace exists)")
     for (ns, name), pol in pols.items():
         spec = pol.get("spec", {})
         if spec.get("podSelector") != {}:
@@ -104,6 +117,8 @@ def _check_c1(root: Path, errors: list[str]) -> None:
     lines = [ln for ln in text.splitlines() if "kubectl apply" in ln and "EMPTY_NS_NETPOL" in ln]
     if len(lines) != 1 or "||" in lines[0] or "|| true" in lines[0]:
         errors.append(f"{BOOT14}: must apply empty-namespace-netpol.yaml fail-closed (no '|| true')")
+    if not re.search(r'if kubectl get namespace cilium-secrets[^\n]*; then\n\s+kubectl apply -f "\$\{CILIUM_SECRETS_NETPOL\}"\n\s*fi', text):
+        errors.append(f"{BOOT14}: cilium-secrets policy must be applied only if the namespace exists")
     if 'EMPTY_NS_NETPOL="/home/vagrant/scripts/cluster/empty-namespace-netpol.yaml"' not in text:
         errors.append(f"{BOOT14}: does not point EMPTY_NS_NETPOL at empty-namespace-netpol.yaml")
 
@@ -143,13 +158,15 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
         if extra:
             errors.append(f"{rel}: {ns} quota has unexpected keys {sorted(extra)}")
         if compute:
-            for key, seen in zip(COMPUTE_KEYS, COMPUTE_MEASURED[ns]):
+            resident, burst = COMPUTE_MEASURED[ns]
+            for key, res, bur in zip(COMPUTE_KEYS, resident, burst):
+                seen = 2 * res + bur
                 if key not in hard:
                     errors.append(f"{rel}: {ns} quota missing {key} (KSV040)")
                     continue
                 value = _qty(str(hard[key]), key.endswith("cpu"))
-                if value < 2 * seen:
-                    errors.append(f"{rel}: {ns} {key}={hard[key]} is below 2x the measured {seen}")
+                if value < seen:
+                    errors.append(f"{rel}: {ns} {key}={hard[key]} is below 2x resident + burst ({seen:g})")
         for key, seen in zip(COUNT_KEYS, MEASURED.get(ns, (0,) * 5)):
             try:
                 value = int(hard.get(key, ""))
@@ -162,6 +179,8 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
             errors.append(f"{rel}: {ns} quota missing replicationcontrollers")
     for l in limits:
         ns = l["metadata"].get("namespace", "")
+        if rel == QUOTAS and (l["metadata"].get("annotations") or {}).get("argocd.argoproj.io/sync-wave") != "-1":
+            errors.append(f"{rel}: {ns} LimitRange needs sync-wave -1 so it lands before the quota (D-NS-QUOTA-ORDER)")
         items = l.get("spec", {}).get("limits", [])
         if len(items) != 1 or items[0].get("type") != "Container":
             errors.append(f"{rel}: {ns} LimitRange must be a single Container entry")
@@ -414,22 +433,29 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("default DNS egress loses TCP", EMPTY_NS, "        - protocol: TCP\n          port: 53\n", ""),
     ("kube-node-lease drops Egress type", EMPTY_NS, "  namespace: kube-node-lease\n  labels:\n    app.kubernetes.io/managed-by: narwhal-bootstrap\nspec:\n  podSelector: {}\n  policyTypes:\n    - Ingress\n    - Egress", "  namespace: kube-node-lease\n  labels:\n    app.kubernetes.io/managed-by: narwhal-bootstrap\nspec:\n  podSelector: {}\n  policyTypes:\n    - Ingress"),
     ("kube-public allows all ingress", EMPTY_NS, "  namespace: kube-public\n  labels:\n    app.kubernetes.io/managed-by: narwhal-bootstrap\nspec:\n  podSelector: {}\n  policyTypes:\n    - Ingress\n    - Egress\n  ingress: []", "  namespace: kube-public\n  labels:\n    app.kubernetes.io/managed-by: narwhal-bootstrap\nspec:\n  podSelector: {}\n  policyTypes:\n    - Ingress\n    - Egress\n  ingress:\n    - {}"),
-    ("cilium-secrets policy moved to another namespace", EMPTY_NS, "namespace: cilium-secrets", "namespace: cilium-system"),
+    ("cilium-secrets policy moved to another namespace", CILIUM_NS, "namespace: cilium-secrets", "namespace: cilium-system"),
     ("bootstrap apply made non-fatal", BOOT14, 'kubectl apply -f "${EMPTY_NS_NETPOL}"', 'kubectl apply -f "${EMPTY_NS_NETPOL}" || true'),
     ("bootstrap no longer applies the file", BOOT14, 'EMPTY_NS_NETPOL="/home/vagrant/scripts/cluster/empty-namespace-netpol.yaml"', 'EMPTY_NS_NETPOL="/home/vagrant/scripts/cluster/other.yaml"'),
     ("dev policy gains an egress type", DEV_NS, "  policyTypes:\n    - Ingress\n  ingress:\n    - from:\n        - podSelector: {}", "  policyTypes:\n    - Ingress\n    - Egress\n  ingress:\n    - from:\n        - podSelector: {}"),
     ("dev policy allows any ingress", DEV_NS, "    - from:\n        - podSelector: {}\n", "    - {}\n    - from:\n        - podSelector: {}\n"),
     ("dev policy loses the apisix rule", DEV_NS, "              app.kubernetes.io/name: apisix\n", "              app.kubernetes.io/name: other\n"),
-    ("database quota loses limits.memory", QUOTAS, "    limits.memory: 4Gi\n    pods: \"20\"\n    services: \"20\"\n    configmaps: \"50\"\n    secrets: \"50\"\n    persistentvolumeclaims: \"10\"\n    replicationcontrollers: \"10\"\n---\napiVersion: v1\nkind: LimitRange\nmetadata:\n  name: database-default-requests", "    pods: \"20\"\n    services: \"20\"\n    configmaps: \"50\"\n    secrets: \"50\"\n    persistentvolumeclaims: \"10\"\n    replicationcontrollers: \"10\"\n---\napiVersion: v1\nkind: LimitRange\nmetadata:\n  name: database-default-requests"),
-    ("devtools limits.cpu below 2x measured", QUOTAS, 'limits.cpu: "57"', 'limits.cpu: "30"'),
-    ("monitoring requests.memory below 2x measured", QUOTAS, "requests.memory: 6Gi", "requests.memory: 4Gi"),
+    ("database quota loses limits.memory", QUOTAS, "    limits.memory: 13Gi\n", ""),
+    ("devtools limits.cpu below 2x measured", QUOTAS, 'limits.cpu: "108"', 'limits.cpu: "30"'),
+    ("security-system limits.memory ignores scan Job bursts", QUOTAS, "limits.memory: 35Gi", "limits.memory: 7Gi"),
+    ("security-system limits.cpu ignores scan Job bursts", QUOTAS, 'limits.cpu: "23"', 'limits.cpu: "4"'),
+    ("storage limits.cpu ignores maintenance Job bursts", QUOTAS, 'limits.cpu: "71"', 'limits.cpu: "36"'),
+    ("platform-system requests.cpu back to 2", QUOTAS, '    requests.cpu: "3"\n    requests.memory: 5Gi', '    requests.cpu: "2"\n    requests.memory: 5Gi'),
+    ("LimitRange loses sync-wave", QUOTAS, '    argocd.argoproj.io/sync-wave: "-1"\n', "", ),
+    ("cilium-secrets policy folded back into the unconditional file", EMPTY_NS, "  ingress: []\n  egress: []\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress-egress\n  namespace: kube-public", "  ingress: []\n  egress: []\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress-egress\n  namespace: cilium-secrets\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-ingress-egress\n  namespace: kube-public"),
+    ("cilium-secrets policy applied unconditionally", BOOT14, 'if kubectl get namespace cilium-secrets >/dev/null 2>&1; then', 'if true; then'),
+    ("monitoring requests.memory below 2x measured", QUOTAS, "requests.memory: 8Gi", "requests.memory: 4Gi"),
     ("nfs LimitRange loses max (KSV039)", NQA_GUARD, '      max:\n        cpu: "8"\n        memory: 16Gi\n', ""),
     ("nfs LimitRange loses default limit", NQA_GUARD, '      default:\n        cpu: "4"\n        memory: 2Gi\n', ""),
     ("nfs LimitRange min raised", NQA_GUARD, "      min:\n        cpu: 1m\n        memory: 1Mi\n", "      min:\n        cpu: 500m\n        memory: 1Mi\n"),
     ("nfs LimitRange default limit shrunk below 2Gi", NQA_GUARD, "        cpu: \"4\"\n        memory: 2Gi\n      defaultRequest", "        cpu: \"4\"\n        memory: 512Mi\n      defaultRequest"),
     ("nfs LimitRange max lowered", NQA_GUARD, '        cpu: "8"\n        memory: 16Gi', '        cpu: "1"\n        memory: 16Gi'),
     ("kube-system gains a compute quota key", QUOTAS, '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  hard:\n', '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  hard:\n    limits.memory: 1Gi\n'),
-    ("kube-system LimitRange gains a default limit", QUOTAS, "  name: kube-system-default-requests\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  limits:\n    - type: Container\n", "  name: kube-system-default-requests\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  limits:\n    - type: Container\n      default:\n        cpu: \"1\"\n"),
+    ("kube-system LimitRange gains a default limit", QUOTAS, "    - type: Container\n      defaultRequest:\n", "    - type: Container\n      default:\n        cpu: \"1\"\n      defaultRequest:\n"),
     ("kube-system pods quota below 2x measured", QUOTAS, '    pods: "80"\n    services: "36"', '    pods: "30"\n    services: "36"'),
     ("monitoring configmaps quota below 2x measured", QUOTAS, '    configmaps: "129"', '    configmaps: "80"'),
     ("istio-system quota moved to another namespace", QUOTAS, "  namespace: istio-system\n", "  namespace: istio-systemx\n"),

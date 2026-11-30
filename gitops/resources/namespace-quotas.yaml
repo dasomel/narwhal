@@ -9,16 +9,38 @@
 # Container entry with type, min, max, default and defaultRequest. Both are set in every
 # namespace here EXCEPT kube-system (see D-KUBE-SYSTEM-LIMITRANGE), together with the object counts.
 #
-# ResourceQuota: counts are >= 3x the counts measured 2026-12-01 (comment on each quota); compute
-# hard values are >= 2x the measured sum of container requests/limits, counting every limit-less
-# container at the 4 CPU / 2Gi default it will now receive, with floors 2 CPU / 4Gi requests and
-# 4 CPU / 4Gi limits. Quotas are ceilings, not reservations, so they cannot make the node
-# unschedulable (node allocatable 10 CPU / 23353Mi; scheduling still limited by real capacity).
-# Because the quotas now name compute resources, every NEW pod must carry requests AND limits;
-# the LimitRange below supplies them (LimitRanger admission runs before ResourceQuota), so
-# controllers and Helm charts need no change. Cost: a namespace that outgrows its quota fails pod
-# creation with `exceeded quota` -- raise the number here (ArgoCD selfHeal reverts a hand edit).
-# Escape hatch: delete the ResourceQuota object, or revert to the count-only version of this file.
+# ResourceQuota: counts are >= 3x the counts measured 2026-12-01 (comment on each quota).
+# Compute hard values = 1.25 x (2 x RESIDENT + BURST), per namespace, in requests.cpu, requests.memory,
+# limits.cpu, limits.memory (comment on each quota lists both inputs):
+#   RESIDENT = effective pod usage of every running pod: max(sum of containers, largest init
+#   container), a container without a limit counted at the 4 CPU / 2Gi default it receives on its next
+#   restart (init containers too, so a limit-less init container makes its pod count 4 CPU / 2Gi).
+#   2x covers rolling-update surge.
+#   BURST = pods that controllers create on top of the resident set. Bursts are INCLUDED, not left to
+#   headroom, because a Job pod that hits the quota is silently never created:
+#   - security-system: trivy-operator scan Jobs, scanJobsConcurrentLimit 2 x 8 containers (max workload
+#     measured: cilium DaemonSet 6 containers, csi-nfs-controller 5, gitea 4 incl. init; 8 leaves growth
+#     room) x 300m/1Gi limits and 50m/128Mi requests (trivy-operator.yaml) = 4800m/16Gi limits,
+#     800m/2Gi requests; node-collector Job: resources not pinned in trivy-operator.yaml and the live
+#     Job was gone, so 2 Jobs at the 4 CPU / 2Gi default (1 node + 1 spare) = 8000m/4Gi limits; cis-bench
+#     CronJob 3 containers 1400m/512Mi limits; trivy-db-refresh CronJob 500m/512Mi.
+#     Total 14700m/21504Mi limits, 1170m/2624Mi requests.
+#   - storage: Velero repository-maintenance Jobs (one per BackupRepository, 9 today, started ~5 s apart,
+#     no resources set so each gets the default; 4 concurrent assumed) = 16000m/8Gi limits; one data-mover
+#     (node-agent loadConcurrency globalConfig 1, velero.yaml: memoryLimit 1Gi, cpu default) = 4000m/1Gi;
+#     openbao-snapshot 400m/640Mi and openbao-auto-unseal 100m/64Mi CronJobs. Total 20500m/9920Mi
+#     limits, 530m/896Mi requests.
+#   - database, devtools, iam, monitoring, platform-system: operator/helm-hook Job pods (CNPG initdb, argocd
+#     redis-secret-init, Kyverno/cert-manager hooks): 2 Jobs at the default = 8000m/4Gi limits, 200m/256Mi
+#     requests.
+#   - kube-system (count-only, no compute quota) and chaos-testing/istio-system/nfs-quota-agent (no Jobs)
+#     have no burst.
+# Quotas are ceilings, not reservations, so they cannot make the node unschedulable (node allocatable
+# 10 CPU / 23353Mi; scheduling is still limited by real capacity). Because the quotas now name compute
+# resources, every NEW pod must carry requests AND limits; the LimitRange supplies them (LimitRanger
+# runs before ResourceQuota; sync-wave -1 puts LimitRanges first in one sync). Cost: a namespace that
+# outgrows its quota fails pod creation with "exceeded quota" -- raise the number here (ArgoCD selfHeal
+# reverts a hand edit). Escape hatch: delete the ResourceQuota object, or revert to the count-only file.
 #
 # LimitRange (Container): defaultRequest 100m/128Mi (unchanged); default LIMIT 4 CPU / 2Gi; min
 # 1m/1Mi (no live container requests less); max 8 CPU / 16Gi (>= 4x the largest live container
@@ -56,7 +78,9 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 2, services 2, configmaps 3, secrets 4, pvc 0, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 100m/256Mi, limits 1000m/512Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 100m/256Mi, limits 1000m/512Mi.
+  # Burst budget: none (no Jobs).
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi
@@ -74,6 +98,9 @@ kind: LimitRange
 metadata:
   name: chaos-testing-default-requests
   namespace: chaos-testing
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -101,12 +128,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 2, services 4, configmaps 4, secrets 6, pvc 1, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 300m/576Mi, limits 4200m/1152Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 350m/640Mi, limits 8000m/3072Mi.
+  # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi
-    limits.cpu: "9"
-    limits.memory: 4Gi
+    limits.cpu: "30"
+    limits.memory: 13Gi
     pods: "20"
     services: "20"
     configmaps: "50"
@@ -119,6 +148,9 @@ kind: LimitRange
 metadata:
   name: database-default-requests
   namespace: database
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -146,12 +178,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 23, services 25, configmaps 21, secrets 34, pvc 4, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 1875m/3520Mi, limits 28500m/11776Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 2000m/3648Mi, limits 39200m/16512Mi.
+  # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
-    requests.cpu: "4"
-    requests.memory: 7Gi
-    limits.cpu: "57"
-    limits.memory: 23Gi
+    requests.cpu: "6"
+    requests.memory: 10Gi
+    limits.cpu: "108"
+    limits.memory: 46Gi
     pods: "80"
     services: "75"
     configmaps: "63"
@@ -164,6 +198,9 @@ kind: LimitRange
 metadata:
   name: devtools-default-requests
   namespace: devtools
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -191,12 +228,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 2, services 3, configmaps 5, secrets 6, pvc 0, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 900m/1474Mi, limits 2700m/2498Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 900m/1474Mi, limits 2700m/2498Mi.
+  # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
-    requests.cpu: "2"
+    requests.cpu: "3"
     requests.memory: 4Gi
-    limits.cpu: "6"
-    limits.memory: 5Gi
+    limits.cpu: "17"
+    limits.memory: 12Gi
     pods: "20"
     services: "20"
     configmaps: "50"
@@ -209,6 +248,9 @@ kind: LimitRange
 metadata:
   name: iam-default-requests
   namespace: iam
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -236,12 +278,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 3, services 1, configmaps 10, secrets 5, pvc 0, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 250m/420Mi, limits 12000m/2816Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 250m/420Mi, limits 12000m/2816Mi.
+  # Burst budget: none (no Jobs).
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi
-    limits.cpu: "24"
-    limits.memory: 6Gi
+    limits.cpu: "30"
+    limits.memory: 7Gi
     pods: "30"
     services: "20"
     configmaps: "50"
@@ -254,6 +298,9 @@ kind: LimitRange
 metadata:
   name: istio-system-default-requests
   namespace: istio-system
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -294,6 +341,9 @@ kind: LimitRange
 metadata:
   name: kube-system-default-requests
   namespace: kube-system
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -312,12 +362,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 11, services 15, configmaps 43, secrets 21, pvc 5, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 915m/2848Mi, limits 16400m/8192Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 915m/2848Mi, limits 16400m/8192Mi.
+  # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
-    requests.cpu: "2"
-    requests.memory: 6Gi
-    limits.cpu: "33"
-    limits.memory: 16Gi
+    requests.cpu: "3"
+    requests.memory: 8Gi
+    limits.cpu: "51"
+    limits.memory: 25Gi
     pods: "60"
     services: "45"
     configmaps: "129"
@@ -330,6 +382,9 @@ kind: LimitRange
 metadata:
   name: monitoring-default-requests
   namespace: monitoring
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -357,12 +412,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 15, services 18, configmaps 11, secrets 29, pvc 1, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 975m/1664Mi, limits 5800m/4480Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 1025m/1664Mi, limits 9600m/6016Mi.
+  # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
-    requests.cpu: "2"
-    requests.memory: 4Gi
-    limits.cpu: "12"
-    limits.memory: 9Gi
+    requests.cpu: "3"
+    requests.memory: 5Gi
+    limits.cpu: "34"
+    limits.memory: 20Gi
     pods: "60"
     services: "54"
     configmaps: "50"
@@ -375,6 +432,9 @@ kind: LimitRange
 metadata:
   name: platform-system-default-requests
   namespace: platform-system
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -402,12 +462,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 8, services 4, configmaps 11, secrets 5, pvc 1, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 350m/1160Mi, limits 1700m/3200Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 350m/1160Mi, limits 1700m/3200Mi.
+  # Burst budget: requests 1170m/2624Mi, limits 14700m/21504Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
-    requests.cpu: "2"
-    requests.memory: 4Gi
-    limits.cpu: "4"
-    limits.memory: 7Gi
+    requests.cpu: "3"
+    requests.memory: 7Gi
+    limits.cpu: "23"
+    limits.memory: 35Gi
     pods: "80"
     services: "20"
     configmaps: "50"
@@ -420,6 +482,9 @@ kind: LimitRange
 metadata:
   name: security-system-default-requests
   namespace: security-system
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
@@ -447,12 +512,14 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 39, services 11, configmaps 10, secrets 12, pvc 5, rc 0.
-  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 355m/1008Mi, limits 17950m/4256Mi; compute hard values are >= 2x.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 355m/1008Mi, limits 17950m/4256Mi.
+  # Burst budget: requests 530m/896Mi, limits 20500m/9920Mi.
+  # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi
-    limits.cpu: "36"
-    limits.memory: 9Gi
+    limits.cpu: "71"
+    limits.memory: 23Gi
     pods: "120"
     services: "33"
     configmaps: "50"
@@ -465,6 +532,9 @@ kind: LimitRange
 metadata:
   name: storage-default-requests
   namespace: storage
+  annotations:
+    # D-NS-QUOTA-ORDER: LimitRange before ResourceQuota in one sync (defaults must exist when quota is enforced).
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:

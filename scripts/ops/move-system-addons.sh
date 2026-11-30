@@ -15,9 +15,14 @@
 #   metrics-server: widen the three subject lists to old+new -> create the new stack -> wait
 #     Ready -> flip the APIService (zero downtime, both stacks exist) -> wait Available and
 #     `kubectl top` -> delete the old stack -> narrow the subject lists.
-#   kubelet-csr-approver: snapshot (keeps replicas) -> scale the old Deployment to 0 and wait for its pods
-#     (never two approvers) -> create the new stack -> wait Ready -> delete the old stack.
-#     CSR approval pauses for the duration; kubelet serving certs renew rarely.
+#   kubelet-csr-approver: record the original replica count in an annotation on the old
+#     Deployment -> snapshot -> scale the old Deployment to 0 and wait for its pods (never two
+#     approvers) -> create the new stack (replicas restored from the annotation, so a re-run after
+#     a crash between scale-down and create still clones the original count) -> wait Ready ->
+#     delete the old stack. CSR approval pauses for the duration; kubelet serving certs renew rarely.
+#     This section only matters on bootstrap-only installs (no Argo CD Application): with Argo CD
+#     auto-sync and prune the new approver is normally created and the old one pruned first, and a
+#     brief overlap of two approvers is harmless.
 # The kubelet-csr-approver Application (devtools) must already target the destination
 # namespace, otherwise Argo CD (selfHeal) would recreate the objects this script removes.
 set -euo pipefail
@@ -85,7 +90,10 @@ clone_filter='
       .subjects |= map(if .kind == "ServiceAccount" then .namespace = $ns else . end)
     else . end
   | if .kind == "Deployment" then
-      if $mesh == "true"
+      (.metadata.annotations["narwhal.io/move-original-replicas"] // null) as $orig
+      | (if $orig != null then .spec.replicas = ($orig | tonumber) else . end)
+      | del(.metadata.annotations["narwhal.io/move-original-replicas"])
+      | if $mesh == "true"
         then .spec.template.metadata.labels["istio.io/dataplane-mode"] = "none"
         else del(.spec.template.metadata.labels["istio.io/dataplane-mode"]) end
     else . end'
@@ -195,6 +203,16 @@ move_approver() {
   echo "== kubelet-csr-approver: $src -> $dst (old present=$old, new present=$new)"
   approver_destination_ok
   if [[ "$old" == true && "$new" == false ]]; then
+    # D-MOVE-REPLICAS: the annotation survives a crash after the scale-down; the clone filter
+    # restores it. Cost: one extra annotation on the old Deployment, deleted with it.
+    local orig noted
+    orig=$(fetch deployment kubelet-csr-approver "$src" | jq -r '.spec.replicas // 1')
+    noted=$(fetch deployment kubelet-csr-approver "$src" |
+      jq -r '.metadata.annotations["narwhal.io/move-original-replicas"] // ""')
+    if [[ -z "$noted" && "$orig" != 0 ]]; then
+      act kube -n "$src" patch deployment kubelet-csr-approver --type=merge \
+        -p "{\"metadata\":{\"annotations\":{\"narwhal.io/move-original-replicas\":\"$orig\"}}}"
+    fi
     for kind in serviceaccount role rolebinding service deployment; do
       snapshot "$kind" kubelet-csr-approver
     done
@@ -216,18 +234,19 @@ move_approver() {
 }
 
 verify_source_empty() {
-  [[ "$execute" == true ]] || { echo "PLAN: verify no metrics-server/kubelet-csr-approver objects remain in $src"; return 0; }
-  local left deadline=$((SECONDS + timeout))
+  [[ "$execute" == true ]] || { echo "PLAN: verify no ${only/all/metrics-server|kubelet-csr-approver} objects remain in $src"; return 0; }
+  local left deadline=$((SECONDS + timeout)) names='metrics-server|kubelet-csr-approver'
+  [[ "$only" == all ]] || names="$only"
   while :; do
     left=$(kube -n "$src" get deployments,replicasets,pods,services,serviceaccounts,roles,rolebindings,endpoints -o json |
-      jq -r '.items[] | select(.metadata.name | test("^(metrics-server|kubelet-csr-approver)($|-)"))
+      jq -r --arg names "$names" '.items[] | select(.metadata.name | test("^(" + $names + ")($|-)"))
         | select(.metadata.name != "metrics-server-auth-reader") | "\(.kind)/\(.metadata.name)"')
     [[ -n "$left" ]] || break
     # Endpoints and ReplicaSets are garbage-collected asynchronously after the deletes.
     ((SECONDS < deadline)) || die "objects left in $src: $(tr '\n' ' ' <<<"$left")"
     sleep "$poll"
   done
-  echo "no metrics-server/kubelet-csr-approver objects left in $src"
+  echo "no $names objects left in $src"
 }
 
 work=$(mktemp -d)

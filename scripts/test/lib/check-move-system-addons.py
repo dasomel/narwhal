@@ -105,10 +105,15 @@ def check_static(t: dict[str, str]) -> list[str]:
     ):
         if needle not in a:
             errs.append(f"04-addons.sh missing: {needle}")
-    if "-n kube-system" in a.split("# Metrics Server")[1].split("# CSI Driver NFS")[0]:
+    if "-n kube-system" in a.split("# Metrics Server")[1].split("# CSI Driver NFS")[0].replace(
+            "kubectl get deployment metrics-server -n kube-system", ""):
         errs.append("04-addons.sh metrics-server section still uses -n kube-system")
     if 'kubectl apply -f "$(manifest metrics-server.yaml)"' in a:
         errs.append("04-addons.sh applies the upstream metrics-server manifest verbatim")
+    guard = a.split("# Metrics Server")[1]
+    if "kubectl get deployment metrics-server -n kube-system" not in guard or "scripts/ops/move-system-addons.sh" not in guard \
+            or guard.index("kubectl get deployment metrics-server -n kube-system") > guard.index("kubectl apply -f -"):
+        errs.append("04-addons.sh must refuse (pointing to move-system-addons.sh) when a kube-system metrics-server exists, before applying")
     errs += check_yq_filter(a)
     if "check R441 " not in t["reg"] or "check-move-system-addons.py --mutation-verify" not in t["reg"]:
         errs.append("regression-check-kakao.sh missing R441 wiring")
@@ -185,6 +190,8 @@ if verb == "get":
         items = [o for o in state.values() if o["kind"] in kinds and o["metadata"].get("namespace") == ns]
         print(json.dumps({"items": items}))
 elif verb == "apply":
+    if os.environ.get("STUB_CRASH_ON_APPLY") and "--dry-run=server" not in args:
+        sys.exit("stub: simulated crash")
     obj = json.load(open(args[args.index("-f") + 1]))
     if "--dry-run=server" not in args:
         state[key(obj["kind"], obj["metadata"]["name"], obj["metadata"].get("namespace"))] = obj; save()
@@ -273,8 +280,8 @@ class Sandbox:
     def log(self):
         return [json.loads(line) for line in self.log_path.read_text().splitlines()]
 
-    def run(self, *flags):
-        env = {**os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "STUB_STATE": str(self.state_path),
+    def run(self, *flags, extra_env=None):
+        env = {**os.environ, **(extra_env or {}), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "STUB_STATE": str(self.state_path),
                "STUB_LOG": str(self.log_path), "MOVE_POLL_SECONDS": "0"}
         return subprocess.run(["bash", str(self.script), *flags, "--timeout", "3"], text=True, capture_output=True, env=env, timeout=120)
 
@@ -357,6 +364,22 @@ def check_script(script_text: str) -> list[str]:
         expect(not any(e["verb"] in ("delete", "scale", "create") or (e["verb"] == "apply" and "--dry-run=server" not in e["args"]) for e in sb.log),
                "re-run created, deleted or scaled objects")
 
+        # 2b. crash between the approver scale-down and the create: the re-run still clones the original replicas.
+        sb.load(initial_state())
+        run = sb.run("--apply", "--only", "kubelet-csr-approver", extra_env={"STUB_CRASH_ON_APPLY": "1"})
+        expect(run.returncode != 0, "simulated crash did not fail the run")
+        expect(sb.state["Deployment|kube-system|kubelet-csr-approver"]["spec"]["replicas"] == 0, "crash scenario did not reach the scale-down")
+        run = sb.run("--apply", "--only", "kubelet-csr-approver")
+        expect(run.returncode == 0, f"re-run after crash failed: {run.stderr[-300:]}")
+        after = sb.state.get("Deployment|platform-system|kubelet-csr-approver")
+        expect(after is not None and after["spec"]["replicas"] == 2, "re-run after a crash lost the original approver replicas")
+        expect("narwhal.io/move-original-replicas" not in (after or {}).get("metadata", {}).get("annotations", {}), "replica annotation leaked into the clone")
+
+        # 2c. --only is honored by the final emptiness check: the other component may stay in the source.
+        sb.load(initial_state())
+        run = sb.run("--apply", "--only", "kubelet-csr-approver")
+        expect(run.returncode == 0, f"--only approver failed on a cluster still holding metrics-server in the source: {run.stderr[-300:]}")
+
         # 4. --apply refuses while Argo CD still targets the old namespace; nothing is touched.
         sb.load(initial_state(app_ns="kube-system"))
         before = sb.state
@@ -389,6 +412,9 @@ SCRIPT_MUTATIONS = [
     ("old clusterIP kept", "del(.spec.clusterIP, .spec.clusterIPs)", "."),
     ("old stack never deleted", 'for kind in deployment service serviceaccount; do delete_old "$kind" metrics-server; done', "true"),
     ("auth-reader old subject never removed", "set_subjects rolebinding metrics-server-auth-reader kube-system metrics-server narrow\n", ""),
+    ("original replicas annotation never recorded", '    if [[ -z "$noted" && "$orig" != 0 ]]; then', '    if false; then'),
+    ("original replicas not restored in the clone", "(if $orig != null then .spec.replicas = ($orig | tonumber) else . end)", "."),
+    ("final emptiness check ignores --only", '[[ "$only" == all ]] || names="$only"', ""),
     ("stale Argo tracking-id kept", '        .metadata.annotations["argocd.argoproj.io/tracking-id"])', "        .metadata.annotations[\"x\"])"),
 ]
 
@@ -407,6 +433,7 @@ STATIC_MUTATIONS = [
     ("APIService ref not moved", "addons", "  | (select(.kind == \"APIService\") | .spec.service.namespace) = \"platform-system\"", ""),
     ("metrics-server patch back in kube-system", "addons", "patch deployment metrics-server -n platform-system", "patch deployment metrics-server -n kube-system"),
     ("metrics-server mesh opt-out dropped", "addons", '  {"op": "add",     "path": "/spec/template/metadata/labels/istio.io~1dataplane-mode", "value": "none"},\n', ""),
+    ("04-addons.sh guard dropped", "addons", "if kubectl get deployment metrics-server -n kube-system", "if kubectl get deployment metrics-server -n default"),
     ("R441 wiring dropped", "reg", "check R441 ", "check R9441 "),
 ]
 

@@ -227,7 +227,7 @@ def _check_acceptances(rules_text: str, i18n_text: str, doc_text: str, errs: lis
         if r.get("namespace") == "devtools" and r.get("name", "").startswith("argocd-") and r.get("name") != "argocd-redis":
             if any(c in (r.get("checks") or []) for c in ("KSV020", "KSV021")):
                 errs.append(f"stateless {target} must not accept KSV020/KSV021")
-        if target in {("kube-system", "ReplicaSet", "metrics-server"), ("iam", "ReplicaSet", "keycloak-operator")} or r.get("name") == "waypoint":
+        if target in {("kube-system", "ReplicaSet", "metrics-server"), ("platform-system", "ReplicaSet", "metrics-server"), ("iam", "ReplicaSet", "keycloak-operator")} or r.get("name") == "waypoint":
             errs.append(f"stateless {target} must not be in acceptance rules")
     summary = f"{len(rules)} Config Audit rules across {len({(r['namespace'], r['kind'], r['name']) for r in rules})} workloads"
     if summary not in doc_text:

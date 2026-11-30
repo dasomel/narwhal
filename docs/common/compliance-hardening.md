@@ -417,7 +417,7 @@ Stage 1 resolves the `argocd-server` ClusterRole findings (`KSV041`, `KSV046`, `
 ### Lane E1: Stateless UID/GID > 10000 remediation (`D-CIS-E1-*`, 2026-11-28, R428)
 
 - **ArgoCD stateless components (`scripts/cluster/13-argocd.sh`):** `argocd-application-controller`, `argocd-repo-server`, `argocd-server`, `argocd-applicationset-controller`, `argocd-notifications-controller`, and `argocd-dex-server` (including `copyutil` initContainers) are patched after apply to `10100:10100` (`fsGroup: 10100`), replacing `dex`'s `runAsUser: 1001`. `argocd-redis` (`valkey:8-alpine`, 999:999) is untouched.
-- **`kube-system/metrics-server` (`scripts/cluster/04-addons.sh`):** single D10 JSON patch moves `runAsUser` from `1000` to `10100` and adds `runAsGroup: 10100` + pod `securityContext` (`10100:10100`, `fsGroup: 10100`).
+- **`platform-system/metrics-server` (`scripts/cluster/04-addons.sh`):** single D10 JSON patch moves `runAsUser` from `1000` to `10100` and adds `runAsGroup: 10100` + pod `securityContext` (`10100:10100`, `fsGroup: 10100`).
 - **`iam/keycloak-operator` (`scripts/cluster/11-keycloak.sh`):** strategic patch updates `keycloak-operator` from `runAsUser: 1000` (no `runAsGroup`) to `10100:10100` (`fsGroup: 10100`), keeping `readOnlyRootFilesystem: true`, `/tmp` `emptyDir`, and `/q/health/ready` probe (R359/R370 updated). `Keycloak` StatefulSet CR (`iam/StatefulSet/keycloak`) stays `runAsUser: 1000`.
 - **`monitoring/prometheus-stack-grafana` (`prometheus-stack.yaml`, `08-2-monitoring.sh`):** sets `grafana.securityContext` (`runAsNonRoot: true`, `runAsUser: 472`, `runAsGroup: 10100`, `fsGroup: 472`), fixing `KSV021` while keeping UID `472` and `fsGroup: 472` for NFS PVC ownership (`grafana:13.0.2` has zero `gid=472` files; `KSV020` stays accepted).
 - **`waypoint` ReplicaSets in `platform-system`, `monitoring`, `devtools` (`09-istio-ambient.sh`):** `Gateway/waypoint` attaches `ConfigMap/waypoint-options` via `spec.infrastructure.parametersRef` to strategic-merge-patch `runAsUser: 10100`, `runAsGroup: 10100`, `fsGroup: 10100` over `istiod` 1.30.1's hardcoded `1337:1337` in `files/waypoint.yaml`.
@@ -1091,7 +1091,7 @@ and for the approver Deployment to finish its rollout.
 
 ```bash
 kubectl --kubeconfig /absolute/admin.conf -n devtools get application kubelet-csr-approver
-kubectl --kubeconfig /absolute/admin.conf -n kube-system rollout status deploy/kubelet-csr-approver --timeout=300s
+kubectl --kubeconfig /absolute/admin.conf -n platform-system rollout status deploy/kubelet-csr-approver --timeout=300s
 ```
 
 Pause joins, kubeadm upgrades and other control-plane manifest changes during

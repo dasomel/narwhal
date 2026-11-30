@@ -51,6 +51,12 @@ echo "=== Installing Metrics Server ${METRICS_SERVER_VERSION} ==="
 # extension-apiserver-authentication-reader, a kube-system Role). Cost: the checksum-pinned
 # upstream file is transformed here instead of applied verbatim. Escape hatch:
 # scripts/ops/move-system-addons.sh --rollback, or replace the yq filter with a plain cat.
+# Refuse on a cluster that was never moved: applying here would create a second metrics-server
+# in platform-system and orphan the kube-system copy. Fresh installs have no kube-system copy.
+if kubectl get deployment metrics-server -n kube-system >/dev/null 2>&1; then
+  echo "ERROR: Deployment metrics-server exists in kube-system; run scripts/ops/move-system-addons.sh (--apply) instead of re-running 04-addons.sh" >&2
+  exit 1
+fi
 kubectl create namespace platform-system --dry-run=client -o yaml | kubectl apply -f -
 yq '(select(.kind != "RoleBinding" and .metadata.namespace == "kube-system") | .metadata.namespace) = "platform-system"
   | (select(.subjects) | .subjects[] | select(.namespace == "kube-system") | .namespace) = "platform-system"

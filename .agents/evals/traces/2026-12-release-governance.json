@@ -60,6 +60,18 @@
       "status": "pending",
       "summary": "Awaiting the next PR CI run to verify the trace gate, Markdown lint, release workflow syntax, and repository regression checks",
       "scope": "PR #879 updated head"
+    },
+    {
+      "id": "e7",
+      "type": "verification",
+      "status": "passed",
+      "summary": "Source review confirms the platform release gate rejects invalid tag syntax, existing releases, missing or empty version sections, and missing or empty verification/known-limitations sections; the policy explicitly separates Portal and platform tag ownership",
+      "scope": "Static review of release policy and workflow source; does not claim a passing GitHub Actions run or live-cluster release readiness",
+      "evidence": [
+        "file:.github/workflows/release.yml",
+        "file:docs/common/release-policy.md",
+        "file:CHANGELOG.md"
+      ]
     }
   ]
 }

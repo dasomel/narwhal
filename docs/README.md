@@ -22,7 +22,7 @@ DNS, 이미지 반입 경로)은 완전히 다르다. 섞어두면 어느 절차
 
 | 문서 | 내용 |
 |------|------|
-| [architecture.md](./common/architecture.md) | 플랫폼 아키텍처 (인프라 절은 Vagrant 기준) |
+| [architecture.md](./common/architecture.md) | 플랫폼 아키텍처 (인프라 절은 Vagrant 기준) |\n| [release-policy.md](./common/release-policy.md) | Platform / Portal 독립 버전 및 릴리즈 증거 정책 |
 | [kubeconfig.md](./common/kubeconfig.md) | kubectl 인증 (cert / token / OIDC) |
 | [developer-onboarding.md](./common/developer-onboarding.md) | 개발자 온보딩 — 로그인, 배포, 레지스트리 |
 | [developer-kaniko-builds.md](./common/developer-kaniko-builds.md) | 클러스터 내 Kaniko 빌드 |

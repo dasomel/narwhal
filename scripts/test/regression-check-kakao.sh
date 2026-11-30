@@ -3661,6 +3661,9 @@ PYEOF'
   # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
+  # R434 (D-GITEA-ROFS): Gitea init + app containers run with readOnlyRootFilesystem (KSV014); writable /tmp emptyDir and /data PVC unchanged.
+  check R434 "Gitea 12.6.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
+    python3 scripts/test/lib/check-gitea-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

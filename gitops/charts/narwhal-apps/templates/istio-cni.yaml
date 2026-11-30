@@ -32,6 +32,13 @@ spec:
           # the chart has no ztunnel equivalent. Pinned by R411.
           seccompProfile:
             type: RuntimeDefault
+          # D-ISTIO-CNI-APPARMOR-FIELD (KSV002 / NSA 1.8, PSS baseline 7 / restricted 7): render the AppArmor
+          # profile as securityContext.appArmorProfile {type: Unconfined} instead of the
+          # container.apparmor.security.beta.kubernetes.io/install-cni annotation. Same runtime behaviour
+          # (install-cni stays unconfined, as before); the annotation form is only needed on Kubernetes <= 1.29.
+          # Cost: the field needs Kubernetes >= 1.30 (cluster is 1.35); escape hatch: remove this key to get the
+          # chart default (annotation). Keep in sync with 09-istio-ambient.sh. Pinned by R411/R435.
+          useAppArmorAnnotation: false
         tolerations:
           - key: node-role.kubernetes.io/control-plane
             operator: Exists

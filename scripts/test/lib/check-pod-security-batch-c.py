@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R411: Batch C node-agent security contexts and removed acceptances.
 
-1. istio-cni: `cni.seccompProfile.type` is RuntimeDefault in the GitOps Application and in the 09-istio-ambient.sh values
+1. istio-cni: `cni.useAppArmorAnnotation` is false (R435) and `cni.seccompProfile.type` is RuntimeDefault in the GitOps Application and in the 09-istio-ambient.sh values
    heredoc (chart cni 1.30.1 renders it on the install-cni container, confirmed by `helm template`). install-cni is not
    privileged (explicit capabilities, measured Seccomp 0), so the profile really applies. Never set it for ztunnel: that
    chart has no seccomp key (the container context is hard-coded) and a silently ignored key would look like a fix.
@@ -87,6 +87,8 @@ def check(texts: dict[str, str]) -> list[str]:
         sp = (vals.get("cni") or {}).get("seccompProfile") if isinstance(vals.get("cni"), dict) else None
         if sp != {"type": "RuntimeDefault"}:
             errors.append(f"{label} cni.seccompProfile must be {{type: RuntimeDefault}}, got {sp!r}")
+        if (vals.get("cni") or {}).get("useAppArmorAnnotation") is not False:
+            errors.append(f"{label} cni.useAppArmorAnnotation must be false (appArmorProfile field, KSV002; R435)")
 
     for label in ("vip-init", "vip-join"):
         spec = (vip_pod(texts[label]).get("spec") or {})
@@ -144,6 +146,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("metallb bootstrap speaker runAsUser dropped", "net-boot", "    --set speaker.securityContext.runAsUser=0 \\\n", ""),
     ("metallb speaker GID dropped", "metallb", "            runAsUser: 0\n            runAsGroup: 10100\n", "            runAsUser: 0\n"),
     ("istio-cni chart bumped without re-verify", "cni", "targetRevision: 1.30.1", "targetRevision: 1.31.0"),
+    ("istio-cni GitOps apparmor annotation restored", "cni", "          useAppArmorAnnotation: false\n", ""),
+    ("istio-cni bootstrap apparmor annotation restored", "cni-boot", "  useAppArmorAnnotation: false\n", "  useAppArmorAnnotation: true\n"),
     ("istio-cni GitOps seccomp dropped", "cni", "          seccompProfile:\n            type: RuntimeDefault\n", ""),
     ("istio-cni GitOps seccomp Unconfined", "cni", "            type: RuntimeDefault\n", "            type: Unconfined\n"),
     ("istio-cni bootstrap seccomp dropped", "cni-boot", "  seccompProfile:\n    type: RuntimeDefault\ntolerations:", "tolerations:"),

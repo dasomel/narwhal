@@ -102,7 +102,7 @@ spec:
     requests.memory: 4Gi
     limits.cpu: "11"
     limits.memory: 6Gi
-    pods: "20"
+    pods: "24"
     services: "20"
     configmaps: "50"
     secrets: "50"
@@ -304,7 +304,7 @@ spec:
     requests.memory: 4Gi
     limits.cpu: "165"
     limits.memory: 44Gi
-    pods: "40"
+    pods: "45"
     services: "20"
     configmaps: "50"
     secrets: "50"
@@ -346,8 +346,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.
+  # D-KUBE-SYSTEM-POD-QUOTA: pods = 1.25 x (2 x (19 - 3 DS - 5 static) + 3 DS x 15 nodes + 5 static x 5 masters)
+  # = 1.25 x 92 = 115, set to 120. DS = cilium, cilium-envoy, csi-nfs-node (maxSurge 0); static = etcd, apiserver,
+  # controller-manager, scheduler, kube-vip mirror pods. A rejected cilium pod leaves its node NotReady.
+  # Other counts scale with objects, not nodes: 3x measured stays ample. Checked by R437.
   hard:
-    pods: "80"
+    pods: "120"
     services: "36"
     configmaps: "50"
     secrets: "50"

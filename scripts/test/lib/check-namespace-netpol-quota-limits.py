@@ -31,6 +31,8 @@ BOOT14 = "scripts/cluster/14-gitops-bootstrap.sh"
 DEV_NS = "gitops/resources/dev-namespace.yaml"
 QUOTAS = "gitops/resources/namespace-quotas.yaml"
 QUOTAS_APP = "gitops/charts/narwhal-apps/templates/namespace-quotas.yaml"
+TF_VARS = "csp/kakao-cloud/terraform/variables.tf"
+VAGRANT = "Vagrantfile"
 NQA_GUARD = "scripts/cluster/nfs-quota-agent-guardrails.yaml"
 NQA_SH = "scripts/cluster/05-nfs-quota-agent.sh"
 WAVES = "docs/common/upgrade-waves.json"
@@ -41,7 +43,7 @@ ISTIO_NP = "gitops/resources/istio-system-ingress-policy.yaml"
 SEC_NP = "gitops/resources/security-system-ingress-policy.yaml"
 ISTIO_APP = "gitops/charts/narwhal-apps/templates/istio-system-ingress-policy.yaml"
 SEC_APP = "gitops/charts/narwhal-apps/templates/security-system-ingress-policy.yaml"
-FILES = [CILIUM_NS, ISTIO_NP, SEC_NP, ISTIO_APP, SEC_APP, CHAOS_NP, CHAOS_APP, EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS]
+FILES = [CILIUM_NS, ISTIO_NP, SEC_NP, ISTIO_APP, SEC_APP, CHAOS_NP, CHAOS_APP, EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS, TF_VARS, VAGRANT]
 
 # Object counts measured 2026-12-01 (pods, services, configmaps, secrets, pvc); every hard value
 # must stay >= 2x these so a quota can never block today's workloads.
@@ -75,7 +77,15 @@ DS_PER_NODE = {
 }
 DS_SURGE = {"istio-system": (50, 64, 4000, 256)}
 DS_PODS = {"istio-system": (2, 1), "monitoring": (2, 0), "storage": (1, 0), "security-system": (1, 0),
-           "chaos-testing": (1, 0), "platform-system": (1, 0)}
+           "chaos-testing": (1, 0), "platform-system": (1, 0), "kube-system": (3, 0)}
+# D-KUBE-SYSTEM-POD-QUOTA: kube-system DaemonSets are cilium, cilium-envoy, csi-nfs-node (3 per node, maxSurge 0;
+# metrics-server and kubelet-csr-approver are moving to platform-system and not counted). Every master also adds
+# 5 static mirror pods (etcd, kube-apiserver, kube-controller-manager, kube-scheduler, kube-vip) that count against
+# the pod quota; they do not double on update. DS_STATIC = (static pods per master, MAX_MASTERS). Cost: a larger
+# ceiling; a rejected cilium pod leaves its node NotReady, so the ceiling is the safe side.
+DS_STATIC = {"kube-system": (5, 5)}
+# Hard values must carry >= 25% headroom over the computed need (header of namespace-quotas.yaml).
+PAD = 1.25
 COMPUTE_KEYS = ["requests.cpu", "requests.memory", "limits.cpu", "limits.memory"]
 COUNT_KEYS = ["pods", "services", "configmaps", "secrets", "persistentvolumeclaims"]
 GITOPS_QUOTA_NS = sorted(set(MEASURED) - {"nfs-quota-agent"})
@@ -91,6 +101,28 @@ def docs(root: Path, rel: str) -> list[dict]:
 def netpols(root: Path, rel: str) -> dict[tuple[str, str], dict]:
     return {(d["metadata"].get("namespace", ""), d["metadata"]["name"]): d
             for d in docs(root, rel) if d.get("kind") == "NetworkPolicy"}
+
+
+def _check_max_nodes(root: Path, errors: list[str]) -> None:
+    """MAX_NODES must cover the Kakao terraform bounds and the Vagrant ha fleet (read from their sources)."""
+    tf = (root / TF_VARS).read_text(encoding="utf-8")
+    bounds = {}
+    for name in ("master_count", "worker_count"):
+        m = re.search(rf'variable "{name}".*?condition\s*=\s*var\.{name}\s*>=\s*\d+\s*&&\s*var\.{name}\s*<=\s*(\d+)', tf, re.S)
+        if not m:
+            errors.append(f"{TF_VARS}: cannot parse the {name} upper bound")
+            return
+        bounds[name] = int(m.group(1))
+    if MAX_NODES < sum(bounds.values()):
+        errors.append(f"MAX_NODES={MAX_NODES} is below Kakao master_count + worker_count = {sum(bounds.values())}")
+    if DS_STATIC["kube-system"][1] != bounds["master_count"]:
+        errors.append(f"DS_STATIC masters {DS_STATIC['kube-system'][1]} != master_count bound {bounds['master_count']}")
+    vg = (root / VAGRANT).read_text(encoding="utf-8")
+    counts = [re.search(rf'^{n} = TOPOLOGY == "single" \? \d+ : (\d+)$', vg, re.M) for n in ("MASTER_COUNT", "WORKER_COUNT")]
+    if not all(counts):
+        errors.append(f"{VAGRANT}: cannot parse the ha MASTER_COUNT/WORKER_COUNT")
+    elif MAX_NODES < sum(int(c.group(1)) for c in counts):
+        errors.append(f"MAX_NODES={MAX_NODES} is below the Vagrantfile ha fleet")
 
 
 def _check_c1(root: Path, errors: list[str]) -> None:
@@ -175,7 +207,7 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
             ds = DS_PER_NODE.get(ns, (0, 0, 0, 0))
             surge = DS_SURGE.get(ns, (0, 0, 0, 0))
             for key, res, bur, d, su in zip(COMPUTE_KEYS, resident, burst, ds, surge):
-                seen = 2 * (res - d) + d * MAX_NODES + su + bur
+                seen = PAD * (2 * (res - d) + d * MAX_NODES + su + bur)
                 if key not in hard:
                     errors.append(f"{rel}: {ns} quota missing {key} (KSV040)")
                     continue
@@ -192,9 +224,10 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
                 errors.append(f"{rel}: {ns} {key}={value} is below 2x the measured {seen}")
             if key == "pods" and ns in DS_PODS:
                 per_node, surge_pods = DS_PODS[ns]
-                need = 2 * (seen - per_node) + per_node * MAX_NODES + surge_pods
+                static, masters = DS_STATIC.get(ns, (0, 0))
+                need = PAD * (2 * (seen - per_node - static) + per_node * MAX_NODES + surge_pods + static * masters)
                 if value < need:
-                    errors.append(f"{rel}: {ns} pods={value} is below the {MAX_NODES}-node DaemonSet need {need}")
+                    errors.append(f"{rel}: {ns} pods={value} is below the padded {MAX_NODES}-node DaemonSet need {need:g}")
         if "replicationcontrollers" not in hard:
             errors.append(f"{rel}: {ns} quota missing replicationcontrollers")
     for l in limits:
@@ -439,6 +472,7 @@ def validate(root: Path) -> list[str]:
             errors.append(f"missing {rel}")
     if errors:
         return errors
+    _check_max_nodes(root, errors)
     _check_c1(root, errors)
     _check_c2(root, errors)
     _check_c3(root, errors)
@@ -467,7 +501,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("platform-system requests.cpu back to 2", QUOTAS, '    requests.cpu: "4"\n    requests.memory: 6Gi', '    requests.cpu: "2"\n    requests.memory: 6Gi'),
     ("istio-system limits.memory sized for one node (ha/Kakao DaemonSets rejected)", QUOTAS, "limits.memory: 44Gi", "limits.memory: 7Gi"),
     ("istio-system limits.cpu sized for one node", QUOTAS, 'limits.cpu: "165"', 'limits.cpu: "30"'),
-    ("istio-system pods below the DaemonSet need at MAX_NODES", QUOTAS, '    pods: "40"', '    pods: "30"'),
+    ("istio-system pods below the DaemonSet need at MAX_NODES", QUOTAS, '    pods: "45"', '    pods: "30"'),
+    ("istio-system pods between the unpadded and the 1.25x padded need", QUOTAS, '    pods: "45"', '    pods: "40"'),
     ("chaos-testing limits.cpu too tight at ha", QUOTAS, 'limits.cpu: "11"', 'limits.cpu: "4"'),
     ("monitoring limits.memory sized for one node", QUOTAS, "limits.memory: 37Gi", "limits.memory: 25Gi"),
     ("LimitRange loses sync-wave", QUOTAS, '    argocd.argoproj.io/sync-wave: "-1"\n', "", ),
@@ -479,9 +514,12 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("nfs LimitRange min raised", NQA_GUARD, "      min:\n        cpu: 1m\n        memory: 1Mi\n", "      min:\n        cpu: 500m\n        memory: 1Mi\n"),
     ("nfs LimitRange default limit shrunk below 2Gi", NQA_GUARD, "        cpu: \"4\"\n        memory: 2Gi\n      defaultRequest", "        cpu: \"4\"\n        memory: 512Mi\n      defaultRequest"),
     ("nfs LimitRange max lowered", NQA_GUARD, '        cpu: "8"\n        memory: 16Gi', '        cpu: "1"\n        memory: 16Gi'),
-    ("kube-system gains a compute quota key", QUOTAS, '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  hard:\n', '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  hard:\n    limits.memory: 1Gi\n'),
+    ("kube-system gains a compute quota key", QUOTAS, '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  # D-KUBE-SYSTEM-POD-QUOTA: pods = 1.25 x (2 x (19 - 3 DS - 5 static) + 3 DS x 15 nodes + 5 static x 5 masters)\n  # = 1.25 x 92 = 115, set to 120. DS = cilium, cilium-envoy, csi-nfs-node (maxSurge 0); static = etcd, apiserver,\n  # controller-manager, scheduler, kube-vip mirror pods. A rejected cilium pod leaves its node NotReady.\n  # Other counts scale with objects, not nodes: 3x measured stays ample. Checked by R437.\n  hard:\n', '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  # D-KUBE-SYSTEM-POD-QUOTA: pods = 1.25 x (2 x (19 - 3 DS - 5 static) + 3 DS x 15 nodes + 5 static x 5 masters)\n  # = 1.25 x 92 = 115, set to 120. DS = cilium, cilium-envoy, csi-nfs-node (maxSurge 0); static = etcd, apiserver,\n  # controller-manager, scheduler, kube-vip mirror pods. A rejected cilium pod leaves its node NotReady.\n  # Other counts scale with objects, not nodes: 3x measured stays ample. Checked by R437.\n  hard:\n    limits.memory: 1Gi\n'),
     ("kube-system LimitRange gains a default limit", QUOTAS, "    - type: Container\n      defaultRequest:\n", "    - type: Container\n      default:\n        cpu: \"1\"\n      defaultRequest:\n"),
-    ("kube-system pods quota below 2x measured", QUOTAS, '    pods: "80"\n    services: "36"', '    pods: "30"\n    services: "36"'),
+    ("kube-system pods shrunk back to 80 (15 nodes, 5 masters with static pods)", QUOTAS, '    pods: "120"\n    services: "36"', '    pods: "80"\n    services: "36"'),
+    ("Kakao worker_count bound raised past MAX_NODES", TF_VARS, "var.worker_count <= 10", "var.worker_count <= 20"),
+    ("Vagrantfile ha worker count raised past MAX_NODES", VAGRANT, 'WORKER_COUNT = TOPOLOGY == "single" ? 0 : 3', 'WORKER_COUNT = TOPOLOGY == "single" ? 0 : 30'),
+    ("kube-system pods quota below 2x measured", QUOTAS, '    pods: "120"\n    services: "36"', '    pods: "30"\n    services: "36"'),
     ("monitoring configmaps quota below 2x measured", QUOTAS, '    configmaps: "129"', '    configmaps: "80"'),
     ("istio-system quota moved to another namespace", QUOTAS, "  namespace: istio-system\n", "  namespace: istio-systemx\n"),
     ("nfs-quota-agent quota below 2x measured", NQA_GUARD, '    pods: "10"', '    pods: "1"'),

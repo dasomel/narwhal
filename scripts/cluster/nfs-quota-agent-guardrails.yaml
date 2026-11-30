@@ -21,7 +21,7 @@ metadata:
 spec:
   # Measured 2026-12-01: pods 1, services 1, configmaps 3, secrets 1, pvc 0, rc 0.
   # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 50m/64Mi, limits 100m/128Mi; compute hard values are >= 2x.
-  # No DaemonSet or Job here, so MAX_NODES does not apply (formula: gitops/resources/namespace-quotas.yaml).
+  # nfs-quota-agent is a DaemonSet pinned by nodeSelector nfs-server=true (one node), so MAX_NODES does not apply (formula: gitops/resources/namespace-quotas.yaml).
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi

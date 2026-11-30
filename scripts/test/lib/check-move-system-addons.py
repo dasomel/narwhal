@@ -201,7 +201,12 @@ elif verb == "patch":
     merge(obj, json.loads(args[args.index("-p") + 1])); save()
 elif verb == "delete":
     state.pop(key(KINDS[pos[1]], pos[2], ns), None); save()
+elif verb == "annotate":
+    annotations = state[key("Deployment", pos[2], ns)]["metadata"]["annotations"]
+    annotations.pop(pos[3].rstrip("-"), None); save()
 elif verb == "scale":
+    if os.environ.get("STUB_CRASH_ON_SCALE") and "--replicas=0" in args:
+        sys.exit("stub: simulated crash")
     state[key("Deployment", pos[1].split("/")[1], ns)]["spec"]["replicas"] = int(
         [a for a in args if a.startswith("--replicas=")][0].split("=")[1]); save()
 elif verb == "create":
@@ -299,7 +304,7 @@ def index(log, pred):
 
 def mutating(entry):
     args = entry["args"]
-    return entry["verb"] in ("patch", "delete", "scale", "create") or (
+    return entry["verb"] in ("patch", "delete", "scale", "create", "annotate") or (
         entry["verb"] == "apply" and "--dry-run=server" not in args)
 
 
@@ -375,6 +380,31 @@ def check_script(script_text: str) -> list[str]:
         expect(after is not None and after["spec"]["replicas"] == 2, "re-run after a crash lost the original approver replicas")
         expect("narwhal.io/move-original-replicas" not in (after or {}).get("metadata", {}).get("annotations", {}), "replica annotation leaked into the clone")
 
+        # 2b'. crash after the annotate but before the scale-down: the re-run converges with the original replicas.
+        sb.load(initial_state())
+        run = sb.run("--apply", "--only", "kubelet-csr-approver", extra_env={"STUB_CRASH_ON_SCALE": "1"})
+        expect(run.returncode != 0, "simulated scale crash did not fail the run")
+        crashed = sb.state.get("Deployment|kube-system|kubelet-csr-approver", {"spec": {}, "metadata": {"annotations": {}}})
+        expect(crashed["spec"].get("replicas") == 2 and crashed["metadata"]["annotations"].get("narwhal.io/move-original-replicas") == "2",
+               "annotate-then-crash scenario did not leave the annotation with replicas intact")
+        run = sb.run("--apply", "--only", "kubelet-csr-approver")
+        expect(run.returncode == 0, f"re-run after annotate crash failed: {run.stderr[-300:]}")
+        after = sb.state.get("Deployment|platform-system|kubelet-csr-approver")
+        expect(after is not None and after["spec"]["replicas"] == 2, "re-run after annotate crash lost the original approver replicas")
+
+        # 2d. --rollback after a crashed forward run restores the kube-system approver replicas and drops the annotation.
+        sb.load(initial_state())
+        run = sb.run("--apply", "--only", "kubelet-csr-approver", extra_env={"STUB_CRASH_ON_APPLY": "1"})
+        expect(run.returncode != 0, "simulated crash before rollback did not fail the run")
+        state = sb.state
+        state["Application|devtools|kubelet-csr-approver"]["spec"]["destination"]["namespace"] = "kube-system"
+        sb.load(state)
+        run = sb.run("--rollback", "--only", "kubelet-csr-approver")
+        expect(run.returncode == 0, f"--rollback after a crashed forward run failed: {run.stderr[-300:]}")
+        restored = sb.state.get("Deployment|kube-system|kubelet-csr-approver", {"spec": {}, "metadata": {}})
+        expect(restored["spec"].get("replicas") == 2, "rollback after a crash left the kube-system approver scaled down")
+        expect("narwhal.io/move-original-replicas" not in restored["metadata"].get("annotations", {}), "rollback after a crash leaked the replica annotation")
+
         # 2c. --only is honored by the final emptiness check: the other component may stay in the source.
         sb.load(initial_state())
         run = sb.run("--apply", "--only", "kubelet-csr-approver")
@@ -414,6 +444,7 @@ SCRIPT_MUTATIONS = [
     ("auth-reader old subject never removed", "set_subjects rolebinding metrics-server-auth-reader kube-system metrics-server narrow\n", ""),
     ("original replicas annotation never recorded", '    if [[ -z "$noted" && "$orig" != 0 ]]; then', '    if false; then'),
     ("original replicas not restored in the clone", "(if $orig != null then .spec.replicas = ($orig | tonumber) else . end)", "."),
+    ("replicas not restored on an existing destination", '      act kube -n "$dst" scale deployment/kubelet-csr-approver --replicas="$dst_noted"\n', ""),
     ("final emptiness check ignores --only", '[[ "$only" == all ]] || names="$only"', ""),
     ("stale Argo tracking-id kept", '        .metadata.annotations["argocd.argoproj.io/tracking-id"])', "        .metadata.annotations[\"x\"])"),
 ]

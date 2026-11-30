@@ -223,6 +223,18 @@ move_approver() {
       create_from_snapshot "$kind" kubelet-csr-approver
     done
   fi
+  if [[ "$new" == true ]]; then
+    # D-MOVE-RESTORE: a destination Deployment left scaled to 0 by a crashed run in the other
+    # direction (a --rollback after a crashed forward move) still carries the annotation; restore
+    # it so the approver does not stay at 0. Cost: one extra GET. Escape hatch: scale by hand.
+    local dst_noted
+    dst_noted=$(fetch deployment kubelet-csr-approver "$dst" |
+      jq -r '.metadata.annotations["narwhal.io/move-original-replicas"] // ""')
+    if [[ -n "$dst_noted" ]]; then
+      act kube -n "$dst" scale deployment/kubelet-csr-approver --replicas="$dst_noted"
+      act kube -n "$dst" annotate deployment kubelet-csr-approver narwhal.io/move-original-replicas-
+    fi
+  fi
   # Cluster-scoped binding: replace the one ServiceAccount subject.
   act kube patch clusterrolebinding kubelet-csr-approver --type=merge \
     -p "{\"subjects\":[{\"kind\":\"ServiceAccount\",\"name\":\"kubelet-csr-approver\",\"namespace\":\"$dst\"}]}"

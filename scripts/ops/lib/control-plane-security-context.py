@@ -9,17 +9,22 @@ from pathlib import Path
 import subprocess
 import sys
 
-# D-CP-ETCD-DEFER: etcd is excluded from static-pod securityContext patching after the
-# 2026-11-28 live trial timed out on etcd without root cause established (an offline ctr run
-# with cap-drop ALL succeeded with and without DAC_OVERRIDE). Only kube-scheduler,
-# kube-controller-manager, and kube-apiserver are patched here.
-# Cost: etcd KSV001/KSV003/KSV004 remain actionable until live root-cause analysis completes.
-# Escape hatch: add etcd back once a live node trial proves its startup requirements.
-COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'kube-apiserver')
-# D-CP-APISERVER-FILECAP: the kube-apiserver image binary carries cap_net_bind_service=ep
-# (getcap, 2026-11-28), so exec fails with EPERM once NET_BIND_SERVICE leaves the bounding set.
-# Must match scripts/ops/lib/kubeadm-patches/*+strategic.yaml (R426 checks parity).
-ADD_CAPS = {'kube-apiserver': ['NET_BIND_SERVICE']}
+# D-CP-ETCD-OPTIN / D-CP-ETCD-DAC: etcd is supported by the renderer, verifier, and node-side
+# health checker (retaining DAC_OVERRIDE so UID 0 traverses etcd:etcd 0700 /var/lib/etcd without
+# breaking CIS 1.1.12 / KCV0059; registry.k8s.io/etcd:3.6.6-0 has empty getcap, measured 2026-11-29;
+# 2026-11-29 node journal RCA proved the 2026-11-28 trial passed etcd health at 12:29:55 and failed
+# on kube-apiserver at 12:32:51 before NET_BIND_SERVICE was added). apply-control-plane-security-context.sh
+# keeps etcd opt-in (`--component etcd`) because restarting etcd on a single node downs the API.
+# Cost: explicit `--component etcd` needed per rollout; KSV022/KSV106 fire on DAC_OVERRIDE.
+# Escape hatch: `apply-control-plane-security-context.sh --component etcd --rollback <BACKUP_DIR>`.
+COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'etcd', 'kube-apiserver')
+# D-CP-APISERVER-FILECAP + D-CP-ETCD-DAC: kube-apiserver keeps NET_BIND_SERVICE because its v1.35.7
+# image binary carries cap_net_bind_service=ep (getcap, 2026-11-28); etcd keeps DAC_OVERRIDE for
+# etcd:etcd 0700 /var/lib/etcd as UID 0. Must match scripts/ops/lib/kubeadm-patches/*+strategic.yaml.
+ADD_CAPS = {
+    'etcd': ['DAC_OVERRIDE'],
+    'kube-apiserver': ['NET_BIND_SERVICE'],
+}
 
 
 def parse(path):

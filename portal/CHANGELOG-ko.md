@@ -12,6 +12,7 @@
 ### 변경
 
 - **거버넌스 분산 트레이스 화면 오퍼레이션 단위 개편 (`src/lib/traces.ts`, `src/components/governance/traces-table.tsx`):** 제목 아래 목적·사용 안내 문구와 4개 요약 카드(보고 중인 서비스, 조회된 트레이스, p50/p95 지연 시간, 가장 느린 오퍼레이션)를 추가하고, 기본 목록을 `(serviceName, operationName)` 집계 테이블(건수·p50·p95·최대·최근 발생, 기본 정렬 p95 내림차순)로 전환해 단일 탭 스톱과 `aria-expanded`/`aria-controls`로 행을 펼치면 개별 트레이스와 Grafana Explore(`tempo` 데이터소스 `uid`, `src/app/(dashboard)/governance/page.tsx`에서 `getClusterBaseDomain()` 전달) 직행 링크를 볼 수 있게 했다. 자유 입력 서비스 필터를 비필터 쿼리 데이터에서 파생한 `<select>`로 교체하고(`?service=` API 검증/의미 유지, `TRACES_WINDOW_LIMIT = 100`), 소요 시간을 `ms`/`s`/`m`/`h` 단위로 포맷하며(`durationColor` 임계치 유지), `grafana` 자체 텔레메트리만 관측될 때 최근 N건 범위임을 명시하고 지원되는 `k8s-monitoring-alloy-logs.monitoring.svc`(`4317`/`4318`, `narwhal.io/otlp-ingest=true`) OTLP 경로만 안내한다.
+- **2026-11-29 RCA에 따른 `etcd-narwhal-master-1` Config Audit 정확 수용 규칙 갱신 (`D-CP-ETCD-DAC`, `D-CP-ETCD-OPTIN`, R426):** `etcd+strategic.yaml`(`RuntimeDefault` seccomp, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `etcd:etcd` `0700` `/var/lib/etcd` 접근용 `capabilities.add: [DAC_OVERRIDE]`)을 `--component etcd` opt-in으로 복원함에 따라 `configAudit:kube-system:Pod:etcd-narwhal-master-1:verified`에서 해소된 `KSV001`/`KSV003`/`KSV004`(`etcdStaticPodTrialFailed`)를 제거하고 `KSV022`/`KSV106`(`verifiedkubeadmEtcdHost`)을 수용한다.
 
 ## [1.1.37] - 2026-11-29
 

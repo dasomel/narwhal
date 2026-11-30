@@ -683,20 +683,19 @@
       "kind": "Pod",
       "name": "etcd-narwhal-master-1",
       "checks": [
-        "KSV001",
-        "KSV003",
-        "KSV004",
         "KSV009",
         "KSV012",
         "KSV020",
         "KSV021",
+        "KSV022",
         "KSV023",
-        "KSV024"
+        "KSV024",
+        "KSV106"
       ],
       "class": "accept",
-      "reasonKey": "compliance.acceptedReason.etcdStaticPodTrialFailed",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
-      "reviewedAt": "2026-11-28"
+      "reasonKey": "compliance.acceptedReason.verifiedkubeadmEtcdHost",
+      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh, scripts/ops/apply-control-plane-security-context.sh)",
+      "reviewedAt": "2026-11-29"
     },
     {
       "id": "configAudit:kube-system:Pod:kube-apiserver-narwhal-master-1:verified",

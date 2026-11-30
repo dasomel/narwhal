@@ -256,6 +256,8 @@ KUBEADM_PATCH_SRC="${STAGE_DIR:-/home/vagrant}/scripts/ops/lib/kubeadm-patches"
 if [[ ! -d "${KUBEADM_PATCH_SRC}" ]]; then
   KUBEADM_PATCH_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ops/lib/kubeadm-patches" 2>/dev/null && pwd || true)"
 fi
+# D-CP-READONLY-ROOTFS gap: etcd is not staged, so a fresh install has no readOnlyRootFilesystem on etcd until
+# `scripts/ops/apply-control-plane-security-context.sh --component etcd` is run (KSV014 stays flagged on etcd).
 sudo install -d -o root -g root -m 700 /etc/kubernetes/patches
 for patch_file in \
   kube-apiserver+strategic.yaml \
@@ -395,6 +397,8 @@ spec:
     # D-PSA-BATCH-C: keep in sync with the same block in 02-init-cluster.sh (R411).
     securityContext:
       allowPrivilegeEscalation: false
+      # D-CP-READONLY-ROOTFS (R439, KSV014): kube-vip writes nothing locally (kubeconfig mount is read-only; leases go via the API).
+      readOnlyRootFilesystem: true
       # D1 (KSV021): UID 0 retains owner-read access to the 0600 kubeconfig.
       runAsUser: 0
       runAsGroup: 10100

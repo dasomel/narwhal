@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Roll out securityContext hardening (allowPrivilegeEscalation: false, capabilities.drop: [ALL],
-# and seccompProfile: RuntimeDefault; plus capabilities.add: [NET_BIND_SERVICE] on kube-apiserver
+# seccompProfile: RuntimeDefault and readOnlyRootFilesystem: true (D-CP-READONLY-ROOTFS, R439); plus capabilities.add: [NET_BIND_SERVICE] on kube-apiserver
 # and [DAC_OVERRIDE] on opt-in etcd) to control-plane static Pods + /etc/kubernetes/patches.
 # D-CP-ETCD-OPTIN: etcd is supported via explicit `--component etcd` (not in DEFAULT_COMPONENTS) so
 # a plain `--apply` never restarts etcd (restarting etcd on a single node downs the whole API).

@@ -3685,6 +3685,9 @@ PYEOF'
   # R433 (lane portal-live, D-LIVE-CONTROLS, D-NSA-BENCH-MAP, D-NOT-APPLICABLE, D-LIVE-LIMITRANGES): Compliance > Frameworks live Kubernetes API controls, NSA kube-bench mapping, evidence-gated not-applicable, limitranges RBAC, Service-kind acceptance and 31 exact upstream/inherent rules.
   check R433 "Compliance live controls: fetch error/empty list never pass, failure-first merge via exact acceptance, no-failure label never tested, summary_only not relaxed, NSA 6.0/8.0 kube-bench map, evidence-gated not-applicable, limitranges get/list only, Service acceptance kind and 39 exact rules, fixable rows not accepted; mutations rejected (D-LIVE-CONTROLS)" \
     python3 scripts/test/lib/check-portal-compliance-live-controls.py --mutation-verify
+  # R439 (D-CP-READONLY-ROOTFS): readOnlyRootFilesystem on kube-scheduler/controller-manager/apiserver/etcd kubeadm patches and kube-vip static Pod generators
+  check R439 "Control-plane static Pods read-only root filesystem (4 kubeadm patches, ops helper render/ctr/crictl health, kube-vip init/join generators with only the read-only kubeconfig mount)" \
+    python3 scripts/test/lib/check-control-plane-readonly-rootfs.py --mutation-verify
 }
 
 #=========================================

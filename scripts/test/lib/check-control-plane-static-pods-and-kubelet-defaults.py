@@ -81,6 +81,7 @@ def check_static(files):
             'name': comp,
             'securityContext': {
                 'allowPrivilegeEscalation': False,
+                'readOnlyRootFilesystem': True,
                 'capabilities': {
                     'drop': ['ALL'],
                     **want_add,
@@ -383,10 +384,12 @@ if a[0] == 'inspect':
                 'noNewPrivileges': True,
                 'capabilities': {'bounding': list(kept), 'effective': list(kept), 'inheritable': [], 'permitted': list(kept), 'ambient': []},
             },
+            'root': {'path': 'rootfs', 'readonly': sc.get('readOnlyRootFilesystem') is True},
             'linux': {'seccomp': {'defaultAction': 'SCMP_ACT_ERRNO', 'syscalls': []}},
         }
         cri_sc = {
             'no_new_privs': True,
+            'readonly_rootfs': sc.get('readOnlyRootFilesystem') is True,
             'capabilities': {'drop_capabilities': ['ALL'], 'add_capabilities': [x[4:] for x in kept]},
             'seccomp': {'profile_type': 'RuntimeDefault'},
         }
@@ -502,7 +505,7 @@ elif a[2:4] == ['containers','info']:
     else:
         kept=['CAP_CHOWN','CAP_NET_BIND_SERVICE','CAP_NET_RAW']  # runtime default set (unhardened original)
     nnp = (sc.get('allowPrivilegeEscalation') is False) and not bad_sc
-    print(json.dumps({'CreatedAt':created,'Spec':{'process':{'noNewPrivileges':nnp,'capabilities':{'bounding':kept,'effective':kept,'permitted':kept}},'linux':{'seccomp':{'defaultAction':'SCMP_ACT_ERRNO'}}}}))
+    print(json.dumps({'CreatedAt':created,'Spec':{'root':{'readonly':sc.get('readOnlyRootFilesystem') is True},'process':{'noNewPrivileges':nnp,'capabilities':{'bounding':kept,'effective':kept,'permitted':kept}},'linux':{'seccomp':{'defaultAction':'SCMP_ACT_ERRNO'}}}}))
 else: sys.exit('unexpected ctr: '+' '.join(a))
 ''')
         curl_stub = bindir / 'curl'
@@ -651,6 +654,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             assert etcd_doc['spec']['securityContext'] == {'seccompProfile': {'type': 'RuntimeDefault'}}
             assert etcd_doc['spec']['containers'][0]['securityContext'] == {
                 'allowPrivilegeEscalation': False,
+                'readOnlyRootFilesystem': True,
                 'capabilities': {'drop': ['ALL'], 'add': ['DAC_OVERRIDE']},
             }
             for untouched in COMPONENTS:
@@ -1081,6 +1085,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
                     assert doc['spec']['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}
                     assert doc['spec']['containers'][0]['securityContext'] == {
                         'allowPrivilegeEscalation': False,
+                        'readOnlyRootFilesystem': True,
                         'capabilities': {'drop': ['ALL'], **({'add': ['NET_BIND_SERVICE']} if comp == 'kube-apiserver' else {})},
                     }
                     assert (root / h / f'etc/kubernetes/patches/{comp}+strategic.yaml').is_file()
@@ -1271,6 +1276,7 @@ spec:
     command: [kube-apiserver]
     securityContext:
       allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
       capabilities: {drop: [ALL], add: [NET_BIND_SERVICE]}
 """)
         def run(cri_sc):
@@ -1279,13 +1285,14 @@ spec:
                                            'info': {'config': {'linux': {'security_context': cri_sc}}}}))
             return subprocess.run([sys.executable, str(helper), 'crictl-health', str(inspect), 'kube-apiserver', 'old', str(expected)],
                                   capture_output=True, text=True).returncode
-        good = {'no_new_privs': True, 'seccomp': {'profile_type': 'RuntimeDefault'},
+        good = {'no_new_privs': True, 'readonly_rootfs': True, 'seccomp': {'profile_type': 'RuntimeDefault'},
                 'capabilities': {'drop_capabilities': ['ALL'], 'add_capabilities': ['NET_BIND_SERVICE']}}
         assert run(good) == 0, 'CRI-only healthy apiserver must pass'
         assert run({k: v for k, v in good.items() if k != 'seccomp'}) != 0, 'CRI-only inspect without seccomp must fail closed'
         assert run({**good, 'capabilities': {'drop_capabilities': ['ALL'], 'add_capabilities': []}}) != 0, 'missing NET_BIND_SERVICE must fail'
         assert run({**good, 'capabilities': {'drop_capabilities': ['ALL'], 'add_capabilities': ['NET_BIND_SERVICE', 'SYS_ADMIN']}}) != 0, 'extra capability must fail'
         assert run({**good, 'no_new_privs': False}) != 0, 'no_new_privs false must fail'
+        assert run({**good, 'readonly_rootfs': False}) != 0, 'readonly_rootfs false must fail'
 
 
 def main():

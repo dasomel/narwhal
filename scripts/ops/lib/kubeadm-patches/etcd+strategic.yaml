@@ -11,6 +11,8 @@
 # RootlessControlPlane moves etcd off UID 0; rollout requires explicit `--component etcd`.
 # Escape hatch: run scripts/ops/apply-control-plane-security-context.sh --component etcd --rollback <BACKUP_DIR>
 # (or remove /etc/kubernetes/patches/etcd+strategic.yaml and restore /etc/kubernetes/manifests/etcd.yaml).
+# D-CP-READONLY-ROOTFS (R439, CIS 5.2.4 / KSV014): root filesystem is read-only; the component writes only to
+# its mounted hostPath volumes. Escape hatch: delete readOnlyRootFilesystem here and restore the node backup.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -24,6 +26,7 @@ spec:
     - name: etcd
       securityContext:
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
         capabilities:
           drop:
             - ALL

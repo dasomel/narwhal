@@ -190,13 +190,22 @@ export function InfraAuditList() {
                 className="w-full text-left"
                 onClick={() => setExpandedNode((prev) => (prev === row.node ? null : row.node))}
               >
-                <div className="flex items-center justify-between mb-3 gap-2">
-                  <span className="font-medium text-sm">{row.node}</span>
-                  <div className="flex items-center gap-2">
+                <div className="flex items-start justify-between mb-2 gap-2">
+                  <span className="min-w-0 break-words font-medium text-sm">{row.node}</span>
+                  <span
+                    className="shrink-0 text-muted-foreground text-sm inline-block transition-transform duration-200"
+                    style={{ transform: isExpanded ? "rotate(90deg)" : "rotate(0deg)" }}
+                    title={isExpanded ? t("common.collapse") : t("common.expand")}
+                  >
+                    ›
+                  </span>
+                </div>
+                {/* Status sits on its own row under the name so a long resource name never squeezes it into wrapping. */}
+                <div className="flex flex-wrap items-center gap-1.5">
                     {isAcceptedOnly && (
                       <Badge
                         variant="outline"
-                        className="text-[0.65rem] px-1.5 py-0 text-muted-foreground border-muted-foreground/30"
+                        className="whitespace-nowrap text-[0.65rem] px-1.5 py-0 text-muted-foreground border-muted-foreground/30"
                         title={t("compliance.table.acceptedExceptionHint")}
                       >
                         {row.acceptedScope === "upstream"
@@ -207,14 +216,14 @@ export function InfraAuditList() {
                     {hasActionable && acceptedFailures > 0 && (
                       <Badge
                         variant="outline"
-                        className="text-[0.65rem] px-1.5 py-0 text-muted-foreground border-muted-foreground/30"
+                        className="whitespace-nowrap text-[0.65rem] px-1.5 py-0 text-muted-foreground border-muted-foreground/30"
                         title={t("compliance.table.acceptedExceptionHint")}
                       >
                         +{acceptedFailures} {t("compliance.framework.acceptedShort")}
                       </Badge>
                     )}
                     <span
-                      className={`text-xs font-semibold ${
+                      className={`whitespace-nowrap text-xs font-semibold ${
                         hasActionable
                           ? "text-orange-600"
                           : isAcceptedOnly
@@ -232,16 +241,6 @@ export function InfraAuditList() {
                             ? `${rawFailures} ${t("compliance.framework.acceptedShort")}`
                             : t("compliance.framework.noFailureRecordedShort")}
                     </span>
-                    <span
-                      className="text-muted-foreground text-sm inline-block transition-transform duration-200"
-                      style={{ transform: isExpanded ? "rotate(90deg)" : "rotate(0deg)" }}
-                      title={isExpanded ? t("common.collapse") : t("common.expand")}
-                    >
-                      ›
-                    </span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
                   {(["Critical", "High", "Medium", "Low"] as const).map((s) =>
                     row.summary[s] > 0 ? (
                       <span

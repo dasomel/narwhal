@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### 변경
+
+- **인프라 감사 카드의 상태 표시를 이름 아래 별도 줄로 이동 (`src/components/compliance/infra-audit-list.tsx`):** 수용 배지, 상태 문구(수용 건수·미평가·실패 기록 없음), 심각도 칩을 리소스 이름 아래 한 줄에 줄바꿈 없이 두고 이름만 줄바꿈되게 해, `prometheus-stack-kube-prom-kube-controller-manager`처럼 긴 이름에서 상태 문구가 글자 단위로 꺾이지 않는다.
+
 ## [1.1.38] - 2026-11-30
 
 ### 변경

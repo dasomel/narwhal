@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Changed
+
+- **Keep Infra Audit card status on its own row (`src/components/compliance/infra-audit-list.tsx`):** the accepted badge, the status text (accepted count, not evaluated, no failures recorded) and the severity chips now sit on one non-wrapping row under the resource name, and only the name wraps, so long names such as `prometheus-stack-kube-prom-kube-controller-manager` no longer break the status text mid-word.
+
 ## [1.1.38] - 2026-11-30
 
 ### Changed

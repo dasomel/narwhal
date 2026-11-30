@@ -54,6 +54,10 @@ for the exact boundary between automated CI checks and tests that require a live
 > reimplement their schedulers, CNI, service mesh, observability backends, identity providers,
 > storage engines, or backup controllers.
 
+See the [Project Charter](docs/common/project-charter.md) for the problem statement, scope,
+non-goals, design principles, and current implementation boundary. The [platform architecture](docs/common/architecture.md)
+and [test strategy](docs/common/test-strategy.md) describe the implementation and its verified coverage.
+
 ## Why Narwhal
 
 Every component in the table below is excellent on its own. The cost is never a single component;

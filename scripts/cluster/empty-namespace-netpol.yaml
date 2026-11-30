@@ -1,0 +1,83 @@
+---
+# D-EMPTY-NS-NETPOL (CIS 5.3.2): every namespace carries a NetworkPolicy. These three
+# namespaces hold no pods (measured 2026-12-01: default 0, kube-node-lease 0, kube-public 0;
+# cilium-secrets 0 too, but its policy lives in cilium-secrets-netpol.yaml because that namespace
+# is feature-dependent and is applied only when present), so the policies below change no live traffic; they make the posture
+# explicit and deny by default if something is ever scheduled there.
+#
+# Owner: bootstrap (14-gitops-bootstrap.sh kubectl apply), NOT an ArgoCD Application.
+# Reason: AppProject/platform destinations do not (and should not, D-ARGO-PROJECT-WHITELIST
+# keeps the privileged project narrow) list default / kube-node-lease / kube-public /
+# cilium-secrets. cilium-secrets is Helm-owned by Cilium; unmanaged extra objects survive
+# `helm upgrade`. Cost: no selfHeal; a deleted policy returns on the next bootstrap or a manual
+# `kubectl apply -f scripts/cluster/empty-namespace-netpol.yaml` (idempotent).
+# Escape hatch / rollback: `kubectl delete -f scripts/cluster/empty-namespace-netpol.yaml`.
+#
+# Why these are safe (checked, not assumed):
+#   - NetworkPolicy selects Pods only. The `kubernetes` Service in `default` has the apiserver
+#     host address as its endpoint (not a pod), so it is unaffected.
+#   - kube-node-lease holds only coordination.k8s.io Lease objects (API objects, no traffic).
+#   - cilium-secrets is read by the Cilium agent/operator through the Kubernetes API; secret sync
+#     is disabled (#858: tls.secretSync.enabled=false) and the namespace has 0 Secrets and 0 pods.
+#   - kube-public has no pods; its ConfigMap (cluster-info) is served by the apiserver.
+#
+# D-DEFAULT-NS-DNS: `default` is where `kubectl run` diagnostics land (10-dnsmasq.sh and
+# verify-cluster.sh start busybox pods there for `nslookup`). Pure deny-all egress would break
+# them, so `default` keeps DNS egress to CoreDNS only. Cost: nothing else can leave `default`;
+# escape hatch: run diagnostics with `-n <namespace>` or add an allow policy next to this one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress-egress
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress-egress
+  namespace: kube-node-lease
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress-egress
+  namespace: kube-public
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []

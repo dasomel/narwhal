@@ -3661,6 +3661,9 @@ PYEOF'
   # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
+  # R437 (lane NP, D-EMPTY-NS-NETPOL, D-DEV-NETPOL): CIS 5.3.2 / NSA 4.0 / NSA 4.1 namespace guardrails.
+  check R437 "Every namespace carries a NetworkPolicy and every pod-bearing namespace a count + compute ResourceQuota (DaemonSet namespaces sized for MAX_NODES = 15) and LimitRange: default-deny for the pod-less default/kube-node-lease/kube-public and cilium-secrets (applied only when that namespace exists; default keeps DNS egress only) and ingress default-deny for dev; mutations rejected (D-EMPTY-NS-NETPOL, D-DEV-NETPOL)" \
+    python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify
 }
 
 #=========================================

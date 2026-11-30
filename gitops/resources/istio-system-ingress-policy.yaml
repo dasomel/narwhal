@@ -1,0 +1,130 @@
+---
+# D-ISTIO-NETPOL (CIS 5.3.2): namespace-wide ingress default-deny for `istio-system` with the
+# measured callers allowed explicitly. istio-system is NOT ambient-enrolled (no
+# istio.io/dataplane-mode label), so the R200 HBONE 15008 rule does not apply here. Pods
+# (measured 2026-12-01; none is hostNetwork): istiod (15010 grpc-xds, 15012 tls-xds,
+# 15017 webhooks, 15014 monitoring, 8080 debug), ztunnel (15020 stats), istio-cni-node.
+#   - istiod :15012  <- ztunnel (istio-system) and every Istio-managed waypoint/gateway proxy
+#                       (label gateway.istio.io/managed=istio.io-mesh-controller, any namespace;
+#                       today platform-system, monitoring, devtools). ztunnel CA_ADDR and mesh
+#                       discoveryAddress are both istiod.istio-system.svc:15012 (measured), so
+#                       plaintext xDS 15010 is NOT opened.
+#   - istiod :15014  <- Prometheus (PodMonitor istiod, port http-monitoring).
+#   - istiod :15017  <- kube-apiserver (istio validating/injection webhooks, failurePolicy Fail,
+#                       scoped to Istio kinds and sidecar injection). Host-network caller, so a
+#                       CiliumNetworkPolicy with fromEntities carries it (same pattern as
+#                       prometheus-operator-webhook-ingress) and sets no default deny itself.
+#   - ztunnel :15020 <- Prometheus (PodMonitor istio-ztunnel).
+#   - istio-cni-node: no ingress callers (node agent; kubelet probes arrive as Cilium `host`).
+# Kubelet probes (istiod :8080 /ready, ztunnel :15021) arrive as Cilium `host` and are admitted
+# by Cilium's allow-localhost default, the same assumption the live-verified default-deny
+# namespaces (monitoring, storage, iam, database) already rely on.
+#
+# Egress is NOT restricted (network-policies.yaml header). Failure mode if a rule is wrong:
+# ztunnel/waypoints lose xDS/CA refresh (existing connections survive until restart) or Istio
+# CR writes fail on the webhook. Cost: an Istio proxy in a new place must carry the managed
+# label (istiod-created gateways do). Escape hatch / rollback: delete
+# NetworkPolicy/istio-system-default-deny-ingress first (one object restores the previous
+# open posture), then the rest; or remove Application/istio-system-ingress-policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: istio-system-default-deny-ingress
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: istiod-ingress-policy
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app: istiod
+      istio: pilot
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: ztunnel
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              gateway.istio.io/managed: istio.io-mesh-controller
+      ports:
+        - protocol: TCP
+          port: 15012
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 15014
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ztunnel-ingress-policy
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  podSelector:
+    matchLabels:
+      app: ztunnel
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: prometheus-stack-kube-prom-prometheus
+      ports:
+        - protocol: TCP
+          port: 15020
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: istiod-webhook-ingress
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  description: Allow kube-apiserver Istio validating/injection webhook calls to istiod on TCP 15017.
+  endpointSelector:
+    matchLabels:
+      app: istiod
+      istio: pilot
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "15017"
+              protocol: TCP

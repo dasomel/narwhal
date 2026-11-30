@@ -3661,8 +3661,8 @@ PYEOF'
   # R432 (lane T2, D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER): Grafana Loki/Tempo datasources ConfigMap (Tempo :3200, stable uids loki/tempo, tracesToLogsV2/derivedFields) owned by Application/grafana-datasources and applied at 08-2-monitoring.sh bootstrap (R431 reserved in another branch).
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
-  # R435 (D-ISTIO-CNI-APPARMOR-FIELD): istio-cni-node AppArmor Unconfined as securityContext field, not annotation (KSV002), bootstrap/GitOps parity.
-  check R435 "istio-cni cni.useAppArmorAnnotation=false in GitOps and 09-istio-ambient.sh; rendered DaemonSet has appArmorProfile Unconfined and no apparmor annotation; mutations rejected (D-ISTIO-CNI-APPARMOR-FIELD)" \
+  # R435 (D-ISTIO-CNI-APPARMOR-ACCEPT): istio-cni AppArmor Unconfined stays an honest, documented acceptance; no field-form value that only hides KSV002.
+  check R435 "istio-cni keeps the chart AppArmor annotation (Unconfined) with an honest-acceptance comment in GitOps and 09-istio-ambient.sh; useAppArmorAnnotation=false (Trivy-invisible field form) and any KSV002 fix claim are rejected; mutations rejected (D-ISTIO-CNI-APPARMOR-ACCEPT)" \
     python3 scripts/test/lib/check-istio-cni-apparmor-field.py --mutation-verify
 }
 

@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "traceId": "narwhal-release-governance-2026-12",
+  "task": "Define independent Narwhal platform and Portal release governance and make platform release publication fail closed",
+  "consistencyMode": "strict",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/release.yml",
+      "docs/common/release-policy.md",
+      "CHANGELOG.md",
+      "README.md",
+      "README-ko.md",
+      "docs/README.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scoped the work to independent Platform/Portal version ownership, platform release gates, release evidence metadata, and stale README release-baseline cleanup",
+      "evidence": [
+        "issue:#877",
+        "issue:#878"
+      ]
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Confirmed the existing platform release workflow generated placeholder notes and continued when a versioned CHANGELOG section was missing or empty; README contained a v1.3.0 metrics snapshot and fixed incident totals",
+      "evidence": [
+        "file:.github/workflows/release.yml",
+        "file:README.md",
+        "file:README-ko.md"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added the release policy, exact SemVer tag validation, duplicate-release guard, fail-closed changelog and required evidence-section checks, source tag/commit metadata, and removed stale fixed README metrics"
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "failed",
+      "summary": "Initial pull-request CI identified the required operational trace was missing and Markdown lint rejected the existing emphasis-style product heading after the stale metrics block was removed",
+      "scope": "PR #879 initial check run",
+      "evidence": [
+        "ci:behavior-contract-failed",
+        "ci:markdown-lint-failed"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "bug_fix",
+      "summary": "Added this operational trace and converted the product-positioning line to a semantic level-two Markdown heading to satisfy repository policy"
+    },
+    {
+      "id": "e6",
+      "type": "verification",
+      "status": "pending",
+      "summary": "Awaiting the next PR CI run to verify the trace gate, Markdown lint, release workflow syntax, and repository regression checks",
+      "scope": "PR #879 updated head"
+    },
+    {
+      "id": "e7",
+      "type": "verification",
+      "status": "passed",
+      "summary": "Source review confirms the platform release gate rejects invalid tag syntax, existing releases, missing or empty version sections, and missing or empty verification/known-limitations sections; the policy explicitly separates Portal and platform tag ownership",
+      "scope": "Static review of release policy and workflow source; does not claim a passing GitHub Actions run or live-cluster release readiness",
+      "evidence": [
+        "file:.github/workflows/release.yml",
+        "file:docs/common/release-policy.md",
+        "file:CHANGELOG.md"
+      ]
+    }
+  ]
+}

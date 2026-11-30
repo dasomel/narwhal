@@ -1,18 +1,12 @@
 # Narwhal
 
-Narwhal is an open-source **Cloud Native Integration & Verification Platform**.
+Narwhal is an open-source ## Cloud Native Integration & Verification Platform.
 It makes independently developed Cloud Native projects work together predictably by defining,
 reproducing, and verifying their integration, compatibility, operational behavior, and upgrade
 readiness.
 Narwhal uses Kubernetes, GitOps, and established upstream projects as its integration environment;
 it does not replace or fork those projects. It supports ARM64/AMD64, cloud and on-premises
 deployments, and air-gapped environments.
-
-**Verified against this repo as of v1.3.0:** 1207 commits (`git rev-list --count v1.3.0`), 6 tags
-(`git tag | wc -l`), 440 dated integration incidents in
-[`lessons-log.md`](docs/common/lessons-log.md) (rows matching `| YYYY-MM-DD |`), and 393 regression
-checks in [`scripts/test/regression-check-kakao.sh`](scripts/test/regression-check-kakao.sh)
-(`check`/`check_not` call sites).
 
 [![GitHub Release](https://img.shields.io/github/v/release/dasomel/narwhal)](https://github.com/dasomel/narwhal/releases/latest)
 [![License](https://img.shields.io/github/license/dasomel/narwhal)](LICENSE)
@@ -73,7 +67,7 @@ Narwhal treats those seams as the product: they are scripted, verified in CI, an
 ### Integration knowledge as tests
 
 Narwhal does not discard the failures it hits while integrating. Every one is written down —
-**440 dated incidents** in [`lessons-log.md`](docs/common/lessons-log.md) — and each row records
+**documented integration incidents** in [`lessons-log.md`](docs/common/lessons-log.md) — and each row records
 more than a fix:
 
 - what the cause actually was
@@ -96,7 +90,7 @@ count — is how this project is maintained.
 |---|---|
 | Activity | Active development since 2026-02-08; see the [commit history](https://github.com/dasomel/narwhal/commits/main/) and [CHANGELOG](CHANGELOG.md) |
 | Verification | 51-check regression suite runs in CI on every push, plus cluster, SSO, backup and network-isolation test scripts |
-| Integration knowledge | [440 documented incidents](docs/common/lessons-log.md), newest first, each with a discriminator |
+| Integration knowledge | [Documented incidents](docs/common/lessons-log.md), newest first, each with a discriminator |
 | Deployment targets | Vagrant (ARM64) · Kakao Cloud (AMD64) · fully air-gapped |
 | Offline install | 104 container images, 27 Helm charts, binaries, remote manifests and OS packages, bundled per architecture |
 | Integrated components | 35 GitOps-managed applications |
@@ -353,7 +347,7 @@ breaks — the practice that keeps fixed defects from returning silently.
 
 Not every incident becomes its own CI check: many are covered by a shared check, and some are only
 observable against a live cluster, so they live in the cluster or SSO suites instead. The count
-differs from 440 for that reason, not because the rest were forgotten.
+differs from the incident count for that reason, not because the rest were forgotten.
 
 ## Air-Gapped Installation
 

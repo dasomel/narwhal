@@ -382,7 +382,7 @@ exit 0
             if "--dry-run=server" in helm_log_apply or "--reuse-values" in helm_log_apply:
                 errs.append(f"reconcile-cilium-hardening.sh --apply passed forbidden flags: {helm_log_apply!r}")
             k_log = kubectl_calls.read_text(encoding="utf-8") if kubectl_calls.is_file() else ""
-            for target in ("ds/cilium", "ds/cilium-envoy", "deploy/cilium-operator", "deploy/hubble-ui"):
+            for target in ("ds/cilium", "ds/cilium-envoy", "deploy/cilium-operator", "deploy/hubble-relay", "deploy/hubble-ui"):
                 if f"-n kube-system rollout status {target}" not in k_log:
                     errs.append(f"reconcile-cilium-hardening.sh --apply did not wait for {target}")
 
@@ -501,7 +501,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("ops helper apply ignores missing bpffs", "ops", 'aborting before disabling bpf.autoMount" >&2\n    exit 1', 'aborting before disabling bpf.autoMount" >&2\n    true'),
     ("ops helper uses --reuse-values", "ops", ' -f "${WORK}/merged-values.yaml"', ' --reuse-values -f "${WORK}/merged-values.yaml"'),
     ("ops helper skips unified diff in dry-run", "ops", 'diff -u "${WORK}/live-values.yaml" "${WORK}/merged-values.yaml"', 'true'),
-    ("ops helper drops hubble-ui rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator'),
+    ("ops helper drops hubble-ui rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay'),
+    ("ops helper drops hubble-relay rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui'),
     ("ops helper drops exact helm rollback command", "ops", '  helm rollback cilium ${PREV_REV} -n kube-system --wait', '  echo "rollback manually"'),
     ("drop i18n ciliumOperatorHost", "i18n", '"compliance.acceptedReason.ciliumOperatorHost"', '"compliance.acceptedReason.removed"'),
     ("drop i18n corednsKubeadm", "i18n", '"compliance.acceptedReason.corednsKubeadm"', '"compliance.acceptedReason.removed"'),

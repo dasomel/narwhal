@@ -9,10 +9,12 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+## [1.1.38] - 2026-11-30
+
 ### Changed
 
-- **Redesign Governance Distributed Traces view for operation-level triage (`src/lib/traces.ts`, `src/components/governance/traces-table.tsx`):** add a bilingual purpose/how-to subtitle, a 4-card summary row (reporting services, traces in window, p50/p95 latency, slowest operation), and an operation-aggregated main table (`serviceName + operationName`, count/p50/p95/max/last-seen, default sorted by p95 descending) whose rows expand with single-tabstop ARIA controls (`aria-expanded`/`aria-controls`) to individual traces with direct Grafana Explore links (`tempo` datasource `uid`, reusing `getClusterBaseDomain()` from `src/lib/tools.ts` via `src/app/(dashboard)/governance/page.tsx`). Replace the blind free-text service filter with a `<select>` populated from the unfiltered query data (`?service=` API semantics unchanged, `TRACES_WINDOW_LIMIT = 100`), format durations as human-readable `ms`/`s`/`m`/`h` strings while preserving color thresholds, and display an informational self-telemetry notice scoped to the latest `N` traces pointing only to the supported `k8s-monitoring-alloy-logs.monitoring.svc` OTLP collector (`4317`/`4318`, `narwhal.io/otlp-ingest=true`) when only `grafana` is reporting.
-- **Update `etcd-narwhal-master-1` exact Config Audit acceptance after 2026-11-29 RCA (`D-CP-ETCD-DAC`, `D-CP-ETCD-OPTIN`, R426):** replace `KSV001`/`KSV003`/`KSV004` (`etcdStaticPodTrialFailed`) with `KSV022`/`KSV106` (`verifiedkubeadmEtcdHost`) on `configAudit:kube-system:Pod:etcd-narwhal-master-1:verified` now that `etcd+strategic.yaml` (`RuntimeDefault` seccomp, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `capabilities.add: [DAC_OVERRIDE]` for UID 0 on `etcd:etcd` `0700` `/var/lib/etcd`) is restored as an opt-in `--component etcd` rollout.
+- **Redesign Governance Distributed Traces view for operation-level triage (`src/lib/traces.ts`, `src/components/governance/traces-table.tsx`):** add a bilingual purpose/how-to subtitle, a 4-card summary row (reporting services, traces in window, p50/p95 latency, slowest operation), and an operation-aggregated main table (`serviceName + operationName`, count/p50/p95/max/last-seen, default sorted by p95 descending) whose rows expand with single-tabstop ARIA controls (`aria-expanded`/`aria-controls`) to individual traces with direct Grafana Explore links (`tempo` datasource `uid`, reusing `getClusterBaseDomain()` from `src/lib/tools.ts` via `src/app/(dashboard)/governance/page.tsx`). Replace the blind free-text service filter with a `<select>` populated from the unfiltered query data (`?service=` API semantics unchanged, `TRACES_WINDOW_LIMIT = 100`), format durations as human-readable `ms`/`s`/`m`/`h` strings while preserving color thresholds, and display an informational self-telemetry notice scoped to the latest `N` traces pointing only to the supported `k8s-monitoring-alloy-logs.monitoring.svc` OTLP collector (`4317`/`4318`, `narwhal.io/otlp-ingest=true`) when only `grafana` is reporting. (#867)
+- **Update `etcd-narwhal-master-1` exact Config Audit acceptance after 2026-11-29 RCA (`D-CP-ETCD-DAC`, `D-CP-ETCD-OPTIN`, R426):** replace `KSV001`/`KSV003`/`KSV004` (`etcdStaticPodTrialFailed`) with `KSV022`/`KSV106` (`verifiedkubeadmEtcdHost`) on `configAudit:kube-system:Pod:etcd-narwhal-master-1:verified` now that `etcd+strategic.yaml` (`RuntimeDefault` seccomp, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `capabilities.add: [DAC_OVERRIDE]` for UID 0 on `etcd:etcd` `0700` `/var/lib/etcd`) is restored as an opt-in `--component etcd` rollout. (#869)
 
 ## [1.1.37] - 2026-11-29
 
@@ -1108,7 +1110,8 @@ management dashboard built with Next.js 16 and React 19.
   - Skaffold development profile configured for live Hot Module Replacement (HMR) and container
     file syncing.
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.37...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.38...HEAD
+[1.1.38]: https://github.com/dasomel/narwhal/compare/portal/v1.1.37...portal/v1.1.38
 [1.1.37]: https://github.com/dasomel/narwhal/compare/portal/v1.1.36...portal/v1.1.37
 [1.1.36]: https://github.com/dasomel/narwhal/compare/portal/v1.1.35...portal/v1.1.36
 [1.1.35]: https://github.com/dasomel/narwhal/compare/portal/v1.1.34...portal/v1.1.35

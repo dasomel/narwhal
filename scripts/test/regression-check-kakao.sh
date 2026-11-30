@@ -3662,7 +3662,7 @@ PYEOF'
   check R432 "Grafana Loki/Tempo datasources ConfigMap fixes Tempo HTTP port 3200, sets stable uids (loki/tempo) with tracesToLogsV2 and derivedFields, and assigns single GitOps Application owner + 08-2-monitoring.sh bootstrap apply; 20 mutations rejected (D-GRAFANA-TEMPO-DS, D-GRAFANA-DATASOURCES-OWNER)" \
     python3 scripts/test/lib/check-grafana-tempo-datasource.py --mutation-verify
   # R438 (D-KC-ROFS, lane KC): Keycloak CR readOnlyRootFilesystem with exact writable emptyDirs (/tmp, data, lib/quarkus seeded by an init container from the same image).
-  check R438 "Keycloak CR readOnlyRootFilesystem=true with emptyDirs for /tmp, /opt/keycloak/data and /opt/keycloak/lib/quarkus (seeded by a same-image cp initContainer pinned to KEYCLOAK_VERSION; no spec.image) in bootstrap and GitOps with parity; 20 mutations (D-KC-ROFS)" \
+  check R438 "Keycloak CR readOnlyRootFilesystem=true with emptyDirs for /tmp, /opt/keycloak/data and /opt/keycloak/lib/quarkus (seeded by a same-image cp initContainer pinned to KEYCLOAK_VERSION; no spec.image) in bootstrap and GitOps with parity and bounded sizeLimit on all three; 28 mutations (D-KC-ROFS)" \
     python3 scripts/test/lib/check-keycloak-readonly-rootfs.py --mutation-verify
 }
 

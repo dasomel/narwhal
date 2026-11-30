@@ -274,6 +274,8 @@ spec:
         # identical to today's. The init image MUST equal the operator-chosen server image
         # (quay.io/keycloak/keycloak:<KEYCLOAK_VERSION>; the Keycloak CR sets no spec.image, because a
         # custom image makes the operator add --optimized); R438 pins it to KEYCLOAK_VERSION.
+        # sizeLimit: measured live 2026-11-30 (du -sk) /tmp 32K, data 196K, lib/quarkus 2876K; limits are
+        # >=4x headroom (128Mi/64Mi/64Mi) so a runaway writer is evicted instead of filling node disk.
         # Cost: ~1s init + 3 emptyDirs lost on pod restart (all regenerated; state lives in CNPG).
         # Escape hatch: delete readOnlyRootFilesystem, the 3 mounts/volumes and the init container.
         initContainers:
@@ -304,11 +306,14 @@ spec:
                 mountPath: /seed/quarkus
         volumes:
           - name: keycloak-tmp
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 128Mi
           - name: keycloak-data
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 64Mi
           - name: keycloak-quarkus
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 64Mi
         containers:
           - name: keycloak
             # D-E2-KC-GID (CIS 5.7.3 KSV021): parity with keycloak-cr.yaml; drops image default GID 0

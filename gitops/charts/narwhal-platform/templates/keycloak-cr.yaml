@@ -71,6 +71,8 @@ spec:
         # identical to today's. The init image MUST equal the operator-chosen server image
         # (quay.io/keycloak/keycloak:<KEYCLOAK_VERSION>; the Keycloak CR sets no spec.image, because a
         # custom image makes the operator add --optimized); R438 pins it to 11-keycloak.sh.
+        # sizeLimit: measured live 2026-11-30 (du -sk) /tmp 32K, data 196K, lib/quarkus 2876K; limits are
+        # >=4x headroom (128Mi/64Mi/64Mi) so a runaway writer is evicted instead of filling node disk.
         # Cost: ~1s init + 3 emptyDirs lost on pod restart (all regenerated; state lives in CNPG).
         # Escape hatch: delete readOnlyRootFilesystem, the 3 mounts/volumes and the init container.
         initContainers:
@@ -156,11 +158,14 @@ spec:
                 mountPath: /opt/keycloak/lib/quarkus
         volumes:
           - name: keycloak-tmp
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 128Mi
           - name: keycloak-data
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 64Mi
           - name: keycloak-quarkus
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 64Mi
           # The items list is literal on purpose: this file must stay valid YAML for the T2 mutation
           # check (yq edits the raw template). scripts/test/lib/check-keycloak-theme.py (R306) fails
           # if the list and the files under keycloak-theme/narwhal/ ever diverge.

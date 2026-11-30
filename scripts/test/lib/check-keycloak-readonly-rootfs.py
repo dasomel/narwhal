@@ -21,6 +21,8 @@ MOUNTS = {
     "keycloak-data": "/opt/keycloak/data",
     "keycloak-quarkus": "/opt/keycloak/lib/quarkus",
 }
+# D-KC-ROFS sizeLimit: bounded emptyDirs (live du 2026-11-30: 32K, 196K, 2876K; >=4x headroom).
+SIZE_LIMITS = {"keycloak-tmp": "128Mi", "keycloak-data": "64Mi", "keycloak-quarkus": "64Mi"}
 INIT_NAME = "keycloak-seed-quarkus"
 INIT_CMD = ["cp", "-r", "/opt/keycloak/lib/quarkus/.", "/seed/quarkus/"]
 
@@ -56,8 +58,8 @@ def _check_pod(spec: dict, version: str, where: str, errs: list[str]) -> None:
     vols = {v["name"]: v for v in spec.get("volumes") or []}
     mounts = {m["name"]: m for m in kc.get("volumeMounts") or []}
     for name, path in MOUNTS.items():
-        if vols.get(name, {}).get("emptyDir") != {}:
-            errs.append(f"{where}: volume {name} must be a plain emptyDir")
+        if vols.get(name, {}).get("emptyDir") != {"sizeLimit": SIZE_LIMITS[name]}:
+            errs.append(f"{where}: volume {name} must be an emptyDir with only sizeLimit {SIZE_LIMITS[name]}")
         m = mounts.get(name)
         if not m or m.get("mountPath") != path or m.get("readOnly"):
             errs.append(f"{where}: keycloak must mount {name} writable at {path}")
@@ -141,7 +143,11 @@ def main() -> int:
         ("  mountPath: /opt/keycloak/lib/quarkus\n", "  mountPath: /opt/keycloak/lib/quarkus2\n", False),
         ("  mountPath: /opt/keycloak/data\n", "  mountPath: /opt/keycloak/data2\n", False),
         ("  mountPath: /tmp\n", "  mountPath: /var/tmp\n", False),
-        ("          - name: keycloak-tmp\n            emptyDir: {}", "          - name: keycloak-tmp\n            emptyDir: {medium: Memory}", False),
+        ("          - name: keycloak-tmp\n            emptyDir:\n", "          - name: keycloak-tmp\n            emptyDir:\n              medium: Memory\n", False),
+        ("          - name: keycloak-tmp\n            emptyDir:\n              sizeLimit: 128Mi\n", "          - name: keycloak-tmp\n            emptyDir: {}\n", False),
+        ("          - name: keycloak-data\n            emptyDir:\n              sizeLimit: 64Mi\n", "          - name: keycloak-data\n            emptyDir: {}\n", False),
+        ("          - name: keycloak-quarkus\n            emptyDir:\n              sizeLimit: 64Mi\n", "          - name: keycloak-quarkus\n            emptyDir: {}\n", False),
+        ("              sizeLimit: 64Mi\n", "              sizeLimit: 10Gi\n", False),
         ("              runAsUser: 1000\n", "              runAsUser: 0\n", True),
         ("name: keycloak-seed-quarkus\n", "name: keycloak-seed\n", True),
     ]

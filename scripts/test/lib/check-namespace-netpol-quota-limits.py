@@ -5,6 +5,7 @@ carries a count-based ResourceQuota (NSA 4.0) and a LimitRange (NSA 4.1).
 Sections (one commit each, see docs of the D-ids in the manifests):
   C1  empty namespaces (default, kube-node-lease, kube-public, cilium-secrets, dev)
   C2  count-based ResourceQuota + defaultRequest-only LimitRange in every pod-bearing namespace
+  C5  trivy KSV040/KSV039: compute quota + full LimitRange everywhere except kube-system (count-only there)
   C3  chaos-testing and nfs-quota-agent ingress default-deny with measured allows
   C4  istio-system and security-system ingress default-deny with measured allows
   Cov every namespace except kube-system holds a NetworkPolicy (kube-system: portal exact acceptance, D-KUBE-SYSTEM-NO-NETPOL)
@@ -45,6 +46,15 @@ MEASURED = {
     "monitoring": (11, 15, 43, 21, 5), "platform-system": (15, 18, 11, 29, 1),
     "security-system": (8, 4, 11, 5, 1), "storage": (39, 11, 10, 12, 5), "nfs-quota-agent": (1, 1, 3, 1, 0),
 }
+# Sum of live container requests/limits 2026-12-01 (cpu millicores, memory Mi); limit-less containers
+# counted at the 4 CPU / 2048Mi default limit. Compute hard values must stay >= 2x these.
+COMPUTE_MEASURED = {
+    "chaos-testing": (100, 256, 1000, 512), "database": (300, 576, 4200, 1152), "devtools": (1875, 3520, 28500, 11776),
+    "iam": (900, 1474, 2700, 2498), "istio-system": (250, 420, 12000, 2816), "monitoring": (915, 2848, 16400, 8192),
+    "nfs-quota-agent": (50, 64, 100, 128), "platform-system": (975, 1664, 5800, 4480),
+    "security-system": (350, 1160, 1700, 3200), "storage": (355, 1008, 17950, 4256),
+}
+COMPUTE_KEYS = ["requests.cpu", "requests.memory", "limits.cpu", "limits.memory"]
 COUNT_KEYS = ["pods", "services", "configmaps", "secrets", "persistentvolumeclaims"]
 GITOPS_QUOTA_NS = sorted(set(MEASURED) - {"nfs-quota-agent"})
 
@@ -127,9 +137,19 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
     for q in quotas:
         ns = q["metadata"].get("namespace", "")
         hard = q.get("spec", {}).get("hard", {})
-        extra = set(hard) - set(COUNT_KEYS) - {"replicationcontrollers"}
+        compute = ns in COMPUTE_MEASURED  # kube-system stays count-only (D-KUBE-SYSTEM-LIMITRANGE)
+        allowed = set(COUNT_KEYS) | {"replicationcontrollers"} | (set(COMPUTE_KEYS) if compute else set())
+        extra = set(hard) - allowed
         if extra:
-            errors.append(f"{rel}: {ns} quota must be count-based only, found {sorted(extra)} (D-NS-COUNT-QUOTA)")
+            errors.append(f"{rel}: {ns} quota has unexpected keys {sorted(extra)}")
+        if compute:
+            for key, seen in zip(COMPUTE_KEYS, COMPUTE_MEASURED[ns]):
+                if key not in hard:
+                    errors.append(f"{rel}: {ns} quota missing {key} (KSV040)")
+                    continue
+                value = _qty(str(hard[key]), key.endswith("cpu"))
+                if value < 2 * seen:
+                    errors.append(f"{rel}: {ns} {key}={hard[key]} is below 2x the measured {seen}")
         for key, seen in zip(COUNT_KEYS, MEASURED.get(ns, (0,) * 5)):
             try:
                 value = int(hard.get(key, ""))
@@ -143,11 +163,39 @@ def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]
     for l in limits:
         ns = l["metadata"].get("namespace", "")
         items = l.get("spec", {}).get("limits", [])
-        if len(items) != 1 or items[0].get("type") != "Container" or set(items[0]) != {"type", "defaultRequest"}:
-            errors.append(f"{rel}: {ns} LimitRange must be a single Container defaultRequest-only entry (D-NS-DEFAULT-REQUEST)")
+        if len(items) != 1 or items[0].get("type") != "Container":
+            errors.append(f"{rel}: {ns} LimitRange must be a single Container entry")
             continue
-        if set(items[0]["defaultRequest"]) != {"cpu", "memory"}:
-            errors.append(f"{rel}: {ns} defaultRequest must set cpu and memory only")
+        item = items[0]
+        if set(item.get("defaultRequest", {})) != {"cpu", "memory"}:
+            errors.append(f"{rel}: {ns} defaultRequest must set cpu and memory")
+        if ns not in COMPUTE_MEASURED:
+            if set(item) != {"type", "defaultRequest"}:
+                errors.append(f"{rel}: {ns} LimitRange must stay defaultRequest-only (D-KUBE-SYSTEM-LIMITRANGE)")
+            continue
+        if set(item) != {"type", "default", "defaultRequest", "min", "max"}:
+            errors.append(f"{rel}: {ns} LimitRange needs exactly type/default/defaultRequest/min/max (KSV039)")
+            continue
+        v = {f: {r: _qty(str(item[f].get(r, "0")), r == "cpu") for r in ("cpu", "memory")} for f in ("default", "defaultRequest", "min", "max")}
+        if not (v["min"]["cpu"] <= 1 and v["min"]["memory"] <= 1):
+            errors.append(f"{rel}: {ns} min must be tiny (<= 1m / 1Mi)")
+        if not (v["default"]["cpu"] >= 4000 and v["default"]["memory"] >= 2048):
+            errors.append(f"{rel}: {ns} default limit must stay >= 4 CPU / 2Gi (no throttle/OOM of limit-less containers)")
+        if not (v["max"]["cpu"] >= 8000 and v["max"]["memory"] >= 16384):
+            errors.append(f"{rel}: {ns} max must stay >= 8 CPU / 16Gi (largest live limit is 2 CPU / 2Gi)")
+        for r in ("cpu", "memory"):
+            if not (v["min"][r] <= v["defaultRequest"][r] <= v["default"][r] <= v["max"][r]):
+                errors.append(f"{rel}: {ns} {r} must satisfy min <= defaultRequest <= default <= max")
+
+
+def _qty(text: str, cpu: bool) -> float:
+    """cpu -> millicores, memory -> Mi."""
+    if cpu:
+        return float(text[:-1]) if text.endswith("m") else float(text) * 1000
+    for suffix, mult in (("Ki", 1 / 1024), ("Mi", 1), ("Gi", 1024)):
+        if text.endswith(suffix):
+            return float(text[:-2]) * mult
+    return float(text) / 1048576
 
 
 def _check_c2(root: Path, errors: list[str]) -> None:
@@ -372,12 +420,19 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("dev policy gains an egress type", DEV_NS, "  policyTypes:\n    - Ingress\n  ingress:\n    - from:\n        - podSelector: {}", "  policyTypes:\n    - Ingress\n    - Egress\n  ingress:\n    - from:\n        - podSelector: {}"),
     ("dev policy allows any ingress", DEV_NS, "    - from:\n        - podSelector: {}\n", "    - {}\n    - from:\n        - podSelector: {}\n"),
     ("dev policy loses the apisix rule", DEV_NS, "              app.kubernetes.io/name: apisix\n", "              app.kubernetes.io/name: other\n"),
-    ("quota gains a cpu limit", QUOTAS, '    pods: "20"\n    services: "20"', '    limits.cpu: "4"\n    pods: "20"\n    services: "20"'),
+    ("database quota loses limits.memory", QUOTAS, "    limits.memory: 4Gi\n    pods: \"20\"\n    services: \"20\"\n    configmaps: \"50\"\n    secrets: \"50\"\n    persistentvolumeclaims: \"10\"\n    replicationcontrollers: \"10\"\n---\napiVersion: v1\nkind: LimitRange\nmetadata:\n  name: database-default-requests", "    pods: \"20\"\n    services: \"20\"\n    configmaps: \"50\"\n    secrets: \"50\"\n    persistentvolumeclaims: \"10\"\n    replicationcontrollers: \"10\"\n---\napiVersion: v1\nkind: LimitRange\nmetadata:\n  name: database-default-requests"),
+    ("devtools limits.cpu below 2x measured", QUOTAS, 'limits.cpu: "57"', 'limits.cpu: "30"'),
+    ("monitoring requests.memory below 2x measured", QUOTAS, "requests.memory: 6Gi", "requests.memory: 4Gi"),
+    ("nfs LimitRange loses max (KSV039)", NQA_GUARD, '      max:\n        cpu: "8"\n        memory: 16Gi\n', ""),
+    ("nfs LimitRange loses default limit", NQA_GUARD, '      default:\n        cpu: "4"\n        memory: 2Gi\n', ""),
+    ("nfs LimitRange min raised", NQA_GUARD, "      min:\n        cpu: 1m\n        memory: 1Mi\n", "      min:\n        cpu: 500m\n        memory: 1Mi\n"),
+    ("nfs LimitRange default limit shrunk below 2Gi", NQA_GUARD, "        cpu: \"4\"\n        memory: 2Gi\n      defaultRequest", "        cpu: \"4\"\n        memory: 512Mi\n      defaultRequest"),
+    ("nfs LimitRange max lowered", NQA_GUARD, '        cpu: "8"\n        memory: 16Gi', '        cpu: "1"\n        memory: 16Gi'),
+    ("kube-system gains a compute quota key", QUOTAS, '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  hard:\n', '  name: kube-system-object-counts\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.\n  hard:\n    limits.memory: 1Gi\n'),
+    ("kube-system LimitRange gains a default limit", QUOTAS, "  name: kube-system-default-requests\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  limits:\n    - type: Container\n", "  name: kube-system-default-requests\n  namespace: kube-system\n  labels:\n    app.kubernetes.io/managed-by: narwhal-gitops\nspec:\n  limits:\n    - type: Container\n      default:\n        cpu: \"1\"\n"),
     ("kube-system pods quota below 2x measured", QUOTAS, '    pods: "80"\n    services: "36"', '    pods: "30"\n    services: "36"'),
     ("monitoring configmaps quota below 2x measured", QUOTAS, '    configmaps: "129"', '    configmaps: "80"'),
     ("istio-system quota moved to another namespace", QUOTAS, "  namespace: istio-system\n", "  namespace: istio-systemx\n"),
-    ("LimitRange gains a default limit", QUOTAS, "      defaultRequest:\n        cpu: 100m\n        memory: 128Mi\n---\napiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: database-object-counts", "      default:\n        cpu: 500m\n      defaultRequest:\n        cpu: 100m\n        memory: 128Mi\n---\napiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: database-object-counts"),
-    ("LimitRange gains a max", NQA_GUARD, "      defaultRequest:\n", "      max:\n        cpu: \"2\"\n      defaultRequest:\n"),
     ("nfs-quota-agent quota below 2x measured", NQA_GUARD, '    pods: "10"', '    pods: "1"'),
     ("Application include broken", QUOTAS_APP, 'include: "namespace-quotas.yaml"', 'include: "other.yaml"'),
     ("Application retry removed", QUOTAS_APP, "    retry:\n      limit: 10\n", "    xretry:\n      limit: 10\n"),

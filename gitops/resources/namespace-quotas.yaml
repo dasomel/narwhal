@@ -4,28 +4,42 @@
 # nfs-quota-agent (bootstrap-owned, outside AppProject/platform destinations) is in
 # scripts/cluster/nfs-quota-agent-guardrails.yaml.
 #
-# ResourceQuota: object COUNTS only. No cpu/memory keys on purpose: a compute quota would force
-# every pod (incl. Helm charts we do not control) to declare requests/limits or be rejected.
-# Hard values are >= 3x the counts measured 2026-12-01 (comment on each quota; floors: pods
-# per namespace, 20 services, 50 configmaps, 50 secrets, 10 pvc, 10 rc) so rolling updates,
-# CronJob/trivy scan pods, Helm release Secrets and cert rotation have room. Cost: a namespace
-# that outgrows its count fails pod/Secret creation with `exceeded quota` -- raise the number
-# here (ArgoCD selfHeal reverts a hand edit). Escape hatch: delete the ResourceQuota object
-# (the Application prunes nothing else) or remove its document from this file.
+# D-NS-COMPUTE-QUOTA (C5, trivy KSV040/KSV039): trivy-checks require every ResourceQuota to set
+# requests.cpu, requests.memory, limits.cpu and limits.memory, and every LimitRange to carry a
+# Container entry with type, min, max, default and defaultRequest. Both are set in every
+# namespace here EXCEPT kube-system (see D-KUBE-SYSTEM-LIMITRANGE), together with the object counts.
 #
-# LimitRange: `defaultRequest` only (100m / 128Mi). No `default` limit and no min/max, so no
-# existing container gets a limit, throttling or OOM ceiling and nothing is rejected. It applies
-# only to containers that declare NO request, at their next (re)creation. Measured 2026-12-01
-# containers without a request: kube-system 7 app containers (cilium-agent, cilium-envoy,
-# hubble-relay, hubble-ui x2, controller-manager cpu, scheduler cpu), database/devtools/
-# platform-system init containers only (an init container does not add to the pod sum). Worst
-# case added requests ~700m CPU / ~640Mi memory against node headroom 2675m CPU / 8473Mi
-# (allocatable 10 CPU / 23353Mi vs requested 7325m / 14880Mi), so the single node cannot become
-# unschedulable from this change; QoS of those pods moves BestEffort -> Burstable (safer under
-# eviction). Cost: scheduler accounting rises by the amounts above. Escape hatch: delete the
-# LimitRange; already-running pods keep their spec either way.
+# ResourceQuota: counts are >= 3x the counts measured 2026-12-01 (comment on each quota); compute
+# hard values are >= 2x the measured sum of container requests/limits, counting every limit-less
+# container at the 4 CPU / 2Gi default it will now receive, with floors 2 CPU / 4Gi requests and
+# 4 CPU / 4Gi limits. Quotas are ceilings, not reservations, so they cannot make the node
+# unschedulable (node allocatable 10 CPU / 23353Mi; scheduling still limited by real capacity).
+# Because the quotas now name compute resources, every NEW pod must carry requests AND limits;
+# the LimitRange below supplies them (LimitRanger admission runs before ResourceQuota), so
+# controllers and Helm charts need no change. Cost: a namespace that outgrows its quota fails pod
+# creation with `exceeded quota` -- raise the number here (ArgoCD selfHeal reverts a hand edit).
+# Escape hatch: delete the ResourceQuota object, or revert to the count-only version of this file.
 #
-# D-KUBE-SYSTEM-LIMITRANGE: kube-system is included. Static pods (apiserver, etcd,
+# LimitRange (Container): defaultRequest 100m/128Mi (unchanged); default LIMIT 4 CPU / 2Gi; min
+# 1m/1Mi (no live container requests less); max 8 CPU / 16Gi (>= 4x the largest live container
+# limit 2 CPU / 2Gi, under node allocatable). Defaults apply only to containers lacking the value,
+# at their next (re)creation; running pods are untouched. Default limit rationale: the largest
+# live per-container limit is 2 CPU / 2048Mi and the largest request 600m / 1024Mi (all below the
+# default, so a request can never exceed the new default limit and be rejected); the default is 2x the
+# largest CPU limit so a limit-less proxy (istiod, ztunnel, istio-cni) is not throttled, and equals
+# the largest memory limit so nothing that fits today is OOM-killed. Containers that gain a limit
+# on restart (measured limit-less: database 1, devtools 5, istio-system 3, monitoring 3, storage 4
+# on CPU; istio-cni on memory): see the live-trial list in the PR. Cost: a future container that
+# requests more than 4 CPU / 2Gi without a limit is rejected until it states its own limit.
+# Escape hatch: remove `default`/`min`/`max` (back to defaultRequest only) or delete the LimitRange.
+#
+# D-KUBE-SYSTEM-LIMITRANGE: kube-system is included with COUNT-ONLY quota and defaultRequest-only
+# LimitRange (C5: no compute quota, no default limit, no min/max; trivy KSV039/KSV040 therefore still
+# fail there and need a portal acceptance). Reason: a default limit would give real limits to the
+# DaemonSet/Deployment pods (cilium-agent, cilium-envoy, hubble, metrics-server) and could OOM-kill or
+# throttle the CNI, and mirror pods of static pods (kube-apiserver uses 1956Mi, etcd, scheduler,
+# controller-manager are limit-less) would show an invented 2Gi limit that trips usage-vs-limit
+# alerts; that this is safe could not be proven offline. C2 showed requests do not churn mirror pods. Static pods (apiserver, etcd,
 # controller-manager, scheduler) run from kubelet manifests; the LimitRanger only mutates their
 # API *mirror* pods, and the kubelet matches a mirror pod to its static pod by the
 # kubernetes.io/config.hash annotation, not by spec equality, so the added requests do not
@@ -42,7 +56,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 2, services 2, configmaps 3, secrets 4, pvc 0, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 100m/256Mi, limits 1000m/512Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
     pods: "20"
     services: "20"
     configmaps: "50"
@@ -60,9 +79,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -73,7 +101,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 2, services 4, configmaps 4, secrets 6, pvc 1, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 300m/576Mi, limits 4200m/1152Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "9"
+    limits.memory: 4Gi
     pods: "20"
     services: "20"
     configmaps: "50"
@@ -91,9 +124,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -104,7 +146,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 23, services 25, configmaps 21, secrets 34, pvc 4, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 1875m/3520Mi, limits 28500m/11776Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "4"
+    requests.memory: 7Gi
+    limits.cpu: "57"
+    limits.memory: 23Gi
     pods: "80"
     services: "75"
     configmaps: "63"
@@ -122,9 +169,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -135,7 +191,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 2, services 3, configmaps 5, secrets 6, pvc 0, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 900m/1474Mi, limits 2700m/2498Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "6"
+    limits.memory: 5Gi
     pods: "20"
     services: "20"
     configmaps: "50"
@@ -153,9 +214,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -166,7 +236,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 3, services 1, configmaps 10, secrets 5, pvc 0, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 250m/420Mi, limits 12000m/2816Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "24"
+    limits.memory: 6Gi
     pods: "30"
     services: "20"
     configmaps: "50"
@@ -184,9 +259,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -228,7 +312,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 11, services 15, configmaps 43, secrets 21, pvc 5, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 915m/2848Mi, limits 16400m/8192Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 6Gi
+    limits.cpu: "33"
+    limits.memory: 16Gi
     pods: "60"
     services: "45"
     configmaps: "129"
@@ -246,9 +335,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -259,7 +357,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 15, services 18, configmaps 11, secrets 29, pvc 1, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 975m/1664Mi, limits 5800m/4480Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "12"
+    limits.memory: 9Gi
     pods: "60"
     services: "54"
     configmaps: "50"
@@ -277,9 +380,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -290,7 +402,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 8, services 4, configmaps 11, secrets 5, pvc 1, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 350m/1160Mi, limits 1700m/3200Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 7Gi
     pods: "80"
     services: "20"
     configmaps: "50"
@@ -308,9 +425,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 apiVersion: v1
 kind: ResourceQuota
@@ -321,7 +447,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 39, services 11, configmaps 10, secrets 12, pvc 5, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 355m/1008Mi, limits 17950m/4256Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "36"
+    limits.memory: 9Gi
     pods: "120"
     services: "33"
     configmaps: "50"
@@ -339,6 +470,15 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi

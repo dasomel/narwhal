@@ -7,8 +7,10 @@
 # nfs-quota-agent is installed by Helm from bootstrap and is not an AppProject/platform
 # destination. Cost: no selfHeal; re-run `kubectl apply -f` to restore. Rollback:
 # `kubectl delete -f scripts/cluster/nfs-quota-agent-guardrails.yaml`.
-# Measured 2026-12-01: 1 pod (requests 50m/64Mi, limits 100m/128Mi), so the LimitRange default
-# is inert for the current workload.
+# Measured 2026-12-01: 1 pod (requests 50m/64Mi, limits 100m/128Mi), so the LimitRange defaults
+# are inert for the current workload. D-NS-COMPUTE-QUOTA (C5): compute quota and a full LimitRange
+# (default 4 CPU/2Gi limit, min 1m/1Mi, max 8 CPU/16Gi) satisfy trivy KSV040/KSV039; see the
+# rationale in gitops/resources/namespace-quotas.yaml.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -18,7 +20,12 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-bootstrap
 spec:
   # Measured 2026-12-01: pods 1, services 1, configmaps 3, secrets 1, pvc 0, rc 0.
+  # Container sums measured 2026-12-01 (limit-less containers at the 4 CPU / 2Gi default): requests 50m/64Mi, limits 100m/128Mi; compute hard values are >= 2x.
   hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
     pods: "10"
     services: "20"
     configmaps: "50"
@@ -36,9 +43,18 @@ metadata:
 spec:
   limits:
     - type: Container
+      default:
+        cpu: "4"
+        memory: 2Gi
       defaultRequest:
         cpu: 100m
         memory: 128Mi
+      min:
+        cpu: 1m
+        memory: 1Mi
+      max:
+        cpu: "8"
+        memory: 16Gi
 ---
 # D-NQA-NETPOL (CIS 5.3.2): ingress default-deny with the two measured callers. Measured
 # 2026-12-01: 1 DaemonSet pod, Service ports metrics 9090 and http 8080, not hostNetwork, not

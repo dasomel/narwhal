@@ -73,7 +73,7 @@ Narwhal treats those seams as the product: they are scripted, verified in CI, an
 ### Integration knowledge as tests
 
 Narwhal does not discard the failures it hits while integrating. Every one is written down —
-**440 dated incidents** in [`lessons-log.md`](docs/common/lessons-log.md) — and each row records
+**documented integration incidents** in [`lessons-log.md`](docs/common/lessons-log.md) — and each row records
 more than a fix:
 
 - what the cause actually was

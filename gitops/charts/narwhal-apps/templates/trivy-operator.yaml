@@ -18,8 +18,8 @@ spec:
         # D-SCAN-CONTROL-PLANE (2026-11-22): include kube-system and istio-system so Trivy's
         # in-operator ConfigAudit + InfraAssessment + RBAC scanners evaluate the control-plane
         # static pods (CIS 1.2.x/1.3.x/1.4.x/2.x, KISA-CP-01/ETCD-01) and ambient mesh workloads
-        # instead of leaving those controls as empty-placeholder PASS. Keep zero-value namespaces
-        # excluded (kube-public, kube-node-lease, unused trivy-system).
+        # instead of leaving those controls as empty-placeholder PASS. Only the unused trivy-system
+        # stays excluded.
         # Live trial measured (orchestrator, single-node cluster): ConfigAuditReports rose 188->281,
         # VulnerabilityReports rose 108->110 (only kube-vip and istio-cni-node appeared, as unlisted
         # images), and node_load1 stayed within 0.56-1.66 (baseline ~0.5-0.9). In this ClientServer
@@ -28,8 +28,21 @@ spec:
         # Cost: higher raw ConfigAudit/Infra/CIS/KISA failure counts (truthful findings; kube-system
         # High 54/Med 102/Low 142, istio-system High 6/Med 11/Low 18, Critical 0 in both).
         # Escape hatch: add kube-system,istio-system back to excludeNamespaces.
+        # D-SCAN-KUBE-PUBLIC-LEASE (2026-12-01): kube-public and kube-node-lease are scanned again.
+        # Reason: the "zero-value namespace" premise ended when #880 put a default-deny NetworkPolicy
+        # there; the portal NSA 2.0 / KISA-NET-01 gate needs a KSV038 ConfigAuditReport for every
+        # NetworkPolicy and Trivy never produced one for these two (54 of 56 measured). Objects now
+        # in scope (measured): kube-public = ConfigMap cluster-info + kube-root-ca.crt, SA default,
+        # Roles/RoleBindings kubeadm:bootstrap-signer-clusterinfo and system:controller:bootstrap-signer,
+        # NetworkPolicy default-deny-ingress-egress; kube-node-lease = kube-root-ca.crt, SA default,
+        # NetworkPolicy default-deny-ingress-egress, Lease narwhal-master-1.
+        # Cost: two more tiny namespaces scanned; the bootstrap-signer RBAC (kube-public) may add
+        # RBAC/ConfigAudit findings, which are reported truthfully, never suppressed (use an exact
+        # acceptance in compliance-hardening.md if upstream-owned).
+        # Escape hatch: add kube-public,kube-node-lease back to excludeNamespaces (loses the
+        # NetworkPolicy KSV038 coverage there, so the portal gate reports them not evaluated).
         targetNamespaces: ""
-        excludeNamespaces: "kube-public,kube-node-lease,trivy-system"
+        excludeNamespaces: "trivy-system"
         trivyOperator:
           # D-SCAN-SKIP-VELERO-EPHEMERAL (2026-11-06) + ghost-pod-reaper child Jobs (2026-11-22):
           # Velero and kube-system/ghost-pod-reaper (*/15 * * * *) create short-lived workloads

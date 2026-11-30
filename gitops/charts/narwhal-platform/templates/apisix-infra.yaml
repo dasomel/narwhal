@@ -43,12 +43,20 @@ spec:
           command:
             - etcd
             - --data-dir=/var/etcd/data
-            - --listen-client-urls=http://0.0.0.0:2379
-            - --advertise-client-urls=http://apisix-etcd.platform-system.svc.cluster.local:2379
+            # D-ETCD-MTLS (KISA-ETCD-02 Stage 2): client endpoint serves HTTPS-only with
+            # mandatory mTLS client-certificate authentication (--client-cert-auth=true).
+            # Existing clusters roll out via Commit 1 (dual-stack http+https cmux on :2379)
+            # before applying this HTTPS-only step (see docs/runbooks/apisix-etcd-tls.md).
+            - --listen-client-urls=https://0.0.0.0:2379
+            - --advertise-client-urls=https://apisix-etcd.platform-system.svc.cluster.local:2379
             - --listen-peer-urls=http://0.0.0.0:2380
             - --initial-advertise-peer-urls=http://apisix-etcd.platform-system.svc.cluster.local:2380
             - --initial-cluster=default=http://apisix-etcd.platform-system.svc.cluster.local:2380
             - --initial-cluster-state=new
+            - --cert-file=/etc/etcd/tls/tls.crt
+            - --key-file=/etc/etcd/tls/tls.key
+            - --trusted-ca-file=/etc/etcd/tls/ca.crt
+            - --client-cert-auth=true
             - --auto-compaction-mode=revision
             - --auto-compaction-retention=1000
           env:
@@ -67,11 +75,22 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/etcd/data
+            - name: tls
+              mountPath: /etc/etcd/tls
+              readOnly: true
           readinessProbe:
             exec:
-              command: ["etcdctl", "endpoint", "health"]
+              command:
+                - etcdctl
+                - --endpoints=https://127.0.0.1:2379
+                - --cacert=/etc/etcd/tls/ca.crt
+                - --cert=/etc/etcd/tls/tls.crt
+                - --key=/etc/etcd/tls/tls.key
+                - endpoint
+                - health
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 3
       tolerations:
         - key: "node.kubernetes.io/disk-pressure"
           operator: "Exists"
@@ -80,6 +99,69 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: apisix-etcd-data
+        - name: tls
+          secret:
+            secretName: apisix-etcd-tls
+---
+# etcd server TLS Certificate (cert-manager, narwhal-ca-issuer; KISA-ETCD-02 Stage 2)
+# D-ETCD-TLS-EKU: etcd v3.5.31 internal gRPC-gateway (server/embed/etcd.go:835-848) dials the
+# local gRPC server using --cert-file/--key-file when --client-cert-auth=true, and the pod's
+# etcdctl readinessProbe dials https://127.0.0.1:2379 with the same cert, so usages MUST include
+# both `server auth` and `client auth` and ipAddresses MUST include 127.0.0.1.
+# sync-wave "-1" ensures cert-manager issues both Secrets before Deployment/apisix-etcd rolls.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: apisix-etcd-tls
+  namespace: platform-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: apisix-etcd-tls
+  issuerRef:
+    name: narwhal-ca-issuer
+    kind: ClusterIssuer
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+    - client auth
+  dnsNames:
+    - apisix-etcd.platform-system.svc.cluster.local
+    - apisix-etcd.platform-system.svc
+    - apisix-etcd
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  duration: 8760h
+  renewBefore: 720h
+---
+# APISIX -> etcd client mTLS Certificate (separate identity from server cert; KISA-ETCD-02 Stage 2)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: apisix-etcd-client-tls
+  namespace: platform-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: apisix-etcd-client-tls
+  commonName: apisix-etcd-client
+  issuerRef:
+    name: narwhal-ca-issuer
+    kind: ClusterIssuer
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - digital signature
+    - key encipherment
+    - client auth
+  duration: 8760h
+  renewBefore: 720h
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

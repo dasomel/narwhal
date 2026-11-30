@@ -318,7 +318,8 @@ def mutation_verify(root: Path) -> int:
         ("mon_sh", "--set persistence.storageClassName=nfs-csi", "--set persistence.storageClassName=other"),
         ("mon_sh", "--set tempo.securityContext.readOnlyRootFilesystem=true", "--set tempo.securityContext.readOnlyRootFilesystem=false"),
         ("mon_sh", "--set tempo.extraVolumeMounts[0].mountPath=/tmp", "--set tempo.extraVolumeMounts[0].mountPath=/var/tmp"),
-        ("net_sh", "--set securityContext.runAsGroup=65532", "--set securityContext.runAsGroup=0"),
+        # Anchor on the APISIX-IC block tail (cert-manager earlier in the script uses the same flag text).
+        ("net_sh", "--set securityContext.runAsGroup=65532 \\\n    --set securityContext.readOnlyRootFilesystem=true; then", "--set securityContext.runAsGroup=0 \\\n    --set securityContext.readOnlyRootFilesystem=true; then"),
         ("net_sh", "--set securityContext.readOnlyRootFilesystem=true", "--set securityContext.readOnlyRootFilesystem=false"),
         ("velero_yaml", "runAsUser: 1002", "runAsUser: 0"),
         ("velero_yaml", "runAsNonRoot: true\n          runAsUser: 1002", "runAsNonRoot: false\n          runAsUser: 1002"),

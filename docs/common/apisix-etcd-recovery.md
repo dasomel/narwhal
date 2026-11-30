@@ -19,8 +19,88 @@ scripts/cluster/lib/recover-apisix-resource-sync.sh platform-system --divergence
 
 ## Symptoms
 
-- `apisix-etcd` pod is `Running`, `etcdctl endpoint health` reports healthy, but
-  `etcdctl get /apisix --prefix --keys-only` returns **zero keys**.
+- `apisix-etcd` pod is `Running`, `etcdctl` TLS health check reports healthy, but
+  listing `/apisix` keys returns **zero keys** (with KISA-ETCD-02 Stage 2 mTLS enabled, pass
+  the mounted TLS flags from inside the `apisix-etcd` pod):
+
+  ```bash
+  kubectl -n platform-system exec deploy/apisix-etcd -- \
+    etcdctl --endpoints=https://127.0.0.1:2379 \
+      --cacert=/etc/etcd/tls/ca.crt \
+      --cert=/etc/etcd/tls/tls.crt \
+      --key=/etc/etcd/tls/tls.key \
+      endpoint health
+
+  kubectl -n platform-system exec deploy/apisix-etcd -- \
+    etcdctl --endpoints=https://127.0.0.1:2379 \
+      --cacert=/etc/etcd/tls/ca.crt \
+      --cert=/etc/etcd/tls/tls.crt \
+      --key=/etc/etcd/tls/tls.key \
+      get /apisix --prefix --keys-only
+  ```
+
+## Pre-migration / pre-maintenance snapshot backup
+
+Before any `apisix-etcd` TLS migration, upgrade, or storage maintenance, capture a verified etcd v3
+snapshot and a GitOps CR/divergence baseline.
+
+**Image constraint (verified live read-only against `Deployment/platform-system/apisix-etcd`, container `etcd`)**:
+
+- Live pod image is `registry.k8s.io/etcd:3.5.31-0`, with `readOnlyRootFilesystem: true` and writable PVC `/var/etcd/data` (`1Gi` `nfs-csi`, `ReadWriteOnce`).
+- Direct `exec` probes on the live `etcd` container and read-only `crane config`/`crane export` inspection confirmed it is distroless: only `/usr/local/bin/{etcd,etcdctl,etcdutl}` are present — **`/bin/sh`, `/bin/bash`, `tar`, `cat`, `wc`, `stat`, `sha256sum`, and `rm` are absent**, so **`kubectl cp` will fail** against the `apisix-etcd` container.
+- **Snapshot sensitivity**: etcd snapshots contain the APISIX wildcard TLS private key and route secrets. Always run under `umask 077`, store any local copy mode `0600` inside a `0700` directory, and securely delete it after verification.
+
+Run the single-artifact backup command (never `kubectl cp` on `apisix-etcd`, and never compare hashes/revisions across two separately created snapshots):
+
+```bash
+scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "${KUBECONFIG}" backup
+```
+
+What `backup` verifies on **one** snapshot file (and equivalent manual commands):
+
+```bash
+ETCD_POD=$(kubectl -n platform-system get pod -l app=apisix-etcd -o jsonpath='{.items[0].metadata.name}')
+
+# 1. Pre-TLS (plain HTTP, before Stage 2): save ONE snapshot on the persistent nfs-csi PVC
+#    and verify integrity of THAT exact file via `etcdctl snapshot status`:
+kubectl -n platform-system exec "${ETCD_POD}" -c etcd -- \
+  etcdctl --endpoints=http://127.0.0.1:2379 snapshot save /var/etcd/data/pre-tls-backup.db
+kubectl -n platform-system exec "${ETCD_POD}" -c etcd -- \
+  etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table
+
+#    Note on streaming out: if a non-distroless etcd image provides `cat` (not present in
+#    live registry.k8s.io/etcd:3.5.31-0), stream THAT same file out under `umask 077` (mode 0600)
+#    and compare actual in-pod file byte length (NOT DB `totalSize` — etcd v3.5 appends a
+#    32-byte SHA-256 trailer per etcdutl/snapshot/v3_snapshot.go, so file size is totalSize+32)
+#    plus SHA-256 when `sha256sum` exists in-pod. If an operator also wants a host-side copy
+#    via `kubectl port-forward` + host `etcdctl snapshot save`, verify the host file with its
+#    own `etcdctl snapshot status` — never assert HASH or REVISION equality between two
+#    separately taken snapshots (normal writes between them change both even when both are intact).
+
+# 2. Tested repo-native recovery backstop (preferred source of truth; verified live 2026-11-19):
+#    Export ApisixRoute/ApisixUpstream/ApisixTls CRs and confirm Admin API divergence is clean.
+kubectl -n platform-system get apisixroute,apisixupstream,apisixtls -o yaml > /tmp/apisix-crs-pre-tls.yaml
+scripts/cluster/lib/recover-apisix-resource-sync.sh platform-system --check-divergence
+
+# Post-TLS (HTTPS + mTLS, after Stage 2):
+kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- \
+  etcdctl --endpoints=https://127.0.0.1:2379 \
+    --cacert=/etc/etcd/tls/ca.crt \
+    --cert=/etc/etcd/tls/tls.crt \
+    --key=/etc/etcd/tls/tls.key \
+    snapshot save /var/etcd/data/backup.db
+kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- \
+  etcdctl snapshot status /var/etcd/data/backup.db --write-out=table
+```
+
+Because `/var/etcd/data` is backed by the `nfs-csi` PVC (`apisix-etcd-data`), an in-PVC snapshot
+survives pod recreation (overwrite the same filename on future backups if `rm` is unavailable in the
+image). `/var/etcd/data` is excluded from Velero fs-backup (`backup.velero.io/backup-volumes-excludes: data`),
+while `ApisixRoute`, `ApisixUpstream`, and `ApisixTls` CRs remain backed up by Velero and GitOps and
+can be rebuilt via `recover-apisix-resource-sync.sh platform-system --divergence` (or empty-prefix
+seeding below). For full TLS migration, certificate renewal, and rollback procedures, see
+[`docs/runbooks/apisix-etcd-tls.md`](../runbooks/apisix-etcd-tls.md).
+
 - `GET /apisix/admin/routes` (and `/upstreams`, `/ssls`, etc.) on the APISIX admin API
   returns **HTTP 404** `{"message":"Key not found"}` instead of an empty list
   (`{"total":0,"list":[]}`). This is the actual bug: APISIX's etcd storage layer 404s
@@ -164,10 +244,18 @@ is invalid — Kubernetes names can't contain `_`. Use a hyphenated pod name lik
    `apisix-etcd-ingress-policy` and bootstrapped in `08-1-networking.sh`) restricts ingress
    to `app: apisix-etcd` TCP `2379` (plus ambient HBONE `15008` per R200) to `platform-system`
    pods labeled `app.kubernetes.io/name: apisix` only. Peer port `2380`, `apisix-ingress-controller`
-   (which calls Admin API `:9180`), and `platform-system/waypoint` are not permitted. Operator
-   `etcdctl` inspection continues to run via `kubectl exec` on loopback; Stage 2 (etcd TLS and
-   client-certificate auth) is tracked separately.
-4. **Remaining gap (upstream)**: the empty-prefix `404` bootstrap deadlock when the
+   (which calls Admin API `:9180`), and `platform-system/waypoint` are not permitted.
+4. **Transport TLS + client-certificate auth (KISA-ETCD-02 Stage 2)**:
+   `apisix-etcd` serves HTTPS-only (`--listen-client-urls=https://0.0.0.0:2379`) with
+   `--client-cert-auth=true`, `--trusted-ca-file=/etc/etcd/tls/ca.crt`, and separate
+   cert-manager `Certificate`s (`apisix-etcd-tls` server cert, `apisix-etcd-client-tls`
+   APISIX client cert, both `duration: 8760h`, `renewBefore: 720h`). APISIX connects over
+   HTTPS with `deployment.etcd.tls.verify: true` and read-only mounted client credentials
+   (`/etc/apisix/etcd-tls`). Operator `etcdctl` commands inside the pod must pass
+   `--endpoints=https://127.0.0.1:2379 --cacert=/etc/etcd/tls/ca.crt --cert=/etc/etcd/tls/tls.crt --key=/etc/etcd/tls/tls.key`.
+   See [`docs/runbooks/apisix-etcd-tls.md`](../runbooks/apisix-etcd-tls.md) for migration,
+   renewal, and rollback.
+5. **Remaining gap (upstream)**: the empty-prefix `404` bootstrap deadlock when the
    controller starts against a completely empty etcd remains in the pinned chart/controller
    versions; if `GET /apisix/admin/routes` still returns 404 after controller restart,
    seed the prefixes above.

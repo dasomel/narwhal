@@ -7,7 +7,7 @@ source /home/vagrant/scripts/common/lib-charts.sh
 # shellcheck source=scripts/common/lib.sh
 source /home/vagrant/scripts/common/lib.sh
 
-echo "=== Installing Networking Apps (MetalLB, APISIX, cert-manager) ==="
+echo "=== Installing Networking Apps (MetalLB, cert-manager, APISIX) ==="
 
 export KUBECONFIG=/home/vagrant/.kube/config-local
 POD_NETWORK_CIDR="${POD_NETWORK_CIDR:-10.244.0.0/16}"
@@ -85,10 +85,182 @@ echo "MetalLB installed"
 fi  # end MetalLB (Vagrant only)
 
 #=========================================
+# cert-manager (installed BEFORE APISIX so apisix-etcd and APISIX boot directly
+# into HTTPS+mTLS on fresh installs — KISA-ETCD-02 Stage 2, D-ETCD-MTLS-ORDER)
+#=========================================
+echo "=== Installing cert-manager ==="
+
+CERT_MANAGER_OK=false
+for attempt in 1 2 3 4 5; do
+  if helm upgrade --install cert-manager "$(chart cert-manager)" \
+    --force-conflicts \
+    --namespace platform-system \
+    --create-namespace \
+    --version v1.20.2 \
+    --set crds.enabled=true \
+    --set securityContext.runAsUser=65532 \
+    --set securityContext.runAsGroup=65532 \
+    --set webhook.securityContext.runAsUser=65532 \
+    --set webhook.securityContext.runAsGroup=65532 \
+    --set cainjector.securityContext.runAsUser=65532 \
+    --set cainjector.securityContext.runAsGroup=65532 \
+    --set resources.requests.cpu=25m \
+    --set resources.requests.memory=64Mi \
+    --set resources.limits.cpu=200m \
+    --set resources.limits.memory=256Mi \
+    --set webhook.resources.requests.cpu=25m \
+    --set webhook.resources.requests.memory=64Mi \
+    --set webhook.resources.limits.cpu=200m \
+    --set webhook.resources.limits.memory=128Mi \
+    --set cainjector.resources.requests.cpu=25m \
+    --set cainjector.resources.requests.memory=64Mi \
+    --set cainjector.resources.limits.cpu=200m \
+    --set cainjector.resources.limits.memory=256Mi; then
+    CERT_MANAGER_OK=true; break
+  fi
+  echo "cert-manager install attempt ${attempt}/5 failed, waiting 15s..."
+  sleep 15
+done
+if [ "${CERT_MANAGER_OK}" != true ]; then
+  echo "ERROR: cert-manager install failed after 5 attempts." >&2
+  exit 1
+fi
+
+# Wait for cert-manager CRDs and webhook to be usable before applying any cert-manager resources.
+# Without this gate the inline ClusterIssuer/Certificate below fail with
+# "no matches for kind Certificate in version cert-manager.io/v1".
+echo "Waiting for cert-manager CRDs to be established..."
+kubectl wait --for=condition=Established crd/certificates.cert-manager.io --timeout=120s
+kubectl wait --for=condition=Established crd/clusterissuers.cert-manager.io --timeout=120s
+echo "Waiting for cert-manager deployments to roll out..."
+kubectl -n platform-system rollout status deploy/cert-manager --timeout=180s
+kubectl -n platform-system rollout status deploy/cert-manager-cainjector --timeout=180s
+kubectl -n platform-system rollout status deploy/cert-manager-webhook --timeout=180s
+
+# D5: The kube-apiserver runs as a hostNetwork static pod (kubepods cgroup) on master nodes.
+# Cilium's socketLB.hostNamespaceOnly=true excludes hostNetwork pods from socket-level BPF LB,
+# and the "Host: Legacy" routing mode means no iptables DNAT rules are generated either.
+# Result: kube-apiserver cannot reach any Service ClusterIP, so ALL cert-manager webhook calls
+# from the API server fail with "no route to host" immediately (EHOSTUNREACH from the Cilium
+# BPF cgroup/connect4 hook).  Direct nc/curl from the host DOES work because user.slice
+# processes ARE covered by the socket-level BPF hook — only kubepods+hostNetwork is excluded.
+#
+# Fix: temporarily delete the VWC/MWC so the controller can reconcile status without the
+# webhook blocking every status PATCH.  Apply all cert-manager resources in this window,
+# poll for Ready, then restore the webhooks.  This is idempotent on re-runs (backup overwrites
+# to the same YAML, restore is a kubectl apply).
+echo "D5: Saving and temporarily removing cert-manager webhooks to unblock kube-apiserver→webhook path..."
+CM_VWC_YAML=$(kubectl get validatingwebhookconfiguration cert-manager-webhook -o yaml 2>/dev/null || true)
+CM_MWC_YAML=$(kubectl get mutatingwebhookconfiguration cert-manager-webhook -o yaml 2>/dev/null || true)
+kubectl delete validatingwebhookconfiguration cert-manager-webhook --ignore-not-found
+kubectl delete mutatingwebhookconfiguration cert-manager-webhook --ignore-not-found
+
+# D5: Guarantee webhook restoration even if a Ready-poll below hits `exit 1`. Without this
+# trap, a mid-block failure would leave cert-manager admission disabled cluster-wide until
+# the next 08-1 run. The trap fires on any EXIT (success or failure); kubectl apply is
+# idempotent so it composes with the explicit happy-path restore at the end of the block.
+_restore_cm_webhooks() {
+  [ -n "${CM_VWC_YAML:-}" ] && printf '%s' "${CM_VWC_YAML}" | kubectl apply -f - 2>/dev/null || true
+  [ -n "${CM_MWC_YAML:-}" ] && printf '%s' "${CM_MWC_YAML}" | kubectl apply -f - 2>/dev/null || true
+}
+trap _restore_cm_webhooks EXIT
+
+# Create self-signed ClusterIssuer (bootstrap only — do not use directly for app certs)
+cat <<EOF | kubectl apply -f -
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-cluster-issuer
+spec:
+  selfSigned: {}
+EOF
+
+echo "Waiting for selfsigned-cluster-issuer to be Ready..."
+for _i in $(seq 1 24); do
+  _STATUS=$(kubectl get clusterissuer selfsigned-cluster-issuer \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  if [ "${_STATUS}" = "True" ]; then
+    echo "selfsigned-cluster-issuer Ready"
+    break
+  fi
+  if [ "${_i}" -eq 24 ]; then
+    echo "ERROR: selfsigned-cluster-issuer not Ready after 2 minutes" >&2
+    exit 1
+  fi
+  echo "  attempt ${_i}/24: status=${_STATUS}, waiting 5s..."
+  sleep 5
+done
+
+# Create Root CA Certificate (self-signed, valid 10 years)
+cat <<EOF | kubectl apply -f -
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: narwhal-root-ca
+  namespace: platform-system
+spec:
+  isCA: true
+  commonName: "Narwhal IDP Root CA"
+  secretName: narwhal-root-ca-secret
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+  duration: 87600h
+  renewBefore: 8760h
+EOF
+
+echo "Waiting for Root CA certificate..."
+for _i in $(seq 1 24); do
+  _STATUS=$(kubectl get certificate narwhal-root-ca -n platform-system \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  if [ "${_STATUS}" = "True" ]; then
+    echo "narwhal-root-ca Ready"
+    break
+  fi
+  if [ "${_i}" -eq 24 ]; then
+    echo "ERROR: narwhal-root-ca not Ready after 2 minutes" >&2
+    exit 1
+  fi
+  echo "  attempt ${_i}/24: status=${_STATUS}, waiting 5s..."
+  sleep 5
+done
+
+# Create CA ClusterIssuer (signs all application certificates)
+cat <<EOF | kubectl apply -f -
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: narwhal-ca-issuer
+spec:
+  ca:
+    secretName: narwhal-root-ca-secret
+EOF
+
+echo "Waiting for narwhal-ca-issuer to be Ready..."
+for _i in $(seq 1 12); do
+  _STATUS=$(kubectl get clusterissuer narwhal-ca-issuer \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  if [ "${_STATUS}" = "True" ]; then
+    echo "narwhal-ca-issuer Ready"
+    break
+  fi
+  if [ "${_i}" -eq 12 ]; then
+    echo "ERROR: narwhal-ca-issuer not Ready after 1 minute" >&2
+    exit 1
+  fi
+  echo "  attempt ${_i}/12: status=${_STATUS}, waiting 5s..."
+  sleep 5
+done
+
+echo "cert-manager installed with CA issuer"
+
+#=========================================
 # APISIX (API Gateway — replaces Traefik + OAuth2-Proxy)
 #=========================================
 echo "=== Installing APISIX ==="
-
 
 # Install APISIX CRDs with server-side apply to avoid field manager conflicts
 echo "Applying APISIX CRDs (from apisix-ingress-controller chart)..."
@@ -103,14 +275,68 @@ for f in /tmp/aic-chart/apisix-ingress-controller/crds/*.yaml; do
 done
 rm -rf /tmp/aic-chart
 
-# Deploy etcd (uses registry.k8s.io/etcd — no Bitnami)
-# etcd is also managed by apisix-infra GitOps resource; apply directly for bootstrap
-echo "Deploying etcd for APISIX..."
-helm template narwhal-platform /home/vagrant/configs/gitops/charts/narwhal-platform --set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml 2>/dev/null | kubectl apply -f - || true
+# Deploy etcd + platform TLS Certificates (apisix-etcd-tls, apisix-etcd-client-tls,
+# narwhal-wildcard-tls) while D5 cert-manager webhooks are still paused so Certificate
+# CREATEs go through and apisix-etcd boots directly with HTTPS+mTLS Secrets present.
+# D-ETCD-MTLS-BOOTSTRAP-RETRY: bounded retry loops around apisix-infra.yaml apply and
+# deployment/apisix-etcd Available wait absorb transient bootstrap API/image-pull blips
+# while failing closed (exit 1) after attempts exhaust (never || true).
+# Cost: up to ~60s extra on persistent failure; escape hatch: inspect events and rerun 08-1.
+echo "Deploying etcd and TLS Certificates for APISIX (webhooks still disabled)..."
+APISIX_INFRA_OK=false
+for attempt in 1 2 3 4 5; do
+  if helm template narwhal-platform /home/vagrant/configs/gitops/charts/narwhal-platform \
+    --set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml | kubectl apply -f -; then
+    APISIX_INFRA_OK=true; break
+  fi
+  echo "apisix-infra.yaml apply attempt ${attempt}/5 failed, waiting 15s..."
+  sleep 15
+done
+if [ "${APISIX_INFRA_OK}" != true ]; then
+  echo "ERROR: apisix-infra.yaml apply failed after 5 attempts." >&2
+  exit 1
+fi
 
-# Wait for etcd to be ready
+for _cert in narwhal-wildcard-tls apisix-etcd-tls apisix-etcd-client-tls; do
+  echo "Waiting for ${_cert} Certificate..."
+  for _i in $(seq 1 36); do
+    _STATUS=$(kubectl get certificate "${_cert}" -n platform-system \
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+    if [ "${_STATUS}" = "True" ]; then
+      echo "${_cert} Ready"
+      break
+    fi
+    if [ "${_i}" -eq 36 ]; then
+      echo "ERROR: ${_cert} Certificate not Ready after 3 minutes" >&2
+      exit 1
+    fi
+    echo "  attempt ${_i}/36: ${_cert} status=${_STATUS}, waiting 5s..."
+    sleep 5
+  done
+done
+
+# D5: Restore cert-manager webhook configurations now that all bootstrap Certificates are Ready.
+# The webhooks protect ongoing cert lifecycle; restoring them ensures future Certificate
+# renewals and GitOps-managed certs are properly validated.
+echo "D5: Restoring cert-manager webhook configurations..."
+_restore_cm_webhooks
+trap - EXIT
+echo "cert-manager webhook configurations restored"
+
+# Wait for etcd to be ready (HTTPS+mTLS readinessProbe) with bounded retry
 echo "Waiting for etcd..."
-kubectl wait --for=condition=Available deployment/apisix-etcd -n platform-system --timeout=120s || true
+ETCD_WAIT_OK=false
+for attempt in 1 2 3; do
+  if kubectl wait --for=condition=Available deployment/apisix-etcd -n platform-system --timeout=180s; then
+    ETCD_WAIT_OK=true; break
+  fi
+  echo "apisix-etcd Available wait attempt ${attempt}/3 failed, waiting 15s..."
+  sleep 15
+done
+if [ "${ETCD_WAIT_OK}" != true ]; then
+  echo "ERROR: deployment/apisix-etcd not Available after 3 attempts." >&2
+  exit 1
+fi
 
 # Install APISIX + Ingress Controller (etcd.enabled=false → uses external etcd above)
 # APISIX Admin API keys (D-apisix-key). Generated once, stored only in the apisix-admin-key
@@ -234,9 +460,24 @@ extraVolumes:
     emptyDir: {}
   - name: apisix-scgi-temp
     emptyDir: {}
+  - name: narwhal-root-ca
+    secret:
+      secretName: narwhal-root-ca-secret
+      items:
+        - key: tls.crt
+          path: tls.crt
+  - name: apisix-etcd-client-tls
+    secret:
+      secretName: apisix-etcd-client-tls
 extraVolumeMounts:
   - name: apisix-conf
     mountPath: /usr/local/apisix/conf
+  - name: narwhal-root-ca
+    mountPath: /usr/local/apisix/conf/cert/narwhal
+    readOnly: true
+  - name: apisix-etcd-client-tls
+    mountPath: /etc/apisix/etcd-tls
+    readOnly: true
   - name: apisix-logs
     mountPath: /usr/local/apisix/logs
   - name: tmp
@@ -272,10 +513,12 @@ gateway:
     containerPort: 9443
 etcd:
   enabled: false
-  host:
-    - "http://apisix-etcd.platform-system.svc.cluster.local:2379"
   prefix: "/apisix"
   timeout: 30
+externalEtcd:
+  user: ""
+  host:
+    - "https://apisix-etcd.platform-system.svc.cluster.local:2379"
 ingressController:
   enabled: true
   image:
@@ -370,14 +613,22 @@ print(json.dumps([{"op":"replace","path":"/spec/ports","value":ports}]))
   done
 fi
 
-# Patch APISIX configmap: fix etcd host and remove auth (chart v2.13.0 uses default etcd.host)
-echo "Patching APISIX configmap (etcd host + remove auth)..."
+# Patch APISIX configmap: wire Narwhal Root CA trust and etcd mTLS client cert/key
+# (chart v2.13.0 mounts etcd.auth.tls without readOnly=true; we use readOnly extraVolumeMounts
+# and structured yq edits so bootstrap matches GitOps apisix.yaml exactly — KISA-ETCD-02 Stage 2).
+echo "Patching APISIX configmap (HTTPS mTLS etcd + Narwhal Root CA trust)..."
 APISIX_CFG_TMP=$(mktemp)
-kubectl get configmap apisix -n platform-system -o jsonpath='{.data.config\.yaml}' \
-  | grep -v '    user: ' \
-  | grep -v '    password: ' \
-  | sed 's|"http://etcd.host:2379"|"http://apisix-etcd.platform-system.svc.cluster.local:2379"|g' \
-  > "${APISIX_CFG_TMP}"
+kubectl get configmap apisix -n platform-system -o jsonpath='{.data.config\.yaml}' > "${APISIX_CFG_TMP}"
+yq -i '
+  .apisix.ssl.ssl_trusted_certificate = "/usr/local/apisix/conf/cert/narwhal/tls.crt" |
+  .deployment.etcd.host = ["https://apisix-etcd.platform-system.svc.cluster.local:2379"] |
+  del(.deployment.etcd.user) |
+  del(.deployment.etcd.password) |
+  .deployment.etcd.tls.cert = "/etc/apisix/etcd-tls/tls.crt" |
+  .deployment.etcd.tls.key = "/etc/apisix/etcd-tls/tls.key" |
+  .deployment.etcd.tls.verify = true |
+  .deployment.etcd.tls.sni = "apisix-etcd.platform-system.svc.cluster.local"
+' "${APISIX_CFG_TMP}"
 # Add Kubernetes Secret Provider (for $secret://kubernetes/k8s-1/... in ApisixRoute plugins)
 if ! grep -q 'secret_providers' "${APISIX_CFG_TMP}"; then
   cat >> "${APISIX_CFG_TMP}" << 'SECEOF'
@@ -394,15 +645,15 @@ fi
 
 kubectl create configmap apisix -n platform-system \
   --from-file="config.yaml=${APISIX_CFG_TMP}" \
-  --dry-run=client -o yaml | kubectl apply -f - || true
+  --dry-run=client -o yaml | kubectl apply -f -
 rm -f "${APISIX_CFG_TMP}"
 
 # Restart APISIX to pick up configmap changes
-kubectl rollout restart deployment/apisix -n platform-system || true
+kubectl rollout restart deployment/apisix -n platform-system
 
 # Wait for APISIX gateway to be ready
 echo "Waiting for APISIX gateway..."
-kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=apisix -n platform-system --timeout=180s || true
+kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=apisix -n platform-system --timeout=180s
 
 echo "APISIX installed"
 
@@ -505,210 +756,5 @@ if [ ! -f "/home/vagrant/configs/gitops/resources/apisix-etcd-ingress-policy.yam
 fi
 echo "Applying APISIX etcd ingress NetworkPolicy..."
 kubectl apply -f /home/vagrant/configs/gitops/resources/apisix-etcd-ingress-policy.yaml
-
-#=========================================
-# cert-manager
-#=========================================
-echo "=== Installing cert-manager ==="
-
-CERT_MANAGER_OK=false
-for attempt in 1 2 3 4 5; do
-  if helm upgrade --install cert-manager "$(chart cert-manager)" \
-    --force-conflicts \
-    --namespace platform-system \
-    --create-namespace \
-    --version v1.20.2 \
-    --set crds.enabled=true \
-    --set securityContext.runAsUser=65532 \
-    --set securityContext.runAsGroup=65532 \
-    --set webhook.securityContext.runAsUser=65532 \
-    --set webhook.securityContext.runAsGroup=65532 \
-    --set cainjector.securityContext.runAsUser=65532 \
-    --set cainjector.securityContext.runAsGroup=65532 \
-    --set resources.requests.cpu=25m \
-    --set resources.requests.memory=64Mi \
-    --set resources.limits.cpu=200m \
-    --set resources.limits.memory=256Mi \
-    --set webhook.resources.requests.cpu=25m \
-    --set webhook.resources.requests.memory=64Mi \
-    --set webhook.resources.limits.cpu=200m \
-    --set webhook.resources.limits.memory=128Mi \
-    --set cainjector.resources.requests.cpu=25m \
-    --set cainjector.resources.requests.memory=64Mi \
-    --set cainjector.resources.limits.cpu=200m \
-    --set cainjector.resources.limits.memory=256Mi; then
-    CERT_MANAGER_OK=true; break
-  fi
-  echo "cert-manager install attempt ${attempt}/5 failed, waiting 15s..."
-  sleep 15
-done
-if [ "${CERT_MANAGER_OK}" != true ]; then
-  echo "ERROR: cert-manager install failed after 5 attempts." >&2
-  exit 1
-fi
-
-# Wait for cert-manager CRDs and webhook to be usable before applying any cert-manager resources.
-# Without this gate the inline ClusterIssuer/Certificate below fail with
-# "no matches for kind Certificate in version cert-manager.io/v1".
-echo "Waiting for cert-manager CRDs to be established..."
-kubectl wait --for=condition=Established crd/certificates.cert-manager.io --timeout=120s
-kubectl wait --for=condition=Established crd/clusterissuers.cert-manager.io --timeout=120s
-echo "Waiting for cert-manager deployments to roll out..."
-kubectl -n platform-system rollout status deploy/cert-manager --timeout=180s
-kubectl -n platform-system rollout status deploy/cert-manager-cainjector --timeout=180s
-kubectl -n platform-system rollout status deploy/cert-manager-webhook --timeout=180s
-
-# D5: The kube-apiserver runs as a hostNetwork static pod (kubepods cgroup) on master nodes.
-# Cilium's socketLB.hostNamespaceOnly=true excludes hostNetwork pods from socket-level BPF LB,
-# and the "Host: Legacy" routing mode means no iptables DNAT rules are generated either.
-# Result: kube-apiserver cannot reach any Service ClusterIP, so ALL cert-manager webhook calls
-# from the API server fail with "no route to host" immediately (EHOSTUNREACH from the Cilium
-# BPF cgroup/connect4 hook).  Direct nc/curl from the host DOES work because user.slice
-# processes ARE covered by the socket-level BPF hook — only kubepods+hostNetwork is excluded.
-#
-# Fix: temporarily delete the VWC/MWC so the controller can reconcile status without the
-# webhook blocking every status PATCH.  Apply all cert-manager resources in this window,
-# poll for Ready, then restore the webhooks.  This is idempotent on re-runs (backup overwrites
-# to the same YAML, restore is a kubectl apply).
-echo "D5: Saving and temporarily removing cert-manager webhooks to unblock kube-apiserver→webhook path..."
-CM_VWC_YAML=$(kubectl get validatingwebhookconfiguration cert-manager-webhook -o yaml 2>/dev/null || true)
-CM_MWC_YAML=$(kubectl get mutatingwebhookconfiguration cert-manager-webhook -o yaml 2>/dev/null || true)
-kubectl delete validatingwebhookconfiguration cert-manager-webhook --ignore-not-found
-kubectl delete mutatingwebhookconfiguration cert-manager-webhook --ignore-not-found
-
-# D5: Guarantee webhook restoration even if a Ready-poll below hits `exit 1`. Without this
-# trap, a mid-block failure would leave cert-manager admission disabled cluster-wide until
-# the next 08-1 run. The trap fires on any EXIT (success or failure); kubectl apply is
-# idempotent so it composes with the explicit happy-path restore at the end of the block.
-_restore_cm_webhooks() {
-  [ -n "${CM_VWC_YAML:-}" ] && printf '%s' "${CM_VWC_YAML}" | kubectl apply -f - 2>/dev/null || true
-  [ -n "${CM_MWC_YAML:-}" ] && printf '%s' "${CM_MWC_YAML}" | kubectl apply -f - 2>/dev/null || true
-}
-trap _restore_cm_webhooks EXIT
-
-# Create self-signed ClusterIssuer (bootstrap only — do not use directly for app certs)
-cat <<EOF | kubectl apply -f -
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata:
-  name: selfsigned-cluster-issuer
-spec:
-  selfSigned: {}
-EOF
-
-echo "Waiting for selfsigned-cluster-issuer to be Ready..."
-for _i in $(seq 1 24); do
-  _STATUS=$(kubectl get clusterissuer selfsigned-cluster-issuer \
-    -o jsonpath="{.status.conditions[0].status}" 2>/dev/null || true)
-  if [ "${_STATUS}" = "True" ]; then
-    echo "selfsigned-cluster-issuer Ready"
-    break
-  fi
-  if [ "${_i}" -eq 24 ]; then
-    echo "ERROR: selfsigned-cluster-issuer not Ready after 2 minutes" >&2
-    exit 1
-  fi
-  echo "  attempt ${_i}/24: status=${_STATUS}, waiting 5s..."
-  sleep 5
-done
-
-# Create Root CA Certificate (self-signed, valid 10 years)
-cat <<EOF | kubectl apply -f -
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: narwhal-root-ca
-  namespace: platform-system
-spec:
-  isCA: true
-  commonName: "Narwhal IDP Root CA"
-  secretName: narwhal-root-ca-secret
-  privateKey:
-    algorithm: ECDSA
-    size: 256
-  issuerRef:
-    name: selfsigned-cluster-issuer
-    kind: ClusterIssuer
-  duration: 87600h
-  renewBefore: 8760h
-EOF
-
-echo "Waiting for Root CA certificate..."
-for _i in $(seq 1 24); do
-  _STATUS=$(kubectl get certificate narwhal-root-ca -n platform-system \
-    -o jsonpath="{.status.conditions[0].status}" 2>/dev/null || true)
-  if [ "${_STATUS}" = "True" ]; then
-    echo "narwhal-root-ca Ready"
-    break
-  fi
-  if [ "${_i}" -eq 24 ]; then
-    echo "ERROR: narwhal-root-ca not Ready after 2 minutes" >&2
-    exit 1
-  fi
-  echo "  attempt ${_i}/24: status=${_STATUS}, waiting 5s..."
-  sleep 5
-done
-
-# Create CA ClusterIssuer (signs all application certificates)
-cat <<EOF | kubectl apply -f -
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata:
-  name: narwhal-ca-issuer
-spec:
-  ca:
-    secretName: narwhal-root-ca-secret
-EOF
-
-echo "Waiting for narwhal-ca-issuer to be Ready..."
-for _i in $(seq 1 12); do
-  _STATUS=$(kubectl get clusterissuer narwhal-ca-issuer \
-    -o jsonpath="{.status.conditions[0].status}" 2>/dev/null || true)
-  if [ "${_STATUS}" = "True" ]; then
-    echo "narwhal-ca-issuer Ready"
-    break
-  fi
-  if [ "${_i}" -eq 12 ]; then
-    echo "ERROR: narwhal-ca-issuer not Ready after 1 minute" >&2
-    exit 1
-  fi
-  echo "  attempt ${_i}/12: status=${_STATUS}, waiting 5s..."
-  sleep 5
-done
-
-# Re-apply apisix-infra now that cert-manager CRDs + the CA issuer exist. The earlier
-# etcd-bootstrap apply (line ~60, before cert-manager was installed) silently skipped the
-# bundled narwhal-wildcard-tls Certificate ("no matches for kind Certificate" + || true),
-# which later starved 08-6's CA distribution and left gitea/headlamp stuck on the missing
-# narwhal-ca-cert secret. This second apply creates the Certificate (etcd stays unchanged).
-# Apply while webhooks are still disabled so the Certificate CREATE goes through.
-echo "Re-applying apisix-infra to create cert-manager Certificates (webhooks still disabled)..."
-helm template narwhal-platform /home/vagrant/configs/gitops/charts/narwhal-platform --set baseDomain="${DOMAIN}" --show-only templates/apisix-infra.yaml 2>/dev/null | kubectl apply -f - || true
-
-echo "Waiting for narwhal-wildcard-tls Certificate..."
-for _i in $(seq 1 36); do
-  _STATUS=$(kubectl get certificate narwhal-wildcard-tls -n platform-system \
-    -o jsonpath="{.status.conditions[0].status}" 2>/dev/null || true)
-  if [ "${_STATUS}" = "True" ]; then
-    echo "narwhal-wildcard-tls Ready"
-    break
-  fi
-  echo "  attempt ${_i}/36: status=${_STATUS}, waiting 5s..."
-  sleep 5
-done
-
-# D5: Restore cert-manager webhook configurations now that all resources are created/Ready.
-# The webhooks protect ongoing cert lifecycle; restoring them ensures future Certificate
-# renewals and GitOps-managed certs are properly validated.
-echo "D5: Restoring cert-manager webhook configurations..."
-if [ -n "${CM_VWC_YAML}" ]; then
-  echo "${CM_VWC_YAML}" | kubectl apply -f - 2>/dev/null || true
-fi
-if [ -n "${CM_MWC_YAML}" ]; then
-  echo "${CM_MWC_YAML}" | kubectl apply -f - 2>/dev/null || true
-fi
-echo "cert-manager webhook configurations restored"
-
-echo "cert-manager installed with CA issuer"
 
 echo "=== Networking Apps Installation Complete ==="

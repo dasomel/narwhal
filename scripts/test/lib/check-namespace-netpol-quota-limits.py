@@ -4,6 +4,7 @@ carries a count-based ResourceQuota (NSA 4.0) and a LimitRange (NSA 4.1).
 
 Sections (one commit each, see docs of the D-ids in the manifests):
   C1  empty namespaces (default, kube-node-lease, kube-public, cilium-secrets, dev)
+  C2  count-based ResourceQuota + defaultRequest-only LimitRange in every pod-bearing namespace
 """
 from __future__ import annotations
 
@@ -19,7 +20,24 @@ ROOT = Path(__file__).resolve().parents[3]
 EMPTY_NS = "scripts/cluster/empty-namespace-netpol.yaml"
 BOOT14 = "scripts/cluster/14-gitops-bootstrap.sh"
 DEV_NS = "gitops/resources/dev-namespace.yaml"
-FILES = [EMPTY_NS, BOOT14, DEV_NS]
+QUOTAS = "gitops/resources/namespace-quotas.yaml"
+QUOTAS_APP = "gitops/charts/narwhal-apps/templates/namespace-quotas.yaml"
+NQA_GUARD = "scripts/cluster/nfs-quota-agent-guardrails.yaml"
+NQA_SH = "scripts/cluster/05-nfs-quota-agent.sh"
+WAVES = "docs/common/upgrade-waves.json"
+PROJECTS = "gitops/resources/argocd-projects.yaml"
+FILES = [EMPTY_NS, BOOT14, DEV_NS, QUOTAS, QUOTAS_APP, NQA_GUARD, NQA_SH, WAVES, PROJECTS]
+
+# Object counts measured 2026-12-01 (pods, services, configmaps, secrets, pvc); every hard value
+# must stay >= 2x these so a quota can never block today's workloads.
+MEASURED = {
+    "chaos-testing": (2, 2, 3, 4, 0), "database": (2, 4, 4, 6, 1), "devtools": (23, 25, 21, 34, 4),
+    "iam": (2, 3, 5, 6, 0), "istio-system": (3, 1, 10, 5, 0), "kube-system": (19, 12, 12, 10, 0),
+    "monitoring": (11, 15, 43, 21, 5), "platform-system": (15, 18, 11, 29, 1),
+    "security-system": (8, 4, 11, 5, 1), "storage": (39, 11, 10, 12, 5), "nfs-quota-agent": (1, 1, 3, 1, 0),
+}
+COUNT_KEYS = ["pods", "services", "configmaps", "secrets", "persistentvolumeclaims"]
+GITOPS_QUOTA_NS = sorted(set(MEASURED) - {"nfs-quota-agent"})
 
 
 def docs(root: Path, rel: str) -> list[dict]:
@@ -89,6 +107,72 @@ def _check_c1(root: Path, errors: list[str]) -> None:
         errors.append(f"{DEV_NS}: dev ingress must be exactly same-namespace, apisix (platform-system), prometheus (monitoring)")
 
 
+def _check_quota_docs(rel: str, root: Path, wanted: list[str], errors: list[str]) -> None:
+    ds = docs(root, rel)
+    quotas = [d for d in ds if d.get("kind") == "ResourceQuota"]
+    limits = [d for d in ds if d.get("kind") == "LimitRange"]
+    if sorted(q["metadata"].get("namespace", "") for q in quotas) != wanted:
+        errors.append(f"{rel}: ResourceQuota namespaces must be exactly {wanted}")
+    if sorted(l["metadata"].get("namespace", "") for l in limits) != wanted:
+        errors.append(f"{rel}: LimitRange namespaces must be exactly {wanted}")
+    for q in quotas:
+        ns = q["metadata"].get("namespace", "")
+        hard = q.get("spec", {}).get("hard", {})
+        extra = set(hard) - set(COUNT_KEYS) - {"replicationcontrollers"}
+        if extra:
+            errors.append(f"{rel}: {ns} quota must be count-based only, found {sorted(extra)} (D-NS-COUNT-QUOTA)")
+        for key, seen in zip(COUNT_KEYS, MEASURED.get(ns, (0,) * 5)):
+            try:
+                value = int(hard.get(key, ""))
+            except ValueError:
+                errors.append(f"{rel}: {ns} quota missing {key}")
+                continue
+            if value < 2 * seen:
+                errors.append(f"{rel}: {ns} {key}={value} is below 2x the measured {seen}")
+        if "replicationcontrollers" not in hard:
+            errors.append(f"{rel}: {ns} quota missing replicationcontrollers")
+    for l in limits:
+        ns = l["metadata"].get("namespace", "")
+        items = l.get("spec", {}).get("limits", [])
+        if len(items) != 1 or items[0].get("type") != "Container" or set(items[0]) != {"type", "defaultRequest"}:
+            errors.append(f"{rel}: {ns} LimitRange must be a single Container defaultRequest-only entry (D-NS-DEFAULT-REQUEST)")
+            continue
+        if set(items[0]["defaultRequest"]) != {"cpu", "memory"}:
+            errors.append(f"{rel}: {ns} defaultRequest must set cpu and memory only")
+
+
+def _check_c2(root: Path, errors: list[str]) -> None:
+    _check_quota_docs(QUOTAS, root, GITOPS_QUOTA_NS, errors)
+    _check_quota_docs(NQA_GUARD, root, ["nfs-quota-agent"], errors)
+
+    text = (root / QUOTAS_APP).read_text(encoding="utf-8")
+    body = text.replace("{{ .Values.repoURL }}", "http://repo")
+    app = next((d for d in yaml.safe_load_all(body) if isinstance(d, dict)), {})
+    spec = app.get("spec", {})
+    if app.get("metadata", {}).get("name") != "namespace-quotas" or spec.get("project") != "platform":
+        errors.append(f"{QUOTAS_APP}: must be Application/namespace-quotas in project platform")
+    if spec.get("source", {}).get("directory", {}).get("include") != "namespace-quotas.yaml":
+        errors.append(f"{QUOTAS_APP}: must include exactly namespace-quotas.yaml")
+    sync = spec.get("syncPolicy", {})
+    if "ServerSideApply=true" not in (sync.get("syncOptions") or []) or not sync.get("retry", {}).get("limit"):
+        errors.append(f"{QUOTAS_APP}: needs ServerSideApply=true and a retry (chaos-testing is created by Application/chaos-mesh)")
+    if not (sync.get("automated", {}).get("prune") and sync.get("automated", {}).get("selfHeal")):
+        errors.append(f"{QUOTAS_APP}: needs automated prune+selfHeal")
+
+    project = next((d for d in docs(root, PROJECTS) if d.get("metadata", {}).get("name") == "platform"), {})
+    dests = {d.get("namespace") for d in project.get("spec", {}).get("destinations", [])}
+    for ns in GITOPS_QUOTA_NS:
+        if ns not in dests:
+            errors.append(f"{PROJECTS}: AppProject/platform has no destination for {ns}")
+    if "namespace-quotas" not in (root / WAVES).read_text(encoding="utf-8"):
+        errors.append(f"{WAVES}: namespace-quotas is not registered")
+
+    sh = (root / NQA_SH).read_text(encoding="utf-8")
+    lines = [ln for ln in sh.splitlines() if "nfs-quota-agent-guardrails.yaml" in ln and "kubectl apply" in ln]
+    if len(lines) != 1 or "||" in lines[0]:
+        errors.append(f"{NQA_SH}: must kubectl apply nfs-quota-agent-guardrails.yaml fail-closed")
+
+
 def validate(root: Path) -> list[str]:
     errors: list[str] = []
     for rel in FILES:
@@ -97,6 +181,7 @@ def validate(root: Path) -> list[str]:
     if errors:
         return errors
     _check_c1(root, errors)
+    _check_c2(root, errors)
     return errors
 
 
@@ -112,6 +197,19 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("dev policy gains an egress type", DEV_NS, "  policyTypes:\n    - Ingress\n  ingress:\n    - from:\n        - podSelector: {}", "  policyTypes:\n    - Ingress\n    - Egress\n  ingress:\n    - from:\n        - podSelector: {}"),
     ("dev policy allows any ingress", DEV_NS, "    - from:\n        - podSelector: {}\n", "    - {}\n    - from:\n        - podSelector: {}\n"),
     ("dev policy loses the apisix rule", DEV_NS, "              app.kubernetes.io/name: apisix\n", "              app.kubernetes.io/name: other\n"),
+    ("quota gains a cpu limit", QUOTAS, '    pods: "20"\n    services: "20"', '    limits.cpu: "4"\n    pods: "20"\n    services: "20"'),
+    ("kube-system pods quota below 2x measured", QUOTAS, '    pods: "80"\n    services: "36"', '    pods: "30"\n    services: "36"'),
+    ("monitoring configmaps quota below 2x measured", QUOTAS, '    configmaps: "129"', '    configmaps: "80"'),
+    ("istio-system quota moved to another namespace", QUOTAS, "  namespace: istio-system\n", "  namespace: istio-systemx\n"),
+    ("LimitRange gains a default limit", QUOTAS, "      defaultRequest:\n        cpu: 100m\n        memory: 128Mi\n---\napiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: database-object-counts", "      default:\n        cpu: 500m\n      defaultRequest:\n        cpu: 100m\n        memory: 128Mi\n---\napiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: database-object-counts"),
+    ("LimitRange gains a max", NQA_GUARD, "      defaultRequest:\n", "      max:\n        cpu: \"2\"\n      defaultRequest:\n"),
+    ("nfs-quota-agent quota below 2x measured", NQA_GUARD, '    pods: "10"', '    pods: "1"'),
+    ("Application include broken", QUOTAS_APP, 'include: "namespace-quotas.yaml"', 'include: "other.yaml"'),
+    ("Application retry removed", QUOTAS_APP, "    retry:\n      limit: 10\n", "    xretry:\n      limit: 10\n"),
+    ("Application ServerSideApply removed", QUOTAS_APP, "      - ServerSideApply=true\n", ""),
+    ("upgrade-waves registration removed", WAVES, '    "namespace-quotas": "Namespace object-count quotas and default requests, not a separately upgraded component.",\n', ""),
+    ("nfs bootstrap apply made non-fatal", NQA_SH, "kubectl apply -f /home/vagrant/scripts/cluster/nfs-quota-agent-guardrails.yaml", "kubectl apply -f /home/vagrant/scripts/cluster/nfs-quota-agent-guardrails.yaml || true"),
+    ("platform project loses chaos-testing destination", PROJECTS, "      namespace: chaos-testing\n", "      namespace: chaos-testing-x\n"),
 ]
 
 

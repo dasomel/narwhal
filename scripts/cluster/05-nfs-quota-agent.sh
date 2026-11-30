@@ -93,6 +93,10 @@ nqa_check_skew "${CHART_DIR}" "${NFS_QUOTA_AGENT_VERSION}" "${HELM_ARGS[@]}" || 
 # Create namespace
 kubectl create namespace nfs-quota-agent --dry-run=client -o yaml | kubectl apply -f -
 
+# D-NS-COUNT-QUOTA (NSA 4.0/4.1): count-based ResourceQuota + default-request LimitRange.
+# Bootstrap-owned (outside AppProject/platform destinations); fail-closed under set -e.
+kubectl apply -f /home/vagrant/scripts/cluster/nfs-quota-agent-guardrails.yaml
+
 # Ensure project files exist on host (must be regular files, not directories)
 for f in /etc/projid /etc/projects; do
   if [ -d "$f" ]; then

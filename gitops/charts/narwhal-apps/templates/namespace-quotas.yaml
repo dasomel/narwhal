@@ -1,0 +1,33 @@
+# D-NS-COUNT-QUOTA: see gitops/resources/namespace-quotas.yaml. Destination devtools like
+# network-policies; the resources carry their own namespaces (all are AppProject/platform
+# destinations). retry: chaos-testing exists only after Application/chaos-mesh creates it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: namespace-quotas
+  namespace: devtools
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: HEAD
+    path: resources
+    directory:
+      include: "namespace-quotas.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: devtools
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

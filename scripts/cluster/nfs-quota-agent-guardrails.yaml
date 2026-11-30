@@ -1,0 +1,40 @@
+---
+# D-NS-COUNT-QUOTA / D-NS-DEFAULT-REQUEST for nfs-quota-agent (NSA 4.0 / 4.1); same design as
+# gitops/resources/namespace-quotas.yaml (read its header for the reasoning, cost and rollback).
+#
+# Owner: bootstrap (05-nfs-quota-agent.sh kubectl apply right after the namespace is created).
+# nfs-quota-agent is installed by Helm from bootstrap and is not an AppProject/platform
+# destination. Cost: no selfHeal; re-run `kubectl apply -f` to restore. Rollback:
+# `kubectl delete -f scripts/cluster/nfs-quota-agent-guardrails.yaml`.
+# Measured 2026-12-01: 1 pod (requests 50m/64Mi, limits 100m/128Mi), so the LimitRange default
+# is inert for the current workload.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: nfs-quota-agent-object-counts
+  namespace: nfs-quota-agent
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  # Measured 2026-12-01: pods 1, services 1, configmaps 3, secrets 1, pvc 0, rc 0.
+  hard:
+    pods: "10"
+    services: "20"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: nfs-quota-agent-default-requests
+  namespace: nfs-quota-agent
+  labels:
+    app.kubernetes.io/managed-by: narwhal-bootstrap
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi

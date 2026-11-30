@@ -1,0 +1,344 @@
+---
+# D-NS-COUNT-QUOTA / D-NS-DEFAULT-REQUEST (NSA 4.0 / 4.1): every pod-bearing platform namespace
+# gets a count-based ResourceQuota and a LimitRange. `dev` keeps its own dev-namespace.yaml pair;
+# nfs-quota-agent (bootstrap-owned, outside AppProject/platform destinations) is in
+# scripts/cluster/nfs-quota-agent-guardrails.yaml.
+#
+# ResourceQuota: object COUNTS only. No cpu/memory keys on purpose: a compute quota would force
+# every pod (incl. Helm charts we do not control) to declare requests/limits or be rejected.
+# Hard values are >= 3x the counts measured 2026-12-01 (comment on each quota; floors: pods
+# per namespace, 20 services, 50 configmaps, 50 secrets, 10 pvc, 10 rc) so rolling updates,
+# CronJob/trivy scan pods, Helm release Secrets and cert rotation have room. Cost: a namespace
+# that outgrows its count fails pod/Secret creation with `exceeded quota` -- raise the number
+# here (ArgoCD selfHeal reverts a hand edit). Escape hatch: delete the ResourceQuota object
+# (the Application prunes nothing else) or remove its document from this file.
+#
+# LimitRange: `defaultRequest` only (100m / 128Mi). No `default` limit and no min/max, so no
+# existing container gets a limit, throttling or OOM ceiling and nothing is rejected. It applies
+# only to containers that declare NO request, at their next (re)creation. Measured 2026-12-01
+# containers without a request: kube-system 7 app containers (cilium-agent, cilium-envoy,
+# hubble-relay, hubble-ui x2, controller-manager cpu, scheduler cpu), database/devtools/
+# platform-system init containers only (an init container does not add to the pod sum). Worst
+# case added requests ~700m CPU / ~640Mi memory against node headroom 2675m CPU / 8473Mi
+# (allocatable 10 CPU / 23353Mi vs requested 7325m / 14880Mi), so the single node cannot become
+# unschedulable from this change; QoS of those pods moves BestEffort -> Burstable (safer under
+# eviction). Cost: scheduler accounting rises by the amounts above. Escape hatch: delete the
+# LimitRange; already-running pods keep their spec either way.
+#
+# D-KUBE-SYSTEM-LIMITRANGE: kube-system is included. Static pods (apiserver, etcd,
+# controller-manager, scheduler) run from kubelet manifests; the LimitRanger only mutates their
+# API *mirror* pods, and the kubelet matches a mirror pod to its static pod by the
+# kubernetes.io/config.hash annotation, not by spec equality, so the added requests do not
+# cause delete/recreate churn [inferred from kubelet behaviour, verify in the live trial:
+# mirror-pod AGE must not reset]. Rollback: delete LimitRange/kube-system/kube-system-default-requests.
+#
+# Owner: Application/namespace-quotas (retry: chaos-testing is created by Application/chaos-mesh).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: chaos-testing-object-counts
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 2, services 2, configmaps 3, secrets 4, pvc 0, rc 0.
+  hard:
+    pods: "20"
+    services: "20"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: chaos-testing-default-requests
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: database-object-counts
+  namespace: database
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 2, services 4, configmaps 4, secrets 6, pvc 1, rc 0.
+  hard:
+    pods: "20"
+    services: "20"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: database-default-requests
+  namespace: database
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: devtools-object-counts
+  namespace: devtools
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 23, services 25, configmaps 21, secrets 34, pvc 4, rc 0.
+  hard:
+    pods: "80"
+    services: "75"
+    configmaps: "63"
+    secrets: "102"
+    persistentvolumeclaims: "12"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: devtools-default-requests
+  namespace: devtools
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: iam-object-counts
+  namespace: iam
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 2, services 3, configmaps 5, secrets 6, pvc 0, rc 0.
+  hard:
+    pods: "20"
+    services: "20"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: iam-default-requests
+  namespace: iam
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: istio-system-object-counts
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 3, services 1, configmaps 10, secrets 5, pvc 0, rc 0.
+  hard:
+    pods: "30"
+    services: "20"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: istio-system-default-requests
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: kube-system-object-counts
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 19, services 12, configmaps 12, secrets 10, pvc 0, rc 0.
+  hard:
+    pods: "80"
+    services: "36"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: kube-system-default-requests
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: monitoring-object-counts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 11, services 15, configmaps 43, secrets 21, pvc 5, rc 0.
+  hard:
+    pods: "60"
+    services: "45"
+    configmaps: "129"
+    secrets: "63"
+    persistentvolumeclaims: "15"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: monitoring-default-requests
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: platform-system-object-counts
+  namespace: platform-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 15, services 18, configmaps 11, secrets 29, pvc 1, rc 0.
+  hard:
+    pods: "60"
+    services: "54"
+    configmaps: "50"
+    secrets: "87"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: platform-system-default-requests
+  namespace: platform-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: security-system-object-counts
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 8, services 4, configmaps 11, secrets 5, pvc 1, rc 0.
+  hard:
+    pods: "80"
+    services: "20"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "10"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: security-system-default-requests
+  namespace: security-system
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: storage-object-counts
+  namespace: storage
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  # Measured 2026-12-01: pods 39, services 11, configmaps 10, secrets 12, pvc 5, rc 0.
+  hard:
+    pods: "120"
+    services: "33"
+    configmaps: "50"
+    secrets: "50"
+    persistentvolumeclaims: "15"
+    replicationcontrollers: "10"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: storage-default-requests
+  namespace: storage
+  labels:
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi

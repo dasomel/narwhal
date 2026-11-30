@@ -105,7 +105,12 @@ def assert_hardening(objects: dict, baseline: dict) -> None:
                 expected["readOnlyRootFilesystem"] = True
             assert context == expected, f"{key}/{name}: unexpected sidecar securityContext {context}"
         for name, container in containers.items():
-            if name not in names:
+            if name == "nfs":  # rootfs and emptyDir mounts are pinned by R440; everything else must be untouched
+                stripped = {k: v for k, v in container.items() if k != "volumeMounts"}
+                stripped["securityContext"] = {k: v for k, v in container["securityContext"].items() if k != "readOnlyRootFilesystem"}
+                reference = {k: v for k, v in original[name].items() if k != "volumeMounts"}
+                assert stripped == reference, f"{key}/{name} changed beyond R440 fields during post-render"
+            elif name not in names:
                 assert container == original[name], f"{key}/{name} changed during post-render"
         for name, container in containers.items():
             assert container["resources"]["limits"].get("cpu") == "100m", f"{key}/{name}: CPU limit != 100m"

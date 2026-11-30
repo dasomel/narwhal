@@ -68,7 +68,10 @@ function ControlPreviewCard({
   const isAcceptedOnly = Boolean(ctrl.accepted)
   const isNotEvaluated = (ctrl.evaluationState === "not_evaluated" || (!ctrl.evaluationState && ctrl.failCount === 0))
   const isTestedPass =
-    ctrl.evaluationState === "passed" && (ctrl.testedByBenchmark === true || ctrl.testedByReport === true)
+    ctrl.evaluationState === "passed" &&
+    (ctrl.testedByBenchmark === true || ctrl.testedByReport === true || ctrl.testedByLive === true)
+  const isLiveOnly = ctrl.testedByLive === true && ctrl.testedByBenchmark !== true && ctrl.testedByReport !== true
+  const live = ctrl.liveEvidence
   const ev = ctrl.benchmarkEvidence
   const cardBorder = isNotEvaluated
     ? "border-amber-200/80 bg-amber-50/40 dark:bg-amber-950/10 dark:border-amber-900/60"
@@ -98,7 +101,15 @@ function ControlPreviewCard({
             variant="outline"
             className="text-[0.65rem] px-1.5 py-0 text-green-700 border-green-300 dark:text-green-400 dark:border-green-800"
           >
-            {t("compliance.framework.testedBenchmarkShort")}
+            {isLiveOnly ? t("compliance.framework.testedLiveShort") : t("compliance.framework.testedBenchmarkShort")}
+          </Badge>
+        )}
+        {ctrl.evaluationState === "passed" && !isTestedPass && live?.label === "no_failure_recorded" && (
+          <Badge
+            variant="outline"
+            className="text-[0.65rem] px-1.5 py-0 text-muted-foreground border-muted-foreground/30"
+          >
+            {t("compliance.framework.noFailureRecordedShort")}
           </Badge>
         )}
         {isAcceptedOnly && (
@@ -142,6 +153,15 @@ function ControlPreviewCard({
               </Badge>
             )}
           </div>
+          {live && (
+            <div className="text-[0.7rem] text-muted-foreground space-y-0.5">
+              <p>
+                {live.label === "no_failure_recorded" ? `${t("compliance.framework.liveEvidenceNoFailure")}: ` : ""}
+                {live.summary}
+              </p>
+              {live.items && live.items.length > 0 && <p className="font-mono break-all">{live.items.join(", ")}</p>}
+            </div>
+          )}
           {ev && ev.finishedAt && (
             <p className="text-[0.7rem] text-muted-foreground font-mono">
               {t("compliance.framework.benchmarkSourceLine", {
@@ -337,7 +357,9 @@ export function FrameworksGrid() {
           const acceptedFail = fw.acceptedFailCount ?? 0
           const notEvaluated = fw.notEvaluatedCount ?? Math.max(0, fw.totalControls - fw.failCount)
           const evaluatedPass = fw.evaluatedPassCount ?? 0
-          const testedPass = fw.testedPassCount ?? (fw.benchmarkTestedPassCount ?? 0) + (fw.reportTestedPassCount ?? 0)
+          const testedPass =
+            fw.testedPassCount ??
+            (fw.benchmarkTestedPassCount ?? 0) + (fw.reportTestedPassCount ?? 0) + (fw.liveTestedPassCount ?? 0)
           const noFailurePass = fw.noFailureRecordedPassCount ?? Math.max(0, evaluatedPass - testedPass)
           const droppedChecks = fw.droppedCheckCount ?? 0
           const droppedControls = fw.droppedFailCount ?? 0

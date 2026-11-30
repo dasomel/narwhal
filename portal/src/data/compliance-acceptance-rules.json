@@ -1125,6 +1125,443 @@
       "reasonKey": "compliance.acceptedReason.openbaoServerUid100",
       "owner": "openbao 0.28.3 / 2.5.4 (gitops/charts/narwhal-apps/templates/openbao.yaml, scripts/cluster/08-4-storage.sh)",
       "reviewedAt": "2026-11-28"
+    },
+    {
+      "id": "configAudit:chaos-testing:DaemonSet:chaos-daemon:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "chaos-testing",
+      "kind": "DaemonSet",
+      "name": "chaos-daemon",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.chaosDaemonNoRofsKey",
+      "owner": "chaos-mesh 2.8.3 (gitops/charts/narwhal-apps/templates/chaos-mesh.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:chaos-testing:ReplicaSet:chaos-controller-manager:chart-container-context",
+      "scope": "namespace",
+      "namespace": "chaos-testing",
+      "kind": "ReplicaSet",
+      "name": "chaos-controller-manager",
+      "checks": [
+        "KSV014",
+        "KSV106"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.chaosManagerNoContainerContext",
+      "owner": "chaos-mesh 2.8.3 (gitops/charts/narwhal-apps/templates/chaos-mesh.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:devtools:ReplicaSet:harbor-core:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "devtools",
+      "kind": "ReplicaSet",
+      "name": "harbor-core",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
+      "owner": "harbor 1.19.1 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:devtools:ReplicaSet:harbor-jobservice:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "devtools",
+      "kind": "ReplicaSet",
+      "name": "harbor-jobservice",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
+      "owner": "harbor 1.19.1 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:devtools:ReplicaSet:harbor-nginx:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "devtools",
+      "kind": "ReplicaSet",
+      "name": "harbor-nginx",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
+      "owner": "harbor 1.19.1 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:devtools:ReplicaSet:harbor-portal:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "devtools",
+      "kind": "ReplicaSet",
+      "name": "harbor-portal",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
+      "owner": "harbor 1.19.1 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:devtools:ReplicaSet:harbor-registry:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "devtools",
+      "kind": "ReplicaSet",
+      "name": "harbor-registry",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
+      "owner": "harbor 1.19.1 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:devtools:StatefulSet:harbor-redis:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "devtools",
+      "kind": "StatefulSet",
+      "name": "harbor-redis",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
+      "owner": "harbor 1.19.1 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:istio-system:DaemonSet:istio-cni-node:chart-context",
+      "scope": "namespace",
+      "namespace": "istio-system",
+      "kind": "DaemonSet",
+      "name": "istio-cni-node",
+      "checks": [
+        "KSV014",
+        "KSV029"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.istioCniChartContext",
+      "owner": "istio-cni 1.30.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:DaemonSet:cilium:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "DaemonSet",
+      "name": "cilium",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.ciliumAgentNoRofsKey",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:DaemonSet:cilium-envoy:ksv014-chart",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "DaemonSet",
+      "name": "cilium-envoy",
+      "checks": [
+        "KSV014"
+      ],
+      "class": "upstream",
+      "reasonKey": "compliance.acceptedReason.ciliumAgentNoRofsKey",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:DaemonSet:cilium:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "DaemonSet",
+      "name": "cilium",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:DaemonSet:cilium-envoy:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "DaemonSet",
+      "name": "cilium-envoy",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:ReplicaSet:cilium-operator:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "ReplicaSet",
+      "name": "cilium-operator",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:ReplicaSet:hubble-relay:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "ReplicaSet",
+      "name": "hubble-relay",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:ReplicaSet:hubble-ui:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "ReplicaSet",
+      "name": "hubble-ui",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:hubble-relay:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "hubble-relay",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:hubble-ui:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "hubble-ui",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:hubble-peer:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "hubble-peer",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:cilium-envoy:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "cilium-envoy",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
+      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Pod:kube-vip-narwhal-master-1:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Pod",
+      "name": "kube-vip-narwhal-master-1",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemKubeVip",
+      "owner": "scripts/cluster/02-init-cluster.sh; scripts/cluster/02-join-control-plane.sh",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:ReplicaSet:coredns:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "ReplicaSet",
+      "name": "coredns",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCoreDns",
+      "owner": "Kubernetes 1.35.7 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:kube-dns:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "kube-dns",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemCoreDns",
+      "owner": "Kubernetes 1.35.7 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:prometheus-stack-kube-prom-coredns:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "prometheus-stack-kube-prom-coredns",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
+      "owner": "kube-prometheus-stack 86.2.3 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-controller-manager:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "prometheus-stack-kube-prom-kube-controller-manager",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
+      "owner": "kube-prometheus-stack 86.2.3 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-etcd:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "prometheus-stack-kube-prom-kube-etcd",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
+      "owner": "kube-prometheus-stack 86.2.3 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:prometheus-stack-kube-prom-kube-scheduler:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "prometheus-stack-kube-prom-kube-scheduler",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
+      "owner": "kube-prometheus-stack 86.2.3 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:kube-system:Service:prometheus-stack-kube-prom-kubelet:ksv037-kube-system",
+      "scope": "namespace",
+      "namespace": "kube-system",
+      "kind": "Service",
+      "name": "prometheus-stack-kube-prom-kubelet",
+      "checks": [
+        "KSV037"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
+      "owner": "kube-prometheus-stack 86.2.3 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:security-system:CronJob:cis-bench-974178c0082e:ksv105-106-root-dac",
+      "scope": "namespace",
+      "namespace": "security-system",
+      "kind": "CronJob",
+      "name": "cis-bench-974178c0082e",
+      "checks": [
+        "KSV105",
+        "KSV106"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeBenchRootDacRead",
+      "owner": "gitops/resources/cis-benchmark.yaml (scripts/ops/render-cis-benchmark.py)",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:nfs-quota-agent:DaemonSet:nfs-quota-agent:ksv106-privileged",
+      "scope": "namespace",
+      "namespace": "nfs-quota-agent",
+      "kind": "DaemonSet",
+      "name": "nfs-quota-agent",
+      "checks": [
+        "KSV106"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.nfsQuotaAgentDropNoop",
+      "owner": "scripts/cluster/05-nfs-quota-agent.sh",
+      "reviewedAt": "2026-12-01"
+    },
+    {
+      "id": "configAudit:platform-system:DaemonSet:metallb-speaker:ksv106-net-raw",
+      "scope": "namespace",
+      "namespace": "platform-system",
+      "kind": "DaemonSet",
+      "name": "metallb-speaker",
+      "checks": [
+        "KSV106"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.metallbSpeakerNetRaw",
+      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "reviewedAt": "2026-12-01"
     }
   ],
   "rbac": [

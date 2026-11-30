@@ -446,6 +446,9 @@ def check(texts: dict[str, str], *, render_helm: bool = False, run_ops_behavior:
     rules = json.loads(texts["accepted"])["configAudit"]
     found: dict[tuple[str, str, str, str], set[str]] = {}
     for r in rules:
+        # D-LIVE-CONTROLS lane rules (2026-12-01, KSV014/KSV037 kube-system placement) are pinned by R433.
+        if r["id"].endswith(("ksv037-kube-system", "ksv014-chart")):
+            continue
         key = (r["namespace"], r["kind"], r["name"], r["class"])
         if key in EXPECTED_RULES:
             found[key] = set(r["checks"])

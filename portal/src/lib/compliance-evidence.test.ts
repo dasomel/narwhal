@@ -718,7 +718,7 @@ it("matches all 10 reviewer expected control states on a hand-built live-like fi
   expect(kisa!.controls[0]).toMatchObject({ id: "KISA-NET-01", evaluationState: "passed" })
 
   const nsa = await getComplianceFrameworkDetail("k8s-nsa-1.0")
-  expect(nsa!.controls[0]).toMatchObject({ id: "4.1", evaluationState: "not_evaluated", notEvaluatedReason: "no_report_for_family" })
+  expect(nsa!.controls[0]).toMatchObject({ id: "4.1", evaluationState: "not_evaluated", notEvaluatedReason: "coverage_unknown" })
 
   const pss = await getComplianceFrameworkDetail("k8s-pss-restricted-0.1")
   expect(pss!.controls[0]).toMatchObject({ id: "17", evaluationState: "failed", actionableFailCount: 1 })

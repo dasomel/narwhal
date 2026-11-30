@@ -103,7 +103,11 @@ function ControlsTable({
             const droppedFail = ctrl.droppedFailCount ?? 0
             const isNotEvaluated = (ctrl.evaluationState === "not_evaluated" || (!ctrl.evaluationState && ctrl.failCount === 0))
             const isTestedPass =
-              ctrl.evaluationState === "passed" && (ctrl.testedByBenchmark === true || ctrl.testedByReport === true)
+              ctrl.evaluationState === "passed" &&
+              (ctrl.testedByBenchmark === true || ctrl.testedByReport === true || ctrl.testedByLive === true)
+            const isLiveOnly =
+              ctrl.testedByLive === true && ctrl.testedByBenchmark !== true && ctrl.testedByReport !== true
+            const live = ctrl.liveEvidence
             const ev = ctrl.benchmarkEvidence
             return (
               <tr
@@ -131,10 +135,15 @@ function ControlsTable({
                         variant="outline"
                         className="text-[0.65rem] px-1.5 py-0 text-green-700 border-green-300 dark:text-green-400 dark:border-green-800"
                       >
-                        {t(locale, "compliance.framework.testedBenchmarkShort")}
+                        {isLiveOnly
+                          ? t(locale, "compliance.framework.testedLiveShort")
+                          : t(locale, "compliance.framework.testedBenchmarkShort")}
                       </Badge>
                     )}
-                    {!isNotEvaluated && ctrl.evaluationState === "passed" && !isTestedPass && hasBenchmarkTests && (
+                    {!isNotEvaluated &&
+                      ctrl.evaluationState === "passed" &&
+                      !isTestedPass &&
+                      (hasBenchmarkTests || live?.label === "no_failure_recorded") && (
                       <Badge
                         variant="outline"
                         className="text-[0.65rem] px-1.5 py-0 text-muted-foreground border-muted-foreground/30"
@@ -153,6 +162,22 @@ function ControlsTable({
                   </div>
                   {ctrl.description && (
                     <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{ctrl.description}</p>
+                  )}
+                  {live && (
+                    <div className="text-xs text-muted-foreground mt-0.5 space-y-0.5">
+                      <p>
+                        {live.label === "no_failure_recorded"
+                          ? `${t(locale, "compliance.framework.liveEvidenceNoFailure")}: `
+                          : ""}
+                        {live.summary}
+                      </p>
+                      {live.items && live.items.length > 0 && (
+                        <p className="font-mono break-all">{live.items.join(", ")}</p>
+                      )}
+                      <p>
+                        {t(locale, "compliance.framework.liveEvidenceMeasuredAt")}: {live.measuredAt}
+                      </p>
+                    </div>
                   )}
                   {ev && ev.finishedAt && (
                     <p className="text-xs text-muted-foreground mt-0.5 font-mono">
@@ -323,7 +348,8 @@ export default async function FrameworkDetailPage({ params }: Props) {
   const acceptedControlsFail = detail.acceptedFailCount ?? acceptedControls.length
   const evaluatedPass = detail.evaluatedPassCount ?? 0
   const testedPass =
-    detail.testedPassCount ?? (detail.benchmarkTestedPassCount ?? 0) + (detail.reportTestedPassCount ?? 0)
+    detail.testedPassCount ??
+    (detail.benchmarkTestedPassCount ?? 0) + (detail.reportTestedPassCount ?? 0) + (detail.liveTestedPassCount ?? 0)
   const noFailurePass = detail.noFailureRecordedPassCount ?? Math.max(0, evaluatedPass - testedPass)
   const hasBenchmarkTests = testedPass > 0 || (detail.benchmarkTestedFailCount ?? 0) > 0
   const notEvaluated = detail.notEvaluatedCount ?? Math.max(0, detail.totalControls - detail.failCount)

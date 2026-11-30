@@ -63,6 +63,8 @@ export interface ValidKubeBenchRecord {
   nodeRoles: readonly string[]
   finishedAt: string
   finishedMs: number
+  /** `kubernetesVersion` of the kube-bench run (e.g. "v1.35.7"); undefined when absent or unparseable. */
+  kubernetesVersion?: string
   resultsByControlId: ReadonlyMap<string, KubeBenchResultEntry>
 }
 
@@ -136,6 +138,8 @@ export function getCisControlNodeScope(controlId: string): "control-plane" | "al
   if (top === "4") return "all-nodes"
   return "cluster-once"
 }
+
+const KUBERNETES_VERSION_RE = /^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?$/
 
 const VALID_STATUSES = new Set<string>(["PASS", "FAIL", "WARN", "INFO"])
 const VALID_TYPES = new Set<string>(["automated", "manual"])
@@ -333,6 +337,9 @@ function validateSingleConfigMap(
       nodeRoles: parsed.nodeRoles as string[],
       finishedAt: parsed.finishedAt,
       finishedMs,
+      ...(typeof parsed.kubernetesVersion === "string" && KUBERNETES_VERSION_RE.test(parsed.kubernetesVersion.trim())
+        ? { kubernetesVersion: parsed.kubernetesVersion.trim() }
+        : {}),
       resultsByControlId,
     },
   }
@@ -816,7 +823,13 @@ export function mergeCisControlWithBenchmark(
   control: ComplianceControl,
   store: BenchmarkStore,
 ): ComplianceControl {
-  const bench = evaluateBenchmarkControl(control.id, store)
+  return mergeControlWithBenchmarkEval(control, evaluateBenchmarkControl(control.id, store))
+}
+
+function mergeControlWithBenchmarkEval(
+  control: ComplianceControl,
+  bench: BenchmarkControlEval | null,
+): ComplianceControl {
   if (!bench) {
     return control
   }
@@ -919,4 +932,91 @@ export function mergeCisControlWithBenchmark(
     ...(finalDetail ? { notEvaluatedDetail: finalDetail } : {}),
     ...(evidence ? { benchmarkEvidence: evidence } : {}),
   }
+}
+
+/**
+ * D-NSA-BENCH-MAP: NSA controls whose substance is a set of kube-bench checks (kubeconfig file
+ * permissions/ownership, audit policy configured). A control passes only when ALL mapped ids PASS on
+ * every expected node under the same validation (freshness, schema, totals, node coverage) as the CIS
+ * merge; any FAIL fails it; anything else keeps it not evaluated with the benchmark reason.
+ * Cost: wording says "configured"/"permissions", not "adequate"; escape hatch: delete the entry.
+ */
+export const NSA_BENCHMARK_MAP: Readonly<Record<string, readonly string[]>> = {
+  "6.0": ["1.1.13", "1.1.14", "1.1.15", "1.1.16", "1.1.17", "1.1.18", "4.1.5", "4.1.6"],
+  "8.0": ["3.2.1"],
+}
+
+export function mergeMappedControlWithBenchmark(
+  control: ComplianceControl,
+  mappedIds: readonly string[],
+  store: BenchmarkStore,
+): ComplianceControl {
+  if (mappedIds.length === 0) return control
+  const evals: BenchmarkControlEval[] = []
+  for (const id of mappedIds) {
+    const ev = evaluateBenchmarkControl(id, store)
+    if (!ev) return control
+    evals.push(ev)
+  }
+  const failed = evals.filter((e) => e.verdict === "failed")
+  const notEvaluated = evals.filter((e) => e.verdict === "not_evaluated")
+  const newest = evals.reduce((a, b) => (b.finishedAt > a.finishedAt ? b : a))
+  const base = {
+    toolVersion: newest.toolVersion,
+    nodeCount: Math.max(...evals.map((e) => e.nodeCount)),
+    finishedAt: newest.finishedAt,
+    acceptedScopes: new Set<AcceptedClass>(evals.flatMap((e) => Array.from(e.acceptedScopes))),
+  }
+  let agg: BenchmarkControlEval
+  if (failed.length > 0) {
+    agg = {
+      ...base,
+      verdict: "failed",
+      passingNodeCount: 0,
+      failFindings: failed.flatMap((e) => e.failFindings),
+      actionableFailCount: failed.reduce((n, e) => n + e.actionableFailCount, 0),
+      acceptedFailCount: failed.reduce((n, e) => n + e.acceptedFailCount, 0),
+    }
+  } else if (notEvaluated.length > 0) {
+    const chosen = pickPriorityFailure(
+      notEvaluated.map((e) => ({ reason: e.reason ?? "coverage_unknown", detail: e.detail ?? "" })),
+    )
+    agg = {
+      ...base,
+      verdict: "not_evaluated",
+      reason: chosen.reason,
+      detail: chosen.detail,
+      passingNodeCount: 0,
+      failFindings: [],
+      actionableFailCount: 0,
+      acceptedFailCount: 0,
+    }
+  } else {
+    agg = {
+      ...base,
+      verdict: "passed",
+      passingNodeCount: Math.min(...evals.map((e) => e.passingNodeCount)),
+      failFindings: [],
+      actionableFailCount: 0,
+      acceptedFailCount: 0,
+    }
+  }
+  return mergeControlWithBenchmarkEval(control, agg)
+}
+
+/**
+ * Lowest `kubernetesVersion` across all valid kube-bench records as {major, minor}, or null when no
+ * valid record exists or any valid record lacks a parseable version. Fail closed: the
+ * not-applicable evidence gate never relies on a version it could not measure.
+ */
+export function kubernetesVersionFloor(store: BenchmarkStore): { major: number; minor: number; label: string } | null {
+  if (store.listFailed || store.validByNode.size === 0) return null
+  let floor: { major: number; minor: number; label: string } | null = null
+  for (const rec of store.validByNode.values()) {
+    const m = rec.kubernetesVersion ? KUBERNETES_VERSION_RE.exec(rec.kubernetesVersion) : null
+    if (!m) return null
+    const cand = { major: Number(m[1]), minor: Number(m[2]), label: rec.kubernetesVersion as string }
+    if (!floor || cand.major < floor.major || (cand.major === floor.major && cand.minor < floor.minor)) floor = cand
+  }
+  return floor
 }

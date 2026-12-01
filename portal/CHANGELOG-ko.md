@@ -9,9 +9,11 @@
 
 ## [Unreleased]
 
+## [1.1.42] - 2026-12-02
+
 ### 변경
 
-- **`kubeadm:bootstrap-signer-clusterinfo` `KSV122` 수용에 라이브 `roleRef`와 `subjects` 고정 (`D-KUBEADM-CLUSTERINFO-ANON-PIN`):** `src/data/compliance-acceptance-rules.json` · `src/lib/compliance-acceptance.ts` · `src/lib/compliance-accepted.ts`의 `configAudit` `RoleBinding` 규칙이 정확한 `roleRef`(`Role/kubeadm:bootstrap-signer-clusterinfo`)와 `subjects`(`[User/system:anonymous]`)를 필수로 요구하며, `src/lib/compliance.ts`가 Config Audit 목록·상세·요약 및 프레임워크 경로 전반에서 라이브 `/apis/rbac.authorization.k8s.io/v1/rolebindings`(`ClusterRole/narwhal-portal`에 이미 읽기 권한 부여됨, RBAC 변경 없음)와 대조해 조회 실패나 변경 시 조치 대상으로 fail-closed 처리한다. 또한 `buildReportTargetMap`이 네임스페이스 `ConfigAuditReport`의 `ownerReferences[0].name` 폴백을 지원하고, EN/KO `kubeadmClusterInfoAnonymous` 사유에 조인 창 동안의 `jws-kubeconfig-<token-id>` 서명 포함 사실을 반영했다.
+- **`kubeadm:bootstrap-signer-clusterinfo` `KSV122` 수용에 라이브 `roleRef`와 `subjects` 고정 (`D-KUBEADM-CLUSTERINFO-ANON-PIN`):** `src/data/compliance-acceptance-rules.json` · `src/lib/compliance-acceptance.ts` · `src/lib/compliance-accepted.ts`의 `configAudit` `RoleBinding` 규칙이 정확한 `roleRef`(`Role/kubeadm:bootstrap-signer-clusterinfo`)와 `subjects`(`[User/system:anonymous]`)를 필수로 요구하며, `src/lib/compliance.ts`가 Config Audit 목록·상세·요약 및 프레임워크 경로 전반에서 라이브 `/apis/rbac.authorization.k8s.io/v1/rolebindings`(`ClusterRole/narwhal-portal`에 이미 읽기 권한 부여됨, RBAC 변경 없음)와 대조해 조회 실패나 변경 시 조치 대상으로 fail-closed 처리한다. 또한 `buildReportTargetMap`이 네임스페이스 `ConfigAuditReport`의 `ownerReferences[0].name` 폴백을 지원하고, EN/KO `kubeadmClusterInfoAnonymous` 사유에 조인 창 동안의 `jws-kubeconfig-<token-id>` 서명 포함 사실을 반영했다. (#897)
 
 ## [1.1.41] - 2026-12-01
 
@@ -1098,7 +1100,8 @@ Portal의 첫 번째 공개 릴리스.
     매니페스트(`deploy/kaniko-build-job.yaml`).
   - 실시간 핫 모듈 교체(HMR) 및 컨테이너 파일 동기화를 위해 구성된 Skaffold 개발 프로필.
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.41...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.42...HEAD
+[1.1.42]: https://github.com/dasomel/narwhal/compare/portal/v1.1.41...portal/v1.1.42
 [1.1.41]: https://github.com/dasomel/narwhal/compare/portal/v1.1.40...portal/v1.1.41
 [1.1.40]: https://github.com/dasomel/narwhal/compare/portal/v1.1.39...portal/v1.1.40
 [1.1.39]: https://github.com/dasomel/narwhal/compare/portal/v1.1.38...portal/v1.1.39

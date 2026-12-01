@@ -32,7 +32,7 @@ NEGATED_CLAIM_RE = re.compile(
     r"\b(?:not\s+(?:a\s+)?(?:fix(?:ed)?|resolved)|no\s+fix|unfixed|unresolved|fix\s+claims?)\b"
     r"|해결\s*주장|미해결|미해소|(?:해결|해소)(?:되지|하지)\s*않\w*"
 )
-FIX_CLAIM_RE = re.compile(r"\b(?:fix(?:ed|es)?|resolv(?:e|ed|es|ing)?)\b|해결|해소|사라")
+FIX_CLAIM_RE = re.compile(r"\b(?:fix(?:ed|es|ing)?|resolv(?:e|ed|es|ing)?)\b|해결|해소|사라")
 
 
 def gitops_values(text: str) -> dict:
@@ -102,6 +102,7 @@ def main() -> int:
         "changelog fix claim with 'not used'": (gitops, boot, [cls[0] + "- istio-cni KSV002 fixed; the annotation is not used anymore\n", cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
         "changelog ko fix claim with '사용하지 않음'": (gitops, boot, [cls[0], cls[1] + "- istio-cni KSV002 해결함(어노테이션은 사용하지 않음)\n"], "changelog must not claim an istio-cni KSV002 fix"),
         "changelog fix claim with 'no fixture'": (gitops, boot, [cls[0] + "- istio-cni KSV002 resolved, no fixture needed\n", cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
+        "changelog fix claim with 'fixing'": (gitops, boot, [cls[0] + "- istio-cni KSV002 fixing via field form\n", cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
     }
     for name, (g, b, c, expected_err) in mutations.items():
         try:

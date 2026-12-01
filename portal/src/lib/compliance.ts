@@ -1254,6 +1254,7 @@ const WORKLOAD_TARGET_KINDS = new Set([
   "LimitRange",
   "ResourceQuota",
   "Namespace",
+  "RoleBinding",
 ])
 const RBAC_TARGET_KINDS = new Set(["Role", "ClusterRole"])
 

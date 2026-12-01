@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Compliance: `kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo`의 `AVD-KSV-0122`(익명 사용자 접근 바인딩)를 정확 수용으로 추가(`D-KUBEADM-CLUSTERINFO-ANON`). 이 바인딩은 `system:anonymous`에 ConfigMap `cluster-info` 하나에 대한 `get`만 허용하며 kubeadm 토큰 디스커버리에 필요하다. 근본 해결(파일 기반 디스커버리)은 클러스터 토폴로지 변경이다. Config Audit 수용 규칙과 프레임워크 대상 경로가 `RoleBinding` 종류를 지원하며, 다른 이름·네임스페이스·점검은 계속 조치 대상으로 남는다.
+
 ## [1.1.40] - 2026-12-01
 
 ### 수정

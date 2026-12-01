@@ -2939,3 +2939,59 @@ describe("honest 3-state compliance, unaccepted LOW, RS reconciliation, and data
     }
   })
 })
+
+describe("kube-public RoleBinding KSV122 live report shape (D-KUBEADM-CLUSTERINFO-ANON)", () => {
+  // Shaped like the live ConfigAuditReport kube-public/rolebinding-554cf6fccd (2026-12-01): no
+  // trivy-operator.resource.name LABEL (only an annotation + name-hash label), real name in ownerReferences.
+  const liveRoleBindingReport = (name: string, ownerName: string) => ({
+    metadata: {
+      name: "rolebinding-554cf6fccd",
+      namespace: "kube-public",
+      creationTimestamp: "2026-11-30T23:59:14Z",
+      annotations: { "trivy-operator.resource.name": name },
+      labels: {
+        "trivy-operator.resource.kind": "RoleBinding",
+        "trivy-operator.resource.name-hash": "554cf6fccd",
+        "trivy-operator.resource.namespace": "kube-public",
+      },
+      ownerReferences: [{ kind: "RoleBinding", name: ownerName, controller: true }],
+    },
+    report: {
+      summary: { criticalCount: 1, highCount: 0, mediumCount: 0, lowCount: 0 },
+      checks: [
+        { checkID: "AVD-KSV-0123", title: "system:masters group access binding", severity: "CRITICAL", success: true },
+        { checkID: "AVD-KSV-0122", title: "Anonymous user access binding", severity: "CRITICAL", success: false },
+      ],
+    },
+  })
+
+  beforeEach(() => {
+    mockCache.clear()
+    mockFetchWithPolicy.mockReset()
+    mockReadJsonWithPolicy.mockReset()
+  })
+
+  it("resolves the real name from ownerReferences and accepts the single KSV122 failure", async () => {
+    installK8sMock({
+      "/apis/aquasecurity.github.io/v1alpha1/configauditreports": {
+        items: [liveRoleBindingReport("kubeadm:bootstrap-signer-clusterinfo", "kubeadm:bootstrap-signer-clusterinfo")],
+      },
+    })
+    const rows = await getConfigAuditList()
+    const row = rows.find((r) => r.kind === "RoleBinding")
+    expect(row).toMatchObject({ namespace: "kube-public", name: "kubeadm:bootstrap-signer-clusterinfo", accepted: true })
+    expect(row?.actionableSummary).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 0 })
+    expect(row?.acceptedSummary).toEqual({ Critical: 1, High: 0, Medium: 0, Low: 0 })
+  })
+
+  it("keeps an anonymous binding of any other name in kube-public actionable", async () => {
+    installK8sMock({
+      "/apis/aquasecurity.github.io/v1alpha1/configauditreports": {
+        items: [liveRoleBindingReport("kubeadm:evil", "kubeadm:evil")],
+      },
+    })
+    const row = (await getConfigAuditList()).find((r) => r.kind === "RoleBinding")
+    expect(row).toMatchObject({ name: "kubeadm:evil", accepted: false })
+    expect(row?.actionableSummary).toEqual({ Critical: 1, High: 0, Medium: 0, Low: 0 })
+  })
+})

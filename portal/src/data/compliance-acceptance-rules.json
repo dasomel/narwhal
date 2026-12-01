@@ -1521,6 +1521,20 @@
       "reviewedAt": "2026-12-01"
     },
     {
+      "id": "configAudit:kube-public:RoleBinding:kubeadm:bootstrap-signer-clusterinfo:ksv122-anonymous",
+      "scope": "namespace",
+      "namespace": "kube-public",
+      "kind": "RoleBinding",
+      "name": "kubeadm:bootstrap-signer-clusterinfo",
+      "checks": [
+        "KSV122"
+      ],
+      "class": "accept",
+      "reasonKey": "compliance.acceptedReason.kubeadmClusterInfoAnonymous",
+      "owner": "scripts/cluster/02-init-cluster.sh",
+      "reviewedAt": "2026-12-01"
+    },
+    {
       "id": "configAudit:security-system:CronJob:cis-bench-974178c0082e:ksv105-106-root-dac",
       "scope": "namespace",
       "namespace": "security-system",

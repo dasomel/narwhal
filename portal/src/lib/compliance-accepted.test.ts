@@ -835,3 +835,33 @@ describe("Lane E2/E3 stateful UID/GID and Harbor exact acceptances (R429)", () =
     }
   })
 })
+
+describe("kube-public kubeadm cluster-info anonymous binding (D-KUBEADM-CLUSTERINFO-ANON)", () => {
+  const rb = "kubeadm:bootstrap-signer-clusterinfo"
+
+  it("accepts exactly KSV122 on kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo in either id spelling", () => {
+    for (const checkId of ["KSV122", "AVD-KSV-0122"]) {
+      const rule = matchConfigAuditException("kube-public", "RoleBinding", rb, checkId, [])
+      expect(rule, checkId).toMatchObject({
+        ruleId: "configAudit:kube-public:RoleBinding:kubeadm:bootstrap-signer-clusterinfo:ksv122-anonymous",
+        class: "accept",
+        reviewedAt: "2026-12-01",
+      })
+      expect(rule?.reason).toContain("D-KUBEADM-CLUSTERINFO-ANON")
+      expect(rule?.reason).toContain("--discovery-file")
+    }
+  })
+
+  it("fails closed for any widening: other check, other namespace, other name, other kind", () => {
+    expect(matchConfigAuditException("kube-public", "RoleBinding", rb, "KSV123", [])).toBeNull()
+    expect(matchConfigAuditException("default", "RoleBinding", rb, "KSV122", [])).toBeNull()
+    expect(matchConfigAuditException("kube-system", "RoleBinding", rb, "KSV122", [])).toBeNull()
+    expect(matchConfigAuditException("kube-public", "RoleBinding", "kubeadm:other", "KSV122", [])).toBeNull()
+    expect(matchConfigAuditException("kube-public", "Role", rb, "KSV122", [])).toBeNull()
+  })
+
+  it("has ko and en reason text", () => {
+    expect(ko["compliance.acceptedReason.kubeadmClusterInfoAnonymous"]).toContain("cluster-info")
+    expect(en["compliance.acceptedReason.kubeadmClusterInfoAnonymous"]).toContain("cluster-info")
+  })
+})

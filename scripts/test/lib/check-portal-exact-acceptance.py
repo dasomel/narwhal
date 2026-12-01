@@ -19,6 +19,23 @@ FILES = {
 }
 
 
+def _validate_subjects(subjects, prefix):
+    errors = []
+    if not isinstance(subjects, list):
+        errors.append(f'{prefix}: subjects must be an explicit list')
+        return errors
+    for subj in subjects:
+        if not isinstance(subj, dict) or set(subj) - {'kind', 'name', 'namespace'}:
+            errors.append(f'{prefix}: invalid subject entry')
+        elif subj.get('kind') not in ('User', 'Group', 'ServiceAccount') or not isinstance(subj.get('name'), str) or not subj['name'].strip():
+            errors.append(f'{prefix}: invalid subject kind/name')
+        elif subj['name'] != subj['name'].strip() or re.search(r'[*?\[\]()^$|\\]', subj['name']):
+            errors.append(f'{prefix}: pattern subject name')
+        elif subj['kind'] == 'ServiceAccount' and (not isinstance(subj.get('namespace'), str) or not subj['namespace'].strip() or subj['namespace'] != subj['namespace'].strip() or re.search(r'[*?\[\]()^$|\\]', subj['namespace'])):
+            errors.append(f'{prefix}: ServiceAccount subject requires exact namespace')
+    return errors
+
+
 def check(texts):
     errors = []
     data = json.loads(texts['data'])
@@ -26,7 +43,10 @@ def check(texts):
     targets = set()
     for domain in ('configAudit', 'rbac', 'infra'):
         for rule in data[domain]:
-            if set(rule) - {'id', 'scope', 'namespace', 'kind', 'name', 'checks', 'class', 'reasonKey', 'owner', 'reviewedAt'}:
+            allowed = {'id', 'scope', 'namespace', 'kind', 'name', 'checks', 'class', 'reasonKey', 'owner', 'reviewedAt'}
+            if domain == 'configAudit' and rule.get('kind') == 'RoleBinding':
+                allowed = allowed | {'roleRef', 'subjects'}
+            if set(rule) - allowed:
                 errors.append('unknown selector or rule field')
             for field in ('id', 'scope', 'kind', 'name', 'reasonKey', 'owner', 'reviewedAt'):
                 if not isinstance(rule.get(field), str) or not rule[field].strip():
@@ -48,6 +68,13 @@ def check(texts):
             if domain == 'configAudit' and rule.get('kind') not in (
                     'Pod', 'ReplicaSet', 'DaemonSet', 'StatefulSet', 'CronJob', 'Service', 'LimitRange', 'ResourceQuota', 'Namespace', 'RoleBinding'):
                 errors.append('invalid workload kind')
+            if domain == 'configAudit' and rule.get('kind') == 'RoleBinding':
+                role_ref = rule.get('roleRef')
+                if not isinstance(role_ref, dict) or set(role_ref) != {'kind', 'name'} or role_ref.get('kind') not in ('Role', 'ClusterRole') or not isinstance(role_ref.get('name'), str) or not role_ref['name'].strip() or role_ref['name'] != role_ref['name'].strip() or re.search(r'[*?\[\]()^$|\\]', role_ref['name']):
+                    errors.append('configAudit RoleBinding requires exact roleRef')
+                if not isinstance(rule.get('subjects'), list) or len(rule['subjects']) == 0:
+                    errors.append('configAudit RoleBinding requires non-empty exact subjects')
+                errors.extend(_validate_subjects(rule.get('subjects'), 'configAudit RoleBinding'))
             for field in ('name', 'namespace'):
                 value = rule.get(field, '')
                 if value != value.strip() or re.search(r'[*?\[\]()^$|\\]', value):
@@ -119,18 +146,7 @@ def check(texts):
                     if not isinstance(cid, str) or not re.fullmatch(r'(KSV\d{3}|KCV\d{4})', cid):
                         errors.append('rbacBindings: invalid check ID')
             subjects = rule.get('subjects')
-            if not isinstance(subjects, list):
-                errors.append('rbacBindings: subjects must be an explicit list')
-            else:
-                for subj in subjects:
-                    if not isinstance(subj, dict) or set(subj) - {'kind', 'name', 'namespace'}:
-                        errors.append('rbacBindings: invalid subject entry')
-                    elif subj.get('kind') not in ('User', 'Group', 'ServiceAccount') or not isinstance(subj.get('name'), str) or not subj['name'].strip():
-                        errors.append('rbacBindings: invalid subject kind/name')
-                    elif subj['name'] != subj['name'].strip() or re.search(r'[*?\[\]()^$|\\]', subj['name']):
-                        errors.append('rbacBindings: pattern subject name')
-                    elif subj['kind'] == 'ServiceAccount' and (not isinstance(subj.get('namespace'), str) or not subj['namespace'].strip() or subj['namespace'] != subj['namespace'].strip() or re.search(r'[*?\[\]()^$|\\]', subj['namespace'])):
-                        errors.append('rbacBindings: ServiceAccount subject requires exact namespace')
+            errors.extend(_validate_subjects(subjects, 'rbacBindings'))
             reason = re.escape(rule.get('reasonKey', ''))
             if len(re.findall(r'"' + reason + r'": "[^"\n]+"', texts['i18n'])) != 2:
                 errors.append('rbacBindings: missing bilingual reason')
@@ -141,6 +157,9 @@ def check(texts):
         'matcher': [
             'if (kind === "ReplicaSet" && deploymentOwners === undefined) return null',
             'configRuleIndex.get(`${scope}\\0${namespace}\\0${kind}\\0${normalizedName}`)',
+            'if (!liveBinding || !rule.roleRef || !rule.subjects) continue',
+            'if (liveBinding.roleRefKind !== rule.roleRef.kind || liveBinding.roleRefName !== rule.roleRef.name)',
+            'if (!subjectsMatchExact(rule.subjects, liveBinding.subjects))',
             'rbacRuleIndex.get(`${scope}\\0${namespace}\\0${kind}\\0${roleName}`)',
             'if (!Array.isArray(binding.subjects) || !Array.isArray(binding.checkIds) || binding.checkIds.length === 0)',
             '`${scope}\\0${binding.namespace}\\0${binding.kind}\\0${binding.name}\\0${binding.roleRefKind}\\0${binding.roleRefName}`',
@@ -153,6 +172,7 @@ def check(texts):
             'reason: common.reason',
             'owner: raw.owner',
             'reviewedAt: raw.reviewedAt',
+            'if (subjects.length === 0)',
             '`${rule.scope}\\0${rule.namespace}\\0${rule.kind}\\0${rule.name}\\0${rule.roleRefKind}\\0${rule.roleRefName}`',
             'if (!Array.isArray(raw.checks) || raw.checks.length === 0)',
             'if (!raw.requireBootstrapMetadata && subjects.length === 0)',
@@ -166,6 +186,8 @@ def check(texts):
                  'for (const id of classified.matchedRuleIds) matchedRuleIds.add(id)',
                  'rbac: rbacRes.status === "fulfilled"',
                  'tryComplianceK8sListPaged<RawClusterRoleBinding>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings")',
+                 'tryComplianceK8sListPaged<RawRbacBinding>("/apis/rbac.authorization.k8s.io/v1/rolebindings")',
+                 'if (kind !== "RoleBinding" || !rbMap) return null',
                  'if (resolved.kind === "ClusterRoleBinding" && resolved.namespace === "")',
                  'if (!crbMap) return { status: "actionable" }',
                  'if (!liveBinding) return { status: "actionable" }',
@@ -236,6 +258,21 @@ def main():
     non_boot_w = next(r for r in data_false_wildsubj['rbacBindings'] if r.get('requireBootstrapMetadata') is False)
     non_boot_w['subjects'][0]['name'] = 'kubeadm:*'
     mutations.append(('rbacBindings requireBootstrapMetadata=false wildcard subject', 'data', json.dumps(data_false_wildsubj)))
+    data_rb_noref = json.loads(texts['data'])
+    rb_rule = next(r for r in data_rb_noref['configAudit'] if r.get('kind') == 'RoleBinding')
+    del rb_rule['roleRef']
+    mutations.append(('configAudit RoleBinding missing roleRef', 'data', json.dumps(data_rb_noref)))
+    data_rb_nosubj = json.loads(texts['data'])
+    rb_rule_s = next(r for r in data_rb_nosubj['configAudit'] if r.get('kind') == 'RoleBinding')
+    rb_rule_s['subjects'] = []
+    mutations.append(('configAudit RoleBinding empty subjects', 'data', json.dumps(data_rb_nosubj)))
+    data_rb_wildsubj = json.loads(texts['data'])
+    rb_rule_w = next(r for r in data_rb_wildsubj['configAudit'] if r.get('kind') == 'RoleBinding')
+    rb_rule_w['subjects'][0]['name'] = 'system:*'
+    mutations.append(('configAudit RoleBinding wildcard subject', 'data', json.dumps(data_rb_wildsubj)))
+    data_non_rb = json.loads(texts['data'])
+    data_non_rb['configAudit'][0]['subjects'] = [{'kind': 'User', 'name': 'x'}]
+    mutations.append(('configAudit non-RoleBinding forbidden subjects field', 'data', json.dumps(data_non_rb)))
     for field, value in (('name', 'kube-controller-manager-*'), ('kind', 'Deployment'), ('namePrefix', 'kube-')):
         data = json.loads(texts['data'])
         data['infra'][0][field] = value
@@ -253,6 +290,10 @@ def main():
         ('drop live ClusterRoleBinding fail-closed null guard in comp', 'comp', 'if (!crbMap) return { status: "actionable" }', 'if (false) return { status: "actionable" }'),
         ('drop live ClusterRoleBinding missing guard in comp', 'comp', 'if (!liveBinding) return { status: "actionable" }', 'if (false) return { status: "actionable" }'),
         ('drop binding checks restriction in matcher', 'matcher', 'if (!normalizedChecks.every((cid) => rule.checks.has(cid))) {', 'if (false) {'),
+        ('drop RoleBinding live guard in matcher', 'matcher', 'if (!liveBinding || !rule.roleRef || !rule.subjects) continue', 'if (false) continue'),
+        ('drop RoleBinding roleRef pin in matcher', 'matcher', 'if (liveBinding.roleRefKind !== rule.roleRef.kind || liveBinding.roleRefName !== rule.roleRef.name)', 'if (false)'),
+        ('drop RoleBinding subjects pin in matcher', 'matcher', 'if (!subjectsMatchExact(rule.subjects, liveBinding.subjects))', 'if (false)'),
+        ('drop RoleBinding rbMap null guard in comp', 'comp', 'if (kind !== "RoleBinding" || !rbMap) return null', 'if (kind !== "RoleBinding") return null'),
         ('drop binding subjects pin in matcher', 'matcher', 'if (!subjectsMatchExact(rule.subjects, binding.subjects)) {', 'if (false) {'),
         ('remove roleRef pin in matcher', 'matcher', '`${scope}\\0${binding.namespace}\\0${binding.kind}\\0${binding.name}\\0${binding.roleRefKind}\\0${binding.roleRefName}`', '`${scope}\\0${binding.namespace}\\0${binding.kind}\\0${binding.name}`'),
         ('remove roleRef pin in loader', 'loader', '`${rule.scope}\\0${rule.namespace}\\0${rule.kind}\\0${rule.name}\\0${rule.roleRefKind}\\0${rule.roleRefName}`', '`${rule.scope}\\0${rule.namespace}\\0${rule.kind}\\0${rule.name}`'),

@@ -45,7 +45,7 @@ def check(texts: dict[str, str]) -> list[str]:
         "if (CLUSTER_SCOPED_TARGET_KINDS.has(kind)) {",
         "if (namespace !== \"\") return null",
         "else if (namespace.length === 0)",
-        "configAuditMatcher(resolved.namespace, resolved.kind, resolved.name, deploymentOwners)",
+        "configAuditMatcher(resolved.namespace, resolved.kind, resolved.name, deploymentOwners, liveBinding)",
         "rbacAuditMatcher(resolved.namespace, resolved.kind, resolved.name)",
         "resolveReplicaSetByName(resolved.namespace, resolved.name, resolved.name, rsMap)",
         "fetchReplicaSetMap()",
@@ -117,7 +117,7 @@ def check(texts: dict[str, str]) -> list[str]:
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
     ("allow clusterrole with namespace", "compliance", 'if (namespace !== "") return null', "if (false) return null"),
-    ("bypass configAuditMatcher", "compliance", "configAuditMatcher(resolved.namespace, resolved.kind, resolved.name, deploymentOwners)", "(() => ({ accepted: true }))"),
+    ("bypass configAuditMatcher", "compliance", "configAuditMatcher(resolved.namespace, resolved.kind, resolved.name, deploymentOwners, liveBinding)", "(() => ({ accepted: true }))"),
     ("bypass rbacAuditMatcher", "compliance", "rbacAuditMatcher(resolved.namespace, resolved.kind, resolved.name)", "(() => ({ accepted: true }))"),
     ("drop ReplicaSet lookup", "compliance", "  ] = await Promise.all([\n    fetchReplicaSetMap(),", "  ] = await Promise.all([\n    Promise.resolve(null),"),
     ("mark mixed control accepted", "compliance", "const accepted = ctrlFail > 0 && actionableFailCount === 0 && acceptedFailCount > 0", "const accepted = acceptedFailCount > 0"),

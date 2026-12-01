@@ -26,6 +26,7 @@ vi.mock("./http-client", () => ({
 import ccrLiveTrimmed from "./__fixtures__/ccr-live-trimmed.json"
 import complianceSnapshot from "./__fixtures__/compliance-snapshot.json"
 import { formatPassRatePct } from "@/types/compliance"
+import { ACCEPTED_CONFIG_AUDIT_RULES } from "./compliance-accepted"
 import {
   ComplianceDataUnavailableError,
   getComplianceFrameworkDetail,
@@ -2941,14 +2942,20 @@ describe("honest 3-state compliance, unaccepted LOW, RS reconciliation, and data
 })
 
 describe("kube-public RoleBinding KSV122 live report shape (D-KUBEADM-CLUSTERINFO-ANON)", () => {
-  // Shaped like the live ConfigAuditReport kube-public/rolebinding-554cf6fccd (2026-12-01): no
-  // trivy-operator.resource.name LABEL (only an annotation + name-hash label), real name in ownerReferences.
-  const liveRoleBindingReport = (name: string, ownerName: string) => ({
+  const clusterInfoRule = ACCEPTED_CONFIG_AUDIT_RULES.find(
+    (r) =>
+      r.namespace === "kube-public" &&
+      r.kind === "RoleBinding" &&
+      r.name === "kubeadm:bootstrap-signer-clusterinfo",
+  )!
+
+  // Shaped like the live ConfigAuditReport kube-public/rolebinding-554cf6fccd (2026-12-01):
+  // trivy-operator.resource.name LABEL is absent, real name resolves from ownerReferences[0].name.
+  const liveRoleBindingReport = (ownerName: string) => ({
     metadata: {
       name: "rolebinding-554cf6fccd",
       namespace: "kube-public",
       creationTimestamp: "2026-11-30T23:59:14Z",
-      annotations: { "trivy-operator.resource.name": name },
       labels: {
         "trivy-operator.resource.kind": "RoleBinding",
         "trivy-operator.resource.name-hash": "554cf6fccd",
@@ -2971,23 +2978,94 @@ describe("kube-public RoleBinding KSV122 live report shape (D-KUBEADM-CLUSTERINF
     mockReadJsonWithPolicy.mockReset()
   })
 
-  it("resolves the real name from ownerReferences and accepts the single KSV122 failure", async () => {
+  it("resolves the real name from ownerReferences and accepts KSV122 only when live roleRef and subjects match exactly", async () => {
     installK8sMock({
       "/apis/aquasecurity.github.io/v1alpha1/configauditreports": {
-        items: [liveRoleBindingReport("kubeadm:bootstrap-signer-clusterinfo", "kubeadm:bootstrap-signer-clusterinfo")],
+        items: [liveRoleBindingReport(clusterInfoRule.name)],
+      },
+      "/apis/rbac.authorization.k8s.io/v1/rolebindings": {
+        items: [
+          {
+            metadata: { namespace: clusterInfoRule.namespace, name: clusterInfoRule.name },
+            roleRef: { kind: clusterInfoRule.roleRef!.kind, name: clusterInfoRule.roleRef!.name },
+            subjects: clusterInfoRule.subjects!.map((s) => ({
+              kind: s.kind,
+              name: s.name,
+              ...(s.namespace ? { namespace: s.namespace } : {}),
+            })),
+          },
+        ],
       },
     })
     const rows = await getConfigAuditList()
     const row = rows.find((r) => r.kind === "RoleBinding")
-    expect(row).toMatchObject({ namespace: "kube-public", name: "kubeadm:bootstrap-signer-clusterinfo", accepted: true })
+    expect(row).toMatchObject({ namespace: clusterInfoRule.namespace, name: clusterInfoRule.name, accepted: true })
     expect(row?.actionableSummary).toEqual({ Critical: 0, High: 0, Medium: 0, Low: 0 })
     expect(row?.acceptedSummary).toEqual({ Critical: 1, High: 0, Medium: 0, Low: 0 })
+  })
+
+  it("keeps KSV122 actionable when an extra subject Group system:unauthenticated is present", async () => {
+    installK8sMock({
+      "/apis/aquasecurity.github.io/v1alpha1/configauditreports": {
+        items: [liveRoleBindingReport(clusterInfoRule.name)],
+      },
+      "/apis/rbac.authorization.k8s.io/v1/rolebindings": {
+        items: [
+          {
+            metadata: { namespace: clusterInfoRule.namespace, name: clusterInfoRule.name },
+            roleRef: { kind: clusterInfoRule.roleRef!.kind, name: clusterInfoRule.roleRef!.name },
+            subjects: [...clusterInfoRule.subjects!, { kind: "Group", name: "system:unauthenticated" }],
+          },
+        ],
+      },
+    })
+    const row = (await getConfigAuditList()).find((r) => r.kind === "RoleBinding")
+    expect(row).toMatchObject({ name: clusterInfoRule.name, accepted: false })
+    expect(row?.actionableSummary).toEqual({ Critical: 1, High: 0, Medium: 0, Low: 0 })
+  })
+
+  it("keeps KSV122 actionable when roleRef differs or live RoleBindings cannot be read", async () => {
+    installK8sMock({
+      "/apis/aquasecurity.github.io/v1alpha1/configauditreports": {
+        items: [liveRoleBindingReport(clusterInfoRule.name)],
+      },
+      "/apis/rbac.authorization.k8s.io/v1/rolebindings": {
+        items: [
+          {
+            metadata: { namespace: clusterInfoRule.namespace, name: clusterInfoRule.name },
+            roleRef: { kind: "ClusterRole", name: "view" },
+            subjects: clusterInfoRule.subjects!,
+          },
+        ],
+      },
+    })
+    const drifted = (await getConfigAuditList()).find((r) => r.kind === "RoleBinding")
+    expect(drifted).toMatchObject({ name: clusterInfoRule.name, accepted: false })
+    expect(drifted?.actionableSummary).toEqual({ Critical: 1, High: 0, Medium: 0, Low: 0 })
+
+    mockCache.clear()
+    mockFetchWithPolicy.mockImplementation(async (url: string) => {
+      const p = new URL(url).pathname
+      if (p === "/apis/rbac.authorization.k8s.io/v1/rolebindings") {
+        return { ok: false, status: 403, statusText: "Forbidden", _path: p }
+      }
+      return { ok: true, status: 200, statusText: "OK", _path: p }
+    })
+    mockReadJsonWithPolicy.mockImplementation(async (res: { _path: string }) => {
+      if (res._path === "/apis/aquasecurity.github.io/v1alpha1/configauditreports") {
+        return { items: [liveRoleBindingReport(clusterInfoRule.name)] }
+      }
+      return { items: [] }
+    })
+    const unreadable = (await getConfigAuditList()).find((r) => r.kind === "RoleBinding")
+    expect(unreadable).toMatchObject({ name: clusterInfoRule.name, accepted: false })
+    expect(unreadable?.actionableSummary).toEqual({ Critical: 1, High: 0, Medium: 0, Low: 0 })
   })
 
   it("keeps an anonymous binding of any other name in kube-public actionable", async () => {
     installK8sMock({
       "/apis/aquasecurity.github.io/v1alpha1/configauditreports": {
-        items: [liveRoleBindingReport("kubeadm:evil", "kubeadm:evil")],
+        items: [liveRoleBindingReport("kubeadm:evil")],
       },
     })
     const row = (await getConfigAuditList()).find((r) => r.kind === "RoleBinding")

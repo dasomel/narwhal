@@ -12,8 +12,8 @@ Verifies, without helm or a cluster:
    NSA 5.0 are not_applicable only when the measured kube-bench kubernetesVersion passes the pinned gate,
    stay not_evaluated (never pass), and remain in the denominator.
 4. RBAC: ClusterRole/narwhal-portal gets limitranges get/list only; live reads never touch secrets.
-5. Acceptance: Service is an exact acceptance kind; the 39 exact upstream/inherent rules exist with their
-   checks; FIXABLE rows owned by other lanes are not accepted; no wildcard/name patterns.
+5. Acceptance: Service is an exact acceptance kind; the 40 exact upstream/inherent rules exist with their
+   checks (incl. kube-public KSV122, D-KUBEADM-CLUSTERINFO-ANON); FIXABLE rows owned by other lanes are not accepted; no wildcard/name patterns.
 6. UI/i18n: new reasons and live badge exist in ko+en, tested/total stays primary (no 100% / all-passed text).
 """
 
@@ -80,6 +80,7 @@ EXPECTED_RULES: dict[tuple[str, str, str], list[str]] = {
     ("kube-system", "Service", "prometheus-stack-kube-prom-kube-etcd"): ["KSV037"],
     ("kube-system", "Service", "prometheus-stack-kube-prom-kube-scheduler"): ["KSV037"],
     ("kube-system", "Service", "prometheus-stack-kube-prom-kubelet"): ["KSV037"],
+    ("kube-public", "RoleBinding", "kubeadm:bootstrap-signer-clusterinfo"): ["KSV122"],
     ("security-system", "CronJob", "cis-bench-974178c0082e"): ["KSV105", "KSV106"],
     ("nfs-quota-agent", "DaemonSet", "nfs-quota-agent"): ["KSV106"],
     ("platform-system", "DaemonSet", "metallb-speaker"): ["KSV106"],
@@ -194,8 +195,8 @@ def check(t: dict[str, str]) -> list[str]:
         errors.append("vacuous KSV038 report passes (CIS 5.3.2, NSA 2.0, KISA-NET-01) must be demoted before the live merge")
     if "classifyFrameworkCheck(\n          { checkID: finding.checkId" not in comp:
         errors.append("live findings must use classifyFrameworkCheck")
-    if '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS' not in comp:
-        errors.append("WORKLOAD_TARGET_KINDS must include Service so Service KSV037 can be accepted")
+    if '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n  "RoleBinding",\n])\nconst RBAC_TARGET_KINDS' not in comp:
+        errors.append("WORKLOAD_TARGET_KINDS must include Service and RoleBinding so their exact acceptances apply")
 
     # 3. kube-bench mapping and not-applicable gate -------------------------------------------
     if '"6.0": ["1.1.13", "1.1.14", "1.1.15", "1.1.16", "1.1.17", "1.1.18", "4.1.5", "4.1.6"]' not in bench:
@@ -235,8 +236,8 @@ def check(t: dict[str, str]) -> list[str]:
     # 5. acceptance --------------------------------------------------------------------------
     if '"Service"' not in acc.split("const VALID_WORKLOAD_KINDS", 1)[-1].split("\n", 1)[0] or 'WorkloadKind = "ReplicaSet" | "DaemonSet" | "StatefulSet" | "Pod" | "CronJob" | "Service"' not in acc:
         errors.append("acceptance schema must support the exact Service kind")
-    if '"Service" | "LimitRange" | "ResourceQuota" | "Namespace"' not in acc:
-        errors.append("acceptance schema must support LimitRange, ResourceQuota and Namespace kinds")
+    if '"Service" | "LimitRange" | "ResourceQuota" | "Namespace" | "RoleBinding"' not in acc:
+        errors.append("acceptance schema must support LimitRange, ResourceQuota, Namespace and RoleBinding kinds")
     rules = json.loads(t["rules"])["configAudit"]
     by_target: dict[tuple[str, str, str], set[str]] = {}
     for r in rules:
@@ -248,9 +249,12 @@ def check(t: dict[str, str]) -> list[str]:
         for c in checks:
             if c not in got:
                 errors.append(f"missing exact acceptance {target} {c}")
+    anon_checks = by_target.get(("kube-public", "RoleBinding", "kubeadm:bootstrap-signer-clusterinfo"), set())
+    if anon_checks != {"KSV122"}:
+        errors.append(f"D-KUBEADM-CLUSTERINFO-ANON must accept exactly KSV122, found {sorted(anon_checks)}")
     new_rules = [r for r in rules if r["reviewedAt"] == "2026-12-01"]
-    if len(new_rules) != 39:
-        errors.append(f"expected 39 exact rules reviewed 2026-12-01, found {len(new_rules)}")
+    if len(new_rules) != 40:
+        errors.append(f"expected 40 exact rules reviewed 2026-12-01, found {len(new_rules)}")
     for r in new_rules:
         if r["kind"] == "Namespace":
             if r["scope"] != "cluster" or r["namespace"] != "" or r["name"] != "kube-system":
@@ -329,7 +333,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("live counted in no-failure bucket", "compliance", "c.testedByLive !== true", "true"),
     ("tested count loses live", "compliance", "(c.testedByBenchmark === true || c.testedByReport === true || c.testedByLive === true)", "(c.testedByBenchmark === true || c.testedByReport === true)"),
     ("effective numerator changed", "compliance", "evaluatedPassCount + acceptedFailCount + droppedFailCount - unaccountedFailTotal", "evaluatedPassCount + acceptedFailCount + droppedFailCount + 1 - unaccountedFailTotal"),
-    ("Service dropped from acceptance targets", "compliance", '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS', '"LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS'),
+    ("Service dropped from acceptance targets", "compliance", '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n  "RoleBinding",\n])\nconst RBAC_TARGET_KINDS', '"LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS'),
     ("NSA 6.0 map shortened", "bench", '"4.1.5", "4.1.6"]', '"4.1.5"]'),
     ("NSA 8.0 map changed", "bench", '"8.0": ["3.2.1"]', '"8.0": ["3.2.2"]'),
     ("missing record no longer leaves control unchanged", "bench", "if (!ev) return control", "if (!ev) continue"),
@@ -342,6 +346,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("limitranges write verb", "rbac", "    resources: [limitranges]\n    verbs: [get, list]", "    resources: [limitranges]\n    verbs: [get, list, delete]"),
     ("secrets granted", "rbac", "    resources: [limitranges]\n", "    resources: [limitranges, secrets]\n"),
     ("Service kind removed from schema", "acceptance", '"CronJob", "Service", "LimitRange"', '"CronJob", "LimitRange"'),
+    ("RoleBinding kind removed from schema", "acceptance", '"Namespace" | "RoleBinding"', '"Namespace"'),
+    ("RoleBinding removed from framework targets", "compliance", '  "Namespace",\n  "RoleBinding",\n])', '  "Namespace",\n])'),
     ("hubble-relay Service rule removed", "rules", '"name": "hubble-peer"', '"name": "hubble-peer-x"'),
     ("istio-cni GID acceptance removed", "rules", '"KSV029"', '"KSV0290"'),
     ("not_applicable i18n removed", "i18n", '"compliance.framework.notEvaluatedReason.not_applicable": "Not applicable', '"compliance.framework.notEvaluatedReason.not_applicable_x": "Not applicable'),
@@ -396,6 +402,25 @@ def extra_mutations(base: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
     m6 = dict(base)
     m6["rules"] = json.dumps(d6)
     out.append(("kube-system Namespace acceptance removed", m6))
+    anon = "configAudit:kube-public:RoleBinding:kubeadm:bootstrap-signer-clusterinfo:ksv122-anonymous"
+    # D-KUBEADM-CLUSTERINFO-ANON must stay exactly one namespace + name + check; each widening is rejected.
+    for label, edit in (
+        ("ksv122 acceptance removed", None),
+        ("ksv122 namespace dropped", ("namespace", "")),
+        ("ksv122 name widened to pattern", ("name", "kubeadm:*")),
+        ("ksv122 extra check KSV123", ("checks", ["KSV122", "KSV123"])),
+        ("ksv122 moved to another namespace", ("namespace", "default")),
+    ):
+        dm = copy.deepcopy(data)
+        if edit is None:
+            dm["configAudit"] = [r for r in dm["configAudit"] if r["id"] != anon]
+        else:
+            for r in dm["configAudit"]:
+                if r["id"] == anon:
+                    r[edit[0]] = edit[1]
+        mm = dict(base)
+        mm["rules"] = json.dumps(dm)
+        out.append((label, mm))
     return out
 
 

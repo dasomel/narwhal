@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Added
+
+- Compliance: exact acceptance of `AVD-KSV-0122` (anonymous user access binding) for `kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo` (`D-KUBEADM-CLUSTERINFO-ANON`). The binding gives `system:anonymous` only `get` on the single ConfigMap `cluster-info` and kubeadm token discovery needs it; the real fix (file-based discovery) is a cluster-topology change. Config Audit acceptance rules and the framework target path now support the `RoleBinding` kind; any other name, namespace or check stays actionable.
+
 ## [1.1.40] - 2026-12-01
 
 ### Fixed

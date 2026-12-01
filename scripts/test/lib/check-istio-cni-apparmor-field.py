@@ -26,6 +26,13 @@ CHANGELOGS = [ROOT / "CHANGELOG.md", ROOT / "CHANGELOG-ko.md"]
 CHART_DIR = ROOT / ".review/charts/cni"
 ANNOTATION = "container.apparmor.security.beta.kubernetes.io/install-cni"
 ID = "D-ISTIO-CNI-APPARMOR-ACCEPT"
+# Strip only whole-word negated/meta-claim spans so unrelated negations ("not used", "no fixture")
+# on the same line never suppress a real fix claim elsewhere on that line.
+NEGATED_CLAIM_RE = re.compile(
+    r"\b(?:not\s+(?:a\s+)?(?:fix(?:ed)?|resolved)|no\s+fix|unfixed|unresolved|fix\s+claims?)\b"
+    r"|해결\s*주장|미해결|미해소|(?:해결|해소)(?:되지|하지)\s*않\w*"
+)
+FIX_CLAIM_RE = re.compile(r"\b(?:fix(?:ed|es)?|resolv(?:e|ed|es|ing)?)\b|해결|해소|사라")
 
 
 def gitops_values(text: str) -> dict:
@@ -49,10 +56,10 @@ def check_text(gitops: str, boot: str, registry: str, changelogs: list[str]) -> 
     for text in changelogs:
         for line in text.splitlines():
             low = line.lower()
-            # D-ISTIO-CNI-APPARMOR-ACCEPT's own entry may say "no fix"; any other fix claim fails, even on that line.
-            negated = re.search(r"not (used|a fix)|no fix|사용하지 않|해결 주장", low)
-            if "istio-cni" in low and "ksv002" in low and not negated and re.search(r"\b(fix|fixed|resolv|해소|사라)", low):
-                raise AssertionError("changelog must not claim an istio-cni KSV002 fix")
+            if "istio-cni" in low and "ksv002" in low:
+                cleaned = NEGATED_CLAIM_RE.sub(" ", low)
+                if FIX_CLAIM_RE.search(cleaned):
+                    raise AssertionError("changelog must not claim an istio-cni KSV002 fix")
 
 
 def check_render() -> None:
@@ -74,19 +81,33 @@ def main() -> int:
     tol = "          seccompProfile:\n            type: RuntimeDefault\n"
     btol = "  seccompProfile:\n    type: RuntimeDefault\ntolerations:"
     claim = "- **istio-cni KSV002 fixed via appArmorProfile field**\n"
+    # Non-claiming controls prove each changelog mutation below fails only for its fix-claim word
+    # (not because "NOT used" was removed or "fixture" matched "fix").
+    for honest_ctrl in (
+        [cls[0].replace("it is NOT used", "it is omitted", 1), cls[1]],
+        [cls[0] + "- istio-cni KSV002 accepted; the annotation is not used anymore\n", cls[1]],
+        [cls[0], cls[1] + "- istio-cni KSV002 수용함(어노테이션은 사용하지 않음)\n"],
+        [cls[0] + "- istio-cni KSV002 documented, no fixture needed\n", cls[1]],
+    ):
+        check_text(gitops, boot, registry, honest_ctrl)
+
     mutations = {
-        "gitops flips to field form": (gitops.replace(tol, tol + "          useAppArmorAnnotation: false\n", 1), boot, cls),
-        "bootstrap flips to field form": (gitops, boot.replace(btol, btol.replace("tolerations:", "  useAppArmorAnnotation: false\ntolerations:"), 1), cls),
-        "gitops invents appArmorProfile value": (gitops.replace(tol, tol + "          appArmorProfile:\n            type: RuntimeDefault\n", 1), boot, cls),
-        "gitops comment removed": (gitops.replace(ID, "D-X"), boot, cls),
-        "bootstrap comment removed": (gitops, boot.replace(ID, "D-X"), cls),
-        "changelog claims KSV002 fix": (gitops, boot, [cls[0] + claim, cls[1]]),
-        "accept entry rewritten to claim fix": (gitops, boot, [cls[0].replace("it is NOT used", "istio-cni KSV002 is fixed by the field form", 1), cls[1]]),
+        "gitops flips to field form": (gitops.replace(tol, tol + "          useAppArmorAnnotation: false\n", 1), boot, cls, "useAppArmorAnnotation must stay unset"),
+        "bootstrap flips to field form": (gitops, boot.replace(btol, btol.replace("tolerations:", "  useAppArmorAnnotation: false\ntolerations:"), 1), cls, "useAppArmorAnnotation must stay unset"),
+        "gitops invents appArmorProfile value": (gitops.replace(tol, tol + "          appArmorProfile:\n            type: RuntimeDefault\n", 1), boot, cls, "no chart value exists for an AppArmor profile"),
+        "gitops comment removed": (gitops.replace(ID, "D-X"), boot, cls, f"{ID} comment must stay"),
+        "bootstrap comment removed": (gitops, boot.replace(ID, "D-X"), cls, f"{ID} comment must stay"),
+        "changelog claims KSV002 fix": (gitops, boot, [cls[0] + claim, cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
+        "accept entry rewritten to claim fix": (gitops, boot, [cls[0].replace("The finding stays actionable", "istio-cni KSV002 is fixed by the field form; the finding stays actionable", 1), cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
+        "changelog fix claim with 'not used'": (gitops, boot, [cls[0] + "- istio-cni KSV002 fixed; the annotation is not used anymore\n", cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
+        "changelog ko fix claim with '사용하지 않음'": (gitops, boot, [cls[0], cls[1] + "- istio-cni KSV002 해결함(어노테이션은 사용하지 않음)\n"], "changelog must not claim an istio-cni KSV002 fix"),
+        "changelog fix claim with 'no fixture'": (gitops, boot, [cls[0] + "- istio-cni KSV002 resolved, no fixture needed\n", cls[1]], "changelog must not claim an istio-cni KSV002 fix"),
     }
-    for name, (g, b, c) in mutations.items():
+    for name, (g, b, c, expected_err) in mutations.items():
         try:
             check_text(g, b, registry, c)
-        except (AssertionError, KeyError):
+        except AssertionError as exc:
+            assert expected_err in str(exc), f"mutation {name!r} failed for wrong reason: {exc}"
             continue
         raise AssertionError(f"mutation survived: {name}")
     print(f"ok: R435 istio-cni AppArmor honest acceptance (render={'yes' if rendered else 'skipped, no chart'}); {len(mutations)} mutations caught")

@@ -179,7 +179,11 @@ def merge(dst, patch):
         if isinstance(v, dict) and isinstance(dst.get(k), dict): merge(dst[k], v)
         else: dst[k] = v
 verb = pos[0]
-pods = sum(1 for o in state.values() if o["kind"] == "Pod" and o["metadata"].get("namespace") == ns)
+pods = {}
+for o in state.values():
+    if o["kind"] == "Pod":
+        pns = o["metadata"].get("namespace") or ""
+        pods[pns] = pods.get(pns, 0) + 1
 open(log_path, "a").write(json.dumps({"verb": verb, "ns": ns, "args": sys.argv[1:], "pods": pods}) + "\n")
 if verb == "get":
     kinds = [KINDS[k] for k in pos[1].split(",")]
@@ -189,6 +193,18 @@ if verb == "get":
         print(json.dumps(obj))
     else:
         items = [o for o in state.values() if o["kind"] in kinds and o["metadata"].get("namespace") == ns]
+        if "Pod" in kinds:
+            # Pods of a Deployment scaled to 0 or deleted terminate asynchronously; wait_gone observes the drain.
+            live_deps = {o["metadata"]["name"] for o in state.values()
+                         if o["kind"] == "Deployment" and o["metadata"].get("namespace") == ns
+                         and o.get("spec", {}).get("replicas", 1) > 0}
+            gone = [k for k, o in state.items()
+                    if o["kind"] == "Pod" and o["metadata"].get("namespace") == ns
+                    and not any(o["metadata"]["name"].startswith(d + "-") for d in live_deps)]
+            if gone:
+                for k in gone:
+                    del state[k]
+                save()
         print(json.dumps({"items": items}))
 elif verb == "apply":
     if os.environ.get("STUB_CRASH_ON_APPLY") and "--dry-run=server" not in args:
@@ -210,9 +226,6 @@ elif verb == "scale":
         sys.exit("stub: simulated crash")
     state[key("Deployment", pos[1].split("/")[1], ns)]["spec"]["replicas"] = int(
         [a for a in args if a.startswith("--replicas=")][0].split("=")[1])
-    if "--replicas=0" in args:  # the drain: pods of a Deployment scaled to 0 are gone
-        for k in [k for k, o in state.items() if o["kind"] == "Pod" and o["metadata"].get("namespace") == ns]:
-            del state[k]
     save()
 elif verb == "create":
     state[key("Namespace", pos[2], None)] = {"kind": "Namespace", "metadata": {"name": pos[2]}}; save()
@@ -427,7 +440,7 @@ def check_script(script_text: str) -> list[str]:
             src_scale = index(sb.log, lambda e: e["verb"] == "scale" and e["ns"] == "kube-system" and "--replicas=0" in e["args"])
             dst_scale = index(sb.log, lambda e: e["verb"] == "scale" and e["ns"] == "platform-system")
             expect(src_scale < dst_scale, "source approver must scale to 0 before the destination is restored (never two approvers)")
-            expect(sb.log[dst_scale]["pods"] == 0 and "Pod|kube-system|kubelet-csr-approver-0" not in sb.state,
+            expect(sb.log[dst_scale]["pods"].get("kube-system", 0) == 0 and "Pod|kube-system|kubelet-csr-approver-0" not in sb.state,
                    "source approver pods must be gone before the destination scales up")
             expect("--replicas=2" in sb.log[dst_scale]["args"], "destination not restored to the annotated replicas")
         except AssertionError as exc:
@@ -473,6 +486,7 @@ SCRIPT_MUTATIONS = [
     ("original replicas annotation never recorded", '    if [[ -z "$noted" && "$orig" != 0 ]]; then', '    if false; then'),
     ("original replicas not restored in the clone", "(if $orig != null then .spec.replicas = ($orig | tonumber) else . end)", "."),
     ("D-MOVE-RESTORE source scale-down dropped", '        act kube -n "$src" scale deployment/kubelet-csr-approver --replicas=0\n        wait_gone "$sel" pods\n      fi', '        wait_gone "$sel" pods\n      fi'),
+    ("D-MOVE-RESTORE source pod drain wait dropped", '        act kube -n "$src" scale deployment/kubelet-csr-approver --replicas=0\n        wait_gone "$sel" pods\n      fi', '        act kube -n "$src" scale deployment/kubelet-csr-approver --replicas=0\n      fi'),
     ("replicas not restored on an existing destination", '      act kube -n "$dst" scale deployment/kubelet-csr-approver --replicas="$dst_noted"\n', ""),
     ("final emptiness check ignores --only", '[[ "$only" == all ]] || names="$only"', ""),
     ("stale Argo tracking-id kept", '        .metadata.annotations["argocd.argoproj.io/tracking-id"])', "        .metadata.annotations[\"x\"])"),

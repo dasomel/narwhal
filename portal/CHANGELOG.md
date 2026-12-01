@@ -9,9 +9,11 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+## [1.1.41] - 2026-12-01
+
 ### Added
 
-- Compliance: exact acceptance of `AVD-KSV-0122` (anonymous user access binding) for `kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo` (`D-KUBEADM-CLUSTERINFO-ANON`). The binding gives `system:anonymous` only `get` on the single ConfigMap `cluster-info` and kubeadm token discovery needs it; the real fix (file-based discovery) is a cluster-topology change. Config Audit acceptance rules and the framework target path now support the `RoleBinding` kind; any other name, namespace or check stays actionable.
+- Compliance: exact acceptance of `AVD-KSV-0122` (anonymous user access binding) for `kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo` (`D-KUBEADM-CLUSTERINFO-ANON`). The binding gives `system:anonymous` only `get` on the single ConfigMap `cluster-info` and kubeadm token discovery needs it; the real fix (file-based discovery) is a cluster-topology change. Config Audit acceptance rules and the framework target path now support the `RoleBinding` kind; any other name, namespace or check stays actionable. (#888)
 
 ## [1.1.40] - 2026-12-01
 
@@ -1137,7 +1139,8 @@ management dashboard built with Next.js 16 and React 19.
   - Skaffold development profile configured for live Hot Module Replacement (HMR) and container
     file syncing.
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.40...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.41...HEAD
+[1.1.41]: https://github.com/dasomel/narwhal/compare/portal/v1.1.40...portal/v1.1.41
 [1.1.40]: https://github.com/dasomel/narwhal/compare/portal/v1.1.39...portal/v1.1.40
 [1.1.39]: https://github.com/dasomel/narwhal/compare/portal/v1.1.38...portal/v1.1.39
 [1.1.38]: https://github.com/dasomel/narwhal/compare/portal/v1.1.37...portal/v1.1.38

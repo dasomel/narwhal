@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Changed
+
+- **Pin live `roleRef` and `subjects` on the `kubeadm:bootstrap-signer-clusterinfo` `KSV122` acceptance (`D-KUBEADM-CLUSTERINFO-ANON-PIN`):** `configAudit` `RoleBinding` acceptance rules in `src/data/compliance-acceptance-rules.json` / `src/lib/compliance-acceptance.ts` / `src/lib/compliance-accepted.ts` now require exact `roleRef` (`Role/kubeadm:bootstrap-signer-clusterinfo`) and `subjects` (`[User/system:anonymous]`), verified in `src/lib/compliance.ts` against live `/apis/rbac.authorization.k8s.io/v1/rolebindings` (already granted read-only in `ClusterRole/narwhal-portal`, no RBAC change) across Config Audit list, detail, summary, and framework paths; unreadable RoleBindings or drifted `roleRef`/`subjects` fail closed as actionable, `buildReportTargetMap` resolves namespaced `ConfigAuditReport` targets via `ownerReferences[0].name`, and the EN/KO `kubeadmClusterInfoAnonymous` reason notes `jws-kubeconfig-<token-id>` signatures during a join window.
+
 ## [1.1.41] - 2026-12-01
 
 ### Added

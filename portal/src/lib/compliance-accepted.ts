@@ -29,6 +29,7 @@ import {
   type AcceptedRbacBindingRule,
   type AcceptedRbacRule,
   type AcceptedReasonKey,
+  type AcceptedRoleRef,
   type RbacBindingKind,
   type RbacRuleKind,
   type RbacSubject,
@@ -55,6 +56,7 @@ export {
   type AcceptedRbacBindingRule,
   type AcceptedRbacRule,
   type AcceptedReasonKey,
+  type AcceptedRoleRef,
   type RbacBindingKind,
   type RbacRuleKind,
   type RbacSubject,
@@ -122,12 +124,19 @@ for (const rule of ACCEPTED_INFRA_RULES) {
   else infraRuleIndex.set(rule.node, [rule])
 }
 
+export interface LiveRbacBindingRef {
+  roleRefKind: string
+  roleRefName: string
+  subjects: ReadonlyArray<{ kind: string; name: string; namespace?: string }>
+}
+
 export function matchConfigAuditException(
   namespace: string,
   kind: string,
   name: string,
   checkId: string,
   deploymentOwners?: readonly string[],
+  liveBinding?: LiveRbacBindingRef | null,
 ): AcceptedMatch | null {
   const scope: AcceptanceScope = namespace === "" ? "cluster" : "namespace"
   // D-P2-1: Unknown ownership cannot certify a generated resource. Cost: actionable on metadata outages; retry after recovery.
@@ -137,16 +146,26 @@ export function matchConfigAuditException(
   if (!rules) return null
   const normalizedCheck = normalizeCheckId(checkId)
   for (const rule of rules) {
-    if (rule.checks.has(normalizedCheck)) {
-      return {
-        ruleId: rule.id,
-        class: rule.class,
-        reasonKey: rule.reasonKey,
-        reason: rule.reason,
-        owner: rule.owner,
-        reviewedAt: rule.reviewedAt,
-        docAnchor: rule.docAnchor,
+    if (!rule.checks.has(normalizedCheck)) continue
+    // D-KUBEADM-CLUSTERINFO-ANON-PIN: Config Audit RoleBinding rules must verify live roleRef and
+    // exact subjects, failing closed when the live binding cannot be read or drifts.
+    if (kind === "RoleBinding" || rule.roleRef !== undefined || rule.subjects !== undefined) {
+      if (!liveBinding || !rule.roleRef || !rule.subjects) continue
+      if (liveBinding.roleRefKind !== rule.roleRef.kind || liveBinding.roleRefName !== rule.roleRef.name) {
+        continue
       }
+      if (!subjectsMatchExact(rule.subjects, liveBinding.subjects)) {
+        continue
+      }
+    }
+    return {
+      ruleId: rule.id,
+      class: rule.class,
+      reasonKey: rule.reasonKey,
+      reason: rule.reason,
+      owner: rule.owner,
+      reviewedAt: rule.reviewedAt,
+      docAnchor: rule.docAnchor,
     }
   }
   return null

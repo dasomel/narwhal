@@ -1526,6 +1526,16 @@
       "namespace": "kube-public",
       "kind": "RoleBinding",
       "name": "kubeadm:bootstrap-signer-clusterinfo",
+      "roleRef": {
+        "kind": "Role",
+        "name": "kubeadm:bootstrap-signer-clusterinfo"
+      },
+      "subjects": [
+        {
+          "kind": "User",
+          "name": "system:anonymous"
+        }
+      ],
       "checks": [
         "KSV122"
       ],

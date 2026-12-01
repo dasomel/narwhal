@@ -47,12 +47,25 @@ export type RbacRuleKind = "ClusterRole" | "Role"
 export type RbacBindingKind = "ClusterRoleBinding" | "RoleBinding"
 export type AcceptedReasonKey = Extract<TranslationKey, `compliance.acceptedReason.${string}`>
 
+export interface AcceptedRoleRef {
+  kind: RbacRuleKind
+  name: string
+}
+
+// D-KUBEADM-CLUSTERINFO-ANON-PIN: Pin roleRef and exact subjects directly on configAudit
+// RoleBinding rules (rather than moving the rule into rbacBindings) so ConfigAuditReport
+// RoleBinding findings stay under ACCEPTED_CONFIG_AUDIT_RULES, keep findUnusedAcceptanceRules
+// tracking, and enforce live roleRef/subjects verification across list, detail, and framework
+// paths through one matcher. Cost: configAudit RoleBinding rules require live RoleBindings
+// read at evaluation time. Escape hatch: none — unverified RoleBindings stay actionable.
 export interface AcceptedConfigAuditRule {
   id: string
   scope: AcceptanceScope
   namespace: string
   kind: WorkloadKind
   name: string
+  roleRef?: AcceptedRoleRef
+  subjects?: readonly RbacSubject[]
   checks: ReadonlySet<string>
   class: AcceptedClass
   reasonKey: AcceptedReasonKey
@@ -145,12 +158,19 @@ export interface AcceptedMatch {
   docAnchor: string
 }
 
+interface RawRoleRef {
+  kind: string
+  name: string
+}
+
 interface RawRuleEntry {
   id: string
   scope: string
   namespace: string
   kind: string
   name: string
+  roleRef?: RawRoleRef
+  subjects?: RawRbacSubject[]
   checks: string[]
   class: string
   reasonKey: string
@@ -234,7 +254,67 @@ function assertExactName(name: string, ruleId: string): void {
   }
 }
 
-function assertCommonRuleFields(raw: RawRuleEntry, seenIds: Set<string>): {
+const SUBJECT_ALLOWED_FIELDS = new Set(["kind", "name", "namespace"])
+const VALID_SUBJECT_KINDS = new Set<string>(["User", "Group", "ServiceAccount"])
+const ROLE_REF_ALLOWED_FIELDS = new Set(["kind", "name"])
+const CONFIG_AUDIT_ROLEBINDING_EXTRA_FIELDS = new Set(["roleRef", "subjects"])
+
+function parseRbacSubjects(rawSubjects: unknown, ruleId: string, errPrefix: string): RbacSubject[] {
+  if (!Array.isArray(rawSubjects)) {
+    throw new Error(`${errPrefix} ${ruleId}: subjects must be an explicit array`)
+  }
+  const subjects: RbacSubject[] = []
+  for (const s of rawSubjects) {
+    if (!s || typeof s !== "object" || Object.keys(s).some((f) => !SUBJECT_ALLOWED_FIELDS.has(f))) {
+      throw new Error(`${errPrefix} ${ruleId}: invalid subject entry`)
+    }
+    const rawSubj = s as RawRbacSubject
+    if (!VALID_SUBJECT_KINDS.has(rawSubj.kind)) {
+      throw new Error(`${errPrefix} ${ruleId}: invalid subject kind "${String(rawSubj.kind)}"`)
+    }
+    assertExactName(rawSubj.name, ruleId)
+    if (rawSubj.kind === "ServiceAccount") {
+      if (
+        typeof rawSubj.namespace !== "string" ||
+        rawSubj.namespace.trim().length === 0 ||
+        rawSubj.namespace !== rawSubj.namespace.trim() ||
+        PATTERN_METACHAR_RE.test(rawSubj.namespace)
+      ) {
+        throw new Error(`${errPrefix} ${ruleId}: ServiceAccount subject requires exact namespace`)
+      }
+      subjects.push({ kind: "ServiceAccount", name: rawSubj.name, namespace: rawSubj.namespace })
+    } else {
+      if (rawSubj.namespace !== undefined && rawSubj.namespace !== "") {
+        throw new Error(`${errPrefix} ${ruleId}: ${rawSubj.kind} subject must not specify namespace`)
+      }
+      subjects.push({ kind: rawSubj.kind as "User" | "Group", name: rawSubj.name })
+    }
+  }
+  return subjects
+}
+
+function parseRoleRef(rawRoleRef: unknown, ruleId: string, errPrefix: string): AcceptedRoleRef {
+  if (
+    !rawRoleRef ||
+    typeof rawRoleRef !== "object" ||
+    Array.isArray(rawRoleRef) ||
+    Object.keys(rawRoleRef).some((f) => !ROLE_REF_ALLOWED_FIELDS.has(f))
+  ) {
+    throw new Error(`${errPrefix} ${ruleId}: roleRef must be an object with kind and name`)
+  }
+  const ref = rawRoleRef as RawRoleRef
+  if (!VALID_RBAC_KINDS.has(ref.kind)) {
+    throw new Error(`${errPrefix} ${ruleId}: invalid roleRef.kind "${String(ref.kind)}"`)
+  }
+  assertExactName(ref.name, ruleId)
+  return { kind: ref.kind as RbacRuleKind, name: ref.name }
+}
+
+function assertCommonRuleFields(
+  raw: RawRuleEntry,
+  seenIds: Set<string>,
+  extraFields?: ReadonlySet<string>,
+): {
   scope: AcceptanceScope
   checks: ReadonlySet<string>
   cls: AcceptedClass
@@ -244,7 +324,7 @@ function assertCommonRuleFields(raw: RawRuleEntry, seenIds: Set<string>): {
   // D-P2-8: Reject extra selectors rather than silently ignoring a future broad
   // rule field. Cost: explicit schema updates; escape hatch: review a schema change.
   const fields = new Set(["id", "scope", "namespace", "kind", "name", "checks", "class", "reasonKey", "owner", "reviewedAt"])
-  if (Object.keys(raw).some((field) => !fields.has(field))) {
+  if (Object.keys(raw).some((field) => !fields.has(field) && !extraFields?.has(field))) {
     throw new Error(`Invalid acceptance rule ${raw.id}: unknown rule field`)
   }
   if (!raw.id || typeof raw.id !== "string" || seenIds.has(raw.id)) {
@@ -309,9 +389,26 @@ export function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
   const rbac: AcceptedRbacRule[] = []
 
   for (const raw of rawFile.configAudit) {
-    const common = assertCommonRuleFields(raw, seenIds)
+    const isRoleBinding = raw.kind === "RoleBinding"
+    const common = assertCommonRuleFields(
+      raw,
+      seenIds,
+      isRoleBinding ? CONFIG_AUDIT_ROLEBINDING_EXTRA_FIELDS : undefined,
+    )
     if (!VALID_WORKLOAD_KINDS.has(raw.kind)) {
       throw new Error(`Invalid ConfigAudit acceptance rule ${raw.id}: unsupported kind "${raw.kind}"`)
+    }
+    let roleRef: AcceptedRoleRef | undefined
+    let subjects: RbacSubject[] | undefined
+    if (isRoleBinding) {
+      if (common.scope !== "namespace") {
+        throw new Error(`Invalid ConfigAudit acceptance rule ${raw.id}: RoleBinding must use scope "namespace"`)
+      }
+      roleRef = parseRoleRef(raw.roleRef, raw.id, "Invalid ConfigAudit acceptance rule")
+      subjects = parseRbacSubjects(raw.subjects, raw.id, "Invalid ConfigAudit acceptance rule")
+      if (subjects.length === 0) {
+        throw new Error(`Invalid ConfigAudit acceptance rule ${raw.id}: RoleBinding requires non-empty exact subjects`)
+      }
     }
     configAudit.push({
       id: raw.id,
@@ -319,6 +416,8 @@ export function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
       namespace: raw.namespace,
       kind: raw.kind as WorkloadKind,
       name: raw.name,
+      ...(roleRef !== undefined ? { roleRef } : {}),
+      ...(subjects !== undefined ? { subjects } : {}),
       checks: common.checks,
       class: common.cls,
       reasonKey: common.reasonKey,
@@ -373,8 +472,6 @@ export function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
     "owner",
     "reviewedAt",
   ])
-  const subjectAllowedFields = new Set(["kind", "name", "namespace"])
-  const validSubjectKinds = new Set<string>(["User", "Group", "ServiceAccount"])
   for (const raw of rawFile.rbacBindings ?? []) {
     if (Object.keys(raw).some((field) => !bindingAllowedFields.has(field))) {
       throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: unknown rule field`)
@@ -419,30 +516,7 @@ export function loadAcceptanceRules(rawFile: RawAcceptanceRulesFile): {
       }
       normalizedChecks.add(normalizeCheckId(c))
     }
-    if (!Array.isArray(raw.subjects)) {
-      throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: subjects must be an explicit array`)
-    }
-    const subjects: RbacSubject[] = []
-    for (const s of raw.subjects) {
-      if (!s || typeof s !== "object" || Object.keys(s).some((f) => !subjectAllowedFields.has(f))) {
-        throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: invalid subject entry`)
-      }
-      if (!validSubjectKinds.has(s.kind)) {
-        throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: invalid subject kind "${String(s.kind)}"`)
-      }
-      assertExactName(s.name, raw.id)
-      if (s.kind === "ServiceAccount") {
-        if (typeof s.namespace !== "string" || s.namespace.trim().length === 0 || s.namespace !== s.namespace.trim() || PATTERN_METACHAR_RE.test(s.namespace)) {
-          throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: ServiceAccount subject requires exact namespace`)
-        }
-        subjects.push({ kind: "ServiceAccount", name: s.name, namespace: s.namespace })
-      } else {
-        if (s.namespace !== undefined && s.namespace !== "") {
-          throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: ${s.kind} subject must not specify namespace`)
-        }
-        subjects.push({ kind: s.kind as "User" | "Group", name: s.name })
-      }
-    }
+    const subjects = parseRbacSubjects(raw.subjects, raw.id, "Invalid RBAC binding acceptance rule")
     if (raw.class !== "accept" && raw.class !== "upstream") {
       throw new Error(`Invalid RBAC binding acceptance rule ${raw.id}: class must be "accept" or "upstream"`)
     }

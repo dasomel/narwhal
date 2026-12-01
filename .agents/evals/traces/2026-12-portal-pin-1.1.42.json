@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.1.42",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.1.42",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/README.md",
+      "gitops/README-ko.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "VERSIONS.md",
+      "SECURITY.md",
+      "docs/common/compatibility-matrix.md",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "portal/src/data/oss-versions.generated.json",
+      ".agents/evals/traces/2026-12-portal-pin-1.1.42.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: every place the previous pin commit f7388f14 (#894) bumped now moves 1.1.41 -> 1.1.42; no portal application code changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The GitOps chart still pinned 1.1.41 after tag portal/v1.1.42 was published on ec0bcc19 (#897 requiring live roleRef and subjects to match on the kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo KSV122 acceptance, #898 release preparation).",
+      "evidence": [
+        "test:git grep -n narwhal-portal:1.1.41 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> line 465 matched before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Mirrored the 14-file set of f7388f14; image-digests.tsv row 1.1.42 sha256:072eb1a723cf537bf84b2423ddbb7afcff80f3f11025a36a20d3c12274bb9686 recorded from crane digest; oss-versions.generated.json regenerated from VERSIONS.md. The changelogs describe 1.1.42 as pinning live roleRef and subjects on the kubeadm:bootstrap-signer-clusterinfo KSV122 acceptance (#897) where framework pass rates do not change, label the release-run and cosign checks as orchestrator-measured, and state that the live rollout has NOT happened yet."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks, Helm render, portal unit test and registry digest read on the worker host; full make test deferred to orchestrator, nothing applied to a cluster and nothing pushed.",
+      "summary": "Compliance scan coverage mutation check, R210 single-pin check, generated OSS versions sync, kisa-live-controls unit tests, Helm chart render and crane digest verification passed; release run and Cosign checks were orchestrator-measured on 2026-12-01.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-compliance-scan-coverage.py --mutation-verify -> PASS: R388 compliance scan coverage (35 mutations rejected)",
+        "test:R210 active portal pin check (scripts/test/regression-check-kakao.sh) -> OK: R210 single active portal pin verified (1.1.42); bash scripts/ci/check-version-consistency.sh -> All checked versions are consistent.",
+        "test:cd portal && pnpm vitest run src/lib/kisa-live-controls.test.ts -> Test Files 1 passed (1), Tests 93 passed (93); node scripts/gen-oss-versions.mjs --check -> oss-versions.generated.json is in sync with VERSIONS.md",
+        "test:helm template narwhal-platform gitops/charts/narwhal-platform -> image: ghcr.io/dasomel/narwhal-portal:1.1.42",
+        "test:crane digest ghcr.io/dasomel/narwhal-portal:1.1.42 -> sha256:072eb1a723cf537bf84b2423ddbb7afcff80f3f11025a36a20d3c12274bb9686 (re-checked by worker; matches orchestrator 2026-12-01 measurement); tag portal/v1.1.42 -> ec0bcc190f8485956d29714a6964119a0360beea (git rev-parse portal/v1.1.42^{}, worker); release workflow run 46694177550 succeeded (orchestrator-measured 2026-12-01)",
+        "test:cosign verify with transparency log checked -> rc=0 (orchestrator-measured 2026-12-01)",
+        "test:cosign verify-attestation --type cyclonedx -> rc=0 (orchestrator-measured 2026-12-01)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The 1.1.42 portal pin is prepared in a local commit and is consistent across manifests, docs, generated data and air-gap lists. It is not pushed, and the full make test suite has not been run by this worker (left to the orchestrator). The live rollout (bastion mirror sync, Gitea push, ArgoCD sync), in-cluster image verification and live compliance/SSO checks have NOT happened yet; none of that is claimed here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin commit prepared; full make test and live rollout pending)."
+    }
+  ]
+}

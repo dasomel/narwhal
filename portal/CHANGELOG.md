@@ -9,9 +9,11 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+## [1.1.42] - 2026-12-02
+
 ### Changed
 
-- **Pin live `roleRef` and `subjects` on the `kubeadm:bootstrap-signer-clusterinfo` `KSV122` acceptance (`D-KUBEADM-CLUSTERINFO-ANON-PIN`):** `configAudit` `RoleBinding` acceptance rules in `src/data/compliance-acceptance-rules.json` / `src/lib/compliance-acceptance.ts` / `src/lib/compliance-accepted.ts` now require exact `roleRef` (`Role/kubeadm:bootstrap-signer-clusterinfo`) and `subjects` (`[User/system:anonymous]`), verified in `src/lib/compliance.ts` against live `/apis/rbac.authorization.k8s.io/v1/rolebindings` (already granted read-only in `ClusterRole/narwhal-portal`, no RBAC change) across Config Audit list, detail, summary, and framework paths; unreadable RoleBindings or drifted `roleRef`/`subjects` fail closed as actionable, `buildReportTargetMap` resolves namespaced `ConfigAuditReport` targets via `ownerReferences[0].name`, and the EN/KO `kubeadmClusterInfoAnonymous` reason notes `jws-kubeconfig-<token-id>` signatures during a join window.
+- **Pin live `roleRef` and `subjects` on the `kubeadm:bootstrap-signer-clusterinfo` `KSV122` acceptance (`D-KUBEADM-CLUSTERINFO-ANON-PIN`):** `configAudit` `RoleBinding` acceptance rules in `src/data/compliance-acceptance-rules.json` / `src/lib/compliance-acceptance.ts` / `src/lib/compliance-accepted.ts` now require exact `roleRef` (`Role/kubeadm:bootstrap-signer-clusterinfo`) and `subjects` (`[User/system:anonymous]`), verified in `src/lib/compliance.ts` against live `/apis/rbac.authorization.k8s.io/v1/rolebindings` (already granted read-only in `ClusterRole/narwhal-portal`, no RBAC change) across Config Audit list, detail, summary, and framework paths; unreadable RoleBindings or drifted `roleRef`/`subjects` fail closed as actionable, `buildReportTargetMap` resolves namespaced `ConfigAuditReport` targets via `ownerReferences[0].name`, and the EN/KO `kubeadmClusterInfoAnonymous` reason notes `jws-kubeconfig-<token-id>` signatures during a join window. (#897)
 
 ## [1.1.41] - 2026-12-01
 
@@ -1143,7 +1145,8 @@ management dashboard built with Next.js 16 and React 19.
   - Skaffold development profile configured for live Hot Module Replacement (HMR) and container
     file syncing.
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.41...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.1.42...HEAD
+[1.1.42]: https://github.com/dasomel/narwhal/compare/portal/v1.1.41...portal/v1.1.42
 [1.1.41]: https://github.com/dasomel/narwhal/compare/portal/v1.1.40...portal/v1.1.41
 [1.1.40]: https://github.com/dasomel/narwhal/compare/portal/v1.1.39...portal/v1.1.40
 [1.1.39]: https://github.com/dasomel/narwhal/compare/portal/v1.1.38...portal/v1.1.39

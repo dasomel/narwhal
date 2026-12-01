@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-seaweedfs-s3-oom-20261201",
+  "task": "Fix recurring SeaweedFS S3 gateway cgroup OOMKills during Velero backup bursts of devtools/harbor-registry with the smallest durable change across GitOps, bootstrap, storage namespace quota, and regression pins.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-seaweedfs-s3-oom.json",
+      "gitops/charts/narwhal-apps/templates/seaweedfs.yaml",
+      "gitops/resources/namespace-quotas.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Raise seaweedfs s3 limits.memory 512Mi -> 1Gi (keeping 25m/96Mi requests), add s3.extraArgs ['-concurrentUploadLimitMB=128'] and s3.extraEnvironmentVars {GOMEMLIMIT: '896MiB'} in both gitops/charts/narwhal-apps/templates/seaweedfs.yaml and scripts/cluster/08-4-storage.sh (D-SEAWEEDFS-S3-OOM), raise storage quota limits.memory 31Gi -> 32Gi in gitops/resources/namespace-quotas.yaml and R437, update R310/R362 with mutations, and add lessons-log and changelog entries. Left alone: live cluster state, s3 requests, other SeaweedFS components, and Velero schedules."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured 2026-12-01 (read-only): seaweedfs-s3 was cgroup-OOMKilled (CONSTRAINT_MEMCG, anon-rss 507Mi vs 512Mi limit) on 2026-11-29 02:01:42Z during velero-daily-full PodVolumeBackup of devtools/harbor-registry (12.26GB, 35-93 MB/s; 7d s3 working set p95 81Mi, max 458Mi, 12-01 439Mi = 86% of limit) while weed s3 ran with -concurrentUploadLimitMB=0 and no GOMEMLIMIT."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Verified chart 4.34.0 templates support s3.extraArgs and s3.extraEnvironmentVars, applied identical 1Gi limit + -concurrentUploadLimitMB=128 + GOMEMLIMIT=896MiB in GitOps and 08-4-storage.sh with D-SEAWEEDFS-S3-OOM decision comment, bumped storage quota limits.memory 31Gi -> 32Gi for MAX_NODES=15 1.25x headroom, and pinned all invariants with mutation verification in R310, R362, and R437."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Offline helm template renders on chart 4.34.0 (GitOps + bootstrap), shellcheck/bash -n, yamllint/yq, and R310/R362/R437/R376 mutation suites. NOT covered: live cluster rollout and post-rollout 02:00Z Velero backup observation (not applied live; orchestrator performs rollout and full make test).",
+      "evidence": [
+        "helm:helm template seaweedfs seaweedfs-4.34.0.tgz -s templates/s3/s3-deployment.yaml (gitops+bootstrap) -> GOMEMLIMIT=896MiB, -concurrentUploadLimitMB=128, limits.memory=1Gi",
+        "test:python3 scripts/test/lib/check-backup-path-qos.py --mutation-verify -> PASS: R310 backup path QoS + SeaweedFS S3 memory bounds (15 mutations rejected)",
+        "test:python3 scripts/test/lib/check-storage-hardening.py --mutation-verify -> PASS: R362 storage compliance hardening + parity (30 mutations rejected)",
+        "test:python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify -> PASS: R437 namespace NetworkPolicy/ResourceQuota/LimitRange coverage; 78 mutations caught",
+        "test:python3 scripts/test/lib/check-bootstrap-helm-drift.py --mutation-verify -> PASS: R376 bootstrap helm drift check + offline parser behavioural tests (18 mutations rejected)",
+        "lint:bash -n & shellcheck --severity=warning scripts/cluster/08-4-storage.sh scripts/test/regression-check-kakao.sh -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "SeaweedFS S3 memory limit, upload concurrency cap, GOMEMLIMIT, storage quota headroom, and R310/R362/R437 regression pins are updated and verified offline in the repository; not applied live."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within repository scope (not applied live); live rollout, full make test, and independent review remain with the orchestrator."
+    }
+  ]
+}

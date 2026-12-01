@@ -18,6 +18,24 @@ FILES = {
     "storage_sh": "scripts/cluster/08-4-storage.sh",
 }
 ERRORS = (AssertionError, KeyError, TypeError, ValueError, yaml.YAMLError)
+GO_MEMLIMIT_RE = re.compile(r"^([1-9][0-9]*)(B|KiB|MiB|GiB|TiB)$")
+UPLOAD_LIMIT_RE = re.compile(r"^-concurrentUploadLimitMB=([0-9]+)$")
+
+
+def _k8s_mib(q):
+    q = str(q)
+    for suf, mult in (("Gi", 1024), ("Mi", 1), ("Ki", 1 / 1024)):
+        if q.endswith(suf):
+            return float(q[: -len(suf)]) * mult
+    return float(q) / (1024 * 1024)
+
+
+def _go_memlimit_mib(q):
+    assert isinstance(q, str), f"GOMEMLIMIT must be string, got {type(q).__name__}"
+    m = GO_MEMLIMIT_RE.match(q)
+    assert m, f"invalid Go GOMEMLIMIT syntax: {q!r}"
+    mult = {"B": 1 / (1024 * 1024), "KiB": 1 / 1024, "MiB": 1, "GiB": 1024, "TiB": 1024 * 1024}[m.group(2)]
+    return int(m.group(1)) * mult
 
 
 def _app_values(text):
@@ -75,6 +93,18 @@ def _assert_seaweedfs_values(vals, label):
         em = yaml.safe_load(c.get("extraVolumeMounts") or "[]")
         assert _has_tmp_empty_dir(ev, em), f"{label} {comp} must mount /tmp emptyDir"
         _assert_resources(c.get("resources"), f"{label} {comp}", require_cpu_limit=False)
+    s3 = vals["s3"]
+    s3_lim_mib = _k8s_mib(s3["resources"]["limits"]["memory"])
+    assert s3_lim_mib >= 1024, f"{label} s3 limits.memory must be >= 1Gi (D-SEAWEEDFS-S3-OOM)"
+    extra_args = s3.get("extraArgs") or []
+    upload_limits = [int(m.group(1)) for a in extra_args if (m := UPLOAD_LIMIT_RE.match(str(a)))]
+    assert len(upload_limits) == 1 and 1 <= upload_limits[0] <= 256, (
+        f"{label} s3.extraArgs must set one positive -concurrentUploadLimitMB<=256 (D-SEAWEEDFS-S3-OOM)"
+    )
+    env = s3.get("extraEnvironmentVars") or {}
+    assert "GOMEMLIMIT" in env, f"{label} s3.extraEnvironmentVars.GOMEMLIMIT required (D-SEAWEEDFS-S3-OOM)"
+    gml_mib = _go_memlimit_mib(env["GOMEMLIMIT"])
+    assert gml_mib < s3_lim_mib, f"{label} s3 GOMEMLIMIT ({env['GOMEMLIMIT']}) must be < limits.memory"
 
 
 def _assert_openbao_values(vals, label):
@@ -172,6 +202,12 @@ def verify(root):
         sw_sh[comp]["podSecurityContext"] = {"enabled": True, "runAsNonRoot": True, "runAsUser": 10100, "runAsGroup": 10100, "fsGroup": 10100}
         sw_sh[comp]["logs"] = {"type": "emptyDir"}
     _assert_seaweedfs_values(sw_sh, "08-4 seaweedfs")
+    for comp in ("master", "volume", "filer", "s3"):
+        assert sw_sh[comp]["resources"] == sw_gitops[comp]["resources"], f"08-4 seaweedfs {comp} resources parity"
+    assert sw_sh["s3"].get("extraArgs") == sw_gitops["s3"].get("extraArgs"), "08-4 seaweedfs s3 extraArgs parity"
+    assert sw_sh["s3"].get("extraEnvironmentVars") == sw_gitops["s3"].get("extraEnvironmentVars"), (
+        "08-4 seaweedfs s3 extraEnvironmentVars parity"
+    )
 
     ob_sh = _extract_heredoc(sh, "cat > /tmp/openbao-values.yaml <<'EOF'\n")
     _assert_openbao_values(ob_sh, "08-4 openbao")
@@ -192,6 +228,10 @@ def mutation_verify(root):
         ("seaweedfs", "          logs:\n            type: emptyDir\n          extraVolumes:", "          extraVolumes:"),
         ("seaweedfs", "readOnlyRootFilesystem: true", "readOnlyRootFilesystem: false"),
         ("seaweedfs", "mountPath: /tmp", "mountPath: /var/tmp"),
+        ("seaweedfs", '          extraArgs:\n            - "-concurrentUploadLimitMB=128"\n', ""),
+        ("seaweedfs", '          extraEnvironmentVars:\n            GOMEMLIMIT: "896MiB"\n', ""),
+        ("seaweedfs", 'GOMEMLIMIT: "896MiB"', 'GOMEMLIMIT: "1024MiB"'),
+        ("seaweedfs", "memory: 96Mi\n            limits:\n              memory: 1Gi", "memory: 96Mi\n            limits:\n              memory: 512Mi"),
         ("openbao", "readOnlyRootFilesystem: true", "readOnlyRootFilesystem: false"),
         ("openbao", "mountPath: /tmp", "mountPath: /var/tmp"),
         ("openbao", "cpu: 25m\n              memory: 64Mi", "cpu: \"\"\n              memory: 64Mi"),
@@ -211,6 +251,9 @@ def mutation_verify(root):
         ("storage_sh", "  runAsGroup: 1000\n  readOnlyRootFilesystem: true", "  runAsGroup: 1000\n  readOnlyRootFilesystem: false"),
         ("storage_sh", "  - name: velero-home\n    mountPath: /home/cnb", "  - name: velero-home\n    mountPath: /tmp"),
         ("storage_sh", "extraVolumes:\n  - name: velero-home\n    emptyDir: {}", "extraVolumes:\n  - name: other\n    emptyDir: {}"),
+        ("storage_sh", "memory: 96Mi\n    limits:\n      memory: 1Gi", "memory: 96Mi\n    limits:\n      memory: 512Mi"),
+        ("storage_sh", '- "-concurrentUploadLimitMB=128"', '- "-concurrentUploadLimitMB=256"'),
+        ("storage_sh", 'GOMEMLIMIT: "896MiB"', 'GOMEMLIMIT: "768MiB"'),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         fixture = Path(tmp)

@@ -9,6 +9,7 @@ import {
   ACCEPTED_INFRA_RULES,
   type AcceptedReasonKey,
   findUnusedAcceptanceRules,
+  type LiveRbacBindingRef,
   matchConfigAuditException,
   matchInfraException,
   matchRbacBindingException,
@@ -366,8 +367,9 @@ interface RawConfigMap {
   data?: Record<string, string>
 }
 
-interface RawClusterRoleBinding {
+interface RawRbacBinding {
   metadata?: {
+    namespace?: string
     name?: string
     labels?: Record<string, string>
     annotations?: Record<string, string>
@@ -381,6 +383,42 @@ interface RawClusterRoleBinding {
     name?: string
     namespace?: string
   }>
+}
+
+type RawClusterRoleBinding = RawRbacBinding
+
+function extractLiveRbacBindingRef(rawBinding: RawRbacBinding | undefined): LiveRbacBindingRef | null {
+  if (!rawBinding) return null
+  const roleRefKind = rawBinding.roleRef?.kind
+  const roleRefName = rawBinding.roleRef?.name
+  if (
+    typeof roleRefKind !== "string" ||
+    roleRefKind.length === 0 ||
+    typeof roleRefName !== "string" ||
+    roleRefName.length === 0
+  ) {
+    return null
+  }
+  if (rawBinding.subjects !== undefined && !Array.isArray(rawBinding.subjects)) {
+    return null
+  }
+  const rawSubjects = rawBinding.subjects ?? []
+  if (
+    rawSubjects.some(
+      (s) =>
+        !s ||
+        typeof s.kind !== "string" ||
+        typeof s.name !== "string" ||
+        (s.namespace !== undefined && typeof s.namespace !== "string"),
+    )
+  ) {
+    return null
+  }
+  return {
+    roleRefKind,
+    roleRefName,
+    subjects: rawSubjects as ReadonlyArray<{ kind: string; name: string; namespace?: string }>,
+  }
 }
 
 // --- Mapping helpers ---
@@ -542,9 +580,10 @@ function configAuditMatcher(
   kind: string,
   name: string,
   deploymentOwners?: readonly string[],
+  liveBinding?: LiveRbacBindingRef | null,
 ): AcceptanceMatcher {
   return (checkId: string) => {
-    const match = matchConfigAuditException(namespace, kind, name, checkId, deploymentOwners)
+    const match = matchConfigAuditException(namespace, kind, name, checkId, deploymentOwners, liveBinding)
     if (!match) return { accepted: false }
     return {
       accepted: true,
@@ -579,6 +618,7 @@ function resolveConfigAuditResourceName(item: RawAuditReport): string {
 function classifyConfigAuditItem(
   item: RawAuditReport,
   deploymentOwners?: readonly string[],
+  liveBinding?: LiveRbacBindingRef | null,
 ): {
   row: ConfigAuditRow
   matcher: AcceptanceMatcher
@@ -588,7 +628,7 @@ function classifyConfigAuditItem(
   const name = resolveConfigAuditResourceName(item)
   const namespace = item.metadata.namespace ?? ""
   const scopeField = namespace === "" ? { scope: "cluster" as const } : { scope: "namespace" as const }
-  const matcher = configAuditMatcher(namespace, kind, name, deploymentOwners)
+  const matcher = configAuditMatcher(namespace, kind, name, deploymentOwners, liveBinding)
 
   const { summary, actionableSummary, acceptedSummary, matchedClasses, matchedRuleIds, totalsMatchSummary } =
     splitSummariesByChecks(item.report.checks ?? [], item.report.summary, matcher)
@@ -882,6 +922,37 @@ interface ConfigAuditListWithMeta {
   partialSources: string[]
 }
 
+function buildRoleBindingMap(items: ReadonlyArray<RawRbacBinding>): Map<string, RawRbacBinding> {
+  const map = new Map<string, RawRbacBinding>()
+  for (const item of items) {
+    const ns = item.metadata?.namespace
+    const name = item.metadata?.name
+    if (typeof ns === "string" && ns.length > 0 && typeof name === "string" && name.length > 0) {
+      map.set(`${ns}/${name}`, item)
+    }
+  }
+  return map
+}
+
+async function fetchRoleBindingMap(): Promise<Map<string, RawRbacBinding> | null> {
+  const res = await tryComplianceK8sListPaged<RawRbacBinding>("/apis/rbac.authorization.k8s.io/v1/rolebindings")
+  if (!res.ok) {
+    console.warn("[compliance] failed to list RoleBindings, keeping RoleBinding findings actionable:", res.error)
+    return null
+  }
+  return buildRoleBindingMap(res.data.items ?? [])
+}
+
+function resolveLiveRoleBinding(
+  rbMap: ReadonlyMap<string, RawRbacBinding> | null | undefined,
+  namespace: string,
+  kind: string,
+  name: string,
+): LiveRbacBindingRef | null {
+  if (kind !== "RoleBinding" || !rbMap) return null
+  return extractLiveRbacBindingRef(rbMap.get(`${namespace}/${name}`))
+}
+
 // D-CONFIG-AUDIT-CLUSTER-SCOPE: Fetch ClusterConfigAuditReports alongside namespaced
 // ConfigAuditReports so cluster-scoped findings (e.g. ClusterRoleBinding KSV111/KSV122)
 // appear in the Config Audit list, counters, summary totals, and KISA CFG-01. Either list
@@ -903,7 +974,7 @@ async function fetchConfigAuditListWithMeta(): Promise<ConfigAuditListWithMeta> 
     throw new ComplianceDataUnavailableError("configAudit", msg)
   }
 
-  const rsMap = await fetchReplicaSetMap()
+  const [rsMap, rbMap] = await Promise.all([fetchReplicaSetMap(), fetchRoleBindingMap()])
   const missingReplicaSets: string[] = []
   const rows: ConfigAuditRow[] = []
   const matchedRuleIds = new Set<string>()
@@ -921,7 +992,13 @@ async function fetchConfigAuditListWithMeta(): Promise<ConfigAuditListWithMeta> 
       continue
     }
     keptItems.push(item)
-    const classified = classifyConfigAuditItem(item, rsState.deploymentOwners)
+    const liveBinding = resolveLiveRoleBinding(
+      rbMap,
+      item.metadata.namespace ?? "",
+      resolveConfigAuditResourceKind(item),
+      resolveConfigAuditResourceName(item),
+    )
+    const classified = classifyConfigAuditItem(item, rsState.deploymentOwners, liveBinding)
     rows.push(classified.row)
     for (const id of classified.matchedRuleIds) matchedRuleIds.add(id)
   }
@@ -931,6 +1008,9 @@ async function fetchConfigAuditListWithMeta(): Promise<ConfigAuditListWithMeta> 
     )
   }
   const { newest, oldest } = extractTimestampRange(keptItems)
+  const partialSources: string[] = []
+  if (rsMap === null) partialSources.push("replicasets")
+  if (rbMap === null) partialSources.push("rolebindings")
   return {
     rows,
     matchedRuleIds,
@@ -938,8 +1018,8 @@ async function fetchConfigAuditListWithMeta(): Promise<ConfigAuditListWithMeta> 
     droppedSummary,
     lastUpdated: newest,
     oldestUpdated: oldest,
-    partial: rsMap === null,
-    partialSources: rsMap === null ? ["replicasets"] : [],
+    partial: partialSources.length > 0,
+    partialSources,
   }
 }
 
@@ -996,7 +1076,10 @@ export async function getConfigAuditDetail(
     throw new ComplianceDataUnavailableError("configAudit", msg)
   }
 
-  const rsMap = await fetchReplicaSetMap()
+  const [rsMap, rbMap] = await Promise.all([
+    fetchReplicaSetMap(),
+    kind === "RoleBinding" ? fetchRoleBindingMap() : Promise.resolve(undefined),
+  ])
   const scopedItems = scope === "cluster" ? (clustered.items ?? []) : (namespaced.items ?? [])
   const matchedItems = scopedItems.filter((i) => {
     const rNamespace = i.metadata.namespace ?? ""
@@ -1033,12 +1116,13 @@ export async function getConfigAuditDetail(
   }
 
   const { item, rsState } = activeMatches[0]
-  const { row, matcher } = classifyConfigAuditItem(item, rsState.deploymentOwners)
+  const liveBinding = resolveLiveRoleBinding(rbMap, namespace, kind, name)
+  const { row, matcher } = classifyConfigAuditItem(item, rsState.deploymentOwners, liveBinding)
   const detail: ConfigAuditDetail = {
     ...row,
     checks: mapChecks(item.report.checks ?? [], matcher),
   }
-  if (rsMap !== null) {
+  if (rsMap !== null && rbMap !== null) {
     await cacheSet(cacheKey, detail, cacheTtl("complianceConfigAuditDetail"))
   }
   return detail
@@ -1300,8 +1384,12 @@ function buildReportTargetMap(
     const reportName = item.metadata.name
     if (!ns || !reportName) continue
     const labels = item.metadata.labels ?? {}
-    const kind = labels["trivy-operator.resource.kind"]
-    const name = labels["trivy-operator.resource.name"]
+    const ownerRefs = item.metadata.ownerReferences ?? []
+    const kind = labels["trivy-operator.resource.kind"] ?? ownerRefs[0]?.kind
+    const name =
+      ownerRefs[0]?.name ??
+      labels["trivy-operator.resource.name"] ??
+      item.metadata.annotations?.["trivy-operator.resource.name"]
     if (!kind || !WORKLOAD_TARGET_KINDS.has(kind) || !name) continue
     map.set(`${ns}/${reportName}`, { namespace: ns, kind, name })
   }
@@ -1364,6 +1452,7 @@ function classifyFrameworkCheck(
   reportTargetMap: ReadonlyMap<string, ParsedComplianceTarget>,
   missingReplicaSets: Set<string>,
   crbMap: ReadonlyMap<string, RawClusterRoleBinding> | null,
+  rbMap: ReadonlyMap<string, RawRbacBinding> | null,
 ): FrameworkCheckDisposition {
   const rawTarget = typeof check.target === "string" ? check.target : ""
   const resolved = reportTargetMap.get(rawTarget) ?? parseComplianceTarget(rawTarget)
@@ -1387,7 +1476,8 @@ function classifyFrameworkCheck(
       if (rsState.drop) return { status: "dropped" }
       deploymentOwners = rsState.deploymentOwners
     }
-    const matcher = configAuditMatcher(resolved.namespace, resolved.kind, resolved.name, deploymentOwners)
+    const liveBinding = resolveLiveRoleBinding(rbMap, resolved.namespace, resolved.kind, resolved.name)
+    const matcher = configAuditMatcher(resolved.namespace, resolved.kind, resolved.name, deploymentOwners, liveBinding)
     const ann = matcher(checkId)
     if (!ann.accepted) return { status: "actionable" }
     return { status: "accepted", scope: scopeForAcceptedClass(ann.acceptedClass) }
@@ -1406,25 +1496,15 @@ function classifyFrameworkCheck(
     if (!crbMap) return { status: "actionable" }
     const liveBinding = crbMap.get(resolved.name)
     if (!liveBinding) return { status: "actionable" }
-    const roleRefKind = liveBinding.roleRef?.kind
-    const roleRefName = liveBinding.roleRef?.name
-    if (typeof roleRefKind !== "string" || typeof roleRefName !== "string") {
-      return { status: "actionable" }
-    }
-    if (liveBinding.subjects !== undefined && !Array.isArray(liveBinding.subjects)) {
-      return { status: "actionable" }
-    }
-    const rawSubjects = liveBinding.subjects ?? []
-    if (rawSubjects.some((s) => !s || typeof s.kind !== "string" || typeof s.name !== "string")) {
-      return { status: "actionable" }
-    }
+    const bindingRef = extractLiveRbacBindingRef(liveBinding)
+    if (!bindingRef) return { status: "actionable" }
     const match = matchRbacBindingException({
       kind: "ClusterRoleBinding",
       namespace: "",
       name: resolved.name,
-      roleRefKind,
-      roleRefName,
-      subjects: rawSubjects as ReadonlyArray<{ kind: string; name: string; namespace?: string }>,
+      roleRefKind: bindingRef.roleRefKind,
+      roleRefName: bindingRef.roleRefName,
+      subjects: bindingRef.subjects,
       checkIds: [checkId],
       labels: liveBinding.metadata?.labels,
       annotations: liveBinding.metadata?.annotations,
@@ -1593,6 +1673,7 @@ function buildFrameworkEvalContext(opts: {
   benchmarkCmRes: TryFetchResult<RawConfigMapList>
   rsOk: boolean
   crbOk: boolean
+  rbOk: boolean
 }): FrameworkEvalContext {
   const {
     configRes,
@@ -1607,11 +1688,13 @@ function buildFrameworkEvalContext(opts: {
     benchmarkCmRes,
     rsOk,
     crbOk,
+    rbOk,
   } = opts
 
   const failedAuxSources: string[] = []
   if (!rsOk) failedAuxSources.push("replicasets")
   if (!crbOk) failedAuxSources.push("clusterrolebindings")
+  if (!rbOk) failedAuxSources.push("rolebindings")
   if (!configRes.ok) failedAuxSources.push("configauditreports")
   if (!configClusterRes.ok) failedAuxSources.push("clusterconfigauditreports")
   if (!rbacNsRes.ok) failedAuxSources.push("rbacassessmentreports")
@@ -2500,6 +2583,7 @@ function buildComplianceFrameworkData(
   missingReplicaSets: Set<string>,
   evalCtx: FrameworkEvalContext,
   crbMap: ReadonlyMap<string, RawClusterRoleBinding> | null,
+  rbMap: ReadonlyMap<string, RawRbacBinding> | null,
 ): { summary: ComplianceFramework; detail: ComplianceFrameworkDetail } {
   const passCount = item.status?.summary?.passCount ?? 0
   const rawSummaryFailCount = item.status?.summary?.failCount ?? 0
@@ -2552,7 +2636,7 @@ function buildComplianceFrameworkData(
 
     for (const failure of controlEvidenceFailures(evidenceSpec, evalCtx)) {
       ctrlFail++
-      const disp = classifyFrameworkCheck(failure, rsMap, reportTargetMap, missingReplicaSets, crbMap)
+      const disp = classifyFrameworkCheck(failure, rsMap, reportTargetMap, missingReplicaSets, crbMap, rbMap)
       if (disp.status === "accepted") {
         acceptedFailCount++
         scopes.add(disp.scope)
@@ -2644,6 +2728,7 @@ function buildComplianceFrameworkData(
           reportTargetMap,
           missingReplicaSets,
           crbMap,
+          rbMap,
         ),
       liveOutcome?.state === "failed"
         ? new Set(controlEvidenceFailures(specControlMap.get(ctrl.id), evalCtx).map((f) => f.target))
@@ -2729,6 +2814,7 @@ async function fetchFrameworkContext(): Promise<{
   list: RawComplianceList
   rsMap: Map<string, ReplicaSetSummary> | null
   crbMap: Map<string, RawClusterRoleBinding> | null
+  rbMap: Map<string, RawRbacBinding> | null
   reportTargetMap: Map<string, ParsedComplianceTarget>
   evalCtx: FrameworkEvalContext
 }> {
@@ -2745,6 +2831,7 @@ async function fetchFrameworkContext(): Promise<{
   const [
     rsMap,
     crbRes,
+    rbRes,
     configRes,
     configClusterRes,
     rbacNsRes,
@@ -2758,6 +2845,7 @@ async function fetchFrameworkContext(): Promise<{
   ] = await Promise.all([
     fetchReplicaSetMap(),
     tryComplianceK8sListPaged<RawClusterRoleBinding>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"),
+    tryComplianceK8sListPaged<RawRbacBinding>("/apis/rbac.authorization.k8s.io/v1/rolebindings"),
     tryComplianceK8sListPaged<RawAuditReport>("/apis/aquasecurity.github.io/v1alpha1/configauditreports"),
     tryComplianceK8sListPaged<RawAuditReport>("/apis/aquasecurity.github.io/v1alpha1/clusterconfigauditreports"),
     tryComplianceK8sListPaged<RawAuditReport>("/apis/aquasecurity.github.io/v1alpha1/rbacassessmentreports"),
@@ -2780,6 +2868,7 @@ async function fetchFrameworkContext(): Promise<{
       }
     }
   }
+  const rbMap = rbRes.ok ? buildRoleBindingMap(rbRes.data.items ?? []) : null
 
   const evalCtx = buildFrameworkEvalContext({
     configRes,
@@ -2794,6 +2883,7 @@ async function fetchFrameworkContext(): Promise<{
     benchmarkCmRes,
     rsOk: rsMap !== null,
     crbOk: crbRes.ok,
+    rbOk: rbRes.ok,
   })
 
   // D-LIVE-CONTROLS: lists for the portal-side controls. Each list fails independently; a failed or
@@ -2818,6 +2908,7 @@ async function fetchFrameworkContext(): Promise<{
     list,
     rsMap,
     crbMap,
+    rbMap,
     reportTargetMap: buildReportTargetMap(
       configRes.ok ? configRes.data.items ?? [] : [],
       configClusterRes.ok ? configClusterRes.data.items ?? [] : [],
@@ -2841,10 +2932,10 @@ interface FrameworksWithMeta {
 }
 
 async function fetchComplianceFrameworksWithMeta(): Promise<FrameworksWithMeta> {
-  const { list, rsMap, crbMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
+  const { list, rsMap, crbMap, rbMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
   const missingReplicaSets = new Set<string>()
   const frameworks: ComplianceFramework[] = (list.items ?? []).map(
-    (item) => buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx, crbMap).summary,
+    (item) => buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx, crbMap, rbMap).summary,
   )
   if (missingReplicaSets.size > 0) {
     console.warn(
@@ -2895,12 +2986,12 @@ export async function getComplianceFrameworkDetail(
   if (cached) return cached
 
   try {
-    const { list, rsMap, crbMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
+    const { list, rsMap, crbMap, rbMap, reportTargetMap, evalCtx } = await fetchFrameworkContext()
     const item = (list.items ?? []).find((i) => i.spec.compliance.id === id)
     if (!item) return null
 
     const missingReplicaSets = new Set<string>()
-    const { detail } = buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx, crbMap)
+    const { detail } = buildComplianceFrameworkData(item, rsMap, reportTargetMap, missingReplicaSets, evalCtx, crbMap, rbMap)
     if (missingReplicaSets.size > 0) {
       console.warn(
         `[compliance] ReplicaSet(s) missing from cluster list, keeping framework checks fail-safe: ${Array.from(missingReplicaSets).join(", ")}`,

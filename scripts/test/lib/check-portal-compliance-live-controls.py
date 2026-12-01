@@ -252,6 +252,12 @@ def check(t: dict[str, str]) -> list[str]:
     anon_checks = by_target.get(("kube-public", "RoleBinding", "kubeadm:bootstrap-signer-clusterinfo"), set())
     if anon_checks != {"KSV122"}:
         errors.append(f"D-KUBEADM-CLUSTERINFO-ANON must accept exactly KSV122, found {sorted(anon_checks)}")
+    anon_rule = next(
+        (r for r in rules if r["namespace"] == "kube-public" and r["kind"] == "RoleBinding" and r["name"] == "kubeadm:bootstrap-signer-clusterinfo"),
+        None,
+    )
+    if not anon_rule or anon_rule.get("roleRef") != {"kind": "Role", "name": "kubeadm:bootstrap-signer-clusterinfo"} or anon_rule.get("subjects") != [{"kind": "User", "name": "system:anonymous"}]:
+        errors.append("D-KUBEADM-CLUSTERINFO-ANON must pin exact roleRef Role/kubeadm:bootstrap-signer-clusterinfo and subjects [User/system:anonymous]")
     new_rules = [r for r in rules if r["reviewedAt"] == "2026-12-01"]
     if len(new_rules) != 40:
         errors.append(f"expected 40 exact rules reviewed 2026-12-01, found {len(new_rules)}")
@@ -333,7 +339,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("live counted in no-failure bucket", "compliance", "c.testedByLive !== true", "true"),
     ("tested count loses live", "compliance", "(c.testedByBenchmark === true || c.testedByReport === true || c.testedByLive === true)", "(c.testedByBenchmark === true || c.testedByReport === true)"),
     ("effective numerator changed", "compliance", "evaluatedPassCount + acceptedFailCount + droppedFailCount - unaccountedFailTotal", "evaluatedPassCount + acceptedFailCount + droppedFailCount + 1 - unaccountedFailTotal"),
-    ("Service dropped from acceptance targets", "compliance", '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n  "RoleBinding",\n])\nconst RBAC_TARGET_KINDS', '"LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS'),
+    ("Service and RoleBinding dropped from acceptance targets", "compliance", '"Service",\n  "LimitRange",\n  "ResourceQuota",\n  "Namespace",\n  "RoleBinding",\n])\nconst RBAC_TARGET_KINDS', '"LimitRange",\n  "ResourceQuota",\n  "Namespace",\n])\nconst RBAC_TARGET_KINDS'),
     ("NSA 6.0 map shortened", "bench", '"4.1.5", "4.1.6"]', '"4.1.5"]'),
     ("NSA 8.0 map changed", "bench", '"8.0": ["3.2.1"]', '"8.0": ["3.2.2"]'),
     ("missing record no longer leaves control unchanged", "bench", "if (!ev) return control", "if (!ev) continue"),
@@ -403,13 +409,15 @@ def extra_mutations(base: dict[str, str]) -> list[tuple[str, dict[str, str]]]:
     m6["rules"] = json.dumps(d6)
     out.append(("kube-system Namespace acceptance removed", m6))
     anon = "configAudit:kube-public:RoleBinding:kubeadm:bootstrap-signer-clusterinfo:ksv122-anonymous"
-    # D-KUBEADM-CLUSTERINFO-ANON must stay exactly one namespace + name + check; each widening is rejected.
+    # D-KUBEADM-CLUSTERINFO-ANON must stay exactly one namespace + name + roleRef + subjects + check; each widening is rejected.
     for label, edit in (
         ("ksv122 acceptance removed", None),
         ("ksv122 namespace dropped", ("namespace", "")),
         ("ksv122 name widened to pattern", ("name", "kubeadm:*")),
         ("ksv122 extra check KSV123", ("checks", ["KSV122", "KSV123"])),
         ("ksv122 moved to another namespace", ("namespace", "default")),
+        ("ksv122 roleRef widened", ("roleRef", {"kind": "Role", "name": "other"})),
+        ("ksv122 extra subject added", ("subjects", [{"kind": "User", "name": "system:anonymous"}, {"kind": "Group", "name": "system:unauthenticated"}])),
     ):
         dm = copy.deepcopy(data)
         if edit is None:

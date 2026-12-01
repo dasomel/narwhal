@@ -25,7 +25,9 @@ import {
   getConfigAuditList,
   getInfraAuditList,
   getRbacAuditList,
+  parseComplianceTarget,
 } from "./compliance"
+import { ACCEPTED_CONFIG_AUDIT_RULES } from "./compliance-accepted"
 import { cacheKeys } from "./cache-keys"
 
 const prefix = "/apis/aquasecurity.github.io/v1alpha1/"
@@ -1044,4 +1046,162 @@ it("D-P2-4 summary exposes unmatched rule targets and excludes failed report fam
   const unavailable = await getComplianceSummary()
   expect(unavailable.sources?.rbac.status).toBe("unavailable")
   expect(unavailable.unusedAcceptanceRules!.some((r) => r.domain === "rbac")).toBe(false)
+})
+
+it("D-KUBEADM-CLUSTERINFO-ANON-PIN: accepts kube-public RoleBinding KSV122 via ownerReferences[0].name across Config Audit and framework paths only when live roleRef and subjects match", async () => {
+  const rbPath = "/apis/rbac.authorization.k8s.io/v1/rolebindings"
+  const rule = ACCEPTED_CONFIG_AUDIT_RULES.find(
+    (r) =>
+      r.namespace === "kube-public" &&
+      r.kind === "RoleBinding" &&
+      r.name === "kubeadm:bootstrap-signer-clusterinfo",
+  )!
+  expect(rule.roleRef).toBeDefined()
+  expect(rule.subjects).toBeDefined()
+
+  // parseComplianceTarget preserves colons in RoleBinding names (framework fallback path).
+  expect(parseComplianceTarget(`${rule.namespace}/rolebinding-${rule.name}`)).toEqual({
+    namespace: rule.namespace,
+    kind: "RoleBinding",
+    name: rule.name,
+  })
+
+  // Live-report shape: trivy-operator.resource.name label is ABSENT; name resolves via ownerReferences[0].name.
+  const liveReport = {
+    metadata: {
+      name: "rolebinding-55794d787c",
+      namespace: rule.namespace,
+      creationTimestamp: "2026-12-01T00:00:00Z",
+      labels: {
+        "trivy-operator.resource.kind": "RoleBinding",
+        "trivy-operator.resource.name-hash": "55794d787c",
+      },
+      ownerReferences: [{ kind: "RoleBinding", name: rule.name }],
+    },
+    report: {
+      summary: { criticalCount: 1, highCount: 0, mediumCount: 0, lowCount: 0 },
+      checks: [{ checkID: "AVD-KSV-0122", success: false, severity: "CRITICAL", title: "Anonymous user access binding" }],
+    },
+  }
+
+  const setupLive = (rbItems: unknown[], failPath?: string) => {
+    const routes = setup(["AVD-KSV-0122"], failPath)
+    routes[auxiliary[2]] = {
+      data: { "trivy.supportedConfigAuditKinds": "Workload,Role,ClusterRole,RoleBinding,ClusterRoleBinding" },
+    }
+    routes[prefix + "configauditreports"] = { items: [liveReport] }
+    routes[rbPath] = { items: rbItems }
+    return routes
+  }
+
+  // 1) Exact subjects + exact roleRef -> accepted across Config Audit list, detail, summary, and framework path.
+  setupLive([
+    {
+      metadata: { namespace: rule.namespace, name: rule.name },
+      roleRef: { kind: rule.roleRef!.kind, name: rule.roleRef!.name },
+      subjects: rule.subjects!.map((s) => ({ kind: s.kind, name: s.name, ...(s.namespace ? { namespace: s.namespace } : {}) })),
+    },
+  ])
+  const listAccepted = await getConfigAuditList()
+  expect(listAccepted).toHaveLength(1)
+  expect(listAccepted[0]).toMatchObject({
+    namespace: rule.namespace,
+    kind: "RoleBinding",
+    name: rule.name,
+    accepted: true,
+    actionableSummary: { Critical: 0, High: 0, Medium: 0, Low: 0 },
+    acceptedSummary: { Critical: 1, High: 0, Medium: 0, Low: 0 },
+  })
+  const detailAccepted = await getConfigAuditDetail("namespace", rule.namespace, "RoleBinding", rule.name)
+  expect(detailAccepted).toMatchObject({ accepted: true, name: rule.name })
+  expect(detailAccepted!.checks[0]).toMatchObject({ id: "AVD-KSV-0122", accepted: true, acceptedRuleId: rule.id })
+  const summaryAccepted = await getComplianceSummary()
+  expect(summaryAccepted.totalConfigAuditFailures.Critical).toBe(0)
+  expect(summaryAccepted.unusedAcceptanceRules).not.toContainEqual(expect.objectContaining({ id: rule.id }))
+  const fwAccepted = await getComplianceFrameworkDetail("experiment")
+  expect(fwAccepted!.controls[0]).toMatchObject({
+    evaluationState: "failed",
+    failCount: 1,
+    acceptedFailCount: 1,
+    actionableFailCount: 0,
+    accepted: true,
+  })
+
+  // 2) Extra subject Group system:unauthenticated -> stays actionable on Config Audit + framework paths.
+  cache.clear()
+  setupLive([
+    {
+      metadata: { namespace: rule.namespace, name: rule.name },
+      roleRef: { kind: rule.roleRef!.kind, name: rule.roleRef!.name },
+      subjects: [...rule.subjects!, { kind: "Group", name: "system:unauthenticated" }],
+    },
+  ])
+  const listExtra = await getConfigAuditList()
+  expect(listExtra[0]).toMatchObject({
+    name: rule.name,
+    accepted: false,
+    actionableSummary: { Critical: 1, High: 0, Medium: 0, Low: 0 },
+  })
+  const detailExtra = await getConfigAuditDetail("namespace", rule.namespace, "RoleBinding", rule.name)
+  expect(detailExtra!.checks[0]).toMatchObject({ id: "AVD-KSV-0122", accepted: false })
+  const fwExtra = await getComplianceFrameworkDetail("experiment")
+  expect(fwExtra!.controls[0]).toMatchObject({
+    evaluationState: "failed",
+    failCount: 1,
+    acceptedFailCount: 0,
+    actionableFailCount: 1,
+    accepted: false,
+  })
+
+  // 3) Different roleRef -> stays actionable on Config Audit + framework paths.
+  cache.clear()
+  setupLive([
+    {
+      metadata: { namespace: rule.namespace, name: rule.name },
+      roleRef: { kind: "ClusterRole", name: "view" },
+      subjects: rule.subjects!,
+    },
+  ])
+  const listBadRole = await getConfigAuditList()
+  expect(listBadRole[0]).toMatchObject({
+    name: rule.name,
+    accepted: false,
+    actionableSummary: { Critical: 1, High: 0, Medium: 0, Low: 0 },
+  })
+  const detailBadRole = await getConfigAuditDetail("namespace", rule.namespace, "RoleBinding", rule.name)
+  expect(detailBadRole!.checks[0]).toMatchObject({ id: "AVD-KSV-0122", accepted: false })
+  const fwBadRole = await getComplianceFrameworkDetail("experiment")
+  expect(fwBadRole!.controls[0]).toMatchObject({
+    evaluationState: "failed",
+    failCount: 1,
+    acceptedFailCount: 0,
+    actionableFailCount: 1,
+    accepted: false,
+  })
+
+  // 4) Unreadable RoleBindings (403) -> stays actionable fail-closed, marks partial/coverageUnknown, and skips cache.
+  cache.clear()
+  setupLive([], rbPath)
+  const list403 = await getConfigAuditList()
+  expect(list403[0]).toMatchObject({
+    name: rule.name,
+    accepted: false,
+    actionableSummary: { Critical: 1, High: 0, Medium: 0, Low: 0 },
+  })
+  const detail403 = await getConfigAuditDetail("namespace", rule.namespace, "RoleBinding", rule.name)
+  expect(detail403!.checks[0]).toMatchObject({ id: "AVD-KSV-0122", accepted: false })
+  const summary403 = await getComplianceSummary()
+  expect(summary403.sources?.configAudit.partial).toBe(true)
+  expect(summary403.sources?.configAudit.partialSources).toContain("rolebindings")
+  expect(summary403.totalConfigAuditFailures.Critical).toBe(1)
+  const fw403 = await getComplianceFrameworkDetail("experiment")
+  expect(fw403!.coverageUnknown).toBe(true)
+  expect(fw403!.controls[0]).toMatchObject({
+    evaluationState: "failed",
+    failCount: 1,
+    acceptedFailCount: 0,
+    actionableFailCount: 1,
+    accepted: false,
+  })
+  expect(cache.size).toBe(0)
 })

@@ -9,9 +9,13 @@
 
 ## [Unreleased]
 
+### 변경
+
+- **`kubeadm:bootstrap-signer-clusterinfo` `KSV122` 수용에 라이브 `roleRef`와 `subjects` 고정 (`D-KUBEADM-CLUSTERINFO-ANON-PIN`):** `src/data/compliance-acceptance-rules.json` · `src/lib/compliance-acceptance.ts` · `src/lib/compliance-accepted.ts`의 `configAudit` `RoleBinding` 규칙이 정확한 `roleRef`(`Role/kubeadm:bootstrap-signer-clusterinfo`)와 `subjects`(`[User/system:anonymous]`)를 필수로 요구하며, `src/lib/compliance.ts`가 Config Audit 목록·상세·요약 및 프레임워크 경로 전반에서 라이브 `/apis/rbac.authorization.k8s.io/v1/rolebindings`(`ClusterRole/narwhal-portal`에 이미 읽기 권한 부여됨, RBAC 변경 없음)와 대조해 조회 실패나 변경 시 조치 대상으로 fail-closed 처리한다. 또한 `buildReportTargetMap`이 네임스페이스 `ConfigAuditReport`의 `ownerReferences[0].name` 폴백을 지원하고, EN/KO `kubeadmClusterInfoAnonymous` 사유에 조인 창 동안의 `jws-kubeconfig-<token-id>` 서명 포함 사실을 반영했다.
+
 ## [1.1.41] - 2026-12-01
 
-### Added
+### 추가
 
 - Compliance: `kube-public/RoleBinding/kubeadm:bootstrap-signer-clusterinfo`의 `AVD-KSV-0122`(익명 사용자 접근 바인딩)를 정확 수용으로 추가(`D-KUBEADM-CLUSTERINFO-ANON`). 이 바인딩은 `system:anonymous`에 ConfigMap `cluster-info` 하나에 대한 `get`만 허용하며 kubeadm 토큰 디스커버리에 필요하다. 근본 해결(파일 기반 디스커버리)은 클러스터 토폴로지 변경이다. Config Audit 수용 규칙과 프레임워크 대상 경로가 `RoleBinding` 종류를 지원하며, 다른 이름·네임스페이스·점검은 계속 조치 대상으로 남는다. (#888)
 

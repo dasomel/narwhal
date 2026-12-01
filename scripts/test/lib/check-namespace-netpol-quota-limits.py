@@ -63,7 +63,7 @@ COMPUTE_MEASURED = {
     "istio-system": ((250, 420, 12000, 2816), (0, 0, 0, 0)), "monitoring": ((915, 2848, 16400, 8192), _JOB),
     "nfs-quota-agent": ((50, 64, 100, 128), (0, 0, 0, 0)), "platform-system": ((1025, 1664, 9600, 6016), _JOB),
     "security-system": ((350, 1160, 1700, 3200), (2470, 4288, 66700, 48128)),
-    "storage": ((355, 1008, 17950, 4256), (530, 896, 20500, 9920)),
+    "storage": ((355, 1008, 17950, 4768), (530, 896, 20500, 9920)),
 }
 # D-QUOTA-MAX-NODES: DaemonSet pods land on every node, so a quota sized on the 1-node measurement breaks
 # the extra nodes. MAX_NODES = master_count <= 5 + worker_count <= 10 (csp/kakao-cloud/terraform/variables.tf:38,49);
@@ -498,6 +498,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("security-system limits.memory ignores scan Job bursts", QUOTAS, "limits.memory: 75Gi", "limits.memory: 7Gi"),
     ("security-system limits.cpu ignores scan Job bursts", QUOTAS, 'limits.cpu: "96"', 'limits.cpu: "4"'),
     ("storage limits.cpu ignores maintenance Job bursts", QUOTAS, 'limits.cpu: "79"', 'limits.cpu: "36"'),
+    ("storage limits.memory reverts below 15-node need after s3 1Gi", QUOTAS, "limits.memory: 32Gi", "limits.memory: 31Gi"),
     ("platform-system requests.cpu back to 2", QUOTAS, '    requests.cpu: "4"\n    requests.memory: 6Gi', '    requests.cpu: "2"\n    requests.memory: 6Gi'),
     ("istio-system limits.memory sized for one node (ha/Kakao DaemonSets rejected)", QUOTAS, "limits.memory: 44Gi", "limits.memory: 7Gi"),
     ("istio-system limits.cpu sized for one node", QUOTAS, 'limits.cpu: "165"', 'limits.cpu: "30"'),

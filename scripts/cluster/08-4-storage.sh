@@ -136,12 +136,21 @@ s3:
     runAsGroup: 10100
     fsGroup: 10100
     fsGroupChangePolicy: OnRootMismatch
+  # D-SEAWEEDFS-S3-OOM (2026-12-01): mirrors gitops/charts/narwhal-apps/templates/seaweedfs.yaml.
+  # 2026-11-29 cgroup OOMKilled (anon-rss 507Mi vs 512Mi limit) during velero-daily-full harbor-registry
+  # PVB (12.26GB, 35-93 MB/s; 7d p95 81Mi, max 458Mi, 12-01 439Mi) with unlimited upload buffers and no
+  # GOMEMLIMIT. Cost: +512Mi limit ceiling (storage quota 31Gi->32Gi), bounded upload concurrency.
+  # Escape hatch: revert limits.memory to 512Mi and remove extraArgs/extraEnvironmentVars.
+  extraArgs:
+    - "-concurrentUploadLimitMB=128"
+  extraEnvironmentVars:
+    GOMEMLIMIT: "896MiB"
   resources:
     requests:
       cpu: 25m
       memory: 96Mi
     limits:
-      memory: 512Mi
+      memory: 1Gi
   extraVolumes: |
     - name: tmp
       emptyDir: {}

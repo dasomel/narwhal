@@ -200,12 +200,24 @@ spec:
           # remove this and the ignoreDifferences entry below.
           podAnnotations:
             narwhal.io/s3-config-source: seaweedfs-s3-config
+          # D-SEAWEEDFS-S3-OOM (2026-12-01): seaweedfs-s3 cgroup-OOMKilled on 2026-11-29 02:01:42Z
+          # (CONSTRAINT_MEMCG, anon-rss 507Mi vs 512Mi limit) during velero-daily-full PodVolumeBackup
+          # of devtools/harbor-registry (12.26GB, 35-93 MB/s; 7d s3 working set p95 81Mi, max 458Mi,
+          # 12-01 439Mi = 86% of limit) while weed s3 ran with -concurrentUploadLimitMB=0 (unlimited)
+          # and no GOMEMLIMIT. Raise limit 512Mi -> 1Gi (keep 25m/96Mi requests), cap concurrent upload
+          # buffering at 128MB, and set GOMEMLIMIT=896MiB (< 1Gi) so Go GC collects before cgroup OOM.
+          # Cost: +512Mi memory limit ceiling (storage quota 31Gi -> 32Gi), bounded S3 upload concurrency.
+          # Escape hatch: revert limits.memory to 512Mi and remove extraArgs/extraEnvironmentVars.
+          extraArgs:
+            - "-concurrentUploadLimitMB=128"
+          extraEnvironmentVars:
+            GOMEMLIMIT: "896MiB"
           resources:
             requests:
               cpu: 25m
               memory: 96Mi
             limits:
-              memory: 512Mi
+              memory: 1Gi
           containerSecurityContext:
             enabled: true
             allowPrivilegeEscalation: false

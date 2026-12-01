@@ -537,7 +537,7 @@ metadata:
     app.kubernetes.io/managed-by: narwhal-gitops
 spec:
   # Measured 2026-12-01: pods 39, services 11, configmaps 10, secrets 12, pvc 5, rc 0.
-  # Resident (effective pod, init containers and limit-less defaults included): requests 355m/1008Mi, limits 17950m/4256Mi.
+  # Resident (effective pod, init containers and limit-less defaults included): requests 355m/1008Mi, limits 17950m/4768Mi (incl. +512Mi for seaweedfs-s3 512Mi->1Gi, D-SEAWEEDFS-S3-OOM).
   # Burst budget: requests 530m/896Mi, limits 20500m/9920Mi.
   # DS1 (node-agent): requests 50m/128Mi, limits 500m/512Mi; no surge.
   # hard = 1.25 x (2 x (resident - DS1) + DS1 x MAX_NODES + surge + burst), MAX_NODES = 15, see the header.
@@ -545,7 +545,7 @@ spec:
     requests.cpu: "3"
     requests.memory: 6Gi
     limits.cpu: "79"
-    limits.memory: 31Gi
+    limits.memory: 32Gi
     pods: "120"
     services: "33"
     configmaps: "50"

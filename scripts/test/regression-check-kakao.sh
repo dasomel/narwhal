@@ -3425,8 +3425,8 @@ PYEOF'
   check R309 "VM disk growth guards: NodeDiskWriteRateHigh (>20 GB/day over 6h, workers only, runbook anchor; promtool cases), check-vm-disk.sh gap/abs/free thresholds and --strict, warn-only up.sh hook, runbook order data-check -> drain -> destroy; 10 mutations caught (D-VM-DISK-GUARD)" \
     python3 scripts/test/lib/check-vm-disk-guards.py --mutation-verify
   # 2026-11-06: node OOM during a Velero backup killed BestEffort weed (filer) and failed every PVB.
-  check R310 "backup storage path survives node memory pressure: seaweedfs master/volume/filer/s3 have cpu+memory requests and a memory limit (Burstable), velero-node-agent-config keeps podLabels and sets loadConcurrency.globalConfig=1 and podResources (D-sw-qos, D-datapath-qos)" \
-    python3 scripts/test/lib/check-backup-path-qos.py
+  check R310 "backup storage path survives node memory pressure: seaweedfs master/volume/filer/s3 have cpu+memory requests and a memory limit (Burstable, s3 >= 1Gi with -concurrentUploadLimitMB and GOMEMLIMIT < limit in GitOps + 08-4 parity), velero-node-agent-config keeps podLabels and sets loadConcurrency.globalConfig=1 and podResources; 15 mutations caught (D-sw-qos, D-datapath-qos, D-SEAWEEDFS-S3-OOM)" \
+    python3 scripts/test/lib/check-backup-path-qos.py --mutation-verify
   # 2026-11-06: prometheus, tempo and loki all landed on worker-3 (~5.3GiB allocatable); the kernel OOM killer took prometheus-0 16 times in ~3h, BestEffort loki before it.
   check R311 "loki and its loki-sc-rules sidecar have cpu+memory requests and a memory limit (Burstable); prometheus, tempo and loki carry preferred (not required) hostname pod anti-affinity against the other two, the loki term scoped by component so loki-canary does not match, chart soft podAntiAffinity disabled for prometheus; 7 mutations caught (D-MON-QOS-LOKI, D-MON-SPREAD)" \
     python3 scripts/test/lib/check-monitoring-spread.py --mutation-verify
@@ -3482,7 +3482,7 @@ PYEOF'
   # 2026-11-18 (D-MON-HARDENING): prometheus-stack, k8s-monitoring, loki resource requests/limits, readOnlyRootFilesystem, NET_RAW drop, and bootstrap parity
   check R360 "monitoring stack compliance hardening: prometheus-node-exporter, kube-state-metrics, prometheusOperator, alertmanager, grafana (main + sidecars) have resources and readOnlyRootFilesystem where safe; alloy-logs configReloader synchronized, NET_RAW dropped, /tmp mounted; loki sidecar limits.cpu set; bootstrap parity in 08-2; 21 mutations caught (D-MON-HARDENING)" \
     python3 scripts/test/lib/check-monitoring-hardening.py --mutation-verify
-  check R362 "Storage charts (seaweedfs, openbao, velero, velero-ui) compliance hardening (non-root, emptyDir logs/tmp and velero /home/cnb, readOnlyRootFilesystem, resources) and 08-4-storage.sh parity; 23 mutations caught" \
+  check R362 "Storage charts (seaweedfs, openbao, velero, velero-ui) compliance hardening (non-root, emptyDir logs/tmp and velero /home/cnb, readOnlyRootFilesystem, resources, s3 memory bounds) and 08-4-storage.sh parity; 30 mutations caught (D-SEAWEEDFS-S3-OOM)" \
     python3 scripts/test/lib/check-storage-hardening.py --mutation-verify
   # 2026-11-18 (D-NODE-HARDENING): harden-node-files.sh wired into provisioning path (02-init, 02-join-cp, 02-join-worker, 03-cni-install) with CNI wait on joins
   check R368 "Node file permission hardening (harden-node-files.sh) wired into provisioning path (02-init, 02-join-cp, 02-join-worker, 03-cni-install) non-fatally and idempotently with join CNI wait; 30 mutations + behavioural checks" \

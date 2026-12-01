@@ -3,8 +3,9 @@
 
 Verifies:
 1. gitops/charts/narwhal-apps/templates/trivy-operator.yaml:
-   - excludes only trivy-system (D-SCAN-KUBE-PUBLIC-LEASE: kube-public and kube-node-lease hold a
-     NetworkPolicy, so they are scanned); kube-system and istio-system are scanned in-operator.
+   - pins targetNamespaces to "" (all namespaces) and excludes only trivy-system
+     (D-SCAN-KUBE-PUBLIC-LEASE: kube-public and kube-node-lease hold a NetworkPolicy, so they
+     are scanned); kube-system and istio-system are scanned in-operator.
    - trivyOperator.excludeImages suppresses vulnerability scan Jobs for the 21 exact live
      system image repositories in kube-system/istio-system using `<registry>/<repo>:*`
      tag globs only (no `/*` org wildcards) and does NOT exclude shared/tenant repos
@@ -514,6 +515,11 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
         )
     vals = (src.get("helm") or {}).get("valuesObject") or {}
 
+    if "targetNamespaces" not in vals or vals["targetNamespaces"] != "":
+        errors.append(
+            f"trivy-operator.yaml targetNamespaces must be explicitly '' (all namespaces), got {vals.get('targetNamespaces')!r}"
+        )
+
     excl_ns = [ns.strip() for ns in str(vals.get("excludeNamespaces") or "").split(",") if ns.strip()]
     for must_scan in ("kube-system", "istio-system"):
         if must_scan in excl_ns:
@@ -683,6 +689,7 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
 
     for needle in (
         "D-SCAN-CONTROL-PLANE",
+        "D-SCAN-KUBE-PUBLIC-LEASE",
         "D-SCAN-SYSTEM-EXCLUDE-IMAGES",
         "D-SCAN-BINDINGS",
         "D-PSS-SPEC-CASE",
@@ -699,6 +706,8 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
     ):
         if needle not in scan_cov_body:
             errors.append(f"docs/common/compliance-hardening.md ## Scan coverage missing {needle!r}")
+    if "kube-public,kube-node-lease,trivy-system" in scan_cov_body:
+        errors.append("docs/common/compliance-hardening.md ## Scan coverage still claims kube-public,kube-node-lease are in excludeNamespaces")
 
     if "check R388 " not in texts["reg"] or "check-compliance-scan-coverage.py --mutation-verify" not in texts["reg"]:
         errors.append("scripts/test/regression-check-kakao.sh must wire R388 with --mutation-verify")
@@ -710,6 +719,7 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
+    ("narrow targetNamespaces to a list omitting kube-public", "trivy", '        targetNamespaces: ""\n', '        targetNamespaces:\n          - kube-system\n          - platform-system\n'),
     ("re-exclude kube-system", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "kube-system,trivy-system"'),
     ("re-exclude istio-system", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "trivy-system,istio-system"'),
     ("re-exclude kube-public", "trivy", 'excludeNamespaces: "trivy-system"', 'excludeNamespaces: "kube-public,trivy-system"'),
@@ -744,6 +754,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("revert oidc-ca.crt to 0644 in 02-join", "join_cp", "install -o root -g root -m 0600 /tmp/oidc-ca.crt", "install -o root -g root -m 0644 /tmp/oidc-ca.crt"),
     ("drop Scan coverage doc section", "doc", "\n## Scan coverage\n", "\n## Removed\n"),
     ("drop D2 portal SYSTEM_NAMESPACES interaction note", "doc", "classified `accepted/system` by the portal's `SYSTEM_NAMESPACES` blanket rule", "classified directly as actionable"),
+    ("stale excludeNamespaces list in Scan coverage doc", "doc", "keeping `trivy-system` only", "keeping `kube-public,kube-node-lease,trivy-system`"),
     ("drop R388 wiring", "reg", "check R388 ", "check R9999 "),
 ]
 

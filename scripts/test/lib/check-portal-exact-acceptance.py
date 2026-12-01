@@ -239,6 +239,9 @@ def main():
         data = json.loads(texts['data'])
         data['configAudit'][0][field] = value
         mutations.append((f'wildcard {field}', 'data', json.dumps(data)))
+    data_bad_kind = json.loads(texts['data'])
+    data_bad_kind['configAudit'][0]['kind'] = 'ClusterRoleBinding'
+    mutations.append(('configAudit invalid kind ClusterRoleBinding', 'data', json.dumps(data_bad_kind)))
     for selector in ('namePrefix', 'labels', 'nameRegex'):
         data = json.loads(texts['data'])
         data['rbac'][0][selector] = 'system:'
@@ -317,10 +320,14 @@ def main():
             mutated = copy.copy(texts)
             mutated[key] = value
             try:
-                caught = bool(check(mutated))
+                errs = check(mutated)
+                caught = bool(errs)
             except (KeyError, TypeError):
+                errs = []
                 caught = True
             assert caught, f'mutation survived: {name}'
+            if name == 'configAudit invalid kind ClusterRoleBinding':
+                assert errs == ['invalid workload kind'], f'unexpected errors for {name}: {errs}'
         print(f'PASS: R395 exact acceptance ({len(mutations)} mutations rejected)')
     else:
         print('PASS: R395 exact acceptance')

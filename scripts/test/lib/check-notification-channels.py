@@ -88,6 +88,7 @@ def alertmanager_paths(value, path=(), inherited=False):
 
 
 EMBEDDED_AM_KEYS = {'alertmanager.yaml', 'alertmanager.yml'}
+EMBEDDED_AM_KEY_RE = re.compile(r'^[ \t]*["\']?alertmanager\.ya?ml["\']?[ \t]*:')
 
 
 def check_embedded_alertmanager(rel_path: str, text: str):
@@ -138,8 +139,10 @@ def check_gitops_text(rel_path: str, text: str):
                 if not isinstance(doc.get(key), dict):
                     continue
                 for name, raw_text in doc[key].items():
-                    if str(name) not in EMBEDDED_AM_KEYS or not isinstance(raw_text, str):
+                    if str(name) not in EMBEDDED_AM_KEYS:
                         continue
+                    assert isinstance(raw_text, str) and raw_text.strip(), \
+                        f'non-string or empty embedded {name} in {rel_path}'
                     if key == 'data' and doc.get('kind') == 'Secret':
                         try:
                             raw_text = base64.b64decode(raw_text, validate=True).decode('utf-8')
@@ -172,10 +175,13 @@ def check_gitops_text(rel_path: str, text: str):
             assert not SECRET_LITERAL_RE.match(val), f'secret-looking {key} literal in {rel_path}'
         return
 
-    # Helm templates may not parse as YAML; any non-comment receiver key is delivery config.
+    # Helm templates may not parse as YAML; any non-comment receiver key is delivery config,
+    # and an embedded alertmanager.yaml that cannot be parsed cannot be verified (fail closed).
     for line in text.splitlines():
         if line.lstrip().startswith('#'):
             continue
+        assert not EMBEDDED_AM_KEY_RE.match(line), \
+            f'unverifiable embedded alertmanager config in unparsable {rel_path}'
         assert not (RAW_RECEIVER_RE.search(line) or CRD_RECEIVER_RE.search(line)), \
             f'delivery receiver config in template {rel_path}: {line.strip()}'
     receiver_lines = []
@@ -334,6 +340,9 @@ def build_mutations(d) -> list[tuple[str, dict]]:
         })),
         ('receiver key in an unparsable Helm template', clone(d, gitops_patch={
             'gitops/charts/narwhal-apps/templates/receiver-mutation.yaml': '{{- if .Values.x }}\nreceivers:\n  - name: x\n    slack_configs:\n      - channel: "#a"\n{{- end }}\n'
+        })),
+        ('embedded alertmanager.yaml with YAML-tag invalid base64', clone(d, gitops_patch={
+            'gitops/resources/am-bad-b64-mutation.yaml': 'apiVersion: v1\nkind: Secret\nmetadata: {name: am}\ndata:\n  alertmanager.yaml: !!!invalid-base64!!!\n'
         })),
         ('flow webhookConfigs url', clone(d, gitops_patch={
             OTHER_ALERT_REL: other + '\nflow: {kind: AlertmanagerConfig, spec: {receivers: [{name: x, webhookConfigs: [{url: "https://x"}]}]}}\n'

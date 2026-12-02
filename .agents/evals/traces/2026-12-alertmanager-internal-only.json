@@ -29,7 +29,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Documented cluster-internal viewing vs /settings Notifications escape hatch and hardened in-memory R334 (64 mutations)."
+      "summary": "Documented cluster-internal viewing vs /settings Notifications escape hatch and hardened in-memory R334 (65 mutations)."
     },
     {
       "id": "e4",
@@ -37,7 +37,7 @@
       "status": "passed",
       "scope": "Offline mutation, YAML lint, markdownlint, and trace gates passed; NOT applied live.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-notification-channels.py --mutation-verify -> PASS (64 mutations rejected)",
+        "test:python3 scripts/test/lib/check-notification-channels.py --mutation-verify -> PASS (65 mutations rejected)",
         "lint:yamllint gitops/resources/notification-channels.yaml -> PASS",
         "lint:markdownlint --config .markdownlint.json -> PASS"
       ]

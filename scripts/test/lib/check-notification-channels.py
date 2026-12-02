@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """R334: notification ownership/least privilege, with isolated negative fixtures."""
+import base64
 import copy
 import re
 import subprocess
@@ -86,6 +87,23 @@ def alertmanager_paths(value, path=(), inherited=False):
             yield from alertmanager_paths(child, path, inherited)
 
 
+EMBEDDED_AM_KEYS = {'alertmanager.yaml', 'alertmanager.yml'}
+
+
+def check_embedded_alertmanager(rel_path: str, text: str):
+    """Treat an embedded alertmanager.yaml as fully in scope (no receivers, URLs or credentials)."""
+    try:
+        documents = list(yaml.safe_load_all(text))
+    except yaml.YAMLError:
+        raise AssertionError(f'unparsable embedded alertmanager.yaml in {rel_path}')
+    for doc in documents:
+        for key, raw in alertmanager_paths(doc, inherited=True):
+            assert raw is not RECEIVER_SENTINEL, f'delivery receiver config {key} in embedded alertmanager.yaml in {rel_path}'
+            val = strip_quotes(str(raw))
+            assert not val or key not in CREDENTIAL_KEYS, f'committed delivery credential {key} in embedded alertmanager.yaml in {rel_path}'
+            assert not (key in URL_KEYS and val), f'delivery {key} in embedded alertmanager.yaml in {rel_path}'
+
+
 def check_gitops_text(rel_path: str, text: str):
     try:
         documents = list(yaml.safe_load_all(text))
@@ -94,15 +112,23 @@ def check_gitops_text(rel_path: str, text: str):
     if documents is not None:
         scoped = rel_path == SOURCE_REL
         docs_to_scan = documents
-        if scoped:
-            for doc in documents:
-                if isinstance(doc, dict):
-                    for key in ('data', 'stringData'):
-                        if isinstance(doc.get(key), dict):
-                            yield_pairs = doc[key].items()
-                            for name, raw_text in yield_pairs:
-                                if name == 'alertmanager.yaml' and isinstance(raw_text, str):
-                                    check_gitops_text(rel_path, raw_text)
+        # D-R334-EMBEDDED: an Alertmanager config embedded as a Secret/ConfigMap value
+        # (alertmanager.yaml / alertmanager.yml) is delivery config in any gitops file.
+        for doc in documents:
+            if not isinstance(doc, dict):
+                continue
+            for key in ('data', 'stringData'):
+                if not isinstance(doc.get(key), dict):
+                    continue
+                for name, raw_text in doc[key].items():
+                    if str(name) not in EMBEDDED_AM_KEYS or not isinstance(raw_text, str):
+                        continue
+                    if key == 'data' and doc.get('kind') == 'Secret':
+                        try:
+                            raw_text = base64.b64decode(raw_text, validate=True).decode('utf-8')
+                        except (ValueError, UnicodeDecodeError):
+                            raise AssertionError(f'undecodable Secret {name} in {rel_path}')
+                    check_embedded_alertmanager(rel_path, raw_text)
         for doc in documents:
             if isinstance(doc, dict) and (doc.get('kind') == 'AlertmanagerConfig' or any(
                 key in doc for key in ('alertmanager', 'alertmanagerSpec', 'config')
@@ -270,6 +296,12 @@ def build_mutations(d) -> list[tuple[str, dict]]:
         ('CRD webhookConfigs url in alertmanager-config.yaml', clone(
             d, gitops_patch={OTHER_ALERT_REL: other.replace('    - name: critical', '    - name: critical\n      webhookConfigs:\n        - url: https://hooks.example.com/alertmanager', 1)}
         )),
+        ('embedded stringData alertmanager.yaml webhook in another file', clone(d, gitops_patch={
+            'gitops/resources/am-embedded-mutation.yaml': 'apiVersion: v1\nkind: Secret\nmetadata: {name: am}\nstringData:\n  alertmanager.yaml: |\n    receivers:\n      - name: x\n        webhook_configs:\n          - url: https://hooks.example.com/x\n'
+        })),
+        ('embedded base64 data alertmanager.yaml webhook', clone(d, gitops_patch={
+            'gitops/resources/am-embedded-b64-mutation.yaml': 'apiVersion: v1\nkind: Secret\nmetadata: {name: am}\ndata:\n  alertmanager.yaml: ' + base64.b64encode(b'receivers:\n  - name: x\n    slack_configs:\n      - api_url: https://hooks.slack.com/services/T/B/X\n').decode() + '\n'
+        })),
         ('flow webhookConfigs url', clone(d, gitops_patch={
             OTHER_ALERT_REL: other + '\nflow: {kind: AlertmanagerConfig, spec: {receivers: [{name: x, webhookConfigs: [{url: "https://x"}]}]}}\n'
         })),

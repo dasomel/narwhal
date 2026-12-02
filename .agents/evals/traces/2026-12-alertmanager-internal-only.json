@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-alertmanager-internal-only-20261202",
+  "task": "Keep Alertmanager cluster-internal per owner decision.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-alertmanager-internal-only.json",
+      "gitops/resources/notification-channels.yaml",
+      "scripts/test/lib/check-notification-channels.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "D-ALERT-INTERNAL-ONLY; no live application."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured etcd scraped and six alerts firing; null receivers only."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Documented paths and pinned null default with R334."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Offline mutation and YAML lint passed; NOT applied live.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-notification-channels.py --mutation-verify -> PASS",
+        "lint:yamllint config -> PASS"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Repository-only changes verified offline; not applied live."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete in repo scope."
+    }
+  ]
+}

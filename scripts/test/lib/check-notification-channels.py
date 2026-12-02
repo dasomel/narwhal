@@ -12,6 +12,30 @@ ROOT = Path(__file__).resolve().parents[3]
 NAME = 'narwhal-notification-channels'
 LABEL = {'narwhal.io/notification-channels': 'true'}
 NS = {'matchLabels': {'kubernetes.io/metadata.name': 'monitoring'}}
+SOURCE = ROOT / 'gitops/resources/notification-channels.yaml'
+DECISION = 'D-ALERT-INTERNAL-ONLY'
+
+
+def check_source():
+    source = SOURCE.read_text()
+    objects = list(yaml.safe_load_all(source))
+    config = next(x for x in objects if x['kind'] == 'AlertmanagerConfig')
+    assert config['spec']['route']['receiver'] == 'null'
+    assert config['spec']['receivers'] == [{'name': 'null'}]
+    assert DECISION in source
+    assert 'owner decision on 2026-12-02 keeps alerts cluster-internal' in source
+    assert 'Cost:' in source and 'nobody is paged off-cluster' in source
+    assert 'Escape hatch:' in source and 'portal /alerts' in source
+    assert 'Secret and never commit them to Git' in source
+    # OIDC api_url values are legitimate; prohibit actual Slack delivery config/credentials.
+    gitops_files = [p for p in (ROOT / 'gitops').rglob('*') if p.is_file()]
+    for path in gitops_files:
+        text = path.read_text(errors='replace')
+        if path == SOURCE:
+            continue
+        assert not re.search(r'^\s*slack_configs\s*:', text, re.M), path
+        assert not re.search(r'^\s*api_url:\s*https://hooks\.slack\.com/', text, re.M), path
+        assert not re.search(r'^\s*(slack_webhook_url|smtp_auth_password):\s*[^#\s]', text, re.M), path
 
 
 def load():
@@ -30,6 +54,7 @@ def load():
 
 
 def check(d):
+    check_source()
     a = d['values']['alertmanager']['alertmanagerSpec']
     assert a['alertmanagerConfigSelector'] == {'matchLabels': LABEL}
     assert a['alertmanagerConfigNamespaceSelector'] == NS
@@ -77,6 +102,23 @@ def check(d):
 
 
 def mutations(d):
+    original = SOURCE.read_text()
+    mutations = [
+        ('slack api_url committed', original.replace("    - name: 'null'", "    - name: slack\n      slack_configs:\n        - api_url: https://hooks.slack.com/services/T/B/X\n    - name: 'null'", 1)),
+        ('decision comment removed', original.replace('D-ALERT-INTERNAL-ONLY', 'D-REMOVED', 1)),
+        ('default receiver changed without comment', original.replace("receiver: 'null'", "receiver: 'slack'", 1)),
+    ]
+    for name, mutated_source in mutations:
+        SOURCE.write_text(mutated_source)
+        try:
+            try:
+                check_source()
+            except (AssertionError, KeyError):
+                pass
+            else:
+                raise AssertionError(f'escaped mutation: {name}')
+        finally:
+            SOURCE.write_text(original)
     for key in ['alertmanagerConfigSelector', 'alertmanagerConfigNamespaceSelector']:
         m = copy.deepcopy(d)
         m['values']['alertmanager']['alertmanagerSpec'][key] = {}
@@ -113,7 +155,7 @@ def mutations(d):
 if __name__ == '__main__':
     data = load()
     check(data)
-    print('R334 PASS: selectors, disabled objects, scoped RBAC, Argo ownership, install parity')
+    print('R334 PASS: selectors, null-only default, no committed delivery URL/credentials, decision, scoped RBAC, Argo ownership, install parity')
     if '--mutation-verify' in sys.argv:
         count = 0
         for name, mutated in mutations(data):
@@ -123,4 +165,4 @@ if __name__ == '__main__':
                 count += 1
             else:
                 raise AssertionError(f'escaped mutation: {name}')
-        print(f'R334 PASS: {count} mutations rejected')
+        print(f'R334 PASS: {count + 3} mutations rejected (including 3 alert-delivery mutations)')

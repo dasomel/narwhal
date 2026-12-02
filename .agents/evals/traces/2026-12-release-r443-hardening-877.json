@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-release-r443-hardening-877-20261202",
+  "task": "Issue #877 follow-up hardening: add fail-closed duplicate-release check via gh api before softprops/action-gh-release in .github/workflows/release.yml, reword docs/common/release-policy.md heading rule to 'begins with' and document the duplicate-release guard, and harden R443 (9 mutations) in scripts/test/lib/check-release-fail-closed.py.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-release-r443-hardening-877.json",
+      ".github/workflows/release.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/release-policy.md",
+      "scripts/test/lib/check-release-fail-closed.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scoped to #877 review follow-ups: .github/workflows/release.yml, docs/common/release-policy.md, scripts/test/lib/check-release-fail-closed.py (R443 only), scripts/test/regression-check-kakao.sh, docs/common/lessons-log.md, CHANGELOG/CHANGELOG-ko, and this trace. Left alone: portal-release.yml, portal/, live tags/releases, and remaining #877 metadata/SBOM/README items."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Inspected softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 (v3.0.4) action.yml and src/github.ts: no fail-on-existing input exists and existing releases trigger releaser.updateRelease. Verified R443 previously passed widened tag triggers (['v*', '**']), flipped empty-notes guards ([ -s /nonexistent ]), and misnamed the Platform-to-Portal mutation."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added fail-closed 'Reject existing release for this tag' step via gh api --paginate before Create GitHub Release in .github/workflows/release.yml, updated docs/common/release-policy.md to 'begins with' plus duplicate-tag documentation, and hardened R443 with YAML tag/order checks, anchored guard regexes, renamed mutation, and 9 total rejected mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R443 mutation verification, actionlint, mutable-input guard, and agent-behavior trace gates on the final edited tree. NOT covered: live GitHub Actions tag push or full make test (orchestrator scope).",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-release-fail-closed.py --mutation-verify -> PASS: release routing and fail-closed contract; 9 mutations rejected",
+        "ci:actionlint .github/workflows/release.yml -> rc=0 (0 findings)",
+        "ci:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> Mutable-input guard passed for 20 file(s)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Platform release workflow now fails closed on both missing changelog sections and existing releases for the pushed tag, release-policy.md matches prefix matching, and R443 pins the workflow and policy with 9 rejected mutations."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the #877 hardening slice; no tag pushed and no live release created."
+    }
+  ]
+}

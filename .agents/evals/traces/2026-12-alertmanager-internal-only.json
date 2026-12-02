@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-alertmanager-internal-only-20261202",
+  "task": "Keep Alertmanager cluster-internal per owner decision.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-alertmanager-internal-only.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/notification-channels.md",
+      "gitops/resources/notification-channels.yaml",
+      "scripts/test/lib/check-notification-channels.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "D-ALERT-INTERNAL-ONLY; no live application."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured 2026-12-02: kube-etcd UP with commit bucket series, six firing alerts (Watchdog, InfoInhibitor, quota alerts, two suppressed CPUThrottlingHigh), and null receivers only."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Documented cluster-internal viewing vs /settings Notifications escape hatch and hardened in-memory R334 (65 mutations)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Offline mutation, YAML lint, markdownlint, and trace gates passed; NOT applied live.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-notification-channels.py --mutation-verify -> PASS (65 mutations rejected)",
+        "lint:yamllint gitops/resources/notification-channels.yaml -> PASS",
+        "lint:markdownlint --config .markdownlint.json -> PASS"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Repository-only changes verified offline; not applied live."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete in repo scope."
+    }
+  ]
+}

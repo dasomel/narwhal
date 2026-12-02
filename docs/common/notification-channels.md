@@ -27,6 +27,22 @@ admitting `devtools/narwhal-portal`, `platform-system/apisix`, `security-system/
 and same-namespace Prometheus/Grafana/Alertmanager peers.
 API: `http://prometheus-stack-kube-prom-alertmanager.monitoring.svc:9093/api/v2/alerts`.
 
+## Alert delivery
+
+Operators can review firing alerts in the portal at `https://portal.<baseDomain>/alerts`
+(`/alerts` page and `/api/alerts/firing` API), Grafana at
+`https://grafana.<baseDomain>` (Alerting views), or Alertmanager at
+`https://alertmanager.<baseDomain>`. GitOps exposes Grafana and Alertmanager through
+APISIX routes; Alertmanager's route uses OIDC and is admin-only. These views are
+cluster-internal operator paths.
+
+There is no off-cluster delivery by owner decision (2026-12-02, `D-ALERT-INTERNAL-ONLY`):
+the null receiver is the intended default. This means nobody is paged off-cluster, so
+an operator must check `/alerts` or Grafana. To add delivery later, configure a
+receiver in the portal `/settings` Notifications tab
+(`/api/settings/notification-channels`) or an `AlertmanagerConfig`; store credentials
+only in a Kubernetes Secret, never in Git.
+
 ## Existing-cluster rollout (owner executed; not performed by this lane)
 
 1. Before enabling kubeEtcd in Argo, confirm all master addresses and inspect each

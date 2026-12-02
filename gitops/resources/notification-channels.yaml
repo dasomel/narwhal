@@ -1,3 +1,4 @@
+---
 # D610-4: GitOps owns object identity; portal owns data/spec after bootstrap.
 # Cost: selfHeal cannot repair those fields. Escape: clear settings in the portal,
 # then remove the two exact ignoreDifferences entries before restoring Git ownership.
@@ -19,6 +20,11 @@ metadata:
     narwhal.io/notification-channels: "true"
 spec:
   route:
+    # D-ALERT-INTERNAL-ONLY: owner decision on 2026-12-02 keeps alerts cluster-internal.
+    # Cost: nobody is paged off-cluster, so someone must look at /alerts or Grafana.
+    # Escape hatch: configure a receiver in the portal /settings Notifications tab
+    # (/api/settings/notification-channels) or an AlertmanagerConfig;
+    # put credentials in a Secret and never commit them to Git.
     receiver: 'null'
     groupBy: [alertname, namespace]
     groupWait: 30s

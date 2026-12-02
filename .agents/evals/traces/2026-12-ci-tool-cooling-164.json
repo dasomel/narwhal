@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-ci-tool-cooling-164-20261202",
+  "task": "Enforce the existing 7-day dependency cooling window on CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) as the highest-gap single PR step for #164.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ci-tool-cooling-164.json",
+      ".github/workflows/lint.yml",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/ci/check-ci-tool-cooling.py",
+      "scripts/ci/tests/test_check_ci_tool_cooling.py",
+      "scripts/test/lib/check-ci-tool-cooling-policy.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added delta cooling guard scripts/ci/check-ci-tool-cooling.py (7-day window matching docs/common/supply-chain-policy.md), wired ci-deps-cooling job into .github/workflows/lint.yml (fetch-depth: 0), added unit tests in scripts/ci/tests/test_check_ci_tool_cooling.py and R445 mutation-verified policy check in scripts/test/lib/check-ci-tool-cooling-policy.py + scripts/test/regression-check-kakao.sh, and updated docs/common/supply-chain-policy.md and docs/common/lessons-log.md. Left untouched: portal/Dockerfile*, portal/scripts/check-lockfile-cooling.mjs, .github/workflows/research-evidence-backfill.yml (OpenForge-owned template), and live cluster."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured all four #164 candidates on HEAD af105910: (1) 0/19 workflows have unpinned GitHub Actions (check-mutable-inputs.py passes); (2) 2/2 npm, 5/5 pnpm, and 2/3 pip CI installs enforce lockfile/hash-lock + --ignore-scripts/--only-binary=:all:, with 1/3 pip (.github/workflows/research-evidence-backfill.yml:59, OpenForge template) lacking --require-hashes; (3) portal/pnpm-lock.yaml enforces 7-day cooling, while 0/2 Dependabot-watched CI tool lockfiles (.github/tools/markdownlint/package-lock.json, .github/requirements/research-evidence.txt) had any cooling check; (4) 0 curl|bash, 4/4 CI binaries and 19/19 airgap binaries checksummed."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Implemented scripts/ci/check-ci-tool-cooling.py using Python stdlib to diff npm package-lock.json and pip research-evidence.txt against base git ref, failing closed on versions younger than 7 days, missing release timestamps, or empty COOLING_EXCEPTIONS reasons; wired ci-deps-cooling into .github/workflows/lint.yml and registered R445 with 10 mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "CI helper unit suite (124 tests incl. 4 new cooling tests), R445 policy + 10 mutations, check-mutable-inputs.py, check-install-scripts.py, actionlint on lint.yml, bash -n & shellcheck on regression-check-kakao.sh, and lessons-log 3-column check. Full make test left to orchestrator per lane budget.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/ci/tests -v -> Ran 124 tests in 9.766s, OK",
+        "test:python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify -> PASS: R445 CI tool cooling policy + 10 mutations rejected",
+        "ci:python3 scripts/ci/check-ci-tool-cooling.py --base HEAD -> ci tool cooling: no CI tool lockfile change",
+        "ci:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> Mutable-input guard passed for 20 file(s)",
+        "test:python3 scripts/test/lib/check-install-scripts.py -> PASS: no unreviewed script-running installs; 0 known-issue baseline entries",
+        "lint:actionlint .github/workflows/lint.yml && bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "CI tool lockfiles 7-day cooling gate, workflow wiring, unit tests, R445 mutation check, and policy/lessons documentation are complete and verified offline; live GitHub runner execution with Dependabot lockfile delta and full make test remain with CI/orchestrator."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within PR scope; remaining #164 items (runner egress, build provenance/SBOM, OpenForge backfill template hash-lock, shellcheck APT pin, manual binary cooling) documented as open."
+    }
+  ]
+}

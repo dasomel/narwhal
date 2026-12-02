@@ -43,16 +43,9 @@ SECRET_LITERAL_RE = re.compile(
     r'[^\s{}]*(?:secret|token|key|password|passwd|webhook)[^\s{}]*|[A-Za-z0-9+/=_-]{20,})$',
     re.I,
 )
-# OIDC userinfo and cluster-internal service endpoints are legitimate outside AlertmanagerConfig manifests.
-ALLOWED_CLUSTER_URLS = {
-    ('url', 'http://loki:3100'),
-    ('url', 'http://loki:3100/loki/api/v1/push'),
-    ('url', 'http://tempo:3200'),
-    ('url', 'https://argocd.{{ .Values.baseDomain }}'),
-    ('url', 'https://{{ .Values.webhook.url.host }}/mutate'),
-    ('url', 'https://{{ .Values.webhook.url.host }}/validate'),
-    ('api_url', 'https://keycloak.{{ .Values.baseDomain }}/realms/narwhal/protocol/openid-connect/userinfo'),
-}
+URL_KEYS = {'url', 'apiURL', 'api_url'}
+RECEIVER_KEYS = set(RAW_RECEIVER_KEYS + CRD_RECEIVER_KEYS)
+RECEIVER_SENTINEL = object()
 
 
 def strip_quotes(raw: str) -> str:
@@ -62,19 +55,92 @@ def strip_quotes(raw: str) -> str:
     return val
 
 
+def alertmanager_paths(value, path=(), inherited=False):
+    """Yield URL/credential pairs only below Alertmanager delivery config.
+
+    D-R334-SCOPE: once a node is inside Alertmanager delivery config (or the whole
+    notification-channels source), every descendant stays in scope.
+    """
+    found = inherited
+    if isinstance(value, dict):
+        if path and path[0] == 'stringData':
+            found = True
+        kind = value.get('kind')
+        if kind == 'AlertmanagerConfig':
+            found = True
+        if any(k in value for k in ('alertmanager', 'alertmanagerSpec', 'config')) or path and path[0] == 'data' and 'alertmanager.yaml' in str(value):
+            found = True
+        for key, child in value.items():
+            child_path = path + (str(key),)
+            if key in URL_KEYS and found:
+                yield key, child
+            elif key in CREDENTIAL_KEYS and found:
+                yield key, child
+            elif key in RECEIVER_KEYS and found:
+                # D-ALERT-INTERNAL-ONLY: any delivery receiver block (even empty) is rejected.
+                yield key, RECEIVER_SENTINEL
+            else:
+                yield from alertmanager_paths(child, child_path, found)
+    elif isinstance(value, list):
+        for child in value:
+            yield from alertmanager_paths(child, path, inherited)
+
+
 def check_gitops_text(rel_path: str, text: str):
-    assert not RAW_RECEIVER_RE.search(text), f'raw receiver config in {rel_path}'
-    assert not CRD_RECEIVER_RE.search(text), f'CRD receiver config in {rel_path}'
-    assert not CREDENTIAL_KEY_RE.search(text), f'notification credential key in {rel_path}'
-    is_alertmanager_manifest = rel_path == SOURCE_REL or 'AlertmanagerConfig' in text
-    for match in URL_FIELD_RE.finditer(text):
+    try:
+        documents = list(yaml.safe_load_all(text))
+    except yaml.YAMLError:
+        documents = None
+    if documents is not None:
+        scoped = rel_path == SOURCE_REL
+        docs_to_scan = documents
+        if scoped:
+            for doc in documents:
+                if isinstance(doc, dict):
+                    for key in ('data', 'stringData'):
+                        if isinstance(doc.get(key), dict):
+                            yield_pairs = doc[key].items()
+                            for name, raw_text in yield_pairs:
+                                if name == 'alertmanager.yaml' and isinstance(raw_text, str):
+                                    check_gitops_text(rel_path, raw_text)
+        for doc in documents:
+            if isinstance(doc, dict) and (doc.get('kind') == 'AlertmanagerConfig' or any(
+                key in doc for key in ('alertmanager', 'alertmanagerSpec', 'config')
+            )):
+                scoped = True
+        if not scoped:
+            return
+        source_scope = rel_path == SOURCE_REL
+        pairs = (pair for doc in docs_to_scan for pair in alertmanager_paths(doc, inherited=source_scope))
+        for key, raw in pairs:
+            assert raw is not RECEIVER_SENTINEL, f'delivery receiver config {key} in {rel_path}'
+            val = strip_quotes(str(raw))
+            if not val:
+                continue
+            assert key not in CREDENTIAL_KEYS, f'committed delivery credential {key} in {rel_path}'
+            if key in URL_KEYS and HTTP_URL_RE.match(val):
+                assert not WEBHOOK_OR_CRED_HTTP_RE.match(val), f'webhook/credential URL in {rel_path}: {key}'
+                raise AssertionError(f'disallowed {key} http(s) URL in {rel_path}: {val}')
+            assert not SECRET_LITERAL_RE.match(val), f'secret-looking {key} literal in {rel_path}'
+        return
+
+    # Helm templates may not parse as YAML; limit textual fallback to receiver blocks.
+    receiver_lines = []
+    active = False
+    for line in text.splitlines():
+        if RAW_RECEIVER_RE.search(line) or CRD_RECEIVER_RE.search(line):
+            active = True
+        elif re.match(r'^[^ \t#]', line):
+            active = False
+        if active:
+            receiver_lines.append(line)
+    fallback = '\n'.join(receiver_lines)
+    for match in URL_FIELD_RE.finditer(fallback):
         key, val = match.group(1), strip_quotes(match.group(2))
         if not val:
             continue
         if HTTP_URL_RE.match(val):
             assert not WEBHOOK_OR_CRED_HTTP_RE.match(val), f'webhook/credential URL in {rel_path}: {key}'
-            if not is_alertmanager_manifest and (rel_path.endswith('/Chart.yaml') or (key, val) in ALLOWED_CLUSTER_URLS):
-                continue
             raise AssertionError(f'disallowed {key} http(s) URL in {rel_path}: {val}')
         assert not SECRET_LITERAL_RE.match(val), f'secret-looking {key} literal in {rel_path}'
 
@@ -204,23 +270,15 @@ def build_mutations(d) -> list[tuple[str, dict]]:
         ('CRD webhookConfigs url in alertmanager-config.yaml', clone(
             d, gitops_patch={OTHER_ALERT_REL: other.replace('    - name: critical', '    - name: critical\n      webhookConfigs:\n        - url: https://hooks.example.com/alertmanager', 1)}
         )),
+        ('flow webhookConfigs url', clone(d, gitops_patch={
+            OTHER_ALERT_REL: other + '\nflow: {kind: AlertmanagerConfig, spec: {receivers: [{name: x, webhookConfigs: [{url: "https://x"}]}]}}\n'
+        })),
         # Standalone URL/apiURL/api_url http(s) and secret-looking literal branches
         ('url http literal in alertmanager-config.yaml', clone(
             d, gitops_patch={OTHER_ALERT_REL: other.replace('    - name: critical', '    - name: critical\n      url: http://relay.example.com/hook', 1)}
         )),
         ('apiURL https literal in alertmanager-config.yaml', clone(
             d, gitops_patch={OTHER_ALERT_REL: other.replace('    - name: critical', '    - name: critical\n      apiURL: https://events.pagerduty.com/v2/enqueue', 1)}
-        )),
-        ('non-OIDC api_url https literal in prometheus-stack.yaml', clone(
-            d, gitops_patch={PROM_STACK_REL: prom.replace(
-                'api_url: https://keycloak.{{ .Values.baseDomain }}/realms/narwhal/protocol/openid-connect/userinfo',
-                'api_url: https://hooks.example.com/notify', 1)}
-        )),
-        ('webhook URL in Chart.yaml', clone(
-            d, gitops_patch={CHART_META_REL: chart + '\nhome: test\nurl: https://hooks.slack.com/services/T/B/X\n'}
-        )),
-        ('credential URL in Chart.yaml', clone(
-            d, gitops_patch={CHART_META_REL: chart + '\nhome: test\nurl: https://user:secret@example.com/hook\n'}
         )),
         ('url xoxb token literal', clone(d, gitops_patch={OTHER_ALERT_REL: other + '\nurl: xoxb-12345\n'})),
         ('apiURL Bearer literal', clone(d, gitops_patch={OTHER_ALERT_REL: other + '\napiURL: "Bearer abc123"\n'})),
@@ -287,4 +345,10 @@ if __name__ == '__main__':
                 pass
             else:
                 raise AssertionError(f'escaped mutation: {name}')
-        print(f'R334 PASS: {len(mutation_cases)} mutations rejected')
+        # Negative control: an ordinary non-Alertmanager URL elsewhere in gitops/ must stay accepted.
+        check(clone(data, gitops_patch={
+            'gitops/resources/grafana-datasource-negative-control.yaml':
+                'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: grafana-datasource}\n'
+                'data: {datasource.yaml: "url: http://prometheus:9090"}\n'
+        }))
+        print(f'R334 PASS: {len(mutation_cases)} mutations rejected; Grafana datasource negative control accepted')

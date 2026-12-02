@@ -3145,6 +3145,8 @@ assert line in s and not any(x.startswith("MAX_ROUNDS=") and ":-3" in x for x in
     python3 scripts/test/lib/check-storage-protection-policy.py --mutation-verify
   check R233 "static-pod manifest verifier rejects filesystem and hash drift (Narwhal#114)" \
     scripts/verify/static-pod-manifest-check.sh --self-test
+  check R447 "static-pod verifier limits expected hashes to kubeadm manifest inventory (Narwhal#114)" \
+    python3 scripts/test/lib/check-static-pod-inventory.py --mutation-verify
 
   check R235 "admission self-lockout selectors, conditional cert-manager waiver, and inventory warnings (Narwhal#143)" \
     python3 scripts/test/lib/check-admission-selflock.py --mutation-verify

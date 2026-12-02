@@ -135,7 +135,9 @@ cp -r "${SECDB_DIR}/staged" "${SECDB_DIR}/promoted"
 
 if ! env -u AIRGAP_SECDB_SIZE_FLOOR_MODE python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \
   --root "${SECDB_DIR}/promoted" --list "${LIST_FILE}" --max-age-days "${SLO_DAYS}"; then
-  echo "ERROR: copied promoted security-db bundle failed verification; inspect promoted/ before proceeding." >&2
+  echo "ERROR: copied promoted security-db bundle failed verification; quarantined as promoted-failed-<UTC>/ (not deleted)." >&2
+  [[ ! -d "${SECDB_DIR}/promoted-previous" ]] || echo "       The prior bundle is in promoted-previous/; the operator can restore it manually." >&2
+  mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-$(date -u +%Y%m%dT%H%M%SZ)"
   exit 1
 fi
 

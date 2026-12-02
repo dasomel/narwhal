@@ -44,6 +44,8 @@ def check_promote(promote: str) -> list[str]:
             errors.append("promotion verifier must unset AIRGAP_SECDB_SIZE_FLOOR_MODE")
         if re.search(r"\brm\b", promoted["body"]):
             errors.append("promoted verification failure must never delete anything")
+        if 'mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-' not in promoted["body"]:
+            errors.append("promoted verification failure must quarantine promoted/ with mv")
     if 'LIST_FILE="${SCRIPT_DIR}/../security-db.txt"' not in promote or '--list)         LIST_FILE="$2"' not in promote:
         errors.append("promotion --list must default to security-db.txt and accept override")
     return errors
@@ -105,10 +107,12 @@ MUTATIONS = [
      "promotion verifier must unset AIRGAP_SECDB_SIZE_FLOOR_MODE"),
     ("drop post-copy verification", "promote", '--root "${SECDB_DIR}/promoted" --list', '--root "${SECDB_DIR}/staged" --list',
      "promoted bundle must be verified after copy"),
-    ("post-copy failure no longer exits", "promote", 'inspect promoted/ before proceeding." >&2\n  exit 1', 'inspect promoted/ before proceeding." >&2\n  :',
+    ("post-copy failure no longer exits", "promote", '  mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-$(date -u +%Y%m%dT%H%M%SZ)"\n  exit 1', '  mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-$(date -u +%Y%m%dT%H%M%SZ)"\n  :',
      "promoted verifier failure must exit non-zero"),
-    ("post-copy failure deletes promoted", "promote", 'inspect promoted/ before proceeding." >&2\n  exit 1', 'inspect promoted/ before proceeding." >&2\n  rm -rf "${SECDB_DIR}/promoted"\n  exit 1',
+    ("post-copy failure deletes promoted", "promote", '  mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-$(date -u +%Y%m%dT%H%M%SZ)"\n  exit 1', '  mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-$(date -u +%Y%m%dT%H%M%SZ)"\n  rm -rf "${SECDB_DIR}/promoted-failed-x"\n  exit 1',
      "promoted verification failure must never delete anything"),
+    ("post-copy failure leaves unverified promoted in place", "promote", '  mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-failed-$(date -u +%Y%m%dT%H%M%SZ)"\n', '',
+     "promoted verification failure must quarantine promoted/ with mv"),
     ("drop --list override", "promote", '--list)         LIST_FILE="$2"; shift 2 ;;', '--list)         shift 2 ;;',
      "promotion --list must default to security-db.txt and accept override"),
     ("verifier token removed", "verifier", "duplicate JSON key", "dup JSON key",

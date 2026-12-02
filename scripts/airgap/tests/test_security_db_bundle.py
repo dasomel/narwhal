@@ -101,10 +101,12 @@ class SecurityDbBundleTests(unittest.TestCase):
     def test_missing_artifact_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp); bundle = make_bundle(root)
-            (bundle / "manifest.json").write_text(json.dumps({**json.loads((bundle / "manifest.json").read_text()), "artifacts": []}))
+            # list gains a second artifact the manifest lacks; trivy-db stays, manifest stays non-empty
+            with (root / "security-db.txt").open("a") as fh:
+                fh.write("trivy-checks\tghcr.io/aquasecurity/trivy-checks:1\n")
             result = self.run_verifier(root, bundle)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("artifacts must be a non-empty list", result.stderr)
+            self.assertIn("missing required artifact", result.stderr)
 
     def test_extra_artifact_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -145,7 +147,7 @@ class SecurityDbBundleTests(unittest.TestCase):
             root = pathlib.Path(temp); bundle = make_bundle(root); doc = json.loads((bundle / "manifest.json").read_text())
             doc["artifacts"][0]["schema_version"] = 1; (bundle / "manifest.json").write_text(json.dumps(doc))
             result = self.run_verifier(root, bundle)
-            self.assertNotEqual(result.returncode, 0); self.assertIn("schema_version", result.stderr)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("incompatible schema_version", result.stderr)
 
     def test_index_digest_mismatch_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

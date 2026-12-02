@@ -1790,7 +1790,7 @@ PYEOF
 
   # narwhal#48: staged DB bundles must pass schema, scanner compatibility, provenance,
   # OCI blob integrity, and freshness checks before they can enter promoted/.
-  check R446 "security DB promotion verifies staged bundle integrity and provenance" \
+  check R446 "security DB promotion verifies staged bundle integrity and provenance (16 mutations)" \
     python3 scripts/test/lib/check-security-db-promotion-verification.py --mutation-verify
 
   # narwhal#35: Kyverno verify-image-signatures policy configures Cosign public key

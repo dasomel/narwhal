@@ -98,6 +98,62 @@ class SecurityDbBundleTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("stale fetched_at", result.stderr)
 
+    def test_missing_artifact_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root)
+            (bundle / "manifest.json").write_text(json.dumps({**json.loads((bundle / "manifest.json").read_text()), "artifacts": []}))
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("artifacts must be a non-empty list", result.stderr)
+
+    def test_extra_artifact_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); doc = json.loads((bundle / "manifest.json").read_text())
+            doc["artifacts"].append({**doc["artifacts"][0], "name": "extra-db"}); (bundle / "manifest.json").write_text(json.dumps(doc))
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("unlisted artifact(s)", result.stderr)
+
+    def test_size_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); doc = json.loads((bundle / "manifest.json").read_text())
+            doc["artifacts"][0]["size_bytes"] += 1; (bundle / "manifest.json").write_text(json.dumps(doc))
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("actual layout size", result.stderr)
+
+    def test_future_timestamp_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); doc = json.loads((bundle / "manifest.json").read_text())
+            doc["artifacts"][0]["fetched_at"] = "2026-12-03T00:00:00Z"; (bundle / "manifest.json").write_text(json.dumps(doc))
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("fetched_at is in the future", result.stderr)
+
+    def test_symlinked_blob_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); digest = hashlib.sha256(b"test database").hexdigest()
+            p = bundle / "trivy-db/blobs/sha256" / digest; p.unlink(); p.symlink_to("/dev/null")
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("symlink or non-regular file", result.stderr)
+
+    def test_stray_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); (bundle / "trivy-db/stray").write_text("x")
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("unreferenced or stray", result.stderr)
+
+    def test_schema_version_drift_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); doc = json.loads((bundle / "manifest.json").read_text())
+            doc["artifacts"][0]["schema_version"] = 1; (bundle / "manifest.json").write_text(json.dumps(doc))
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("schema_version", result.stderr)
+
+    def test_index_digest_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp); bundle = make_bundle(root); p = bundle / "trivy-db/index.json"; idx = json.loads(p.read_text())
+            idx["manifests"][0]["digest"] = "sha256:" + "0" * 64; p.write_text(json.dumps(idx))
+            result = self.run_verifier(root, bundle)
+            self.assertNotEqual(result.returncode, 0); self.assertIn("index.json digest", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

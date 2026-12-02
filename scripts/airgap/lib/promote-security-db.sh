@@ -34,11 +34,13 @@ BUNDLE="${AIRGAP_BUNDLE_DIR}"
 SLO_DAYS="7"
 APPROVED_BY=""
 ROLLBACK=0
+LIST_FILE="${SCRIPT_DIR}/../security-db.txt"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle)       BUNDLE="$2"; shift 2 ;;
     --slo-days)     SLO_DAYS="$2"; shift 2 ;;
+    --list)         LIST_FILE="$2"; shift 2 ;;
     --approved-by)  APPROVED_BY="$2"; shift 2 ;;
     --rollback)     ROLLBACK=1; shift ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
@@ -118,8 +120,8 @@ if [[ ! -f "${STAGED_MANIFEST}" ]]; then
   exit 1
 fi
 
-if ! python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \
-  --root "${SECDB_DIR}/staged" --max-age-days "${SLO_DAYS}"; then
+if ! env -u AIRGAP_SECDB_SIZE_FLOOR_MODE python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \
+  --root "${SECDB_DIR}/staged" --list "${LIST_FILE}" --max-age-days "${SLO_DAYS}"; then
   echo "ERROR: staged security-db bundle failed verification — re-run" >&2
   echo "       fetch-security-db.sh or repair the bundle before promoting." >&2
   exit 1
@@ -130,6 +132,12 @@ if [[ -d "${SECDB_DIR}/promoted" ]]; then
   mv "${SECDB_DIR}/promoted" "${SECDB_DIR}/promoted-previous"
 fi
 cp -r "${SECDB_DIR}/staged" "${SECDB_DIR}/promoted"
+
+if ! env -u AIRGAP_SECDB_SIZE_FLOOR_MODE python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \
+  --root "${SECDB_DIR}/promoted" --list "${LIST_FILE}" --max-age-days "${SLO_DAYS}"; then
+  echo "ERROR: copied promoted security-db bundle failed verification; inspect promoted/ before proceeding." >&2
+  exit 1
+fi
 
 digests="$(digests_of "${SECDB_DIR}/promoted/manifest.json")"
 log_entry "promote" "${digests}"

@@ -223,6 +223,8 @@ containerd `config_path = "/etc/containerd/certs.d"`를 이용하므로 이미�
 # 2. dev(staged/) -> verified(promoted/) 승인 기록. 승격 전에 manifest schema,
 #    pinned Trivy/DB schema 호환, 1:1 source 목록, OCI blob digest/size, upstream
 #    created_at과 fetched_at 7일 freshness를 다시 검사한다. --rollback은 기존 동작대로 검증을 건너뛴다.
+#    승격 후 복사된 promoted/도 다시 검증한다(실패 시 non-zero 종료, 삭제 없음). --list로 소스 목록 지정 가능.
+#    구 manifest 형식(narwhal-security-db-manifest-v1)으로 staged된 번들은 거부되므로 fetch-security-db.sh로 다시 가져와야 한다.
 ./scripts/airgap/lib/promote-security-db.sh --bundle ./narwhal-airgap-bundle-amd64 \
   --approved-by "<name>"
 

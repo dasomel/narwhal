@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Pin staged security DB provenance/integrity verification before promotion."""
 import copy
+import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -12,7 +14,39 @@ FILES = {
     "verifier": ROOT / "scripts/airgap/lib/verify-security-db-bundle.py",
     "schema": ROOT / "schemas/security-db-manifest-1.0.schema.json",
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
+    "images": ROOT / "scripts/airgap/images.txt",
 }
+
+
+VERIFY = 'python3 "${SCRIPT_DIR}/verify-security-db-bundle.py"'
+
+
+def check_promote(promote: str) -> list[str]:
+    errors: list[str] = []
+    cp = promote.find('cp -r "${SECDB_DIR}/staged" "${SECDB_DIR}/promoted"')
+    blocks = list(re.finditer(r"if ! (?P<call>[^\n]*" + re.escape(VERIFY) + r"[^;]*?); then\n(?P<body>.*?)\nfi\b", promote, re.S))
+    staged = next((m for m in blocks if '--root "${SECDB_DIR}/staged"' in m["call"]), None)
+    promoted = next((m for m in blocks if '--root "${SECDB_DIR}/promoted"' in m["call"]), None)
+    if not staged or cp < 0 or staged.end() > cp or '--list "${LIST_FILE}"' not in staged["call"] \
+            or '--max-age-days "${SLO_DAYS}"' not in staged["call"]:
+        errors.append("promotion must invoke the bundle verifier on staged with the SLO")
+    else:
+        if re.search(r"\|\|", staged["call"]) or not re.search(r"^\s*exit 1\s*$", staged["body"], re.M):
+            errors.append("promotion verifier failure must stop promotion")
+        if "env -u AIRGAP_SECDB_SIZE_FLOOR_MODE" not in staged["call"]:
+            errors.append("promotion verifier must unset AIRGAP_SECDB_SIZE_FLOOR_MODE")
+    if not promoted or promoted.start() < cp or '--list "${LIST_FILE}"' not in promoted["call"]:
+        errors.append("promoted bundle must be verified after copy")
+    else:
+        if not re.search(r"^\s*exit 1\s*$", promoted["body"], re.M) or re.search(r"\|\|", promoted["call"]):
+            errors.append("promoted verifier failure must exit non-zero")
+        if "env -u AIRGAP_SECDB_SIZE_FLOOR_MODE" not in promoted["call"]:
+            errors.append("promotion verifier must unset AIRGAP_SECDB_SIZE_FLOOR_MODE")
+        if re.search(r"\brm\b", promoted["body"]):
+            errors.append("promoted verification failure must never delete anything")
+    if 'LIST_FILE="${SCRIPT_DIR}/../security-db.txt"' not in promote or '--list)         LIST_FILE="$2"' not in promote:
+        errors.append("promotion --list must default to security-db.txt and accept override")
+    return errors
 
 
 def check(texts: dict[str, str]) -> list[str]:
@@ -27,16 +61,23 @@ def check(texts: dict[str, str]) -> list[str]:
         errors.append("fetch must record OCI schema_version provenance")
     if '"scanner": {"name": "trivy", "version": sys.argv[3]}' not in fetch:
         errors.append("fetch manifest must record the pinned Trivy scanner version")
-    verifier_call = '"${SCRIPT_DIR}/verify-security-db-bundle.py"'
-    if verifier_call not in promote or "--root \"${SECDB_DIR}/staged\" --max-age-days \"${SLO_DAYS}\"" not in promote:
-        errors.append("promotion must invoke the bundle verifier on staged with the SLO")
-    elif promote.index(verifier_call) > promote.index('cp -r "${SECDB_DIR}/staged"'):
-        errors.append("bundle verification must precede copying staged to promoted")
+    errors.extend(check_promote(promote))
     for token in ("verify_oci_artifact", "COMPATIBILITY_MATRIX", "stale fetched_at", "duplicate JSON key"):
         if token not in verifier:
             errors.append(f"bundle verifier missing required check: {token}")
-    if '"schema_version"' not in schema or '"created_at"' not in schema or '"scanner"' not in schema:
-        errors.append("manifest schema must require schema version, scanner, and upstream creation time")
+    try:
+        sdoc = json.loads(schema)
+        top_req = set(sdoc.get("required", []))
+        art_req = set(sdoc["properties"]["artifacts"]["items"].get("required", []))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        top_req, art_req = set(), set()
+    if not {"schema_version", "scanner"} <= top_req:
+        errors.append("manifest schema must require top-level schema_version and scanner")
+    if not {"schema_version", "created_at"} <= art_req:
+        errors.append("manifest schema must require per-artifact schema_version and created_at")
+    pin = re.search(r"(?:^|/)trivy:([0-9]+\.[0-9]+\.[0-9]+)$", texts["images"], re.M)
+    if not pin or f'("trivy", "{pin.group(1)}")' not in verifier:
+        errors.append("COMPATIBILITY_MATRIX must include the pinned Trivy version from images.txt")
     reg = texts["reg"]
     if "check R446 " not in reg or "check-security-db-promotion-verification.py --mutation-verify" not in reg:
         errors.append("regression-check-kakao.sh must register R446 with --mutation-verify")
@@ -50,8 +91,32 @@ MUTATIONS = [
      "fetch must record OCI schema_version provenance"),
     ("drop scanner version", "fetch", '"scanner": {"name": "trivy", "version": sys.argv[3]},', '"artifacts": entries,',
      "fetch manifest must record the pinned Trivy scanner version"),
-    ("remove promotion verifier", "promote", 'if ! python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \\\n  --root "${SECDB_DIR}/staged" --max-age-days "${SLO_DAYS}"; then', 'if true; then',
+    ("verifier failure no longer exits", "promote", '  echo "       fetch-security-db.sh or repair the bundle before promoting." >&2\n  exit 1', '  echo "       fetch-security-db.sh or repair the bundle before promoting." >&2\n  :',
+     "promotion verifier failure must stop promotion"),
+    ("verifier failure swallowed with || true", "promote", '--max-age-days "${SLO_DAYS}"; then', '--max-age-days "${SLO_DAYS}" || true; then',
+     "promotion verifier failure must stop promotion"),
+    ("verify block moved after cp", "promote", "", "",
      "promotion must invoke the bundle verifier on staged with the SLO"),
+    ("remove promotion verifier", "promote", 'if ! env -u AIRGAP_SECDB_SIZE_FLOOR_MODE python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \\\n  --root "${SECDB_DIR}/staged"', 'if ! true \\\n  --root "${SECDB_DIR}/staged"',
+     "promotion must invoke the bundle verifier on staged with the SLO"),
+    ("staged verifier inherits floor mode", "promote", 'if ! env -u AIRGAP_SECDB_SIZE_FLOOR_MODE python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \\\n  --root "${SECDB_DIR}/staged"', 'if ! python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \\\n  --root "${SECDB_DIR}/staged"',
+     "promotion verifier must unset AIRGAP_SECDB_SIZE_FLOOR_MODE"),
+    ("promoted verifier inherits floor mode", "promote", 'if ! env -u AIRGAP_SECDB_SIZE_FLOOR_MODE python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \\\n  --root "${SECDB_DIR}/promoted"', 'if ! python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \\\n  --root "${SECDB_DIR}/promoted"',
+     "promotion verifier must unset AIRGAP_SECDB_SIZE_FLOOR_MODE"),
+    ("drop post-copy verification", "promote", '--root "${SECDB_DIR}/promoted" --list', '--root "${SECDB_DIR}/staged" --list',
+     "promoted bundle must be verified after copy"),
+    ("post-copy failure no longer exits", "promote", 'inspect promoted/ before proceeding." >&2\n  exit 1', 'inspect promoted/ before proceeding." >&2\n  :',
+     "promoted verifier failure must exit non-zero"),
+    ("post-copy failure deletes promoted", "promote", 'inspect promoted/ before proceeding." >&2\n  exit 1', 'inspect promoted/ before proceeding." >&2\n  rm -rf "${SECDB_DIR}/promoted"\n  exit 1',
+     "promoted verification failure must never delete anything"),
+    ("drop --list override", "promote", '--list)         LIST_FILE="$2"; shift 2 ;;', '--list)         shift 2 ;;',
+     "promotion --list must default to security-db.txt and accept override"),
+    ("verifier token removed", "verifier", "duplicate JSON key", "dup JSON key",
+     "bundle verifier missing required check: duplicate JSON key"),
+    ("schema drops required scanner", "schema", '    "scanner",\n    "artifacts"', '    "artifacts"',
+     "manifest schema must require top-level schema_version and scanner"),
+    ("matrix lacks pinned trivy", "verifier", '("trivy", "0.76.1")', '("trivy", "0.0.0")',
+     "COMPATIBILITY_MATRIX must include the pinned Trivy version from images.txt"),
 ]
 
 
@@ -64,10 +129,20 @@ def main() -> int:
     if "--mutation-verify" in sys.argv:
         for name, key, old, new, reason in MUTATIONS:
             mutated = copy.deepcopy(texts)
-            if old not in mutated[key]:
+            if name == "verify block moved after cp":
+                text = mutated[key]
+                blk = re.search(r"if ! [^\n]*verify-security-db-bundle\.py.*?--root \"\$\{SECDB_DIR\}/staged\".*?\nfi\n\n", text, re.S)
+                cp_line = 'cp -r "${SECDB_DIR}/staged" "${SECDB_DIR}/promoted"\n'
+                if not blk or cp_line not in text:
+                    print(f"FAIL: mutation anchor missing: {name}", file=sys.stderr)
+                    return 1
+                text = text.replace(blk.group(0), "", 1)
+                mutated[key] = text.replace(cp_line, cp_line + blk.group(0), 1)
+            elif old not in mutated[key]:
                 print(f"FAIL: mutation anchor missing: {name}", file=sys.stderr)
                 return 1
-            mutated[key] = mutated[key].replace(old, new, 1)
+            else:
+                mutated[key] = mutated[key].replace(old, new, 1)
             got = check(mutated)
             if reason not in got:
                 print(f"FAIL: mutation not rejected for expected reason ({name}): {got}", file=sys.stderr)

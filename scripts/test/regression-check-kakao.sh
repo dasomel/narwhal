@@ -146,8 +146,8 @@ check_not() {
 run_static() {
   section "STATIC — known fixes still present in the repo"
 
-  # R443 (D-RELEASE-FAIL-CLOSED): independent product tag namespaces and mandatory changelog sections.
-  check R443 "Platform and Portal tags use their own changelogs and missing Platform notes fail closed; 3 mutations rejected (D-RELEASE-FAIL-CLOSED)" \
+  # R443 (D-RELEASE-FAIL-CLOSED): independent product tag namespaces, mandatory changelog sections, and duplicate-release guard.
+  check R443 "Platform and Portal tags use their own changelogs and fail closed on missing notes or duplicate releases; 9 mutations rejected (D-RELEASE-FAIL-CLOSED)" \
     python3 scripts/test/lib/check-release-fail-closed.py --mutation-verify
 
   # narwhal#238 (2026-09-28): every active portal image pin must agree. Historical

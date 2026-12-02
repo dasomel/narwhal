@@ -22,9 +22,8 @@ set -euo pipefail
 #   promote-security-db.sh --approved-by <name> [--bundle <dir>] [--slo-days N]
 #   promote-security-db.sh --rollback --approved-by <name> [--bundle <dir>]
 #
-# Refuses to promote a staged/ manifest that already fails the freshness SLO
-# (check-security-db-freshness.py) — promoting something already stale defeats the
-# point of a promotion gate.
+# Refuses to promote a staged bundle that fails schema, scanner compatibility,
+# provenance, OCI integrity, or freshness verification.
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -119,9 +118,10 @@ if [[ ! -f "${STAGED_MANIFEST}" ]]; then
   exit 1
 fi
 
-if ! python3 "${SCRIPT_DIR}/check-security-db-freshness.py" "${STAGED_MANIFEST}" --slo-days "${SLO_DAYS}"; then
-  echo "ERROR: staged security-db manifest already fails the freshness SLO — re-run" >&2
-  echo "       fetch-security-db.sh before promoting." >&2
+if ! python3 "${SCRIPT_DIR}/verify-security-db-bundle.py" \
+  --root "${SECDB_DIR}/staged" --max-age-days "${SLO_DAYS}"; then
+  echo "ERROR: staged security-db bundle failed verification — re-run" >&2
+  echo "       fetch-security-db.sh or repair the bundle before promoting." >&2
   exit 1
 fi
 

@@ -97,6 +97,11 @@ verify_tree() {
   for path in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
     [ -e "$path" ] || [ -L "$path" ] || continue
     files=$((files + 1)); name=${path##*/}
+    # D-STATIC-POD-KUBELET-KEEP: the kubelet package ships an empty /etc/kubernetes/manifests/.kubelet-keep
+    # (measured on narwhal-master-1). Only that exact name as an empty regular file is exempt.
+    if [ "$name" = .kubelet-keep ] && [ -f "$path" ] && [ ! -L "$path" ] && [ ! -s "$path" ]; then
+      files=$((files - 1)); continue
+    fi
     if ! expected_contains_name "$name" "$expected"; then
       echo "FAIL: unexpected manifest directory entry: $name"; failures=$((failures + 1))
     fi
@@ -144,6 +149,12 @@ if [ "$SELF_TEST" -eq 1 ]; then
   chmod 600 "$tmp/backslash/etc/kubernetes/manifests/odd\\name"
   file_hash "$tmp/backslash/etc/kubernetes/manifests/odd\\name" | awk '{print $1 "  odd\\name"}' > "$tmp/backslash.expected"
   if verify_tree "$tmp/backslash/etc/kubernetes/manifests" "$tmp/backslash.expected" "$tmp/backslash.owner"; then echo 'FAIL: unapproved backslash filename accepted'; exit 1; else echo 'PASS: unapproved backslash filename rejected'; fi
+  make_fixture keep accepted; : > "$tmp/keep/etc/kubernetes/manifests/.kubelet-keep"
+  if verify_tree "$tmp/keep/etc/kubernetes/manifests" "$tmp/keep.expected" "$tmp/keep.owner"; then echo 'PASS: empty .kubelet-keep accepted'; else echo 'FAIL: empty .kubelet-keep rejected'; exit 1; fi
+  make_fixture keep-data accepted; printf 'x\n' > "$tmp/keep-data/etc/kubernetes/manifests/.kubelet-keep"
+  if verify_tree "$tmp/keep-data/etc/kubernetes/manifests" "$tmp/keep-data.expected" "$tmp/keep-data.owner"; then echo 'FAIL: non-empty .kubelet-keep accepted'; exit 1; else echo 'PASS: non-empty .kubelet-keep detected'; fi
+  make_fixture keep-link accepted; ln -s /dev/null "$tmp/keep-link/etc/kubernetes/manifests/.kubelet-keep"
+  if verify_tree "$tmp/keep-link/etc/kubernetes/manifests" "$tmp/keep-link.expected" "$tmp/keep-link.owner"; then echo 'FAIL: symlinked .kubelet-keep accepted'; exit 1; else echo 'PASS: symlinked .kubelet-keep detected'; fi
   mkdir -p "$tmp/empty/etc/kubernetes/manifests"
   if verify_tree "$tmp/empty/etc/kubernetes/manifests" "$tmp/good.expected" "$tmp/good.owner"; then echo 'FAIL: empty dir accepted'; exit 1; else echo 'PASS: empty dir detected'; fi
   echo 'PASS: all static-pod manifest self-tests'

@@ -136,3 +136,9 @@ static allowlist check simply because its Pod template is nested under jobTempla
 This checks parsed repository YAML identity and declared mount flags. It does not
 prove effective host-path resolution, live admission, static-Pod enforcement, or
 runtime write protection; those require the host/runtime validation described above.
+
+### Known gaps (measured 2026-12-02 on narwhal-master-1)
+
+- The kubelet package ships an empty `/etc/kubernetes/manifests/.kubelet-keep`. The verifier exempts only that exact name, and only as an empty regular file (`D-STATIC-POD-KUBELET-KEEP`).
+- The live manifest directory is mode `775`, but the verifier requires `700`. `scripts/cluster/harden-node-files.sh` tightens only `*.yaml` files, not the directory, so a live run fails on the directory mode until that is changed. This gap existed before this change and is tracked on #114.
+- No provisioning or `verify-cluster.sh` path calls the verifier yet. R233 runs only its `--self-test`. Live runs are manual (`sudo scripts/verify/static-pod-manifest-check.sh --expected <file>`).

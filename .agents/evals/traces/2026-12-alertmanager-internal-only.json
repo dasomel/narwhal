@@ -6,6 +6,10 @@
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-alertmanager-internal-only.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/notification-channels.md",
       "gitops/resources/notification-channels.yaml",
       "scripts/test/lib/check-notification-channels.py",
       "scripts/test/regression-check-kakao.sh"
@@ -20,21 +24,22 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Measured etcd scraped and six alerts firing; null receivers only."
+      "summary": "Measured 2026-12-02: kube-etcd UP with commit bucket series, six firing alerts (Watchdog, InfoInhibitor, quota alerts, two suppressed CPUThrottlingHigh), and null receivers only."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Documented paths and pinned null default with R334."
+      "summary": "Documented cluster-internal viewing vs /settings Notifications escape hatch and hardened in-memory R334 (62 mutations)."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Offline mutation and YAML lint passed; NOT applied live.",
+      "scope": "Offline mutation, YAML lint, markdownlint, and trace gates passed; NOT applied live.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-notification-channels.py --mutation-verify -> PASS",
-        "lint:yamllint config -> PASS"
+        "test:python3 scripts/test/lib/check-notification-channels.py --mutation-verify -> PASS (62 mutations rejected)",
+        "lint:yamllint gitops/resources/notification-channels.yaml -> PASS",
+        "lint:markdownlint --config .markdownlint.json -> PASS"
       ]
     },
     {

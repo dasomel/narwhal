@@ -34,15 +34,14 @@ Operators can review firing alerts in the portal at `https://portal.<baseDomain>
 `https://grafana.<baseDomain>` (Alerting views), or Alertmanager at
 `https://alertmanager.<baseDomain>`. GitOps exposes Grafana and Alertmanager through
 APISIX routes; Alertmanager's route uses OIDC and is admin-only. These views are
-cluster-internal operator paths; the current live state is measured as etcd scraped
-(`kube-etcd` UP and commit bucket series present), with six firing alerts, including
-Watchdog, InfoInhibitor, quota alerts and two suppressed CPUThrottlingHigh alerts.
+cluster-internal operator paths.
 
-There is no off-cluster delivery by owner decision (2026-12-02): the null receiver is
-the intended default. This means nobody is paged off-cluster, so an operator must
-check `/alerts` or Grafana. To add delivery later, configure a receiver through the
-portal `/alerts` settings or an `AlertmanagerConfig`; store credentials only in a
-Kubernetes Secret, never in Git.
+There is no off-cluster delivery by owner decision (2026-12-02, `D-ALERT-INTERNAL-ONLY`):
+the null receiver is the intended default. This means nobody is paged off-cluster, so
+an operator must check `/alerts` or Grafana. To add delivery later, configure a
+receiver in the portal `/settings` Notifications tab
+(`/api/settings/notification-channels`) or an `AlertmanagerConfig`; store credentials
+only in a Kubernetes Secret, never in Git.
 
 ## Existing-cluster rollout (owner executed; not performed by this lane)
 

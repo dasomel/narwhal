@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-image-digest-refresh-775-20261202",
+  "task": "Resolve scheduled image-digests.tsv drift (#775): refresh kong:3.9 from 3.9.4 to verified 3.9.5 digest and normalize LC_ALL=C sort order (kube-bench:v0.16.0) and column-4 source metadata (kubelet-csr-approver:v1.2.16) so refresh-image-digests.sh --check exits 0.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-image-digest-refresh-775.json",
+      "scripts/airgap/lib/image-digests.tsv"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: scripts/airgap/lib/image-digests.tsv (kong:3.9 digest refresh, kube-bench:v0.16.0 LC_ALL=C sort order, kubelet-csr-approver:v1.2.16 source column normalization), CHANGELOG.md, CHANGELOG-ko.md, docs/common/lessons-log.md, and this trace. Untouched: gitops/**, scripts/airgap/images.txt, portal-pin rows, and live cluster state."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "refresh-image-digests.sh --check exited 1 on three rows: kong:3.9 moved upstream from sha256:ad6cc0c8cca5b66b3cdab3bde7bc7ca973d4d820dd2c6651a7e3042f5428a76a (3.9.4) to sha256:e9b87ddd0e6087792586e2cbba5ce91eadcbdd3d3673249aa4606f7207408c0d (equal to immutable kong:3.9.5, KONG_VERSION=3.9.5); docker.io/aquasec/kube-bench:v0.16.0 had unchanged digest sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679 at EOF instead of LC_ALL=C order; ghcr.io/postfinance/kubelet-csr-approver:v1.2.16 had unchanged digest sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6 with non-canonical source column orchestrator-measured.",
+      "evidence": [
+        "test:bash scripts/airgap/lib/refresh-image-digests.sh --check -> diff on kube-bench:v0.16.0, kubelet-csr-approver:v1.2.16, kong:3.9 (rc=1)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Updated kong:3.9 to sha256:e9b87ddd0e6087792586e2cbba5ce91eadcbdd3d3673249aa4606f7207408c0d after verifying crane digest equality with kong:3.9.5 and KONG_VERSION=3.9.5, moved kube-bench:v0.16.0 to LC_ALL=C sorted position, and set kubelet-csr-approver:v1.2.16 column 4 to crane digest."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "image-digests.tsv drift gate, air-gap mirror pin mapping, and all static checks pinning image-digests.tsv with mutation verification; live cluster rollout excluded by design (no GitOps manifest diff).",
+      "evidence": [
+        "test:bash scripts/airgap/lib/refresh-image-digests.sh --check -> rc=0 (image-digests.tsv is current)",
+        "test:python3 scripts/test/lib/check-mirror-pins.py -> 49 checks passed",
+        "test:python3 scripts/test/lib/check-cis-benchmark.py --mutation-verify -> PASS R401 (34 mutations rejected)",
+        "test:python3 scripts/test/lib/check-kubelet-serving-tls.py --mutation-verify -> PASS R412 (24 mutations rejected)",
+        "test:python3 scripts/test/lib/check-falco.py --mutation-verify -> PASS R291 (69 mutations rejected)",
+        "test:python3 scripts/test/lib/check-headlamp-autologin.py --mutation-verify -> PASS R288 (15 mutations rejected)",
+        "test:python3 scripts/test/lib/check-trivy-pass-records.py --mutation-verify -> PASS R404 (12 mutations rejected)",
+        "test:python3 scripts/test/lib/check-trivy-db-auto-refresh.py --mutation-verify -> PASS R322 (46 mutations rejected)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "image-digests.tsv matches upstream resolved digests and passes refresh-image-digests.sh --check and all digest-pinning regression checks; no live cluster rollout occurs because no GitOps manifest changed."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within repository scope: kong:3.9 digest refreshed to 3.9.5 and table row formatting normalized with passing verification."
+    }
+  ]
+}

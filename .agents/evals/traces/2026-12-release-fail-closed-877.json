@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-release-fail-closed-877-20261202",
+  "task": "Issue #877 first slice: make the platform release workflow fail closed when CHANGELOG.md has no section for the pushed vX.Y.Z tag, document independent Platform/Portal versioning in docs/common/release-policy.md, and pin both with R443. No tag, release or v1.6.0 work (#878).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-release-fail-closed-877.json",
+      ".github/workflows/release.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/release-policy.md",
+      "scripts/test/lib/check-release-fail-closed.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "release.yml placeholder-notes fallback replaced by exit 1; new release-policy.md (proposed items marked); R443 check; changelog and lessons-log rows. Left alone: portal-docker-publish.yml and portal-release.yml (already fail closed), release metadata/SBOM/README statistics (still open on #877)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read .github/workflows/release.yml on origin/main: a missing '## [X.Y.Z]' section produced placeholder release notes instead of failing (lines 37-41 before this change)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "release.yml now exits 1 when the extracted section is empty; v* tag filter cannot match portal/ tags."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static suite, R443 mutations, actionlint and markdownlint. NOT covered: an actual tag push on GitHub.",
+      "evidence": [
+        "test:RESEARCH_EVIDENCE_DIR=$(mktemp -d) make test -> passed 550 failed 0 warnings 3",
+        "test:python3 scripts/test/lib/check-release-fail-closed.py --mutation-verify -> PASS (3 mutations rejected)",
+        "review:fresh-context Claude Opus ran the extraction for v1.3.0/v1.4.0/v1.5.0 (459/396/81 lines) and confirmed v1.6.0 and v1.6.0-rc.1 fail"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the repository the platform release workflow fails closed on a missing changelog section; #877 remains open for its other items."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the one-PR slice; not exercised by a real tag push."
+    }
+  ]
+}

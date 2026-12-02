@@ -3688,6 +3688,9 @@ PYEOF'
   # R439 (D-CP-READONLY-ROOTFS): readOnlyRootFilesystem on kube-scheduler/controller-manager/apiserver/etcd kubeadm patches and kube-vip static Pod generators
   check R439 "Control-plane static Pods read-only root filesystem (4 kubeadm patches, ops helper render/ctr/crictl health, kube-vip init/join generators with only the read-only kubeconfig mount)" \
     python3 scripts/test/lib/check-control-plane-readonly-rootfs.py --mutation-verify
+  # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
+  check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
+    python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
 }
 
 #=========================================

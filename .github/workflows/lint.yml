@@ -213,3 +213,32 @@ jobs:
             --config .markdownlint.json \
             --ignore node_modules \
             'docs/**/*.md' 'README.md' 'CHANGELOG.md'
+
+  # Mirrors portal-license-and-sbom.yml's cooling gate for the CI tool lockfiles
+  # watched by .github/dependabot.yml (#164): exits immediately with zero network
+  # calls unless .github/tools/markdownlint/package-lock.json or
+  # .github/requirements/research-evidence.txt changed relative to the base commit.
+  ci-deps-cooling:
+    name: CI tool lockfiles cooling window
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check 7-day cooling window on CI tool lockfile updates
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base=$(git rev-parse --verify HEAD~1 2>/dev/null || true)
+          fi
+          if [ -z "$base" ]; then
+            echo "no base commit to compare against, nothing to gate"
+            exit 0
+          fi
+          echo "base: $base"
+          python3 scripts/ci/check-ci-tool-cooling.py --base "$base"

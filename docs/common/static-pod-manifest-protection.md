@@ -51,6 +51,18 @@ Static Pod의 실행 원본은 API object가 아니라 노드의 kubelet manifes
 
 주의: `harden-node-files.sh`의 주석은 kubeadm이 파일을 기본 0600으로 만든다고 설명하지만, 이를 해당 버전/모든 provision 경로에서 자동 검증하는 테스트로 간주하지 않는다.
 
+### Machine-checked manifest filename inventory (#114, R447)
+
+`scripts/verify/static-pod-manifest-check.sh` accepts expected hashes only for the
+kubeadm control-plane basenames `etcd.yaml`, `kube-apiserver.yaml`,
+`kube-controller-manager.yaml`, `kube-scheduler.yaml`, and `kube-vip.yaml`.
+The verifier self-test rejects an otherwise well-formed hash entry for an unknown
+basename. `kube-vip.yaml` is permitted because Vagrant control-plane nodes use it;
+Kakao nodes do not create it. This closes the gap where a caller could place an
+arbitrary extra basename in the expected-hash file and have it treated as approved.
+This is an offline filename boundary only: it does not establish the trustworthiness
+of the expected-hash file or detect mirror/API visibility differences.
+
 ## 4. 제안 baseline과 판정 규칙 (PROPOSED)
 
 아래는 새로 요구하는 상태 기준이며 현행 자동 enforcement를 뜻하지 않는다.
@@ -124,3 +136,9 @@ static allowlist check simply because its Pod template is nested under jobTempla
 This checks parsed repository YAML identity and declared mount flags. It does not
 prove effective host-path resolution, live admission, static-Pod enforcement, or
 runtime write protection; those require the host/runtime validation described above.
+
+### Known gaps (measured 2026-12-02 on narwhal-master-1)
+
+- The kubelet package ships an empty `/etc/kubernetes/manifests/.kubelet-keep`. The verifier exempts only that exact name, and only as an empty regular file (`D-STATIC-POD-KUBELET-KEEP`).
+- The live manifest directory is mode `775`, but the verifier requires `700`. `scripts/cluster/harden-node-files.sh` tightens only `*.yaml` files, not the directory, so a live run fails on the directory mode until that is changed. This gap existed before this change and is tracked on #114.
+- No provisioning or `verify-cluster.sh` path calls the verifier yet. R233 runs only its `--self-test`. Live runs are manual (`sudo scripts/verify/static-pod-manifest-check.sh --expected <file>`).

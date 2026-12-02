@@ -29,20 +29,50 @@ class CiToolCoolingTests(unittest.TestCase):
       {("npm", "markdownlint-cli", "0.50.0"), ("npm", "@scope/pkg", "2.1.0")},
     )
 
+  def test_npm_alias_uses_real_package_name(self):
+    lock = json.dumps({"packages": {"node_modules/alias": {"name": "real-package", "version": "1.2.3"}}})
+    self.assertEqual(module.parse_npm_lockfile(lock), {("npm", "real-package", "1.2.3")})
+
   def test_parses_pip_requirements_with_continuations_and_rejects_unpinned(self):
     req = "\n".join([
       "# comment",
-      "attrs==26.1.0 --hash=sha256:aaa",
+      "attrs==26.1.0 --hash=sha256:" + "a" * 64,
       "JSON_Schema[format]==4.25.1 \\",
-      "    --hash=sha256:bbb \\",
-      "    --hash=sha256:ccc",
+      "    --hash=sha256:" + "b" * 64 + " \\",
+      "    --hash=sha256:" + "c" * 64,
     ])
     self.assertEqual(
       module.parse_pip_requirements(req),
-      {("pip", "attrs", "26.1.0"), ("pip", "json-schema", "4.25.1")},
+      {("pip", "attrs", "26.1.0", ("a" * 64,)), ("pip", "json-schema", "4.25.1", ("b" * 64, "c" * 64))},
     )
     with self.assertRaises(ValueError):
       module.parse_pip_requirements("jsonschema>=4.25.1\n")
+
+  def test_rejects_pip_include_and_index_options(self):
+    for line in ("-r other.txt", "-c constraints.txt", "--index-url https://example.test/simple", "--extra-index-url https://example.test/simple"):
+      with self.subTest(line=line), self.assertRaisesRegex(ValueError, "options and includes are not allowed"):
+        module.parse_pip_requirements(line + "\n")
+
+  def test_pip_hash_change_for_same_version_is_a_delta(self):
+    old = module.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "a" * 64 + "\n")
+    new = module.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "b" * 64 + "\n")
+    violations, checked = module.evaluate_delta(old, new, metadata={"pip": {"jsonschema": {"4.25.1": "2026-11-20T00:00:00Z"}}}, now=datetime(2026, 12, 2, tzinfo=timezone.utc))
+    self.assertEqual(checked, 1)
+    self.assertEqual(violations, [])
+
+  def test_pip_age_uses_latest_upload_matching_pinned_hash(self):
+    pinned = "b" * 64
+    files = [
+      {"digests": {"sha256": "a" * 64}, "upload_time_iso_8601": "2026-11-01T00:00:00Z"},
+      {"digests": {"sha256": pinned}, "upload_time_iso_8601": "2026-12-01T00:00:00Z"},
+    ]
+    # Verify the filter and latest timestamp through an isolated mocked registry response.
+    cache = {("pip", "jsonschema"): {"releases": {"4.25.1": files}}}
+    cache[("pip", "jsonschema")]["releases"]["4.25.1"].append(
+      {"digests": {"sha256": "c" * 64}, "upload_time_iso_8601": "2026-11-15T00:00:00Z"},
+    )
+    observed = module.lookup_release_time("pip", "jsonschema", "4.25.1", None, cache, (pinned, "c" * 64))
+    self.assertEqual(observed, datetime(2026, 12, 1, tzinfo=timezone.utc))
 
   def test_evaluates_cooling_boundary_and_fail_closed(self):
     now = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
@@ -87,7 +117,7 @@ class CiToolCoolingTests(unittest.TestCase):
       pip_file.parent.mkdir(parents=True, exist_ok=True)
 
       npm_file.write_text(json.dumps({"lockfileVersion": 3, "packages": {"node_modules/tool": {"version": "1.0.0"}}}), encoding="utf-8")
-      pip_file.write_text("jsonschema==4.25.0 --hash=sha256:abc\n", encoding="utf-8")
+      pip_file.write_text("jsonschema==4.25.0 --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
 
       subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
       subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True)
@@ -104,7 +134,7 @@ class CiToolCoolingTests(unittest.TestCase):
       self.assertIn("no CI tool lockfile change", cp.stdout)
 
       # Bump pip package to young version -> must fail
-      pip_file.write_text("jsonschema==4.25.1 --hash=sha256:def\n", encoding="utf-8")
+      pip_file.write_text("jsonschema==4.25.1 --hash=sha256:" + "b" * 64 + "\n", encoding="utf-8")
       meta_path = root / "meta.json"
       meta_path.write_text(json.dumps({
         "npm": {"tool": {"1.0.1": "2026-11-20T00:00:00Z"}},
@@ -119,7 +149,7 @@ class CiToolCoolingTests(unittest.TestCase):
 
       # Bump both to mature versions -> must pass
       npm_file.write_text(json.dumps({"lockfileVersion": 3, "packages": {"node_modules/tool": {"version": "1.0.1"}}}), encoding="utf-8")
-      pip_file.write_text("jsonschema==4.25.2 --hash=sha256:ghi\n", encoding="utf-8")
+      pip_file.write_text("jsonschema==4.25.2 --hash=sha256:" + "c" * 64 + "\n", encoding="utf-8")
       cp = subprocess.run(
         [sys.executable, str(SCRIPT), "--root", str(root), "--base", "HEAD", "--metadata-json", str(meta_path), "--now", "2026-12-02T00:00:00Z"],
         capture_output=True, text=True, check=False,

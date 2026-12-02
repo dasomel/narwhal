@@ -1,5 +1,8 @@
 # Changelog
 
+## [Unreleased]
+- Hardened CI tool cooling checks against pip hash changes, requirements includes/options, later PyPI file uploads, and npm aliases (#164).
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),

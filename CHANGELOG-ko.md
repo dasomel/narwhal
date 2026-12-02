@@ -1,5 +1,8 @@
 # Changelog
 
+## [Unreleased]
+- pip 해시 변경·requirements 포함/옵션 우회, 최신 PyPI 파일 업로드, npm alias 이름 처리를 막도록 CI 도구 쿨링 검사를 강화했다(#164).
+
 이 프로젝트의 주요 변경 사항은 이 파일에 기록됩니다.
 
 이 형식은 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)를 따르며,

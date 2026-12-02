@@ -30,6 +30,7 @@ PIP_REQUIREMENTS = ".github/requirements/research-evidence.txt"
 COOLING_EXCEPTIONS: dict[tuple[str, str, str], str] = {}
 
 PIP_PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?==([^\s;\\]+)")
+PIP_HASH_RE = re.compile(r"--hash=sha256:([a-fA-F0-9]{64})")
 
 
 def normalize_pip_name(name: str) -> str:
@@ -52,7 +53,7 @@ def parse_npm_lockfile(content: str) -> set[tuple[str, str, str]]:
         continue
       if "node_modules/" not in key:
         continue
-      name = key.rsplit("node_modules/", 1)[1]
+      name = meta.get("name") or key.rsplit("node_modules/", 1)[1]
       version = meta.get("version")
       if isinstance(name, str) and name and isinstance(version, str) and version:
         packages.add(("npm", name, version))
@@ -73,8 +74,8 @@ def parse_npm_lockfile(content: str) -> set[tuple[str, str, str]]:
   return packages
 
 
-def parse_pip_requirements(content: str) -> set[tuple[str, str, str]]:
-  packages: set[tuple[str, str, str]] = set()
+def parse_pip_requirements(content: str) -> set[tuple[str, str, str, tuple[str, ...]]]:
+  packages: set[tuple[str, str, str, tuple[str, ...]]] = set()
   if not content.strip():
     return packages
   joined_lines: list[str] = []
@@ -96,12 +97,17 @@ def parse_pip_requirements(content: str) -> set[tuple[str, str, str]]:
     joined_lines.append(buf.strip())
 
   for line in joined_lines:
-    if line.startswith(("-", "#")):
+    if line.startswith("-"):
+      raise ValueError(f"pip requirement options and includes are not allowed: {line}")
+    if line.startswith("#"):
       continue
     m = PIP_PIN_RE.match(line)
     if not m:
       raise ValueError(f"unpinned or unparsable pip requirement line: {line}")
-    packages.add(("pip", normalize_pip_name(m.group(1)), m.group(2)))
+    hashes = tuple(sorted(set(PIP_HASH_RE.findall(line))))
+    if not hashes:
+      raise ValueError(f"pip requirement has no sha256 hash: {line}")
+    packages.add(("pip", normalize_pip_name(m.group(1)), m.group(2), hashes))
   return packages
 
 
@@ -156,6 +162,7 @@ def lookup_release_time(
   version: str,
   metadata: dict | None,
   cache: dict[tuple[str, str], dict],
+  hashes: tuple[str, ...] = (),
 ) -> datetime:
   if metadata is not None:
     eco_map = metadata.get(ecosystem, {})
@@ -185,6 +192,7 @@ def lookup_release_time(
 
   releases = data.get("releases") or {}
   files = releases.get(version) or []
+  files = [entry for entry in files if isinstance(entry, dict) and entry.get("digests", {}).get("sha256") in hashes]
   timestamps = [
     parse_iso_utc(entry["upload_time_iso_8601"])
     for entry in files
@@ -192,12 +200,12 @@ def lookup_release_time(
   ]
   if not timestamps:
     raise KeyError(f"release time not found on PyPI for {name}=={version}")
-  return min(timestamps)
+  return max(timestamps)
 
 
 def evaluate_delta(
-  base_entries: set[tuple[str, str, str]],
-  current_entries: set[tuple[str, str, str]],
+  base_entries: set[tuple],
+  current_entries: set[tuple],
   cooling_days: int = DEFAULT_COOLING_DAYS,
   metadata: dict | None = None,
   now: datetime | None = None,
@@ -215,7 +223,9 @@ def evaluate_delta(
   cache: dict[tuple[str, str], dict] = {}
   violations: list[str] = []
 
-  for eco, name, version in delta:
+  for item in delta:
+    eco, name, version = item[:3]
+    hashes = item[3] if len(item) > 3 else ()
     pkg_key = (eco, name, version)
     label = f"{eco}:{name}@{version}"
     if pkg_key in exempt_map:
@@ -227,7 +237,7 @@ def evaluate_delta(
       continue
 
     try:
-      pub_dt = lookup_release_time(eco, name, version, metadata, cache)
+      pub_dt = lookup_release_time(eco, name, version, metadata, cache, hashes)
     except (KeyError, ValueError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
       violations.append(f"{label}: failed to verify release age: {exc}")
       continue

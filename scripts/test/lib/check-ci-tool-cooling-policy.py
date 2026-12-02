@@ -37,6 +37,28 @@ def check(cooling_src: str, lint_src: str, dependabot_src: str) -> None:
   mod = load_module_from_source(cooling_src)
   assert mod.DEFAULT_COOLING_DAYS >= 7, "loaded DEFAULT_COOLING_DAYS < 7"
 
+  pip_old = mod.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "a" * 64)
+  pip_new = mod.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "b" * 64)
+  v_hash, checked_hash = mod.evaluate_delta(
+    pip_old, pip_new, metadata={"pip": {"jsonschema": {"4.25.1": "2026-11-28T00:00:00Z"}}},
+    now=datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc),
+  )
+  assert checked_hash == 1 and len(v_hash) == 1, "same-version pip hash change must be cooled"
+  alias = mod.parse_npm_lockfile('{"packages":{"node_modules/alias":{"name":"real-package","version":"1.0.0"}}}')
+  assert alias == {("npm", "real-package", "1.0.0")}, "npm alias must resolve the package's real name"
+  try:
+    mod.parse_pip_requirements("-r included.txt")
+  except ValueError as exc:
+    assert "options and includes are not allowed" in str(exc), "pip include rejection must be explicit"
+  else:
+    raise AssertionError("pip requirement includes/options must be rejected")
+  pip_cache = {("pip", "jsonschema"): {"releases": {"4.25.1": [
+    {"digests": {"sha256": "a" * 64}, "upload_time_iso_8601": "2026-11-01T00:00:00Z"},
+    {"digests": {"sha256": "b" * 64}, "upload_time_iso_8601": "2026-12-01T00:00:00Z"},
+  ]}}}
+  latest = mod.lookup_release_time("pip", "jsonschema", "4.25.1", None, pip_cache, ("a" * 64, "b" * 64))
+  assert latest == datetime(2026, 12, 1, tzinfo=timezone.utc), "pip age must use latest pinned-file upload"
+
   now = datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc)
   meta = {
     "npm": {"markdownlint-cli": {"0.50.0": "2026-11-28T00:00:00Z", "0.49.9": "2026-11-24T00:00:00Z"}},
@@ -108,6 +130,18 @@ MUTATIONS = {
   ),
   "empty exception reason allowed": lambda c, l, d: (
     c.replace("if not isinstance(reason, str) or not reason.strip():", "if False:", 1), l, d,
+  ),
+  "pip pinned hash change omitted from delta": lambda c, l, d: (
+    c.replace('hashes = tuple(sorted(set(PIP_HASH_RE.findall(line))))', 'hashes = ("mutated",)', 1), l, d,
+  ),
+  "pip include options silently skipped": lambda c, l, d: (
+    c.replace('raise ValueError(f"pip requirement options and includes are not allowed: {line}")', 'continue', 1), l, d,
+  ),
+  "npm alias uses alias key": lambda c, l, d: (
+    c.replace('name = meta.get("name") or key.rsplit("node_modules/", 1)[1]', 'name = key.rsplit("node_modules/", 1)[1]', 1), l, d,
+  ),
+  "pip age uses oldest release upload": lambda c, l, d: (
+    c.replace('return max(timestamps)', 'return min(timestamps)', 1), l, d,
   ),
   "lint.yml ci-deps-cooling job removed": lambda c, l, d: (
     c, l.split("  ci-deps-cooling:")[0], d,

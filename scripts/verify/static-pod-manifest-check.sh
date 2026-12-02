@@ -49,6 +49,13 @@ expected_contains_name() {
   return 1
 }
 
+approved_manifest_name() {
+  case "$1" in
+    etcd.yaml|kube-apiserver.yaml|kube-controller-manager.yaml|kube-scheduler.yaml|kube-vip.yaml) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 verify_tree() {
   local dir="$1" expected="$2" owner_file="$3" expected_owner=0:0
   local count=0 files=0 failures=0 line hash name path actual_hash details dir_details dir_owner
@@ -77,6 +84,9 @@ verify_tree() {
       echo "FAIL: malformed expected-hashes line: $line"; failures=$((failures + 1)); continue
     fi
     count=$((count + 1)); path="$dir/$name"
+    if ! approved_manifest_name "$name"; then
+      echo "FAIL: unapproved static-pod manifest name: $name"; failures=$((failures + 1)); continue
+    fi
     if [ ! -f "$path" ] || [ -L "$path" ]; then echo "FAIL: missing or non-regular manifest: $name"; failures=$((failures + 1)); continue; fi
     actual_hash=$(file_hash "$path")
     if [ "$actual_hash" != "$hash" ]; then echo "FAIL: SHA-256 mismatch: $name"; failures=$((failures + 1)); else echo "PASS: SHA-256 $name"; fi
@@ -110,6 +120,10 @@ if [ "$SELF_TEST" -eq 1 ]; then
   verify_tree "$tmp/good/etc/kubernetes/manifests" "$tmp/good.expected" "$tmp/good.owner"
   echo 'PASS: good fixture accepted'
   if "$0" --root "$tmp/good" --expected "$tmp/good.expected" --owner-expectation "$tmp/good.owner"; then echo 'PASS: --root CLI path accepted'; else echo 'FAIL: --root CLI path rejected'; exit 1; fi
+  make_fixture unknown-name accepted
+  mv "$tmp/unknown-name/etc/kubernetes/manifests/kube-apiserver.yaml" "$tmp/unknown-name/etc/kubernetes/manifests/extra.yaml"
+  file_hash "$tmp/unknown-name/etc/kubernetes/manifests/extra.yaml" | awk '{print $1 "  extra.yaml"}' > "$tmp/unknown-name.expected"
+  if verify_tree "$tmp/unknown-name/etc/kubernetes/manifests" "$tmp/unknown-name.expected" "$tmp/unknown-name.owner"; then echo 'FAIL: unknown manifest name accepted'; exit 1; else echo 'PASS: unknown manifest name detected'; fi
   make_fixture wrong-mode accepted; chmod 644 "$tmp/wrong-mode/etc/kubernetes/manifests/kube-apiserver.yaml"
   if verify_tree "$tmp/wrong-mode/etc/kubernetes/manifests" "$tmp/wrong-mode.expected" "$tmp/wrong-mode.owner"; then echo 'FAIL: wrong mode accepted'; exit 1; else echo 'PASS: wrong mode detected'; fi
   make_fixture extra accepted; printf 'extra\n' > "$tmp/extra/etc/kubernetes/manifests/backup"
@@ -129,7 +143,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
   mv "$tmp/backslash/etc/kubernetes/manifests/kube-apiserver.yaml" "$tmp/backslash/etc/kubernetes/manifests/odd\\name"
   chmod 600 "$tmp/backslash/etc/kubernetes/manifests/odd\\name"
   file_hash "$tmp/backslash/etc/kubernetes/manifests/odd\\name" | awk '{print $1 "  odd\\name"}' > "$tmp/backslash.expected"
-  if verify_tree "$tmp/backslash/etc/kubernetes/manifests" "$tmp/backslash.expected" "$tmp/backslash.owner"; then echo 'PASS: backslash filename matched exactly'; else echo 'FAIL: backslash filename rejected'; exit 1; fi
+  if verify_tree "$tmp/backslash/etc/kubernetes/manifests" "$tmp/backslash.expected" "$tmp/backslash.owner"; then echo 'FAIL: unapproved backslash filename accepted'; exit 1; else echo 'PASS: unapproved backslash filename rejected'; fi
   mkdir -p "$tmp/empty/etc/kubernetes/manifests"
   if verify_tree "$tmp/empty/etc/kubernetes/manifests" "$tmp/good.expected" "$tmp/good.owner"; then echo 'FAIL: empty dir accepted'; exit 1; else echo 'PASS: empty dir detected'; fi
   echo 'PASS: all static-pod manifest self-tests'

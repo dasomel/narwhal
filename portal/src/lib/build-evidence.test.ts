@@ -16,22 +16,33 @@ describe("build-evidence: Portal #23 AC build evidence fields", () => {
     expect(buildScript).toContain("schemaVersion: $schemaVersion,");
     expect(buildScript).toContain("sourceRevision: $sourceRevision,");
     expect(buildScript).toContain("lockfileSha256: $lockfileSha256,");
+    expect(buildScript).toContain("dockerfileSha256: $dockerfileSha256,");
+    expect(buildScript).toContain("baseImages: $baseImages,");
     expect(buildScript).toContain("builderImage: $builderImage,");
     expect(buildScript).toContain("gitHelperImage: $gitHelperImage,");
     expect(buildScript).toContain("imageRef: $imageRef,");
     expect(buildScript).toContain("imageDigest: $imageDigest,");
+    expect(buildScript).toContain("imageDigestRef: $imageDigestRef,");
     // sbom / signature carry explicit literal statuses, never omitted, per the AC.
     expect(buildScript).toContain('sbom: {status: "not-generated"}');
     expect(buildScript).toContain('signature: {status: "not-signed"}');
   });
 
   it("computes lockfileSha256 from the built revision via git show, not the working tree", () => {
-    expect(buildScript).toMatch(/git -C "\$\{WORK_DIR\}" show "\$\{BUILD_GIT_SHA\}:pnpm-lock\.yaml" \| shasum -a 256/);
-    expect(buildScript).toMatch(/git -C "\$\{REPO_ROOT\}" show "\$\{BUILD_GIT_SHA\}:pnpm-lock\.yaml" \| shasum -a 256/);
+    expect(buildScript).toMatch(/git -C "\$\{WORK_DIR\}" show "\$\{BUILD_GIT_SHA\}:\.\/pnpm-lock\.yaml" \| shasum -a 256/);
+    expect(buildScript).toMatch(/git -C "\$\{REPO_ROOT\}" show "\$\{BUILD_GIT_SHA\}:\.\/pnpm-lock\.yaml" \| shasum -a 256/);
   });
 
-  it("validates lockfileSha256 as a 64-hex-char sha256 before proceeding", () => {
+  it("validates lockfileSha256, dockerfileSha256, and Dockerfile FROM digest pins before apply", () => {
     expect(buildScript).toContain('if [[ ! "${LOCKFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then');
+    expect(buildScript).toContain('if [[ ! "${DOCKERFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then');
+    expect(buildScript).toContain('show "${BUILD_GIT_SHA}:./Dockerfile"');
+    expect(buildScript).toContain("unpinned Dockerfile FROM image");
+    expect(buildScript).toContain("BUILDER_IMAGE");
+    const preApplyBuilderIdx = buildScript.indexOf('if [[ ! "${BUILDER_IMAGE}" =~ @sha256:[0-9a-f]{64}$');
+    const applyIdx = buildScript.indexOf("kubectl apply -f -");
+    expect(preApplyBuilderIdx).toBeGreaterThan(-1);
+    expect(applyIdx).toBeGreaterThan(preApplyBuilderIdx);
   });
 
   it("fails the script when imageDigest is not sha256:<64 hex>", () => {

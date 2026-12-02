@@ -121,6 +121,76 @@ for (const file of [
   }
 }
 
+// 4. Every external Dockerfile FROM base image and in-cluster Kaniko Job image must
+//    be pinned by an immutable @sha256:<64 hex> digest (internal stage aliases and
+//    scratch are excluded).
+const DIGEST_PIN_RE = /^[^@\s]+@sha256:[0-9a-f]{64}$/
+for (const dockerfile of ["Dockerfile", "Dockerfile.dev", "deploy/tuning-job.Dockerfile"]) {
+  const body = read(dockerfile)
+  if (body === null) {
+    problems.push(`${dockerfile} is missing — cannot verify base image digest pins`)
+    continue
+  }
+  const stageAliases = new Set(["scratch"])
+  let externalCount = 0
+  const logicalLines = []
+  let buf = ""
+  for (const raw of body.split(/\r?\n/)) {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith("#")) continue
+    if (!buf && !trimmed) continue
+    if (trimmed.endsWith("\\")) {
+      buf += trimmed.slice(0, -1).trimEnd() + " "
+      continue
+    }
+    logicalLines.push((buf + trimmed).trim())
+    buf = ""
+  }
+  if (buf) logicalLines.push(buf.trim())
+
+  for (const line of logicalLines) {
+    if (!/^FROM\s+/i.test(line)) continue
+    const tokens = line.split(/\s+/)
+    let idx = 1
+    while (idx < tokens.length && tokens[idx].startsWith("--")) idx++
+    const ref = tokens[idx] ?? ""
+    if (!ref) {
+      problems.push(`${dockerfile}: malformed FROM instruction — ${line}`)
+      continue
+    }
+    const stageAlias =
+      tokens[idx + 1] && /^AS$/i.test(tokens[idx + 1]) && tokens[idx + 2]
+        ? tokens[idx + 2].toLowerCase()
+        : null
+    if (!stageAliases.has(ref.toLowerCase())) {
+      externalCount++
+      if (!DIGEST_PIN_RE.test(ref) || ref.includes("$")) {
+        problems.push(`${dockerfile}: unpinned base image (requires @sha256:<64 hex>) — ${ref}`)
+      }
+    }
+    if (stageAlias) stageAliases.add(stageAlias)
+  }
+  if (externalCount === 0) {
+    problems.push(`${dockerfile}: no external FROM base image found`)
+  }
+}
+
+const kanikoJob = read("deploy/kaniko-build-job.yaml")
+if (kanikoJob === null) {
+  problems.push("deploy/kaniko-build-job.yaml is missing — cannot verify builder image digest pins")
+} else {
+  const imageMatches = [...kanikoJob.matchAll(/^\s*image:\s*["']?([^"'\s#]+)["']?/gm)]
+  if (imageMatches.length < 2) {
+    problems.push("deploy/kaniko-build-job.yaml: expected pinned git-clone and kaniko image fields")
+  }
+  for (const match of imageMatches) {
+    const ref = match[1]
+    if (!DIGEST_PIN_RE.test(ref) || ref.includes("$")) {
+      problems.push(`deploy/kaniko-build-job.yaml: unpinned image (requires @sha256:<64 hex>) — ${ref}`)
+    }
+  }
+}
+
 if (problems.length) {
   console.error("supply-chain policy violations:\n")
   for (const p of problems) console.error(`  - ${p}`)

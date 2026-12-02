@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""R445: CI tool lockfiles (.github/tools/markdownlint & .github/requirements) enforce 7-day cooling (#164).
+
+Verifies static policy + CI wiring + behavioral boundary enforcement, and under
+--mutation-verify proves every invariant rejects a targeted mutation.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import importlib.util
+from pathlib import Path
+import re
+import sys
+import yaml
+
+COOLING_SCRIPT = Path("scripts/ci/check-ci-tool-cooling.py")
+LINT_WORKFLOW = Path(".github/workflows/lint.yml")
+DEPENDABOT = Path(".github/dependabot.yml")
+
+
+def load_module_from_source(source: str):
+  spec = importlib.util.spec_from_loader("ci_tool_cooling_mut", loader=None)
+  mod = importlib.util.module_from_spec(spec)
+  exec(compile(source, str(COOLING_SCRIPT), "exec"), mod.__dict__)
+  return mod
+
+
+def check(cooling_src: str, lint_src: str, dependabot_src: str) -> None:
+  m_days = re.search(r"^DEFAULT_COOLING_DAYS\s*=\s*(\d+)\s*$", cooling_src, re.M)
+  assert m_days and int(m_days.group(1)) >= 7, "DEFAULT_COOLING_DAYS must be >= 7"
+  assert 'NPM_LOCKFILE = ".github/tools/markdownlint/package-lock.json"' in cooling_src, \
+    "NPM_LOCKFILE constant missing or drifted"
+  assert 'PIP_REQUIREMENTS = ".github/requirements/research-evidence.txt"' in cooling_src, \
+    "PIP_REQUIREMENTS constant missing or drifted"
+
+  mod = load_module_from_source(cooling_src)
+  assert mod.DEFAULT_COOLING_DAYS >= 7, "loaded DEFAULT_COOLING_DAYS < 7"
+
+  now = datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc)
+  meta = {
+    "npm": {"markdownlint-cli": {"0.50.0": "2026-11-28T00:00:00Z", "0.49.9": "2026-11-24T00:00:00Z"}},
+    "pip": {"jsonschema": {"4.25.2": "2026-11-28T00:00:00Z", "4.25.1": "2026-11-24T00:00:00Z"}},
+  }
+  base = {("npm", "markdownlint-cli", "0.49.0"), ("pip", "jsonschema", "4.25.0")}
+
+  v_young, _ = mod.evaluate_delta(
+    base, {("npm", "markdownlint-cli", "0.50.0"), ("pip", "jsonschema", "4.25.2")}, metadata=meta, now=now,
+  )
+  assert len(v_young) == 2, f"expected 2 young violations, got {v_young}"
+
+  v_old, _ = mod.evaluate_delta(
+    base, {("npm", "markdownlint-cli", "0.49.9"), ("pip", "jsonschema", "4.25.1")}, metadata=meta, now=now,
+  )
+  assert v_old == [], f"expected mature versions to pass, got {v_old}"
+
+  v_missing, _ = mod.evaluate_delta(
+    base, {("pip", "jsonschema", "9.9.9")}, metadata=meta, now=now,
+  )
+  assert len(v_missing) == 1, f"missing timestamp must fail closed, got {v_missing}"
+
+  v_empty_exc, _ = mod.evaluate_delta(
+    base, {("npm", "markdownlint-cli", "0.50.0")}, metadata=meta, now=now,
+    exceptions={("npm", "markdownlint-cli", "0.50.0"): "  "},
+  )
+  assert len(v_empty_exc) == 1, f"empty exception reason must fail, got {v_empty_exc}"
+
+  wf = yaml.safe_load(lint_src)
+  jobs = wf.get("jobs", {}) if isinstance(wf, dict) else {}
+  job = jobs.get("ci-deps-cooling")
+  assert isinstance(job, dict), "lint.yml missing jobs.ci-deps-cooling"
+  steps = job.get("steps", [])
+  has_full_checkout = any(
+    isinstance(s, dict)
+    and str(s.get("uses", "")).startswith("actions/checkout@")
+    and isinstance(s.get("with"), dict)
+    and s["with"].get("fetch-depth") == 0
+    for s in steps
+  )
+  assert has_full_checkout, "ci-deps-cooling must checkout with fetch-depth: 0"
+  has_cooling_run = any(
+    isinstance(s, dict) and "scripts/ci/check-ci-tool-cooling.py" in str(s.get("run", ""))
+    for s in steps
+  )
+  assert has_cooling_run, "ci-deps-cooling must run scripts/ci/check-ci-tool-cooling.py"
+
+  dep = yaml.safe_load(dependabot_src)
+  updates = dep.get("updates", []) if isinstance(dep, dict) else []
+  dirs = {(u.get("package-ecosystem"), u.get("directory")) for u in updates if isinstance(u, dict)}
+  assert ("npm", "/.github/tools/markdownlint") in dirs, "dependabot missing npm /.github/tools/markdownlint"
+  assert ("pip", "/.github/requirements") in dirs, "dependabot missing pip /.github/requirements"
+  assert not any(isinstance(u, dict) and "cooldown" in u for u in updates), \
+    "dependabot.yml must not set cooldown (breaks transitive updates)"
+
+
+MUTATIONS = {
+  "cooling window lowered below 7 days": lambda c, l, d: (
+    c.replace("DEFAULT_COOLING_DAYS = 7", "DEFAULT_COOLING_DAYS = 2", 1), l, d,
+  ),
+  "npm lockfile path dropped": lambda c, l, d: (
+    c.replace('NPM_LOCKFILE = ".github/tools/markdownlint/package-lock.json"', 'NPM_LOCKFILE = "none.json"', 1), l, d,
+  ),
+  "pip requirements path dropped": lambda c, l, d: (
+    c.replace('PIP_REQUIREMENTS = ".github/requirements/research-evidence.txt"', 'PIP_REQUIREMENTS = "none.txt"', 1), l, d,
+  ),
+  "missing timestamp silently skipped": lambda c, l, d: (
+    c.replace('violations.append(f"{label}: failed to verify release age: {exc}")', "pass", 1), l, d,
+  ),
+  "empty exception reason allowed": lambda c, l, d: (
+    c.replace("if not isinstance(reason, str) or not reason.strip():", "if False:", 1), l, d,
+  ),
+  "lint.yml ci-deps-cooling job removed": lambda c, l, d: (
+    c, l.split("  ci-deps-cooling:")[0], d,
+  ),
+  "lint.yml fetch-depth: 0 removed": lambda c, l, d: (
+    c, l.replace("          fetch-depth: 0\n", "          fetch-depth: 1\n", 1), d,
+  ),
+  "lint.yml cooling script invocation removed": lambda c, l, d: (
+    c, l.replace('python3 scripts/ci/check-ci-tool-cooling.py --base "$base"', "true", 1), d,
+  ),
+  "dependabot pip monitor removed": lambda c, l, d: (
+    c, l, d.replace("    directory: /.github/requirements\n", "    directory: /unused\n", 1),
+  ),
+  "dependabot cooldown reintroduced": lambda c, l, d: (
+    c, l, d.replace("    directory: /.github/tools/markdownlint\n", "    directory: /.github/tools/markdownlint\n    cooldown:\n      default-days: 7\n", 1),
+  ),
+}
+
+
+def main() -> int:
+  root = Path(__file__).resolve().parents[3]
+  cooling_src = (root / COOLING_SCRIPT).read_text(encoding="utf-8")
+  lint_src = (root / LINT_WORKFLOW).read_text(encoding="utf-8")
+  dependabot_src = (root / DEPENDABOT).read_text(encoding="utf-8")
+
+  try:
+    check(cooling_src, lint_src, dependabot_src)
+  except AssertionError as exc:
+    print(f"FAIL: {exc}", file=sys.stderr)
+    return 1
+
+  if "--mutation-verify" in sys.argv:
+    for label, fn in MUTATIONS.items():
+      mc, ml, md = fn(cooling_src, lint_src, dependabot_src)
+      assert (mc, ml, md) != (cooling_src, lint_src, dependabot_src), f"mutation {label!r} was a no-op"
+      try:
+        check(mc, ml, md)
+      except AssertionError:
+        continue
+      print(f"FAIL: mutation not rejected: {label}", file=sys.stderr)
+      return 1
+    print(f"PASS: R445 CI tool cooling policy + {len(MUTATIONS)} mutations rejected")
+    return 0
+
+  print("PASS: R445 CI tool cooling policy")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main())

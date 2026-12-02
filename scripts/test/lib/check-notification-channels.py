@@ -104,6 +104,23 @@ def check_embedded_alertmanager(rel_path: str, text: str):
             assert not (key in URL_KEYS and val), f'delivery {key} in embedded alertmanager.yaml in {rel_path}'
 
 
+def find_receiver_key(value):
+    """Return the first Alertmanager receiver key anywhere below value, else None."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key in RECEIVER_KEYS:
+                return key
+            hit = find_receiver_key(child)
+            if hit:
+                return hit
+    elif isinstance(value, list):
+        for child in value:
+            hit = find_receiver_key(child)
+            if hit:
+                return hit
+    return None
+
+
 def check_gitops_text(rel_path: str, text: str):
     try:
         documents = list(yaml.safe_load_all(text))
@@ -135,6 +152,11 @@ def check_gitops_text(rel_path: str, text: str):
             )):
                 scoped = True
         if not scoped:
+            # D-R334-RECEIVER-ANYWHERE: receiver keys (slack_configs, webhookConfigs, ...) exist only
+            # in Alertmanager config, so their presence anywhere in gitops/ is delivery config.
+            for doc in documents:
+                found_key = find_receiver_key(doc)
+                assert found_key is None, f'delivery receiver config {found_key} in {rel_path}'
             return
         source_scope = rel_path == SOURCE_REL
         pairs = (pair for doc in docs_to_scan for pair in alertmanager_paths(doc, inherited=source_scope))
@@ -150,7 +172,12 @@ def check_gitops_text(rel_path: str, text: str):
             assert not SECRET_LITERAL_RE.match(val), f'secret-looking {key} literal in {rel_path}'
         return
 
-    # Helm templates may not parse as YAML; limit textual fallback to receiver blocks.
+    # Helm templates may not parse as YAML; any non-comment receiver key is delivery config.
+    for line in text.splitlines():
+        if line.lstrip().startswith('#'):
+            continue
+        assert not (RAW_RECEIVER_RE.search(line) or CRD_RECEIVER_RE.search(line)), \
+            f'delivery receiver config in template {rel_path}: {line.strip()}'
     receiver_lines = []
     active = False
     for line in text.splitlines():
@@ -301,6 +328,12 @@ def build_mutations(d) -> list[tuple[str, dict]]:
         })),
         ('embedded base64 data alertmanager.yaml webhook', clone(d, gitops_patch={
             'gitops/resources/am-embedded-b64-mutation.yaml': 'apiVersion: v1\nkind: Secret\nmetadata: {name: am}\ndata:\n  alertmanager.yaml: ' + base64.b64encode(b'receivers:\n  - name: x\n    slack_configs:\n      - api_url: https://hooks.slack.com/services/T/B/X\n').decode() + '\n'
+        })),
+        ('standalone flow receiver without kind in a new file', clone(d, gitops_patch={
+            'gitops/resources/flow-receiver-mutation.yaml': 'spec: {receivers: [{name: x, webhookConfigs: [{url: "https://x"}]}]}\n'
+        })),
+        ('receiver key in an unparsable Helm template', clone(d, gitops_patch={
+            'gitops/charts/narwhal-apps/templates/receiver-mutation.yaml': '{{- if .Values.x }}\nreceivers:\n  - name: x\n    slack_configs:\n      - channel: "#a"\n{{- end }}\n'
         })),
         ('flow webhookConfigs url', clone(d, gitops_patch={
             OTHER_ALERT_REL: other + '\nflow: {kind: AlertmanagerConfig, spec: {receivers: [{name: x, webhookConfigs: [{url: "https://x"}]}]}}\n'

@@ -230,7 +230,7 @@
     {
       "id": "argocd-gitops-catalog-operations",
       "domain": "gitops",
-      "narwhalCapability": "Argo CD GitOps applications, AppProjects, desired-vs-live sync status, sync and rollback",
+      "narwhalCapability": "Argo CD GitOps applications, desired-vs-live sync status, sync and rollback",
       "portalSurface": "/catalog, /catalog/[name], /my-apps, /api/argocd, /api/argocd/sync, /api/catalog, /api/catalog/[name]/sync, /api/catalog/[name]/rollback",
       "status": "implemented",
       "evidencePaths": [
@@ -320,7 +320,7 @@
       "domain": "observability",
       "narwhalCapability": "Grafana Tempo (:3200), Loki (:3100), Alloy OTel namespace resource attributes, and Prometheus metrics",
       "portalSurface": "/api/traces, /api/metrics, /api/metrics/range, /api/pods/[namespace]/[pod]/logs, traces.ts, prometheus.ts",
-      "status": "implemented",
+      "status": "partial",
       "evidencePaths": [
         "docs/common/unified-observability-contract.md",
         "gitops/resources/grafana-datasources.yaml",
@@ -334,7 +334,7 @@
       "seamChecks": [
         "R432"
       ],
-      "gaps": ""
+      "gaps": "Loki-backed log search / log-trace correlation not implemented."
     },
     {
       "id": "local-llm-rca-remediation",

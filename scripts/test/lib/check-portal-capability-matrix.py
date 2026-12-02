@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 JSON_PATH = ROOT / "docs/common/portal-capability-matrix.json"
 MD_PATH = ROOT / "docs/common/portal-capability-matrix.md"
 PR_TEMPLATE_PATH = ROOT / ".github/pull_request_template.md"
+REGRESSION_PATH = ROOT / "scripts/test/regression-check-kakao.sh"
 
 ALLOWED_STATUSES = (
     "implemented",
@@ -57,6 +58,7 @@ def render_markdown(data: dict[str, Any]) -> str:
         f"Source of truth: [`docs/common/portal-capability-matrix.json`](portal-capability-matrix.json) (schema `{data.get('schemaVersion', '')}`, gate mode: `{data.get('gateMode', '')}`, tracking issue: `{data.get('trackingIssue', '')}`).",
         "",
         "Advisory gate (R448): CI fails only when the matrix itself is invalid (missing evidence path, status outside enum, duplicate id, malformed issue reference, or MD/JSON drift). Contract-file changes without a matrix update are checked via the PR template checklist.",
+        "Status values are lowercase, including `blocked-by-narwhal` (the issue spells it `blocked-by-Narwhal`). R448 requires every evidence path to exist, so a cited file rename must update the matrix.",
         "",
         "Regenerate this view after editing the JSON:",
         "",
@@ -155,6 +157,11 @@ def validate(
         return errors
 
     seen_ids: set[str] = set()
+    try:
+        registered_seams = set(re.findall(r"\b(?:check|check_not|ok|bad) (R[1-9][0-9]*[a-z]?) ", REGRESSION_PATH.read_text(encoding="utf-8")))
+    except OSError as exc:
+        errors.append(f"could not read seam registry {REGRESSION_PATH}: {exc}")
+        registered_seams = set()
     for idx, cap in enumerate(caps):
         prefix = f"capabilities[{idx}]"
         if not isinstance(cap, dict):
@@ -218,6 +225,8 @@ def validate(
                     errors.append(f"{prefix}: malformed seam check id {seam!r}")
                 elif seam in seen_seams:
                     errors.append(f"{prefix}: duplicate seam check id {seam!r}")
+                elif seam not in registered_seams:
+                    errors.append(f"{prefix}: seam check id {seam!r} is not registered in regression-check-kakao.sh")
                 else:
                     seen_seams.add(seam)
 
@@ -243,12 +252,12 @@ def validate(
 
 def _build_mutations(
     data: dict[str, Any], md_text: str, pr_template_text: str
-) -> dict[str, tuple[dict[str, Any], str, str]]:
-    mutations: dict[str, tuple[dict[str, Any], str, str]] = {}
+) -> dict[str, tuple[dict[str, Any], str, str, str]]:
+    mutations: dict[str, tuple[dict[str, Any], str, str, str]] = {}
 
     m_bad_path = copy.deepcopy(data)
     m_bad_path["capabilities"][0]["evidencePaths"].append("portal/src/nonexistent-r448.ts")
-    mutations["bad evidence path"] = (m_bad_path, render_markdown(m_bad_path), pr_template_text)
+    mutations["bad evidence path"] = (m_bad_path, render_markdown(m_bad_path), pr_template_text, "evidence path does not exist")
 
     m_traversal = copy.deepcopy(data)
     m_traversal["capabilities"][0]["evidencePaths"].append("../etc/passwd")
@@ -256,6 +265,7 @@ def _build_mutations(
         m_traversal,
         render_markdown(m_traversal),
         pr_template_text,
+        "evidence path contains parent traversal",
     )
 
     m_bad_status = copy.deepcopy(data)
@@ -264,19 +274,20 @@ def _build_mutations(
         m_bad_status,
         render_markdown(m_bad_status),
         pr_template_text,
+        "status 'done' not in",
     )
 
     m_bad_case = copy.deepcopy(data)
     m_bad_case["capabilities"][0]["status"] = "blocked-by-Narwhal"
-    mutations["bad status casing"] = (m_bad_case, render_markdown(m_bad_case), pr_template_text)
+    mutations["bad status casing"] = (m_bad_case, render_markdown(m_bad_case), pr_template_text, "status 'blocked-by-Narwhal' not in")
 
     m_dup_id = copy.deepcopy(data)
     m_dup_id["capabilities"][1]["id"] = m_dup_id["capabilities"][0]["id"]
-    mutations["duplicate id"] = (m_dup_id, render_markdown(m_dup_id), pr_template_text)
+    mutations["duplicate id"] = (m_dup_id, render_markdown(m_dup_id), pr_template_text, "duplicate id")
 
     m_bad_issue = copy.deepcopy(data)
     m_bad_issue["capabilities"][0]["relatedIssues"] = ["369"]
-    mutations["malformed issue ref"] = (m_bad_issue, render_markdown(m_bad_issue), pr_template_text)
+    mutations["malformed issue ref"] = (m_bad_issue, render_markdown(m_bad_issue), pr_template_text, "malformed issue ref")
 
     m_empty_impl = copy.deepcopy(data)
     impl_cap = next(c for c in m_empty_impl["capabilities"] if c["status"] == "implemented")
@@ -285,13 +296,23 @@ def _build_mutations(
         m_empty_impl,
         render_markdown(m_empty_impl),
         pr_template_text,
+        "requires at least one evidencePath",
     )
 
     m_md_drift = md_text.replace("| `implemented` |", "| `missing` |", 1)
-    mutations["MD drift"] = (copy.deepcopy(data), m_md_drift, pr_template_text)
+    mutations["MD drift"] = (copy.deepcopy(data), m_md_drift, pr_template_text, "drifted from JSON")
 
     m_pr_missing = pr_template_text.replace(PR_CHECKLIST_LINE, "")
-    mutations["missing PR template checklist"] = (copy.deepcopy(data), md_text, m_pr_missing)
+    mutations["missing PR template checklist"] = (copy.deepcopy(data), md_text, m_pr_missing, "missing the advisory parity checklist line")
+
+    m_unregistered_seam = copy.deepcopy(data)
+    m_unregistered_seam["capabilities"][0]["seamChecks"].append("R9999")
+    mutations["unregistered seam id"] = (
+        m_unregistered_seam,
+        render_markdown(m_unregistered_seam),
+        pr_template_text,
+        "seam check id 'R9999' is not registered",
+    )
 
     return mutations
 
@@ -344,9 +365,10 @@ def main() -> int:
 
     if args.mutation_verify:
         mutations = _build_mutations(data, md_text, pr_template_text)
-        for name, (m_data, m_md, m_pr) in mutations.items():
-            if not validate(m_data, m_md, m_pr, ROOT):
-                print(f"FAIL: mutation survived: {name}")
+        for name, (m_data, m_md, m_pr, expected_error) in mutations.items():
+            mutation_errors = validate(m_data, m_md, m_pr, ROOT)
+            if not any(expected_error in err for err in mutation_errors):
+                print(f"FAIL: mutation did not produce expected error {expected_error!r}: {name}")
                 return 1
         print(
             f"PASS: portal capability matrix valid ({len(data['capabilities'])} capabilities); "

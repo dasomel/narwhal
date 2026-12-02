@@ -203,4 +203,4 @@ and are now fixed (the cases above are `it`, no longer `it.fails`):
 
 ## Relationship to Narwhal
 
-This repository owns portal code and packaging. The [Narwhal repository](https://github.com/dasomel/narwhal) owns cluster provisioning, GitOps applications, gateways, identity and platform services. A new cluster capability therefore needs a portal contract here and deployment/configuration in Narwhal separately.
+This repository owns portal code and packaging. The [Narwhal repository](https://github.com/dasomel/narwhal) owns cluster provisioning, GitOps applications, gateways, identity and platform services. A new cluster capability therefore needs a portal contract here and deployment/configuration in Narwhal separately. Cross-surface Narwhal→Portal capability parity, evidence paths, and open tracking issues are maintained in [`docs/common/portal-capability-matrix.md`](../../docs/common/portal-capability-matrix.md) (generated from [`docs/common/portal-capability-matrix.json`](../../docs/common/portal-capability-matrix.json)).

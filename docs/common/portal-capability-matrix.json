@@ -1,0 +1,800 @@
+{
+  "schemaVersion": "1.0",
+  "gateMode": "advisory",
+  "ownerDecisionDate": "2026-12-02",
+  "trackingIssue": "#369",
+  "statusEnum": [
+    "implemented",
+    "partial",
+    "missing",
+    "not-applicable",
+    "blocked-by-narwhal"
+  ],
+  "capabilities": [
+    {
+      "id": "portal-health-probes-contract",
+      "domain": "platform-seams",
+      "narwhalCapability": "GitOps Portal Deployment liveness/readiness probe routes and SemVer image pin",
+      "portalSurface": "GET /api/health/live, GET /api/health/ready",
+      "status": "implemented",
+      "evidencePaths": [
+        "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+        "portal/src/app/api/health/live/route.ts",
+        "portal/src/app/api/health/ready/route.ts"
+      ],
+      "relatedIssues": [
+        "#238"
+      ],
+      "seamChecks": [
+        "R211"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "oidc-rbac-allowed-groups-contract",
+      "domain": "platform-seams",
+      "narwhalCapability": "OIDC group ClusterRoleBindings (oidc:<group>) aligned with Portal ALLOWED_GROUPS",
+      "portalSurface": "NextAuth OIDC login group gate (portal/src/lib/auth.ts)",
+      "status": "implemented",
+      "evidencePaths": [
+        "gitops/resources/rbac-policies.yaml",
+        "docs/common/oidc-rbac-contract.md",
+        "portal/src/lib/auth.ts",
+        "scripts/test/check-oidc-rbac-portal-contract.sh"
+      ],
+      "relatedIssues": [
+        "#375"
+      ],
+      "seamChecks": [
+        "R55"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "gitea-bootstrap-env-contract",
+      "domain": "platform-seams",
+      "narwhalCapability": "Bootstrap secret provisioning of Gitea endpoint/token/org env keys and rerun key preservation",
+      "portalSurface": "Gitea client (portal/src/lib/gitea.ts) consuming injected secret envFrom",
+      "status": "implemented",
+      "evidencePaths": [
+        "scripts/cluster/14-gitops-bootstrap.sh",
+        "scripts/cluster/13-2-narwhal-portal-bindings.sh",
+        "portal/src/lib/gitea.ts",
+        "scripts/test/check-oidc-rbac-portal-contract.sh",
+        "scripts/test/lib/check-portal-secret-preservation.py"
+      ],
+      "relatedIssues": [
+        "#243"
+      ],
+      "seamChecks": [
+        "R216",
+        "R219"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "kaniko-build-image-tag-parity",
+      "domain": "platform-seams",
+      "narwhalCapability": "Air-gap images.txt immutable pins for kaniko-project/executor and alpine/git",
+      "portalSurface": "In-cluster Kaniko build job manifest (portal/deploy/kaniko-build-job.yaml)",
+      "status": "implemented",
+      "evidencePaths": [
+        "scripts/airgap/images.txt",
+        "portal/deploy/kaniko-build-job.yaml",
+        "scripts/test/check-kaniko-tag-portal-contract.sh"
+      ],
+      "relatedIssues": [
+        "#52",
+        "#362"
+      ],
+      "seamChecks": [
+        "R117"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "portal-image-sbom-cosign-attestation",
+      "domain": "platform-seams",
+      "narwhalCapability": "Secret-isolated CycloneDX SBOM generation and fail-closed cosign image signing/attestation for Kyverno",
+      "portalSurface": "Portal Docker publish workflow and cosign setup guide",
+      "status": "implemented",
+      "evidencePaths": [
+        ".github/workflows/portal-docker-publish.yml",
+        "portal/docs/cosign-signing-setup.md",
+        "scripts/test/lib/check-portal-sbom-attest.py"
+      ],
+      "relatedIssues": [
+        "#750"
+      ],
+      "seamChecks": [
+        "R379"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "multicluster-control-plane",
+      "domain": "cluster-fleet",
+      "narwhalCapability": "Multi-cluster identity (CLUSTER_ID) and least-privilege 24h TokenRequest credential export",
+      "portalSurface": "cluster-registry.ts, /api/settings/clusters, pilot ?cluster_id= on /api/cluster and /api/domain/clusters",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/multicluster-control-plane.md",
+        "scripts/cluster/13-3-export-narwhal-portal-cluster-credentials.sh",
+        "portal/src/types/cluster.ts",
+        "portal/src/lib/cluster-registry.ts",
+        "portal/config/clusters.json",
+        "portal/src/app/api/settings/clusters/route.ts",
+        "portal/src/app/api/cluster/route.ts"
+      ],
+      "relatedIssues": [
+        "#360",
+        "dasomel/narwhal-portal#21"
+      ],
+      "seamChecks": [],
+      "gaps": "k8s-client.ts, scope.ts, argocd.ts, prometheus.ts, and /api/architecture remain global single-cluster; ClusterCredentialRef lacks CA-bundle/token-file refs and preflight route/UI."
+    },
+    {
+      "id": "fleet-health-rollout-decommission",
+      "domain": "cluster-fleet",
+      "narwhalCapability": "Fleet membership security lifecycle, upgrade wave orchestration, and cluster lifecycle contract",
+      "portalSurface": "Cluster/Fleet domain read projection (portal/src/lib/domain/cluster.ts, GET /api/domain/clusters)",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/fleet-membership-security-lifecycle.md",
+        "docs/common/upgrade-orchestration.md",
+        "docs/common/cluster-lifecycle-adr.md",
+        "portal/src/lib/domain/cluster.ts",
+        "portal/src/app/api/domain/clusters/route.ts"
+      ],
+      "relatedIssues": [
+        "#361"
+      ],
+      "seamChecks": [],
+      "gaps": "No progressive rollout controller, cluster decommission workflow, or fleet health UI consuming /api/domain/clusters."
+    },
+    {
+      "id": "multicluster-service-failover",
+      "domain": "cluster-fleet",
+      "narwhalCapability": "Multi-cluster service failover, traffic steering, and cluster evacuation safety gates",
+      "portalSurface": "Pure failover eligibility module (portal/src/lib/domain/failover-eligibility.ts)",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/domain/failover-eligibility.ts",
+        "portal/src/lib/domain/failover-eligibility.test.ts",
+        "portal/docs/service-failover-safety.md"
+      ],
+      "relatedIssues": [
+        "#374"
+      ],
+      "seamChecks": [],
+      "gaps": "Pure domain module is not wired to any API route, traffic-steering adapter, or UI workflow; no live multi-cluster failover evidence."
+    },
+    {
+      "id": "bootstrap-vm-and-kubeadm-init",
+      "domain": "cluster-fleet",
+      "narwhalCapability": "Phase 1 VM/OS/containerd/kubeadm cluster bootstrap and node join scripts",
+      "portalSurface": "Not applicable (Portal deploys post-bootstrap inside the cluster; VM/OS bootstrap is outside Portal trust boundary)",
+      "status": "not-applicable",
+      "evidencePaths": [
+        "scripts/up.sh",
+        "scripts/cluster/02-init-cluster.sh",
+        "scripts/cluster/02-join-control-plane.sh",
+        "scripts/cluster/02-join-worker.sh"
+      ],
+      "relatedIssues": [
+        "#369"
+      ],
+      "seamChecks": [],
+      "gaps": "Intentionally outside Portal runtime scope."
+    },
+    {
+      "id": "architecture-service-map-cluster-infra",
+      "domain": "k8s-network",
+      "narwhalCapability": "Kubernetes node/pod/workload topology, Istio ambient mesh, and APISIX gateway routes",
+      "portalSurface": "/architecture, /nodes/[name], /api/architecture, /api/cluster, /api/k8s/pods, /api/k8s/resource, /api/settings/routes",
+      "status": "implemented",
+      "evidencePaths": [
+        "portal/src/app/(dashboard)/architecture/page.tsx",
+        "portal/src/app/api/architecture/route.ts",
+        "portal/src/app/api/cluster/route.ts",
+        "portal/src/app/api/k8s/resource/route.ts",
+        "portal/src/app/api/settings/routes/route.ts"
+      ],
+      "relatedIssues": [
+        "#640",
+        "#646",
+        "dasomel/narwhal-portal#33"
+      ],
+      "seamChecks": [],
+      "gaps": ""
+    },
+    {
+      "id": "hubble-flow-trace-correlation",
+      "domain": "k8s-network",
+      "narwhalCapability": "Cilium/Hubble flow relay, NetworkPolicy verdicts, and trace correlation",
+      "portalSurface": "hubble-stream.ts, /api/service-graph/stream, /api/service-graph, and pure portal/src/lib/domain/flow.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "scripts/cluster/03-cni-install.sh",
+        "portal/src/lib/hubble-stream.ts",
+        "portal/src/app/api/service-graph/stream/route.ts",
+        "portal/src/lib/domain/flow.ts",
+        "portal/src/lib/domain/flow.test.ts"
+      ],
+      "relatedIssues": [
+        "#367"
+      ],
+      "seamChecks": [],
+      "gaps": "domain/flow.ts normalization and verdict rules are not wired into /api/service-graph/stream or a dedicated Hubble policy-verdict/trace forensics UI."
+    },
+    {
+      "id": "argocd-gitops-catalog-operations",
+      "domain": "gitops",
+      "narwhalCapability": "Argo CD GitOps applications, AppProjects, desired-vs-live sync status, sync and rollback",
+      "portalSurface": "/catalog, /catalog/[name], /my-apps, /api/argocd, /api/argocd/sync, /api/catalog, /api/catalog/[name]/sync, /api/catalog/[name]/rollback",
+      "status": "implemented",
+      "evidencePaths": [
+        "scripts/cluster/13-argocd.sh",
+        "gitops/resources/argocd-projects.yaml",
+        "portal/src/lib/argocd.ts",
+        "portal/src/app/api/catalog/route.ts",
+        "portal/src/app/api/catalog/[name]/sync/route.ts",
+        "portal/src/app/api/catalog/[name]/rollback/route.ts",
+        "portal/src/app/(dashboard)/catalog/page.tsx"
+      ],
+      "relatedIssues": [
+        "#678",
+        "dasomel/narwhal-portal#31"
+      ],
+      "seamChecks": [],
+      "gaps": ""
+    },
+    {
+      "id": "identity-user-group-last-login",
+      "domain": "identity-rbac",
+      "narwhalCapability": "Keycloak realm login events, OIDC group membership, and effective RBAC inspection",
+      "portalSurface": "/settings, /api/settings/users, /api/settings/groups, /api/settings/effective-permissions, /api/settings/role-mappings/preflight",
+      "status": "implemented",
+      "evidencePaths": [
+        "scripts/cluster/11-keycloak.sh",
+        "portal/src/lib/keycloak-client.ts",
+        "portal/src/app/api/settings/users/route.ts",
+        "portal/src/app/api/settings/groups/route.ts",
+        "portal/src/app/api/settings/effective-permissions/route.ts",
+        "portal/src/app/(dashboard)/settings/page.tsx"
+      ],
+      "relatedIssues": [
+        "#641",
+        "#647"
+      ],
+      "seamChecks": [],
+      "gaps": ""
+    },
+    {
+      "id": "tenant-isolation-conformance",
+      "domain": "identity-rbac",
+      "narwhalCapability": "Tenant namespaces, AppProject isolation, ResourceQuota/LimitRange, NetworkPolicies, and OIDC scope boundaries",
+      "portalSurface": "Effective tenant scope (scope.ts, role-filter.ts, scope-guard.ts) and tenant isolation Playwright specs",
+      "status": "partial",
+      "evidencePaths": [
+        "gitops/charts/narwhal-apps/templates/tenants.yaml",
+        "gitops/resources/namespace-quotas.yaml",
+        "portal/src/lib/scope.ts",
+        "portal/src/lib/role-filter.ts",
+        "portal/e2e/tenant-scope-isolation.spec.ts"
+      ],
+      "relatedIssues": [
+        "#375",
+        "#678"
+      ],
+      "seamChecks": [
+        "R55"
+      ],
+      "gaps": "Tenant DNS, storage, and runtime conformance evidence views remain open; scope.ts still resolves namespaces globally rather than per-cluster."
+    },
+    {
+      "id": "alerting-silence-internal-delivery",
+      "domain": "observability",
+      "narwhalCapability": "Cluster-internal Alertmanager default (D-ALERT-INTERNAL-ONLY), Prometheus alert rules, and scoped silence/notification-channel config",
+      "portalSurface": "/alerts, /api/alerts/firing, /api/alerts/silence, /api/settings/notification-channels, alert-silence-scope.ts",
+      "status": "implemented",
+      "evidencePaths": [
+        "docs/common/notification-channels.md",
+        "portal/src/lib/alert-silence-scope.ts",
+        "portal/src/app/api/alerts/firing/route.ts",
+        "portal/src/app/api/alerts/silence/route.ts",
+        "portal/src/app/api/settings/notification-channels/route.ts",
+        "portal/src/app/(dashboard)/alerts/page.tsx"
+      ],
+      "relatedIssues": [
+        "#688",
+        "dasomel/narwhal-portal#34"
+      ],
+      "seamChecks": [
+        "R334"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "observability-traces-namespace-scope",
+      "domain": "observability",
+      "narwhalCapability": "Grafana Tempo (:3200), Loki (:3100), Alloy OTel namespace resource attributes, and Prometheus metrics",
+      "portalSurface": "/api/traces, /api/metrics, /api/metrics/range, /api/pods/[namespace]/[pod]/logs, traces.ts, prometheus.ts",
+      "status": "implemented",
+      "evidencePaths": [
+        "docs/common/unified-observability-contract.md",
+        "gitops/resources/grafana-datasources.yaml",
+        "portal/src/app/api/traces/route.ts",
+        "portal/src/lib/traces.ts",
+        "portal/src/app/api/metrics/route.ts"
+      ],
+      "relatedIssues": [
+        "#691"
+      ],
+      "seamChecks": [
+        "R432"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "local-llm-rca-remediation",
+      "domain": "incident-ai",
+      "narwhalCapability": "Local LLM RCA, evidence-grounded diagnosis, and approval-aware incident remediation",
+      "portalSurface": "None (types/api.ts defines only a static runbook action link; no LLM/RCA routes, domain module, or UI)",
+      "status": "missing",
+      "evidencePaths": [
+        "docs/common/ai-llmops-extension-contract.md",
+        "portal/src/types/api.ts"
+      ],
+      "relatedIssues": [
+        "#364"
+      ],
+      "seamChecks": [],
+      "gaps": "No local LLM runtime integration, evidence-grounded RCA workflow, postmortem/CAPA surface, or approval-aware remediation path."
+    },
+    {
+      "id": "agent-tool-authorization-evidence",
+      "domain": "incident-ai",
+      "narwhalCapability": "Exact-invocation authorization, human approval, and execution evidence for privileged operations",
+      "portalSurface": "Node-tuning exact-invocation path (/api/nodes/[name]/tuning/approval, /apply) and pure portal/src/lib/domain/agent-invocation.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/agent-execution-security.ts",
+        "portal/src/lib/domain/agent-invocation.ts",
+        "portal/src/lib/domain/agent-invocation.test.ts",
+        "portal/src/app/api/nodes/[name]/tuning/approval/route.ts",
+        "portal/src/app/api/nodes/[name]/tuning/apply/route.ts"
+      ],
+      "relatedIssues": [
+        "#372"
+      ],
+      "seamChecks": [],
+      "gaps": "Only node-tuning enforces the exact-invocation contract; domain/agent-invocation.ts is not wired to generalized MCP/agent tool routes or evidence UI."
+    },
+    {
+      "id": "compliance-frameworks-live-controls",
+      "domain": "policy-compliance",
+      "narwhalCapability": "Trivy Operator config/RBAC/infra audits, kube-bench CIS scans, KISA baseline, and exact acceptances",
+      "portalSurface": "/compliance, /compliance/frameworks/[id], /api/compliance/frameworks, /api/compliance/kisa, compliance-live-controls.ts",
+      "status": "implemented",
+      "evidencePaths": [
+        "docs/common/compliance-hardening.md",
+        "portal/src/lib/compliance.ts",
+        "portal/src/lib/compliance-live-controls.ts",
+        "portal/src/data/compliance-acceptance-rules.json",
+        "portal/src/app/api/compliance/frameworks/route.ts",
+        "scripts/test/lib/check-portal-exact-acceptance.py",
+        "scripts/test/lib/check-portal-compliance-live-controls.py"
+      ],
+      "relatedIssues": [
+        "#717"
+      ],
+      "seamChecks": [
+        "R395",
+        "R433"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "policy-admission-drift-evidence",
+      "domain": "policy-compliance",
+      "narwhalCapability": "Kyverno admission policies, policy exceptions, and GitOps/runtime drift detection",
+      "portalSurface": "/api/settings/policies, /compliance, and pure portal/src/lib/domain/policy.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/admission-webhook-continuity.md",
+        "gitops/charts/narwhal-apps/templates/kyverno.yaml",
+        "portal/src/app/api/settings/policies/route.ts",
+        "portal/src/lib/domain/policy.ts",
+        "portal/src/lib/domain/policy.test.ts"
+      ],
+      "relatedIssues": [
+        "#365"
+      ],
+      "seamChecks": [],
+      "gaps": "domain/policy.ts is not wired to /api/domain/policies or UI; admission exception lifecycle and unified drift evidence views remain open."
+    },
+    {
+      "id": "storage-pvc-self-service",
+      "domain": "storage-dr",
+      "narwhalCapability": "NFS CSI, SeaweedFS storage protection policy, and per-namespace storage quotas",
+      "portalSurface": "portal/src/lib/domain/storage.ts wired into POST /api/storage/pvc-expansion-preflight",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/storage-protection-policy.md",
+        "gitops/charts/narwhal-apps/templates/seaweedfs.yaml",
+        "portal/src/lib/domain/storage.ts",
+        "portal/src/lib/domain/storage.test.ts",
+        "portal/src/app/api/storage/pvc-expansion-preflight/route.ts"
+      ],
+      "relatedIssues": [
+        "#368"
+      ],
+      "seamChecks": [],
+      "gaps": "Preflight route rejects non-primary clusters; no PVC/PV/StorageClass self-service UI, mutation execution, or quota expansion evidence view."
+    },
+    {
+      "id": "backup-restore-self-service",
+      "domain": "storage-dr",
+      "narwhalCapability": "Velero backup schedules, SeaweedFS S3 backend, and namespaced RBAC restore contract",
+      "portalSurface": "portal/src/lib/domain/restore.ts wired into POST /api/dr/restore-preflight",
+      "status": "partial",
+      "evidencePaths": [
+        "gitops/charts/narwhal-apps/templates/velero.yaml",
+        "portal/src/lib/domain/restore.ts",
+        "portal/src/lib/domain/restore.test.ts",
+        "portal/src/app/api/dr/restore-preflight/route.ts",
+        "portal/docs/backup-restore-self-service-contract.md"
+      ],
+      "relatedIssues": [
+        "#363"
+      ],
+      "seamChecks": [
+        "R442"
+      ],
+      "gaps": "Preflight route rejects non-primary clusters; no backup/restore self-service execution UI or RPO/RTO verification evidence surface."
+    },
+    {
+      "id": "supply-chain-build-provenance",
+      "domain": "supply-chain",
+      "narwhalCapability": "Supply-chain policy, air-gap digest pins, SBOM correlation schema, Trivy vulnerability scanning, and Falco runtime security",
+      "portalSurface": "/security, /security/image/[image], /api/security/vulnerabilities, /api/security/trivy-db, /api/security/runtime-events",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/supply-chain-policy.md",
+        "schemas/sbom-correlation-1.0.schema.json",
+        "portal/src/app/api/security/vulnerabilities/route.ts",
+        "portal/src/app/api/security/runtime-events/route.ts",
+        "portal/src/app/(dashboard)/security/page.tsx"
+      ],
+      "relatedIssues": [
+        "#362"
+      ],
+      "seamChecks": [
+        "R117",
+        "R379"
+      ],
+      "gaps": "Immutable build provenance inspection, SBOM correlation UI consumption, and secret-safe git clone hardening in build workflows remain open."
+    },
+    {
+      "id": "slo-finops-cost-attribution",
+      "domain": "slo-finops",
+      "narwhalCapability": "Prometheus workload metrics and platform resource attribution baseline",
+      "portalSurface": "/cost, /api/cost, /api/cost/[svc], /api/cost/trend, cost-attribution.ts, and pure portal/src/lib/domain/slo.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/docs/adr-cost-basis.md",
+        "portal/src/lib/cost-attribution.ts",
+        "portal/src/app/api/cost/route.ts",
+        "portal/src/app/(dashboard)/cost/page.tsx",
+        "portal/src/lib/domain/slo.ts",
+        "portal/src/lib/domain/slo.test.ts"
+      ],
+      "relatedIssues": [
+        "#366"
+      ],
+      "seamChecks": [],
+      "gaps": "domain/slo.ts SLO/error-budget model is not wired to any API route or UI; cost attribution remains single-cluster without SLO evidence correlation."
+    },
+    {
+      "id": "service-template-provisioning",
+      "domain": "self-service",
+      "narwhalCapability": "GitOps tenant scaffolding and Gitea/Argo CD app onboarding conventions",
+      "portalSurface": "/templates, /onboarding, /api/templates, /api/onboarding/kubeconfig, portal/src/lib/domain/service-template-provisioning.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/docs/service-template-provisioning-contract.md",
+        "portal/src/lib/domain/service-template-provisioning.ts",
+        "portal/src/lib/service-templates.ts",
+        "portal/src/app/api/templates/route.ts",
+        "portal/src/app/(dashboard)/templates/page.tsx"
+      ],
+      "relatedIssues": [
+        "#358"
+      ],
+      "seamChecks": [],
+      "gaps": "End-to-end GitOps PR scaffolding, async operation tracking, and post-provision verification evidence remain incomplete."
+    },
+    {
+      "id": "certificate-visibility-namespaced-renewal",
+      "domain": "pki-secrets",
+      "narwhalCapability": "cert-manager Certificates (narwhal-ca-issuer) and namespaced certificates/status update RBAC (D-CERT-RENEW-NS)",
+      "portalSurface": "/api/settings/certs, /api/settings/certs/renew, Settings PKI certificate view",
+      "status": "implemented",
+      "evidencePaths": [
+        "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+        "portal/src/app/api/settings/certs/route.ts",
+        "portal/src/app/api/settings/certs/renew/route.ts",
+        "scripts/test/lib/check-portal-cert-renew-rbac.py"
+      ],
+      "relatedIssues": [
+        "dasomel/narwhal-portal#35"
+      ],
+      "seamChecks": [
+        "R318"
+      ],
+      "gaps": ""
+    },
+    {
+      "id": "secret-rotation-token-hardening",
+      "domain": "pki-secrets",
+      "narwhalCapability": "Projected ServiceAccount tokens, OpenBao secret backend, and credential rotation rules",
+      "portalSurface": "portal/src/lib/k8s-token.ts (projected SA token reload), portal/src/lib/openbao.ts, /api/secrets",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/k8s-token.ts",
+        "portal/src/lib/openbao.ts",
+        "portal/src/app/api/secrets/route.ts"
+      ],
+      "relatedIssues": [
+        "#382"
+      ],
+      "seamChecks": [],
+      "gaps": "openbao.ts getSecret() still relies on static env fallbacks (no OpenBao Agent Injector mount); ArgoCD/Gitea/Keycloak/member-cluster tokens lack automated zero-restart rotation."
+    },
+    {
+      "id": "event-envelope-api-compatibility",
+      "domain": "control-plane-events",
+      "narwhalCapability": "Versioned Management API /api/v1 baseline, event-envelope-1.0 JSON Schema, and offline narwhalctl validator",
+      "portalSurface": "event-envelope.ts, operation-context.ts, event-envelope-support-matrix.md, event-envelope.compat.test.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/versioned-management-api-contract.md",
+        "schemas/event-envelope-1.0.schema.json",
+        "scripts/narwhalctl.py",
+        "scripts/test/check-event-envelope-contract.sh",
+        "portal/src/types/event-envelope.ts",
+        "portal/src/lib/operation-context.ts",
+        "portal/docs/event-envelope-support-matrix.md"
+      ],
+      "relatedIssues": [
+        "#370",
+        "dasomel/narwhal-portal#11"
+      ],
+      "seamChecks": [
+        "R77",
+        "R78"
+      ],
+      "gaps": "POST /api/events/ingest still fails open on unsupported schema_version, LiveEvent omits schema_version/event_version, and no live Narwhal /api/v1 server or OpenAPI contract suite exists."
+    },
+    {
+      "id": "durable-operation-state-reconciliation",
+      "domain": "control-plane-events",
+      "narwhalCapability": "Async 202 Accepted operation handles (GET /api/v1/operations/{id}, :cancel), durable state store, and recovery reconciliation",
+      "portalSurface": "Correlation context minting only (portal/src/lib/operation-context.ts); no durable operation state or reconciliation UI",
+      "status": "blocked-by-narwhal",
+      "evidencePaths": [
+        "docs/common/versioned-management-api-contract.md",
+        "docs/common/management-plane-ha-recovery-contract.md",
+        "portal/src/lib/operation-context.ts"
+      ],
+      "relatedIssues": [
+        "#371"
+      ],
+      "seamChecks": [],
+      "gaps": "Blocked on Narwhal live /api/v1 operation store, persistence/cancellation endpoints, and recovery reconciliation controller."
+    },
+    {
+      "id": "live-event-durability-replay",
+      "domain": "control-plane-events",
+      "narwhalCapability": "Cluster event retention, Valkey backing store, and degraded-state recovery semantics",
+      "portalSurface": "/live, /api/events, /api/events/ingest, /api/events/stream, live-stream.ts, k8s-event-resync.ts, idempotency.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/live-stream.ts",
+        "portal/src/lib/k8s-event-resync.ts",
+        "portal/src/lib/idempotency.ts",
+        "portal/src/app/api/events/stream/route.ts",
+        "portal/src/app/api/events/ingest/route.ts",
+        "portal/docs/architecture.md"
+      ],
+      "relatedIssues": [
+        "#356"
+      ],
+      "seamChecks": [],
+      "gaps": "Local degraded ring is volatile process memory (lost on restart), cold failover starts from current state, and claim-before-write crash atomicity lacks a durable store."
+    },
+    {
+      "id": "k8s-events-vs-audit-separation",
+      "domain": "control-plane-events",
+      "narwhalCapability": "Separation of Kubernetes operational Events from Kubernetes API Server audit evidence",
+      "portalSurface": "/api/governance/events, /api/governance/audit (deprecated), /api/k8s/events, governance-operational-events.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/docs/governance-events-api.md",
+        "portal/src/lib/governance-operational-events.ts",
+        "portal/src/app/api/governance/events/route.ts",
+        "portal/src/app/api/governance/audit/route.ts",
+        "portal/src/app/api/k8s/events/route.ts"
+      ],
+      "relatedIssues": [
+        "#357"
+      ],
+      "seamChecks": [],
+      "gaps": "Operational events are typed as operational-event, but a dedicated Kubernetes API Server audit-log ingestion pipeline and evidence UI do not exist yet."
+    },
+    {
+      "id": "capability-parity-contract-tracking",
+      "domain": "platform-architecture",
+      "narwhalCapability": "Machine-readable Narwhal->Portal capability parity matrix, advisory CI validator (R448), and PR template checklist",
+      "portalSurface": "Cross-surface parity inventory across portal/src/lib/domain/*.ts, API routes, seams, and issues #356-#382",
+      "status": "partial",
+      "evidencePaths": [
+        "docs/common/portal-capability-matrix.json",
+        "docs/common/portal-capability-matrix.md",
+        "scripts/test/lib/check-portal-capability-matrix.py",
+        ".github/pull_request_template.md"
+      ],
+      "relatedIssues": [
+        "#369"
+      ],
+      "seamChecks": [
+        "R448"
+      ],
+      "gaps": "Slice 369-S1 lands the SoT matrix, advisory R448 validation, and PR checklist; contract-diff reporting (369-S2) and live API parity tests remain open."
+    },
+    {
+      "id": "unified-domain-api-model",
+      "domain": "platform-architecture",
+      "narwhalCapability": "Provider-independent management model aggregating Narwhal OSS capabilities",
+      "portalSurface": "Pilot GET /api/domain/clusters (domain/cluster.ts, cluster.fixtures.ts), 9 additional pure domain modules, and OSS deep-links (tools.ts)",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/docs/domain-api-cluster-fleet.md",
+        "portal/src/lib/domain/cluster.ts",
+        "portal/src/lib/domain/cluster.fixtures.ts",
+        "portal/src/app/api/domain/clusters/route.ts",
+        "portal/src/lib/tools.ts"
+      ],
+      "relatedIssues": [
+        "#376"
+      ],
+      "seamChecks": [],
+      "gaps": "No shared DomainEnvelope base, no /api/domain/* routes beyond clusters, zero UI pages consuming /api/domain/*, and no root JSON Schemas for domain projections."
+    },
+    {
+      "id": "dependency-health-freshness-contract",
+      "domain": "platform-architecture",
+      "narwhalCapability": "Platform dependency reachability, capability discovery, and degraded-state semantics",
+      "portalSurface": "dependency-health.ts, /api/health/dependencies, /api/health/status, /api/health/summary, /status",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/dependency-health.ts",
+        "portal/src/lib/dependency-health.fixtures.ts",
+        "portal/src/app/api/health/dependencies/route.ts",
+        "portal/src/app/api/health/status/route.ts",
+        "portal/src/app/(dashboard)/status/page.tsx"
+      ],
+      "relatedIssues": [
+        "#377"
+      ],
+      "seamChecks": [],
+      "gaps": "Freshness and degraded-state envelopes are not uniformly enforced across all domain projections and legacy API routes."
+    },
+    {
+      "id": "outbound-http-transport-policy",
+      "domain": "platform-architecture",
+      "narwhalCapability": "TLS verification, timeouts, bounded retries, and correlation headers toward in-cluster dependencies",
+      "portalSurface": "portal/src/lib/http-client.ts, outbound-http-policy docs",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/http-client.ts",
+        "portal/docs/outbound-http-policy.md",
+        "portal/docs/outbound-http-policy-ko.md"
+      ],
+      "relatedIssues": [
+        "#378"
+      ],
+      "seamChecks": [],
+      "gaps": "Per-cluster custom CA dispatcher wiring and full adoption across every legacy upstream client remain incomplete."
+    },
+    {
+      "id": "k8s-informer-ha-deduplication",
+      "domain": "platform-architecture",
+      "narwhalCapability": "Multi-replica Portal Deployment HA watch exclusivity and Valkey lease coordination",
+      "portalSurface": "portal/src/lib/live-k8s-informer.ts (Valkey lease with local-fallback mode)",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/live-k8s-informer.ts",
+        "portal/docs/architecture.md"
+      ],
+      "relatedIssues": [
+        "#379"
+      ],
+      "seamChecks": [],
+      "gaps": "Lease outage falls back to non-exclusive per-replica watches; multi-replica failover and deduplication lack live >1-replica cluster verification."
+    },
+    {
+      "id": "inventory-pagination-bounded-queries",
+      "domain": "platform-architecture",
+      "narwhalCapability": "Bounded Kubernetes API list pagination (limit/continue) protecting control-plane memory",
+      "portalSurface": "Paginated metadata.continue helper in portal/src/lib/k8s-client.ts and bounded resync in k8s-event-resync.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/k8s-client.ts",
+        "portal/src/lib/k8s-event-resync.ts"
+      ],
+      "relatedIssues": [
+        "#380"
+      ],
+      "seamChecks": [],
+      "gaps": "Pagination and page ceilings are not uniformly enforced across all Kubernetes and provider (ArgoCD/Keycloak/Gitea/Prometheus) inventory routes and UI tables."
+    },
+    {
+      "id": "unified-cache-key-contract",
+      "domain": "platform-architecture",
+      "narwhalCapability": "Scope- and cluster-safe Valkey cache isolation preventing cross-tenant/cross-cluster leakage",
+      "portalSurface": "cache-keys.ts, cache-invalidation.ts, valkey.ts",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/src/lib/cache-keys.ts",
+        "portal/src/lib/cache-invalidation.ts",
+        "portal/src/lib/valkey.ts",
+        "portal/docs/architecture.md"
+      ],
+      "relatedIssues": [
+        "#381",
+        "#688"
+      ],
+      "seamChecks": [],
+      "gaps": "Only a small subset of cache namespaces carry cluster_id; legacy clients (argocd.ts, gitea.ts, keycloak-client.ts) still build keys outside cache-keys.ts."
+    },
+    {
+      "id": "data-ai-governance-catalog",
+      "domain": "data-ai-governance",
+      "narwhalCapability": "Data catalog, lineage, classification, lifecycle, and RAG governance APIs/CRDs",
+      "portalSurface": "Pure provider-neutral domain model (portal/src/lib/domain/data-catalog.ts) and provenance contract doc",
+      "status": "blocked-by-narwhal",
+      "evidencePaths": [
+        "docs/common/ai-llmops-extension-contract.md",
+        "portal/src/lib/domain/data-catalog.ts",
+        "portal/src/lib/domain/data-catalog.test.ts",
+        "portal/docs/data-catalog-provenance-contract.md"
+      ],
+      "relatedIssues": [
+        "#373"
+      ],
+      "seamChecks": [],
+      "gaps": "Blocked on Narwhal data/AI extension controllers, CRDs, and provenance APIs (none exist in repo per ai-llmops-extension-contract.md)."
+    },
+    {
+      "id": "portal-regression-qa-gate",
+      "domain": "qa-verification",
+      "narwhalCapability": "Static regression suite (regression-check-kakao.sh) paired with Portal CI unit/build/harness/E2E gates",
+      "portalSurface": "Vitest unit/contract tests, portal/scripts/harness-rules.sh, and Playwright E2E specs under portal/e2e/",
+      "status": "partial",
+      "evidencePaths": [
+        "portal/scripts/harness-rules.sh",
+        "portal/e2e/auth-boundary.spec.ts",
+        "portal/e2e/tenant-scope-isolation.spec.ts",
+        "portal/e2e/admin-catalog-mutation.spec.ts",
+        "scripts/test/regression-check-kakao.sh"
+      ],
+      "relatedIssues": [
+        "#359"
+      ],
+      "seamChecks": [],
+      "gaps": "Live-cluster E2E and full multi-role API/UI regression coverage remain partial compared to unit and static harness gates."
+    }
+  ]
+}

@@ -74,6 +74,87 @@ class CiToolCoolingTests(unittest.TestCase):
     observed = module.lookup_release_time("pip", "jsonschema", "4.25.1", None, cache, (pinned, "c" * 64))
     self.assertEqual(observed, datetime(2026, 12, 1, tzinfo=timezone.utc))
 
+  def test_pip_hash_filter_ignores_newer_unpinned_file_with_normalized_hash(self):
+    reqs = module.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "B" * 64 + "\n")
+    _, _, _, hashes = next(iter(reqs))
+    self.assertEqual(hashes, ("b" * 64,))
+    cache = {("pip", "jsonschema"): {"releases": {"4.25.1": [
+      {"digests": {"sha256": "b" * 64}, "upload_time_iso_8601": "2026-11-10T00:00:00Z"},
+      {"digests": {"sha256": "d" * 64}, "upload_time_iso_8601": "2026-12-01T00:00:00Z"},
+    ]}}}
+    observed = module.lookup_release_time("pip", "jsonschema", "4.25.1", None, cache, hashes)
+    self.assertEqual(observed, datetime(2026, 11, 10, tzinfo=timezone.utc))
+
+  def test_pip_pinned_hash_matching_no_pypi_file_fails(self):
+    cache = {("pip", "jsonschema"): {"releases": {"4.25.1": [
+      {"digests": {"sha256": "a" * 64}, "upload_time_iso_8601": "2026-11-10T00:00:00Z"},
+    ]}}}
+    with self.assertRaises(KeyError):
+      module.lookup_release_time("pip", "jsonschema", "4.25.1", None, cache, ("a" * 64, "f" * 64))
+
+  def test_pip_space_hash_parsed_and_lowercased(self):
+    space_req = "attrs==26.1.0 --hash sha256:" + "A" * 64 + " --hash=sha256:" + "b" * 64 + "\n"
+    self.assertEqual(
+      module.parse_pip_requirements(space_req),
+      {("pip", "attrs", "26.1.0", ("a" * 64, "b" * 64))},
+    )
+
+  def test_pip_non_sha256_hash_rejected(self):
+    for bad in (
+      "attrs==26.1.0 --hash=sha512:" + "a" * 128 + "\n",
+      "attrs==26.1.0 --hash=sha512:" + "a" * 64 + "\n",
+      "attrs==26.1.0 --hash sha512:" + "a" * 128 + "\n",
+      "attrs==26.1.0 --hash=sha256:" + "a" * 64 + " --hash=sha512:" + "b" * 128 + "\n",
+    ):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "sha256"):
+        module.parse_pip_requirements(bad)
+
+  def test_pip_pinned_file_missing_upload_time_fails_closed(self):
+    cache = {("pip", "jsonschema"): {"releases": {"4.25.1": [
+      {"digests": {"sha256": "a" * 64}, "upload_time_iso_8601": "2026-11-01T00:00:00Z"},
+      {"digests": {"sha256": "b" * 64}},
+    ]}}}
+    with self.assertRaisesRegex(ValueError, "upload_time_iso_8601"):
+      module.lookup_release_time("pip", "jsonschema", "4.25.1", None, cache, ("a" * 64, "b" * 64))
+
+  def test_npm_non_string_name_fails_closed(self):
+    for bad_name in (123, ["pkg"], None, ""):
+      lock = json.dumps({"packages": {"node_modules/alias": {"name": bad_name, "version": "1.2.3"}}})
+      with self.subTest(bad_name=bad_name), self.assertRaises(ValueError):
+        module.parse_npm_lockfile(lock)
+
+  def test_npm_resolved_mismatch_fails_closed(self):
+    valid_scoped = json.dumps({
+      "packages": {
+        "node_modules/alias": {
+          "name": "@scope/real-pkg",
+          "version": "1.2.3",
+          "resolved": "https://registry.npmjs.org/@scope/real-pkg/-/real-pkg-1.2.3.tgz",
+        },
+      },
+    })
+    self.assertEqual(module.parse_npm_lockfile(valid_scoped), {("npm", "@scope/real-pkg", "1.2.3")})
+
+    for bad_resolved in (
+      "https://evil.example/real-pkg-1.2.3.tgz",
+      "https://registry.npmjs.org/other/-/other-1.2.3.tgz",
+      "https://registry.npmjs.org/@scope/real-pkg/-/wrong-1.2.3.tgz",
+      "https://registry.npmjs.org/@scope/real-pkg/-/real-pkg-9.9.9.tgz",
+      None,
+      123,
+    ):
+      lock = json.dumps({
+        "packages": {
+          "node_modules/alias": {
+            "name": "@scope/real-pkg",
+            "version": "1.2.3",
+            "resolved": bad_resolved,
+          },
+        },
+      })
+      with self.subTest(bad_resolved=bad_resolved), self.assertRaisesRegex(ValueError, "resolved"):
+        module.parse_npm_lockfile(lock)
+
   def test_evaluates_cooling_boundary_and_fail_closed(self):
     now = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
     base = {("npm", "markdownlint-cli", "0.49.1"), ("pip", "jsonschema", "4.25.0")}

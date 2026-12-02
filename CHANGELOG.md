@@ -1,8 +1,5 @@
 # Changelog
 
-## [Unreleased]
-- Hardened CI tool cooling checks against pip hash changes, requirements includes/options, later PyPI file uploads, and npm aliases (#164).
-
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
@@ -12,6 +9,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+- Hardened CI tool cooling checks against pip hash changes (space/equals `--hash` tokenization, sha256-only enforcement, missing `upload_time_iso_8601` fail-closed), requirements includes/options, later PyPI file uploads, and npm alias/resolved-URL mismatches (#164).
 - **Keep Alertmanager delivery cluster-internal by default (`D-ALERT-INTERNAL-ONLY`, R334):** document cluster-internal alert viewing in the portal `/alerts` page (`/api/alerts/firing`), Grafana and the OIDC-gated Alertmanager UI, point the receiver escape hatch at the portal `/settings` Notifications tab (`/api/settings/notification-channels`) or an `AlertmanagerConfig` backed by a Kubernetes `Secret`, and extend `check-notification-channels.py` (R334, 65 mutations) to pin the `null` receiver default and decision comments while rejecting committed raw or CRD delivery configs, webhook/credential URLs and secret-looking literals across `gitops/`.
 - **Refresh `kong:3.9` image digest to `3.9.5` and normalize `image-digests.tsv` row formatting (#775):** update `kong:3.9` in `scripts/airgap/lib/image-digests.tsv` from `sha256:ad6cc0c8...` (`3.9.4`, 2026-11-11) to `sha256:e9b87ddd...` (`3.9.5`, 2026-11-20, verified equal to immutable `kong:3.9.5`), move `docker.io/aquasec/kube-bench:v0.16.0` from EOF to `LC_ALL=C` sorted position (digest `sha256:75506f22...` unchanged), and normalize `ghcr.io/postfinance/kubelet-csr-approver:v1.2.16` column-4 source from `orchestrator-measured` to `crane digest` (digest `sha256:3a09df2f...` unchanged) so `refresh-image-digests.sh --check` passes cleanly. No GitOps manifest changes, so no live pod rollout occurs (`devtools/kubernetes-dashboard-kong` stays on cached `sha256:ad6cc0c8...` under `IfNotPresent`).
 - **Fail Platform releases closed when changelog notes are missing (R443):** `vX.Y.Z` releases now require a non-empty matching section in the root `CHANGELOG.md`; placeholder release notes are rejected. `portal/vX.Y.Z` remains routed to the Portal changelog and publisher gate. Added a static regression check for independent tag routing and three failure mutations.

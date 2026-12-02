@@ -13,7 +13,7 @@
 | 검증 대상 / 영역 | 정책 내용 | 강제화 수단 (`Enforced by`) |
 | --- | --- | --- |
 | narwhal 린트 도구 버전 및 무결성 | `yq` `v4.53.3`, `kubeconform` `v0.8.0` 해시 검증 및 `markdownlint-cli@0.50.0` 잠금 설치 | `.github/workflows/lint.yml` (`sha256sum -c`로 `yq`, `kubeconform` 무결성 검증), `.github/tools/markdownlint/package-lock.json` (`npm ci --ignore-scripts`로 전이 의존성까지 무결성 해시 검증, Dependabot 추적) |
-| narwhal CI 도구 잠금 파일 쿨링 기간 | `.github/tools/markdownlint/package-lock.json` 및 `.github/requirements/research-evidence.txt`의 신규 추가·변경 버전 배포 후 7일 미만 경과 시 CI 실패. pip은 동일 버전의 pinned SHA-256 집합 변경도 델타이며, 그 해시에 해당하는 파일 중 가장 늦은 PyPI 업로드를 검사한다. requirements의 include/index 옵션은 거부한다. npm alias는 lock entry의 실제 패키지명을 사용한다. | `scripts/ci/check-ci-tool-cooling.py` (`.github/workflows/lint.yml`의 `ci-deps-cooling` 작업에서 베이스 커밋 대비 델타만 검사, npm/PyPI API 조회, `COOLING_EXCEPTIONS` 사유 필수, `R445` 정적·변이 검사) |
+| narwhal CI 도구 잠금 파일 쿨링 기간 | `.github/tools/markdownlint/package-lock.json` 및 `.github/requirements/research-evidence.txt`의 신규 추가·변경 버전 배포 후 7일 미만 경과 시 CI 실패. pip은 `--hash=sha256:...` 및 `--hash sha256:...` 토큰화를 모두 지원하며(다이제스트 소문자 정규화, sha256 외 해시 알고리즘 거부) 동일 버전의 pinned SHA-256 집합 변경도 델타로 검사하고, pinned 해시에 해당하는 모든 PyPI 파일의 `upload_time_iso_8601` 존재·매칭을 fail-closed로 검증해 가장 늦은 업로드를 검사한다. requirements의 include/index 옵션은 거부한다. npm은 lock entry의 `name`이 문자열임을 강제하고 실제 패키지명·버전의 `registry.npmjs.org` `resolved` 타르볼 URL 일치 여부를 검증한다. | `scripts/ci/check-ci-tool-cooling.py` (`.github/workflows/lint.yml`의 `ci-deps-cooling` 작업에서 베이스 커밋 대비 델타만 검사, npm/PyPI API 조회, `COOLING_EXCEPTIONS` 사유 필수, `R445` 정적·변이 검사) |
 | narwhal GitHub Actions Action 고정 | `.github/workflows/` 내 모든 `uses:` 지시자 커밋 SHA 고정 | `.github/workflows/` 내 모든 워크플로우 (40자리 hex commit SHA + `# vX.Y.Z` 주석) |
 | narwhal 에어갭 바이너리 무결성 | 에어갭 번들에 포함된 19개 아티팩트의 SHA-256 검증 | `scripts/airgap/lib/binary-checksums.tsv` 및 `scripts/airgap/07-save-binaries.sh` (`fetch()` 시 검증, 누락 시 즉시 실패), `scripts/airgap/lib/refresh-binary-checksums.sh`로 갱신 |
 | narwhal 외부 컴포넌트 커밋 고정 | `nfs-quota-agent` 커밋 SHA 고정 | `scripts/airgap/07-save-binaries.sh` (커밋 `386ac455d5f9e609d39e8e42c295db6a362917cc` 고정) |
@@ -41,7 +41,7 @@
 - `R115`/`R115b`: Kyverno `disallow-latest-tag`가 `Enforce`인지, `Audit`로 되돌려질 시 검출되는지 검증 (narwhal#52)
 - `R116`/`R116b`: `image-digests.tsv`가 `images.txt`의 모든 이미지에 대해 행을 갖는지, 신규 이미지 추가 시 누락이 검출되는지 검증 (narwhal#52)
 - `R117`/`R117b`: `images.txt`와 `portal/deploy/kaniko-build-job.yaml`의 kaniko/alpine-git 태그가 일치하는지, 드리프트 시 검출되는지 검증 (narwhal#52; portal/은 저장소 안에 있으므로 스킵 없이 항상 실행, D-MONO-2)
-- `R445`: CI 도구 잠금 파일(`.github/tools/markdownlint/package-lock.json`, `.github/requirements/research-evidence.txt`)의 7일 쿨링 기간, pip hash/include 처리, npm alias 이름, `lint.yml` `ci-deps-cooling` 실행 및 `.github/dependabot.yml` 설정 정합성, 변이 14종 거부 검증 (narwhal#164)
+- `R445`: CI 도구 잠금 파일(`.github/tools/markdownlint/package-lock.json`, `.github/requirements/research-evidence.txt`)의 7일 쿨링 기간, pip `--hash` 토큰화·sha256 강제·누락/타임스탬프 fail-closed·include 처리, npm alias·`resolved` URL 검증, `lint.yml` `ci-deps-cooling` 실행 및 `.github/dependabot.yml` 설정 정합성, 변이 21종 거부 검증 (narwhal#164)
 
 ## 3. 의도적으로 사용하지 않는 기능 (Deliberately Not Used)
 
@@ -147,9 +147,13 @@ gates 7-day release age on lockfile updates to `.github/tools/markdownlint/packa
 and `.github/requirements/research-evidence.txt`; `.github/workflows/research-evidence-backfill.yml`
 (OpenForge template copy, identified by its header's upstream provenance and copy instructions)
 still installs `jsonschema==4.25.1` without `--require-hashes`; update the upstream template rather
-than editing this vendored copy locally. The cooling gate resolves npm aliases from lock metadata,
-rejects pip include/index options, treats pip hash-set changes as deltas, and checks the latest
-PyPI upload time among files matching the pinned hashes.
+than editing this vendored copy locally. The cooling gate requires npm `name` (when present) to be a
+string, validates `resolved` against the `https://registry.npmjs.org/<name>/-/<basename>-<version>.tgz`
+tarball URL for that real name and version, rejects pip include/index options, tokenizes both
+`--hash=X` and `--hash X` forms with lowercased `sha256` digests (rejecting other algorithms),
+treats pinned `sha256` hash-set changes on the same version as deltas, fails closed when any
+pinned hash has no matching PyPI file or any pinned PyPI file lacks `upload_time_iso_8601`, and
+checks the latest PyPI upload time among files matching the pinned hashes.
 
 ## Upgrade bundle license review gate (#53)
 

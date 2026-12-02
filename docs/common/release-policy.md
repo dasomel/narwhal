@@ -12,10 +12,15 @@ sequences. A Platform release is `vX.Y.Z`; a Portal release is
   workflow succeeds, `.github/workflows/portal-release.yml` verifies the tag
   points to the publishing run's commit, checks the published multi-architecture
   image and creates the Portal GitHub Release from `portal/CHANGELOG.md`.
-- Each release requires a non-empty section headed exactly `## [X.Y.Z]` in
-  its own changelog. Missing notes fail the job before release creation; no
-  placeholder notes are published. Portal automation already enforces this;
-  the root Platform workflow follows the same rule.
+- Each release requires a non-empty section whose heading begins with
+  `## [X.Y.Z]` in its own changelog. Missing notes fail the job before release
+  creation; no placeholder notes are published. Portal automation already
+  enforces this; the root Platform workflow follows the same rule.
+- Platform releases also fail closed on duplicate tags: because
+  `softprops/action-gh-release` updates an existing release instead of failing,
+  `.github/workflows/release.yml` queries GitHub releases via `gh api` before
+  release creation and aborts if a release (including a draft) already exists
+  for the pushed tag.
 
 ## Portal deployment pin
 

@@ -42,6 +42,18 @@ jobs:
           echo "--- release_notes.md ---"
           cat release_notes.md
 
+      - name: Reject existing release for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
+          existing_tags="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fx -- "${tag}" <<< "${existing_tags}" >/dev/null; then
+            echo "::error::Release for tag '${tag}' already exists. Refusing to overwrite or duplicate." >&2
+            exit 1
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:

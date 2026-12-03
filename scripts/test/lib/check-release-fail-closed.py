@@ -60,7 +60,7 @@ def check(text: str, policy_text: str | None = None) -> list[str]:
 
     changelog_idx = None
     duplicate_idx = None
-    create_idx = None
+    create_indices = []
     changelog_run = ""
     duplicate_step = None
 
@@ -76,34 +76,46 @@ def check(text: str, policy_text: str | None = None) -> list[str]:
             duplicate_idx = idx
             duplicate_step = step
         if isinstance(uses, str) and uses.startswith("softprops/action-gh-release@"):
-            create_idx = idx
+            create_indices.append(idx)
 
     if changelog_idx is None:
         errors.append("Platform tag is not routed to root CHANGELOG.md")
     else:
         if not CHANGELOG_GUARD_RE.search(changelog_run):
             errors.append("missing changelog section guard does not fail closed")
-        if create_idx is not None and changelog_idx >= create_idx:
-            errors.append("changelog guard runs after release creation")
+        step = steps[changelog_idx]
+        if step.get("continue-on-error") is True:
+            errors.append("changelog guard has continue-on-error enabled")
+        if "if" in step:
+            errors.append("changelog guard has a step-level if condition")
 
     if duplicate_idx is None or duplicate_step is None:
         errors.append("duplicate release guard is missing")
     else:
         env = duplicate_step.get("env") or {}
         dup_run = duplicate_step.get("run", "")
-        if not isinstance(env, dict) or "GH_TOKEN" not in env:
-            errors.append("duplicate release guard lacks GH_TOKEN")
+        if not isinstance(env, dict):
+            env = {}
+        token_values = [env[key] for key in ("GH_TOKEN", "GITHUB_TOKEN") if key in env]
+        if not token_values or any(value not in ("${{ github.token }}", "${{ secrets.GITHUB_TOKEN }}") for value in token_values):
+            errors.append("duplicate release guard token must use github.token or secrets.GITHUB_TOKEN")
+        if duplicate_step.get("continue-on-error") is True:
+            errors.append("duplicate release guard has continue-on-error enabled")
+        if "if" in duplicate_step:
+            errors.append("duplicate release guard has a step-level if condition")
         if re.search(r"gh\s+api[^\n]*(?:\|\|\s*(?:true|:))", dup_run) or re.search(
             r"^\s*(?:if|!)\b[^\n]*gh\s+api", dup_run, re.M
         ):
             errors.append("duplicate release guard ignores API errors")
         if not DUPLICATE_GUARD_RE.search(dup_run):
             errors.append("duplicate release guard does not fail closed on existing tag")
-        if create_idx is not None and duplicate_idx >= create_idx:
-            errors.append("duplicate release guard runs after release creation")
 
-    if create_idx is None:
-        errors.append("Create GitHub Release step is missing")
+    if len(create_indices) != 1:
+        errors.append(f"expected exactly one softprops release create step, found {len(create_indices)}")
+    elif changelog_idx is not None and changelog_idx >= create_indices[0]:
+        errors.append("changelog guard runs after release creation")
+    elif duplicate_idx is not None and duplicate_idx >= create_indices[0]:
+        errors.append("duplicate release guard runs after release creation")
 
     portal = (ROOT / ".github/workflows/portal-release.yml").read_text(encoding="utf-8")
     if "portal/CHANGELOG.md" not in portal or '"${TAG_NAME#portal/v}"' not in portal:
@@ -187,11 +199,31 @@ def main() -> int:
             f"{dup_block}\n\n{create_block}",
             f"{create_block}\n\n{dup_block}",
         ),
+        "changelog guard continue-on-error": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: true"), "changelog guard has continue-on-error enabled"),
+        "duplicate guard continue-on-error": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: true"), "duplicate release guard has continue-on-error enabled"),
+        "changelog guard conditional": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        if: always()"), "changelog guard has a step-level if condition"),
+        "duplicate guard conditional": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        if: always()"), "duplicate release guard has a step-level if condition"),
+        "second release create step": (original.replace(create_block, create_block + "\n\n" + create_block), "expected exactly one softprops release create step"),
+        "duplicate guard token changed": (original.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.OTHER_TOKEN }}"), "duplicate release guard token must use"),
+    }
+
+    expected_errors = {
+        "placeholder fallback": "placeholder fallback was re-added",
+        "missing section succeeds": "missing changelog section guard does not fail closed",
+        "flipped empty-notes guard": "missing changelog section guard does not fail closed",
+        "Platform workflow uses Portal changelog": "Portal tag is routed through the Platform workflow",
+        "widened tag trigger includes portal": "Platform tag trigger must be exactly",
+        "widened tag trigger includes **": "Platform tag trigger must be exactly",
+        "duplicate release allowed": "duplicate release guard does not fail closed on existing tag",
+        "duplicate release guard ignores API error": "duplicate release guard ignores API errors",
+        "duplicate release guard runs after create": "duplicate release guard runs after release creation",
     }
 
     if args.mutation_verify:
-        for name, mutated in mutations.items():
-            if mutated == original or not check(mutated, policy):
+        for name, mutation in mutations.items():
+            mutated, expected_error = mutation if isinstance(mutation, tuple) else (mutation, expected_errors[name])
+            errors = check(mutated, policy)
+            if mutated == original or not errors or (expected_error and not any(expected_error in error for error in errors)):
                 print(f"FAIL: mutation survived: {name}")
                 return 1
         print(f"PASS: release routing and fail-closed contract; {len(mutations)} mutations rejected")

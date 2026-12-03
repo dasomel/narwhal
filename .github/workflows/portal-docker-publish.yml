@@ -432,12 +432,6 @@ jobs:
       contents: read
       packages: write # cosign pushes the signature as an OCI artifact alongside the image
     steps:
-      - name: Harden Runner (audit)
-        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
       - name: Require SBOM job to have succeeded
         env:
           SBOM_RESULT: ${{ needs.sbom.result }}

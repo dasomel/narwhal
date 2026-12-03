@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R453: every workflow job starts with step-security/harden-runner (#164, D-RUNNER-EGRESS-PHASED).
+"""R453: every workflow job (bar the pinned exemptions) starts with step-security/harden-runner (#164, D-RUNNER-EGRESS-PHASED).
 
 Phase 1 is audit mode everywhere; the portal jobs that already block stay blocking, each with its
 exact allowed-endpoints set pinned (widening it must be a reviewed change to this file).
@@ -22,6 +22,16 @@ EXEMPT = {
   ("publish-openforge-status.yml", "publish"):
     "reusable-workflow caller job (uses:) has no steps or runner of its own; the callee owns its runner",
 }
+
+# (workflow file, job) -> (reason, guarding check id). These jobs hold signing/attestation power and a
+# registered check restricts them to a minimal action allowlist, so a root third-party step must not be
+# added (D-RUNNER-EGRESS-SIGN-EXEMPT). The guarding check must be registered in REGRESSION_SCRIPT.
+RESTRICTED = {
+  ("portal-docker-publish.yml", "sign"): (
+    "holds id-token/attestation power; R379 restricts it to an allowlist of actions with the SBOM-result gate as step 1",
+    "R379"),
+}
+REGRESSION_SCRIPT = Path("scripts/test/regression-check-kakao.sh")
 
 NPM_ENDPOINTS = frozenset({
   "github.com:443", "api.github.com:443", "codeload.github.com:443",
@@ -48,7 +58,14 @@ def load(sources: dict[str, str]) -> dict[str, dict]:
   return {name: yaml.safe_load(text) for name, text in sources.items()}
 
 
-def check(sources: dict[str, str], exempt: dict = EXEMPT, block_jobs: dict = BLOCK_JOBS) -> None:
+def registered_checks(text: str) -> set[str]:
+  return set(re.findall(r"^\s*check (R\d+) ", text, re.M))
+
+
+def check(sources: dict[str, str], exempt: dict = EXEMPT, block_jobs: dict = BLOCK_JOBS,
+          restricted: dict = RESTRICTED, registry: set[str] | None = None) -> None:
+  if registry is None:
+    registry = registered_checks(REGRESSION_SCRIPT.read_text())
   seen = set()
   refs = set()
   for name, wf in load(sources).items():
@@ -59,6 +76,15 @@ def check(sources: dict[str, str], exempt: dict = EXEMPT, block_jobs: dict = BLO
         assert exempt[key].strip(), f"{name}:{job} exemption has no reason"
         assert not steps, f"{name}:{job} is exempt but has steps; remove the stale exemption"
         assert spec.get("uses"), f"{name}:{job} is exempt but has no job-level uses (reusable-workflow call)"
+        seen.add(key)
+        continue
+      if key in restricted:
+        reason, guard = restricted[key]
+        assert str(reason).strip(), f"{name}:{job} restricted exemption has no reason"
+        assert str(guard).strip(), f"{name}:{job} restricted exemption has no guarding check id"
+        assert guard in registry, f"{name}:{job} guarding check {guard} is not registered"
+        assert not any(ACTION in str(s.get("uses", "")) for s in steps), (
+          f"{name}:{job} is restricted-exempt but has a harden-runner step")
         seen.add(key)
         continue
       assert steps, f"{name}:{job} has no steps and is not on the exemption list"
@@ -83,7 +109,7 @@ def check(sources: dict[str, str], exempt: dict = EXEMPT, block_jobs: dict = BLO
           f"added {sorted(set(endpoints) - set(block_jobs[key]))}, removed {sorted(set(block_jobs[key]) - set(endpoints))}")
         seen.add(key)
   assert len(refs) <= 1, f"harden-runner pins differ across jobs: {sorted(refs)}"
-  missing = (set(exempt) | set(block_jobs)) - seen
+  missing = (set(exempt) | set(block_jobs) | set(restricted)) - seen
   assert not missing, f"exemption/block list names unknown jobs: {sorted(missing)}"
 
 
@@ -136,6 +162,17 @@ def mutations(src: dict[str, str]):
          {**src, blk: mutate_first(src[blk], "            codeload.github.com:443\n", "            *\n")}, {})
   yield ("exempt job without job-level uses", "has no job-level uses",
          {**src, "stub.yml": "jobs:\n  j:\n    runs-on: ubuntu-latest\n"}, {"exempt": {**EXEMPT, ("stub.yml", "j"): "bogus"}})
+  sign = ("portal-docker-publish.yml", "sign")
+  yield ("restricted exemption without guarding check id", "has no guarding check id",
+         src, {"restricted": {sign: (RESTRICTED[sign][0], " ")}})
+  yield ("restricted exemption guarded by an unregistered check", "is not registered",
+         src, {"restricted": {sign: (RESTRICTED[sign][0], "R999999")}})
+  pub = "portal-docker-publish.yml"
+  hr = "      - name: Harden Runner (audit)\n        uses: step-security/harden-runner@" + "0" * 40 + " # v2.23.0\n        with:\n          egress-policy: audit\n"
+  yield ("harden-runner present in a restricted-exempt job", "has a harden-runner step",
+         {**src, pub: mutate_first(src[pub], "      - name: Require SBOM job to have succeeded\n", hr + "      - name: Require SBOM job to have succeeded\n")}, {})
+  yield ("restricted exemption without reason", "restricted exemption has no reason",
+         src, {"restricted": {sign: (" ", "R379")}})
   with tempfile.TemporaryDirectory() as tmp:
     (Path(tmp) / "extra.yaml").write_text(remove_first_harden(src[lint]))
     yield (".yaml workflow without harden-runner", "extra.yaml:", {**src, **read_sources(Path(tmp))}, {})
@@ -164,8 +201,8 @@ def main() -> int:
       print(f"FAIL: R453 mutation '{label}' was not rejected")
       return 1
   suffix = f" + {count} mutations rejected" if count else ""
-  print(f"PASS: R453 {jobs - len(EXEMPT)} jobs in {len(src)} workflows start with harden-runner, "
-        f"{len(EXEMPT)} exempt, portal block jobs stay block{suffix}")
+  print(f"PASS: R453 {jobs - len(EXEMPT) - len(RESTRICTED)} jobs in {len(src)} workflows start with harden-runner, "
+        f"{len(EXEMPT)} reusable-caller and {len(RESTRICTED)} restricted-action exempt, portal block jobs stay block{suffix}")
   return 0
 
 

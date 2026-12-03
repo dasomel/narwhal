@@ -4,12 +4,13 @@ import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { invalidateFor } from "@/lib/cache-invalidation"
 import { ValidationError, toValidationErrorBody } from "@/lib/validation"
 import {
+  listClusterIssues,
   listClusters,
   registerCluster,
   removeCluster,
   resolveClusterCredentials,
 } from "@/lib/cluster-registry"
-import type { Cluster, ClusterRegistrationInput } from "@/types/cluster"
+import type { Cluster, ClusterRegistrationInput, ClusterRegistryIssue } from "@/types/cluster"
 
 export const dynamic = "force-dynamic"
 
@@ -27,6 +28,8 @@ export interface ClusterListItem extends Cluster {
 
 export interface ClusterListResponse {
   clusters: ClusterListItem[]
+  /** clusters.json entries excluded at load because they failed validation (360-S2); never fatal. */
+  registryErrors: ClusterRegistryIssue[]
 }
 
 function toListItem(cluster: Cluster): ClusterListItem {
@@ -38,7 +41,7 @@ export async function GET() {
   if ("error" in result) return roleGateErrorResponse(result)
   try {
     const clusters = await listClusters()
-    const body: ClusterListResponse = { clusters: clusters.map(toListItem) }
+    const body: ClusterListResponse = { clusters: clusters.map(toListItem), registryErrors: listClusterIssues() }
     return NextResponse.json(body)
   } catch (err) {
     console.error("GET /api/settings/clusters error:", err)

@@ -2046,16 +2046,23 @@ interface RawPod {
   }
 }
 
-export async function getPodsList(namespace: string, app?: string): Promise<PodSummary[]> {
+// 360-S3: `clusterId` (absent = DEFAULT_CLUSTER_ID, the unchanged global behavior) selects the
+// cluster for the three read helpers below. The cluster is resolved BEFORE the try block so an
+// unknown/unconfigured cluster surfaces as K8sClusterContextError and is never absorbed by the
+// development mock fallback or the label-selector retry (which would otherwise answer with data
+// from nowhere / re-query the same dead cluster).
+export async function getPodsList(namespace: string, app?: string, clusterId?: string): Promise<PodSummary[]> {
   assertK8sNamespace(namespace)
-  
+  await assertClusterResolvable(clusterId)
+
   try {
     let pods: RawPod[] = []
     if (app) {
       const selector = `app.kubernetes.io/instance=${encodeURIComponent(app)}`
       try {
         const data = await k8sFetch<{ items?: RawPod[] }>(
-          `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods?labelSelector=${selector}`
+          `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods?labelSelector=${selector}`,
+          undefined, undefined, clusterId,
         )
         pods = data.items ?? []
       } catch (err) {
@@ -2065,7 +2072,8 @@ export async function getPodsList(namespace: string, app?: string): Promise<PodS
 
     if (!app || pods.length === 0) {
       const data = await k8sFetch<{ items?: RawPod[] }>(
-        `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods`
+        `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods`,
+        undefined, undefined, clusterId,
       )
       pods = data.items ?? []
     }
@@ -2105,6 +2113,7 @@ export async function getPodsList(namespace: string, app?: string): Promise<PodS
       }
     })
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn(`[getPodsList] Failed to fetch pods list in ${namespace}:`, err)
     if (process.env.NODE_ENV === "development") {
       return [
@@ -2134,13 +2143,15 @@ export async function getPodsList(namespace: string, app?: string): Promise<PodS
   }
 }
 
-export async function getPodDetail(namespace: string, name: string): Promise<PodDetail> {
+export async function getPodDetail(namespace: string, name: string, clusterId?: string): Promise<PodDetail> {
   assertK8sNamespace(namespace)
   assertK8sName(name, "pod")
+  await assertClusterResolvable(clusterId)
 
   try {
     const p = await k8sFetch<RawPod>(
-      `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods/${safeK8sSegment(name)}`
+      `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods/${safeK8sSegment(name)}`,
+      undefined, undefined, clusterId,
     )
 
     const ownerRef = p.metadata.ownerReferences?.[0]
@@ -2199,6 +2210,7 @@ export async function getPodDetail(namespace: string, name: string): Promise<Pod
       conditions,
     }
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn(`[getPodDetail] Failed to fetch pod detail for ${namespace}/${name}:`, err)
     if (process.env.NODE_ENV === "development") {
       return {
@@ -2235,9 +2247,10 @@ export async function getPodDetail(namespace: string, name: string): Promise<Pod
   }
 }
 
-export async function getResourceEvents(namespace: string, name: string): Promise<ResourceEvent[]> {
+export async function getResourceEvents(namespace: string, name: string, clusterId?: string): Promise<ResourceEvent[]> {
   assertK8sNamespace(namespace)
   assertK8sName(name, "resource")
+  await assertClusterResolvable(clusterId)
 
   try {
     const selector = `involvedObject.name=${encodeURIComponent(name)}`
@@ -2255,7 +2268,8 @@ export async function getResourceEvents(namespace: string, name: string): Promis
         }
       }>
     }>(
-      `/api/v1/namespaces/${safeK8sSegment(namespace)}/events?fieldSelector=${selector}`
+      `/api/v1/namespaces/${safeK8sSegment(namespace)}/events?fieldSelector=${selector}`,
+      undefined, undefined, clusterId,
     )
 
     const mapped: ResourceEvent[] = (data.items ?? []).map((i) => {
@@ -2279,6 +2293,7 @@ export async function getResourceEvents(namespace: string, name: string): Promis
 
     return sorted.slice(0, 50)
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn(`[getResourceEvents] Failed to fetch events for ${namespace}/${name}:`, err)
     if (process.env.NODE_ENV === "development") {
       return [

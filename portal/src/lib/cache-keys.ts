@@ -156,6 +156,13 @@ function join(...parts: Array<string | number | boolean | undefined | null>): st
   return parts.filter((p) => p !== undefined && p !== null && p !== "").join(":")
 }
 
+function clusterKey(clusterId: string, resource: string): string {
+  if (!isValidClusterId(clusterId)) {
+    throw new ValidationError(`invalid cluster id for cache key: '${clusterId}'`, "clusterId")
+  }
+  return `cluster:${clusterId}:${resource}`
+}
+
 /**
  * Builders, one per namespace this slice migrated. Each reproduces the exact
  * pre-existing key string — see CACHE_NAMESPACES for the documented contract
@@ -171,10 +178,25 @@ export const cacheKeys = {
   toolsHealth: (role: string) => join("tools", "health", role),
   architectureWorkloads: () => "architecture:workloads",
   architectureTopology: () => "architecture:topology",
+  // D-CLUSTER-READ-KEYS (360-S3): the default cluster keeps the unprefixed builders above
+  // byte-for-byte; every other cluster gets `cluster:{id}:<same key>` (the shape
+  // clusterCacheKey/k8sNamespacesForCluster established) so cluster B's topology, workload
+  // snapshot, pods, events or resource detail can never be served to cluster A. Cost: one
+  // extra builder per cache (the contract test pins dimensions per builder). Escape hatch:
+  // fold the default into these once its keys may change. Ids are re-validated in
+  // clusterKey() so a separator-shaped id cannot forge another cluster's key.
+  architectureWorkloadsForCluster: (clusterId: string) => clusterKey(clusterId, "architecture:workloads"),
+  architectureTopologyForCluster: (clusterId: string) => clusterKey(clusterId, "architecture:topology"),
 
   k8sPods: (namespace: string, app: string | undefined) => join("k8s", "pods", namespace, app ?? "all"),
   k8sEvents: (namespace: string, name: string) => join("k8s", "events", namespace, name),
   k8sResource: (namespace: string, name: string) => join("k8s", "resource", namespace, name),
+  k8sPodsForCluster: (clusterId: string, namespace: string, app: string | undefined) =>
+    clusterKey(clusterId, join("k8s", "pods", namespace, app ?? "all")),
+  k8sEventsForCluster: (clusterId: string, namespace: string, name: string) =>
+    clusterKey(clusterId, join("k8s", "events", namespace, name)),
+  k8sResourceForCluster: (clusterId: string, namespace: string, name: string) =>
+    clusterKey(clusterId, join("k8s", "resource", namespace, name)),
   podsList: (namespace: string, instance: string | undefined) => join("pods", "list", namespace, instance ?? "all"),
   // `join` intentionally not used here — `container` can legitimately be "" (no
   // container filter), and the pre-existing key keeps that as an embedded empty
@@ -304,10 +326,7 @@ export const cacheKeys = {
   // The id is re-validated here (not only in k8s-client) so a separator-shaped id cannot
   // forge another cluster's key.
   k8sNamespacesForCluster: (clusterId: string) => {
-    if (!isValidClusterId(clusterId)) {
-      throw new ValidationError(`invalid cluster id for cache key: '${clusterId}'`, "clusterId")
-    }
-    return `cluster:${clusterId}:k8s:namespaces`
+    return clusterKey(clusterId, "k8s:namespaces")
   },
   k8sRbac: () => "k8s:rbac",
   k8sEventsAll: (namespace: string | undefined) => join("k8s", "events", namespace ?? "all"),
@@ -461,6 +480,69 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     cachesPartial: false,
     securitySensitive: false,
     unscopedReason: { code: "gate-then-serve", detail: "Gate-then-serve, same as k8s:pods." },
+  },
+  "cluster:{id}:architecture:workloads": {
+    example: "cluster:{clusterId}:architecture:workloads",
+    dimensions: ["cluster"],
+    ttlSeconds: 30,
+    owner: "src/lib/workload-health.ts (getWorkloadSnapshot)",
+    invalidation: "TTL only",
+
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S3: non-default clusters only; the default cluster keeps the unprefixed architecture:workloads entry. Resolved against the registry BEFORE the cache read.",
+  },
+  "cluster:{id}:architecture:topology": {
+    example: "cluster:{clusterId}:architecture:topology",
+    dimensions: ["cluster"],
+    ttlSeconds: 30,
+    owner: "src/app/api/architecture/route.ts",
+    invalidation: "TTL only",
+
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S3: non-default clusters only; the default cluster keeps the unprefixed architecture:topology entry. Argo health is not attributed to a non-default cluster (the portal has one ArgoCD URL), so its nodes resolve from that cluster's own workload snapshot only.",
+  },
+  "cluster:{id}:k8s:pods": {
+    example: "cluster:{clusterId}:k8s:pods:{namespace}:{app|all}",
+    dimensions: ["cluster", "namespace"],
+    ttlSeconds: 10,
+    owner: "src/app/api/k8s/pods/route.ts",
+    invalidation: "prefix purge on namespace or cluster changes",
+    invalidationTriggers: ["namespace.changed", "cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:pods:*"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S3: non-default clusters only; namespaceVisible() is evaluated against that cluster's effective scope before the cache read.",
+  },
+  "cluster:{id}:k8s:events (per-resource)": {
+    example: "cluster:{clusterId}:k8s:events:{namespace}:{name}",
+    dimensions: ["cluster", "namespace", "query"],
+    ttlSeconds: 10,
+    owner: "src/app/api/k8s/events/route.ts",
+    invalidation: "prefix purge on namespace or cluster changes",
+    invalidationTriggers: ["namespace.changed", "cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:events:*"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S3: non-default clusters only; same gate-before-cache rule as the cluster-scoped pods entry.",
+  },
+  "cluster:{id}:k8s:resource": {
+    example: "cluster:{clusterId}:k8s:resource:{namespace}:{name}",
+    dimensions: ["cluster", "namespace"],
+    ttlSeconds: 10,
+    owner: "src/app/api/k8s/resource/route.ts",
+    invalidation: "prefix purge on namespace or cluster changes",
+    invalidationTriggers: ["namespace.changed", "cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:resource:*"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S3: non-default clusters only; same gate-before-cache rule as the cluster-scoped pods entry.",
   },
   "pods:list": {
     example: "pods:list:{namespace}:{instance|all}",
@@ -1295,6 +1377,11 @@ export const BUILDER_CHECKS: Record<keyof typeof cacheKeys, BuilderCheck> = {
   architectureWorkloads: { registryKey: "architecture:workloads", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
   architectureTopology: { registryKey: "architecture:topology", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
 
+  architectureTopologyForCluster: { registryKey: "cluster:{id}:architecture:topology", ttlSeconds: 30, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
+  architectureWorkloadsForCluster: { registryKey: "cluster:{id}:architecture:workloads", ttlSeconds: 30, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
+  k8sPodsForCluster: { registryKey: "cluster:{id}:k8s:pods", ttlSeconds: 10, args: ["cluster-1", "ns-1", "app-1"], dimensionArgIndex: { cluster: 0, namespace: 1 } },
+  k8sEventsForCluster: { registryKey: "cluster:{id}:k8s:events (per-resource)", ttlSeconds: 10, args: ["cluster-1", "ns-1", "name-1"], dimensionArgIndex: { cluster: 0, namespace: 1, query: 2 } },
+  k8sResourceForCluster: { registryKey: "cluster:{id}:k8s:resource", ttlSeconds: 10, args: ["cluster-1", "ns-1", "name-1"], dimensionArgIndex: { cluster: 0, namespace: 1 } },
   k8sPods: { registryKey: "k8s:pods", ttlSeconds: 10, args: ["ns-1", "app-1"], dimensionArgIndex: { namespace: 0 } },
   k8sEvents: { registryKey: "k8s:events (per-resource)", ttlSeconds: 10, args: ["ns-1", "name-1"], dimensionArgIndex: { namespace: 0, query: 1 } },
   k8sResource: { registryKey: "k8s:resource", ttlSeconds: 10, args: ["ns-1", "name-1"], dimensionArgIndex: { namespace: 0 } },

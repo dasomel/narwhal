@@ -20,6 +20,24 @@ vi.mock("./k8s-client", () => ({
   assertClusterResolvable: vi.fn(),
 }))
 
+// These tests exercise cache isolation across NON-default clusters for mapped teams. Since
+// D-TEAM-MAPPING-CLUSTER a static mapping applies off-primary only when it lists the cluster, so the
+// fixture mappings (same values as the shipped sample) opt in with clusters: ["*"].
+vi.mock("fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs")>()
+  const config = JSON.stringify({
+    teamMappings: [
+      { group: "platform-team", namespaces: ["platform-*", "monitoring", "storage"], argocdProjects: ["platform"], clusters: ["*"] },
+      { group: "frontend-team", namespaces: ["frontend-*"], argocdProjects: ["apps"], clusters: ["*"] },
+    ],
+  })
+  const readFileSync = ((path: unknown, ...rest: unknown[]) =>
+    String(path).endsWith("role-filter.json")
+      ? config
+      : (actual.readFileSync as (...a: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync
+  return { ...actual, default: { ...actual, readFileSync }, readFileSync }
+})
+
 const { cacheSet } = await import("./valkey")
 const { getNamespaces } = await import("./k8s-client")
 const { getEffectiveScope } = await import("./scope")

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
+import { clusterContextErrorResponse, clusterTail, isDefaultClusterId, parseClusterId } from "@/lib/cluster-request"
 import { getPodDetail, PodDetail } from "@/lib/k8s-client"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -15,6 +16,11 @@ export async function GET(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
+
+  // 360-S3: ?cluster_id= selects the cluster (absent = default, keys and behavior unchanged).
+  const parsed = parseClusterId(req.nextUrl.searchParams)
+  if ("error" in parsed) return parsed.error
+  const { clusterId } = parsed
 
   const { searchParams } = req.nextUrl
   const kind = searchParams.get("kind")
@@ -60,14 +66,23 @@ export async function GET(req: NextRequest) {
     throw err
   }
 
-  const scoped = await requireEffectiveScope(session)
+  // The scope is computed for the requested cluster; an unknown cluster is a 400 and an
+  // unconfigured one a 503, both before any cache read.
+  let scoped: Awaited<ReturnType<typeof requireEffectiveScope>>
+  try {
+    scoped = await requireEffectiveScope(session, clusterId)
+  } catch (err) {
+    const mapped = clusterContextErrorResponse(err, clusterId)
+    if (mapped) return mapped
+    throw err
+  }
   if ("denied" in scoped) return scoped.denied
   const { scope } = scoped
   if (!namespaceVisible(namespace, scope)) {
     return withScopeHeader(NextResponse.json({ error: "Forbidden" }, { status: 403 }), scope)
   }
 
-  const cacheKey = cacheKeys.k8sResource(namespace, name)
+  const cacheKey = isDefaultClusterId(clusterId) ? cacheKeys.k8sResource(namespace, name) : cacheKeys.k8sResourceForCluster(clusterId, namespace, name)
   try {
     const cached = await cacheGet<PodDetail>(cacheKey)
     if (cached) {
@@ -78,7 +93,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const detail = await getPodDetail(namespace, name)
+    const detail = await getPodDetail(namespace, name, ...clusterTail(clusterId))
 
     try {
       await cacheSet(cacheKey, detail, cacheTtl("k8sResource"))
@@ -91,6 +106,8 @@ export async function GET(req: NextRequest) {
     if (err instanceof ValidationError) {
       return NextResponse.json(toValidationErrorBody(err), { status: 400 })
     }
+    const mapped = clusterContextErrorResponse(err, clusterId)
+    if (mapped) return mapped
     console.error(`[k8s-resource-api] Error fetching pod detail ${namespace}/${name}:`, err)
     return NextResponse.json({ error: "Internal Server Error", message: (err as Error).message }, { status: 500 })
   }

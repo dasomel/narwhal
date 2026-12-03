@@ -55,6 +55,13 @@ describe("GET /api/domain/permissions", () => {
     expect(body.items).toEqual([])
   })
 
+  it("reports an empty role as guest so the body still validates (D-DOMAIN-ROLE-GUEST)", async () => {
+    vi.mocked(auth).mockResolvedValue({ ...devSession, user: { ...devSession.user, role: "" } } as never)
+    const body = await (await get()).json()
+    expect(body.items[0].identity.role).toBe("guest")
+    expect(validateAgainst(permissionsSchema, body)).toEqual([])
+  })
+
   it("401s without a session", async () => {
     vi.mocked(auth).mockResolvedValue(null as never)
     expect((await get()).status).toBe(401)

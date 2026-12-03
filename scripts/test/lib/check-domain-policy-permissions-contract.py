@@ -49,6 +49,17 @@ TS_PATHS = {
 }
 EXPECTED_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 EXPECTED_VERSION = "1.0"
+# D-DOMAIN-CONSTRAINTS: TS cannot express these, so they are a fixed table (schema, definition, field, keyword, value).
+# Cost: a deliberate change needs a table edit. Escape hatch: derive them from a TS branded type.
+EXPECTED_CONSTRAINTS = (
+    ("policies", "DomainFreshness", "cacheAgeSeconds", "minimum", 0),
+    ("policies", "PolicyDomainObject", "id", "minLength", 1),
+    ("policies", "PolicyDomainObject", "name", "minLength", 1),
+    ("policies", "PolicyDomainObject", "ruleCount", "minimum", 0),
+    ("permissions", "DomainFreshness", "cacheAgeSeconds", "minimum", 0),
+    ("permissions", "PermissionIdentity", "role", "minLength", 1),
+    ("permissions", "PermissionNamespace", "name", "minLength", 1),
+)
 ENVELOPE_DEFS = ("DomainSourceKind", "DomainCapabilityStatus", "DomainFreshness", "DomainEnvelopeCapability")
 
 
@@ -120,7 +131,7 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
     for name, meta in DOMAINS.items():
         schema = schemas[name]
         defs = schema.get("$defs", {})
-        cmp_object(errors, schema, f"{name} response", envelope_ts)
+        cmp_object(errors, schema, f"{name} response", envelope_ts, defs=defs, item_refs={"items": meta["item"]})
         cmp_object(errors, defs.get("DomainFreshness", {}), f"{name} DomainFreshness", r450.ts_interface(ts["cluster"], "DomainFreshness", "cluster.ts"))
         cmp_object(errors, defs.get("DomainEnvelopeCapability", {}), f"{name} DomainEnvelopeCapability", r450.ts_interface(ts["envelope"], "DomainEnvelopeCapability", "envelope.ts"))
         cmp_enum(errors, defs.get("DomainSourceKind", {}).get("enum"), f"{name} source kind", r450.ts_union(ts["cluster"], "DomainSourceKind", "cluster.ts"))
@@ -135,7 +146,7 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
     pol_obj = pol.get("PolicyDomainObject", {})
     pol_props = pol_obj.get("properties", {})
     pol_ts = r450.ts_interface(ts["policy"], "PolicyDomainObject", "policy-read.ts")
-    cmp_object(errors, pol_obj, "PolicyDomainObject", pol_ts)
+    cmp_object(errors, pol_obj, "PolicyDomainObject", pol_ts, defs=pol)
     cmp_object(errors, pol.get("EventResource", {}), "EventResource", r450.ts_interface(ts["event"], "EventResource", "event-envelope.ts"), frozenset({"cluster"}))
     if "cluster" not in pol.get("EventResource", {}).get("required", []):
         errors.append("EventResource must require cluster (D-DOMAIN-SCHEMA-RESOURCE-CLUSTER)")
@@ -148,7 +159,7 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
     perm_obj = perm.get("PermissionDomainObject", {})
     perm_props = perm_obj.get("properties", {})
     perm_ts = r450.ts_interface(ts["permission"], "PermissionDomainObject", "permissions-read.ts")
-    cmp_object(errors, perm_obj, "PermissionDomainObject", perm_ts)
+    cmp_object(errors, perm_obj, "PermissionDomainObject", perm_ts, defs=perm, item_refs={"namespaces": "PermissionNamespace"})
     if perm_props.get("id", {}).get("const") != "self":
         errors.append("PermissionDomainObject.id const must be 'self'")
     if not isinstance(perm_ts, str) and perm_ts[2].get("id") != "\"self\"":
@@ -164,6 +175,11 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
         errors.append("groupClaimStatus union not found in effective-permissions route.ts")
     else:
         cmp_enum(errors, perm_props.get("claimStatus", {}).get("enum"), "claimStatus", union_members(claim.group(1)))
+
+    for name, def_name, field, keyword, value in EXPECTED_CONSTRAINTS:
+        prop = schemas[name].get("$defs", {}).get(def_name, {}).get("properties", {}).get(field, {})
+        if prop.get(keyword) != value:
+            errors.append(f"{name} {def_name}.{field} must set {keyword} {value} (pinned constraint)")
 
     # 3. golden examples validate and carry the state their name says
     for (name, kind), example in sorted(examples.items()):
@@ -262,6 +278,15 @@ def build_mutations(schemas: dict[str, Any], examples: dict[tuple[str, str], Any
     sc("permission owner non-nullable", "permissions", lambda m: m["$defs"]["PermissionNamespace"]["properties"]["owner"].update(type="string"), "PermissionNamespace.owner type differs from TS")
     sc("envelope capability enum drift", "permissions", lambda m: m["$defs"]["DomainCapabilityStatus"]["enum"].remove("partial"), "capability status enum differs from TS")
     sc("envelope copies diverge", "permissions", lambda m: m["$defs"]["DomainFreshness"]["properties"]["cacheAgeSeconds"].update(minimum=1), "envelope definition DomainFreshness differs between")
+
+    sc("permissions namespaces items emptied", "permissions", lambda m: m["$defs"]["PermissionDomainObject"]["properties"]["namespaces"].update(items={}), "PermissionDomainObject.namespaces items must reference PermissionNamespace")
+    sc("permissions namespaces items wrong definition", "permissions", lambda m: m["$defs"]["PermissionDomainObject"]["properties"]["namespaces"]["items"].update({"$ref": "#/$defs/PermissionIdentity"}), "PermissionDomainObject.namespaces items must reference PermissionNamespace")
+    sc("permissions mappedTeams items emptied", "permissions", lambda m: m["$defs"]["PermissionDomainObject"]["properties"]["mappedTeams"].update(items={}), "PermissionDomainObject.mappedTeams items type differs from TS")
+    sc("permissions mappedTeams items retyped", "permissions", lambda m: m["$defs"]["PermissionDomainObject"]["properties"]["mappedTeams"]["items"].update(type="number"), "PermissionDomainObject.mappedTeams items type differs from TS")
+    sc("policies items emptied", "policies", lambda m: m["properties"]["items"].update(items={}), "policies response.items items must reference PolicyDomainObject")
+    for c_name, c_def, c_field, c_kw, c_val in EXPECTED_CONSTRAINTS:
+        sc(f"{c_name} {c_def}.{c_field} drops {c_kw}", c_name, lambda m, d=c_def, f=c_field, k=c_kw: m["$defs"][d]["properties"][f].pop(k), f"{c_name} {c_def}.{c_field} must set {c_kw} {c_val}")
+    sc("permissions role minLength loosened", "permissions", lambda m: m["$defs"]["PermissionIdentity"]["properties"]["role"].update(minLength=0), "permissions PermissionIdentity.role must set minLength 1")
 
     # TS drift against fixed schemas
     tsm("TS envelope adds required field", "envelope", "  items: T[]\n}", "  items: T[]\n  total: number\n}", "response required fields differ from TS")

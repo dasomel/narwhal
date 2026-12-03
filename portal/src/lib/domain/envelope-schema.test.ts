@@ -37,7 +37,7 @@ const DOMAINS = [
     supportedItems: policyItems,
     partialItems: policyItems.slice(0, 1),
     unavailableDetail: "policy data could not be read",
-    partialDetail: "policy inventory is incomplete",
+    partialDetail: "illustrative example, the policies route does not emit partial today: policy inventory is incomplete",
   },
   {
     name: "domain-permissions",

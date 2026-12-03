@@ -10,7 +10,7 @@
   "capability": {
     "status": "partial",
     "source": "live-probe",
-    "detail": "policy inventory is incomplete"
+    "detail": "illustrative example, the policies route does not emit partial today: policy inventory is incomplete"
   },
   "degraded": true,
   "items": [

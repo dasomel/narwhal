@@ -3709,10 +3709,10 @@ PYEOF'
   check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 12 mutations rejected (#369)" \
     python3 scripts/test/lib/check-portal-capability-matrix.py --mutation-verify
   # R450 (#376-S3): root JSON Schema for the Cluster/Fleet domain pilot is pinned (id/version), validates the golden example and equals the Portal TS types' required fields, field types and enums.
-  check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example; 33 mutations rejected (#376-S3)" \
+  check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example, array element types; 35 mutations rejected (#376-S3)" \
     python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify
   # R454 (#376): root JSON Schemas for GET /api/domain/policies and /api/domain/permissions are pinned (id/version), validate their golden examples (supported, partial, unavailable) and equal the Portal TS types' required fields, field types/nullability and enums.
-  check R454 "Policy/Permissions domain contract schemas pinned to portal TS types and golden examples; 65 mutations rejected (#376)" \
+  check R454 "Policy/Permissions domain contract schemas pinned to portal TS types and golden examples, array element types and pinned constraints; 78 mutations rejected (#376)" \
     python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify
 }
 

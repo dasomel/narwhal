@@ -76,6 +76,22 @@ vi.mock("@/lib/config", async (importOriginal) => ({
   getK8sApiServer: () => globalThis.__mcPrimaryUrl as string,
 }))
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
+// D-TEAM-MAPPING-CLUSTER fixture: the static team mappings this file's non-admin tests resolve against.
+vi.mock("fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs")>()
+  const config = JSON.stringify({
+    teamMappings: [
+      { group: "team-x", namespaces: ["app-ns"], argocdProjects: [] },
+      { group: "team-b", namespaces: ["app-ns"], argocdProjects: [], clusters: ["cluster-b"] },
+      { group: "team-all", namespaces: ["app-ns"], argocdProjects: [], clusters: ["*"] },
+    ],
+  })
+  const readFileSync = ((path: unknown, ...rest: unknown[]) =>
+    String(path).endsWith("role-filter.json")
+      ? config
+      : (actual.readFileSync as (...a: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync
+  return { ...actual, default: { ...actual, readFileSync }, readFileSync }
+})
 
 const mockCache = new Map<string, unknown>()
 vi.mock("@/lib/valkey", () => ({
@@ -220,9 +236,17 @@ describe.each(routes)("$name cluster isolation", (route) => {
   })
 
   it("an unconfigured cluster is not answered from a stale cache entry", async () => {
-    mockCache.set("cluster:no-env:k8s:namespaces", [{ name: "stale", status: "Active", labels: {}, createdAt: "" }])
-    mockCache.set("cluster:no-env:architecture:topology", { nodes: [], edges: [] })
+    // Pre-fill the exact keys each route would read (captured from a real cluster-a run, then renamed),
+    // so a route that read its cache before resolving the cluster would answer 200 from them.
+    await route.call("cluster-a")
+    const prefilled = new Map<string, unknown>()
+    for (const [k, v] of mockCache) prefilled.set(k.replace("cluster:cluster-a:", "cluster:no-env:"), v)
+    mockCache.clear()
+    for (const [k, v] of prefilled) mockCache.set(k, v)
+    expect([...mockCache.keys()].filter((k) => k.startsWith("cluster:no-env:")).length).toBeGreaterThan(0)
+    const hitsBefore = totalHits()
     expect((await route.call("no-env")).status).toBe(503)
+    expect(totalHits()).toBe(hitsBefore)
   })
 
   it("default path: no cluster_id and cluster_id=primary both read the primary and use the unprefixed keys", async () => {
@@ -273,5 +297,39 @@ describe("/api/architecture ArgoCD attribution", () => {
     mockCache.clear()
     expect(await grafana("cluster-a")).toBe("unknown")
     expect(getArgoApps).toHaveBeenCalledTimes(1)
+  })
+})
+
+// D-TEAM-MAPPING-CLUSTER: a static team mapping is primary-only unless it names the cluster or "*".
+// Fixture: team-x -> app-ns (no `clusters`), team-b -> app-ns on cluster-b, team-all -> app-ns on "*".
+describe.each(routes.filter((r) => r.name !== "/api/architecture"))("$name team mappings per cluster", (route) => {
+  const as = (team: string) => vi.mocked(auth).mockResolvedValue({ groups: ["developer"], teams: [team], user: { role: "developer" } } as never)
+
+  it("a team mapped without `clusters` sees app-ns on the primary but is refused on cluster-b", async () => {
+    as("team-x")
+    expect(await route.data(await route.call())).toBe(expected[route.name].primary.replace(/p-one,?|,p-one/, ""))
+    const before = apiB.hits.length
+    const res = await route.call("cluster-b")
+    expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({ code: "ACCESS_NOT_GRANTED" })
+    // only the scope's namespace-label lookup may reach B; no pods/events/resource read happens
+    expect(apiB.hits.slice(before).every((h) => h.startsWith("/api/v1/namespaces?") || h === "/api/v1/namespaces")).toBe(true)
+  })
+
+  it("the same team with `clusters: [cluster-b]` sees app-ns on cluster-b only", async () => {
+    as("team-b")
+    expect(await route.data(await route.call("cluster-b"))).toBe(expected[route.name].b.replace(/b-one,?|,b-one/, ""))
+    expect((await route.call("cluster-a")).status).toBe(403)
+  })
+
+  it('`clusters: ["*"]` covers every cluster', async () => {
+    as("team-all")
+    for (const id of ["cluster-a", "cluster-b", undefined] as const) {
+      const key = id === "cluster-a" ? "a" : id === "cluster-b" ? "b" : "primary"
+      const res = await route.call(id)
+      expect(res.status).toBe(200)
+      const all = expected[route.name][key]
+      expect(await route.data(res)).toBe(all.replace(/(p|a|b)-one,?|,(p|a|b)-one/, ""))
+    }
   })
 })

@@ -134,7 +134,7 @@ export async function resolveEffectiveAccess(
   if (clusterId !== DEFAULT_CLUSTER_ID) await assertClusterResolvable(clusterId)
   const groups = normalizeScopeGroups(session)
   const teams = session.teams ?? []
-  const vis = getVisibilityScope(groups, teams)
+  const vis = getVisibilityScope(groups, teams, clusterId)
 
   if (vis.namespaces.includes("*")) return { allowed: true }
   if (!vis.hasMapping && teams.length === 0) return { allowed: false }
@@ -183,7 +183,7 @@ export async function requireEffectiveScope(
 export async function getEffectiveScope(session: ScopeSession, clusterId: string = DEFAULT_CLUSTER_ID): Promise<EffectiveScope> {
   const groups = session.error ? [] : (session.groups ?? [])
   const teams = session.error ? [] : (session.teams ?? [])
-  const scope = getVisibilityScope(groups, teams)
+  const scope = getVisibilityScope(groups, teams, clusterId)
   const roleClass: "admin" | "non-admin" = groups.includes("cluster-admin") ? "admin" : "non-admin"
 
   // D-SCOPE-CLUSTER-FIRST (360-S2): the cluster is validated BEFORE any role/mapping early

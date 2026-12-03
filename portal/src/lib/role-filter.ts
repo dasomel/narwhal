@@ -1,12 +1,18 @@
 import { readFileSync } from "fs"
 import { join } from "path"
 import { createHash } from "node:crypto"
-import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
+import { CLUSTER_ID_RE, DEFAULT_CLUSTER_ID } from "@/types/cluster"
 
 export interface TeamMapping {
   group: string
   namespaces: string[]
   argocdProjects: string[]
+  /**
+   * D-TEAM-MAPPING-CLUSTER (360-S3): the non-default clusters this mapping applies to — cluster
+   * ids, or "*" for all. Absent means the default (primary) cluster only. The default cluster
+   * ignores this field, so every pre-existing entry behaves exactly as before.
+   */
+  clusters?: string[]
 }
 
 interface RoleDefault {
@@ -29,12 +35,39 @@ export interface UserScope {
 
 let _config: RoleFilterConfig | null = null
 
+/**
+ * D-TEAM-MAPPING-CLUSTER: a mapping's `clusters` must be an array of "*" or well-formed cluster
+ * ids. Throws on anything else; loadConfig turns that into the empty config (fail closed: no
+ * static mappings at all) rather than guessing which cluster a malformed entry meant.
+ */
+export function validateRoleFilterConfig(config: RoleFilterConfig): void {
+  for (const mapping of teamMappingsOf(config)) {
+    if (mapping.clusters === undefined) continue
+    if (!Array.isArray(mapping.clusters)) {
+      throw new Error(`teamMappings[${mapping.group}].clusters must be an array`)
+    }
+    for (const id of mapping.clusters) {
+      if (typeof id !== "string" || (id !== "*" && !CLUSTER_ID_RE.test(id))) {
+        throw new Error(`teamMappings[${mapping.group}].clusters entry ${JSON.stringify(id)} must be "*" or match ${CLUSTER_ID_RE.source}`)
+      }
+    }
+  }
+}
+
+/** Whether a static mapping grants anything on `clusterId`. Default cluster: always (unchanged). */
+function mappingAppliesToCluster(mapping: TeamMapping, clusterId: string): boolean {
+  if (clusterId === DEFAULT_CLUSTER_ID) return true
+  return Boolean(mapping.clusters?.some((c) => c === "*" || c === clusterId))
+}
+
 function loadConfig(): RoleFilterConfig {
   if (_config) return _config
   try {
     const configPath = join(process.cwd(), "config", "role-filter.json")
     const raw = readFileSync(configPath, "utf-8")
-    _config = JSON.parse(raw) as RoleFilterConfig
+    const parsed = JSON.parse(raw) as RoleFilterConfig
+    validateRoleFilterConfig(parsed)
+    _config = parsed
   } catch (err) {
     console.warn("[role-filter] Could not load config/role-filter.json, using empty config:", (err as Error).message)
     _config = {}
@@ -380,6 +413,14 @@ export function getUserScope(groups: string[]): UserScope & { hasMapping: boolea
 
 // VISIBILITY scope: cluster-admin -> everything; matching teams -> mapped scope;
 // otherwise empty. Namespace labels are resolved separately by resolveNamespaceScope.
+// D-TEAM-MAPPING-CLUSTER (360-S3, fail-closed): static team mappings used to be cluster-agnostic,
+// so a team mapped to namespace X on the primary passed namespaceVisible for X on EVERY registered
+// cluster once the read routes became cluster-aware. Now a mapping applies to the default cluster
+// unconditionally (existing entries unchanged) and to another cluster only when its `clusters`
+// list names that cluster or "*". Cost: multi-cluster teams need an explicit `clusters` entry.
+// Escape hatch: `clusters: ["*"]`, or label the namespaces narwhal.io/team on that cluster
+// (label ownership is read from the requested cluster's own namespace list and is unaffected).
+// cluster-admin is unchanged. getUserScope (write authorization) stays primary-only.
 // D-PORTAL-UNMAPPED-SCOPE: Never use role defaults for unmapped non-admins: broad
 // defaults expose other tenants (narwhal#659). Cost: unmapped developers see an
 // empty portal until a team mapping is added. Escape hatch: map the team in
@@ -387,6 +428,7 @@ export function getUserScope(groups: string[]): UserScope & { hasMapping: boolea
 export function getVisibilityScope(
   roleGroups: string[],
   teamGroups: string[] = [],
+  clusterId: string = DEFAULT_CLUSTER_ID,
 ): UserScope & { hasMapping: boolean } {
   const config = loadConfig()
 
@@ -400,7 +442,7 @@ export function getVisibilityScope(
   const namespacePatternsSet = new Set<string>()
   const argocdProjectsSet = new Set<string>()
   for (const mapping of teamMappingsOf(config)) {
-    if (teamGroups.includes(mapping.group)) {
+    if (teamGroups.includes(mapping.group) && mappingAppliesToCluster(mapping, clusterId)) {
       matchedTeams.push(mapping.group)
       for (const ns of mapping.namespaces) namespacePatternsSet.add(ns)
       for (const proj of mapping.argocdProjects) argocdProjectsSet.add(proj)

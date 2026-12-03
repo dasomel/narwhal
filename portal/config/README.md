@@ -67,6 +67,7 @@ must not be reused to grant writes.
 | `teamMappings[].group` | Keycloak group, matched against the user's teams |
 | `teamMappings[].namespaces` | Legacy patterns. `*` suffix is a prefix match; `*` alone is everything |
 | `teamMappings[].argocdProjects` | ArgoCD projects the team may see. No wildcard-by-label equivalent |
+| `teamMappings[].clusters` | Optional (`D-TEAM-MAPPING-CLUSTER`): cluster ids, or `["*"]`, where the mapping also applies. Absent = default (primary) cluster only. On a non-default cluster a mapping without that cluster (or `*`) grants nothing; a non-array or malformed entry (not `*`, not a cluster id) invalidates the whole file, so no static mapping applies (fail closed). `cluster-admin` and label ownership are unaffected |
 
 Precedence: `cluster-admin` sees everything; otherwise matching static mappings
 plus team-owned namespace labels; otherwise nothing (fail-closed).

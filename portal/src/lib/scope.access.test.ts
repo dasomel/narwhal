@@ -9,6 +9,19 @@ vi.mock("./k8s-client", async (importOriginal) => {
   return { ...actual, getNamespaces: vi.fn() }
 })
 
+// 360-S3: the registry lookup behind assertClusterResolvable. "known" is registered with usable
+// credentials, "no-env" is registered but its API-server env var is unset, anything else is unregistered.
+vi.mock("./cluster-registry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./cluster-registry")>()),
+  getCluster: vi.fn(async (id: string) =>
+    id === "known" || id === "no-env"
+      ? {
+          id,
+          credentialRef: { apiServerEnvVar: id === "known" ? "SCOPE_TEST_API" : "SCOPE_TEST_MISSING_API", tokenEnvVar: "SCOPE_TEST_TOKEN" },
+        }
+      : null),
+}))
+
 const { getNamespaces } = await import("./k8s-client")
 const {
   ACCESS_NOT_GRANTED_CODE,
@@ -170,5 +183,33 @@ describe("withScopeHeader HMAC signing", () => {
     expect(() => withScopeHeader(NextResponse.json({ ok: true }), scope)).toThrow(
       /AUTH_SECRET/,
     )
+  })
+})
+
+// D-SCOPE-CLUSTER-FIRST (scope.ts): the cluster is validated BEFORE the cluster-admin "*" shortcut.
+// Reverting that line makes both admin cases resolve to { allowed: true } and fails these tests.
+describe("resolveEffectiveAccess validates the cluster before the admin shortcut", () => {
+  const admin = { groups: ["cluster-admin"], teams: [] as string[] }
+
+  beforeEach(() => {
+    vi.stubEnv("SCOPE_TEST_API", "http://127.0.0.1:1")
+    vi.stubEnv("SCOPE_TEST_TOKEN", "t")
+    vi.stubEnv("SCOPE_TEST_MISSING_API", "")
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("admin + unregistered cluster -> typed 400, not allowed", async () => {
+    await expect(resolveEffectiveAccess(admin, "nope")).rejects.toMatchObject({ name: "K8sClusterContextError", status: 400 })
+    expect(getNamespaces).not.toHaveBeenCalled()
+  })
+
+  it("admin + registered but unconfigured cluster -> typed 503", async () => {
+    delete process.env.SCOPE_TEST_MISSING_API
+    await expect(resolveEffectiveAccess(admin, "no-env")).rejects.toMatchObject({ name: "K8sClusterContextError", status: 503 })
+  })
+
+  it("admin + a resolvable cluster is still allowed without listing namespaces", async () => {
+    expect(await resolveEffectiveAccess(admin, "known")).toMatchObject({ allowed: true })
+    expect(getNamespaces).not.toHaveBeenCalled()
   })
 })

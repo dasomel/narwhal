@@ -65,6 +65,18 @@ Before calling the Portal registration API, an operator must inject the API-serv
 - Non-default clusters cache under `cluster:{id}:<existing key>` (`cluster:{id}:architecture:topology`, `cluster:{id}:architecture:workloads`, `cluster:{id}:k8s:pods:...`, `cluster:{id}:k8s:events:...`, `cluster:{id}:k8s:resource:...`); the namespace.changed and cluster.changed events purge them by pattern.
 - The Portal has one ArgoCD URL, so ArgoCD application health in `/api/architecture` is attributed to the default cluster only. A non-default cluster's topology is derived from that cluster's own workload list, and nodes with no such evidence stay `unknown` rather than borrowing the central ArgoCD's health.
 
+#### Team namespace mappings per cluster (`D-TEAM-MAPPING-CLUSTER`, fail-closed)
+
+The static `teamMappings` in `portal/config/role-filter.json` used to be cluster-agnostic: a team mapped to namespace `X` on the primary passed the visibility check for `X` on every registered cluster, and the cluster-aware read routes expose real pod, event and resource data there. A mapping entry now carries an optional `clusters` list (cluster ids, or `["*"]`):
+
+- On the default cluster (`primary`) behavior is unchanged; entries without `clusters` keep applying to it.
+- On any other cluster a mapping applies only if its `clusters` list names that cluster or contains `*`. Otherwise the team gets no static namespaces there (the read routes answer `403 ACCESS_NOT_GRANTED`).
+- `narwhal.io/team` label ownership is read from the requested cluster's own namespace list and is not affected by `clusters`.
+- `cluster-admin` is unchanged. `getUserScope` (write authorization) stays primary-only.
+- Validation: `clusters` must be an array whose entries are `*` or match the cluster id pattern; a config that violates this is dropped whole, so no static mapping applies (fail closed).
+
+Production registers only the primary cluster today, so no live user's access changes. Cost: a team that needs another cluster must be listed explicitly; the escape hatch is `clusters: ["*"]` or labelling that cluster's namespaces.
+
 Deliberately not migrated: `POST /api/namespaces` (a mutation: opens a GitOps pull request; cross-cluster mutations need their own design), `dr/restore-preflight` and `storage/pvc-expansion-preflight` (still reject any non-primary cluster), and the other `k8s-client.ts` readers and routes, which still read the primary cluster.
 
 ### Rotation and removal
@@ -87,7 +99,7 @@ This is an evidence-based inventory of the current single-cluster footprint. It 
 | `scripts/cluster/13-argocd.sh`, `14-gitops-bootstrap.sh` | Configure and push one in-cluster ArgoCD/Gitea installation. | Decide fleet topology (central ArgoCD vs per-cluster ArgoCD) and namespace/project isolation before adding cross-cluster credentials. |
 | `gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml` | Defines exactly one local Portal ServiceAccount/ClusterRoleBinding and injects a single global secret. | Keep the RBAC source of truth, but add a dedicated secret-manager or Portal credential delivery mechanism for multiple named env vars; do not put member-cluster tokens in Git. |
 
-The proof-of-concept implementation is the exporter, not a bootstrap rewrite. It lets an operator package cluster N with the exact existing portal RBAC while preserving a non-secret registration record. Parameterizing the full bootstrap, Portal multi-cluster reads, aggregated health/ArgoCD status, tenant scoping, offline fleet replay, and failure isolation require a live multi-cluster environment and are still open.
+The proof-of-concept implementation is the exporter, not a bootstrap rewrite. It lets an operator package cluster N with the exact existing portal RBAC while preserving a non-secret registration record. Parameterizing the full bootstrap, Portal multi-cluster reads, aggregated health/ArgoCD status, tenant scoping beyond the per-cluster team mappings above, offline fleet replay, and failure isolation require a live multi-cluster environment and are still open.
 
 ## Static verification boundary
 

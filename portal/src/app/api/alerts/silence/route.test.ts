@@ -66,6 +66,8 @@ describe("silence tenant scope at the route boundary", () => {
     ["missing namespace", [{ name: "alertname", value: "HighCPU", isRegex: false }]],
     ["regex namespace", [{ name: "namespace", value: "team-.*", isRegex: true }]],
     ["out-of-scope namespace", [{ name: "namespace", value: "team-b", isRegex: false }]],
+    ["negative namespace (!=)", [{ name: "namespace", value: "team-a", isRegex: false, isEqual: false }]],
+    ["negative regex namespace (!~)", [{ name: "namespace", value: "team-a", isRegex: true, isEqual: false }]],
   ])("denies %s silence creates and expirations", async (_label, matchers) => {
     vi.mocked(requireRole).mockResolvedValue({ session: scopedSession } as never)
     vi.mocked(getEffectiveScope).mockResolvedValue({
@@ -84,6 +86,55 @@ describe("silence tenant scope at the route boundary", () => {
     const expired = await DELETE(new Request("http://localhost/api/alerts/silence?id=silence-1", { method: "DELETE" }))
     expect(expired.status).toBe(403)
     expect(deleteSilence).not.toHaveBeenCalled()
+  })
+})
+
+describe("silence expire edge cases", () => {
+  const scopedSession = { user: { role: "developer", email: "dev@example.com" }, groups: ["developer"], teams: ["team-a"] }
+  const teamAScope = {
+    all: false, namespaces: new Set(["team-a"]), argocdProjects: [], hasMapping: true,
+    fingerprint: "team-a", resolved: { all: false, names: new Set(["team-a"]), byLabel: new Set(), byPattern: new Set() }, clusterId: "default",
+  }
+  const owned = (matchers: unknown[]) => ({
+    id: "silence-1", matchers, createdBy: "dev@example.com", comment: "maintenance",
+    startsAt: "2026-12-03T00:00:00Z", endsAt: "2026-12-03T01:00:00Z",
+  })
+
+  it("denies a legacy owned catch-all regex silence on expire with the scope denial (403), not the create-time 400", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: scopedSession } as never)
+    vi.mocked(getEffectiveScope).mockResolvedValue(teamAScope as never)
+    vi.mocked(getSilenceOrThrow).mockResolvedValue(owned([{ name: "alertname", value: ".*", isRegex: true }]) as never)
+    const res = await DELETE(new Request("http://localhost/api/alerts/silence?id=silence-1", { method: "DELETE" }))
+    expect(res.status).toBe(403)
+    expect(deleteSilence).not.toHaveBeenCalled()
+  })
+
+  it("still rejects a catch-all regex on create with 400", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: scopedSession } as never)
+    vi.mocked(getEffectiveScope).mockResolvedValue(teamAScope as never)
+    const res = await POST(new Request("http://localhost/api/alerts/silence", {
+      method: "POST", body: JSON.stringify({ matchers: [{ name: "alertname", value: ".*", isRegex: true }], comment: "x" }),
+    }))
+    expect(res.status).toBe(400)
+  })
+
+  it("fails closed with 503 (not the malformed-silence 502) when the scope lookup throws on expire", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: scopedSession } as never)
+    vi.mocked(getSilenceOrThrow).mockResolvedValue(owned([{ name: "namespace", value: "team-a", isRegex: false }]) as never)
+    vi.mocked(getEffectiveScope).mockRejectedValue(new Error("config unavailable"))
+    const res = await DELETE(new Request("http://localhost/api/alerts/silence?id=silence-1", { method: "DELETE" }))
+    expect(res.status).toBe(503)
+    expect(JSON.stringify(await res.json())).toContain("scope unavailable")
+    expect(deleteSilence).not.toHaveBeenCalled()
+  })
+
+  it("rejects a non-boolean isEqual on create", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: scopedSession } as never)
+    const res = await POST(new Request("http://localhost/api/alerts/silence", {
+      method: "POST", body: JSON.stringify({ matchers: [{ name: "namespace", value: "team-a", isEqual: "no" }], comment: "x" }),
+    }))
+    expect(res.status).toBe(400)
+    expect(createSilence).not.toHaveBeenCalled()
   })
 })
 

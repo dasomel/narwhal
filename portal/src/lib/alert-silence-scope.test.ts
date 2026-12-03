@@ -128,3 +128,36 @@ describe("checkSilenceScope — non-admin roles", () => {
     expect(checkSilenceScope(event, "guest", fakeScope({ namespaces: new Set(["team-a"]) })).ok).toBe(false)
   })
 })
+
+describe("checkSilenceScope — negative namespace matchers", () => {
+  it.each([
+    ["!=", false],
+    ["!~", true],
+  ])("denies a non-admin %s namespace matcher even when the value is in scope", (_op, isRegex) => {
+    const verdict = checkSilenceScope([{ name: "namespace", value: "team-a", isRegex, isEqual: false }], "developer", fakeScope(), "expire")
+    expect(verdict).toEqual({ ok: false, status: 403, message: expect.any(String) })
+  })
+
+  it("denies a negative namespace matcher hidden behind an allowed one", () => {
+    const verdict = checkSilenceScope(
+      [
+        { name: "namespace", value: "team-a", isRegex: false },
+        { name: "namespace", value: "team-a", isRegex: false, isEqual: false },
+      ],
+      "developer",
+      fakeScope(),
+    )
+    expect(verdict.ok).toBe(false)
+  })
+
+  it("allows an explicit positive isEqual:true and lets cluster-admin through", () => {
+    expect(checkSilenceScope([{ name: "namespace", value: "team-a", isRegex: false, isEqual: true }], "developer", fakeScope())).toEqual({ ok: true })
+    expect(checkSilenceScope([{ name: "namespace", value: "team-a", isRegex: false, isEqual: false }], "cluster-admin", fakeScope())).toEqual({ ok: true })
+  })
+
+  it("skips the catch-all check on expire (scope denial instead) but keeps it on create", () => {
+    const m = [{ name: "alertname", value: ".*", isRegex: true }]
+    expect(checkSilenceScope(m, "developer", fakeScope(), "expire")).toMatchObject({ ok: false, status: 403 })
+    expect(checkSilenceScope(m, "developer", fakeScope(), "create")).toMatchObject({ ok: false, status: 400 })
+  })
+})

@@ -92,9 +92,10 @@ describe("getVisibilityScope", () => {
   })
 })
 
-// Conflicting claims. Documented rules (role-filter.ts): cluster-admin always sees all
-// (step 1); otherwise matching team mappings combine into one scope (step 2); a claim
-// no mapping recognises contributes nothing and never widens a mapped one.
+// Conflicting claims. Rules inferred from role-filter.ts:402-407 (not documented there):
+// cluster-admin always sees all; otherwise matching team mappings combine into one
+// scope (union); a claim no mapping recognises contributes nothing and never widens a
+// mapped one.
 describe("getVisibilityScope with conflicting claims", () => {
   it("lets cluster-admin win over a lesser role claim", () => {
     expect(getVisibilityScope(["viewer", "cluster-admin"], ["unmapped-team"]).namespaces).toEqual(["*"])

@@ -4,6 +4,8 @@ export interface SilenceMatcher {
   name: string
   value: string
   isRegex: boolean
+  // Absent means a positive match (Alertmanager's default); `false` is `!=` / `!~`.
+  isEqual?: boolean
 }
 
 export type SilenceScopeVerdict = { ok: true } | { ok: false; status: 400 | 403; message: string }
@@ -25,14 +27,25 @@ const CATCH_ALL_REGEX_RE = /^(\.\*|\.\+|\(\.\*\)|\(\.\+\))+$/
  *   regardless of role, a silence that matches every alert value on some label is
  *   almost never the intent and is exactly the "broad matcher" risk this issue flags.
  * - cluster-admin may silence with or without a namespace matcher (global allowed).
- * - Everyone else MUST supply an exact-match (non-regex) `namespace` matcher whose
- *   value is in their visible scope — a namespace-less/global silence, or a regex
- *   namespace matcher that could span namespaces, is elevated-authorization-only.
+ * - Everyone else MUST supply only exact, positive (non-regex, not `!=`/`!~`) `namespace`
+ *   matchers whose values are in their visible scope — a namespace-less/global silence,
+ *   or a regex or negative namespace matcher that could span namespaces, is
+ *   elevated-authorization-only.
+ * - `action: "expire"` skips the catch-all-regex rejection (create-only) so a legacy
+ *   catch-all silence is denied by the scope rules above instead.
  */
-export function checkSilenceScope(matchers: SilenceMatcher[], role: string, scope: EffectiveScope): SilenceScopeVerdict {
-  for (const m of matchers) {
-    if (m.isRegex && CATCH_ALL_REGEX_RE.test(m.value.trim())) {
-      return { ok: false, status: 400, message: `matcher '${m.name}' is a catch-all regex — narrow it` }
+export function checkSilenceScope(
+  matchers: SilenceMatcher[],
+  role: string,
+  scope: EffectiveScope,
+  action: "create" | "expire" = "create",
+): SilenceScopeVerdict {
+  // Create only: expiring a legacy catch-all silence falls through to the normal scope denial.
+  if (action === "create") {
+    for (const m of matchers) {
+      if (m.isRegex && CATCH_ALL_REGEX_RE.test(m.value.trim())) {
+        return { ok: false, status: 400, message: `matcher '${m.name}' is a catch-all regex — narrow it` }
+      }
     }
   }
 
@@ -41,6 +54,9 @@ export function checkSilenceScope(matchers: SilenceMatcher[], role: string, scop
   const namespaceMatchers = matchers.filter((m) => m.name === "namespace")
   if (namespaceMatchers.length === 0) {
     return { ok: false, status: 403, message: "a namespace-less (global) silence requires cluster-admin" }
+  }
+  if (namespaceMatchers.some((m) => m.isEqual === false)) {
+    return { ok: false, status: 403, message: "a negative namespace matcher requires cluster-admin" }
   }
   if (namespaceMatchers.some((m) => m.isRegex)) {
     return { ok: false, status: 403, message: "the namespace matcher must be an exact match for non-admin roles" }

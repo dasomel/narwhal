@@ -43,14 +43,18 @@ function readHeader(request: Request, name: string): string | null {
   return v && v.trim().length > 0 ? v.trim() : null
 }
 
-// An inbound correlation id is echoed in envelopes and stored in audit events: allowlist
+// An inbound correlation / request id is echoed in envelopes and stored in audit events: allowlist
 // what we will reuse (blocks CR/LF, unicode and unbounded values); anything else is dropped.
-const CORRELATION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
+const INBOUND_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
+
+function readInboundId(request: Request, header: string): string | null {
+  const v = readHeader(request, header)
+  return v !== null && INBOUND_ID_RE.test(v) ? v : null
+}
 
 /** The inbound X-Correlation-Id if it is well-formed, else null. */
 export function readInboundCorrelationId(request: Request): string | null {
-  const v = readHeader(request, "x-correlation-id")
-  return v !== null && CORRELATION_ID_RE.test(v) ? v : null
+  return readInboundId(request, "x-correlation-id")
 }
 
 /** The inbound X-Correlation-Id if well-formed, else a newly generated id. */
@@ -60,7 +64,10 @@ export function resolveCorrelationId(request: Request): string {
 
 export async function beginOperation(input: BeginOperationInput): Promise<OperationContext> {
   const inboundCorrelationId = readInboundCorrelationId(input.request)
-  const requestId = readHeader(input.request, "x-request-id")
+  // An absent X-Request-Id stays null; a present-but-malformed one is replaced by a generated id,
+  // same as a malformed correlation id.
+  const rawRequestId = readHeader(input.request, "x-request-id")
+  const requestId = rawRequestId === null ? null : readInboundId(input.request, "x-request-id") ?? randomUUID()
   const operationId = randomUUID()
   // A caller-supplied correlation id is adopted as this operation's correlation id
   // (it joins that causal chain) and recorded as the causation parent; otherwise

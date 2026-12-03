@@ -96,4 +96,13 @@ describe("GET /api/domain/permissions", () => {
   it("echoes X-Correlation-Id", async () => {
     expect((await (await get("", { "x-correlation-id": "corr-7" })).json()).correlationId).toBe("corr-7")
   })
+
+  it.each([
+    ["over-long", "a".repeat(129)],
+    ["inner whitespace", "corr 1"],
+  ])("replaces a %s X-Correlation-Id with a generated one", async (_label, value) => {
+    const { correlationId } = await (await get("", { "x-correlation-id": value })).json()
+    expect(correlationId).not.toBe(value)
+    expect(correlationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  })
 })

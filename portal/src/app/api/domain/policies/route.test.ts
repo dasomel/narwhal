@@ -181,6 +181,16 @@ describe("GET /api/domain/policies", () => {
     const res = await GET(new NextRequest("http://localhost/api/domain/policies", { headers: { "x-correlation-id": "corr-9" } }))
     expect((await res.json()).correlationId).toBe("corr-9")
   })
+
+  it.each([
+    ["over-long", "a".repeat(129)],
+    ["inner whitespace", "corr 1"],
+  ])("replaces a %s X-Correlation-Id with a generated one", async (_label, value) => {
+    const res = await GET(new NextRequest("http://localhost/api/domain/policies", { headers: { "x-correlation-id": value } }))
+    const { correlationId } = await res.json()
+    expect(correlationId).not.toBe(value)
+    expect(correlationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  })
 })
 
 // The scope module is mocked above, so this block pins the REAL key derivation:

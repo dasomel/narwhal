@@ -17,9 +17,9 @@
  * actually hit over HTTP, not just something covered in unit tests.
  */
 import { NextRequest, NextResponse } from "next/server"
-import { randomUUID } from "crypto"
 import { auth } from "@/lib/auth"
 import { requireSessionAccess } from "@/lib/scope"
+import { resolveCorrelationId } from "@/lib/operation-context"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { listClusters, getCluster, resolveClusterCredentials, clusterCacheKey } from "@/lib/cluster-registry"
 import {
@@ -53,11 +53,6 @@ const PROBE_TIMEOUT_MS = 2000
 interface CachedDomainEntry {
   domain: ClusterDomainObject
   cachedAt: string
-}
-
-function readCorrelationId(request: NextRequest): string {
-  const inbound = request.headers.get("x-correlation-id")
-  return inbound && inbound.trim().length > 0 ? inbound.trim() : randomUUID()
 }
 
 async function resolveDomainForCluster(cluster: Cluster, now: Date): Promise<ClusterDomainObject> {
@@ -100,7 +95,7 @@ export async function GET(request: NextRequest) {
   if (denied) return denied
 
   const now = new Date()
-  const correlationId = readCorrelationId(request)
+  const correlationId = resolveCorrelationId(request)
 
   if (request.nextUrl.searchParams.get("fixture") === "true") {
     return NextResponse.json(fixtureResponse(correlationId, now))

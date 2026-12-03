@@ -11,6 +11,7 @@
 
 ### 추가
 
+- **공유 도메인 엔벨로프와 정책·권한 조회 API (#376, 슬라이스 376-S1):** 공유 `DomainEnvelope`(`src/lib/domain/envelope.ts`: `schemaVersion`, `generatedAt`, `freshness`, 4단계 `capability`, `degraded`, `items`)를 쓰는 추가형 `GET /api/domain/policies`와 `GET /api/domain/permissions`를 도입했다. 두 경로 모두 인증이 필요하고 호출자의 유효 범위를 적용하며(비관리자는 다른 팀의 정책을 볼 수 없고 클러스터 범위 정책은 cluster-admin 또는 모든 네임스페이스(`"*"`)를 부여하는 팀 매핑만 조회), `?fixture=true`를 지원하고, 원시 Kubernetes/Kyverno 필드를 노출하지 않는다. 정책은 `domain:policies:v1:{scopeFingerprint}` 키로 캐시된다. Cluster/Fleet 경로 형태와 기존 settings 경로는 변경이 없으며 루트 JSON 스키마는 후속 작업이다. `docs/domain-api-policy-permissions.md` 참고.
 - 테스트: 오프라인 production 설정 검증 게이트(`src/lib/production-config.test.ts`) 추가. `auth.ts`와 `instrumentation.ts`의 `AUTH_MOCK` 부팅 차단, https 전용 Keycloak issuer, `getExternalK8sApiServer` fail-fast, `validateRuntimeConfig`의 production 필수 시크릿을 각각 개발 환경 대응 케이스 및 유효한 production 케이스와 함께 검증한다. 미해결 4건은 `it.todo`로 기록했다: 문서에는 있으나 코드가 강제하지 않는 규칙 2건(시작 시 OpenBao https, OTEL 엔드포인트 필수), 문서에 없는 공백 1건(production에서 `AUTH_URL`이 존재하고 https인지 확인하지 않음), 설계 질문 1건(클러스터 내부 `ARGOCD_URL`/`APISIX_ADMIN_URL`에 https를 요구할지). (#359)
 
 ### 보안

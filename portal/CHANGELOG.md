@@ -11,6 +11,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Added
 
+- **Shared domain envelope with Policy and Permissions read APIs (#376, slice 376-S1):** new additive `GET /api/domain/policies` and `GET /api/domain/permissions` on a shared `DomainEnvelope` (`src/lib/domain/envelope.ts`: `schemaVersion`, `generatedAt`, `freshness`, 4-state `capability`, `degraded`, `items`). Both require auth and apply the caller's effective scope (non-admins never see another team's policies, and cluster-scoped policies are shown only to cluster-admin or a team mapping that grants all namespaces (`"*"`)), support `?fixture=true`, and project away raw Kubernetes/Kyverno fields; policies are cached under `domain:policies:v1:{scopeFingerprint}`. The Cluster/Fleet route shape and the legacy settings routes are unchanged; no root JSON schema yet (follow-up). See `docs/domain-api-policy-permissions.md`.
 - Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; four open items are recorded as `it.todo`: two documented-but-unenforced rules (OpenBao https at startup, the OTEL endpoint requirement), one undocumented gap (nothing checks that `AUTH_URL` is present and https in production), and one design question (whether in-cluster `ARGOCD_URL`/`APISIX_ADMIN_URL` must be https). (#359)
 
 ### Security

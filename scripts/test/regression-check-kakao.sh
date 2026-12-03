@@ -3708,6 +3708,9 @@ PYEOF'
   # R448 (#369): Narwhal -> Portal capability parity matrix JSON/MD consistency, valid paths/enums/ids/issue refs, and PR template advisory checklist.
   check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 12 mutations rejected (#369)" \
     python3 scripts/test/lib/check-portal-capability-matrix.py --mutation-verify
+  # R450 (#376-S3): root JSON Schema for the Cluster/Fleet domain pilot is pinned (id/version), validates the golden example and equals the Portal TS types' required fields, field types and enums.
+  check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example; 33 mutations rejected (#376-S3)" \
+    python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify
 }
 
 #=========================================

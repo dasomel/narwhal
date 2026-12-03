@@ -18,7 +18,7 @@
 
 ### 수정
 
-- **잘못된 `clusters` 값이 role-filter 설정 전체를 버리지 않는다 (360-S3, `D-TEAM-MAPPING-CLUSTER`):** `clusters`가 `*` 또는 유효한 클러스터 ID의 배열이 아닌 `teamMappings` 항목은 이제 primary 전용 매핑으로 유지되고(`clusters`는 없는 것으로 취급) 오류가 `console.error`로 기록된다. 다른 모든 매핑과 팀은 영향을 받지 않는다. 이전에는 오타 하나가 설정 전체를 버려 모든 매핑된 팀의 primary 접근이 사라졌다. `clusters`는 클러스터를 추가만 하므로 접근 범위가 넓어지지 않는다. 그 밖의 구조 오류(잘못된 JSON, 객체가 아닌 매핑)는 기존대로 빈 설정으로 대체된다.
+- **잘못된 `clusters` 값이 role-filter 설정 전체를 버리지 않는다 (360-S3, `D-TEAM-MAPPING-CLUSTER`):** `clusters`가 `*` 또는 유효한 클러스터 ID의 배열이 아닌 `teamMappings` 항목은 이제 primary 전용 매핑으로 유지되고(`clusters`는 없는 것으로 취급) 오류가 `console.error`로 기록된다. 다른 모든 매핑과 팀은 영향을 받지 않는다. 이전에는 오타 하나가 설정 전체를 버려 모든 매핑된 팀의 primary 접근이 사라졌다. `clusters`는 클러스터를 추가만 하므로 접근 범위가 넓어지지 않는다. 그 밖의 구조 오류(잘못된 JSON, `null` 매핑 항목)는 기존대로 빈 설정으로 대체되고, 문자열이나 숫자 항목은 무시되며 아무 권한도 주지 않는다.
 
 ### 보안
 

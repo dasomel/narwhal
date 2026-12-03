@@ -18,7 +18,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Fixed
 
-- **A malformed `clusters` value no longer drops the whole role-filter config (360-S3, `D-TEAM-MAPPING-CLUSTER`):** a `teamMappings` entry whose `clusters` is not an array of `*` or valid cluster ids is now kept as a primary-only mapping (`clusters` treated as absent) and the error is logged with `console.error`; every other mapping and team is unaffected. Previously one typo discarded the entire config and removed every mapped team's primary access. This never widens access, since `clusters` only adds clusters. Other structural errors (invalid JSON, a non-object mapping) still fall back to the empty config.
+- **A malformed `clusters` value no longer drops the whole role-filter config (360-S3, `D-TEAM-MAPPING-CLUSTER`):** a `teamMappings` entry whose `clusters` is not an array of `*` or valid cluster ids is now kept as a primary-only mapping (`clusters` treated as absent) and the error is logged with `console.error`; every other mapping and team is unaffected. Previously one typo discarded the entire config and removed every mapped team's primary access. This never widens access, since `clusters` only adds clusters. Other structural errors (invalid JSON, or a `null` mapping entry) still fall back to the empty config; a string or number entry is ignored and grants nothing.
 
 ### Security
 

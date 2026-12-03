@@ -50,17 +50,21 @@ def check(text: str, policy_text: str | None = None) -> list[str]:
     if "tags: ['portal/v" in text or "portal/CHANGELOG.md" in text:
         errors.append("Portal tag is routed through the Platform workflow")
 
-    steps = (
-        workflow.get("jobs", {})
-        .get("release", {})
-        .get("steps", [])
-    )
+    jobs = workflow.get("jobs", {})
+    release_job = jobs.get("release", {}) if isinstance(jobs, dict) else {}
+    steps = release_job.get("steps", []) if isinstance(release_job, dict) else []
     if not isinstance(steps, list):
         return errors + ["release job steps missing"]
+    if isinstance(release_job, dict):
+        if "continue-on-error" in release_job and release_job["continue-on-error"] is not False:
+            errors.append("release job has continue-on-error enabled")
+        if "if" in release_job:
+            errors.append("release job has a job-level if condition")
 
     changelog_idx = None
     duplicate_idx = None
-    create_idx = None
+    create_indices = []
+    run_creators = []
     changelog_run = ""
     duplicate_step = None
 
@@ -76,34 +80,70 @@ def check(text: str, policy_text: str | None = None) -> list[str]:
             duplicate_idx = idx
             duplicate_step = step
         if isinstance(uses, str) and uses.startswith("softprops/action-gh-release@"):
-            create_idx = idx
+            create_indices.append(idx)
+
+    all_action_creators = []
+    if isinstance(jobs, dict):
+        for job_name, job in jobs.items():
+            job_steps = job.get("steps", []) if isinstance(job, dict) else []
+            if not isinstance(job_steps, list):
+                continue
+            for idx, step in enumerate(job_steps):
+                if not isinstance(step, dict):
+                    continue
+                uses = step.get("uses", "")
+                run_script = step.get("run", "")
+                if isinstance(uses, str) and uses.lower().startswith("softprops/action-gh-release@"):
+                    all_action_creators.append((job_name, idx))
+                if isinstance(run_script, str):
+                    if re.search(r"\bgh\s+release\s+create\b", run_script):
+                        run_creators.append((job_name, idx))
+                    if re.search(r"\bgh\s+api\b(?=[^\n]*(?:-X\s+POST|--method\s+POST))(?=[^\n]*/releases)", run_script, re.I):
+                        run_creators.append((job_name, idx))
 
     if changelog_idx is None:
         errors.append("Platform tag is not routed to root CHANGELOG.md")
     else:
         if not CHANGELOG_GUARD_RE.search(changelog_run):
             errors.append("missing changelog section guard does not fail closed")
-        if create_idx is not None and changelog_idx >= create_idx:
-            errors.append("changelog guard runs after release creation")
+        step = steps[changelog_idx]
+        if "continue-on-error" in step and step["continue-on-error"] is not False:
+            errors.append("changelog guard has continue-on-error enabled")
+        if "if" in step:
+            errors.append("changelog guard has a step-level if condition")
 
     if duplicate_idx is None or duplicate_step is None:
         errors.append("duplicate release guard is missing")
     else:
         env = duplicate_step.get("env") or {}
         dup_run = duplicate_step.get("run", "")
-        if not isinstance(env, dict) or "GH_TOKEN" not in env:
-            errors.append("duplicate release guard lacks GH_TOKEN")
+        if not isinstance(env, dict):
+            env = {}
+        token_values = [env[key] for key in ("GH_TOKEN", "GITHUB_TOKEN") if key in env]
+        normalize_expr = lambda value: re.sub(r"\s+", "", value) if isinstance(value, str) else value
+        if not token_values or any(normalize_expr(value) not in ("${{github.token}}", "${{secrets.GITHUB_TOKEN}}") for value in token_values):
+            errors.append("duplicate release guard token must use github.token or secrets.GITHUB_TOKEN")
+        if "continue-on-error" in duplicate_step and duplicate_step["continue-on-error"] is not False:
+            errors.append("duplicate release guard has continue-on-error enabled")
+        if "if" in duplicate_step:
+            errors.append("duplicate release guard has a step-level if condition")
         if re.search(r"gh\s+api[^\n]*(?:\|\|\s*(?:true|:))", dup_run) or re.search(
             r"^\s*(?:if|!)\b[^\n]*gh\s+api", dup_run, re.M
         ):
             errors.append("duplicate release guard ignores API errors")
         if not DUPLICATE_GUARD_RE.search(dup_run):
             errors.append("duplicate release guard does not fail closed on existing tag")
-        if create_idx is not None and duplicate_idx >= create_idx:
-            errors.append("duplicate release guard runs after release creation")
 
-    if create_idx is None:
-        errors.append("Create GitHub Release step is missing")
+    if len(all_action_creators) != 1 or all_action_creators[0][0] != "release":
+        errors.append(f"expected exactly one softprops release create step in jobs.release, found {len(all_action_creators)}")
+    elif run_creators:
+        errors.append("additional release create path found")
+    elif len(create_indices) != 1:
+        errors.append(f"expected exactly one softprops release create step, found {len(create_indices)}")
+    elif changelog_idx is not None and changelog_idx >= create_indices[0]:
+        errors.append("changelog guard runs after release creation")
+    elif duplicate_idx is not None and duplicate_idx >= create_indices[0]:
+        errors.append("duplicate release guard runs after release creation")
 
     portal = (ROOT / ".github/workflows/portal-release.yml").read_text(encoding="utf-8")
     if "portal/CHANGELOG.md" not in portal or '"${TAG_NAME#portal/v}"' not in portal:
@@ -187,11 +227,57 @@ def main() -> int:
             f"{dup_block}\n\n{create_block}",
             f"{create_block}\n\n{dup_block}",
         ),
+        "changelog guard continue-on-error": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: true"), "changelog guard has continue-on-error enabled"),
+        "duplicate guard continue-on-error": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: true"), "duplicate release guard has continue-on-error enabled"),
+        "changelog guard conditional": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        if: always()"), "changelog guard has a step-level if condition"),
+        "duplicate guard conditional": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        if: always()"), "duplicate release guard has a step-level if condition"),
+        "second release create step": (original.replace(create_block, create_block + "\n\n" + create_block), "expected exactly one softprops release create step"),
+        "duplicate guard token changed": (original.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.OTHER_TOKEN }}"), "duplicate release guard token must use"),
+        "changelog continue-on-error expression": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: ${{ true }}"), "changelog guard has continue-on-error enabled"),
+        "duplicate continue-on-error string": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: 'true'"), "duplicate release guard has continue-on-error enabled"),
+        "second release creator in another job": (original + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: softprops/action-gh-release@8a0\n", "expected exactly one softprops release create step in jobs.release"),
+        "gh release create command": (original + "\n      - run: gh release create v1 --notes x\n", "additional release create path found"),
+        "gh release create in another job": (original + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh release create v1 --notes x\n", "additional release create path found"),
+        "gh api release POST command": (original + "\n      - run: gh api --method POST /repos/o/r/releases\n", "additional release create path found"),
+        "release job conditional": (original.replace("    runs-on: ubuntu-latest\n    steps", "    runs-on: ubuntu-latest\n    if: false\n    steps"), "release job has a job-level if condition"),
+        "release job continue-on-error": (original.replace("    runs-on: ubuntu-latest\n    steps", "    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps"), "release job has continue-on-error enabled"),
     }
+    expected_errors = {
+        "placeholder fallback": "placeholder fallback was re-added",
+        "missing section succeeds": "missing changelog section guard does not fail closed",
+        "flipped empty-notes guard": "missing changelog section guard does not fail closed",
+        "Platform workflow uses Portal changelog": "Portal tag is routed through the Platform workflow",
+        "widened tag trigger includes portal": "Platform tag trigger must be exactly",
+        "widened tag trigger includes **": "Platform tag trigger must be exactly",
+        "duplicate release allowed": "duplicate release guard does not fail closed on existing tag",
+        "duplicate release guard ignores API error": "duplicate release guard ignores API errors",
+        "duplicate release guard runs after create": "duplicate release guard runs after release creation",
+        "changelog guard continue-on-error": "changelog guard has continue-on-error enabled",
+        "duplicate guard continue-on-error": "duplicate release guard has continue-on-error enabled",
+        "changelog guard conditional": "changelog guard has a step-level if condition",
+        "duplicate guard conditional": "duplicate release guard has a step-level if condition",
+        "second release create step": "expected exactly one softprops release create step in jobs.release",
+        "duplicate guard token changed": "duplicate release guard token must use",
+        "changelog continue-on-error expression": "changelog guard has continue-on-error enabled",
+        "duplicate continue-on-error string": "duplicate release guard has continue-on-error enabled",
+        "second release creator in another job": "expected exactly one softprops release create step in jobs.release",
+        "gh release create command": "additional release create path found",
+        "gh release create in another job": "additional release create path found",
+        "gh api release POST command": "additional release create path found",
+        "release job conditional": "release job has a job-level if condition",
+        "release job continue-on-error": "release job has continue-on-error enabled",
+    }
+    mutations = {name: (mutation if isinstance(mutation, tuple) else (mutation, expected_errors[name])) for name, mutation in mutations.items()}
 
     if args.mutation_verify:
-        for name, mutated in mutations.items():
-            if mutated == original or not check(mutated, policy):
+        compact_token = original.replace("${{ github.token }}", "${{github.token}}")
+        if check(compact_token, policy):
+            print("FAIL: valid compact github.token expression was rejected")
+            return 1
+        for name, mutation in mutations.items():
+            mutated, expected_error = mutation
+            errors = check(mutated, policy)
+            if mutated == original or not errors or (expected_error and not any(expected_error in error for error in errors)):
                 print(f"FAIL: mutation survived: {name}")
                 return 1
         print(f"PASS: release routing and fail-closed contract; {len(mutations)} mutations rejected")

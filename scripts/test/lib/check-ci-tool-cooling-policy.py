@@ -37,6 +37,90 @@ def check(cooling_src: str, lint_src: str, dependabot_src: str) -> None:
   mod = load_module_from_source(cooling_src)
   assert mod.DEFAULT_COOLING_DAYS >= 7, "loaded DEFAULT_COOLING_DAYS < 7"
 
+  pip_old = mod.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "a" * 64)
+  pip_new = mod.parse_pip_requirements("jsonschema==4.25.1 --hash=sha256:" + "b" * 64)
+  v_hash, checked_hash = mod.evaluate_delta(
+    pip_old, pip_new, metadata={"pip": {"jsonschema": {"4.25.1": "2026-11-28T00:00:00Z"}}},
+    now=datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc),
+  )
+  assert checked_hash == 1 and len(v_hash) == 1, "same-version pip hash change must be cooled"
+  alias = mod.parse_npm_lockfile('{"packages":{"node_modules/alias":{"name":"real-package","version":"1.0.0"}}}')
+  assert alias == {("npm", "real-package", "1.0.0")}, "npm alias must resolve the package's real name"
+  try:
+    mod.parse_pip_requirements("-r included.txt")
+  except ValueError as exc:
+    assert "options and includes are not allowed" in str(exc), "pip include rejection must be explicit"
+  else:
+    raise AssertionError("pip requirement includes/options must be rejected")
+  pip_cache = {("pip", "jsonschema"): {"releases": {"4.25.1": [
+    {"digests": {"sha256": "a" * 64}, "upload_time_iso_8601": "2026-11-01T00:00:00Z"},
+    {"digests": {"sha256": "b" * 64}, "upload_time_iso_8601": "2026-12-01T00:00:00Z"},
+    {"digests": {"sha256": "c" * 64}, "upload_time_iso_8601": "2026-12-02T00:00:00Z"},
+  ]}}}
+  latest = mod.lookup_release_time("pip", "jsonschema", "4.25.1", None, pip_cache, ("a" * 64, "b" * 64))
+  assert latest == datetime(2026, 12, 1, tzinfo=timezone.utc), "pip age must ignore newer unpinned files and use latest pinned-file upload"
+
+  try:
+    mod.lookup_release_time("pip", "jsonschema", "4.25.1", None, pip_cache, ("a" * 64, "f" * 64))
+  except KeyError:
+    pass
+  else:
+    raise AssertionError("pip pinned hash matching no PyPI file must fail")
+
+  try:
+    space_pip = mod.parse_pip_requirements(
+      "jsonschema==4.25.1 --hash=sha256:" + "a" * 64 + " --hash sha256:" + "B" * 64
+    )
+    space_only = mod.parse_pip_requirements("jsonschema==4.25.1 --hash sha256:" + "A" * 64)
+  except ValueError as exc:
+    raise AssertionError(f"space-form --hash must be parsed, not rejected: {exc}") from exc
+  assert space_pip == {("pip", "jsonschema", "4.25.1", ("a" * 64, "b" * 64))}, \
+    "space-form --hash must not be ignored alongside --hash="
+  assert space_only == {("pip", "jsonschema", "4.25.1", ("a" * 64,))}, \
+    "space-form --hash must parse and lowercase digest"
+
+  for bad_algo_line in (
+    "jsonschema==4.25.1 --hash=sha256:" + "a" * 64 + " --hash=sha512:" + "b" * 128,
+    "jsonschema==4.25.1 --hash=sha256:" + "a" * 64 + " --hash=sha512:" + "b" * 64,
+  ):
+    try:
+      mod.parse_pip_requirements(bad_algo_line)
+    except ValueError:
+      pass
+    else:
+      raise AssertionError("non-sha256 pip hash algorithm must be rejected")
+
+  missing_ts_cache = {("pip", "jsonschema"): {"releases": {"4.25.1": [
+    {"digests": {"sha256": "a" * 64}, "upload_time_iso_8601": "2026-11-01T00:00:00Z"},
+    {"digests": {"sha256": "b" * 64}},
+  ]}}}
+  try:
+    mod.lookup_release_time("pip", "jsonschema", "4.25.1", None, missing_ts_cache, ("a" * 64, "b" * 64))
+  except ValueError:
+    pass
+  else:
+    raise AssertionError("pinned PyPI file missing upload_time_iso_8601 must fail closed")
+
+  try:
+    mod.parse_npm_lockfile('{"packages":{"node_modules/alias":{"name":123,"version":"1.0.0"}}}')
+  except ValueError:
+    pass
+  else:
+    raise AssertionError("non-string npm name must fail closed")
+
+  scoped_ok = mod.parse_npm_lockfile(
+    '{"packages":{"node_modules/alias":{"name":"@scope/real","version":"1.0.0","resolved":"https://registry.npmjs.org/@scope/real/-/real-1.0.0.tgz"}}}'
+  )
+  assert scoped_ok == {("npm", "@scope/real", "1.0.0")}, "scoped npm alias with matching resolved URL must pass"
+  try:
+    mod.parse_npm_lockfile(
+      '{"packages":{"node_modules/alias":{"name":"@scope/real","version":"1.0.0","resolved":"https://evil.example/real-1.0.0.tgz"}}}'
+    )
+  except ValueError:
+    pass
+  else:
+    raise AssertionError("npm resolved URL mismatch must fail closed")
+
   now = datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc)
   meta = {
     "npm": {"markdownlint-cli": {"0.50.0": "2026-11-28T00:00:00Z", "0.49.9": "2026-11-24T00:00:00Z"}},
@@ -108,6 +192,49 @@ MUTATIONS = {
   ),
   "empty exception reason allowed": lambda c, l, d: (
     c.replace("if not isinstance(reason, str) or not reason.strip():", "if False:", 1), l, d,
+  ),
+  "pip pinned hash change omitted from delta": lambda c, l, d: (
+    c.replace("hashes = extract_pip_hashes(line)", 'hashes = ("mutated",)', 1), l, d,
+  ),
+  "pip include options silently skipped": lambda c, l, d: (
+    c.replace('raise ValueError(f"pip requirement options and includes are not allowed: {line}")', 'continue', 1), l, d,
+  ),
+  "npm alias uses alias key": lambda c, l, d: (
+    c.replace('if "name" in meta:', 'if False:', 1), l, d,
+  ),
+  "pip age uses oldest release upload": lambda c, l, d: (
+    c.replace('return max(timestamps)', 'return min(timestamps)', 1), l, d,
+  ),
+  "pip hash filter includes unpinned files": lambda c, l, d: (
+    c.replace('if isinstance(sha256, str) and sha256.lower() in expected_hashes:', 'if isinstance(sha256, str):', 1), l, d,
+  ),
+  "pip pinned hash matching no PyPI file accepted": lambda c, l, d: (
+    c.replace('if not matched_files or not expected_hashes.issubset(matched_hashes):', 'if not matched_files:', 1), l, d,
+  ),
+  "pip space-form --hash ignored": lambda c, l, d: (
+    c.replace(
+      '    if tok == "--hash":\n'
+      '      if idx + 1 >= len(tokens):\n'
+      '        raise ValueError(f"pip requirement --hash missing value: {line}")\n'
+      '      hash_spec = tokens[idx + 1]\n'
+      '      idx += 2\n',
+      '    if tok == "--hash":\n'
+      '      idx += 2\n'
+      '      continue\n',
+      1,
+    ), l, d,
+  ),
+  "pip non-sha256 algorithm accepted": lambda c, l, d: (
+    c.replace('if algo.lower() != "sha256":', 'if False:', 1), l, d,
+  ),
+  "pip missing upload_time_iso_8601 silently skipped": lambda c, l, d: (
+    c.replace('raise ValueError(f"missing upload_time_iso_8601 on pinned PyPI file for {name}=={version}")', 'continue', 1), l, d,
+  ),
+  "npm non-string name silently dropped": lambda c, l, d: (
+    c.replace('raise ValueError(f"npm lockfile entry {key!r} has non-string or empty name: {raw_name!r}")', 'continue', 1), l, d,
+  ),
+  "npm resolved URL mismatch allowed": lambda c, l, d: (
+    c.replace('if not isinstance(resolved, str) or resolved != expected:', 'if False:', 1), l, d,
   ),
   "lint.yml ci-deps-cooling job removed": lambda c, l, d: (
     c, l.split("  ci-deps-cooling:")[0], d,

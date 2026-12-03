@@ -131,6 +131,7 @@ def validate(
     data: Any,
     md_text: str,
     pr_template_text: str,
+    registration_text: str,
     root: Path = ROOT,
 ) -> list[str]:
     """Validate matrix JSON structure, paths, enums, ids, issue refs, MD sync, and PR checklist."""
@@ -157,11 +158,12 @@ def validate(
         return errors
 
     seen_ids: set[str] = set()
-    try:
-        registered_seams = set(re.findall(r"\b(?:check|check_not|ok|bad) (R[1-9][0-9]*[a-z]?) ", REGRESSION_PATH.read_text(encoding="utf-8")))
-    except OSError as exc:
-        errors.append(f"could not read seam registry {REGRESSION_PATH}: {exc}")
-        registered_seams = set()
+    registered_seams = set(
+        seam
+        for line in registration_text.splitlines()
+        if not line.lstrip().startswith("#")
+        for seam in re.findall(r"\b(?:check|check_not|ok|bad) (R[1-9][0-9]*[a-z]?) ", line.split("#", 1)[0])
+    )
     for idx, cap in enumerate(caps):
         prefix = f"capabilities[{idx}]"
         if not isinstance(cap, dict):
@@ -251,9 +253,9 @@ def validate(
 
 
 def _build_mutations(
-    data: dict[str, Any], md_text: str, pr_template_text: str
-) -> dict[str, tuple[dict[str, Any], str, str, str]]:
-    mutations: dict[str, tuple[dict[str, Any], str, str, str]] = {}
+    data: dict[str, Any], md_text: str, pr_template_text: str, registration_text: str
+) -> dict[str, tuple[dict[str, Any], str, str, str, str]]:
+    mutations: dict[str, tuple[dict[str, Any], str, str, str, str]] = {}
 
     m_bad_path = copy.deepcopy(data)
     m_bad_path["capabilities"][0]["evidencePaths"].append("portal/src/nonexistent-r448.ts")
@@ -314,6 +316,26 @@ def _build_mutations(
         "seam check id 'R9999' is not registered",
     )
 
+    target_seam = data["capabilities"][0]["seamChecks"][0]
+    lines = registration_text.splitlines()
+    real_line = next(line for line in lines if not line.lstrip().startswith("#") and re.search(rf"\b(?:check|check_not|ok|bad) {re.escape(target_seam)} ", line))
+    comment_line = f"# check {target_seam} commented-out registration"
+    mutated_registry = "\n".join([comment_line if line == real_line else line for line in lines]) + "\n"
+    mutations["commented seam registration only"] = (
+        copy.deepcopy(data), md_text, pr_template_text, "seam check id '" + target_seam + "' is not registered", mutated_registry
+    )
+
+    trailing_comment_registry = registration_text.replace(real_line, real_line + " # check R9999 fake registration", 1)
+    m_trailing_comment = copy.deepcopy(data)
+    m_trailing_comment["capabilities"][0]["seamChecks"].append("R9999")
+    mutations["trailing comment seam registration"] = (
+        m_trailing_comment, render_markdown(m_trailing_comment), pr_template_text, "seam check id 'R9999' is not registered", trailing_comment_registry
+    )
+
+    mutations = {
+        name: (mutation if len(mutation) == 5 else (*mutation, registration_text))
+        for name, mutation in mutations.items()
+    }
     return mutations
 
 
@@ -357,16 +379,21 @@ def main() -> int:
         print(f"FAIL: could not read {PR_TEMPLATE_PATH}: {exc}")
         return 1
 
-    errors = validate(data, md_text, pr_template_text, ROOT)
+    try:
+        registration_text = REGRESSION_PATH.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"FAIL: could not read seam registry {REGRESSION_PATH}: {exc}")
+        return 1
+    errors = validate(data, md_text, pr_template_text, registration_text, ROOT)
     if errors:
         for err in errors:
             print(f"FAIL: {err}")
         return 1
 
     if args.mutation_verify:
-        mutations = _build_mutations(data, md_text, pr_template_text)
-        for name, (m_data, m_md, m_pr, expected_error) in mutations.items():
-            mutation_errors = validate(m_data, m_md, m_pr, ROOT)
+        mutations = _build_mutations(data, md_text, pr_template_text, registration_text)
+        for name, (m_data, m_md, m_pr, expected_error, mutated_registry) in mutations.items():
+            mutation_errors = validate(m_data, m_md, m_pr, mutated_registry, ROOT)
             if not any(expected_error in err for err in mutation_errors):
                 print(f"FAIL: mutation did not produce expected error {expected_error!r}: {name}")
                 return 1

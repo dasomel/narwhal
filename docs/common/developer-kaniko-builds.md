@@ -41,7 +41,7 @@ cd portal
 4. Apply the Kaniko **Job** manifest (domain placeholders `sed`-substituted).
 5. Wait for the Job (up to 20 min) and report success/failure.
 
-Result: `harbor.local.narwhal.internal/library/narwhal-portal:latest` in Harbor.
+Result: `harbor.local.narwhal.internal/library/narwhal-portal:<source-sha>` (or `<HARBOR_TAG>` when `HARBOR_TAG=vX.Y.Z` is explicitly passed) in Harbor, plus a build-evidence JSON record at `portal/build-evidence/<HARBOR_TAG>.json` capturing `sourceRevision`, `lockfileSha256`, `dockerfileSha256`, `baseImages`, `builderImage`, `gitHelperImage`, `imageRef`, `imageDigest`, `imageDigestRef`, and explicit `sbom`/`signature` statuses.
 
 Build notes (learned the hard way):
 
@@ -54,12 +54,14 @@ Build notes (learned the hard way):
 
 The default deploy points at GHCR. To run **your** Harbor-built image instead, edit
 the portal Deployment image in
-`gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml`:
+`gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml` using the immutable
+tag and digest printed by `kaniko-build.sh` (Kyverno `disallow-latest-tag` enforces
+non-`:latest` references, and ArgoCD only rolls out manifest diffs):
 
 ```yaml
         - name: narwhal-portal
-          image: harbor.local.narwhal.internal/library/narwhal-portal:latest
-          imagePullPolicy: Always   # :latest is mutable — force re-pull
+          image: harbor.local.narwhal.internal/library/narwhal-portal:<tag>@sha256:<digest>
+          imagePullPolicy: IfNotPresent
 ```
 
 then push to Gitea (`scripts/gitops/push-to-gitea.sh`) so ArgoCD syncs it. (kubectl

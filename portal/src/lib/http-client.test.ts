@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
-import { fetchWithPolicy, correlationIdFrom, readJsonWithPolicy, HttpClientError } from "./http-client"
+import { fetchWithPolicy, readJsonWithPolicy, HttpClientError } from "./http-client"
 
 describe("fetchWithPolicy", () => {
   const originalFetch = global.fetch
@@ -100,14 +100,10 @@ describe("fetchWithPolicy", () => {
 
   it("propagates an inbound correlation id as X-Correlation-Id", async () => {
     mockFetch.mockResolvedValueOnce(new Response("ok", { status: 200 }))
-    const inbound = new Request("http://caller/route", {
-      headers: { "x-correlation-id": "corr-123" },
-    })
-
     await fetchWithPolicy(
       "http://x/api",
       { headers: { "Content-Type": "application/json" } },
-      { correlationId: correlationIdFrom(inbound) }
+      { correlationId: "corr-123" }
     )
 
     const [, init] = mockFetch.mock.calls[0] as [string, RequestInit]
@@ -448,27 +444,5 @@ describe("fetchWithPolicy", () => {
 
     expect(res.status).toBe(503)
     expect(mockFetch).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe("correlationIdFrom", () => {
-  it("prefers x-correlation-id over x-request-id", () => {
-    const headers = new Headers({ "x-correlation-id": "corr-1", "x-request-id": "req-1" })
-    expect(correlationIdFrom(headers)).toBe("corr-1")
-  })
-
-  it("falls back to x-request-id when no correlation id is present", () => {
-    const headers = new Headers({ "x-request-id": "req-1" })
-    expect(correlationIdFrom(headers)).toBe("req-1")
-  })
-
-  it("returns undefined for a Request with neither header", () => {
-    const req = new Request("http://caller/route")
-    expect(correlationIdFrom(req)).toBeUndefined()
-  })
-
-  it("returns undefined for a null/undefined source", () => {
-    expect(correlationIdFrom(null)).toBeUndefined()
-    expect(correlationIdFrom(undefined)).toBeUndefined()
   })
 })

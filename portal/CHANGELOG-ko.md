@@ -10,6 +10,7 @@
 ## [Unreleased]
 
 - **`portal/scripts/kaniko-build.sh --skip-push`가 Gitea head를 빌드하도록 수정하고, HTTP 000만 재시도하며, `COPY --from` 이미지를 검증 (#362, R449):** 앞선 #362 항목의 `:./` 수정만으로는 `--skip-push`가 동작하지 않았다. push 없이는 스크립트가 모노레포 `HEAD`를 고정하는데, 이 SHA는 Job이 clone하는 Gitea 저장소에 없기 때문이다. 이제 `--skip-push`는 Gitea 기본 브랜치(Job이 clone하는 브랜치) head에서 빌드 SHA를 얻고(`D-KANIKO-SKIP-PUSH-SHA`), 그 SHA 기준으로 Gitea raw-file API에서 `pnpm-lock.yaml`과 `Dockerfile`을 읽으며, 브랜치 누락·40자리 hex가 아닌 SHA·읽기 실패·잘림(curl 비정상 종료, HTTP 200이어도)·일부만 읽힌 경우 fail-closed 처리한다. Gitea API 헬퍼는 HTTP 000(연결 실패)만 최대 3회 재시도하고 4xx/5xx는 재시도하지 않는다. 사전 적용 Dockerfile 검사는 이전 스테이지 이름이나 스테이지 번호가 아닌 `COPY --from=<이미지>`에도 `@sha256:<64 hex>`를 요구한다. `R449`가 세 가지를 모두 고정한다(변이 18건). 스텁 CLI로만 검증했으며 실제 클러스터 빌드는 아니다.
+
 ### 보안
 
 - **사일런스 만료가 테넌트 범위를 강제하고, 부정 매처를 포함한 모든 네임스페이스 매처를 검사 (#359):** `DELETE /api/alerts/silence`가 비관리자의 만료 전에 기존 사일런스에 `checkSilenceScope`를 실행하며, 비관리자는 모든 `namespace` 매처가 자신의 범위 안의 정확하고 긍정적인(정규식이 아니고 `!=` / `!~`도 아닌) 네임스페이스일 때만 사일런스를 생성하거나 만료할 수 있다. 뒤쪽의 정규식·부정·범위 밖 네임스페이스 매처가 허용된 첫 매처 뒤에 숨을 수 없고, 소유한 `namespace != team-a` 사일런스를 만료해 다른 테넌트의 알림 억제를 해제하는 것도 더는 불가능하다. **동작 변경:** 범위를 잃은 소유자나 레거시 전역·정규식·부정 사일런스의 소유자는 더 이상 포털에서 이를 만료할 수 없다(403 / 400). cluster-admin은 계속 가능하다. 범위 조회가 실패하면 만료는 fail-closed로 503을 반환하며, 전체 정규식(catch-all) 검사는 생성에만 적용된다.

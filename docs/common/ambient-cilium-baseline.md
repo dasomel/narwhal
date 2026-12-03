@@ -20,7 +20,7 @@ all 1.30.1, profile `ambient`).
 Live evidence (read-only, 2026-12-03 15:45 UTC, the local single-node cluster): the effective `cilium-config` already
 carries these values, so the explicit installer/overlay keys change nothing there.
 
-```
+```text
 kubectl -n kube-system get cm cilium-config -o jsonpath='routing-mode={.data.routing-mode} tunnel-protocol={.data.tunnel-protocol} kube-proxy-replacement={.data.kube-proxy-replacement} bpf-lb-sock-hostns-only={.data.bpf-lb-sock-hostns-only} cni-exclusive={.data.cni-exclusive}{"\n"}'
 routing-mode=tunnel tunnel-protocol=vxlan kube-proxy-replacement=true bpf-lb-sock-hostns-only=true cni-exclusive=false
 ```

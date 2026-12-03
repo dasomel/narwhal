@@ -11,7 +11,7 @@
 
 ### 보안
 
-- **production 시작 시 `AUTH_URL` 누락/non-https를 fail-closed로 차단하고 `validateRuntimeConfig`가 non-https `OPENBAO_ADDR`를 표시(`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** production에서 `AUTH_URL`이 없거나 `http://`이면 `auth.ts`가 모듈 로드 시 예외를 던진다(`next build` 중에는 건너뜀). `/api/health/status`·`/api/health/ready`는 `AUTH_URL`을 필수로, `AUTH_URL`/`OPENBAO_ADDR`를 https 필수로 보고한다. 배포는 이미 `AUTH_URL=https://portal.<domain>`, `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`을 설정하므로 배포 구성에는 영향이 없다. **동작 변경:** https `AUTH_URL` 없는 production 배포는 시작되지 않는다.
+- **production 시작 시 `AUTH_URL` 누락/non-https를 fail-closed로 차단하고 `validateRuntimeConfig`가 non-https `OPENBAO_ADDR`를 표시(`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** production에서 `AUTH_URL`이 없거나 `http://`이면 `auth.ts`가 모듈 로드 시 예외를 던진다(`next build` 중에는 건너뜀). `/api/health/status`·`/api/health/ready`는 `AUTH_URL`을 필수로, `AUTH_URL`/`OPENBAO_ADDR`를 https 필수로 보고한다. 배포는 이미 `AUTH_URL=https://portal.<domain>`, `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`을 설정하므로 배포 구성에는 영향이 없다. **동작 변경:** production에서 `AUTH_URL`이 https가 아니거나 없을 때, 또는 `OPENBAO_ADDR`가 https가 아닐 때 liveness는 200을 유지하지만 `/api/health/ready`가 503을 반환해 파드가 Ready가 되지 않는다. `AUTH_URL`이 잘못되면 `auth.ts`가 첫 import에서 예외를 던져 인증 라우트도 500으로 실패한다.
 
 ### 수정
 

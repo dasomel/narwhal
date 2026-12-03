@@ -353,7 +353,7 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 | `APISIX_ADMIN_URL`, `APISIX_API_KEY` | 수동 | APISIX admin 설정값 |
 | `PROMETHEUS_URL`, `ALERTMANAGER_URL`, `LOKI_URL` | 수동 | 클러스터 내부 DNS |
 | `VALKEY_URL`, `VALKEY_TLS=true`, `VALKEY_USERNAME=portal`, `VALKEY_PASSWORD` | 1+6 | rediss:// + ACL AUTH |
-| `OPENBAO_ADDR` | 7 | https:// 필수 (production에서 `http://`이면 `/api/health/status`가 실패로 표시) |
+| `OPENBAO_ADDR` | 7 | https:// 필수 (production에서 `http://`이면 `/api/health/status`가 실패로 표시하고 `/api/health/ready`가 503을 반환해 readinessProbe가 실패) |
 | `OPENBAO_AUTH_METHOD`, `OPENBAO_K8S_ROLE`, `OPENBAO_K8S_AUTH_MOUNT`, `OPENBAO_K8S_TOKEN_PATH`, `OPENBAO_K8S_AUTH_AUDIENCE` | 7 | 클러스터 배포 기본값(Kubernetes auth); `OPENBAO_TOKEN`은 주입하지 않음 |
 | `OPENBAO_TOKEN` | 7 (로컬 전용) | Kubernetes SA 토큰이 없을 때만 폴백; production은 `OPENBAO_AUTH_METHOD=token`을 명시해야 이 폴백을 허용 |
 | `TUNING_JOB_IMAGE`, `TUNING_JOB_NAMESPACE` | 5 | digest pin |

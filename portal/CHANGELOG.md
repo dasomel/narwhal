@@ -11,7 +11,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Security
 
-- **Production startup now fails closed on a missing or non-https `AUTH_URL`, and `validateRuntimeConfig` flags a non-https `OPENBAO_ADDR` (`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** `auth.ts` throws at module load when `AUTH_URL` is unset or `http://` in production (skipped during `next build`), and `/api/health/status` / `/api/health/ready` report `AUTH_URL` as required and `AUTH_URL` / `OPENBAO_ADDR` as must-be-https. The deployment already sets `AUTH_URL=https://portal.<domain>` and `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`, so the deployed configuration is unaffected. **Behaviour change:** a production deploy without an https `AUTH_URL` now fails to start.
+- **Production startup now fails closed on a missing or non-https `AUTH_URL`, and `validateRuntimeConfig` flags a non-https `OPENBAO_ADDR` (`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** `auth.ts` throws at module load when `AUTH_URL` is unset or `http://` in production (skipped during `next build`), and `/api/health/status` / `/api/health/ready` report `AUTH_URL` as required and `AUTH_URL` / `OPENBAO_ADDR` as must-be-https. The deployment already sets `AUTH_URL=https://portal.<domain>` and `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`, so the deployed configuration is unaffected. **Behaviour change:** in a production deploy without an https `AUTH_URL`, or with a non-https `OPENBAO_ADDR`, liveness stays 200 but `/api/health/ready` returns 503, so the pod never becomes Ready; with a bad `AUTH_URL` the auth routes also fail with 500 because `auth.ts` throws on first import.
 
 ### Fixed
 

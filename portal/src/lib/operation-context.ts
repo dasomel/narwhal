@@ -44,7 +44,7 @@ function readHeader(request: Request, name: string): string | null {
 }
 
 // An inbound correlation / request id is echoed in envelopes and stored in audit events: allowlist
-// what we will reuse (blocks CR/LF, unicode and unbounded values); anything else is dropped.
+// what we will reuse (blocks CR/LF, unicode and unbounded values); anything else is replaced by a generated id.
 const INBOUND_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
 
 function readInboundId(request: Request, header: string): string | null {

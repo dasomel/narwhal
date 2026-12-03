@@ -55,10 +55,11 @@ distributed correlation, body deadlines, and sensitive credential redaction.
   length, UTF-8 byte counting, exact boundaries, defaults, invalid overrides, and cancellation.
 
 ### 4. Correlation Propagation
-- Inbound correlation IDs are extracted via `correlationIdFrom()` ([`src/lib/http-client.ts:168`](../src/lib/http-client.ts#L168)),
-  checking `x-correlation-id` followed by `x-request-id`.
-- If present, `fetchWithPolicy` propagates this as `X-Correlation-Id` ([`src/lib/http-client.ts:48, 178-197`](../src/lib/http-client.ts#L48)).
-  If absent, no header is synthesized.
+- Inbound `x-correlation-id` and `x-request-id` are read only through `resolveCorrelationId()` /
+  `readInboundCorrelationId()` in [`src/lib/operation-context.ts`](../src/lib/operation-context.ts): a value must match
+  `^[A-Za-z0-9._-]{1,128}$`, otherwise a fresh id is generated (a malformed id is never reused or echoed).
+- `fetchWithPolicy` propagates the caller-supplied correlation id as `X-Correlation-Id`
+  ([`src/lib/http-client.ts`](../src/lib/http-client.ts)); if the caller passes none, no header is synthesized.
 
 ---
 

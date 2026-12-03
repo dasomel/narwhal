@@ -22,7 +22,7 @@ function invoke(name: keyof typeof cacheKeys, args: readonly unknown[]): string 
 
 /** A sentinel distinct from `value`, preserving its type so it still fits the builder's parameter. */
 function altSentinel(value: unknown): unknown {
-  if (typeof value === "string") return `${value}-ALT`
+  if (typeof value === "string") return `${value}-alt`
   if (typeof value === "number") return value + 1
   if (typeof value === "boolean") return !value
   return value
@@ -288,6 +288,36 @@ describe("cross-user/team/cluster cache leakage", () => {
     expect(clusterCacheKey("primary", "infra")).not.toBe(clusterCacheKey("secondary", "infra"))
     expect(clusterCacheKey("primary", "domain")).not.toBe(clusterCacheKey("secondary", "domain"))
   })
+
+  // 360-S1: the namespace list feeds scope resolution, so it is cluster-keyed. The default
+  // cluster keeps the unprefixed key (byte-for-byte, pinned below); every other cluster
+  // gets cluster:{id}:k8s:namespaces — and no cluster's key may equal another's or the default's.
+  it("k8s namespace keys are cluster-scoped: distinct per cluster and never equal to the default's key (360-S1)", () => {
+    const a = cacheKeys.k8sNamespacesForCluster("cluster-a")
+    const b = cacheKeys.k8sNamespacesForCluster("cluster-b")
+    expect(a).toBe("cluster:cluster-a:k8s:namespaces")
+    expect(a).not.toBe(b)
+    expect([a, b]).not.toContain(cacheKeys.k8sNamespaces())
+    // Same shape clusterCacheKey establishes — one cluster namespace, not a parallel one.
+    expect(a).toBe(clusterCacheKey("cluster-a", "k8s:namespaces"))
+  })
+
+  it("k8sNamespacesForCluster rejects separator-shaped or malformed ids instead of forging another cluster's key (360-S1)", () => {
+    for (const id of ["a:b", "", "Cluster-A", "../x", "a b"]) {
+      expect(() => cacheKeys.k8sNamespacesForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+    }
+  })
+
+  it("namespace.changed / cluster.changed purge every cluster's namespace entry via a pattern that matches the real key (360-S1)", () => {
+    const key = cacheKeys.k8sNamespacesForCluster("cluster-a")
+    for (const event of ["namespace.changed", "cluster.changed"] as const) {
+      const regexes = invalidationPatternsFor(event).map((glob) =>
+        new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`),
+      )
+      expect(regexes.some((re) => re.test(key)), `${event} has no pattern matching ${key}`).toBe(true)
+      expect(regexes.some((re) => re.test(cacheKeys.k8sNamespacesForCluster("cluster-b"))), event).toBe(true)
+    }
+  })
 })
 
 describe("cacheKeys builders reproduce the pre-existing key strings byte-for-byte", () => {
@@ -359,6 +389,7 @@ describe("cacheKeys builders reproduce the pre-existing key strings byte-for-byt
     expect(cacheKeys.k8sCniPlugin()).toBe("k8s:cni-plugin")
     expect(cacheKeys.k8sKubeletConfig("node1")).toBe("k8s:kubelet-config:node1")
     expect(cacheKeys.k8sNamespaces()).toBe("k8s:namespaces")
+    expect(cacheKeys.k8sNamespacesForCluster("cluster-1")).toBe("cluster:cluster-1:k8s:namespaces")
     expect(cacheKeys.k8sRbac()).toBe("k8s:rbac")
     expect(cacheKeys.k8sEventsAll("ns")).toBe("k8s:events:ns")
     expect(cacheKeys.k8sEventsAll(undefined)).toBe("k8s:events:all")

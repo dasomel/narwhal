@@ -76,6 +76,9 @@ fi
 STAGED_DIR="${BUNDLE}/security-db/staged"
 mkdir -p "${STAGED_DIR}"
 
+VERIFIER="${SCRIPT_DIR}/verify-security-db-bundle.py"
+TRIVY_VERSION="$(python3 "${VERIFIER}" --resolve-trivy-version "${SCRIPT_DIR}/../images.txt")"
+
 # D-SECDB-BOUND (#585): staged/ must not grow without bound. A name is replaced in place below
 # (`rm -rf "${dest}"` before every copy), so the only way it grows is a directory for a name that
 # was removed from the list; prune those first. Worst case on disk for the whole security-db
@@ -152,15 +155,21 @@ while IFS=$'\t' read -r name ref; do
     continue
   fi
 
+  layout_meta="$(python3 "${VERIFIER}" --extract-layout-meta "${dest}" "${tag}")"
+  created_at="${layout_meta%%$'\t'*}"
+  schema_version="${layout_meta##*$'\t'}"
+
   fetched_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  entry=$(python3 - "$name" "$ref" "$tag" "sha256:${post_digest}" "${fetched_at}" "${size_bytes}" <<'PYEOF'
+  entry=$(python3 - "$name" "$ref" "$tag" "${schema_version}" "sha256:${post_digest}" "${created_at}" "${fetched_at}" "${size_bytes}" <<'PYEOF'
 import json, sys
-name, ref, tag, digest, fetched_at, size_bytes = sys.argv[1:7]
+name, ref, tag, schema_version, digest, created_at, fetched_at, size_bytes = sys.argv[1:9]
 print(json.dumps({
     "name": name,
     "source_ref": ref,
     "tag": tag,
+    "schema_version": int(schema_version),
     "digest": digest,
+    "created_at": created_at,
     "fetched_at": fetched_at,
     "size_bytes": int(size_bytes),
 }))
@@ -177,13 +186,15 @@ PYEOF
   ok=$((ok + 1))
 done < "${LIST_FILE}"
 
-python3 - "${STAGED_DIR}/manifest.json" "${manifest_entries}" <<'PYEOF'
+python3 - "${STAGED_DIR}/manifest.json" "${manifest_entries}" "${TRIVY_VERSION}" <<'PYEOF'
 import json, sys
 out_path, entries_json = sys.argv[1], sys.argv[2]
 entries = json.loads(entries_json)
 doc = {
-    "$schema": "narwhal-security-db-manifest-v1",
+    "$schema": "https://dasomel.github.io/narwhal/schemas/security-db-manifest-1.0.schema.json",
+    "schema_version": "1.0",
     "generated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "scanner": {"name": "trivy", "version": sys.argv[3]},
     "artifacts": entries,
 }
 with open(out_path, "w") as f:

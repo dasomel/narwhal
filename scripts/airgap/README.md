@@ -220,7 +220,11 @@ containerd `config_path = "/etc/containerd/certs.d"`를 이용하므로 이미�
 #    아래서도 계속 갱신되므로 binary-checksums.tsv처럼 커밋된 golden digest는 쓰지 않는다)
 ./scripts/airgap/lib/fetch-security-db.sh --bundle ./narwhal-airgap-bundle-amd64
 
-# 2. dev(staged/) -> verified(promoted/) 승인 기록. --rollback으로 이전 promoted 복원.
+# 2. dev(staged/) -> verified(promoted/) 승인 기록. 승격 전에 manifest schema,
+#    pinned Trivy/DB schema 호환, 1:1 source 목록, OCI blob digest/size, upstream
+#    created_at과 fetched_at 7일 freshness를 다시 검사한다. --rollback은 기존 동작대로 검증을 건너뛴다.
+#    승격 후 복사된 promoted/도 다시 검증한다(실패 시 non-zero 종료, 삭제 없음). --list로 소스 목록 지정 가능.
+#    구 manifest 형식(narwhal-security-db-manifest-v1)으로 staged된 번들은 거부되므로 fetch-security-db.sh로 다시 가져와야 한다.
 ./scripts/airgap/lib/promote-security-db.sh --bundle ./narwhal-airgap-bundle-amd64 \
   --approved-by "<name>"
 
@@ -233,9 +237,12 @@ containerd `config_path = "/etc/containerd/certs.d"`를 이용하므로 이미�
 ./scripts/airgap/lib/push-security-db.sh --bundle ./narwhal-airgap-bundle-amd64 \
   --ca-cert ./narwhal-ca.crt --kube-context <ctx>
 
-# freshness/staleness 확인 (SLO 7일 — 근거는 스크립트 헤더 주석)
+# 운영 중 staged/promoted manifest만 빠르게 freshness 확인 (승격 시 전체 bundle 검증은 자동 수행)
 python3 scripts/airgap/lib/check-security-db-freshness.py \
   ./narwhal-airgap-bundle-amd64/security-db/promoted/manifest.json
+
+# 로컬 검증 재현 (OCI layout fixture, 외부 네트워크 불필요)
+python3 scripts/airgap/lib/verify-security-db-bundle.py --self-test
 ```
 
 ### 보안 DB 갱신 절차와 낡은 미러 경보 (D-SECDB-STALE)

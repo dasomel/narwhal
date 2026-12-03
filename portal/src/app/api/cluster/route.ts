@@ -3,6 +3,7 @@ import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { cacheGetWithMeta, cacheSet } from "@/lib/valkey"
 import { getCluster, resolveClusterCredentials, clusterCacheKey, DEFAULT_CLUSTER_ID } from "@/lib/cluster-registry"
+import { K8sClusterContextError } from "@/lib/k8s-client"
 import { getEffectiveScope, namespaceVisible, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
@@ -311,6 +312,11 @@ export async function GET(request: NextRequest) {
     await cacheSet(cacheKey, result, 30)
     return withScopeHeader(NextResponse.json(result), scope)
   } catch (err) {
+    if (err instanceof K8sClusterContextError) {
+      return err.status === 400
+        ? NextResponse.json({ error: "ValidationError", message: `cluster '${clusterId}' is not registered`, field: "cluster_id" }, { status: 400 })
+        : NextResponse.json({ error: "cluster credentials are not configured", cluster_id: clusterId }, { status: 503 })
+    }
     console.error("[api/cluster]", err)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }

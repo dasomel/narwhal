@@ -3702,6 +3702,9 @@ PYEOF'
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
   check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
+  # R453 (#164): every workflow job starts with step-security/harden-runner (audit mode in phase 1); the portal block jobs stay block.
+  check R453 "Every workflow job starts with SHA-pinned harden-runner (audit or block), portal block jobs stay block with pinned allowed-endpoints, no if/continue-on-error/timeout 0 on the step, one pin SHA, exemptions are uses-only callers plus the R379-restricted portal sign job (named guarding check, no harden-runner step); 20 mutations rejected (#164)" \
+    python3 scripts/test/lib/check-runner-egress.py --mutation-verify
   # R449 (#362): portal in-cluster Kaniko build passes Gitea API auth via curl --config - stdin, enforces pre-apply Dockerfile/Job digest pins, records baseImages/dockerfileSha256/imageDigestRef, and checks all Dockerfile/Job pins in CI.
   check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile/Job digest pins, build-evidence fields, CI path triggers, no :latest docs; 12 mutations rejected (#362)" \
     python3 scripts/test/lib/check-portal-build-inputs.py --mutation-verify

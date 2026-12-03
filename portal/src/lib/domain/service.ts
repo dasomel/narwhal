@@ -28,9 +28,25 @@
  * single place to extend). Cost: Grafana gets a dashboard search, not a per-app
  * dashboard, because no per-app dashboard uid exists in config.
  *
- * D5: an Application missing status.sync or status.health is an incomplete
- * payload; the item is still served ("Unknown") and the route reports capability
- * "partial".
+ * D5: an Application missing status.sync or status.health, or carrying a value
+ * outside the closed enums, is an incomplete payload; the item is still served
+ * ("Unknown") and the route reports capability "partial". Completeness is judged
+ * only over the apps the caller may see (filterAppsForScope), so another tenant's
+ * incomplete app can neither degrade the response nor disable its caching.
+ *
+ * D-SERVICE-DEST-CLUSTER: this route serves the default (in-cluster) cluster only,
+ * and resource.cluster is pinned to it. An Application is included only when its
+ * destination is the in-cluster server (https://kubernetes.default.svc) or the
+ * name "in-cluster"; a remote server/name, or no destination at all, is excluded
+ * (fail closed) and counted nowhere visible to non-admins. Cost: apps deploying to
+ * remote clusters are absent until a multi-cluster slice exists. Escape hatch: a
+ * per-cluster route that carries destination.server into resource.cluster.
+ *
+ * D-SERVICE-CLUSTER-SCOPED: an Application with a missing or empty
+ * destination.namespace is cluster-scoped: visible to cluster-admin (scope.all)
+ * only, namespace null, id = the app name. It no longer falls back to the ArgoCD
+ * control-plane namespace (metadata.namespace), which would attribute it to the
+ * wrong tenant.
  */
 import type { ArgoApp } from "@/lib/argocd"
 import type { TeamMapping } from "@/lib/role-filter"
@@ -59,7 +75,8 @@ export interface ServiceLastDeploy {
 export interface ServiceDomainObject {
   id: string
   name: string
-  namespace: string
+  /** Destination namespace; null for a cluster-scoped Application (D-SERVICE-CLUSTER-SCOPED). */
+  namespace: string | null
   /** Team (role-filter mapping) that owns the destination namespace; null when unmapped. */
   team: string | null
   sync: ServiceSyncStatus
@@ -73,7 +90,7 @@ const SYNC: readonly ServiceSyncStatus[] = ["Synced", "OutOfSync"]
 const HEALTH: readonly ServiceHealthStatus[] = ["Healthy", "Progressing", "Degraded", "Suspended", "Missing"]
 
 /** tool id -> per-app path (the host comes from the tool's configured url). */
-const LINK_PATHS: ReadonlyArray<{ tool: string; label: string; path: (name: string, namespace: string) => string }> = [
+const LINK_PATHS: ReadonlyArray<{ tool: string; label: string; path: (name: string, namespace: string | null) => string }> = [
   { tool: "argocd", label: "ArgoCD application", path: (name) => `/applications/${encodeURIComponent(name)}` },
   { tool: "grafana", label: "Grafana dashboards", path: (name) => `/dashboards?query=${encodeURIComponent(name)}` },
 ]
@@ -86,18 +103,31 @@ export function normalizeHealth(value: string | undefined): ServiceHealthStatus 
   return (HEALTH as readonly string[]).includes(value ?? "") ? (value as ServiceHealthStatus) : "Unknown"
 }
 
-export function appNamespace(app: ArgoApp): string {
-  return app.spec?.destination?.namespace ?? app.metadata.namespace ?? "default"
+const IN_CLUSTER_SERVER = "https://kubernetes.default.svc"
+const IN_CLUSTER_NAME = "in-cluster"
+
+/** D-SERVICE-CLUSTER-SCOPED: destination namespace, or null when missing/empty. */
+export function appNamespace(app: ArgoApp): string | null {
+  const ns = app.spec?.destination?.namespace
+  return typeof ns === "string" && ns.trim().length > 0 ? ns : null
 }
 
-/** D5: true when ArgoCD gave us both sync and health status for the app. */
+/** D-SERVICE-DEST-CLUSTER: every destination identifier present must be the in-cluster one, and at least one must be present. */
+export function isInClusterDestination(app: ArgoApp): boolean {
+  const server = app.spec?.destination?.server
+  const name = app.spec?.destination?.name
+  if (!server && !name) return false
+  return (!server || server === IN_CLUSTER_SERVER) && (!name || name === IN_CLUSTER_NAME)
+}
+
+/** D5: true when ArgoCD gave us a known sync and health status for the app; an unknown value is incomplete. */
 export function isAppStatusComplete(app: ArgoApp): boolean {
-  return Boolean(app.status?.sync?.status) && Boolean(app.status?.health?.status)
+  return normalizeSync(app.status?.sync?.status) !== "Unknown" && normalizeHealth(app.status?.health?.status) !== "Unknown"
 }
 
 export function buildServiceLinks(
   name: string,
-  namespace: string,
+  namespace: string | null,
   tools: readonly Pick<PlatformTool, "id" | "url">[],
 ): ServiceDeepLink[] {
   const links: ServiceDeepLink[] = []
@@ -131,16 +161,32 @@ export function projectServiceDomain(
   const namespace = appNamespace(app)
   const name = app.metadata.name
   return {
-    id: `${namespace}/${name}`,
+    id: namespace === null ? name : `${namespace}/${name}`,
     name,
     namespace,
-    team: teamMappings.find((m) => namespaceMatchesScope(namespace, m.namespaces))?.group ?? null,
+    team: namespace === null ? null : (teamMappings.find((m) => namespaceMatchesScope(namespace, m.namespaces))?.group ?? null),
     sync: normalizeSync(app.status?.sync?.status),
     health: normalizeHealth(app.status?.health?.status),
     lastDeploy: lastDeploy(app),
     links: buildServiceLinks(name, namespace, tools),
-    resource: { cluster: DEFAULT_CLUSTER_ID, namespace, kind: "Application", name },
+    resource: { cluster: DEFAULT_CLUSTER_ID, ...(namespace === null ? {} : { namespace }), kind: "Application", name },
   }
+}
+
+/**
+ * The Applications this route may show the caller: in-cluster destination only
+ * (D-SERVICE-DEST-CLUSTER), then the effective scope (D2); cluster-scoped apps
+ * only when scope.all. Pure.
+ */
+export function filterAppsForScope(
+  apps: readonly ArgoApp[],
+  scope: Pick<EffectiveScope, "all" | "namespaces">,
+): ArgoApp[] {
+  return apps.filter((a) => {
+    if (!isInClusterDestination(a)) return false
+    const ns = appNamespace(a)
+    return scope.all || (ns !== null && scope.namespaces.has(ns))
+  })
 }
 
 /** Applies the caller's effective scope (D2) and projects. Pure. */
@@ -150,7 +196,5 @@ export function projectServicesForScope(
   teamMappings: readonly TeamMapping[],
   tools: readonly Pick<PlatformTool, "id" | "url">[],
 ): ServiceDomainObject[] {
-  return apps
-    .filter((a) => scope.all || scope.namespaces.has(appNamespace(a)))
-    .map((a) => projectServiceDomain(a, teamMappings, tools))
+  return filterAppsForScope(apps, scope).map((a) => projectServiceDomain(a, teamMappings, tools))
 }

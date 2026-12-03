@@ -27,7 +27,7 @@ function raw(name: string, ns: string): ArgoApp {
     spec: {
       project: "p",
       source: { repoURL: "https://leak-repo.invalid/r.git", path: "leak/path" },
-      destination: { server: "https://leak-server.invalid", namespace: ns },
+      destination: { server: "https://kubernetes.default.svc", namespace: ns },
     },
     status: {
       sync: { status: "OutOfSync", revision: "abcdef0123456" },
@@ -150,6 +150,45 @@ describe("GET /api/domain/services", () => {
     expect(cacheSet).not.toHaveBeenCalled()
   })
 
+  it("an incomplete out-of-scope app does not degrade the caller and the response stays cacheable", async () => {
+    const foreign = raw("b-broken", "team-b")
+    foreign.status.sync = { status: "" }
+    vi.mocked(getArgoAppsOrThrow).mockResolvedValue([raw("a-app", "team-a"), foreign])
+    const body = await (await get()).json()
+    expect(body.capability).toEqual({ status: "supported", source: "live-probe" })
+    expect(body.degraded).toBe(false)
+    expect(ids(body)).toEqual(["team-a/a-app"])
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+  })
+
+  it("an in-scope app with an unknown status value makes the capability partial", async () => {
+    const odd = raw("odd", "team-a")
+    odd.status.health = { status: "Bogus" }
+    vi.mocked(getArgoAppsOrThrow).mockResolvedValue([odd])
+    const body = await (await get()).json()
+    expect(body.capability.status).toBe("partial")
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("D-SERVICE-DEST-CLUSTER: remote-cluster apps never appear and never affect capability", async () => {
+    const remote = raw("remote-app", "team-a")
+    remote.spec.destination = { server: "https://remote.example.invalid", namespace: "team-a" }
+    remote.status.health = { status: "" }
+    vi.mocked(getArgoAppsOrThrow).mockResolvedValue([raw("a-app", "team-a"), remote])
+    const body = await (await get()).json()
+    expect(ids(body)).toEqual(["team-a/a-app"])
+    expect(body.capability.status).toBe("supported")
+    expect(JSON.stringify(body)).not.toContain("remote")
+  })
+
+  it("a cluster-scoped app (no destination namespace) is cluster-admin only", async () => {
+    const scoped = raw("cluster-thing", "")
+    vi.mocked(getArgoAppsOrThrow).mockResolvedValue([raw("a-app", "team-a"), scoped])
+    expect(ids(await (await get()).json())).toEqual(["team-a/a-app"])
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    expect(ids(await (await get()).json())).toEqual(["team-a/a-app", "cluster-thing"])
+  })
+
   it("a reachable ArgoCD with no applications is supported and empty (not unavailable)", async () => {
     vi.mocked(getArgoAppsOrThrow).mockResolvedValue([])
     const body = await (await get()).json()
@@ -174,7 +213,10 @@ describe("GET /api/domain/services", () => {
     vi.mocked(requireEffectiveScope).mockRejectedValue(new Error("k8s down"))
     const res = await get()
     expect(res.status).toBe(503)
-    expect((await res.json()).capability.status).toBe("unavailable")
+    const body = await res.json()
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.capability.detail).toBe("scope unavailable")
+    expect(JSON.stringify(body)).not.toContain("k8s down")
     expect(getArgoAppsOrThrow).not.toHaveBeenCalled()
   })
 
@@ -197,6 +239,13 @@ describe("GET /api/domain/services", () => {
     } as never)
     const body = await (await get("?fixture=true")).json()
     expect(ids(body)).toEqual(["fixture-team-a/fixture-web"])
+  })
+
+  it("?fixture=true role-filters deep-links like the live path (viewer gets no ArgoCD link)", async () => {
+    vi.mocked(auth).mockResolvedValue({ groups: ["viewer"], teams: [], user: { role: "viewer" } } as never)
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    const body = await (await get("?fixture=true")).json()
+    expect(body.items[0].links.map((l: { tool: string }) => l.tool)).toEqual(["grafana"])
   })
 
   it("echoes X-Correlation-Id and mints one otherwise", async () => {

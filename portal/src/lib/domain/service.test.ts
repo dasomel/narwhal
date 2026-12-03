@@ -136,4 +136,42 @@ describe("isAppStatusComplete", () => {
     expect(isAppStatusComplete(app("a", "n", { health: { status: "" } }))).toBe(false)
     expect(isAppStatusComplete({ ...app("a", "n"), status: undefined } as unknown as ArgoApp)).toBe(false)
   })
+
+  it("is false for an unknown non-empty value", () => {
+    expect(isAppStatusComplete(app("a", "n", { sync: { status: "Bogus" } }))).toBe(false)
+    expect(isAppStatusComplete(app("a", "n", { health: { status: "Bogus" } }))).toBe(false)
+  })
+})
+
+describe("destination cluster and cluster-scoped apps", () => {
+  const all = { all: true, namespaces: new Set<string>() }
+  const team = { all: false, namespaces: new Set(["team-a"]) }
+  const withDest = (name: string, dest: NonNullable<ArgoApp["spec"]["destination"]>) => {
+    const a = app(name, "team-a")
+    a.spec.destination = dest
+    return a
+  }
+  const names = (apps: ArgoApp[], scope: typeof all) => projectServicesForScope(apps, scope, TEAMS, TOOLS).map((i) => i.name)
+
+  it("D-SERVICE-DEST-CLUSTER: a remote server or remote name is excluded, even for cluster-admin", () => {
+    const apps = [
+      withDest("local", { server: "https://kubernetes.default.svc", namespace: "team-a" }),
+      withDest("by-name", { name: "in-cluster", namespace: "team-a" }),
+      withDest("remote-server", { server: "https://10.0.0.9:6443", namespace: "team-a" }),
+      withDest("remote-name", { name: "prod-eu", namespace: "team-a" }),
+      withDest("mixed", { server: "https://10.0.0.9:6443", name: "in-cluster", namespace: "team-a" }),
+      withDest("none", { namespace: "team-a" }),
+    ]
+    expect(names(apps, team)).toEqual(["local", "by-name"])
+    expect(names(apps, all)).toEqual(["local", "by-name"])
+  })
+
+  it("D-SERVICE-CLUSTER-SCOPED: missing or empty destination namespace is cluster-admin only, namespace null, id = name", () => {
+    const missing = withDest("no-ns", { server: "https://kubernetes.default.svc" })
+    const empty = withDest("empty-ns", { server: "https://kubernetes.default.svc", namespace: "" })
+    expect(names([missing, empty], team)).toEqual([])
+    const items = projectServicesForScope([missing, empty], all, TEAMS, TOOLS)
+    expect(items.map((i) => i.id)).toEqual(["no-ns", "empty-ns"])
+    expect(items.every((i) => i.namespace === null && i.team === null && !("namespace" in i.resource))).toBe(true)
+  })
 })

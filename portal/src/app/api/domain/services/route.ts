@@ -13,13 +13,21 @@
  * HTTP 503; auth failures keep 401/403. An empty list from a reachable ArgoCD is
  * a legitimate, supported, empty view.
  *
- * D3: capability "partial" (some Applications lack sync/health status) is served
- * but never cached, so a transient gap is not pinned for the TTL.
+ * D3: capability "partial" (some of the CALLER'S Applications lack a known
+ * sync/health status) is served but never cached, so a transient gap is not pinned
+ * for the TTL. Completeness is computed over the scope-filtered apps only; another
+ * tenant's incomplete app must not change this caller's capability or caching.
+ *
+ * D4: the scope-lookup failure and the ArgoCD failure are both typed 503s but carry
+ * distinct fixed details ("scope unavailable" / "ArgoCD could not be read"); the
+ * internal error text is never echoed.
+ *
+ * D5: the fixture path applies the same role filtering to deep-links as the live path.
  */
 import { NextRequest, NextResponse } from "next/server"
 import { randomUUID } from "crypto"
 import { auth } from "@/lib/auth"
-import { requireEffectiveScope, withScopeHeader } from "@/lib/scope"
+import { requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { getArgoAppsOrThrow } from "@/lib/argocd"
@@ -27,7 +35,7 @@ import { getTeamMappings } from "@/lib/role-filter"
 import { getToolsForRole } from "@/lib/tools"
 import type { UserRole } from "@/lib/auth"
 import { buildDomainEnvelope, deriveDomainCapability } from "@/lib/domain/envelope"
-import { isAppStatusComplete, projectServicesForScope, type ServiceDomainObject } from "@/lib/domain/service"
+import { filterAppsForScope, isAppStatusComplete, projectServiceDomain, projectServicesForScope, type ServiceDomainObject } from "@/lib/domain/service"
 import { FIXTURE_SERVICE_APPS, FIXTURE_SERVICE_TEAMS, FIXTURE_SERVICE_TOOLS } from "@/lib/domain/service.fixtures"
 
 export const dynamic = "force-dynamic"
@@ -49,14 +57,24 @@ export async function GET(request: NextRequest) {
   const now = new Date()
   const correlationId = readCorrelationId(request)
 
+  const role = (session.user?.role ?? "viewer") as UserRole
+
+  let scope: EffectiveScope
   try {
     const resolved = await requireEffectiveScope(session)
     if ("denied" in resolved) return resolved.denied
-    const { scope } = resolved
+    scope = resolved.scope
+  } catch (err) {
+    console.error("[api/domain/services] scope", err)
+    return unavailable(correlationId, now, "scope unavailable")
+  }
 
+  try {
     if (request.nextUrl.searchParams.get("fixture") === "true") {
       // Fixtures go through the same scope filter, so the offline path cannot show more than the live one.
-      const items = projectServicesForScope(FIXTURE_SERVICE_APPS, scope, FIXTURE_SERVICE_TEAMS, FIXTURE_SERVICE_TOOLS)
+      const roleToolIds = new Set(getToolsForRole(role).map((t) => t.id))
+      const fixtureTools = FIXTURE_SERVICE_TOOLS.filter((t) => roleToolIds.has(t.id))
+      const items = projectServicesForScope(FIXTURE_SERVICE_APPS, scope, FIXTURE_SERVICE_TEAMS, fixtureTools)
       const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: true, source: "fixture" })
       return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
     }
@@ -75,15 +93,17 @@ export async function GET(request: NextRequest) {
     }
 
     const apps = await getArgoAppsOrThrow()
-    const role = (session.user?.role ?? "viewer") as UserRole
-    const items = projectServicesForScope(apps, scope, getTeamMappings(), getToolsForRole(role))
-    const complete = apps.every(isAppStatusComplete)
+    const visible = filterAppsForScope(apps, scope)
+    const teams = getTeamMappings()
+    const tools = getToolsForRole(role)
+    const items = visible.map((a) => projectServiceDomain(a, teams, tools))
+    const complete = visible.every(isAppStatusComplete)
     const capability = deriveDomainCapability({
       applicable: true,
       reachable: true,
       complete,
       source: "live-probe",
-      ...(complete ? {} : { detail: "some Applications reported no sync or health status" }),
+      ...(complete ? {} : { detail: "some Applications reported no known sync or health status" }),
     })
     if (complete) {
       await cacheSet(key, { items, cachedAt: now.toISOString() } satisfies CachedServices, cacheTtl("domainServices"))
@@ -91,13 +111,11 @@ export async function GET(request: NextRequest) {
     return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
   } catch (err) {
     console.error("[api/domain/services]", err)
-    const capability = deriveDomainCapability({
-      applicable: true,
-      reachable: false,
-      complete: false,
-      source: "live-probe",
-      detail: "ArgoCD could not be read",
-    })
-    return NextResponse.json(buildDomainEnvelope({ items: [], capability, correlationId, now }), { status: 503 })
+    return unavailable(correlationId, now, "ArgoCD could not be read")
   }
+}
+
+function unavailable(correlationId: string, now: Date, detail: string) {
+  const capability = deriveDomainCapability({ applicable: true, reachable: false, complete: false, source: "live-probe", detail })
+  return NextResponse.json(buildDomainEnvelope({ items: [], capability, correlationId, now }), { status: 503 })
 }

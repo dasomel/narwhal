@@ -14,7 +14,9 @@ vi.mock("next-auth/providers/credentials", () => ({
 }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
-  return { ...actual, getNamespaces: mockGetNamespaces }
+  // assertClusterResolvable is stubbed with getNamespaces: scope.ts now validates the cluster first (360-S2),
+  // and this suite's cluster fixtures carry no credential refs.
+  return { ...actual, getNamespaces: mockGetNamespaces, assertClusterResolvable: vi.fn() }
 })
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheGetWithMeta: vi.fn(), cacheSet: vi.fn() }))
 // clusterCacheKey/DEFAULT_CLUSTER_ID are left real (see the leak test below) — only the

@@ -56,13 +56,16 @@ function validateMatchers(input: unknown): SilenceMatcher[] | null {
   const out: SilenceMatcher[] = []
   for (const m of input) {
     if (!m || typeof m !== "object") return null
-    const cast = m as { name?: unknown; value?: unknown; isRegex?: unknown }
+    const cast = m as { name?: unknown; value?: unknown; isRegex?: unknown; isEqual?: unknown }
     if (typeof cast.name !== "string" || !MATCHER_NAME_RE.test(cast.name)) return null
     if (typeof cast.value !== "string" || cast.value.length === 0 || cast.value.length > MAX_MATCHER_VALUE_LEN) return null
+    if (cast.isEqual !== undefined && typeof cast.isEqual !== "boolean") return null
     out.push({
       name: cast.name,
       value: cast.value,
       isRegex: typeof cast.isRegex === "boolean" ? cast.isRegex : false,
+      // Forwarded to Alertmanager as sent; checkSilenceScope denies isEqual:false for non-admins.
+      ...(cast.isEqual === undefined ? {} : { isEqual: cast.isEqual }),
     })
   }
   return out
@@ -198,6 +201,23 @@ export async function DELETE(req: Request) {
         return NextResponse.json({ error: "Forbidden: not silence owner" }, { status: 403 })
       }
       namespaceHint = existing.matchers.find((m) => m.name === "namespace")?.value
+      let scope: Awaited<ReturnType<typeof getEffectiveScope>>
+      try {
+        scope = await getEffectiveScope({ groups: session.groups ?? [], teams: session.teams ?? [] })
+      } catch (err) {
+        console.error("[api/alerts/silence] scope lookup failed", err instanceof Error ? err.name : "unknown")
+        return NextResponse.json({ error: "Silence tenant scope unavailable; denied (fail closed)" }, { status: 503 })
+      }
+      const scopeVerdict = checkSilenceScope(
+        existing.matchers.map((m) => ({ name: m.name, value: m.value, isRegex: m.isRegex === true, isEqual: m.isEqual })),
+        session.user.role,
+        scope,
+        "expire",
+      )
+      if (!scopeVerdict.ok) {
+        const errorKind = scopeVerdict.status === 403 ? "Forbidden" : "ValidationError"
+        return NextResponse.json({ error: errorKind, message: scopeVerdict.message }, { status: scopeVerdict.status })
+      }
     } catch (err) {
       // A failed lookup is unknown provider state, not "silence absent" — never 404.
       const lookup =

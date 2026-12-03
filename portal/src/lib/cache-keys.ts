@@ -50,6 +50,9 @@
  *   the registry-driven invalidation contract below.
  */
 
+import { isValidClusterId } from "@/types/cluster"
+import { ValidationError } from "./validation"
+
 /** Named dimensions a cache key may legitimately depend on. */
 export type CacheDimension =
   | "namespace" // Kubernetes namespace being read (access-gated before the cache lookup, not per-caller data)
@@ -292,6 +295,20 @@ export const cacheKeys = {
   k8sCniPlugin: () => "k8s:cni-plugin",
   k8sKubeletConfig: (nodeName: string) => join("k8s", "kubelet-config", nodeName),
   k8sNamespaces: () => "k8s:namespaces",
+  // D-CLUSTER-NS-KEY (360-S1): k8sNamespaces() stays byte-identical because it IS the
+  // default cluster's entry (DEFAULT_CLUSTER_ID reads the process-global API server).
+  // Every other cluster gets its own key in the `cluster:{id}:` shape clusterCacheKey
+  // established, so cluster B's namespace list can never be served to cluster A. Cost: a
+  // second builder instead of one optional arg (the contract test pins dimensions per
+  // builder). Escape hatch: fold the default into this builder once its key may change.
+  // The id is re-validated here (not only in k8s-client) so a separator-shaped id cannot
+  // forge another cluster's key.
+  k8sNamespacesForCluster: (clusterId: string) => {
+    if (!isValidClusterId(clusterId)) {
+      throw new ValidationError(`invalid cluster id for cache key: '${clusterId}'`, "clusterId")
+    }
+    return `cluster:${clusterId}:k8s:namespaces`
+  },
   k8sRbac: () => "k8s:rbac",
   k8sEventsAll: (namespace: string | undefined) => join("k8s", "events", namespace ?? "all"),
   k8sCerts: () => "k8s:certs",
@@ -1035,6 +1052,19 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     securitySensitive: false,
     unscopedReason: { code: "cluster-wide-state", detail: "Cluster infrastructure state, not per-caller; namespace visibility filtering happens downstream in role-filter.ts/scope.ts." },
   },
+  "cluster:{id}:k8s:namespaces": {
+    example: "cluster:{clusterId}:k8s:namespaces",
+    dimensions: ["cluster"],
+    ttlSeconds: 30,
+    owner: "src/lib/k8s-client.ts (getNamespaces), consumed by src/lib/scope.ts",
+    invalidation: "prefix purge on namespace or cluster changes",
+    invalidationTriggers: ["namespace.changed", "cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:namespaces"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S1: non-default clusters only; the default cluster keeps the unprefixed k8s:namespaces entry. Resolved against the registry BEFORE the cache read so a de-registered or unconfigured cluster never serves stale namespaces.",
+  },
   "k8s:rbac": {
     example: "k8s:rbac",
     dimensions: [],
@@ -1375,6 +1405,7 @@ export const BUILDER_CHECKS: Record<keyof typeof cacheKeys, BuilderCheck> = {
   k8sCniPlugin: { registryKey: "k8s:cni-plugin", ttlSeconds: 60, args: [], dimensionArgIndex: {} },
   k8sKubeletConfig: { registryKey: "k8s:kubelet-config", ttlSeconds: 60, args: ["node-1"], dimensionArgIndex: { query: 0 } },
   k8sNamespaces: { registryKey: "k8s:namespaces", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
+  k8sNamespacesForCluster: { registryKey: "cluster:{id}:k8s:namespaces", ttlSeconds: 30, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   k8sRbac: { registryKey: "k8s:rbac", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
   k8sEventsAll: { registryKey: "k8s:events (namespace-list)", ttlSeconds: 15, args: ["ns-1"], dimensionArgIndex: { query: 0 } },
   k8sCerts: { registryKey: "k8s:certs", ttlSeconds: 60, args: [], dimensionArgIndex: {} },

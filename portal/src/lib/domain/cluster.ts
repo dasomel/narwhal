@@ -34,6 +34,7 @@
  */
 import { fetchWithPolicy, HttpClientError, readJsonWithPolicy } from "../http-client"
 import { K8S_POLICY } from "../k8s-client"
+import { DEFAULT_CAPABILITY_PROFILE } from "@/types/cluster"
 import type {
   Cluster,
   ClusterCapabilityProfile,
@@ -65,7 +66,7 @@ export interface DomainFreshness {
   /** ISO timestamp this projection was computed (or, on a cache hit, when the cached value was computed). */
   asOf: string
   source: DomainSourceKind
-  /** Seconds since asOf when served from cache; null when this projection was computed fresh (or is a fixture). */
+  /** Whole seconds (schema type integer; the route rounds) since asOf when served from cache; null when this projection was computed fresh (or is a fixture). */
   cacheAgeSeconds: number | null
 }
 
@@ -173,10 +174,17 @@ export function projectClusterDomain(
 
   const health = deriveClusterHealth(checks)
 
-  const capabilityKeys = Object.keys(cluster.capabilities) as Array<keyof ClusterCapabilityProfile>
+  // D-DOMAIN-CAPABILITY-PROJECTION: emit exactly the ClusterCapabilityProfile keys.
+  // clusters.json is parsed without normalization (cluster-registry.ts), so a stored
+  // entry may carry an unknown key or lack a known one; the closed schema
+  // (schemas/domain-cluster-1.0.schema.json) would reject either. A missing key takes
+  // DEFAULT_CAPABILITY_PROFILE ("unavailable"), an unknown key is dropped. Cost: an
+  // unrecognised declared key is silently not surfaced. Escape hatch: add the key to
+  // ClusterCapabilityProfile, DEFAULT_CAPABILITY_PROFILE and the schema together.
+  const capabilityKeys = Object.keys(DEFAULT_CAPABILITY_PROFILE) as Array<keyof ClusterCapabilityProfile>
   const capabilities = {} as Record<keyof ClusterCapabilityProfile, ClusterCapabilityState>
   for (const key of capabilityKeys) {
-    capabilities[key] = deriveCapabilityState(cluster.capabilities[key], checks)
+    capabilities[key] = deriveCapabilityState(cluster.capabilities[key] ?? DEFAULT_CAPABILITY_PROFILE[key], checks)
   }
 
   return {

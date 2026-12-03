@@ -162,7 +162,7 @@ def validate(
         seam
         for line in registration_text.splitlines()
         if not line.lstrip().startswith("#")
-        for seam in re.findall(r"\b(?:check|check_not|ok|bad) (R[1-9][0-9]*[a-z]?) ", line)
+        for seam in re.findall(r"\b(?:check|check_not|ok|bad) (R[1-9][0-9]*[a-z]?) ", line.split("#", 1)[0])
     )
     for idx, cap in enumerate(caps):
         prefix = f"capabilities[{idx}]"
@@ -325,6 +325,17 @@ def _build_mutations(
         copy.deepcopy(data), md_text, pr_template_text, "seam check id '" + target_seam + "' is not registered", mutated_registry
     )
 
+    trailing_comment_registry = registration_text.replace(real_line, real_line + " # check R9999 fake registration", 1)
+    m_trailing_comment = copy.deepcopy(data)
+    m_trailing_comment["capabilities"][0]["seamChecks"].append("R9999")
+    mutations["trailing comment seam registration"] = (
+        m_trailing_comment, render_markdown(m_trailing_comment), pr_template_text, "seam check id 'R9999' is not registered", trailing_comment_registry
+    )
+
+    mutations = {
+        name: (mutation if len(mutation) == 5 else (*mutation, registration_text))
+        for name, mutation in mutations.items()
+    }
     return mutations
 
 
@@ -381,8 +392,8 @@ def main() -> int:
 
     if args.mutation_verify:
         mutations = _build_mutations(data, md_text, pr_template_text, registration_text)
-        for name, (m_data, m_md, m_pr, expected_error, *registry_override) in mutations.items():
-            mutation_errors = validate(m_data, m_md, m_pr, registry_override[0] if registry_override else registration_text, ROOT)
+        for name, (m_data, m_md, m_pr, expected_error, mutated_registry) in mutations.items():
+            mutation_errors = validate(m_data, m_md, m_pr, mutated_registry, ROOT)
             if not any(expected_error in err for err in mutation_errors):
                 print(f"FAIL: mutation did not produce expected error {expected_error!r}: {name}")
                 return 1

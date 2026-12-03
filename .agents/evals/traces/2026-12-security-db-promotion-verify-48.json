@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-security-db-promotion-verify-48-20261203",
+  "task": "Make promote-security-db.sh verify the full staged security DB bundle (schema, Trivy compatibility, artifact completeness, freshness, OCI blob digest/size) before and after promotion, fail closed, as the next #48 step.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-security-db-promotion-verify-48.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "schemas/security-db-manifest-1.0.schema.json",
+      "scripts/airgap/README.md",
+      "scripts/airgap/lib/fetch-security-db.sh",
+      "scripts/airgap/lib/promote-security-db.sh",
+      "scripts/airgap/lib/verify-security-db-bundle.py",
+      "scripts/airgap/tests/test_security_db_bundle.py",
+      "scripts/test/lib/check-security-db-promotion-verification.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the airgap security DB fetch/promote scripts, added verify-security-db-bundle.py, its manifest schema, bundle self-tests and the R446 check, plus README, lessons-log and CHANGELOGs. Left untouched: the second verifier scripts/verify/security-db-bundle-check.sh (R239), push-security-db.sh, trivy-operator GitOps values, and the live cluster/Harbor."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On origin/main, scripts/airgap/lib/promote-security-db.sh checked only bundle freshness before copying staged/ to promoted/; a staged bundle with a tampered blob, a missing artifact or an incompatible schema would have been promoted and pushed to internal Harbor."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "promote-security-db.sh now runs scripts/airgap/lib/verify-security-db-bundle.py on staged/ before the copy and on promoted/ after it (if ! ...; then exit 1, AIRGAP_SECDB_SIZE_FLOOR_MODE unset, --list matching fetch); a failed post-copy verify quarantines promoted/ to promoted-failed-<UTC>/ without deleting. fetch-security-db.sh records the Trivy pin and OCI created_at/schema_version. R446 pins all of it with 17 mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R446 mutation check, bundle verifier self-tests, shellcheck on the changed scripts, and the full static make test on f5e30c57.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-security-db-promotion-verification.py --mutation-verify -> PASS: R446 promotion verification (17 mutations rejected); verifier OCI/freshness fixtures passed",
+        "test:python3 scripts/airgap/tests/test_security_db_bundle.py -> Ran 11 tests, OK",
+        "lint:shellcheck --severity=warning scripts/airgap/lib/fetch-security-db.sh scripts/airgap/lib/promote-security-db.sh -> rc 0",
+        "test:make test (f5e30c57) -> passed 552 failed 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Promotion-time bundle verification is complete and verified offline; independent reviews passed (Claude Opus on cda71f62 for the Codex-authored parts, Codex on f5e30c57 for the Claude-authored parts). A real fetch -> promote -> Harbor push was not exercised."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within PR scope; #48 stays open for signature/authenticity verification, OSV/VEX intake, Portal freshness display, live Harbor/scanner proof, and reconciling the R239 second verifier."
+    }
+  ]
+}

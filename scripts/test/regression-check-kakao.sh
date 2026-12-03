@@ -1788,6 +1788,11 @@ PYEOF
   check R239 "security DB bundle verifier self-tests provenance and bundle integrity (2026-09-30)" \
     scripts/verify/security-db-bundle-check.sh --self-test
 
+  # narwhal#48: staged DB bundles must pass schema, scanner compatibility, provenance,
+  # OCI blob integrity, and freshness checks before they can enter promoted/.
+  check R446 "security DB promotion verifies staged bundle integrity and provenance (17 mutations)" \
+    python3 scripts/test/lib/check-security-db-promotion-verification.py --mutation-verify
+
   # narwhal#35: Kyverno verify-image-signatures policy configures Cosign public key
   # signature verification, SBOM attestation predicate checking, and tag-compatible Audit scope.
   check R74 "Kyverno verify-image-signatures ClusterPolicy is present and valid (2026-08-25)" \

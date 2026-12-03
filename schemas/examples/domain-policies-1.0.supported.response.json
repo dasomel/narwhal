@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "freshness": {
+    "asOf": "2026-12-04T00:00:00.000Z",
+    "source": "fixture",
+    "cacheAgeSeconds": null
+  },
+  "capability": {
+    "status": "supported",
+    "source": "fixture"
+  },
+  "degraded": false,
+  "items": [
+    {
+      "id": "cluster/fixture-require-labels",
+      "name": "fixture-require-labels",
+      "scope": "cluster",
+      "namespace": null,
+      "enforcement": "Enforce",
+      "ready": true,
+      "state": "unknown",
+      "ruleCount": 1,
+      "title": "Require labels",
+      "description": "Fixture cluster baseline policy.",
+      "category": "Best Practices",
+      "severity": "medium",
+      "resource": {
+        "cluster": "primary",
+        "kind": "ClusterPolicy",
+        "name": "fixture-require-labels"
+      }
+    },
+    {
+      "id": "fixture-team-a/fixture-restrict-registries",
+      "name": "fixture-restrict-registries",
+      "scope": "namespace",
+      "namespace": "fixture-team-a",
+      "enforcement": "Audit",
+      "ready": false,
+      "state": "unknown",
+      "ruleCount": 1,
+      "title": null,
+      "description": null,
+      "category": null,
+      "severity": null,
+      "resource": {
+        "cluster": "primary",
+        "namespace": "fixture-team-a",
+        "kind": "Policy",
+        "name": "fixture-restrict-registries"
+      }
+    }
+  ]
+}

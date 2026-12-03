@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
+import { loadSchema, validateAgainst } from "@/lib/domain/contract-schema.testutil"
 
 // 376-S1 contract (portal/docs/domain-api-policy-permissions.md): own-chain only,
 // no `configured` (other teams' config) and no raw claim lists, 4-state capability.
@@ -32,7 +33,28 @@ beforeEach(() => {
   ] as never)
 })
 
+const permissionsSchema = loadSchema("domain-permissions")
+
 describe("GET /api/domain/permissions", () => {
+  it("serves bodies that validate against the root schema (fixture, live, no-scope partial, 503)", async () => {
+    expect(validateAgainst(permissionsSchema, await (await get("?fixture=true")).json())).toEqual([])
+    expect(validateAgainst(permissionsSchema, await (await get()).json())).toEqual([])
+
+    vi.mocked(auth).mockResolvedValue({ user: { name: "G", email: null, role: "guest" }, groups: ["guest"], teams: [], groupClaimStatus: "no_groups" } as never)
+    const partial = await (await get()).json()
+    expect(partial.capability.status).toBe("partial")
+    expect(validateAgainst(permissionsSchema, partial)).toEqual([])
+
+    vi.mocked(auth).mockResolvedValue(devSession as never)
+    vi.mocked(getNamespaces).mockRejectedValue(new Error("boom"))
+    const res = await get()
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(validateAgainst(permissionsSchema, body)).toEqual([])
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.items).toEqual([])
+  })
+
   it("401s without a session", async () => {
     vi.mocked(auth).mockResolvedValue(null as never)
     expect((await get()).status).toBe(401)

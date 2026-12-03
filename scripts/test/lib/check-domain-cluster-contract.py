@@ -201,7 +201,7 @@ def _cmp_object(
                 errors.append(
                     f"{label}.{field} type differs from TS: schema={sorted(schema_prims or [])} ts={sorted(ts_prims)}"
                 )
-        elif ts_type.endswith("[]"):
+        elif ts_type.endswith("[]") or ts_type.startswith("Array<"):
             if prop.get("type") != "array":
                 errors.append(f"{label}.{field} type differs from TS: TS is an array, schema is not")
         elif not ({"$ref", "const", "enum"} & set(prop)):

@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Added
+
+- Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; documented-but-unenforced rules (OpenBao https in the status view, OTEL endpoint requirement, secure-cookie/trusted-host settings, https for other upstreams) are recorded as `it.todo`. (#359)
+
 ## [1.1.42] - 2026-12-02
 
 ### Changed

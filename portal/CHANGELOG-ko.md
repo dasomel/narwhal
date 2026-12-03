@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### 추가
+
+- 테스트: 오프라인 production 설정 검증 게이트(`src/lib/production-config.test.ts`) 추가. `auth.ts`와 `instrumentation.ts`의 `AUTH_MOCK` 부팅 차단, https 전용 Keycloak issuer, `getExternalK8sApiServer` fail-fast, `validateRuntimeConfig`의 production 필수 시크릿을 각각 개발 환경 대응 케이스 및 유효한 production 케이스와 함께 검증한다. 문서에는 있으나 코드가 강제하지 않는 규칙(상태 화면의 OpenBao https, OTEL 엔드포인트 필수, secure 쿠키/신뢰 호스트 설정, 다른 업스트림의 https)은 `it.todo`로 기록했다. (#359)
+
 ## [1.1.42] - 2026-12-02
 
 ### 변경

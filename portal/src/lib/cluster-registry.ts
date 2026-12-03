@@ -32,11 +32,13 @@
  * decouples claimIdempotencyKey from its Valkey-backed implementation.
  */
 import { readFileSync, writeFileSync } from "fs"
-import { join } from "path"
+import { join, resolve } from "path"
 import { ValidationError } from "./validation"
 import { getK8sBearerToken } from "./k8s-token"
+import { CredentialPathError, assertCredentialPathSyntax, readCredentialFile } from "./cluster-credential-files"
 import {
   type Cluster,
+  type ClusterRegistryIssue,
   type ClusterCredentialRef,
   type ClusterHealthStatus,
   type ClusterPreflightChecks,
@@ -47,6 +49,7 @@ import {
   isClusterEnvironment,
   isClusterProvider,
   isClusterCapabilityStatus,
+  isClusterHealthStatus,
   isValidClusterId,
 } from "@/types/cluster"
 
@@ -61,6 +64,8 @@ export interface ClusterStore {
   list(): Promise<Cluster[]>
   put(cluster: Cluster): Promise<void>
   remove(id: string): Promise<boolean>
+  /** Entries that failed validation at load (excluded from list()); absent for stores that cannot have any. */
+  issues?(): ClusterRegistryIssue[]
 }
 
 interface ClustersFile {
@@ -71,13 +76,58 @@ const CONFIG_PATH = () => join(process.cwd(), "config", "clusters.json")
 
 export class FileClusterStore implements ClusterStore {
   private cache: Cluster[] | null = null
+  private invalid: ClusterRegistryIssue[] = []
+  // Raw invalid entries are written back by persist() so a POST/DELETE never
+  // silently destroys an operator's (broken) declaration. D-INVALID-STICKY: they are
+  // written back marked `invalid: true` + `invalidReason`, and a marked entry stays
+  // invalid on every load until an admin removes the marker by editing the file — an
+  // entry invalid only because of a conflict (e.g. a duplicate env var) must not become
+  // valid later just because the other cluster was removed.
+  private invalidRaw: unknown[] = []
 
+  // D-REGISTRY-LOAD (360-S2): every clusters.json entry goes through
+  // validateClusterRegistration; an invalid one is EXCLUDED (fail closed: the
+  // cluster is unknown, so requests for it get 400) and reported via issues(),
+  // never thrown — one bad entry must not take the Portal down or hide the
+  // valid clusters. Timestamps/status are preserved from the file.
   private load(): Cluster[] {
     if (this.cache) return this.cache
+    this.invalid = []
+    this.invalidRaw = []
     try {
       const raw = readFileSync(CONFIG_PATH(), "utf-8")
       const parsed = JSON.parse(raw) as ClustersFile
-      this.cache = Array.isArray(parsed.clusters) ? parsed.clusters : []
+      const entries: unknown[] = Array.isArray(parsed.clusters) ? parsed.clusters : []
+      const accepted: Cluster[] = []
+      for (const entry of entries) {
+        try {
+          const marked = entry as { invalid?: unknown; invalidReason?: unknown } | null
+          if (marked && typeof marked === "object" && marked.invalid === true) {
+            throw new Error(typeof marked.invalidReason === "string" ? marked.invalidReason : "entry is marked invalid")
+          }
+          const validated = validateClusterRegistration(entry as ClusterRegistrationInput, accepted)
+          const e = entry as Partial<Cluster>
+          accepted.push({
+            ...validated,
+            status: isClusterHealthStatus(e.status) ? e.status : "unknown",
+            registeredAt: typeof e.registeredAt === "string" ? e.registeredAt : validated.registeredAt,
+            updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : validated.updatedAt,
+          })
+        } catch (err) {
+          const id = (entry as { id?: unknown } | null)?.id
+          const issue: ClusterRegistryIssue = {
+            id: typeof id === "string" ? id : null,
+            field: err instanceof ValidationError ? (err.field ?? null) : null,
+            message: (err as Error).message,
+          }
+          this.invalid.push(issue)
+          this.invalidRaw.push(entry !== null && typeof entry === "object" && !Array.isArray(entry)
+            ? { ...(entry as Record<string, unknown>), invalid: true, invalidReason: issue.message }
+            : entry)
+          console.warn(`[cluster-registry] excluded invalid clusters.json entry '${issue.id ?? "?"}': ${issue.message}`)
+        }
+      }
+      this.cache = accepted
     } catch (err) {
       console.warn("[cluster-registry] Could not load config/clusters.json, using empty registry:", (err as Error).message)
       this.cache = []
@@ -85,10 +135,15 @@ export class FileClusterStore implements ClusterStore {
     return this.cache
   }
 
+  issues(): ClusterRegistryIssue[] {
+    this.load()
+    return [...this.invalid]
+  }
+
   private persist(clusters: Cluster[]): void {
     this.cache = clusters
     try {
-      writeFileSync(CONFIG_PATH(), JSON.stringify({ clusters }, null, 2) + "\n", "utf-8")
+      writeFileSync(CONFIG_PATH(), JSON.stringify({ clusters: [...clusters, ...this.invalidRaw] }, null, 2) + "\n", "utf-8")
     } catch (err) {
       // Non-fatal by the same convention cacheSet failure is (src/lib/valkey.ts):
       // the in-memory registry still reflects the change for this process's
@@ -133,17 +188,68 @@ export function getClusterStore(): ClusterStore {
 // cluster-registry.test.ts exercises directly, without touching the filesystem.
 // ---------------------------------------------------------------------------
 
-function assertValidCredentialRef(ref: unknown, field: string): asserts ref is ClusterCredentialRef {
+// D-ENV-ALLOW (360-S2, replaces D-ENV-DENY): a registry entry names env vars the Portal
+// reads, so a denylist always misses one (ARGOCD_TOKEN, APISIX_API_KEY*, LIVE_INGEST_SECRET*
+// were missed) and the value would be sent as a Bearer token to another cluster's API
+// server. A non-primary entry's tokenEnvVar/apiServerEnvVar must therefore match the
+// ALLOWLIST `^K8S_[A-Z0-9_]+$` — the prefix scripts/cluster/13-3-export-narwhal-portal-
+// cluster-credentials.sh already emits (K8S_<ID>_API_SERVER / _SA_TOKEN) — minus the four
+// K8S_* names the Portal itself owns. The primary exemption is the exact pair only, for id
+// "primary": K8S_API_SERVER for apiServerEnvVar and K8S_SA_TOKEN for tokenEnvVar (nothing
+// else is exempt, so a primary entry cannot name NEXTAUTH_SECRET either). Cost: an operator
+// with custom var names renames them to K8S_*. Escape hatch: none by design; a new Portal-
+// owned K8S_* variable must be added to PORTAL_OWNED_K8S_ENV.
+const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/
+const ALLOWED_ENV_RE = /^K8S_[A-Z0-9_]+$/
+const PORTAL_OWNED_K8S_ENV = new Set(["K8S_SA_TOKEN", "K8S_API_SERVER", "K8S_SA_TOKEN_FILE", "K8S_TOKEN_AUDIENCE"])
+const PRIMARY_API_SERVER_ENV = "K8S_API_SERVER"
+const PRIMARY_TOKEN_ENV = "K8S_SA_TOKEN"
+
+export function isAllowedClusterEnvVar(name: string): boolean {
+  return ALLOWED_ENV_RE.test(name) && !PORTAL_OWNED_K8S_ENV.has(name)
+}
+
+function assertEnvVarName(value: unknown, field: string, clusterId: string, primaryName: string): asserts value is string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ValidationError(`${field} is required`, field)
+  }
+  if (!ENV_NAME_RE.test(value)) {
+    throw new ValidationError(`${field} must be an environment variable name (A-Z, 0-9, _)`, field)
+  }
+  if (clusterId === DEFAULT_CLUSTER_ID && value === primaryName) return
+  if (!isAllowedClusterEnvVar(value)) {
+    throw new ValidationError(`${field} must match ${ALLOWED_ENV_RE.source} and not be a Portal-owned variable`, field)
+  }
+}
+
+function assertValidCredentialRef(ref: unknown, field: string, clusterId: string): asserts ref is ClusterCredentialRef {
   if (!ref || typeof ref !== "object") {
     throw new ValidationError(`${field} is required`, field)
   }
   const r = ref as Record<string, unknown>
-  if (typeof r.apiServerEnvVar !== "string" || r.apiServerEnvVar.trim().length === 0) {
-    throw new ValidationError(`${field}.apiServerEnvVar is required`, `${field}.apiServerEnvVar`)
+  assertEnvVarName(r.apiServerEnvVar, `${field}.apiServerEnvVar`, clusterId, PRIMARY_API_SERVER_ENV)
+  if (r.tokenEnvVar === undefined && r.tokenFile === undefined) {
+    throw new ValidationError(`${field}.tokenEnvVar or ${field}.tokenFile is required`, `${field}.tokenEnvVar`)
   }
-  if (typeof r.tokenEnvVar !== "string" || r.tokenEnvVar.trim().length === 0) {
-    throw new ValidationError(`${field}.tokenEnvVar is required`, `${field}.tokenEnvVar`)
+  if (r.tokenEnvVar !== undefined) assertEnvVarName(r.tokenEnvVar, `${field}.tokenEnvVar`, clusterId, PRIMARY_TOKEN_ENV)
+  for (const key of ["tokenFile", "caFile"] as const) {
+    if (r[key] === undefined) continue
+    try {
+      assertCredentialPathSyntax(r[key] as string)
+    } catch (err) {
+      throw new ValidationError(`${field}.${key}: ${(err as Error).message}`, `${field}.${key}`)
+    }
   }
+}
+
+// Only the known ref keys are persisted, so an unvalidated extra field in
+// clusters.json / a POST body can never ride along into the registry.
+function pickCredentialRef(ref: ClusterCredentialRef): ClusterCredentialRef {
+  const out: ClusterCredentialRef = { apiServerEnvVar: ref.apiServerEnvVar }
+  if (ref.tokenEnvVar !== undefined) out.tokenEnvVar = ref.tokenEnvVar
+  if (ref.tokenFile !== undefined) out.tokenFile = ref.tokenFile
+  if (ref.caFile !== undefined) out.caFile = ref.caFile
+  return out
 }
 
 /**
@@ -176,19 +282,28 @@ export function validateClusterRegistration(input: ClusterRegistrationInput, exi
   if (!isClusterProvider(input.provider)) {
     throw new ValidationError("provider must be one of kakao-cloud|aws|gcp|azure|on-prem|other", "provider")
   }
-  assertValidCredentialRef(input.credentialRef, "credentialRef")
+  assertValidCredentialRef(input.credentialRef, "credentialRef", input.id)
 
   if (existing.some((c) => c.id === input.id)) {
     throw new ValidationError(`cluster id '${input.id}' is already registered`, "id")
   }
   const apiServerVar = input.credentialRef.apiServerEnvVar
   const tokenVar = input.credentialRef.tokenEnvVar
+  // Normalized (resolve: collapses `//` and `/./`, strips a trailing slash) before the
+  // duplicate check and before storing, so `a//token` and `a/./token` collide.
+  const normalizedRef = pickCredentialRef(input.credentialRef)
+  if (normalizedRef.tokenFile !== undefined) normalizedRef.tokenFile = resolve(normalizedRef.tokenFile)
+  if (normalizedRef.caFile !== undefined) normalizedRef.caFile = resolve(normalizedRef.caFile)
+  const tokenFile = normalizedRef.tokenFile
   for (const c of existing) {
     if (c.credentialRef.apiServerEnvVar === apiServerVar || c.credentialRef.tokenEnvVar === apiServerVar) {
       throw new ValidationError(`credentialRef.apiServerEnvVar '${apiServerVar}' is already used by cluster '${c.id}'`, "credentialRef.apiServerEnvVar")
     }
-    if (c.credentialRef.tokenEnvVar === tokenVar || c.credentialRef.apiServerEnvVar === tokenVar) {
+    if (tokenVar && (c.credentialRef.tokenEnvVar === tokenVar || c.credentialRef.apiServerEnvVar === tokenVar)) {
       throw new ValidationError(`credentialRef.tokenEnvVar '${tokenVar}' is already used by cluster '${c.id}'`, "credentialRef.tokenEnvVar")
+    }
+    if (tokenFile && c.credentialRef.tokenFile && resolve(c.credentialRef.tokenFile) === tokenFile) {
+      throw new ValidationError(`credentialRef.tokenFile is already used by cluster '${c.id}'`, "credentialRef.tokenFile")
     }
   }
 
@@ -208,7 +323,7 @@ export function validateClusterRegistration(input: ClusterRegistrationInput, exi
     provider: input.provider,
     region: input.region ?? null,
     endpointHint: input.endpointHint ?? null,
-    credentialRef: input.credentialRef,
+    credentialRef: normalizedRef,
     capabilities: { ...DEFAULT_CAPABILITY_PROFILE, ...input.capabilities },
     status: "unknown",
     registeredAt: now,
@@ -270,10 +385,21 @@ export function clusterCacheKey(clusterId: string, resource: string): string {
  * "credentials not configured for this cluster yet" is an expected state for
  * a freshly-registered cluster, not a bug.
  */
-export function resolveClusterCredentials(cluster: Cluster): { apiServer: string; token: string } | null {
+export function resolveClusterCredentials(cluster: Cluster): { apiServer: string; token: string; ca?: string } | null {
   const apiServer = process.env[cluster.credentialRef.apiServerEnvVar]
   if (!apiServer) return null
-  return { apiServer, token: resolveToken(cluster.credentialRef) }
+  let ca: string | undefined
+  if (cluster.credentialRef.caFile) {
+    // A declared CA that cannot be read must not degrade to the system trust store.
+    try {
+      ca = readCredentialFile(cluster.credentialRef.caFile, "ca")
+    } catch (err) {
+      console.warn(`[cluster-registry] cluster '${cluster.id}' caFile unusable:`, (err as Error).message)
+      return null
+    }
+    if (ca.trim().length === 0) return null
+  }
+  return { apiServer, token: resolveToken(cluster.credentialRef), ...(ca ? { ca } : {}) }
 }
 
 // The in-cluster pair (K8S_API_SERVER + K8S_SA_TOKEN) is owned by k8s-token.ts:
@@ -287,6 +413,19 @@ const IN_CLUSTER_API_SERVER_ENV_VAR = "K8S_API_SERVER"
 const IN_CLUSTER_TOKEN_ENV_VAR = "K8S_SA_TOKEN"
 
 function resolveToken(ref: Cluster["credentialRef"]): string {
+  // D-CRED-FILES: a token file wins over the env var and is read on EVERY call (rotation
+  // without restart). An unreadable file yields "" (never a fallback to the env var), which
+  // resolveClusterTarget reports as "credential token is missing".
+  if (ref.tokenFile) {
+    try {
+      return readCredentialFile(ref.tokenFile).trim()
+    } catch (err) {
+      if (!(err instanceof CredentialPathError)) throw err
+      console.warn("[cluster-registry] tokenFile unusable:", err.message)
+      return ""
+    }
+  }
+  if (!ref.tokenEnvVar) return ""
   const inCluster = ref.apiServerEnvVar === IN_CLUSTER_API_SERVER_ENV_VAR && ref.tokenEnvVar === IN_CLUSTER_TOKEN_ENV_VAR
   if (!inCluster) return process.env[ref.tokenEnvVar] ?? ""
   try {
@@ -308,6 +447,11 @@ export async function listClusters(store: ClusterStore = getClusterStore()): Pro
   return store.list()
 }
 
+/** Entries dropped from the registry at load because they failed validation (health errors). */
+export function listClusterIssues(store: ClusterStore = getClusterStore()): ClusterRegistryIssue[] {
+  return store.issues?.() ?? []
+}
+
 export async function getCluster(id: string, store: ClusterStore = getClusterStore()): Promise<Cluster | null> {
   const all = await store.list()
   return all.find((c) => c.id === id) ?? null
@@ -318,6 +462,11 @@ export async function registerCluster(
   store: ClusterStore = getClusterStore(),
 ): Promise<Cluster> {
   const existing = await store.list()
+  // A preserved-invalid entry still owns its id: re-using it would shadow the operator's
+  // declaration and, once it is repaired, produce a duplicate.
+  if (typeof input.id === "string" && store.issues?.().some((i) => i.id === input.id)) {
+    throw new ValidationError(`cluster id '${input.id}' is already declared in clusters.json (invalid entry)`, "id")
+  }
   const cluster = validateClusterRegistration(input, existing)
   await store.put(cluster)
   return cluster

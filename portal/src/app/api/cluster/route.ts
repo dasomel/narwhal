@@ -3,6 +3,7 @@ import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { cacheGetWithMeta, cacheSet } from "@/lib/valkey"
 import { getCluster, resolveClusterCredentials, clusterCacheKey, DEFAULT_CLUSTER_ID } from "@/lib/cluster-registry"
+import { isValidClusterId } from "@/types/cluster"
 import { K8sClusterContextError } from "@/lib/k8s-client"
 import { getEffectiveScope, namespaceVisible, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 
@@ -134,6 +135,9 @@ export async function GET(request: NextRequest) {
   // pair directly and are NOT migrated by this pass (see portal#21 tracking
   // comment); this route is the one named in the issue's own triage.
   const clusterId = request.nextUrl.searchParams.get("cluster_id") ?? DEFAULT_CLUSTER_ID
+  if (!isValidClusterId(clusterId)) {
+    return NextResponse.json({ error: "ValidationError", message: "cluster_id is not a valid cluster id", field: "cluster_id" }, { status: 400 })
+  }
   const cluster = await getCluster(clusterId)
   if (!cluster) {
     return NextResponse.json({ error: "ValidationError", message: `cluster '${clusterId}' is not registered`, field: "cluster_id" }, { status: 400 })
@@ -314,7 +318,7 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     if (err instanceof K8sClusterContextError) {
       return err.status === 400
-        ? NextResponse.json({ error: "ValidationError", message: `cluster '${clusterId}' is not registered`, field: "cluster_id" }, { status: 400 })
+        ? NextResponse.json({ error: "ValidationError", message: err.kind === "malformed" ? "cluster_id is not a valid cluster id" : `cluster '${clusterId}' is not registered`, field: "cluster_id" }, { status: 400 })
         : NextResponse.json({ error: "cluster credentials are not configured", cluster_id: clusterId }, { status: 503 })
     }
     console.error("[api/cluster]", err)

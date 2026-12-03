@@ -191,6 +191,9 @@ export const cacheKeys = {
   governanceDoraV2: (scopeFingerprint: string) => join("governance", "dora", "v2", scopeFingerprint),
   governanceScorecard: (scopeFingerprint: string) => join("governance", "scorecard", scopeFingerprint),
 
+  // 376-S1: scope-filtered domain policy projection — value differs per caller scope.
+  domainPolicies: (scopeFingerprint: string) => join("domain", "policies", "v1", scopeFingerprint),
+
   eventsTimeline: (scopeFingerprint: string) => join("events", "timeline", scopeFingerprint),
 
   falcoEvents: (priority: string | undefined, sinceMinutes: number, limit: number) =>
@@ -547,6 +550,18 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     invalidationPatterns: ["governance:scorecard:*"],
     cachesPartial: false,
     securitySensitive: true,
+  },
+  "domain:policies": {
+    example: "domain:policies:v1:{scopeFingerprint}",
+    dimensions: ["scope"],
+    ttlSeconds: 30,
+    owner: "src/app/api/domain/policies/route.ts",
+    invalidation: "prefix purge on IAM or namespace changes; policy data expires after 30 seconds",
+    invalidationTriggers: ["iam.changed", "namespace.changed"],
+    invalidationPatterns: ["domain:policies:v1:*"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note: "Policy list is filtered to the caller's effective namespaces; cluster-scoped policies are cluster-admin only.",
   },
   "events:timeline": {
     example: "events:timeline:{scopeFingerprint}",
@@ -1269,6 +1284,7 @@ export const BUILDER_CHECKS: Record<keyof typeof cacheKeys, BuilderCheck> = {
   governanceDoraV2: { registryKey: "governance:dora:v2", ttlSeconds: 120, args: ["fp-1"], dimensionArgIndex: { scope: 0 } },
   governanceScorecard: { registryKey: "governance:scorecard", ttlSeconds: 30, args: ["fp-1"], dimensionArgIndex: { scope: 0 } },
 
+  domainPolicies: { registryKey: "domain:policies", ttlSeconds: 30, args: ["fp-1"], dimensionArgIndex: { scope: 0 } },
   eventsTimeline: { registryKey: "events:timeline", ttlSeconds: 15, args: ["fp-1"], dimensionArgIndex: { scope: 0 } },
 
   falcoEvents: { registryKey: "falco:events", ttlSeconds: 30, args: ["Critical", 60, 100], dimensionArgIndex: { query: 0 } },

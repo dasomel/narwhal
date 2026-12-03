@@ -1,0 +1,161 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { NextRequest, NextResponse } from "next/server"
+import type { KyvernoPolicy } from "@/lib/k8s-client"
+
+// 376-S1 contract (portal/docs/domain-api-policy-permissions.md): auth required;
+// non-admins see only namespaced policies in their scope; no raw Kyverno field;
+// cache key carries the scope fingerprint; ?fixture=true needs no cluster.
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
+vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
+vi.mock("@/lib/k8s-client", () => ({ getKyvernoPolicies: vi.fn() }))
+vi.mock("@/lib/scope", () => ({
+  requireEffectiveScope: vi.fn(),
+  withScopeHeader: <T>(r: T) => r,
+}))
+
+const { auth } = await import("@/lib/auth")
+const { cacheGet, cacheSet } = await import("@/lib/valkey")
+const { getKyvernoPolicies } = await import("@/lib/k8s-client")
+const { requireEffectiveScope } = await import("@/lib/scope")
+const { GET } = await import("./route")
+
+function raw(name: string, namespace: string | null): KyvernoPolicy {
+  return {
+    name,
+    namespace,
+    scope: namespace ? "namespace" : "cluster",
+    background: true,
+    validationFailureAction: "Enforce",
+    effectiveEnforcement: "Enforce",
+    specSha256: "deadbeef",
+    hasOverrides: true,
+    hasValidateOrVerifyRules: true,
+    ready: true,
+    rulesCount: 2,
+    rules: [
+      { name: "r1", type: "validate", message: "secret-rule-message", failureAction: "Enforce", matchKinds: ["Pod"], excludeKinds: [], excludeNamespaces: ["tenant-b-hidden"] },
+    ],
+    title: "T",
+    description: "D",
+    category: "C",
+    severity: "high",
+  } as KyvernoPolicy
+}
+
+const INVENTORY = [raw("baseline", null), raw("team-a-pol", "team-a"), raw("team-b-pol", "team-b")]
+
+const adminScope = { all: true, namespaces: new Set<string>(), fingerprint: "fp-admin" }
+const teamAScope = { all: false, namespaces: new Set(["team-a"]), fingerprint: "fp-team-a" }
+const teamBScope = { all: false, namespaces: new Set(["team-b"]), fingerprint: "fp-team-b" }
+
+const store = new Map<string, unknown>()
+const get = (qs = "") => GET(new NextRequest(`http://localhost/api/domain/policies${qs}`))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  store.clear()
+  vi.mocked(auth).mockResolvedValue({ groups: ["developer"], teams: ["team-a"], user: { role: "developer" } } as never)
+  vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: teamAScope } as never)
+  vi.mocked(getKyvernoPolicies).mockResolvedValue(INVENTORY)
+  vi.mocked(cacheGet).mockImplementation(async (k: string) => store.get(k) ?? null)
+  vi.mocked(cacheSet).mockImplementation(async (k: string, v: unknown) => {
+    store.set(k, v)
+  })
+})
+
+describe("GET /api/domain/policies", () => {
+  it("401s without a session and 403s a caller with no effective scope", async () => {
+    vi.mocked(auth).mockResolvedValue(null as never)
+    expect((await get()).status).toBe(401)
+    expect(getKyvernoPolicies).not.toHaveBeenCalled()
+
+    vi.mocked(auth).mockResolvedValue({ groups: [], teams: [] } as never)
+    vi.mocked(requireEffectiveScope).mockResolvedValue({
+      denied: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    } as never)
+    expect((await get()).status).toBe(403)
+    expect(getKyvernoPolicies).not.toHaveBeenCalled()
+  })
+
+  it("returns the shared envelope with a supported capability", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    const body = await (await get()).json()
+    expect(body.schemaVersion).toBe("1.0")
+    expect(body.capability).toEqual({ status: "supported", source: "live-probe" })
+    expect(body.degraded).toBe(false)
+    expect(body.freshness.source).toBe("live-probe")
+    expect(body.items.map((i: { id: string }) => i.id)).toEqual(["cluster/baseline", "team-a/team-a-pol", "team-b/team-b-pol"])
+  })
+
+  it("leaks no raw Kubernetes/Kyverno field or value", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    const text = JSON.stringify(await (await get()).json())
+    for (const forbidden of ["specSha256", "excludeNamespaces", "matchKinds", "excludeKinds", "rules\"", "background", "hasOverrides", "effectiveEnforcement", "secret-rule-message", "tenant-b-hidden", "deadbeef"]) {
+      expect(text).not.toContain(forbidden)
+    }
+    const body = JSON.parse(text)
+    expect(Object.keys(body.items[1]).sort()).toEqual(
+      ["category", "description", "enforcement", "id", "name", "namespace", "ready", "resource", "ruleCount", "scope", "severity", "state", "title"],
+    )
+  })
+
+  it("cross-tenant: a team-a caller never sees team-b or cluster-scoped policies", async () => {
+    const body = await (await get()).json()
+    expect(body.items.map((i: { id: string }) => i.id)).toEqual(["team-a/team-a-pol"])
+    expect(JSON.stringify(body)).not.toContain("team-b")
+  })
+
+  it("cross-tenant: cached output for one scope is never served to another scope", async () => {
+    await get() // team-a populates the cache
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: teamBScope } as never)
+    const body = await (await get()).json()
+    expect(body.items.map((i: { id: string }) => i.id)).toEqual(["team-b/team-b-pol"])
+    expect(body.freshness.source).not.toBe("cache")
+    const keys = vi.mocked(cacheSet).mock.calls.map((c) => c[0])
+    expect(keys).toEqual(["domain:policies:v1:fp-team-a", "domain:policies:v1:fp-team-b"])
+  })
+
+  it("serves a repeat request from cache with cache freshness", async () => {
+    await get()
+    const body = await (await get()).json()
+    expect(body.capability.source).toBe("cache")
+    expect(body.freshness.source).toBe("cache")
+    expect(typeof body.freshness.cacheAgeSeconds).toBe("number")
+    expect(getKyvernoPolicies).toHaveBeenCalledTimes(1)
+  })
+
+  it("degrades to unavailable (and caches nothing) when the policy inventory is empty", async () => {
+    vi.mocked(getKyvernoPolicies).mockResolvedValue([])
+    const body = await (await get()).json()
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.degraded).toBe(true)
+    expect(body.items).toEqual([])
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("?fixture=true needs no cluster or cache and is stamped fixture", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    const body = await (await get("?fixture=true")).json()
+    expect(getKyvernoPolicies).not.toHaveBeenCalled()
+    expect(cacheGet).not.toHaveBeenCalled()
+    expect(body.freshness.source).toBe("fixture")
+    expect(body.capability).toEqual({ status: "supported", source: "fixture" })
+    expect(body.items.map((i: { id: string }) => i.id)).toEqual([
+      "cluster/fixture-require-labels",
+      "fixture-team-a/fixture-restrict-registries",
+    ])
+  })
+
+  it("?fixture=true is still scope-filtered, so it cannot show more than the live path", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({
+      scope: { all: false, namespaces: new Set(["fixture-team-a"]), fingerprint: "fp-f" },
+    } as never)
+    const body = await (await get("?fixture=true")).json()
+    expect(body.items.map((i: { id: string }) => i.id)).toEqual(["fixture-team-a/fixture-restrict-registries"])
+  })
+
+  it("echoes X-Correlation-Id", async () => {
+    const res = await GET(new NextRequest("http://localhost/api/domain/policies", { headers: { "x-correlation-id": "corr-9" } }))
+    expect((await res.json()).correlationId).toBe("corr-9")
+  })
+})

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-ci-tool-cooling-hardening-164-20261203",
+  "task": "Close the remaining CI tool cooling-gate bypasses that independent review found after #901 (#164): pip hash forms and upload time, pip -r/-c/index options, npm aliases, npm name/resolved validation.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ci-tool-cooling-hardening-164.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/ci/check-ci-tool-cooling.py",
+      "scripts/ci/tests/test_check_ci_tool_cooling.py",
+      "scripts/test/lib/check-ci-tool-cooling-policy.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed only the CI tool cooling guard scripts/ci/check-ci-tool-cooling.py, its unit tests scripts/ci/tests/test_check_ci_tool_cooling.py, the R445 policy check scripts/test/lib/check-ci-tool-cooling-policy.py, docs/common/supply-chain-policy.md and both CHANGELOGs. Left untouched: .github/workflows/research-evidence-backfill.yml (OpenForge-owned template), portal/ lockfile cooling, and the live cluster."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Independent review of #901 reproduced bypasses in scripts/ci/check-ci-tool-cooling.py: pip used the first hash's upload time instead of the latest among pinned hashes, accepted -r/-c/--index-url lines, missed the space-separated `--hash X` form, and npm aliases were looked up by alias instead of real package name with no check that resolved points at the registry."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "scripts/ci/check-ci-tool-cooling.py now tokenizes pip lines with shlex (both --hash forms, sha256 only), takes the latest upload time among pinned hashes, rejects -r/-c/index options, fails closed on a missing upload time or unmatched hash, resolves npm aliases by real name, and requires a string name and a registry resolved URL. R445 grew to 21 mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "CI helper unit suite, R445 policy mutations, the cooling guard against HEAD, and the full static make test on efcf5d72.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/ci/tests -> Ran 135 tests, OK",
+        "test:python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify -> PASS: R445 CI tool cooling policy + 21 mutations rejected",
+        "ci:python3 scripts/ci/check-ci-tool-cooling.py --base HEAD -> ci tool cooling: no CI tool lockfile change",
+        "test:make test (efcf5d72) -> passed 551 failed 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The review-found cooling-gate bypasses are closed and verified offline; an independent Claude Opus review passed efcf5d72. Live Dependabot lockfile deltas on a GitHub runner remain with CI."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within PR scope; LOW follow-ups (npm entry without resolved skips the URL check; a marker starting with '-' is rejected) and the remaining #164 items stay open."
+    }
+  ]
+}

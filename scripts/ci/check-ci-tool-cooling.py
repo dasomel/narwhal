@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -30,10 +31,21 @@ PIP_REQUIREMENTS = ".github/requirements/research-evidence.txt"
 COOLING_EXCEPTIONS: dict[tuple[str, str, str], str] = {}
 
 PIP_PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?==([^\s;\\]+)")
+SHA256_HEX_RE = re.compile(r"^[a-f0-9]{64}$")
 
 
 def normalize_pip_name(name: str) -> str:
   return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _validate_npm_resolved(entry_id: str, name: str, version: str, meta: dict) -> None:
+  if "resolved" not in meta:
+    return
+  resolved = meta.get("resolved")
+  basename = name.rsplit("/", 1)[-1]
+  expected = f"https://registry.npmjs.org/{name}/-/{basename}-{version}.tgz"
+  if not isinstance(resolved, str) or resolved != expected:
+    raise ValueError(f"npm lockfile entry {entry_id!r} resolved {resolved!r} does not match {expected!r}")
 
 
 def parse_npm_lockfile(content: str) -> set[tuple[str, str, str]]:
@@ -52,10 +64,18 @@ def parse_npm_lockfile(content: str) -> set[tuple[str, str, str]]:
         continue
       if "node_modules/" not in key:
         continue
-      name = key.rsplit("node_modules/", 1)[1]
+      if "name" in meta:
+        raw_name = meta["name"]
+        if not isinstance(raw_name, str) or not raw_name:
+          raise ValueError(f"npm lockfile entry {key!r} has non-string or empty name: {raw_name!r}")
+        name = raw_name
+      else:
+        name = key.rsplit("node_modules/", 1)[1]
       version = meta.get("version")
-      if isinstance(name, str) and name and isinstance(version, str) and version:
-        packages.add(("npm", name, version))
+      if not isinstance(version, str) or not version:
+        raise ValueError(f"npm lockfile entry {key!r} has missing or invalid version: {version!r}")
+      _validate_npm_resolved(key, name, version, meta)
+      packages.add(("npm", name, version))
     return packages
   deps = data.get("dependencies")
   if isinstance(deps, dict):
@@ -65,6 +85,7 @@ def parse_npm_lockfile(content: str) -> set[tuple[str, str, str]]:
           continue
         version = meta.get("version")
         if isinstance(version, str) and version:
+          _validate_npm_resolved(name, name, version, meta)
           packages.add(("npm", name, version))
         nested = meta.get("dependencies")
         if isinstance(nested, dict):
@@ -73,8 +94,41 @@ def parse_npm_lockfile(content: str) -> set[tuple[str, str, str]]:
   return packages
 
 
-def parse_pip_requirements(content: str) -> set[tuple[str, str, str]]:
-  packages: set[tuple[str, str, str]] = set()
+def extract_pip_hashes(line: str) -> tuple[str, ...]:
+  cleaned = re.sub(r"(?:^|\s)#.*$", "", line).strip()
+  tokens = shlex.split(cleaned, comments=False)
+  parsed: list[str] = []
+  idx = 1
+  while idx < len(tokens):
+    tok = tokens[idx]
+    if tok == "--hash":
+      if idx + 1 >= len(tokens):
+        raise ValueError(f"pip requirement --hash missing value: {line}")
+      hash_spec = tokens[idx + 1]
+      idx += 2
+    elif tok.startswith("--hash="):
+      hash_spec = tok[len("--hash="):]
+      idx += 1
+    elif tok.startswith("-"):
+      raise ValueError(f"unsupported pip option {tok!r} in requirement: {line}")
+    else:
+      idx += 1
+      continue
+
+    if ":" not in hash_spec:
+      raise ValueError(f"invalid pip hash specification {hash_spec!r}: {line}")
+    algo, digest = hash_spec.split(":", 1)
+    if algo.lower() != "sha256":
+      raise ValueError(f"unsupported pip hash algorithm {algo!r} (only sha256 is allowed): {line}")
+    digest_lower = digest.lower()
+    if not SHA256_HEX_RE.fullmatch(digest_lower):
+      raise ValueError(f"invalid sha256 digest in pip requirement: {line}")
+    parsed.append(digest_lower)
+  return tuple(sorted(set(parsed)))
+
+
+def parse_pip_requirements(content: str) -> set[tuple[str, str, str, tuple[str, ...]]]:
+  packages: set[tuple[str, str, str, tuple[str, ...]]] = set()
   if not content.strip():
     return packages
   joined_lines: list[str] = []
@@ -83,7 +137,7 @@ def parse_pip_requirements(content: str) -> set[tuple[str, str, str]]:
     stripped = raw.strip()
     if not stripped or stripped.startswith("#"):
       if buf:
-        joined_lines.append(buf)
+        joined_lines.append(buf.strip())
         buf = ""
       continue
     if stripped.endswith("\\"):
@@ -96,12 +150,17 @@ def parse_pip_requirements(content: str) -> set[tuple[str, str, str]]:
     joined_lines.append(buf.strip())
 
   for line in joined_lines:
-    if line.startswith(("-", "#")):
+    if line.startswith("-"):
+      raise ValueError(f"pip requirement options and includes are not allowed: {line}")
+    if line.startswith("#"):
       continue
     m = PIP_PIN_RE.match(line)
     if not m:
       raise ValueError(f"unpinned or unparsable pip requirement line: {line}")
-    packages.add(("pip", normalize_pip_name(m.group(1)), m.group(2)))
+    hashes = extract_pip_hashes(line)
+    if not hashes:
+      raise ValueError(f"pip requirement has no sha256 hash: {line}")
+    packages.add(("pip", normalize_pip_name(m.group(1)), m.group(2), hashes))
   return packages
 
 
@@ -156,6 +215,7 @@ def lookup_release_time(
   version: str,
   metadata: dict | None,
   cache: dict[tuple[str, str], dict],
+  hashes: tuple[str, ...] = (),
 ) -> datetime:
   if metadata is not None:
     eco_map = metadata.get(ecosystem, {})
@@ -184,20 +244,34 @@ def lookup_release_time(
     return parse_iso_utc(raw)
 
   releases = data.get("releases") or {}
-  files = releases.get(version) or []
-  timestamps = [
-    parse_iso_utc(entry["upload_time_iso_8601"])
-    for entry in files
-    if isinstance(entry, dict) and isinstance(entry.get("upload_time_iso_8601"), str) and entry["upload_time_iso_8601"].strip()
-  ]
-  if not timestamps:
-    raise KeyError(f"release time not found on PyPI for {name}=={version}")
-  return min(timestamps)
+  files = releases.get(version)
+  if not isinstance(files, list):
+    raise KeyError(f"release files not found on PyPI for {name}=={version}")
+  expected_hashes = {h.lower() for h in hashes}
+  matched_files: list[dict] = []
+  matched_hashes: set[str] = set()
+  for entry in files:
+    if not isinstance(entry, dict):
+      continue
+    digests = entry.get("digests")
+    sha256 = digests.get("sha256") if isinstance(digests, dict) else None
+    if isinstance(sha256, str) and sha256.lower() in expected_hashes:
+      matched_files.append(entry)
+      matched_hashes.add(sha256.lower())
+  if not matched_files or not expected_hashes.issubset(matched_hashes):
+    raise KeyError(f"pinned release file not found on PyPI for {name}=={version}")
+  timestamps: list[datetime] = []
+  for entry in matched_files:
+    raw_ts = entry.get("upload_time_iso_8601")
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+      raise ValueError(f"missing upload_time_iso_8601 on pinned PyPI file for {name}=={version}")
+    timestamps.append(parse_iso_utc(raw_ts))
+  return max(timestamps)
 
 
 def evaluate_delta(
-  base_entries: set[tuple[str, str, str]],
-  current_entries: set[tuple[str, str, str]],
+  base_entries: set[tuple],
+  current_entries: set[tuple],
   cooling_days: int = DEFAULT_COOLING_DAYS,
   metadata: dict | None = None,
   now: datetime | None = None,
@@ -215,7 +289,9 @@ def evaluate_delta(
   cache: dict[tuple[str, str], dict] = {}
   violations: list[str] = []
 
-  for eco, name, version in delta:
+  for item in delta:
+    eco, name, version = item[:3]
+    hashes = item[3] if len(item) > 3 else ()
     pkg_key = (eco, name, version)
     label = f"{eco}:{name}@{version}"
     if pkg_key in exempt_map:
@@ -227,7 +303,7 @@ def evaluate_delta(
       continue
 
     try:
-      pub_dt = lookup_release_time(eco, name, version, metadata, cache)
+      pub_dt = lookup_release_time(eco, name, version, metadata, cache, hashes)
     except (KeyError, ValueError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
       violations.append(f"{label}: failed to verify release age: {exc}")
       continue

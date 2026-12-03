@@ -9,6 +9,7 @@
 
 ## [Unreleased]
 
+- pip 해시 변경(`--hash` 공백·등호 토큰화, sha256 전용 강제, `upload_time_iso_8601` 누락 시 fail-closed)·requirements 포함/옵션 우회, 최신 PyPI 파일 업로드, npm alias 이름 및 `resolved` 타르볼 URL 불일치 처리를 막도록 CI 도구 쿨링 검사를 강화했다(#164).
 - **기계 판독형 Narwhal→Portal 기능 정합성 매트릭스 및 advisory CI 검사 추가 (#369, R448):** 실측 저장소 상태 기반의 단일 원본 `docs/common/portal-capability-matrix.json`(기능 40건, 기존 seam R55/R77/R78/R117/R211/R216, `portal/src/lib/domain/*.ts` 10개 모듈, `cluster-registry`, 이관된 Portal 이슈 `#356`–`#382` 포함), 자동 생성 뷰 `docs/common/portal-capability-matrix.md`, 정적 검증기 `scripts/test/lib/check-portal-capability-matrix.py`(R448, 변이 10건 거부), `.github/pull_request_template.md` advisory 체크리스트 항목을 추가했다. 실측 상태는 implemented 11건, partial 25건, missing 1건, not-applicable 1건, blocked-by-narwhal 2건이다.
 - **플랫폼 릴리스 중복 태그 차단 및 R443 정적 검사 강화 (#877):** 기존 태그 릴리스를 덮어쓰는(`updateRelease`) `softprops/action-gh-release`(`v3.0.4`) 실행 전에 `.github/workflows/release.yml`이 `set -euo pipefail` 아래 `gh api --paginate`로 기존 릴리스(초안 포함) 여부를 조회해 존재 시 `exit 1`로 실패하도록 보강하고, `docs/common/release-policy.md`의 changelog 헤더 문구를 `headed exactly`에서 `begins with`로 고치고 중복 차단 절차를 문서화했으며, `R443`(`scripts/test/lib/check-release-fail-closed.py`, 변이 9건)이 YAML 파싱으로 `tags == ['v*']` 및 단계 순서를 고정하고 빈 노트·중복 차단 블록 전체를 정규식으로 검증하며 잘못 명명된 변이 이름을 바로잡았다.
 - **kubeadm static Pod 매니페스트 파일명 inventory 고정 (#114, R447):** 노드 SHA-256 검증기는 문서화된 control-plane basename 다섯 개만 허용하고 expected-hash의 미등록 이름을 거부한다. 허용 목록과 enforcement를 오프라인 회귀 검사로 고정했다.

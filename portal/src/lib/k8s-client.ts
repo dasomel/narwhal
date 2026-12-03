@@ -3,6 +3,8 @@ import { cacheKeys, cacheTtl } from "./cache-keys"
 import { K8S_RECOMMENDED_KERNEL_PARAMS } from "./kernel-params"
 import { assertK8sName, assertK8sNamespace, assertK8sNodeName, safeK8sSegment } from "./validation"
 import { getK8sApiServer } from "./config"
+import { getCluster, resolveClusterCredentials } from "./cluster-registry"
+import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
 import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
 import { fetchWithPolicy, readJsonWithPolicy, type RetryOptions } from "./http-client"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
@@ -42,15 +44,86 @@ export class K8sCredentialError extends K8sHttpError {
   }
 }
 
-async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOptions): Promise<T> {
+// D-CLUSTER-ERR (360-S1): a cluster the request names but the portal cannot talk to is
+// a typed, NON-HTTP error — deliberately not a K8sHttpError, so listBounded's 410/5xx
+// handling and every `instanceof K8sHttpError` catch keep treating only real upstream
+// responses as upstream. Routes map `status` directly: 400 = the id is not a registered
+// cluster (caller error), 503 = registered but its credentials/endpoint are not usable
+// (operator error). Messages carry the cluster id only — never env var names or values.
+// Cost: callers that swallow all errors must rethrow this one (getNamespaces does).
+// Escape hatch: none intended; falling back to the primary cluster is the leak this
+// type exists to prevent.
+export type K8sClusterErrorKind = "unknown" | "unconfigured"
+
+export class K8sClusterContextError extends Error {
+  readonly status: 400 | 503
+  constructor(public readonly kind: K8sClusterErrorKind, public readonly clusterId: string, detail: string) {
+    super(`K8s cluster '${clusterId}': ${detail}`)
+    this.name = "K8sClusterContextError"
+    this.status = kind === "unknown" ? 400 : 503
+  }
+}
+
+interface K8sTarget {
+  apiServer: string
+  authHeaders: () => Record<string, string>
+  /** Called once after a 401 so a rotated token is re-read; absent when the credential is static. */
+  onUnauthorized?: () => void
+}
+
+function isDefaultCluster(clusterId: string | undefined): boolean {
+  return clusterId === undefined || clusterId === DEFAULT_CLUSTER_ID
+}
+
+// The pre-360 behavior, untouched: process-global API server + projected token file.
+function defaultTarget(): K8sTarget {
   const apiServer = getK8sApiServer()
+  return { apiServer, authHeaders: () => authHeaders(apiServer), onUnauthorized: invalidateK8sBearerToken }
+}
+
+// D-CLUSTER-RESOLVE (360-S1): resolution fails closed at every step and never falls back
+// to defaultTarget(). Reason: a silent fallback would send cluster B's request (and the
+// primary SA token) to cluster A. Credentials are re-read from the registry's refs on
+// every call, so rotating one cluster's env/secret never touches another. Cost: one
+// registry lookup per call (FileClusterStore caches the file). Token + HTTPS are
+// mandatory in production; plain http:// is accepted only outside production so local
+// mock API servers work. File-mounted token/CA refs are slice S2, not here.
+async function resolveClusterTarget(clusterId: string): Promise<K8sTarget> {
+  if (!isValidClusterId(clusterId)) {
+    throw new K8sClusterContextError("unknown", clusterId, "not a valid cluster id")
+  }
+  const cluster = await getCluster(clusterId)
+  if (!cluster) throw new K8sClusterContextError("unknown", clusterId, "not registered")
+  const credentials = resolveClusterCredentials(cluster)
+  if (!credentials) throw new K8sClusterContextError("unconfigured", clusterId, "API server is not configured")
+  if (credentials.token.length === 0) {
+    throw new K8sClusterContextError("unconfigured", clusterId, "credential token is missing")
+  }
+  if (process.env.NODE_ENV === "production" && !credentials.apiServer.startsWith("https://")) {
+    throw new K8sClusterContextError("unconfigured", clusterId, "API server must use https:// in production")
+  }
+  const headers = { Authorization: `Bearer ${credentials.token}` }
+  return { apiServer: credentials.apiServer, authHeaders: () => headers }
+}
+
+// Throws the typed error for a non-default cluster that cannot be resolved; a no-op for the
+// default. Callers that read a cache BEFORE k8sFetch use it so a de-registered or
+// unconfigured cluster can never be answered from a stale entry.
+async function assertClusterResolvable(clusterId: string | undefined): Promise<void> {
+  if (!isDefaultCluster(clusterId)) await resolveClusterTarget(clusterId as string)
+}
+
+// `clusterId` is the lowest-layer cluster selector (360-S1). Absent or DEFAULT_CLUSTER_ID
+// keeps the exact global behavior, so the ~55 existing call sites are unchanged.
+async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOptions, clusterId?: string): Promise<T> {
+  const target = isDefaultCluster(clusterId) ? defaultTarget() : await resolveClusterTarget(clusterId as string)
   const headers: Record<string, string> = {
     Accept: "application/json",
     "Content-Type": "application/json",
-    ...authHeaders(apiServer),
+    ...target.authHeaders(),
     ...(init?.headers as Record<string, string> | undefined),
   }
-  const url = `${apiServer}${path}`
+  const url = `${target.apiServer}${path}`
   // Large cluster list pages can exceed the shared client's short default.
   const request = (requestHeaders: Record<string, string>) => fetchWithPolicy(
     url,
@@ -58,11 +131,11 @@ async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOption
     { ...K8S_POLICY, ...(retry ? { retry } : {}), timeoutMs: 60_000 },
   )
   let res = await request(headers)
-  if (res.status === 401) {
+  if (res.status === 401 && target.onUnauthorized) {
     // Cached token may have rotated or expired underneath us — re-read the
     // projected token file once and retry before giving up.
-    invalidateK8sBearerToken()
-    res = await request({ ...headers, ...authHeaders(apiServer) })
+    target.onUnauthorized()
+    res = await request({ ...headers, ...target.authHeaders() })
   }
   if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, path)
   if (!res.ok) throw new K8sHttpError(res.status, path)
@@ -142,6 +215,8 @@ export interface ListBoundedOptions {
    * "error") instead of throwing. Off by default. A failure on page 1 still throws.
    */
   partialOnError?: boolean
+  /** 360-S1: registered cluster to list against; absent = DEFAULT_CLUSTER_ID (global behavior). */
+  clusterId?: string
 }
 
 export const DEFAULT_LIST_LIMIT = 500
@@ -187,7 +262,7 @@ export async function listBounded<T>(path: string, opts: ListBoundedOptions = {}
 
       const sep = path.includes("?") ? "&" : "?"
       try {
-        const data = await k8sFetch<K8sListResponse<T>>(`${path}${sep}${params.toString()}`, undefined, opts.pageRetry)
+        const data = await k8sFetch<K8sListResponse<T>>(`${path}${sep}${params.toString()}`, undefined, opts.pageRetry, opts.clusterId)
         if (!data || !Array.isArray(data.items) || data.items.length > limit
           || (data.metadata !== undefined && (data.metadata === null || typeof data.metadata !== "object" || Array.isArray(data.metadata)))
           || (data.metadata?.continue !== undefined && typeof data.metadata.continue !== "string")) {
@@ -411,11 +486,19 @@ function toNamespaceInfo(i: RawNamespace): NamespaceInfo {
   }
 }
 
-export async function getNamespaces(): Promise<NamespaceInfo[]> {
-  const cached = await cacheGet<NamespaceInfo[]>(cacheKeys.k8sNamespaces())
+// D-CLUSTER-NS (360-S1): the namespace list feeds RBAC scope resolution, so it is the one
+// helper that must be cluster-aware before any route is migrated (scope.ts passes the
+// effective scope's clusterId). Cluster resolution happens BEFORE the cache read and its
+// typed error is rethrown instead of the usual warn-and-return-[] — an unresolvable
+// cluster must be a 400/503, not an "empty but valid" namespace list.
+export async function getNamespaces(clusterId?: string): Promise<NamespaceInfo[]> {
+  await assertClusterResolvable(clusterId)
+  const cacheKey = isDefaultCluster(clusterId) ? cacheKeys.k8sNamespaces() : cacheKeys.k8sNamespacesForCluster(clusterId as string)
+  const cacheName = isDefaultCluster(clusterId) ? "k8sNamespaces" : "k8sNamespacesForCluster"
+  const cached = await cacheGet<NamespaceInfo[]>(cacheKey)
   if (cached) return cached
   try {
-    const { items, truncated } = await listBounded<RawNamespace>("/api/v1/namespaces")
+    const { items, truncated } = await listBounded<RawNamespace>("/api/v1/namespaces", { clusterId })
     if (truncated) {
       // Namespace count is the one list that feeds RBAC scope resolution (scope.ts) —
       // a silently truncated result would deny access to real namespaces that just
@@ -424,9 +507,10 @@ export async function getNamespaces(): Promise<NamespaceInfo[]> {
       console.warn(`[k8s] Namespaces list truncated after ${DEFAULT_LIST_MAX_PAGES} pages — some namespaces are missing`)
     }
     const ns = items.map(toNamespaceInfo)
-    await cacheSet(cacheKeys.k8sNamespaces(), ns, cacheTtl("k8sNamespaces"))
+    await cacheSet(cacheKey, ns, cacheTtl(cacheName))
     return ns
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Namespaces fetch failed:", (err as Error).message)
     return []
   }
@@ -452,21 +536,26 @@ const NAMESPACE_FANOUT_CONCURRENCY = 10
 export async function getNamespacesForScope(scope: {
   all: boolean
   namespaces: Set<string>
+  /** 360-S1: EffectiveScope.clusterId; absent = DEFAULT_CLUSTER_ID. */
+  clusterId?: string
 }): Promise<NamespaceInfo[]> {
-  if (scope.all) return getNamespaces()
+  const clusterId = scope.clusterId
+  if (scope.all) return getNamespaces(clusterId)
 
   const names = Array.from(scope.namespaces)
   if (names.length === 0 || names.length > SMALL_SCOPE_NAMESPACE_THRESHOLD) {
-    const all = await getNamespaces()
+    const all = await getNamespaces(clusterId)
     return all.filter((ns) => scope.namespaces.has(ns.name))
   }
 
+  await assertClusterResolvable(clusterId)
   const results = await mapWithConcurrency(names, NAMESPACE_FANOUT_CONCURRENCY, async (name): Promise<NamespaceInfo | null> => {
     try {
       assertK8sNamespace(name)
-      const raw = await k8sFetch<RawNamespace>(`/api/v1/namespaces/${safeK8sSegment(name)}`)
+      const raw = await k8sFetch<RawNamespace>(`/api/v1/namespaces/${safeK8sSegment(name)}`, undefined, undefined, clusterId)
       return toNamespaceInfo(raw)
     } catch (err) {
+      if (err instanceof K8sClusterContextError) throw err
       console.warn(`[k8s] Namespace fetch failed for ${name}:`, (err as Error).message)
       return null
     }

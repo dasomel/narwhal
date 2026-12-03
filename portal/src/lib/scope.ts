@@ -201,7 +201,13 @@ export async function getEffectiveScope(session: ScopeSession, clusterId: string
     }
   }
 
-  const namespaces = await getNamespaces()
+  // D-SCOPE-CLUSTER (360-S1): the namespace list is read from the scope's OWN cluster. Before
+  // this, a cluster-B scope resolved against cluster A's namespaces (the global default),
+  // granting visibility by label match on the wrong cluster. An unknown/unconfigured
+  // cluster throws K8sClusterContextError (400/503) instead of an empty-but-valid scope.
+  // Cost: callers that pass a non-default clusterId must handle that error. Escape hatch:
+  // omit clusterId (DEFAULT_CLUSTER_ID) for the unchanged global behavior.
+  const namespaces = await getNamespaces(clusterId)
   const resolved = resolveNamespaceScope(namespaces, scope, teams)
   return {
     all: resolved.all,

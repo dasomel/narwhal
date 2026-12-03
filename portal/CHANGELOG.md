@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Added
+
+- **Cluster-aware Kubernetes namespace resolution (360-S1):** `getNamespaces` and namespace scope lookup accept a cluster id, resolve that cluster's registered API server and token, and fail closed with typed 400/503 errors for unknown or unconfigured clusters. Namespace cache entries are isolated by cluster; callers without a cluster id retain the existing primary-cluster behavior. No routes or credential/TLS refs were migrated.
+
 ## [1.1.42] - 2026-12-02
 
 ### Changed

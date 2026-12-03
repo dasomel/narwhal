@@ -100,6 +100,12 @@ jobs:
       TAG_NAME: ${{ github.event.workflow_run.head_branch }}
       IMAGE: ghcr.io/dasomel/narwhal-portal
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       # D7 (PR #347 follow-up, trust; D8 inverts the layout): everything this job EXECUTES comes
       # from the default branch. For workflow_run events GITHUB_SHA is the "Last commit on default
       # branch" (GitHub docs, events that trigger workflows), so github.sha is that tip; it is the

@@ -287,11 +287,16 @@ patches:
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 cgroupDriver: systemd
+# D-KUBELET-AUTH-BASELINE (#113, R451): every kubelet authn/authz value is explicit, not a kubeadm
+# default. Cost: a drift between this block and kubeadm's own default (clientCAFile) is now a
+# config change, not silent. Escape: drop the line; kubeadm re-defaults it to the same CA.
 authentication:
   anonymous:
     enabled: false
   webhook:
     enabled: true
+  x509:
+    clientCAFile: /etc/kubernetes/pki/ca.crt
 authorization:
   mode: Webhook
 readOnlyPort: 0

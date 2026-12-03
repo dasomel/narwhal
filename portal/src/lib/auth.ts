@@ -16,6 +16,18 @@ if (process.env.NODE_ENV === "production" && process.env.AUTH_MOCK === "true") {
 // production. A plain http:// issuer is a downgrade of the whole auth boundary.
 assertHttpsInProduction("KEYCLOAK_ISSUER", process.env.KEYCLOAK_ISSUER)
 
+// D-PROD-AUTH-URL: Auth.js derives the callback origin and secure-cookie mode from
+// AUTH_URL. Missing or http:// in production silently downgrades session cookies, so
+// fail closed at module load. The deployment sets AUTH_URL=https://portal.<domain>
+// (scripts/cluster/13-2-narwhal-portal-bindings.sh). Skipped during `next build`
+// (see assertHttpsInProduction) where the runtime env is not yet available.
+if (process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build") {
+  if (!process.env.AUTH_URL) {
+    throw new Error("Missing required production configuration: AUTH_URL")
+  }
+  assertHttpsInProduction("AUTH_URL", process.env.AUTH_URL)
+}
+
 // See narwhal/docs/common/oidc-rbac-contract.md for the canonical OIDC groups-claim
 // contract (raw bare-name values, apiserver-side "oidc:" prefixing) this file implements.
 // WO-D16 Role Mapping: UI role 'viewer' maps to OIDC group 'oidc:viewer', which binds to the Kubernetes ClusterRole 'platform-viewer'.

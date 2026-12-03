@@ -17,7 +17,7 @@ vi.mock("@/lib/alert-silence-scope", async (importOriginal) => {
 vi.mock("@/lib/cache-invalidation", () => ({ invalidateFor: vi.fn().mockResolvedValue(undefined) }))
 
 const { requireRole } = await import("@/lib/auth")
-const { failOperation } = await import("@/lib/operation-context")
+const { beginOperation, failOperation } = await import("@/lib/operation-context")
 const { createSilence, deleteSilence, getSilenceOrThrow, AlertmanagerSilenceOutcomeUnknownError } = await import("@/lib/alertmanager")
 const { getEffectiveScope } = await import("@/lib/scope")
 const { invalidateFor } = await import("@/lib/cache-invalidation")
@@ -126,6 +126,36 @@ describe("silence expire edge cases", () => {
     expect(res.status).toBe(503)
     expect(JSON.stringify(await res.json())).toContain("scope unavailable")
     expect(deleteSilence).not.toHaveBeenCalled()
+  })
+
+  it("fails closed with 503 when the scope lookup throws on create", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: scopedSession } as never)
+    vi.mocked(getEffectiveScope).mockRejectedValue(new Error("config unavailable"))
+    const res = await POST(new Request("http://localhost/api/alerts/silence", {
+      method: "POST", body: JSON.stringify({ matchers: [{ name: "namespace", value: "team-a", isRegex: false }], comment: "x" }),
+    }))
+    expect(res.status).toBe(503)
+    expect(JSON.stringify(await res.json())).toContain("scope unavailable")
+    expect(createSilence).not.toHaveBeenCalled()
+  })
+
+  it("records the real operator of each matcher in the audit summary", async () => {
+    const res = await POST(new Request("http://localhost/api/alerts/silence", {
+      method: "POST",
+      body: JSON.stringify({
+        matchers: [
+          { name: "a", value: "1" },
+          { name: "b", value: "2", isEqual: false },
+          { name: "c", value: "3.*", isRegex: true },
+          { name: "d", value: "4.*", isRegex: true, isEqual: false },
+        ],
+        comment: "x",
+      }),
+    }))
+    expect(res.status).toBe(200)
+    const arg = vi.mocked(beginOperation).mock.calls[0][0]
+    expect(arg.description).toBe("Matchers: a=1, b!=2, c=~3.*, d!~4.*")
+    expect(arg.resource.name).toBe("a=1, b!=2, c=~3.*, d!~4.*")
   })
 
   it("rejects a non-boolean isEqual on create", async () => {

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server"
+import { K8sClusterContextError } from "@/lib/k8s-client"
+import { clusterContextErrorResponse, clusterTail, isDefaultClusterId, parseClusterId } from "@/lib/cluster-request"
 import { auth } from "@/lib/auth"
-import { requireSessionAccess } from "@/lib/scope"
+import { requireSessionAccess, type ScopeSession } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { getWorkloadSnapshot, workloadStatus, type WorkloadKind } from "@/lib/workload-health"
@@ -121,17 +123,42 @@ const ARCHITECTURE_EDGES: ArchEdge[] = [
   { source: "openbao", target: "k8s", label: "inject" },
 ]
 
-export async function GET() {
+export async function GET(request?: Request) {
   const session = await auth()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  const denied = await requireSessionAccess(session)
+  // 360-S3: ?cluster_id= selects the cluster (absent = default, byte-identical to before).
+  const parsed = parseClusterId(request ? new URL(request.url).searchParams : new URLSearchParams())
+  if ("error" in parsed) return parsed.error
+  const { clusterId } = parsed
+  const isDefault = isDefaultClusterId(clusterId)
+  try {
+    return await readArchitecture(session, clusterId, isDefault)
+  } catch (err) {
+    const mapped = clusterContextErrorResponse(err, clusterId)
+    if (mapped) return mapped
+    throw err
+  }
+}
+
+async function readArchitecture(session: ScopeSession, clusterId: string, isDefault: boolean) {
+  // Validates the cluster (unknown -> 400, unconfigured -> 503) before the cache is read.
+  const denied = await requireSessionAccess(session, clusterId)
   if (denied) return denied
 
-  const cacheKey = cacheKeys.architectureTopology()
+  const cacheKey = isDefault ? cacheKeys.architectureTopology() : cacheKeys.architectureTopologyForCluster(clusterId)
   const cached = await cacheGet<ArchitectureData>(cacheKey)
   if (cached) return NextResponse.json(cached)
 
-  const [apps, snapshot] = await Promise.all([getArgoApps(), getWorkloadSnapshot().catch(() => ({ complete: false, workloads: [], hidden: [] }))])
+  // The portal has one ArgoCD (argocd.ts is single-URL), so its application health describes
+  // the default cluster only: a non-default cluster's topology is resolved from that cluster's
+  // own workload snapshot and never borrows the central ArgoCD's health.
+  const [apps, snapshot] = await Promise.all([
+    isDefault ? getArgoApps() : Promise.resolve([]),
+    getWorkloadSnapshot(...clusterTail(clusterId)).catch((err) => {
+      if (err instanceof K8sClusterContextError) throw err
+      return { complete: false, workloads: [], hidden: [] }
+    }),
+  ])
   const healthByName = new Map(apps.map((a) => [a.metadata.name, a.status?.health?.status]))
   const argoReachable = apps.length > 0
 
@@ -153,6 +180,6 @@ export async function GET() {
     edges: ARCHITECTURE_EDGES,
   }
 
-  await cacheSet(cacheKey, data, cacheTtl("architectureTopology"))
+  await cacheSet(cacheKey, data, cacheTtl(isDefault ? "architectureTopology" : "architectureTopologyForCluster"))
   return NextResponse.json(data)
 }

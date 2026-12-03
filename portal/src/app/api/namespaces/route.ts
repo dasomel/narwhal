@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { auth, requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { getNamespacesForScope } from "@/lib/k8s-client"
+import { clusterContextErrorResponse, parseClusterId } from "@/lib/cluster-request"
 import { GiteaError, GiteaCredentialError, isGiteaConfigured, requestTenantNamespace } from "@/lib/gitea"
 import { namespaceVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { resolveNamespaceOwner } from "@/lib/namespace-ownership"
@@ -10,7 +11,7 @@ import { invalidateFor } from "@/lib/cache-invalidation"
 
 export const dynamic = "force-dynamic"
 
-export async function GET() {
+export async function GET(request?: Request) {
   const session = await auth()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
@@ -29,11 +30,24 @@ export async function GET() {
   // portal#52: getNamespacesForScope fetches per-namespace instead of the
   // cluster-wide LIST + filter below SMALL_SCOPE_NAMESPACE_THRESHOLD — most
   // callers here own a handful of namespaces, so this is the common path.
-  const scoped = await requireEffectiveScope(session)
-  if ("denied" in scoped) return scoped.denied
-  const { scope } = scoped
-  const namespaces = await getNamespacesForScope(scope)
-  return withScopeHeader(NextResponse.json(namespaces.filter((ns) => namespaceVisible(ns.name, scope))), scope)
+  //
+  // 360-S3: ?cluster_id= selects the cluster (absent = default, unchanged). The scope is computed
+  // for that cluster and getNamespacesForScope reads scope.clusterId, so the list, the
+  // visibility filter and the cache entry all belong to the one cluster.
+  const parsed = parseClusterId(request ? new URL(request.url).searchParams : new URLSearchParams())
+  if ("error" in parsed) return parsed.error
+  const { clusterId } = parsed
+  try {
+    const scoped = await requireEffectiveScope(session, clusterId)
+    if ("denied" in scoped) return scoped.denied
+    const { scope } = scoped
+    const namespaces = await getNamespacesForScope(scope)
+    return withScopeHeader(NextResponse.json(namespaces.filter((ns) => namespaceVisible(ns.name, scope))), scope)
+  } catch (err) {
+    const mapped = clusterContextErrorResponse(err, clusterId)
+    if (mapped) return mapped
+    throw err
+  }
 }
 
 export async function POST(req: Request) {

@@ -115,7 +115,7 @@
       "id": "multicluster-control-plane",
       "domain": "cluster-fleet",
       "narwhalCapability": "Multi-cluster identity (CLUSTER_ID) and least-privilege 24h TokenRequest credential export",
-      "portalSurface": "cluster-registry.ts, /api/settings/clusters, pilot ?cluster_id= on /api/cluster and /api/domain/clusters",
+      "portalSurface": "cluster-registry.ts, /api/settings/clusters, ?cluster_id= on /api/cluster, /api/domain/clusters, /api/architecture, /api/namespaces and the /api/k8s read routes (pods, events, resource)",
       "status": "partial",
       "evidencePaths": [
         "docs/common/multicluster-control-plane.md",
@@ -124,14 +124,16 @@
         "portal/src/lib/cluster-registry.ts",
         "portal/config/clusters.json",
         "portal/src/app/api/settings/clusters/route.ts",
-        "portal/src/app/api/cluster/route.ts"
+        "portal/src/app/api/cluster/route.ts",
+        "portal/src/lib/cluster-request.ts",
+        "portal/src/app/api/k8s/k8s-reads.multicluster.test.ts"
       ],
       "relatedIssues": [
         "#360",
         "dasomel/narwhal-portal#21"
       ],
       "seamChecks": [],
-      "gaps": "k8s-client.ts, scope.ts, argocd.ts, prometheus.ts, and /api/architecture remain global single-cluster; ClusterCredentialRef lacks CA-bundle/token-file refs and preflight route/UI."
+      "gaps": "argocd.ts and prometheus.ts remain single global URLs (central-vs-per-cluster fleet topology undecided), so /api/architecture on a non-default cluster resolves from that cluster's own workloads only; the ~50 other k8s-client.ts readers and the remaining /api routes still read the primary cluster; mutating routes (including /api/namespaces POST) and dr/restore-preflight and storage/pvc-expansion-preflight stay primary-only; no cluster-selection UI."
     },
     {
       "id": "fleet-health-rollout-decommission",
@@ -399,20 +401,22 @@
       "id": "policy-admission-drift-evidence",
       "domain": "policy-compliance",
       "narwhalCapability": "Kyverno admission policies, policy exceptions, and GitOps/runtime drift detection",
-      "portalSurface": "/api/settings/policies, /compliance, and pure portal/src/lib/domain/policy.ts",
+      "portalSurface": "/api/settings/policies, /compliance, and portal/src/lib/domain/policy.ts wired into GET /api/domain/policies",
       "status": "partial",
       "evidencePaths": [
         "docs/common/admission-webhook-continuity.md",
         "gitops/charts/narwhal-apps/templates/kyverno.yaml",
         "portal/src/app/api/settings/policies/route.ts",
         "portal/src/lib/domain/policy.ts",
-        "portal/src/lib/domain/policy.test.ts"
+        "portal/src/lib/domain/policy.test.ts",
+        "portal/src/lib/domain/policy-read.ts",
+        "portal/src/app/api/domain/policies/route.ts"
       ],
       "relatedIssues": [
         "#365"
       ],
       "seamChecks": [],
-      "gaps": "domain/policy.ts is not wired to /api/domain/policies or UI; admission exception lifecycle and unified drift evidence views remain open."
+      "gaps": "domain/policy.ts is wired to GET /api/domain/policies (#916) but no UI consumes it; admission exception lifecycle and unified drift evidence views remain open."
     },
     {
       "id": "storage-pvc-self-service",

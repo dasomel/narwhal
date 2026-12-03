@@ -22,7 +22,7 @@
  * FIXTURE_PERMISSIONS, still behind auth.
  */
 import { NextRequest, NextResponse } from "next/server"
-import { randomUUID } from "crypto"
+import { resolveCorrelationId } from "@/lib/operation-context"
 import { auth } from "@/lib/auth"
 import { GET as getEffectivePermissions, type EffectivePermissions } from "@/app/api/settings/effective-permissions/route"
 import { SCOPE_FINGERPRINT_HEADER } from "@/lib/scope-constants"
@@ -34,11 +34,6 @@ import {
 } from "@/lib/domain/permissions-read"
 
 export const dynamic = "force-dynamic"
-
-function readCorrelationId(request: NextRequest): string {
-  const inbound = request.headers.get("x-correlation-id")
-  return inbound && inbound.trim().length > 0 ? inbound.trim() : randomUUID()
-}
 
 function unavailable(correlationId: string, now: Date) {
   const capability = deriveDomainCapability({
@@ -56,7 +51,7 @@ export async function GET(request: NextRequest) {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const now = new Date()
-  const correlationId = readCorrelationId(request)
+  const correlationId = resolveCorrelationId(request)
 
   if (request.nextUrl.searchParams.get("fixture") === "true") {
     const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: true, source: "fixture" })

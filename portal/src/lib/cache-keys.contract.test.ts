@@ -308,6 +308,45 @@ describe("cross-user/team/cluster cache leakage", () => {
     }
   })
 
+  // 360-S3: topology, workload snapshot, pods, events and resource detail are cluster-keyed the
+  // same way; the default cluster's builders (pinned byte-for-byte below) are untouched.
+  it("360-S3 read caches are cluster-scoped: cluster:{id}: prefix, distinct per cluster, never equal to the default's key", () => {
+    expect(cacheKeys.architectureTopologyForCluster("cluster-a")).toBe("cluster:cluster-a:architecture:topology")
+    expect(cacheKeys.architectureWorkloadsForCluster("cluster-a")).toBe("cluster:cluster-a:architecture:workloads")
+    expect(cacheKeys.k8sPodsForCluster("cluster-a", "ns", "app")).toBe("cluster:cluster-a:k8s:pods:ns:app")
+    expect(cacheKeys.k8sPodsForCluster("cluster-a", "ns", undefined)).toBe("cluster:cluster-a:k8s:pods:ns:all")
+    expect(cacheKeys.k8sEventsForCluster("cluster-a", "ns", "name")).toBe("cluster:cluster-a:k8s:events:ns:name")
+    expect(cacheKeys.k8sResourceForCluster("cluster-a", "ns", "name")).toBe("cluster:cluster-a:k8s:resource:ns:name")
+    expect(cacheKeys.k8sPodsForCluster("cluster-a", "ns", "app")).not.toBe(cacheKeys.k8sPodsForCluster("cluster-b", "ns", "app"))
+    expect(cacheKeys.k8sPodsForCluster("cluster-a", "ns", "app")).not.toBe(cacheKeys.k8sPods("ns", "app"))
+    expect(cacheKeys.architectureTopologyForCluster("cluster-a")).not.toBe(cacheKeys.architectureTopology())
+    expect(cacheKeys.architectureTopologyForCluster("cluster-a")).toBe(clusterCacheKey("cluster-a", "architecture:topology"))
+  })
+
+  it("360-S3 cluster builders reject separator-shaped or malformed ids", () => {
+    for (const id of ["a:b", "", "Cluster-A", "../x", "a b"]) {
+      expect(() => cacheKeys.architectureTopologyForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.architectureWorkloadsForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.k8sPodsForCluster(id, "ns", "app"), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.k8sEventsForCluster(id, "ns", "n"), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.k8sResourceForCluster(id, "ns", "n"), id).toThrow(/invalid cluster id for cache key/)
+    }
+  })
+
+  it("namespace.changed / cluster.changed purge every cluster's pods/events/resource entry via a pattern matching the real key (360-S3)", () => {
+    const keys = [
+      cacheKeys.k8sPodsForCluster("cluster-a", "ns", "app"),
+      cacheKeys.k8sEventsForCluster("cluster-b", "ns", "name"),
+      cacheKeys.k8sResourceForCluster("cluster-a", "ns", "name"),
+    ]
+    for (const event of ["namespace.changed", "cluster.changed"] as const) {
+      const regexes = invalidationPatternsFor(event).map((glob) =>
+        new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`),
+      )
+      for (const key of keys) expect(regexes.some((re) => re.test(key)), `${event} has no pattern matching ${key}`).toBe(true)
+    }
+  })
+
   it("namespace.changed / cluster.changed purge every cluster's namespace entry via a pattern that matches the real key (360-S1)", () => {
     const key = cacheKeys.k8sNamespacesForCluster("cluster-a")
     for (const event of ["namespace.changed", "cluster.changed"] as const) {
@@ -390,6 +429,8 @@ describe("cacheKeys builders reproduce the pre-existing key strings byte-for-byt
     expect(cacheKeys.k8sKubeletConfig("node1")).toBe("k8s:kubelet-config:node1")
     expect(cacheKeys.k8sNamespaces()).toBe("k8s:namespaces")
     expect(cacheKeys.k8sNamespacesForCluster("cluster-1")).toBe("cluster:cluster-1:k8s:namespaces")
+    expect(cacheKeys.architectureTopologyForCluster("cluster-1")).toBe("cluster:cluster-1:architecture:topology")
+    expect(cacheKeys.k8sPodsForCluster("cluster-1", "ns", "app")).toBe("cluster:cluster-1:k8s:pods:ns:app")
     expect(cacheKeys.k8sRbac()).toBe("k8s:rbac")
     expect(cacheKeys.k8sEventsAll("ns")).toBe("k8s:events:ns")
     expect(cacheKeys.k8sEventsAll(undefined)).toBe("k8s:events:all")

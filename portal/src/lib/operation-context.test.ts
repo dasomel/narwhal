@@ -19,7 +19,7 @@ vi.mock("next-auth/providers/credentials", () => ({
 // depending on network behavior.
 vi.mock("./live-stream", () => ({ pushEvent: vi.fn().mockResolvedValue(undefined) }))
 
-const { beginOperation, completeOperation, failOperation } = await import("./operation-context")
+const { beginOperation, completeOperation, failOperation, resolveCorrelationId } = await import("./operation-context")
 const { pushEvent } = await import("./live-stream")
 
 function fakeSession(overrides: Partial<Session["user"]> = {}): Session {
@@ -126,5 +126,44 @@ describe("completeOperation / failOperation", () => {
     })
     await expect(completeOperation(ctx, "done")).resolves.toBeUndefined()
     await expect(failOperation(ctx, "failed", "boom")).resolves.toBeUndefined()
+  })
+})
+
+describe("resolveCorrelationId", () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+  it("passes a valid id through", () => {
+    expect(resolveCorrelationId(fakeRequest({ "x-correlation-id": "corr-7.a_B" }))).toBe("corr-7.a_B")
+    expect(resolveCorrelationId(fakeRequest({ "x-correlation-id": "a".repeat(128) }))).toBe("a".repeat(128))
+  })
+
+  it.each([
+    ["over-long", "a".repeat(129)],
+    ["unicode", "corr-\u00e9\u4e2d"],
+    ["inner whitespace", "corr 1"],
+    ["CR/LF injection", "ok\r\nSet-Cookie: x=1"],
+  ])("replaces a %s value with a generated id", (_label, value) => {
+    // Headers rejects raw CR/LF, so exercise the helper with a stub request carrying the value.
+    const request = { headers: { get: () => value } } as unknown as Request
+    const id = resolveCorrelationId(request)
+    expect(id).toMatch(UUID)
+    expect(id).not.toBe(value)
+  })
+
+  it("generates an id when the header is absent", () => {
+    expect(resolveCorrelationId(fakeRequest())).toMatch(UUID)
+  })
+
+  it("beginOperation does not adopt a malformed id as correlation or causation", async () => {
+    const ctx = await beginOperation({
+      request: fakeRequest({ "x-correlation-id": "a".repeat(200) }),
+      session: fakeSession(),
+      operationType: "argocd.sync",
+      source: "argocd",
+      resource: { kind: "Application", name: "api" },
+      title: "test",
+    })
+    expect(ctx.correlationId).toBe(ctx.operationId)
+    expect(ctx.causationId).toBeNull()
   })
 })

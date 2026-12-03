@@ -107,7 +107,13 @@ export async function POST(req: Request) {
     return validationError(`comment too long (>${MAX_COMMENT_LEN})`, "comment")
   }
 
-  const scope = await getEffectiveScope({ groups: session.groups ?? [], teams: session.teams ?? [] })
+  let scope: Awaited<ReturnType<typeof getEffectiveScope>>
+  try {
+    scope = await getEffectiveScope({ groups: session.groups ?? [], teams: session.teams ?? [] })
+  } catch (err) {
+    console.error("[api/alerts/silence] scope lookup failed", err instanceof Error ? err.name : "unknown")
+    return NextResponse.json({ error: "Silence tenant scope unavailable; denied (fail closed)" }, { status: 503 })
+  }
   const scopeVerdict = checkSilenceScope(matchers, session.user.role, scope)
   if (!scopeVerdict.ok) {
     const errorKind = scopeVerdict.status === 403 ? "Forbidden" : "ValidationError"
@@ -140,7 +146,7 @@ export async function POST(req: Request) {
     }
   }
 
-  const matcherSummary = matchers.map((m) => `${m.name}=${m.value}`).join(", ")
+  const matcherSummary = matchers.map((m) => `${m.name}${m.isEqual === false ? (m.isRegex ? "!~" : "!=") : m.isRegex ? "=~" : "="}${m.value}`).join(", ")
   const ctx = await beginOperation({
     request: req,
     session,

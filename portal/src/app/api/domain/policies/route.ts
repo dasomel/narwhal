@@ -17,7 +17,7 @@
  * their 401/403. Escape hatch: make the client report errors.
  */
 import { NextRequest, NextResponse } from "next/server"
-import { randomUUID } from "crypto"
+import { resolveCorrelationId } from "@/lib/operation-context"
 import { auth } from "@/lib/auth"
 import { requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
@@ -37,17 +37,12 @@ interface CachedPolicies {
   cachedAt: string
 }
 
-function readCorrelationId(request: NextRequest): string {
-  const inbound = request.headers.get("x-correlation-id")
-  return inbound && inbound.trim().length > 0 ? inbound.trim() : randomUUID()
-}
-
 export async function GET(request: NextRequest) {
   const session = await auth()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const now = new Date()
-  const correlationId = readCorrelationId(request)
+  const correlationId = resolveCorrelationId(request)
 
   try {
     const resolved = await requireEffectiveScope(session)

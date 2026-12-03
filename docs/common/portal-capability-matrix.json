@@ -399,20 +399,22 @@
       "id": "policy-admission-drift-evidence",
       "domain": "policy-compliance",
       "narwhalCapability": "Kyverno admission policies, policy exceptions, and GitOps/runtime drift detection",
-      "portalSurface": "/api/settings/policies, /compliance, and pure portal/src/lib/domain/policy.ts",
+      "portalSurface": "/api/settings/policies, /compliance, and portal/src/lib/domain/policy.ts wired into GET /api/domain/policies",
       "status": "partial",
       "evidencePaths": [
         "docs/common/admission-webhook-continuity.md",
         "gitops/charts/narwhal-apps/templates/kyverno.yaml",
         "portal/src/app/api/settings/policies/route.ts",
         "portal/src/lib/domain/policy.ts",
-        "portal/src/lib/domain/policy.test.ts"
+        "portal/src/lib/domain/policy.test.ts",
+        "portal/src/lib/domain/policy-read.ts",
+        "portal/src/app/api/domain/policies/route.ts"
       ],
       "relatedIssues": [
         "#365"
       ],
       "seamChecks": [],
-      "gaps": "domain/policy.ts is not wired to /api/domain/policies or UI; admission exception lifecycle and unified drift evidence views remain open."
+      "gaps": "domain/policy.ts is wired to GET /api/domain/policies (#916) but no UI consumes it; admission exception lifecycle and unified drift evidence views remain open."
     },
     {
       "id": "storage-pvc-self-service",

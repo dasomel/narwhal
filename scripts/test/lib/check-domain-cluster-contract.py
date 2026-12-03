@@ -164,12 +164,47 @@ def ts_union(text: str, name: str, label: str) -> set[str] | str:
 
 
 # ------------------------------------------------------------------ checks
+def _cmp_array_items(
+    errors: list[str],
+    items: Any,
+    label: str,
+    field: str,
+    ts_type: str,
+    defs: dict[str, Any] | None,
+    item_refs: dict[str, str],
+) -> None:
+    """D-ARRAY-ITEMS-REF: `items` must be the primitive type or a $ref to the definition of the TS element type.
+
+    The expected definition name is the TS element type name, or item_refs[field] when the element is an
+    inline object or a generic parameter. Cost: an inline `items` object is rejected even if it matches.
+    Escape hatch: pass item_refs, or extend this to compare an inline object like _cmp_object.
+    """
+    elem = ts_type[:-2] if ts_type.endswith("[]") else ts_type[len("Array<"):-1]
+    elem = elem.strip()
+    prims = ts_primitive_set(elem)
+    if prims is not None:
+        got = schema_primitive_set(items) if isinstance(items, dict) else None
+        if got != prims:
+            errors.append(f"{label} items type differs from TS: schema={sorted(got or [])} ts={sorted(prims)}")
+        return
+    expected = item_refs.get(field) or (elem if re.fullmatch(r"[A-Z]\w*", elem) else None)
+    if expected is None:
+        errors.append(f"{label} items element type {elem!r} needs an item_refs entry")
+        return
+    if not isinstance(items, dict) or items.get("$ref") != f"#/$defs/{expected}":
+        errors.append(f"{label} items must reference {expected}, got {json.dumps(items)}")
+    elif defs is not None and expected not in defs:
+        errors.append(f"{label} items reference {expected} is not defined in $defs")
+
+
 def _cmp_object(
     errors: list[str],
     schema_def: dict[str, Any],
     label: str,
     ts: TsFields | str,
     extra_required: frozenset[str] = frozenset(),
+    defs: dict[str, Any] | None = None,
+    item_refs: dict[str, str] | None = None,
 ) -> None:
     if isinstance(ts, str):
         errors.append(ts)
@@ -201,9 +236,11 @@ def _cmp_object(
                 errors.append(
                     f"{label}.{field} type differs from TS: schema={sorted(schema_prims or [])} ts={sorted(ts_prims)}"
                 )
-        elif ts_type.endswith("[]"):
+        elif ts_type.endswith("[]") or ts_type.startswith("Array<"):
             if prop.get("type") != "array":
                 errors.append(f"{label}.{field} type differs from TS: TS is an array, schema is not")
+            else:
+                _cmp_array_items(errors, prop.get("items"), f"{label}.{field}", field, ts_type, defs, item_refs or {})
         elif not ({"$ref", "const", "enum"} & set(prop)):
             errors.append(f"{label}.{field} type differs from TS: TS is {ts_type!r}, schema declares no $ref/const/enum")
 
@@ -235,7 +272,7 @@ def check_contract(schema: dict[str, Any], example: dict[str, Any], ts: dict[str
             errors.append(f"{where} schemaVersion const is not pinned to {EXPECTED_VERSION}")
 
     # 2. TS <-> schema
-    _cmp_object(errors, schema, "root response", ts_interface(ts["route"], "ClusterDomainListResponse", "route.ts"))
+    _cmp_object(errors, schema, "root response", ts_interface(ts["route"], "ClusterDomainListResponse", "route.ts"), defs=defs)
     _cmp_object(errors, cluster_def, "ClusterDomainObject", ts_interface(ts["cluster"], "ClusterDomainObject", "cluster.ts"))
     _cmp_object(errors, defs.get("DomainFreshness", {}), "DomainFreshness", ts_interface(ts["cluster"], "DomainFreshness", "cluster.ts"))
     _cmp_object(errors, defs.get("ClusterCapabilityState", {}), "ClusterCapabilityState", ts_interface(ts["cluster"], "ClusterCapabilityState", "cluster.ts"))
@@ -332,6 +369,9 @@ def build_mutations(schema: dict[str, Any], example: dict[str, Any], ts: dict[st
     sc("schema health enum loses offline", lambda m: m["$defs"]["ClusterDomainObject"]["properties"]["health"]["enum"].remove("offline"), "health enum differs from TS")
     sc("root schema opened to extra fields", lambda m: m.pop("additionalProperties"), "root response must set additionalProperties false")
     sc("schema id pattern loosened", lambda m: m["$defs"]["ClusterDomainObject"]["properties"]["id"].update(pattern="^.+$"), "id pattern differs from TS CLUSTER_ID_RE")
+
+    sc("schema clusters items emptied", lambda m: m["properties"]["clusters"].update(items={}), "root response.clusters items must reference ClusterDomainObject")
+    sc("schema clusters items wrong definition", lambda m: m["properties"]["clusters"]["items"].update({"$ref": "#/$defs/EventResource"}), "root response.clusters items must reference ClusterDomainObject")
 
     sc("schema resource stops requiring cluster", lambda m: m["$defs"]["EventResource"]["required"].remove("cluster"), "EventResource must require cluster")
 

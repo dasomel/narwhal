@@ -8,7 +8,11 @@ import { loadSchema, validateAgainst } from "@/lib/domain/contract-schema.testut
 // cache key carries the scope fingerprint; ?fixture=true needs no cluster.
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
-vi.mock("@/lib/k8s-client", () => ({ getKyvernoPolicies: vi.fn() }))
+// K8sClusterContextError is real: the route maps it (360-S4) via cluster-request.ts.
+vi.mock("@/lib/k8s-client", async (importOriginal) => ({
+  K8sClusterContextError: (await importOriginal<typeof import("@/lib/k8s-client")>()).K8sClusterContextError,
+  getKyvernoPolicies: vi.fn(),
+}))
 vi.mock("@/lib/scope", () => ({
   requireEffectiveScope: vi.fn(),
   withScopeHeader: <T>(r: T) => r,

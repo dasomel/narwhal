@@ -44,15 +44,15 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Inserted the audit step after each job-level steps: key where the first step was not harden-runner (audit never blocks, so CI cannot break); exempted only the reusable-workflow caller job with an explicit reason; R453 requires first-step harden-runner or exemption, full 40-hex pin, audit|block policy, and portal block jobs staying block."
+      "summary": "Inserted the audit step after each job-level steps: key where the first step was not harden-runner (audit never blocks, so CI cannot break); exempted only the reusable-workflow caller job with an explicit reason; R453 requires first-step harden-runner or exemption, full 40-hex pin, audit|block policy, portal block jobs staying block with exactly pinned allowed-endpoints, no if/continue-on-error/timeout 0 on the harden step, a uses-only exemption, *.yml and *.yaml coverage, and one identical SHA."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "R453 with 7 mutations, actionlint on all 17 changed workflows, mutable-input guard, bash -n and shellcheck on regression-check-kakao.sh, git diff --check. Full make test left to orchestrator; live GitHub runner execution (audit insights) is not verified here.",
+      "scope": "R453 with 16 mutations, actionlint on all 17 changed workflows, mutable-input guard, bash -n and shellcheck on regression-check-kakao.sh, git diff --check. Full make test left to orchestrator; live GitHub runner execution (audit insights) is not verified here.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-runner-egress.py --mutation-verify -> PASS: R453 36 jobs in 19 workflows start with harden-runner, 1 exempt, portal block jobs stay block + 7 mutations rejected",
+        "test:python3 scripts/test/lib/check-runner-egress.py --mutation-verify -> PASS: R453 36 jobs in 19 workflows start with harden-runner, 1 exempt, portal block jobs stay block + 16 mutations rejected",
         "lint:actionlint on 17 changed workflows -> rc 0, no output",
         "ci:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> Mutable-input guard passed for 20 file(s)",
         "lint:bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> rc 0",

@@ -34,13 +34,28 @@ The exporter verifies the existing `devtools/narwhal-portal` ServiceAccount and 
 
 The output directory is created with `0700`; `credentials.env` and `kubeconfig` are `0600`; `registration.json` is `0644` and contains no credential bytes. The exporter never prints token or CA values. Treat the entire output directory as secret-bearing because `kubeconfig` and `credentials.env` are credentials; keep it out of Git, CI logs, chat, and ticket attachments.
 
-`registration.json` is the body shape for Portal `POST /api/settings/clusters`: it includes `credentialRef.apiServerEnvVar` and `credentialRef.tokenEnvVar`, not their values. The Portal code currently has no CA-bundle field in `ClusterCredentialRef`; `credentials.env` retains the CA bundle for a TLS-verifying credential sink and `kubeconfig` consumes it now. Do not discard the CA or fall back to insecure TLS simply because Portal #21 currently stores only the API-server and token variable names.
+`registration.json` is the body shape for Portal `POST /api/settings/clusters`: it includes `credentialRef.apiServerEnvVar` and `credentialRef.tokenEnvVar`, not their values. `credentials.env` retains the CA bundle for a TLS-verifying credential sink and `kubeconfig` consumes it. Do not discard the CA or fall back to insecure TLS.
 
-Before calling the Portal registration API, an operator must inject the API-server and token values into the Portal deployment's secret store under the names in `registration.json`; inject the CA only once the Portal's per-cluster client accepts its CA variable. That secret-delivery mechanism is intentionally outside this repository's GitOps tree: committing raw values would violate the Portal contract. On registration, use a privileged Portal management session and submit `registration.json`; verify its preflight against this cluster before considering it registered.
+Portal `ClusterCredentialRef` also accepts two optional **file-mounted** refs (Portal 360-S2): `tokenFile` and `caFile`, absolute paths of a mounted token and a PEM CA bundle. The exporter does not emit them, so an operator adds them to the registration body by hand. When `tokenFile` is set it wins over `tokenEnvVar` and is re-read on every request, so a remounted token takes effect without restarting the Portal. `caFile` is the sole TLS trust anchor for that cluster's API server (per-request `node:https` agent; never `NODE_TLS_REJECT_UNAUTHORIZED` or an insecure fallback). An unreadable CA or token file fails closed: the cluster is reported as not configured and no request is sent. Rules enforced at registration and at `config/clusters.json` load:
+
+- Paths must be absolute, free of `..`, and under the mount root `/var/run/narwhal/clusters/` (override: `NARWHAL_CLUSTER_CREDENTIAL_ROOT`); at read time symlinks are resolved and must still land under the root.
+- Non-primary entries may not reference reserved Portal env vars: `K8S_SA_TOKEN`, `K8S_API_SERVER`, `K8S_SA_TOKEN_FILE`, `K8S_TOKEN_AUDIENCE`, `NEXTAUTH_*`/`AUTH_*`, or any name containing `KEYCLOAK`, `OPENBAO`, `VAULT`, `VALKEY`, `REDIS` or `GITEA`. Only the exact primary pair is exempt, and only for id `primary`.
+- Every `clusters.json` entry is validated; an invalid one is excluded (requests for it get 400) and listed in `registryErrors` of `GET /api/settings/clusters` rather than crashing the Portal.
+
+Example body with file refs (no secret bytes):
+
+```json
+{"id": "prod-seoul-1", "name": "Production Seoul 1", "environment": "production", "provider": "kakao-cloud",
+ "credentialRef": {"apiServerEnvVar": "K8S_PROD_SEOUL_1_API_SERVER",
+                   "tokenFile": "/var/run/narwhal/clusters/prod-seoul-1/token",
+                   "caFile": "/var/run/narwhal/clusters/prod-seoul-1/ca.crt"}}
+```
+
+Before calling the Portal registration API, an operator must inject the API-server value under the name in `registration.json` and mount the token and CA files (secret-store volume) under the root. That delivery mechanism is intentionally outside this repository's GitOps tree: committing raw values would violate the Portal contract. On registration, use a privileged Portal management session, then call `GET /api/settings/clusters/<id>/preflight` (cluster-admin only). It probes that cluster's `/version` and a namespace list with **that cluster's own** credentials and returns `reachable`, `authOk`, `tlsOk`, `kubernetesVersion`, `latencyMs`, `measuredAt` and a derived `status`; it never returns token or CA contents and never falls back to the primary's credentials.
 
 ### Rotation and removal
 
-For rotation, before the 24-hour TokenRequest expires, export the same `CLUSTER_ID` again, replace the Portal secret-store values atomically, restart or reload the Portal only through its approved deployment path, and run Portal preflight. The Portal #21 registry currently resolves static environment values and has **no automatic renewal path**; this procedure is therefore a manual, operator-owned rotation runbook, not an implemented controller. For emergency invalidation, delete/recreate the ServiceAccount only after coordinating the impact on the local Portal connection. A live rotation run remains unverified.
+For rotation, before the 24-hour TokenRequest expires, export the same `CLUSTER_ID` again, replace the mounted token file (or, for env-only refs, the secret-store values and restart through the approved deployment path), and run Portal preflight. With a `tokenFile` ref no Portal restart is needed (verified by unit test against a mock API server, not on a live fleet). There is **no automatic renewal path**; this procedure is a manual, operator-owned rotation runbook, not an implemented controller. For emergency invalidation, delete/recreate the ServiceAccount only after coordinating the impact on the local Portal connection. A live rotation run remains unverified.
 
 For removal, first remove the cluster from the Portal registry, remove its secret-store values, then remove its Portal RBAC only when that cluster no longer serves any Portal. Never delete the shared `narwhal-portal` binding from a still-managed cluster merely because another cluster was removed.
 

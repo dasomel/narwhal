@@ -35,7 +35,7 @@ import {
   FIXTURE_CLUSTER_UNREACHABLE,
   FIXTURE_PROBE_UNREACHABLE,
 } from "@/lib/domain/cluster.fixtures"
-import type { Cluster } from "@/types/cluster"
+import { isValidClusterId, type Cluster } from "@/types/cluster"
 
 export const dynamic = "force-dynamic"
 
@@ -111,6 +111,12 @@ export async function GET(request: NextRequest) {
   try {
     let clusters: Cluster[]
     if (clusterId) {
+      if (!isValidClusterId(clusterId)) {
+        return NextResponse.json(
+          { error: "ValidationError", message: "cluster_id is not a valid cluster id", field: "cluster_id" },
+          { status: 400 },
+        )
+      }
       const one = await getCluster(clusterId)
       if (!one) {
         return NextResponse.json(

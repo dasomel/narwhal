@@ -277,10 +277,10 @@ describe("cache isolation", () => {
 })
 
 describe("fail closed", () => {
-  it.each(["nope", "a:b", "", "Cluster-A", "../primary"])("unknown or malformed clusterId %j throws the typed 400 error and hits nothing", async (id) => {
+  it.each([["nope", "unknown"], ["a:b", "malformed"], ["", "malformed"], ["Cluster-A", "malformed"], ["../primary", "malformed"]])("unknown or malformed clusterId %j throws the typed 400 error (%s) and hits nothing", async (id, kind) => {
     const err = await getNamespaces(id).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(K8sClusterContextError)
-    expect(err).toMatchObject({ kind: "unknown", status: 400, clusterId: id })
+    expect(err).toMatchObject({ kind, status: 400, clusterId: id })
     expect(totalHits()).toBe(0)
   })
 

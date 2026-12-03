@@ -11,6 +11,7 @@
 
 ### 추가
 
+- **파일 마운트 클러스터 자격 증명 참조, 레지스트리 검증, 사전 점검 (360-S2):** `credentialRef`가 선택적 `tokenFile`·`caFile` 경로를 받는다(`tokenEnvVar`도 계속 지원). 토큰 파일은 요청마다 다시 읽어 회전 시 재시작이 필요 없고, `caFile`은 해당 클러스터 API 서버의 유일한 TLS 신뢰 앵커이다(`NODE_TLS_REJECT_UNAUTHORIZED` 미사용). 경로는 절대 경로여야 하며 `..` 없이 `/var/run/narwhal/clusters/`(`NARWHAL_CLUSTER_CREDENTIAL_ROOT`) 아래여야 하고 심볼릭 링크를 해석한 뒤에도 그 아래여야 한다. primary가 아닌 항목은 예약 환경 변수(`K8S_SA_TOKEN`, `AUTH_*`/`NEXTAUTH_*`, Keycloak, OpenBao, Valkey, Gitea)를 참조할 수 없다. `clusters.json`의 모든 항목을 로드 시 검증하며, 잘못된 항목은 Portal을 중단시키지 않고 제외한 뒤 `GET /api/settings/clusters`의 `registryErrors`로 보고한다. 관리자 전용 `GET /api/settings/clusters/[id]/preflight`가 해당 클러스터 자신의 자격 증명만으로 도달성·인증·TLS·Kubernetes 버전·측정 시간을 반환한다. `getEffectiveScope`는 관리자·미매핑 범위의 조기 반환보다 먼저 기본이 아닌 클러스터를 검증하며, 400 메시지는 형식이 잘못된 `cluster_id`와 미등록 클러스터를 구분한다. 새 RBAC와 export 스크립트 스키마 변경은 없다.
 - **클러스터별 Kubernetes 네임스페이스 조회 (360-S1):** `getNamespaces`와 네임스페이스 범위 조회가 클러스터 ID를 받아 등록된 API 서버와 토큰을 사용하며, 미등록·미설정 클러스터는 타입이 지정된 400/503 오류로 fail-closed 처리한다. 네임스페이스 캐시를 클러스터별로 분리하고, 클러스터 ID가 없는 기존 호출은 기본 클러스터 동작을 유지한다. 라우트 중 `/api/cluster`만 변경되어 `cluster_id`를 네임스페이스 조회로 전달하고 미등록(400)·미설정(503) 클러스터를 명시적으로 매핑하며, 그 외 라우트와 자격 증명/TLS 참조는 변경하지 않았다. 기본이 아닌 클러스터도 `http://`에서는 기본 경로와 같이 Bearer 토큰을 보내지 않는다.
 
 ## [1.1.42] - 2026-12-02

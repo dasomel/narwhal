@@ -7,6 +7,7 @@ import { getCluster, resolveClusterCredentials } from "./cluster-registry"
 import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
 import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
 import { fetchWithPolicy, readJsonWithPolicy, type RetryOptions } from "./http-client"
+import { clusterFetch } from "./cluster-transport"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
 
 export type { Localized, MaybeLocalized } from "./i18n-utils"
@@ -53,14 +54,16 @@ export class K8sCredentialError extends K8sHttpError {
 // Cost: callers that swallow all errors must rethrow this one (getNamespaces does).
 // Escape hatch: none intended; falling back to the primary cluster is the leak this
 // type exists to prevent.
-export type K8sClusterErrorKind = "unknown" | "unconfigured"
+// `malformed` (360-S2) = the id is not even a valid cluster id; `unknown` = valid but not registered.
+// Both are 400 so callers/clients keep one contract; only the message differs.
+export type K8sClusterErrorKind = "malformed" | "unknown" | "unconfigured"
 
 export class K8sClusterContextError extends Error {
   readonly status: 400 | 503
   constructor(public readonly kind: K8sClusterErrorKind, public readonly clusterId: string, detail: string) {
     super(`K8s cluster '${clusterId}': ${detail}`)
     this.name = "K8sClusterContextError"
-    this.status = kind === "unknown" ? 400 : 503
+    this.status = kind === "unconfigured" ? 503 : 400
   }
 }
 
@@ -69,6 +72,8 @@ interface K8sTarget {
   authHeaders: () => Record<string, string>
   /** Called once after a 401 so a rotated token is re-read; absent when the credential is static. */
   onUnauthorized?: () => void
+  /** 360-S2: this cluster's own PEM CA; when set the request goes through clusterFetch (sole trust anchor). */
+  ca?: string
 }
 
 function isDefaultCluster(clusterId: string | undefined): boolean {
@@ -87,10 +92,10 @@ function defaultTarget(): K8sTarget {
 // every call, so rotating one cluster's env/secret never touches another. Cost: one
 // registry lookup per call (FileClusterStore caches the file). Token + HTTPS are
 // mandatory in production; plain http:// is accepted only outside production so local
-// mock API servers work. File-mounted token/CA refs are slice S2, not here.
+// mock API servers work. File-mounted token/CA refs: see cluster-credential-files.ts (S2).
 async function resolveClusterTarget(clusterId: string): Promise<K8sTarget> {
   if (!isValidClusterId(clusterId)) {
-    throw new K8sClusterContextError("unknown", clusterId, "not a valid cluster id")
+    throw new K8sClusterContextError("malformed", clusterId, "not a valid cluster id")
   }
   const cluster = await getCluster(clusterId)
   if (!cluster) throw new K8sClusterContextError("unknown", clusterId, "not registered")
@@ -103,16 +108,25 @@ async function resolveClusterTarget(clusterId: string): Promise<K8sTarget> {
     throw new K8sClusterContextError("unconfigured", clusterId, "API server must use https:// in production")
   }
   // Same rule as the default path: http:// (kubectl proxy / local mock) never carries a Bearer.
-  const headers: Record<string, string> = credentials.apiServer.startsWith("https://")
-    ? { Authorization: `Bearer ${credentials.token}` }
-    : {}
-  return { apiServer: credentials.apiServer, authHeaders: () => headers }
+  const secure = credentials.apiServer.startsWith("https://")
+  const headers: Record<string, string> = secure ? { Authorization: `Bearer ${credentials.token}` } : {}
+  // D-CRED-FILES (360-S2): a file-mounted token is re-read per header build, so the
+  // single 401 retry in k8sFetch picks up a token rotated mid-request.
+  const rotating = Boolean(cluster.credentialRef.tokenFile)
+  return {
+    apiServer: credentials.apiServer,
+    authHeaders: rotating
+      ? (): Record<string, string> => (secure ? { Authorization: `Bearer ${resolveClusterCredentials(cluster)?.token ?? ""}` } : {})
+      : () => headers,
+    ...(rotating ? { onUnauthorized: () => undefined } : {}),
+    ...(credentials.ca ? { ca: credentials.ca } : {}),
+  }
 }
 
 // Throws the typed error for a non-default cluster that cannot be resolved; a no-op for the
 // default. Callers that read a cache BEFORE k8sFetch use it so a de-registered or
 // unconfigured cluster can never be answered from a stale entry.
-async function assertClusterResolvable(clusterId: string | undefined): Promise<void> {
+export async function assertClusterResolvable(clusterId: string | undefined): Promise<void> {
   if (!isDefaultCluster(clusterId)) await resolveClusterTarget(clusterId as string)
 }
 
@@ -128,11 +142,13 @@ async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOption
   }
   const url = `${target.apiServer}${path}`
   // Large cluster list pages can exceed the shared client's short default.
-  const request = (requestHeaders: Record<string, string>) => fetchWithPolicy(
-    url,
-    { ...init, headers: requestHeaders },
-    { ...K8S_POLICY, ...(retry ? { retry } : {}), timeoutMs: 60_000 },
-  )
+  const request = (requestHeaders: Record<string, string>) => target.ca
+    ? clusterFetch(url, { ...init, headers: requestHeaders }, { ca: target.ca, timeoutMs: 60_000 })
+    : fetchWithPolicy(
+      url,
+      { ...init, headers: requestHeaders },
+      { ...K8S_POLICY, ...(retry ? { retry } : {}), timeoutMs: 60_000 },
+    )
   let res = await request(headers)
   if (res.status === 401 && target.onUnauthorized) {
     // Cached token may have rotated or expired underneath us — re-read the

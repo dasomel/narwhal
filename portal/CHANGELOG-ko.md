@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### 추가
+
+- 테스트: 오프라인 production 설정 검증 게이트(`src/lib/production-config.test.ts`) 추가. `auth.ts`와 `instrumentation.ts`의 `AUTH_MOCK` 부팅 차단, https 전용 Keycloak issuer, `getExternalK8sApiServer` fail-fast, `validateRuntimeConfig`의 production 필수 시크릿을 각각 개발 환경 대응 케이스 및 유효한 production 케이스와 함께 검증한다. 미해결 4건은 `it.todo`로 기록했다: 문서에는 있으나 코드가 강제하지 않는 규칙 2건(시작 시 OpenBao https, OTEL 엔드포인트 필수), 문서에 없는 공백 1건(production에서 `AUTH_URL`이 존재하고 https인지 확인하지 않음), 설계 질문 1건(클러스터 내부 `ARGOCD_URL`/`APISIX_ADMIN_URL`에 https를 요구할지). (#359)
+
 ### 보안
 
 - **사일런스 만료가 테넌트 범위를 강제하고, 부정 매처를 포함한 모든 네임스페이스 매처를 검사 (#359):** `DELETE /api/alerts/silence`가 비관리자의 만료 전에 기존 사일런스에 `checkSilenceScope`를 실행하며, 비관리자는 모든 `namespace` 매처가 자신의 범위 안의 정확하고 긍정적인(정규식이 아니고 `!=` / `!~`도 아닌) 네임스페이스일 때만 사일런스를 생성하거나 만료할 수 있다. 뒤쪽의 정규식·부정·범위 밖 네임스페이스 매처가 허용된 첫 매처 뒤에 숨을 수 없고, 소유한 `namespace != team-a` 사일런스를 만료해 다른 테넌트의 알림 억제를 해제하는 것도 더는 불가능하다. **동작 변경:** 범위를 잃은 소유자나 레거시 전역·정규식·부정 사일런스의 소유자는 더 이상 포털에서 이를 만료할 수 없다(403 / 400). cluster-admin은 계속 가능하다. 범위 조회가 실패하면 만료는 fail-closed로 503을 반환하며, 전체 정규식(catch-all) 검사는 생성에만 적용된다.

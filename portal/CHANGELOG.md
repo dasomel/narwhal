@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Added
+
+- Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; four open items are recorded as `it.todo`: two documented-but-unenforced rules (OpenBao https at startup, the OTEL endpoint requirement), one undocumented gap (nothing checks that `AUTH_URL` is present and https in production), and one design question (whether in-cluster `ARGOCD_URL`/`APISIX_ADMIN_URL` must be https). (#359)
+
 ### Security
 
 - **Silence expiry now enforces tenant scope, and every namespace matcher is checked, including negative ones (#359):** `DELETE /api/alerts/silence` now runs `checkSilenceScope` on the existing silence before a non-admin expires it, and a non-admin may create or expire a silence only if every `namespace` matcher is an exact, positive (non-regex, not `!=` / `!~`) namespace inside their scope. A later regex, negative or out-of-scope namespace matcher can no longer hide behind an allowed first one, and an owned `namespace != team-a` silence can no longer be expired to un-silence other tenants' alerts. **Behaviour change:** an owner who lost scope, or who owns a legacy global, regex or negative silence, can no longer expire it through the Portal (403 / 400); cluster-admin still can. If the scope lookup fails, expire fails closed with 503. The catch-all-regex check now applies to create only.

@@ -177,8 +177,6 @@ describe("GET /api/cluster — cross-cluster cache isolation (portal#53 AC-4)", 
 })
 
 describe("GET /api/cluster — cluster context errors (360-S1)", () => {
-
-
   beforeEach(() => {
     vi.clearAllMocks()
     mockAuth.mockResolvedValue({ groups: ["developer"], teams: ["tenant-a-team"], user: { role: "developer" } })

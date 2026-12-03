@@ -105,9 +105,10 @@ export interface AccessDeniedBody {
 // see portal screens or read data APIs (owner decision 2026-11-16, follow-up to
 // narwhal#659). Cost: callers with team claims but no static argocdProjects
 // resolve through getEffectiveScope() -> getNamespaces() (cached 30s in Valkey
-// under k8s:namespaces; non-default clusters under cluster:{id}:k8s:namespaces), so newly added narwhal.io/team labels can take up to 30s
-// to grant access (and role-filter.json updates require a process reload); admin
-// and teamless callers decide without hitting Kubernetes. Escape hatch: map the
+// under k8s:namespaces; non-default clusters under cluster:{id}:k8s:namespaces), so
+// newly added narwhal.io/team labels can take up to 30s to grant access (and
+// role-filter.json updates require a process reload); admin and teamless callers
+// decide without hitting Kubernetes. Escape hatch: map the
 // team in config/role-filter.json or label a namespace with narwhal.io/team. If the
 // Kubernetes namespace list cannot be read, label-only teams are denied (fail closed)
 // until it recovers.

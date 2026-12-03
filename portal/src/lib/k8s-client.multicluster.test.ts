@@ -187,6 +187,34 @@ describe("cluster-aware reads route to the named cluster only", () => {
     // http:// variant is covered by the two tests above: every hit has authorization undefined.
   })
 
+  it("over https:// each non-default cluster receives only its own Bearer, never the other cluster's", async () => {
+    vi.stubEnv("MC_A_API", "https://cluster-a.example")
+    vi.stubEnv("MC_B_API", "https://cluster-b.example")
+    const seen: Array<{ url: string; authorization: string | null }> = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), authorization: new Headers(init?.headers).get("authorization") })
+      return Response.json({ metadata: {}, items: [] })
+    }) as unknown as typeof fetch
+    try {
+      await getNamespaces("cluster-a")
+      await getNamespaces("cluster-b")
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    const toA = seen.filter((h) => h.url.startsWith("https://cluster-a.example"))
+    const toB = seen.filter((h) => h.url.startsWith("https://cluster-b.example"))
+    expect(toA.length).toBeGreaterThan(0)
+    expect(toB.length).toBeGreaterThan(0)
+    expect(toA.length + toB.length).toBe(seen.length)
+    // Exact match against the fixture tokens: any other value (B's token, the primary
+    // token, none) on either cluster fails this.
+    expect(toA.every((h) => h.authorization === "Bearer token-a-sentinel")).toBe(true)
+    expect(toB.every((h) => h.authorization === "Bearer token-b-sentinel")).toBe(true)
+    expect(seen.some((h) => h.url.startsWith("https://cluster-a.example") && h.authorization?.includes("token-b-sentinel"))).toBe(false)
+    expect(seen.some((h) => h.url.startsWith("https://cluster-b.example") && h.authorization?.includes("token-a-sentinel"))).toBe(false)
+  })
+
   it("listBounded and the small-scope fan-out honour clusterId", async () => {
     const listed = await listBounded<{ metadata: { name: string } }>("/api/v1/namespaces", { clusterId: "cluster-b" })
     expect(listed.items.map((i) => i.metadata.name).sort()).toEqual(["b-one", "b-two"])

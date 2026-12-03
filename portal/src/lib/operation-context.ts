@@ -43,8 +43,23 @@ function readHeader(request: Request, name: string): string | null {
   return v && v.trim().length > 0 ? v.trim() : null
 }
 
+// An inbound correlation id is echoed in envelopes and stored in audit events: allowlist
+// what we will reuse (blocks CR/LF, unicode and unbounded values); anything else is dropped.
+const CORRELATION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
+
+/** The inbound X-Correlation-Id if it is well-formed, else null. */
+export function readInboundCorrelationId(request: Request): string | null {
+  const v = readHeader(request, "x-correlation-id")
+  return v !== null && CORRELATION_ID_RE.test(v) ? v : null
+}
+
+/** The inbound X-Correlation-Id if well-formed, else a newly generated id. */
+export function resolveCorrelationId(request: Request): string {
+  return readInboundCorrelationId(request) ?? randomUUID()
+}
+
 export async function beginOperation(input: BeginOperationInput): Promise<OperationContext> {
-  const inboundCorrelationId = readHeader(input.request, "x-correlation-id")
+  const inboundCorrelationId = readInboundCorrelationId(input.request)
   const requestId = readHeader(input.request, "x-request-id")
   const operationId = randomUUID()
   // A caller-supplied correlation id is adopted as this operation's correlation id

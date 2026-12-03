@@ -55,6 +55,30 @@ Example body with file refs (no secret bytes):
 
 Before calling the Portal registration API, an operator must inject the API-server value under the name in `registration.json` and mount the token and CA files (secret-store volume) under the root. That delivery mechanism is intentionally outside this repository's GitOps tree: committing raw values would violate the Portal contract. On registration, use a privileged Portal management session, then call `GET /api/settings/clusters/<id>/preflight` (cluster-admin only). It probes that cluster's `/version` and a namespace list with **that cluster's own** credentials and returns `reachable`, `authOk`, `tlsOk`, `kubernetesVersion`, `latencyMs`, `measuredAt` and a derived `status`; it never returns token or CA contents and never falls back to the primary's credentials.
 
+### Cluster-aware read routes (Portal 360-S3)
+
+`GET /api/architecture`, `GET /api/namespaces` and the read routes `GET /api/k8s/pods`, `/api/k8s/events` and `/api/k8s/resource` accept `?cluster_id=` with the same contract as `GET /api/cluster`:
+
+- No `cluster_id`, or the default `primary`, behaves and caches exactly as before (same keys, same upstream calls).
+- A malformed or unregistered id is `400` (`field: "cluster_id"`); a registered cluster whose credentials or endpoint are not usable is `503`. Neither ever falls back to the primary cluster, and the cluster is resolved before any cache read, so a de-registered or unconfigured cluster is never answered from a stale entry.
+- The effective scope (and the 403 access gate) is computed for the requested cluster; every Kubernetes read goes to that cluster with its own credentials.
+- Non-default clusters cache under `cluster:{id}:<existing key>` (`cluster:{id}:architecture:topology`, `cluster:{id}:architecture:workloads`, `cluster:{id}:k8s:pods:...`, `cluster:{id}:k8s:events:...`, `cluster:{id}:k8s:resource:...`); the namespace.changed and cluster.changed events purge them by pattern.
+- The Portal has one ArgoCD URL, so ArgoCD application health in `/api/architecture` is attributed to the default cluster only. A non-default cluster's topology is derived from that cluster's own workload list, and nodes with no such evidence stay `unknown` rather than borrowing the central ArgoCD's health.
+
+#### Team namespace mappings per cluster (`D-TEAM-MAPPING-CLUSTER`, fail-closed)
+
+The static `teamMappings` in `portal/config/role-filter.json` used to be cluster-agnostic: a team mapped to namespace `X` on the primary passed the visibility check for `X` on every registered cluster, and the cluster-aware read routes expose real pod, event and resource data there. A mapping entry now carries an optional `clusters` list (cluster ids, or `["*"]`):
+
+- On the default cluster (`primary`) behavior is unchanged; entries without `clusters` keep applying to it.
+- On any other cluster a mapping applies only if its `clusters` list names that cluster or contains `*`. Otherwise the team gets no static namespaces there (the read routes answer `403 ACCESS_NOT_GRANTED`).
+- `narwhal.io/team` label ownership is read from the requested cluster's own namespace list and is not affected by `clusters`.
+- `cluster-admin` is unchanged. `getUserScope` (write authorization) stays primary-only.
+- Validation: `clusters` must be an array whose entries are `*` or match the cluster id pattern; a mapping that violates this is kept as a primary-only mapping (its `clusters` is treated as absent) and an error is logged; every other mapping and team is unaffected. This cannot widen access, because `clusters` only adds clusters and never restricts primary. Other structural errors (invalid JSON, or a `null` mapping entry) still drop the whole config; a string or number entry is ignored and grants nothing. Cost: the team silently has no static access on the other cluster until the typo is fixed.
+
+Production registers only the primary cluster today, so no live user's access changes. Cost: a team that needs another cluster must be listed explicitly; the escape hatch is `clusters: ["*"]` or labelling that cluster's namespaces.
+
+Deliberately not migrated: `POST /api/namespaces` (a mutation: opens a GitOps pull request; cross-cluster mutations need their own design), `dr/restore-preflight` and `storage/pvc-expansion-preflight` (still reject any non-primary cluster), and the other `k8s-client.ts` readers and routes, which still read the primary cluster.
+
 ### Rotation and removal
 
 For rotation, before the 24-hour TokenRequest expires, export the same `CLUSTER_ID` again, replace the mounted token file (or, for env-only refs, the secret-store values and restart through the approved deployment path), and run Portal preflight. With a `tokenFile` ref no Portal restart is needed (verified by unit test against a mock API server, not on a live fleet). There is **no automatic renewal path**; this procedure is a manual, operator-owned rotation runbook, not an implemented controller. For emergency invalidation, delete/recreate the ServiceAccount only after coordinating the impact on the local Portal connection. A live rotation run remains unverified.
@@ -75,7 +99,7 @@ This is an evidence-based inventory of the current single-cluster footprint. It 
 | `scripts/cluster/13-argocd.sh`, `14-gitops-bootstrap.sh` | Configure and push one in-cluster ArgoCD/Gitea installation. | Decide fleet topology (central ArgoCD vs per-cluster ArgoCD) and namespace/project isolation before adding cross-cluster credentials. |
 | `gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml` | Defines exactly one local Portal ServiceAccount/ClusterRoleBinding and injects a single global secret. | Keep the RBAC source of truth, but add a dedicated secret-manager or Portal credential delivery mechanism for multiple named env vars; do not put member-cluster tokens in Git. |
 
-The proof-of-concept implementation is the exporter, not a bootstrap rewrite. It lets an operator package cluster N with the exact existing portal RBAC while preserving a non-secret registration record. Parameterizing the full bootstrap, Portal multi-cluster reads, aggregated health/ArgoCD status, tenant scoping, offline fleet replay, and failure isolation require a live multi-cluster environment and are still open.
+The proof-of-concept implementation is the exporter, not a bootstrap rewrite. It lets an operator package cluster N with the exact existing portal RBAC while preserving a non-secret registration record. Parameterizing the full bootstrap, Portal multi-cluster reads, aggregated health/ArgoCD status, tenant scoping beyond the per-cluster team mappings above, offline fleet replay, and failure isolation require a live multi-cluster environment and are still open.
 
 ## Static verification boundary
 

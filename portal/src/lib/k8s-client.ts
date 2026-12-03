@@ -102,7 +102,10 @@ async function resolveClusterTarget(clusterId: string): Promise<K8sTarget> {
   if (process.env.NODE_ENV === "production" && !credentials.apiServer.startsWith("https://")) {
     throw new K8sClusterContextError("unconfigured", clusterId, "API server must use https:// in production")
   }
-  const headers = { Authorization: `Bearer ${credentials.token}` }
+  // Same rule as the default path: http:// (kubectl proxy / local mock) never carries a Bearer.
+  const headers: Record<string, string> = credentials.apiServer.startsWith("https://")
+    ? { Authorization: `Bearer ${credentials.token}` }
+    : {}
   return { apiServer: credentials.apiServer, authHeaders: () => headers }
 }
 

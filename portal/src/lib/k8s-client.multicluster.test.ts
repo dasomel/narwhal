@@ -152,21 +152,39 @@ afterEach(() => {
 })
 
 describe("cluster-aware reads route to the named cluster only", () => {
-  it("cluster-a reads hit A with A's token and never touch B or primary", async () => {
+  it("cluster-a reads hit A (tokenless over http, like the default path) and never touch B or primary", async () => {
     const ns = await getNamespaces("cluster-a")
     expect(names(ns)).toEqual(["a-one", "a-two"])
     expect(apiA.hits.length).toBeGreaterThan(0)
-    expect(apiA.hits.every((h) => h.authorization === "Bearer token-a-sentinel")).toBe(true)
+    expect(apiA.hits.every((h) => h.authorization === undefined)).toBe(true)
     expect(apiB.hits).toHaveLength(0)
     expect(apiPrimary.hits).toHaveLength(0)
   })
 
-  it("cluster-b reads hit B with B's token and never touch A or primary", async () => {
+  it("cluster-b reads hit B (tokenless over http) and never touch A or primary", async () => {
     const ns = await getNamespaces("cluster-b")
     expect(names(ns)).toEqual(["b-one", "b-two"])
-    expect(apiB.hits.every((h) => h.authorization === "Bearer token-b-sentinel")).toBe(true)
+    expect(apiB.hits.every((h) => h.authorization === undefined)).toBe(true)
     expect(apiA.hits).toHaveLength(0)
     expect(apiPrimary.hits).toHaveLength(0)
+  })
+
+  it("a non-default cluster over https:// carries its own Bearer; over http:// it carries none", async () => {
+    vi.stubEnv("MC_A_API", "https://cluster-a.example")
+    const seen: Array<{ url: string; authorization: string | null }> = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), authorization: new Headers(init?.headers).get("authorization") })
+      return Response.json({ metadata: {}, items: [] })
+    }) as unknown as typeof fetch
+    try {
+      await getNamespaces("cluster-a")
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((h) => h.url.startsWith("https://cluster-a.example") && h.authorization === "Bearer token-a-sentinel")).toBe(true)
+    // http:// variant is covered by the two tests above: every hit has authorization undefined.
   })
 
   it("listBounded and the small-scope fan-out honour clusterId", async () => {

@@ -27,6 +27,7 @@ vi.mock("@/lib/cluster-registry", async (importOriginal) => {
 const { cacheGetWithMeta, cacheSet } = await import("@/lib/valkey")
 const { getCluster, resolveClusterCredentials } = await import("@/lib/cluster-registry")
 const { GET } = await import("./route")
+const { K8sClusterContextError } = await import("@/lib/k8s-client")
 
 const adminSession = { groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } }
 
@@ -172,6 +173,47 @@ describe("GET /api/cluster — cross-cluster cache isolation (portal#53 AC-4)", 
     const cachedBodyA = await (await GET(req("cluster-a"))).json()
     expect(cachedBodyA.freshness.source).toBe("cache")
     expect(cachedBodyA.summary.totalNodes).toBe(1)
+  })
+})
+
+describe("GET /api/cluster — cluster context errors (360-S1)", () => {
+
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockAuth.mockResolvedValue({ groups: ["developer"], teams: ["tenant-a-team"], user: { role: "developer" } })
+    vi.mocked(getCluster).mockResolvedValue({ id: "cluster-x" } as never)
+    vi.mocked(resolveClusterCredentials).mockReturnValue({ apiServer: "https://cluster-x.example", token: "t" } as never)
+    vi.mocked(cacheGetWithMeta).mockResolvedValue(null)
+  })
+
+  it("forwards a non-default cluster_id to getNamespaces", async () => {
+    mockGetNamespaces.mockResolvedValue([{ name: "tenant-a", status: "Active", createdAt: "2026-01-01T00:00:00Z", labels: { "narwhal.io/team": "tenant-a-team" } }])
+    await GET(req("cluster-x"))
+    expect(mockGetNamespaces).toHaveBeenCalled()
+    expect(mockGetNamespaces.mock.calls.some((c) => c[0] === "cluster-x")).toBe(true)
+  })
+
+  it("maps an unknown-cluster K8sClusterContextError to 400", async () => {
+    // The role gate resolves scope on the default cluster; only the route's own cluster_id fails.
+    mockGetNamespaces.mockImplementation(async (id?: string) => {
+      if (id === "cluster-x") throw new K8sClusterContextError("unknown", "cluster-x", "not registered")
+      return [{ name: "tenant-a", status: "Active", createdAt: "2026-01-01T00:00:00Z", labels: { "narwhal.io/team": "tenant-a-team" } }]
+    })
+    const res = await GET(req("cluster-x"))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ error: "ValidationError", field: "cluster_id" })
+  })
+
+  it("maps an unconfigured-cluster K8sClusterContextError to 503", async () => {
+    // The role gate resolves scope on the default cluster; only the route's own cluster_id fails.
+    mockGetNamespaces.mockImplementation(async (id?: string) => {
+      if (id === "cluster-x") throw new K8sClusterContextError("unconfigured", "cluster-x", "credential token is missing")
+      return [{ name: "tenant-a", status: "Active", createdAt: "2026-01-01T00:00:00Z", labels: { "narwhal.io/team": "tenant-a-team" } }]
+    })
+    const res = await GET(req("cluster-x"))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "cluster credentials are not configured", cluster_id: "cluster-x" })
   })
 })
 

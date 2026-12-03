@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dasomel.github.io/narwhal/schemas/domain-cluster-1.0.schema.json",
+  "title": "Narwhal Cluster/Fleet domain list response",
+  "description": "Producer-side contract for GET /api/domain/clusters (portal/src/app/api/domain/clusters/route.ts) and the ClusterDomainObject projection (portal/src/lib/domain/cluster.ts). D-DOMAIN-SCHEMA-STRICT: every object is closed (additionalProperties false) so any field the Portal starts emitting must be added here in the same change; the contract test (Vitest + R450) is the drift detector. Cost: an additive field needs a schema edit. Escape hatch: consumers should still ignore unknown members, and a future minor version can open an object by dropping additionalProperties.",
+  "type": "object",
+  "required": ["schemaVersion", "generatedAt", "correlationId", "clusters"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "correlationId": { "type": "string", "minLength": 1 },
+    "clusters": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ClusterDomainObject" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "DomainSourceKind": { "enum": ["registry", "live-probe", "cache", "fixture"] },
+    "ClusterCapabilityStatus": { "enum": ["supported", "partial", "unavailable", "not-applicable"] },
+    "DomainFreshness": {
+      "type": "object",
+      "required": ["asOf", "source", "cacheAgeSeconds"],
+      "properties": {
+        "asOf": { "type": "string", "format": "date-time" },
+        "source": { "$ref": "#/$defs/DomainSourceKind" },
+        "cacheAgeSeconds": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "ClusterCapabilityState": {
+      "type": "object",
+      "required": ["status", "source"],
+      "properties": {
+        "status": { "$ref": "#/$defs/ClusterCapabilityStatus" },
+        "source": { "$ref": "#/$defs/DomainSourceKind" },
+        "detail": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ClusterCapabilities": {
+      "type": "object",
+      "required": ["argocd", "metrics", "events", "storage", "rbac", "logs"],
+      "properties": {
+        "argocd": { "$ref": "#/$defs/ClusterCapabilityState" },
+        "metrics": { "$ref": "#/$defs/ClusterCapabilityState" },
+        "events": { "$ref": "#/$defs/ClusterCapabilityState" },
+        "storage": { "$ref": "#/$defs/ClusterCapabilityState" },
+        "rbac": { "$ref": "#/$defs/ClusterCapabilityState" },
+        "logs": { "$ref": "#/$defs/ClusterCapabilityState" }
+      },
+      "additionalProperties": false
+    },
+    "EventResource": {
+      "description": "portal/src/types/event-envelope.ts EventResource. D-DOMAIN-SCHEMA-RESOURCE-CLUSTER: the TS type makes every member optional, but projectClusterDomain always sets cluster, so this schema requires it (issue #376 asks for cluster_id propagation on every domain object). Cost: stricter than the TS type. Escape hatch: drop cluster from required.",
+      "type": "object",
+      "required": ["cluster"],
+      "properties": {
+        "cluster": { "type": "string", "minLength": 1 },
+        "namespace": { "type": "string" },
+        "kind": { "type": "string" },
+        "name": { "type": "string" },
+        "workload": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ClusterDomainObject": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "id",
+        "name",
+        "environment",
+        "provider",
+        "region",
+        "health",
+        "capabilities",
+        "resource",
+        "freshness"
+      ],
+      "properties": {
+        "schemaVersion": { "const": "1.0" },
+        "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" },
+        "name": { "type": "string", "minLength": 1 },
+        "environment": { "enum": ["production", "staging", "development", "sandbox"] },
+        "provider": { "enum": ["kakao-cloud", "aws", "gcp", "azure", "on-prem", "other"] },
+        "region": { "type": ["string", "null"] },
+        "health": { "enum": ["unknown", "healthy", "degraded", "offline"] },
+        "capabilities": { "$ref": "#/$defs/ClusterCapabilities" },
+        "resource": { "$ref": "#/$defs/EventResource" },
+        "freshness": { "$ref": "#/$defs/DomainFreshness" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

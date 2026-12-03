@@ -8,6 +8,8 @@
   narwhal#42 (Management API/Event Contract)
 - **Code**: `src/lib/domain/cluster.ts`, `src/lib/domain/cluster.fixtures.ts`,
   `src/app/api/domain/clusters/route.ts`
+- **Contract schema**: [`../schemas/domain-cluster-1.0.schema.json`](../../schemas/domain-cluster-1.0.schema.json)
+  (repo root, narwhal#376-S3) — see §6
 
 ## 1. Scope
 
@@ -108,10 +110,37 @@ to mistake a 25-second-old cached projection for a projection computed just now.
   paired cluster-side issue) is, as of this session, a static schema/CLI skeleton — not a
   running server this portal could hit. "Define compatibility/versioning rules" and "API
   contract tests verify compatibility" (two of the issue's acceptance criteria) have no live
-  counterpart to test against yet; `ClusterDomainSchemaVersion` exists as a placeholder
-  (`"1.0"`) but no compatibility-test harness was built.
+  counterpart to test against yet. What exists instead is a producer-side schema and contract
+  test (§6) that pins the Portal's own output; a consumer/server compatibility harness against
+  a live Management API is still not built.
 - **Mutations.** This pilot is read-only (`GET /api/domain/clusters`). The issue's "Portal
   mutations resolve to canonical operations" criterion is unaddressed here — there is no
   cluster-domain mutation route in this pass.
 - **Retrofitting existing dashboard pages** to consume the domain shape instead of `ClusterInfra`
   — the new route is additive, not a replacement (see §1).
+
+## 6. Contract schema (376-S3)
+
+`../schemas/domain-cluster-1.0.schema.json` (`$id`
+`https://dasomel.github.io/narwhal/schemas/domain-cluster-1.0.schema.json`, JSON Schema
+2020-12) is the machine-readable contract for what `GET /api/domain/clusters` emits: the list
+response (`schemaVersion`, `generatedAt`, `correlationId`, `clusters`) and `ClusterDomainObject`
+with its `freshness` and per-capability states. Degradation is not a separate field: it is
+`health: "degraded" | "offline"` plus capability `status` / `source` / `detail`, and the schema
+pins those enums. Every object is closed (`D-DOMAIN-SCHEMA-STRICT`), so a newly emitted field must
+be added to the schema in the same change.
+
+Source of truth (owner decision for #376): the Portal TS projections plus the root schema, ahead
+of any Narwhal Management API server; routes are added alongside existing ones, never retrofitted.
+`../schemas/examples/domain-cluster-1.0.response.json` is a hand-written golden response
+(healthy, offline, degraded) used by both checks:
+
+- **Vitest** (`src/lib/domain/cluster.test.ts`, `pnpm vitest run src/lib/domain`): validates the
+  golden response and every fixture projection, asserts the projection equals the golden file, and
+  rejects a mutated `schemaVersion`, missing required fields, unknown fields and wrong enums. It uses
+  a minimal strict validator (`D-DOMAIN-SCHEMA-VALIDATOR`) because no JSON Schema library is a direct
+  Portal dependency.
+- **R450** (`scripts/test/lib/check-domain-cluster-contract.py`, in `regression-check-kakao.sh`):
+  statically pins `$id`/version, validates the golden file, and compares the schema's required
+  fields, properties and enums with the TS interfaces and unions; `--mutation-verify` runs 28
+  mutations.

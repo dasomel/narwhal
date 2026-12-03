@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### 추가
+
+- **Cluster/Fleet 도메인 스키마 계약 테스트 (#376-S3):** `src/lib/domain/cluster.test.ts`가 골든 응답과 모든 fixture 투영 결과를 루트 `schemas/domain-cluster-1.0.schema.json`으로 검증하고(직접 의존하는 JSON Schema 라이브러리가 없어 최소 엄격 검증기 사용, `D-DOMAIN-SCHEMA-VALIDATOR`), 투영 결과가 골든 파일과 같음을 확인하며, 변경된 `schemaVersion`·필수 필드 누락·알 수 없는 필드·잘못된 enum을 거부한다. `docs/domain-api-cluster-fleet.md` §6에 스키마를 문서화했다. 라우트·런타임 변경은 없다.
+
 ## [1.1.42] - 2026-12-02
 
 ### 변경

@@ -32,6 +32,7 @@
 ### 수정
 
 - **잘못된 `clusters` 값이 role-filter 설정 전체를 버리지 않는다 (360-S3, `D-TEAM-MAPPING-CLUSTER`):** `clusters`가 `*` 또는 유효한 클러스터 ID의 배열이 아닌 `teamMappings` 항목은 이제 primary 전용 매핑으로 유지되고(`clusters`는 없는 것으로 취급) 오류가 `console.error`로 기록된다. 다른 모든 매핑과 팀은 영향을 받지 않는다. 이전에는 오타 하나가 설정 전체를 버려 모든 매핑된 팀의 primary 접근이 사라졌다. `clusters`는 클러스터를 추가만 하므로 접근 범위가 넓어지지 않는다. 그 밖의 구조 오류(잘못된 JSON, `null` 매핑 항목)는 기존대로 빈 설정으로 대체되고, 문자열이나 숫자 항목은 무시되며 아무 권한도 주지 않는다.
+- **`GET /api/domain/services`가 인바운드 correlation id를 제한한다 (#376, `D6`):** 라우트가 자체 echo 대신 공유 `resolveCorrelationId`를 사용하므로 형식이 잘못되었거나 지나치게 긴 `X-Correlation-Id`(`[A-Za-z0-9._-]{1,128}` 밖의 값)는 엔벨로프에 그대로 반사되지 않고 새로 발급한 id로 대체된다. 라이브와 fixture 경로 모두에서 잘못된 id와 초과 길이 id를 라우트 테스트로 검증한다.
 - **상관관계 ID 길이·문자 제한, 사일런스 감사 로그에 실제 연산자 기록, POST 범위 조회 오류 시 fail-closed (#916/#913 리뷰 후속):** 인바운드 `X-Correlation-Id`는 `^[A-Za-z0-9._-]{1,128}$`와 일치할 때만 채택되어(`GET /api/domain/policies`·`/permissions` 응답으로 반환되고 `beginOperation`이 저장) 길이 초과, CR/LF, 유니코드 등 잘못된 값은 `src/lib/operation-context.ts`의 공유 `resolveCorrelationId`가 생성한 ID로 대체됩니다. `/api/domain/clusters`는 이번에 변경하지 않았습니다(#917 이후 후속). `POST /api/alerts/silence` 감사 요약은 항상 `=` 대신 매처의 실제 연산자(`=`, `!=`, `=~`, `!~`)를 기록하고, 생성 시 테넌트 범위 조회가 예외를 던지면 처리되지 않은 500 대신 만료와 동일한 fail-closed 503을 반환합니다.
 
 ### 보안
@@ -42,6 +43,7 @@
 
 - **테넌트 범위 회귀 테스트 (#359):** 라우트·단위 테스트가 범위 내, 누락, 정규식, 범위 밖 네임스페이스 매처의 허용/거부를 검증하고, `getVisibilityScope` 테스트가 상충하는 역할·팀 클레임(cluster-admin 우선, 매핑된 팀 합집합, 매핑되지 않은 클레임은 범위를 넓히지 않음)을 검증한다.
 - **Cluster/Fleet 도메인 스키마 계약 테스트 (#376-S3):** `src/lib/domain/cluster.test.ts`가 골든 응답과 모든 fixture 투영 결과를 루트 `schemas/domain-cluster-1.0.schema.json`으로 검증하고(직접 의존하는 JSON Schema 라이브러리가 없어 최소 엄격 검증기 사용, `D-DOMAIN-SCHEMA-VALIDATOR`), 투영 결과가 골든 파일과 같음을 확인하며, 변경된 `schemaVersion`·필수 필드 누락·알 수 없는 필드·잘못된 enum·잘못된 JSON 타입을 거부하며, `/api/domain/clusters` 라우트 테스트가 실제 `?fixture=true` 응답과 캐시 적중 응답을 스키마로 검증한다. `docs/domain-api-cluster-fleet.md` §6에 스키마를 문서화했다. 런타임 변경은 하나다: `projectClusterDomain`이 이제 `ClusterCapabilityProfile` 키만 정확히 내보낸다(누락된 키는 기본값 `unavailable`, 알 수 없는 키는 제외; `D-DOMAIN-CAPABILITY-PROJECTION`). 그래서 capability 키가 남거나 빠진 레지스트리 항목도 닫힌 스키마를 깨지 않는다.
+- **Service 도메인 스키마 계약 테스트 (#376, R455):** `src/lib/domain/service-schema.test.ts`가 골든 예제와 fixture 투영 결과를 루트 `schemas/domain-services-1.0.schema.json`으로 검증하고(supported fixture 엔벨로프는 골든 파일과 동일, partial 골든은 `namespace`와 `lastDeploy`가 null인 클러스터 범위 서비스를 포함), 변조된 `schemaVersion`, 누락된 필수 필드, 알 수 없는 필드, 잘못된 enum, 잘못된 JSON 타입을 거부하며, `/api/domain/services` 라우트 테스트는 실제 라이브, partial, 캐시 적중, `?fixture=true`, 503 응답 본문을 스키마로 검증한다.
 - **클러스터별 Kubernetes 네임스페이스 조회 (360-S1):** `getNamespaces`와 네임스페이스 범위 조회가 클러스터 ID를 받아 등록된 API 서버와 토큰을 사용하며, 미등록·미설정 클러스터는 타입이 지정된 400/503 오류로 fail-closed 처리한다. 네임스페이스 캐시를 클러스터별로 분리하고, 클러스터 ID가 없는 기존 호출은 기본 클러스터 동작을 유지한다. 라우트 중 `/api/cluster`만 변경되어 `cluster_id`를 네임스페이스 조회로 전달하고 미등록(400)·미설정(503) 클러스터를 명시적으로 매핑하며, 그 외 라우트와 자격 증명/TLS 참조는 변경하지 않았다. 기본이 아닌 클러스터도 `http://`에서는 기본 경로와 같이 Bearer 토큰을 보내지 않는다.
 
 ## [1.1.42] - 2026-12-02

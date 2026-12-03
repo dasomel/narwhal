@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "freshness": {
+    "asOf": "2026-12-04T00:00:00.000Z",
+    "source": "live-probe",
+    "cacheAgeSeconds": null
+  },
+  "capability": {
+    "status": "partial",
+    "source": "live-probe",
+    "detail": "some Applications reported no known sync or health status"
+  },
+  "degraded": true,
+  "items": [
+    {
+      "id": "fixture-team-a/fixture-web",
+      "name": "fixture-web",
+      "namespace": "fixture-team-a",
+      "team": "fixture-team-a",
+      "sync": "Synced",
+      "health": "Healthy",
+      "lastDeploy": {
+        "revision": "abcdef1",
+        "deployedAt": "2026-12-01T09:00:00Z"
+      },
+      "links": [
+        {
+          "tool": "argocd",
+          "label": "ArgoCD application",
+          "url": "https://argocd.fixture.invalid/applications/fixture-web"
+        },
+        {
+          "tool": "grafana",
+          "label": "Grafana dashboards",
+          "url": "https://grafana.fixture.invalid/dashboards?query=fixture-web"
+        }
+      ],
+      "resource": {
+        "cluster": "primary",
+        "namespace": "fixture-team-a",
+        "kind": "Application",
+        "name": "fixture-web"
+      }
+    },
+    {
+      "id": "cluster-addon",
+      "name": "cluster-addon",
+      "namespace": null,
+      "team": null,
+      "sync": "Unknown",
+      "health": "Unknown",
+      "lastDeploy": null,
+      "links": [
+        {
+          "tool": "argocd",
+          "label": "ArgoCD application",
+          "url": "https://argocd.fixture.invalid/applications/cluster-addon"
+        },
+        {
+          "tool": "grafana",
+          "label": "Grafana dashboards",
+          "url": "https://grafana.fixture.invalid/dashboards?query=cluster-addon"
+        }
+      ],
+      "resource": {
+        "cluster": "primary",
+        "kind": "Application",
+        "name": "cluster-addon"
+      }
+    }
+  ]
+}

@@ -3,8 +3,11 @@
 Additive read route under `/api/domain/*` (issue #376). The legacy `/api/catalog` is unchanged and
 is not retrofitted (`D1`, `src/lib/domain/service.ts`). The contract source of truth is the
 TypeScript projection (`ServiceDomainObject`) plus the shared envelope in
-`src/lib/domain/envelope.ts` (see `domain-api-policy-permissions.md`); a root JSON schema for this
-route is a follow-up, not part of this slice.
+`src/lib/domain/envelope.ts` (see `domain-api-policy-permissions.md`). The root JSON Schema is
+`schemas/domain-services-1.0.schema.json` with golden examples (supported, partial, unavailable)
+under `schemas/examples/domain-services-1.0.*.response.json`; it is closed (`additionalProperties`
+false), pinned to the TS types by R455 and validated against real route bodies by
+`src/lib/domain/service-schema.test.ts` and the route test.
 
 ## GET /api/domain/services
 
@@ -25,7 +28,7 @@ ArgoCD Applications projected to services, filtered to the caller's effective sc
 - `?fixture=true` serves offline fixtures (no ArgoCD, no cache); still authenticated, scope-filtered and
   role-filtered for deep-links, like the live path.
 - `X-Narwhal-Scope` is set on 200 responses; the 503 failure envelope carries no scope header.
-- `X-Correlation-Id` is echoed, else minted, as on the other domain routes.
+- `X-Correlation-Id` is echoed when well-formed (`[A-Za-z0-9._-]{1,128}`, shared `resolveCorrelationId`), else a new one is minted, as on the other domain routes (`D6`).
 
 ### Item
 

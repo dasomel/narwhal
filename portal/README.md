@@ -89,10 +89,7 @@ required for a normal deploy:
 ./scripts/kaniko-build.sh
 ```
 
-This pushes the current source to the in-cluster Gitea, applies the Kaniko `Job` template
-(`deploy/kaniko-build-job.yaml`), and waits for the build to push
-`harbor.local.narwhal.internal/library/narwhal-portal:latest`. Pass `--skip-push` to reuse
-source already pushed to Gitea.
+This pushes the current source to the in-cluster Gitea, verifies digest pins on the Job and `Dockerfile`, applies the Kaniko `Job` template (`deploy/kaniko-build-job.yaml`), waits for the build to push `harbor.local.narwhal.internal/library/narwhal-portal:<source-sha>` (or `HARBOR_TAG=vX.Y.Z`), and writes `build-evidence/<HARBOR_TAG>.json`. Pass `--skip-push` to reuse source already pushed to Gitea.
 
 ### Live development (Skaffold + HMR)
 

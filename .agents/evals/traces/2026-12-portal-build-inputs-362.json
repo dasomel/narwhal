@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-build-inputs-362-20261202",
+  "task": "Harden in-cluster Portal Kaniko build inputs, credential handling, digest-pin gates, and build-evidence fields for #362 (offline only, not applied live).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-portal-build-inputs-362.json",
+      ".github/workflows/portal-license-and-sbom.yml",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      "docs/common/developer-kaniko-builds.md",
+      "docs/common/lessons-log.md",
+      "portal/README.md",
+      "portal/README-ko.md",
+      "portal/scripts/check-supply-chain-policy.mjs",
+      "portal/scripts/kaniko-build.sh",
+      "portal/src/lib/build-credential-guard.test.ts",
+      "portal/src/lib/build-evidence.test.ts",
+      "scripts/test/lib/check-portal-build-inputs.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scoped #362 to cluster-independent in-cluster Kaniko build hardening: replaced curl -u argv credentials in portal/scripts/kaniko-build.sh with stdin curl --config - (gitea_curl), kept EXIT cleanup trap active, excluded build-evidence from rsync, fixed monorepo-relative git show <sha>:./..., enforced pre-apply @sha256:<64 hex> digest checks on Dockerfile FROM stages and rendered Job images, recorded dockerfileSha256/baseImages/imageDigestRef in build-evidence, extended portal/scripts/check-supply-chain-policy.mjs and .github/workflows/portal-license-and-sbom.yml paths to all four digest-pinned files, updated unit tests and stale :latest docs, added R449 (12 mutations), changelog entries, and lessons-log row. Left untouched: live cluster, gitops/resources/kyverno-policies.yaml (Enforce/Harbor scope), scripts/airgap/10-verify-image-signatures.sh, and gitops/templates/app-template.yaml. Changes were not applied live."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured #362 on HEAD 6ba42a07: deploy/kaniko-build-job.yaml already used .netrc + EXIT trap + digest-pinned alpine/git & kaniko executor + --digest-file, and portal Dockerfiles already carried @sha256 pins; however portal/scripts/kaniko-build.sh still passed GITEA_AUTH='-u user:pass' on curl argv, cleared trap - EXIT, omitted --exclude='build-evidence' from rsync, used root-relative git show <sha>:pnpm-lock.yaml (broken in monorepo portal/ on --skip-push), extracted builder/git-helper refs only post-apply without validating @sha256:<64 hex>, and omitted dockerfileSha256/baseImages/imageDigestRef from build-evidence. Meanwhile portal/scripts/check-supply-chain-policy.mjs did not check Dockerfile/Job digest pins, portal-license-and-sbom.yml lacked path triggers for Dockerfile.dev/tuning-job.Dockerfile/kaniko-build-job.yaml, and Kaniko docs still prescribed narwhal-portal:latest."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Hardened portal/scripts/kaniko-build.sh (gitea_curl stdin auth, fail-closed Gitea API checks, persistent cleanup_all EXIT trap, monorepo :./ git show, pre-apply Dockerfile FROM and rendered Job digest validation, extended build-evidence JSON), added Dockerfile and Kaniko Job digest-pin enforcement to portal/scripts/check-supply-chain-policy.mjs, added matching path triggers to .github/workflows/portal-license-and-sbom.yml, updated docs/unit tests, and pinned all invariants in scripts/test/lib/check-portal-build-inputs.py (R449). Not applied live."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R449 static + stubbed behavioral suite with 12 targeted mutations, shellcheck/bash -n on modified shell scripts, portal supply-chain policy check, R117 Kaniko/airgap contract check, portal Vitest build-guard/evidence unit tests (22 tests), workflow actionlint/mutable-input/install-script checks. Full make test left to orchestrator; not applied live.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-portal-build-inputs.py --mutation-verify -> PASS: R449 portal build inputs & credential-safe Kaniko path + 12 mutations rejected",
+        "lint:bash -n portal/scripts/kaniko-build.sh && shellcheck --severity=warning portal/scripts/kaniko-build.sh && bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> SHELL_CHECKS_OK",
+        "test:(cd portal && node scripts/check-supply-chain-policy.mjs) && bash scripts/test/check-kaniko-tag-portal-contract.sh -> supply-chain policy intact; OK: kaniko/alpine-git tags and digests match",
+        "test:(cd portal && vitest run src/lib/build-credential-guard.test.ts src/lib/build-evidence.test.ts) -> Test Files 2 passed (2), Tests 22 passed (22)",
+        "ci:actionlint .github/workflows/portal-license-and-sbom.yml && python3 scripts/ci/check-mutable-inputs.py .github/workflows/portal-license-and-sbom.yml && python3 scripts/test/lib/check-install-scripts.py -> Mutable-input guard passed for 1 file(s); PASS: no unreviewed script-running installs"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In-cluster Kaniko build input pinning, credential-safe Gitea API auth, monorepo-safe build-evidence generation, CI policy/trigger coverage, docs, and R449 (12 mutations) are verified offline; changes were not applied live and full make test remains with the orchestrator."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "PR scope complete and verified offline (not applied live); remaining #362 items (in-cluster Kaniko SBOM/cosign signing, Kyverno verify-image-signatures Enforce + Harbor scope, automated digest rollback, #373 audit correlation, offline cosign verification in 10-verify-image-signatures.sh, and app-template.yaml chart registry allowlist) remain open."
+    }
+  ]
+}

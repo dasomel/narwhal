@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { createServer as createHttpsServer, type Server } from "node:https"
 import { createServer as createHttpServer } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -19,7 +19,7 @@ vi.mock("./valkey", () => ({
   cacheDel: vi.fn(),
 }))
 
-import { FileClusterStore, resolveClusterCredentials, validateClusterRegistration } from "./cluster-registry"
+import { FileClusterStore, registerCluster, removeCluster, resolveClusterCredentials, validateClusterRegistration } from "./cluster-registry"
 import { assertCredentialPathSyntax, readCredentialFile } from "./cluster-credential-files"
 import { runClusterPreflight } from "./cluster-preflight"
 import { K8sClusterContextError, getNamespaces } from "./k8s-client"
@@ -39,7 +39,7 @@ function makeCert(name: string): { cert: string; key: string } {
 }
 
 interface Hit { url: string; authorization: string | undefined }
-interface MockApi { server: Server; url: string; hits: Hit[]; acceptedToken: string; version: string }
+interface MockApi { server: Server; url: string; hits: Hit[]; acceptedToken: string; version: string; on401?: () => void }
 
 function startHttps(tls: { cert: string; key: string }, acceptedToken: string): Promise<MockApi> {
   const api: MockApi = { server: null as unknown as Server, url: "", hits: [], acceptedToken, version: "v1.31.2" }
@@ -47,7 +47,10 @@ function startHttps(tls: { cert: string; key: string }, acceptedToken: string): 
     api.hits.push({ url: req.url ?? "", authorization: req.headers.authorization })
     res.setHeader("Content-Type", "application/json")
     if (req.url === "/version") return void res.end(JSON.stringify({ gitVersion: api.version }))
-    if (req.headers.authorization !== `Bearer ${api.acceptedToken}`) return void res.writeHead(401).end("{}")
+    if (req.headers.authorization !== `Bearer ${api.acceptedToken}`) {
+      api.on401?.()
+      return void res.writeHead(401).end("{}")
+    }
     if ((req.url ?? "").startsWith("/api/v1/namespaces")) {
       return void res.end(JSON.stringify({ metadata: {}, items: [{ metadata: { name: "stage-ns", creationTimestamp: "2026-01-01T00:00:00Z" }, status: { phase: "Active" } }] }))
     }
@@ -93,6 +96,7 @@ afterEach(() => {
   process.env = { ...savedEnv, NARWHAL_CLUSTER_CREDENTIAL_ROOT: root }
   api.hits.length = 0
   api.acceptedToken = "tok-1"
+  api.on401 = undefined
 })
 
 describe("preflight against mock HTTPS API servers", () => {
@@ -222,16 +226,90 @@ describe("credential path containment", () => {
   })
 })
 
-describe("reserved environment variables", () => {
+describe("env var allowlist (D-ENV-ALLOW)", () => {
   const base = { id: "stage", name: "Stage", environment: "staging" as const, provider: "other" as const }
-  it.each(["K8S_SA_TOKEN", "AUTH_SECRET", "NEXTAUTH_SECRET", "AUTH_KEYCLOAK_SECRET", "KEYCLOAK_ADMIN_PASSWORD", "OPENBAO_TOKEN", "VALKEY_PASSWORD", "GITEA_TOKEN"])("rejects tokenEnvVar %s", (name) => {
-    expect(() => validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "K8S_STAGE_API_SERVER", tokenEnvVar: name } }, [])).toThrow(/reserved/)
+  const primary = { ...base, id: "primary" }
+  const bad = ["K8S_SA_TOKEN", "ARGOCD_TOKEN", "APISIX_API_KEY", "APISIX_API_KEY_READONLY", "LIVE_INGEST_SECRET", "AUTH_SECRET", "NEXTAUTH_SECRET", "KEYCLOAK_ADMIN_PASSWORD", "OPENBAO_TOKEN", "VALKEY_PASSWORD", "GITEA_TOKEN", "K8S_SA_TOKEN_FILE", "K8S_TOKEN_AUDIENCE"]
+  it.each(bad)("rejects tokenEnvVar %s for a non-primary entry", (name) => {
+    expect(() => validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "K8S_STAGE_API_SERVER", tokenEnvVar: name } }, [])).toThrow(ValidationError)
+  })
+  it.each(["ARGOCD_TOKEN", "NEXTAUTH_SECRET", "APISIX_API_KEY", "LIVE_INGEST_SECRET"])("rejects tokenEnvVar %s for the primary entry (only the exact primary pair is exempt)", (name) => {
+    expect(() => validateClusterRegistration({ ...primary, credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: name } }, [])).toThrow(ValidationError)
   })
 
-  it("rejects a reserved apiServerEnvVar, accepts a normal member pair, and exempts the primary pair", () => {
-    expect(() => validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "VALKEY_URL", tokenEnvVar: "K8S_STAGE_SA_TOKEN" } }, [])).toThrow(/reserved/)
+  it("rejects a non-prefixed or Portal-owned apiServerEnvVar for non-primary, accepts the exporter's K8S_<ID>_* pair, exempts only the exact primary pair", () => {
+    expect(() => validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "VALKEY_URL", tokenEnvVar: "K8S_STAGE_SA_TOKEN" } }, [])).toThrow(ValidationError)
+    expect(() => validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "K8S_STAGE_SA_TOKEN" } }, [])).toThrow(ValidationError)
+    expect(() => validateClusterRegistration({ ...primary, credentialRef: { apiServerEnvVar: "ARGOCD_SERVER", tokenEnvVar: "K8S_SA_TOKEN" } }, [])).toThrow(ValidationError)
     expect(validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "K8S_STAGE_API_SERVER", tokenEnvVar: "K8S_STAGE_SA_TOKEN" } }, []).id).toBe("stage")
-    expect(validateClusterRegistration({ ...base, id: "primary", credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "K8S_SA_TOKEN" } }, []).id).toBe("primary")
+    expect(validateClusterRegistration({ ...primary, credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "K8S_SA_TOKEN" } }, []).id).toBe("primary")
+  })
+})
+
+describe("normalized credential paths", () => {
+  const base = { id: "stage", name: "Stage", environment: "staging" as const, provider: "other" as const }
+  it("a//token and a/./token collide, and the stored path is normalized", () => {
+    const first = validateClusterRegistration({ ...base, credentialRef: { apiServerEnvVar: "K8S_A_API_SERVER", tokenEnvVar: "K8S_A_SA_TOKEN", tokenFile: `${root}/a//token`, caFile: `${root}/a/./ca.crt/` } }, [])
+    expect(first.credentialRef.tokenFile).toBe(`${root}/a/token`)
+    expect(first.credentialRef.caFile).toBe(`${root}/a/ca.crt`)
+    expect(() => validateClusterRegistration({ ...base, id: "other", credentialRef: { apiServerEnvVar: "K8S_B_API_SERVER", tokenEnvVar: "K8S_B_SA_TOKEN", tokenFile: `${root}/a/./token` } }, [first])).toThrow(/tokenFile is already used by cluster 'stage'/)
+  })
+})
+
+describe("credential root and file hardening", () => {
+  it.each(["/", "/var", "relative/root"])("fails closed on credential root %j", (value) => {
+    process.env.NARWHAL_CLUSTER_CREDENTIAL_ROOT = value
+    expect(() => assertCredentialPathSyntax("/etc/passwd")).toThrow(/NARWHAL_CLUSTER_CREDENTIAL_ROOT/)
+    expect(() => readCredentialFile("/etc/passwd")).toThrow(/NARWHAL_CLUSTER_CREDENTIAL_ROOT/)
+  })
+
+  it("rejects a FIFO as not a regular file", () => {
+    mkdirSync(join(root, "special"), { recursive: true })
+    execFileSync("mkfifo", [join(root, "special", "fifo")])
+    expect(() => readCredentialFile(join(root, "special", "fifo"))).toThrow(/regular file/)
+  })
+
+  it("caps a token at 64 KiB and a CA bundle at 256 KiB", () => {
+    mkdirSync(join(root, "big"), { recursive: true })
+    const f = join(root, "big", "blob")
+    writeFileSync(f, "x".repeat(64 * 1024))
+    expect(readCredentialFile(f)).toHaveLength(64 * 1024)
+    writeFileSync(f, "x".repeat(64 * 1024 + 1))
+    expect(() => readCredentialFile(f)).toThrow(/64 KiB/)
+    expect(readCredentialFile(f, "ca")).toHaveLength(64 * 1024 + 1)
+    writeFileSync(f, "x".repeat(256 * 1024 + 1))
+    expect(() => readCredentialFile(f, "ca")).toThrow(/256 KiB/)
+  })
+})
+
+describe("rotation during a request", () => {
+  const writeRegistry = () => {
+    vi.spyOn(process, "cwd").mockReturnValue(work)
+    mkdirSync(join(work, "config"), { recursive: true })
+    writeFileSync(join(work, "config", "clusters.json"), JSON.stringify({ clusters: [stageCluster()] }))
+  }
+
+  it("the single 401 retry sends a token rotated while the first request was in flight", async () => {
+    writeStage("tok-1")
+    process.env.K8S_STAGE_API_SERVER = api.url
+    writeRegistry()
+    api.acceptedToken = "tok-2"
+    api.on401 = () => writeStage("tok-2")
+    expect((await getNamespaces("stage")).map((n) => n.name)).toEqual(["stage-ns"])
+    expect(api.hits.map((h) => h.authorization)).toEqual(["Bearer tok-1", "Bearer tok-2"])
+  })
+
+  it("a token re-read that fails on the retry is 503 unconfigured and never sends an empty Bearer", async () => {
+    writeStage("tok-1")
+    process.env.K8S_STAGE_API_SERVER = api.url
+    writeRegistry()
+    api.acceptedToken = "tok-2"
+    api.on401 = () => unlinkSync(join(root, "stage", "token"))
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const err = await getNamespaces("stage").catch((e) => e)
+    expect(err).toBeInstanceOf(K8sClusterContextError)
+    expect(err).toMatchObject({ status: 503, kind: "unconfigured" })
+    expect(api.hits.map((h) => h.authorization)).toEqual(["Bearer tok-1"])
   })
 })
 
@@ -253,6 +331,38 @@ describe("clusters.json load validation", () => {
     expect(store.issues().map((i) => i.id)).toEqual(["evil", "badpath", null])
     expect(store.issues()[0].field).toBe("credentialRef.tokenEnvVar")
     expect(store.issues()[1].field).toBe("credentialRef.tokenFile")
+  })
+})
+
+describe("invalid entries survive persist and stay invalid", () => {
+  const entry = (id: string, v: string) => ({ id, name: id, environment: "staging", provider: "other", credentialRef: { apiServerEnvVar: `K8S_${v}_API_SERVER`, tokenEnvVar: `K8S_${v}_SA_TOKEN` } })
+  const input = (id: string, v: string) => ({ id, name: id, environment: "staging" as const, provider: "other" as const, credentialRef: { apiServerEnvVar: `K8S_${v}_API_SERVER`, tokenEnvVar: `K8S_${v}_SA_TOKEN` } })
+
+  it("a conflict-invalid entry is preserved marked, does not become valid when the conflicting cluster is removed, and its id cannot be re-registered", async () => {
+    const dir = mkdtempSync(join(work, "cfg-"))
+    mkdirSync(join(dir, "config"))
+    // `dup` reuses `first`'s env vars: invalid ONLY because of the conflict.
+    writeFileSync(join(dir, "config", "clusters.json"), JSON.stringify({ clusters: [entry("first", "ONE"), entry("dup", "ONE")] }))
+    vi.spyOn(process, "cwd").mockReturnValue(dir)
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+
+    const store = new FileClusterStore()
+    expect((await store.list()).map((c) => c.id)).toEqual(["first"])
+    await registerCluster(input("third", "THREE"), store)
+    expect(await removeCluster("first", store)).toEqual({ ok: true })
+
+    const onDisk = JSON.parse(readFileSync(join(dir, "config", "clusters.json"), "utf8")).clusters as Array<{ id: string; invalid?: boolean; invalidReason?: string }>
+    const dup = onDisk.find((c) => c.id === "dup")
+    expect(dup?.invalid).toBe(true)
+    expect(dup?.invalidReason).toMatch(/already used by cluster 'first'/)
+
+    const reloaded = new FileClusterStore()
+    expect((await reloaded.list()).map((c) => c.id)).toEqual(["third"])
+    expect(reloaded.issues().map((i) => i.id)).toEqual(["dup"])
+    expect(reloaded.issues()[0].message).toMatch(/already used by cluster 'first'/)
+
+    await expect(registerCluster(input("dup", "FOUR"), reloaded)).rejects.toThrow(/already declared/)
+    await expect(registerCluster(input("third", "FIVE"), reloaded)).rejects.toThrow(/already registered/)
   })
 })
 

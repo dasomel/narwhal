@@ -18,7 +18,10 @@ import { DEFAULT_MAX_RESPONSE_BYTES, HttpClientError } from "./http-client"
 export interface ClusterTransportOptions {
   /** PEM CA bundle that is the sole trust anchor for this request. */
   ca?: string
+  /** Socket idle timeout. */
   timeoutMs: number
+  /** Total request deadline (connect to last body byte); defaults to timeoutMs. */
+  deadlineMs?: number
   maxResponseBytes?: number
 }
 
@@ -30,13 +33,22 @@ export function clusterFetch(url: string, init: RequestInit, opts: ClusterTransp
   new Headers(init.headers).forEach((value, key) => {
     headers[key] = value
   })
+  if (init.body !== undefined && init.body !== null && typeof init.body !== "string") {
+    return Promise.reject(new HttpClientError("network", url, new TypeError("clusterFetch supports only string request bodies")))
+  }
   const agent = isHttps ? new Agent({ ca: opts.ca, keepAlive: false }) : undefined
 
   return new Promise<Response>((resolveResponse, reject) => {
     let settled = false
+    // Total deadline: the socket idle timeout alone lets a slow-drip server hold the request open forever.
+    const deadline = setTimeout(() => {
+      req.destroy()
+      fail("timeout")
+    }, opts.deadlineMs ?? opts.timeoutMs)
     const fail = (kind: "timeout" | "network" | "aborted" | "response-too-large", cause?: unknown) => {
       if (settled) return
       settled = true
+      clearTimeout(deadline)
       agent?.destroy()
       reject(new HttpClientError(kind, url, cause))
     }
@@ -60,6 +72,7 @@ export function clusterFetch(url: string, init: RequestInit, opts: ClusterTransp
         res.on("end", () => {
           if (settled) return
           settled = true
+          clearTimeout(deadline)
           agent?.destroy()
           const status = res.statusCode ?? 502
           const noBody = status === 204 || status === 205 || status === 304
@@ -84,7 +97,7 @@ export function clusterFetch(url: string, init: RequestInit, opts: ClusterTransp
         }, { once: true })
       }
     }
-    if (typeof init.body === "string") req.write(init.body)
+    if (init.body) req.write(init.body)
     req.end()
   })
 }

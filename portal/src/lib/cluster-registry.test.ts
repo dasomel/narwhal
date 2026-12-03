@@ -64,19 +64,19 @@ describe("validateClusterRegistration", () => {
     const existing = [fakeCluster({ id: "member", credentialRef: { apiServerEnvVar: "K8S_MEMBER_API_SERVER", tokenEnvVar: "K8S_MEMBER_SA_TOKEN" } })]
     expect(() =>
       validateClusterRegistration(
-        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_MEMBER_API_SERVER", tokenEnvVar: "OTHER_TOKEN" } }),
+        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_MEMBER_API_SERVER", tokenEnvVar: "K8S_OTHER_TOKEN" } }),
         existing,
       ),
     ).toThrow(/already used by cluster 'member'/)
   })
 
-  it("rejects the primary pair for a non-primary cluster as reserved (360-S2 D-ENV-DENY)", () => {
+  it("rejects the primary pair for a non-primary cluster as reserved (360-S2 D-ENV-ALLOW)", () => {
     expect(() =>
       validateClusterRegistration(
-        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "OTHER_TOKEN" } }),
+        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "K8S_OTHER_TOKEN" } }),
         [fakeCluster()],
       ),
-    ).toThrow(/reserved/)
+    ).toThrow(ValidationError)
   })
 
   it("rejects an invalid id format", () => {

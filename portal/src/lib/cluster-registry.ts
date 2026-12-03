@@ -32,7 +32,7 @@
  * decouples claimIdempotencyKey from its Valkey-backed implementation.
  */
 import { readFileSync, writeFileSync } from "fs"
-import { join } from "path"
+import { join, resolve } from "path"
 import { ValidationError } from "./validation"
 import { getK8sBearerToken } from "./k8s-token"
 import { CredentialPathError, assertCredentialPathSyntax, readCredentialFile } from "./cluster-credential-files"
@@ -78,7 +78,11 @@ export class FileClusterStore implements ClusterStore {
   private cache: Cluster[] | null = null
   private invalid: ClusterRegistryIssue[] = []
   // Raw invalid entries are written back by persist() so a POST/DELETE never
-  // silently destroys an operator's (broken) declaration.
+  // silently destroys an operator's (broken) declaration. D-INVALID-STICKY: they are
+  // written back marked `invalid: true` + `invalidReason`, and a marked entry stays
+  // invalid on every load until an admin removes the marker by editing the file — an
+  // entry invalid only because of a conflict (e.g. a duplicate env var) must not become
+  // valid later just because the other cluster was removed.
   private invalidRaw: unknown[] = []
 
   // D-REGISTRY-LOAD (360-S2): every clusters.json entry goes through
@@ -97,6 +101,10 @@ export class FileClusterStore implements ClusterStore {
       const accepted: Cluster[] = []
       for (const entry of entries) {
         try {
+          const marked = entry as { invalid?: unknown; invalidReason?: unknown } | null
+          if (marked && typeof marked === "object" && marked.invalid === true) {
+            throw new Error(typeof marked.invalidReason === "string" ? marked.invalidReason : "entry is marked invalid")
+          }
           const validated = validateClusterRegistration(entry as ClusterRegistrationInput, accepted)
           const e = entry as Partial<Cluster>
           accepted.push({
@@ -113,7 +121,9 @@ export class FileClusterStore implements ClusterStore {
             message: (err as Error).message,
           }
           this.invalid.push(issue)
-          this.invalidRaw.push(entry)
+          this.invalidRaw.push(entry !== null && typeof entry === "object" && !Array.isArray(entry)
+            ? { ...(entry as Record<string, unknown>), invalid: true, invalidReason: issue.message }
+            : entry)
           console.warn(`[cluster-registry] excluded invalid clusters.json entry '${issue.id ?? "?"}': ${issue.message}`)
         }
       }
@@ -178,31 +188,37 @@ export function getClusterStore(): ClusterStore {
 // cluster-registry.test.ts exercises directly, without touching the filesystem.
 // ---------------------------------------------------------------------------
 
-// D-ENV-DENY (360-S2): a registry entry names env vars the Portal reads, so an entry
-// could point `tokenEnvVar` at the Portal's own secrets and have the value sent to
-// another cluster's API server. Non-primary entries may therefore never reference the
-// primary SA pair/file, the auth/session secrets, or the Keycloak/OpenBao/Valkey/Gitea
-// secrets. Only the exact primary pair (id "primary") is exempt. Name-pattern based,
-// so it is deliberately broad: a legitimate member var like K8S_PROD_1_SA_TOKEN is
-// unaffected, and an operator who trips it renames the var.
+// D-ENV-ALLOW (360-S2, replaces D-ENV-DENY): a registry entry names env vars the Portal
+// reads, so a denylist always misses one (ARGOCD_TOKEN, APISIX_API_KEY*, LIVE_INGEST_SECRET*
+// were missed) and the value would be sent as a Bearer token to another cluster's API
+// server. A non-primary entry's tokenEnvVar/apiServerEnvVar must therefore match the
+// ALLOWLIST `^K8S_[A-Z0-9_]+$` — the prefix scripts/cluster/13-3-export-narwhal-portal-
+// cluster-credentials.sh already emits (K8S_<ID>_API_SERVER / _SA_TOKEN) — minus the four
+// K8S_* names the Portal itself owns. The primary exemption is the exact pair only, for id
+// "primary": K8S_API_SERVER for apiServerEnvVar and K8S_SA_TOKEN for tokenEnvVar (nothing
+// else is exempt, so a primary entry cannot name NEXTAUTH_SECRET either). Cost: an operator
+// with custom var names renames them to K8S_*. Escape hatch: none by design; a new Portal-
+// owned K8S_* variable must be added to PORTAL_OWNED_K8S_ENV.
 const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/
-const RESERVED_ENV_EXACT = new Set(["K8S_SA_TOKEN", "K8S_API_SERVER", "K8S_SA_TOKEN_FILE", "K8S_TOKEN_AUDIENCE"])
-const RESERVED_ENV_PATTERNS = [/^NEXTAUTH_/, /^AUTH_/, /KEYCLOAK/, /OPENBAO/, /VAULT/, /VALKEY/, /REDIS/, /GITEA/]
+const ALLOWED_ENV_RE = /^K8S_[A-Z0-9_]+$/
+const PORTAL_OWNED_K8S_ENV = new Set(["K8S_SA_TOKEN", "K8S_API_SERVER", "K8S_SA_TOKEN_FILE", "K8S_TOKEN_AUDIENCE"])
+const PRIMARY_API_SERVER_ENV = "K8S_API_SERVER"
+const PRIMARY_TOKEN_ENV = "K8S_SA_TOKEN"
 
-export function isReservedEnvVar(name: string): boolean {
-  const upper = name.toUpperCase()
-  return RESERVED_ENV_EXACT.has(upper) || RESERVED_ENV_PATTERNS.some((re) => re.test(upper))
+export function isAllowedClusterEnvVar(name: string): boolean {
+  return ALLOWED_ENV_RE.test(name) && !PORTAL_OWNED_K8S_ENV.has(name)
 }
 
-function assertEnvVarName(value: unknown, field: string, clusterId: string): asserts value is string {
+function assertEnvVarName(value: unknown, field: string, clusterId: string, primaryName: string): asserts value is string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new ValidationError(`${field} is required`, field)
   }
   if (!ENV_NAME_RE.test(value)) {
     throw new ValidationError(`${field} must be an environment variable name (A-Z, 0-9, _)`, field)
   }
-  if (clusterId !== DEFAULT_CLUSTER_ID && isReservedEnvVar(value)) {
-    throw new ValidationError(`${field} references a reserved Portal environment variable`, field)
+  if (clusterId === DEFAULT_CLUSTER_ID && value === primaryName) return
+  if (!isAllowedClusterEnvVar(value)) {
+    throw new ValidationError(`${field} must match ${ALLOWED_ENV_RE.source} and not be a Portal-owned variable`, field)
   }
 }
 
@@ -211,11 +227,11 @@ function assertValidCredentialRef(ref: unknown, field: string, clusterId: string
     throw new ValidationError(`${field} is required`, field)
   }
   const r = ref as Record<string, unknown>
-  assertEnvVarName(r.apiServerEnvVar, `${field}.apiServerEnvVar`, clusterId)
+  assertEnvVarName(r.apiServerEnvVar, `${field}.apiServerEnvVar`, clusterId, PRIMARY_API_SERVER_ENV)
   if (r.tokenEnvVar === undefined && r.tokenFile === undefined) {
     throw new ValidationError(`${field}.tokenEnvVar or ${field}.tokenFile is required`, `${field}.tokenEnvVar`)
   }
-  if (r.tokenEnvVar !== undefined) assertEnvVarName(r.tokenEnvVar, `${field}.tokenEnvVar`, clusterId)
+  if (r.tokenEnvVar !== undefined) assertEnvVarName(r.tokenEnvVar, `${field}.tokenEnvVar`, clusterId, PRIMARY_TOKEN_ENV)
   for (const key of ["tokenFile", "caFile"] as const) {
     if (r[key] === undefined) continue
     try {
@@ -273,7 +289,12 @@ export function validateClusterRegistration(input: ClusterRegistrationInput, exi
   }
   const apiServerVar = input.credentialRef.apiServerEnvVar
   const tokenVar = input.credentialRef.tokenEnvVar
-  const tokenFile = input.credentialRef.tokenFile
+  // Normalized (resolve: collapses `//` and `/./`, strips a trailing slash) before the
+  // duplicate check and before storing, so `a//token` and `a/./token` collide.
+  const normalizedRef = pickCredentialRef(input.credentialRef)
+  if (normalizedRef.tokenFile !== undefined) normalizedRef.tokenFile = resolve(normalizedRef.tokenFile)
+  if (normalizedRef.caFile !== undefined) normalizedRef.caFile = resolve(normalizedRef.caFile)
+  const tokenFile = normalizedRef.tokenFile
   for (const c of existing) {
     if (c.credentialRef.apiServerEnvVar === apiServerVar || c.credentialRef.tokenEnvVar === apiServerVar) {
       throw new ValidationError(`credentialRef.apiServerEnvVar '${apiServerVar}' is already used by cluster '${c.id}'`, "credentialRef.apiServerEnvVar")
@@ -281,7 +302,7 @@ export function validateClusterRegistration(input: ClusterRegistrationInput, exi
     if (tokenVar && (c.credentialRef.tokenEnvVar === tokenVar || c.credentialRef.apiServerEnvVar === tokenVar)) {
       throw new ValidationError(`credentialRef.tokenEnvVar '${tokenVar}' is already used by cluster '${c.id}'`, "credentialRef.tokenEnvVar")
     }
-    if (tokenFile && c.credentialRef.tokenFile === tokenFile) {
+    if (tokenFile && c.credentialRef.tokenFile && resolve(c.credentialRef.tokenFile) === tokenFile) {
       throw new ValidationError(`credentialRef.tokenFile is already used by cluster '${c.id}'`, "credentialRef.tokenFile")
     }
   }
@@ -302,7 +323,7 @@ export function validateClusterRegistration(input: ClusterRegistrationInput, exi
     provider: input.provider,
     region: input.region ?? null,
     endpointHint: input.endpointHint ?? null,
-    credentialRef: pickCredentialRef(input.credentialRef),
+    credentialRef: normalizedRef,
     capabilities: { ...DEFAULT_CAPABILITY_PROFILE, ...input.capabilities },
     status: "unknown",
     registeredAt: now,
@@ -371,7 +392,7 @@ export function resolveClusterCredentials(cluster: Cluster): { apiServer: string
   if (cluster.credentialRef.caFile) {
     // A declared CA that cannot be read must not degrade to the system trust store.
     try {
-      ca = readCredentialFile(cluster.credentialRef.caFile)
+      ca = readCredentialFile(cluster.credentialRef.caFile, "ca")
     } catch (err) {
       console.warn(`[cluster-registry] cluster '${cluster.id}' caFile unusable:`, (err as Error).message)
       return null
@@ -441,6 +462,11 @@ export async function registerCluster(
   store: ClusterStore = getClusterStore(),
 ): Promise<Cluster> {
   const existing = await store.list()
+  // A preserved-invalid entry still owns its id: re-using it would shadow the operator's
+  // declaration and, once it is repaired, produce a duplicate.
+  if (typeof input.id === "string" && store.issues?.().some((i) => i.id === input.id)) {
+    throw new ValidationError(`cluster id '${input.id}' is already declared in clusters.json (invalid entry)`, "id")
+  }
   const cluster = validateClusterRegistration(input, existing)
   await store.put(cluster)
   return cluster

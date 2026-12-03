@@ -116,7 +116,15 @@ async function resolveClusterTarget(clusterId: string): Promise<K8sTarget> {
   return {
     apiServer: credentials.apiServer,
     authHeaders: rotating
-      ? (): Record<string, string> => (secure ? { Authorization: `Bearer ${resolveClusterCredentials(cluster)?.token ?? ""}` } : {})
+      ? (): Record<string, string> => {
+          if (!secure) return {}
+          // A failed re-read during rotation (token or CA) is "unconfigured", never an empty Bearer.
+          const fresh = resolveClusterCredentials(cluster)
+          if (!fresh || fresh.token.length === 0) {
+            throw new K8sClusterContextError("unconfigured", clusterId, "credential could not be re-read")
+          }
+          return { Authorization: `Bearer ${fresh.token}` }
+        }
       : () => headers,
     ...(rotating ? { onUnauthorized: () => undefined } : {}),
     ...(credentials.ca ? { ca: credentials.ca } : {}),

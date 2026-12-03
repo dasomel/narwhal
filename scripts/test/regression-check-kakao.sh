@@ -146,8 +146,8 @@ check_not() {
 run_static() {
   section "STATIC — known fixes still present in the repo"
 
-  # R443 (D-RELEASE-FAIL-CLOSED): independent product tag namespaces and mandatory changelog sections.
-  check R443 "Platform and Portal tags use their own changelogs and missing Platform notes fail closed; 3 mutations rejected (D-RELEASE-FAIL-CLOSED)" \
+  # R443 (D-RELEASE-FAIL-CLOSED): independent product tag namespaces, mandatory changelog sections, and duplicate-release guard.
+  check R443 "Platform and Portal tags use their own changelogs and fail closed on missing notes or duplicate releases; 9 mutations rejected (D-RELEASE-FAIL-CLOSED)" \
     python3 scripts/test/lib/check-release-fail-closed.py --mutation-verify
 
   # narwhal#238 (2026-09-28): every active portal image pin must agree. Historical
@@ -3150,6 +3150,8 @@ assert line in s and not any(x.startswith("MAX_ROUNDS=") and ":-3" in x for x in
     python3 scripts/test/lib/check-storage-protection-policy.py --mutation-verify
   check R233 "static-pod manifest verifier rejects filesystem and hash drift (Narwhal#114)" \
     scripts/verify/static-pod-manifest-check.sh --self-test
+  check R447 "static-pod verifier limits expected hashes to kubeadm manifest inventory (Narwhal#114)" \
+    python3 scripts/test/lib/check-static-pod-inventory.py --mutation-verify
 
   check R235 "admission self-lockout selectors, conditional cert-manager waiver, and inventory warnings (Narwhal#143)" \
     python3 scripts/test/lib/check-admission-selflock.py --mutation-verify
@@ -3700,6 +3702,12 @@ PYEOF'
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
   check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
+  # R449 (#362): portal in-cluster Kaniko build passes Gitea API auth via curl --config - stdin, enforces pre-apply Dockerfile/Job digest pins, records baseImages/dockerfileSha256/imageDigestRef, and checks all Dockerfile/Job pins in CI.
+  check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile/Job digest pins, build-evidence fields, CI path triggers, no :latest docs; 12 mutations rejected (#362)" \
+    python3 scripts/test/lib/check-portal-build-inputs.py --mutation-verify
+  # R448 (#369): Narwhal -> Portal capability parity matrix JSON/MD consistency, valid paths/enums/ids/issue refs, and PR template advisory checklist.
+  check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 10 mutations rejected (#369)" \
+    python3 scripts/test/lib/check-portal-capability-matrix.py --mutation-verify
 }
 
 #=========================================

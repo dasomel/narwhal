@@ -89,9 +89,7 @@ pnpm start   # next start
 ./scripts/kaniko-build.sh
 ```
 
-이 스크립트는 현재 소스를 클러스터 내부 Gitea에 푸시하고, Kaniko `Job` 템플릿
-(`deploy/kaniko-build-job.yaml`)을 적용한 다음, 빌드가 완료되어
-`harbor.local.narwhal.internal/library/narwhal-portal:latest`로 푸시될 때까지 대기합니다.
+이 스크립트는 현재 소스를 클러스터 내부 Gitea에 푸시하고, Job·`Dockerfile`의 다이제스트 고정을 검증한 뒤 Kaniko `Job` 템플릿(`deploy/kaniko-build-job.yaml`)을 적용하여 `harbor.local.narwhal.internal/library/narwhal-portal:<source-sha>`(또는 `HARBOR_TAG=vX.Y.Z`)로 푸시하고 `build-evidence/<HARBOR_TAG>.json`을 기록할 때까지 대기합니다.
 이미 Gitea에 푸시된 소스를 재사용하려면 `--skip-push` 옵션을 전달하세요.
 
 ### Live development (Skaffold + HMR)

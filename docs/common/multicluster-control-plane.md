@@ -1,6 +1,6 @@
 # Multi-Cluster Control Plane Credential Export and Readiness
 
-This document is the Narwhal-side first increment for [narwhal#6](https://github.com/dasomel/narwhal/issues/6). It is deliberately a credential and identity contract, not a claim that the present Vagrant/Kakao bootstrap can run a fleet. The Kakao cluster is destroyed, so no live registration, rotation, health aggregation, or three-cluster E2E result exists yet.
+This document is the Narwhal-side first increment for [narwhal#6](https://github.com/dasomel/narwhal/issues/6). It is deliberately a credential and identity contract, not a claim that the present Vagrant/Kakao bootstrap can run a fleet. The Kakao cluster is destroyed, so no live registration, rotation, health aggregation, or three-cluster E2E result exists yet. Cross-surface Portal parity and open gaps are tracked in [portal-capability-matrix.md](portal-capability-matrix.md) ([JSON SoT](portal-capability-matrix.json)).
 
 ## Cluster identity
 

@@ -11,7 +11,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Added
 
-- **Contract test for the Cluster/Fleet domain schema (#376-S3):** `src/lib/domain/cluster.test.ts` validates the golden response and every fixture projection against the root `schemas/domain-cluster-1.0.schema.json` (minimal strict validator, `D-DOMAIN-SCHEMA-VALIDATOR`, since no JSON Schema library is a direct dependency), asserts the projection equals the golden file, and rejects a mutated `schemaVersion`, missing required fields, unknown fields and wrong enums; `docs/domain-api-cluster-fleet.md` §6 documents the schema. No route or runtime change.
+- **Contract test for the Cluster/Fleet domain schema (#376-S3):** `src/lib/domain/cluster.test.ts` validates the golden response and every fixture projection against the root `schemas/domain-cluster-1.0.schema.json` (minimal strict validator, `D-DOMAIN-SCHEMA-VALIDATOR`, since no JSON Schema library is a direct dependency), asserts the projection equals the golden file, and rejects a mutated `schemaVersion`, missing required fields, unknown fields wrong enums and wrong JSON types, and `/api/domain/clusters` route tests validate the real `?fixture=true` and cache-hit bodies against it; `docs/domain-api-cluster-fleet.md` §6 documents the schema. The one runtime change: `projectClusterDomain` now emits exactly the `ClusterCapabilityProfile` keys (missing key takes the default `unavailable`, unknown key is dropped; `D-DOMAIN-CAPABILITY-PROJECTION`), so registry entries with extra or missing capability keys no longer break the closed schema.
 
 ## [1.1.42] - 2026-12-02
 

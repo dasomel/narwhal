@@ -121,7 +121,7 @@ to mistake a 25-second-old cached projection for a projection computed just now.
 
 ## 6. Contract schema (376-S3)
 
-`../schemas/domain-cluster-1.0.schema.json` (`$id`
+`../../schemas/domain-cluster-1.0.schema.json` (`$id`
 `https://dasomel.github.io/narwhal/schemas/domain-cluster-1.0.schema.json`, JSON Schema
 2020-12) is the machine-readable contract for what `GET /api/domain/clusters` emits: the list
 response (`schemaVersion`, `generatedAt`, `correlationId`, `clusters`) and `ClusterDomainObject`
@@ -131,8 +131,8 @@ pins those enums. Every object is closed (`D-DOMAIN-SCHEMA-STRICT`), so a newly 
 be added to the schema in the same change.
 
 Source of truth (owner decision for #376): the Portal TS projections plus the root schema, ahead
-of any Narwhal Management API server; routes are added alongside existing ones, never retrofitted.
-`../schemas/examples/domain-cluster-1.0.response.json` is a hand-written golden response
+of any Narwhal Management API server; routes are additive: they are added alongside existing ones.
+`../../schemas/examples/domain-cluster-1.0.response.json` is a hand-written golden response
 (healthy, offline, degraded) used by both checks:
 
 - **Vitest** (`src/lib/domain/cluster.test.ts`, `pnpm vitest run src/lib/domain`): validates the

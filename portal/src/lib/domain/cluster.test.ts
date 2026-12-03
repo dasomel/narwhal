@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import {
   deriveCapabilityState,
   projectClusterDomain,
@@ -18,6 +15,7 @@ import {
   FIXTURE_CLUSTER_UNREACHABLE,
   FIXTURE_PROBE_UNREACHABLE,
 } from "./cluster.fixtures"
+import { example, schema, validateCluster, validateResponse, validateSchema } from "./contract-schema.testutil"
 
 describe("deriveCapabilityState — capability-discovery semantics matrix", () => {
   it("not-applicable always wins, even on an unreachable cluster", () => {
@@ -184,89 +182,8 @@ describe("probeClusterHealth — impure adapter, never throws", () => {
 // Contract tests — #376-S3. The root schema (schemas/domain-cluster-1.0.schema.json)
 // is the machine-readable contract; the same schema + golden example are checked
 // statically by R450 (scripts/test/lib/check-domain-cluster-contract.py).
-//
-// D-DOMAIN-SCHEMA-VALIDATOR: no JSON Schema validator is a direct portal
-// dependency (ajv@8 only exists transitively through eslint/next tooling and is
-// not resolvable from src/), so this is a minimal STRICT validator for exactly the
-// keyword subset the schema uses. It throws on any keyword it does not implement,
-// so extending the schema without extending the validator fails loudly instead of
-// silently validating nothing. Cost: ~60 lines to maintain. Escape hatch: add
-// ajv as a devDependency and replace validateSchema with ajv.compile().
+// The strict validator lives in contract-schema.testutil.ts (D-DOMAIN-SCHEMA-VALIDATOR).
 // ---------------------------------------------------------------------------
-
-type SchemaNode = Record<string, unknown>
-
-const SCHEMA_PATH = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../../schemas/domain-cluster-1.0.schema.json")
-const EXAMPLE_PATH = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../../schemas/examples/domain-cluster-1.0.response.json")
-const ANNOTATION_KEYWORDS = new Set(["$schema", "$id", "title", "description", "$defs"])
-const VALIDATION_KEYWORDS = new Set([
-  "$ref", "const", "enum", "type", "required", "properties", "additionalProperties",
-  "items", "pattern", "minLength", "minimum", "format",
-])
-const DATE_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
-
-function matchesType(value: unknown, type: string): boolean {
-  switch (type) {
-    case "null": return value === null
-    case "array": return Array.isArray(value)
-    case "object": return typeof value === "object" && value !== null && !Array.isArray(value)
-    case "integer": return Number.isInteger(value)
-    case "number": return typeof value === "number"
-    case "string": return typeof value === "string"
-    case "boolean": return typeof value === "boolean"
-    default: throw new Error(`unsupported type keyword value: ${type}`)
-  }
-}
-
-function resolveRef(root: SchemaNode, ref: string): SchemaNode {
-  const match = /^#\/\$defs\/([A-Za-z0-9]+)$/.exec(ref)
-  const defs = root.$defs as Record<string, SchemaNode> | undefined
-  const target = match && defs ? defs[match[1]] : undefined
-  if (!target) throw new Error(`unresolvable $ref: ${ref}`)
-  return target
-}
-
-function validateSchema(root: SchemaNode, schema: SchemaNode, value: unknown, path = "$"): string[] {
-  for (const key of Object.keys(schema)) {
-    if (!ANNOTATION_KEYWORDS.has(key) && !VALIDATION_KEYWORDS.has(key)) throw new Error(`unsupported schema keyword: ${key}`)
-  }
-  if (typeof schema.$ref === "string") return validateSchema(root, resolveRef(root, schema.$ref), value, path)
-
-  const errors: string[] = []
-  if ("const" in schema && value !== schema.const) errors.push(`${path}: expected const ${JSON.stringify(schema.const)}`)
-  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) errors.push(`${path}: value ${JSON.stringify(value)} not in enum`)
-  if (schema.type !== undefined) {
-    const types = Array.isArray(schema.type) ? (schema.type as string[]) : [schema.type as string]
-    if (!types.some((t) => matchesType(value, t))) return [...errors, `${path}: wrong type, expected ${types.join("|")}`]
-  }
-  if (typeof value === "string") {
-    if (typeof schema.minLength === "number" && value.length < schema.minLength) errors.push(`${path}: shorter than minLength`)
-    if (typeof schema.pattern === "string" && !new RegExp(schema.pattern).test(value)) errors.push(`${path}: does not match pattern`)
-    if (schema.format === "date-time" && !DATE_TIME_RE.test(value)) errors.push(`${path}: not a date-time`)
-    else if (schema.format !== undefined && schema.format !== "date-time") throw new Error(`unsupported format: ${String(schema.format)}`)
-  }
-  if (typeof value === "number" && typeof schema.minimum === "number" && value < schema.minimum) errors.push(`${path}: below minimum`)
-  if (Array.isArray(value) && schema.items) {
-    value.forEach((item, i) => errors.push(...validateSchema(root, schema.items as SchemaNode, item, `${path}[${i}]`)))
-  }
-  if (matchesType(value, "object")) {
-    const obj = value as Record<string, unknown>
-    const props = (schema.properties ?? {}) as Record<string, SchemaNode>
-    for (const req of (schema.required ?? []) as string[]) {
-      if (!(req in obj)) errors.push(`${path}: required property '${req}' missing`)
-    }
-    for (const [key, v] of Object.entries(obj)) {
-      if (key in props) errors.push(...validateSchema(root, props[key], v, `${path}.${key}`))
-      else if (schema.additionalProperties === false) errors.push(`${path}: additional property '${key}' not allowed`)
-    }
-  }
-  return errors
-}
-
-const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as SchemaNode
-const example = JSON.parse(readFileSync(EXAMPLE_PATH, "utf8")) as Record<string, unknown> & { clusters: Array<Record<string, unknown>> }
-const validateResponse = (value: unknown) => validateSchema(schema, schema, value)
-const validateCluster = (value: unknown) => validateSchema(schema, { $ref: "#/$defs/ClusterDomainObject" }, value)
 
 const CONTRACT_NOW = new Date("2026-08-25T01:00:00.000Z")
 const FIXTURE_CLUSTER_DEGRADED: Cluster = { ...FIXTURE_CLUSTER_REACHABLE, id: "fixture-degraded", name: "Fixture — Unauthenticated Cluster" }
@@ -313,6 +230,29 @@ describe("domain-cluster-1.0 schema — projection and fixtures conform", () => 
     }
     expect(validateResponse(JSON.parse(JSON.stringify(body)))).toEqual([])
     expect(validateResponse({ ...body, clusters: [] })).toEqual([])
+  })
+})
+
+describe("projectClusterDomain — capability projection (D-DOMAIN-CAPABILITY-PROJECTION)", () => {
+  const opts = { now: CONTRACT_NOW, freshnessSource: "fixture" as const }
+  const KNOWN = ["argocd", "metrics", "events", "storage", "rbac", "logs"]
+
+  it("drops an unknown capability key and still validates", () => {
+    const cluster = {
+      ...FIXTURE_CLUSTER_REACHABLE,
+      capabilities: { ...FIXTURE_CLUSTER_REACHABLE.capabilities, gpu: "supported" },
+    } as unknown as Cluster
+    const domain = projectClusterDomain(cluster, FIXTURE_PROBE_REACHABLE, opts)
+    expect(Object.keys(domain.capabilities).sort()).toEqual([...KNOWN].sort())
+    expect(validateCluster(JSON.parse(JSON.stringify(domain)))).toEqual([])
+  })
+
+  it("fills a missing capability key with the default and still validates", () => {
+    const { logs: _logs, ...partial } = FIXTURE_CLUSTER_REACHABLE.capabilities
+    const cluster = { ...FIXTURE_CLUSTER_REACHABLE, capabilities: partial } as unknown as Cluster
+    const domain = projectClusterDomain(cluster, FIXTURE_PROBE_REACHABLE, opts)
+    expect(domain.capabilities.logs).toEqual({ status: "unavailable", source: "registry" })
+    expect(validateCluster(JSON.parse(JSON.stringify(domain)))).toEqual([])
   })
 })
 
@@ -369,6 +309,13 @@ describe("domain-cluster-1.0 schema — rejects contract violations", () => {
   it("rejects an id outside the cluster slug pattern and a resource without cluster", () => {
     expect(mutate((r) => { r.clusters[0].id = "Bad:Id" })).toContain("$.clusters[0].id: does not match pattern")
     expect(mutate((r) => { r.clusters[0].resource = {} })).toContain("$.clusters[0].resource: required property 'cluster' missing")
+  })
+
+  it("rejects a wrong JSON type (region, cacheAgeSeconds)", () => {
+    expect(mutate((r) => { r.clusters[0].region = 1 })).toContain("$.clusters[0].region: wrong type, expected string|null")
+    expect(mutate((r) => { (r.clusters[0].freshness as Record<string, unknown>).cacheAgeSeconds = "1" })).toContain(
+      "$.clusters[0].freshness.cacheAgeSeconds: wrong type, expected integer|null",
+    )
   })
 
   it("the validator itself fails loudly on a schema keyword it does not implement", () => {

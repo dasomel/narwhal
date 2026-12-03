@@ -122,16 +122,38 @@ def validate_schema(root: dict[str, Any], schema: dict[str, Any], value: Any, pa
 
 
 # ------------------------------------------------------------- TS parsing
-def ts_interface(text: str, name: str, label: str) -> tuple[set[str], set[str]] | str:
-    """Return (required, optional) field names, or an error string."""
+TsFields = tuple[set[str], set[str], dict[str, str]]
+PRIMITIVES = {"string", "number", "boolean", "null"}
+CAPABILITIES_TS_TYPE = "Record<keyof ClusterCapabilityProfile, ClusterCapabilityState>"
+
+
+def ts_interface(text: str, name: str, label: str) -> TsFields | str:
+    """Return (required, optional, {field: type text}), or an error string."""
     match = re.search(r"export interface " + re.escape(name) + r"\b[^{]*\{(.*?)\n\}", text, re.S)
     if not match:
         return f"interface {name} not found in {label}"
     required: set[str] = set()
     optional: set[str] = set()
-    for field in re.finditer(r"^  (\w+)(\?)?\s*:", match.group(1), re.M):
-        (optional if field.group(2) else required).add(field.group(1))
-    return required, optional
+    types: dict[str, str] = {}
+    for field in re.finditer(r"^  (?:(\w+)|\"([^\"]+)\"|'([^']+)')(\?)?\s*:\s*([^\n]*)", match.group(1), re.M):
+        key = field.group(1) or field.group(2) or field.group(3)
+        (optional if field.group(4) else required).add(key)
+        types[key] = re.sub(r"\s*(//.*|/\*.*?\*/)\s*$", "", field.group(5)).strip()
+    return required, optional, types
+
+
+def ts_primitive_set(ts_type: str) -> set[str] | None:
+    """The primitive members of a `string | null` style union, or None when any member is not primitive."""
+    parts = {part.strip() for part in ts_type.split("|")}
+    return parts if parts <= PRIMITIVES else None
+
+
+def schema_primitive_set(prop: dict[str, Any]) -> set[str] | None:
+    declared = prop.get("type")
+    if declared is None:
+        return None
+    types = declared if isinstance(declared, list) else [declared]
+    return {"number" if t == "integer" else t for t in types}
 
 
 def ts_union(text: str, name: str, label: str) -> set[str] | str:
@@ -146,13 +168,13 @@ def _cmp_object(
     errors: list[str],
     schema_def: dict[str, Any],
     label: str,
-    ts: tuple[set[str], set[str]] | str,
+    ts: TsFields | str,
     extra_required: frozenset[str] = frozenset(),
 ) -> None:
     if isinstance(ts, str):
         errors.append(ts)
         return
-    ts_required, ts_optional = ts
+    ts_required, ts_optional, ts_types = ts
     schema_required = set(schema_def.get("required", [])) - extra_required
     schema_props = set(schema_def.get("properties", {}))
     if schema_required != ts_required:
@@ -167,6 +189,23 @@ def _cmp_object(
         )
     if schema_def.get("additionalProperties") is not False:
         errors.append(f"{label} must set additionalProperties false (D-DOMAIN-SCHEMA-STRICT)")
+    # field types and nullability (the primitive cases: string, number, boolean, `| null`)
+    for field, ts_type in sorted(ts_types.items()):
+        prop = schema_def.get("properties", {}).get(field)
+        if prop is None:
+            continue
+        ts_prims = ts_primitive_set(ts_type)
+        if ts_prims is not None:
+            schema_prims = schema_primitive_set(prop)
+            if schema_prims != ts_prims:
+                errors.append(
+                    f"{label}.{field} type differs from TS: schema={sorted(schema_prims or [])} ts={sorted(ts_prims)}"
+                )
+        elif ts_type.endswith("[]"):
+            if prop.get("type") != "array":
+                errors.append(f"{label}.{field} type differs from TS: TS is an array, schema is not")
+        elif not ({"$ref", "const", "enum"} & set(prop)):
+            errors.append(f"{label}.{field} type differs from TS: TS is {ts_type!r}, schema declares no $ref/const/enum")
 
 
 def _cmp_enum(errors: list[str], schema_enum: Any, label: str, ts: set[str] | str) -> None:
@@ -204,6 +243,10 @@ def check_contract(schema: dict[str, Any], example: dict[str, Any], ts: dict[str
     _cmp_object(errors, defs.get("EventResource", {}), "EventResource", ts_interface(ts["event"], "EventResource", "event-envelope.ts"), frozenset({"cluster"}))
     if "cluster" not in defs.get("EventResource", {}).get("required", []):
         errors.append("EventResource must require cluster (D-DOMAIN-SCHEMA-RESOURCE-CLUSTER)")
+
+    cluster_ts = ts_interface(ts["cluster"], "ClusterDomainObject", "cluster.ts")
+    if not isinstance(cluster_ts, str) and cluster_ts[2].get("capabilities") != CAPABILITIES_TS_TYPE:
+        errors.append(f"ClusterDomainObject.capabilities must stay {CAPABILITIES_TS_TYPE} (closed ClusterCapabilities schema)")
 
     profile = ts_interface(ts["types"], "ClusterCapabilityProfile", "types/cluster.ts")
     if isinstance(profile, str):
@@ -267,7 +310,7 @@ def build_mutations(schema: dict[str, Any], example: dict[str, Any], ts: dict[st
     # instance rejections (requirement: schemaVersion, required, unknown field, enum, ...)
     ex("mutated top-level schemaVersion", lambda m: m.update(schemaVersion="2.0"), "$.schemaVersion: expected const")
     ex("mutated cluster schemaVersion", lambda m: m["clusters"][0].update(schemaVersion="1.1"), "$.clusters[0].schemaVersion: expected const")
-    ex("missing required health", lambda m: m["clusters"][0].pop("health"), "required property 'health' missing")
+    ex("missing required health", lambda m: m["clusters"][0].pop("health"), "$.clusters[0]: required property 'health' missing")
     ex("missing required freshness", lambda m: m["clusters"][1].pop("freshness"), "$.clusters[1]: required property 'freshness' missing")
     ex("missing required capability", lambda m: m["clusters"][0]["capabilities"].pop("logs"), "required property 'logs' missing")
     ex("extra top-level field", lambda m: m.update(degraded=True), "additional property 'degraded' not allowed")
@@ -295,6 +338,11 @@ def build_mutations(schema: dict[str, Any], example: dict[str, Any], ts: dict[st
     # TS drift against a fixed schema
     tsm("TS adds required field", "cluster", "  freshness: DomainFreshness\n}", "  freshness: DomainFreshness\n  owner: string\n}", "ClusterDomainObject required fields differ from TS")
     tsm("TS makes detail required", "cluster", "  detail?: string", "  detail: string", "ClusterCapabilityState required fields differ from TS")
+    tsm("TS makes region non-nullable", "cluster", "  region: string | null", "  region: string", "ClusterDomainObject.region type differs from TS")
+    tsm("TS retypes name as number", "cluster", "  name: string\n  environment", "  name: number\n  environment", "ClusterDomainObject.name type differs from TS")
+    tsm("TS retypes cacheAgeSeconds as string", "cluster", "  cacheAgeSeconds: number | null", "  cacheAgeSeconds: string | null", "DomainFreshness.cacheAgeSeconds type differs from TS")
+    tsm("TS quoted key is still compared", "cluster", "  freshness: DomainFreshness\n}", "  freshness: DomainFreshness\n  \"owner\": string\n}", "ClusterDomainObject required fields differ from TS")
+    tsm("TS widens capabilities record", "cluster", "Record<keyof ClusterCapabilityProfile, ClusterCapabilityState>", "Record<string, ClusterCapabilityState>", "ClusterDomainObject.capabilities must stay")
     tsm("TS adds environment", "types", "\"sandbox\"\n", "\"sandbox\" | \"lab\"\n", "environment enum differs from TS")
     tsm("TS renames interface", "cluster", "export interface ClusterDomainObject", "export interface ClusterDomainThing", "interface ClusterDomainObject not found in cluster.ts")
     tsm("TS bumps schema version", "cluster", "CLUSTER_DOMAIN_SCHEMA_VERSION: ClusterDomainSchemaVersion = \"1.0\"", "CLUSTER_DOMAIN_SCHEMA_VERSION: ClusterDomainSchemaVersion = \"1.1\"", "TS CLUSTER_DOMAIN_SCHEMA_VERSION is not 1.0")

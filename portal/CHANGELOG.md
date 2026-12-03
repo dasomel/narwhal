@@ -11,7 +11,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Added
 
-- **Shared domain envelope with Policy and Permissions read APIs (#376, slice 376-S1):** new additive `GET /api/domain/policies` and `GET /api/domain/permissions` on a shared `DomainEnvelope` (`src/lib/domain/envelope.ts`: `schemaVersion`, `generatedAt`, `freshness`, 4-state `capability`, `degraded`, `items`). Both require auth and apply the caller's effective scope (non-admins never see another team's policies, and cluster-scoped policies are cluster-admin only), support `?fixture=true`, and project away raw Kubernetes/Kyverno fields; policies are cached under `domain:policies:v1:{scopeFingerprint}`. The Cluster/Fleet route shape and the legacy settings routes are unchanged; no root JSON schema yet (follow-up). See `docs/domain-api-policy-permissions.md`.
+- **Shared domain envelope with Policy and Permissions read APIs (#376, slice 376-S1):** new additive `GET /api/domain/policies` and `GET /api/domain/permissions` on a shared `DomainEnvelope` (`src/lib/domain/envelope.ts`: `schemaVersion`, `generatedAt`, `freshness`, 4-state `capability`, `degraded`, `items`). Both require auth and apply the caller's effective scope (non-admins never see another team's policies, and cluster-scoped policies are shown only to cluster-admin or a team mapping that grants all namespaces (`"*"`)), support `?fixture=true`, and project away raw Kubernetes/Kyverno fields; policies are cached under `domain:policies:v1:{scopeFingerprint}`. The Cluster/Fleet route shape and the legacy settings routes are unchanged; no root JSON schema yet (follow-up). See `docs/domain-api-policy-permissions.md`.
 
 ## [1.1.42] - 2026-12-02
 

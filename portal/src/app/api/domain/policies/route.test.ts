@@ -18,6 +18,8 @@ const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { getKyvernoPolicies } = await import("@/lib/k8s-client")
 const { requireEffectiveScope } = await import("@/lib/scope")
 const { GET } = await import("./route")
+const { scopeFingerprint } = await import("@/lib/role-filter")
+const { cacheKeys } = await import("@/lib/cache-keys")
 
 function raw(name: string, namespace: string | null): KyvernoPolicy {
   return {
@@ -154,8 +156,52 @@ describe("GET /api/domain/policies", () => {
     expect(body.items.map((i: { id: string }) => i.id)).toEqual(["fixture-team-a/fixture-restrict-registries"])
   })
 
+  it("returns a typed unavailable envelope (503, no items) when the scope lookup throws", async () => {
+    vi.mocked(requireEffectiveScope).mockRejectedValue(new Error("k8s down"))
+    const res = await get()
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.degraded).toBe(true)
+    expect(body.items).toEqual([])
+    expect(getKyvernoPolicies).not.toHaveBeenCalled()
+  })
+
+  it("returns a typed unavailable envelope (503, no items) when the inventory throws, caching nothing", async () => {
+    vi.mocked(getKyvernoPolicies).mockRejectedValue(new Error("boom"))
+    const res = await get()
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.items).toEqual([])
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
   it("echoes X-Correlation-Id", async () => {
     const res = await GET(new NextRequest("http://localhost/api/domain/policies", { headers: { "x-correlation-id": "corr-9" } }))
     expect((await res.json()).correlationId).toBe("corr-9")
+  })
+})
+
+// The scope module is mocked above, so this block pins the REAL key derivation:
+// the real scopeFingerprint feeding the real domainPolicies builder.
+describe("domainPolicies cache key (real scopeFingerprint)", () => {
+  const key = (groups: string[], teams: string[], all: boolean, roleClass: "admin" | "non-admin") =>
+    cacheKeys.domainPolicies(
+      scopeFingerprint(groups, teams, "default", all ? ["*"] : ["team-a"], { all, argocdProjects: [], roleClass }),
+    )
+
+  it("two users on the same team with different roles get different keys", () => {
+    expect(key(["developer"], ["team-a"], false, "non-admin")).not.toBe(key(["viewer"], ["team-a"], false, "non-admin"))
+  })
+
+  it("an admin and a non-admin on the same team get different keys", () => {
+    expect(key(["cluster-admin"], ["team-a"], true, "admin")).not.toBe(key(["developer"], ["team-a"], false, "non-admin"))
+  })
+
+  it("identical scope yields the same key under the domain:policies:v1 prefix", () => {
+    const a = key(["developer"], ["team-a"], false, "non-admin")
+    expect(a).toBe(key(["developer"], ["team-a"], false, "non-admin"))
+    expect(a.startsWith("domain:policies:v1:")).toBe(true)
   })
 })

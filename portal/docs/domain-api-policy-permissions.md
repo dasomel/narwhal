@@ -24,16 +24,20 @@ The Cluster/Fleet route (`/api/domain/clusters`) keeps its own shape (`clusters`
 per-item freshness); see `D1` in `envelope.ts`.
 
 Both routes below: 401 without a session, `?fixture=true` serves offline fixtures (no cluster, no
-cache; still authenticated and, for policies, still scope-filtered), `X-Narwhal-Scope` header is set
-as on other scoped routes.
+cache; still authenticated and, for policies, still scope-filtered). `X-Narwhal-Scope` is set on
+policies responses (fixture included); on permissions it is forwarded from the wrapped route (when present) on the
+live path only, so the permissions fixture path does not set it.
 
 ## GET /api/domain/policies
 
 Kyverno policy inventory, filtered to the caller's effective scope.
 
 - 403 when the caller has no effective scope.
-- cluster-admin sees every policy; anyone else sees only namespaced policies in their namespaces.
-  Cluster-scoped policies are withheld from non-admins (`D2`, `policy-read.ts`).
+- A caller whose effective scope is all namespaces (`"*"`: cluster-admin, or a team mapping that
+  grants all namespaces) sees every policy, cluster-scoped included; anyone else sees only namespaced
+  policies in their namespaces (`D2`, `policy-read.ts`).
+- Failure: a scope-lookup, cache or inventory error returns a typed envelope with capability
+  `unavailable`, no items, HTTP 503 (auth failures keep 401/403).
 - Item: `id`, `name`, `scope`, `namespace`, `enforcement` (`Enforce|Audit|Mixed|Disabled|unknown`),
   `ready`, `state`, `ruleCount`, `title`, `description`, `category`, `severity`, `resource`. No rule
   bodies, match/exclude blocks, excluded namespaces or spec digests.
@@ -52,4 +56,6 @@ The caller's own authorization chain, projected from `/api/settings/effective-pe
 - Item (`id: "self"`): `identity`, `claimStatus`, `fellBackToGuest`, `mappedTeams`, `namespaces`
   (with `via`/`owner`), `allNamespaces`, `argocdProjects`. The legacy `configured` block and raw
   `claims.groups` are not projected (`D1`, `permissions-read.ts`).
+- Failure: a non-ok wrapped response is never parsed as permissions. 401/403 pass through; any other
+  failure or a throw is a typed `unavailable` envelope, no items, HTTP 503 (`D4`, `route.ts`).
 - Not cached (`D2`, `route.ts`): the body is bound to the caller's identity.

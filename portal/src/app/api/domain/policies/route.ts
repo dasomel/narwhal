@@ -12,7 +12,9 @@
  * D2: getKyvernoPolicies swallows fetch errors and returns [], so "Kyverno
  * absent/unreadable" and "no policies" are indistinguishable at this seam. An
  * empty unfiltered inventory is reported as capability "unavailable" and is not
- * cached; a thrown error is the same. Escape hatch: make the client report errors.
+ * cached. A thrown error (scope lookup, cache or inventory) is the same: a typed
+ * envelope with capability "unavailable", no items, HTTP 503. Auth failures keep
+ * their 401/403. Escape hatch: make the client report errors.
  */
 import { NextRequest, NextResponse } from "next/server"
 import { randomUUID } from "crypto"
@@ -47,18 +49,18 @@ export async function GET(request: NextRequest) {
   const now = new Date()
   const correlationId = readCorrelationId(request)
 
-  const resolved = await requireEffectiveScope(session)
-  if ("denied" in resolved) return resolved.denied
-  const { scope } = resolved
-
-  if (request.nextUrl.searchParams.get("fixture") === "true") {
-    // Fixtures go through the same scope filter, so the offline path cannot show more than the live one.
-    const items = projectPoliciesForScope(FIXTURE_POLICIES, scope, now)
-    const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: true, source: "fixture" })
-    return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
-  }
-
   try {
+    const resolved = await requireEffectiveScope(session)
+    if ("denied" in resolved) return resolved.denied
+    const { scope } = resolved
+
+    if (request.nextUrl.searchParams.get("fixture") === "true") {
+      // Fixtures go through the same scope filter, so the offline path cannot show more than the live one.
+      const items = projectPoliciesForScope(FIXTURE_POLICIES, scope, now)
+      const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: true, source: "fixture" })
+      return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
+    }
+
     const key = cacheKeys.domainPolicies(scope.fingerprint)
     const cached = await cacheGet<CachedPolicies>(key)
     if (cached) {
@@ -90,6 +92,13 @@ export async function GET(request: NextRequest) {
     return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
   } catch (err) {
     console.error("[api/domain/policies]", err)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    const capability = deriveDomainCapability({
+      applicable: true,
+      reachable: false,
+      complete: false,
+      source: "live-probe",
+      detail: "policy data could not be read",
+    })
+    return NextResponse.json(buildDomainEnvelope({ items: [], capability, correlationId, now }), { status: 503 })
   }
 }

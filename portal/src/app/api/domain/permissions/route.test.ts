@@ -72,10 +72,14 @@ describe("GET /api/domain/permissions", () => {
     expect(body.items[0].claimStatus).toBe("no_groups")
   })
 
-  it("fails with 500 rather than fabricating an empty view when the wrapped resolver throws", async () => {
+  it("returns a typed unavailable envelope (503, no items) rather than fabricating an empty view when the wrapped resolver throws", async () => {
     vi.mocked(getNamespaces).mockRejectedValue(new Error("boom"))
     const res = await get()
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.degraded).toBe(true)
+    expect(body.items).toEqual([])
   })
 
   it("?fixture=true serves the fixture without touching Kubernetes and without other teams' config", async () => {

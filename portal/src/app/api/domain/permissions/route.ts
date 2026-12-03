@@ -14,6 +14,10 @@
  * is already cached by getNamespaces. Escape hatch: a user+scope keyed builder
  * like cacheKeys.myApps if this ever becomes hot.
  *
+ * D4: a non-ok wrapped response is never parsed as permissions. 401/403 pass
+ * through unchanged; any other failure (and a throw) is a typed envelope with
+ * capability "unavailable", no items, HTTP 503.
+ *
  * D3: a fixture request skips the wrapped route entirely and serves
  * FIXTURE_PERMISSIONS, still behind auth.
  */
@@ -36,6 +40,17 @@ function readCorrelationId(request: NextRequest): string {
   return inbound && inbound.trim().length > 0 ? inbound.trim() : randomUUID()
 }
 
+function unavailable(correlationId: string, now: Date) {
+  const capability = deriveDomainCapability({
+    applicable: true,
+    reachable: false,
+    complete: false,
+    source: "live-probe",
+    detail: "effective permissions could not be read",
+  })
+  return NextResponse.json(buildDomainEnvelope({ items: [], capability, correlationId, now }), { status: 503 })
+}
+
 export async function GET(request: NextRequest) {
   const session = await auth()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -51,6 +66,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const legacy = await getEffectivePermissions()
+    if (!legacy.ok) {
+      if (legacy.status === 401 || legacy.status === 403) return legacy
+      return unavailable(correlationId, now)
+    }
     const body = (await legacy.json()) as EffectivePermissions
     const empty = hasNoEffectiveScope(body)
     const capability = deriveDomainCapability({
@@ -66,6 +85,6 @@ export async function GET(request: NextRequest) {
     return res
   } catch (err) {
     console.error("[api/domain/permissions]", err)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return unavailable(correlationId, now)
   }
 }

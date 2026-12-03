@@ -25,6 +25,7 @@
 - **응답 크기 상한**: 본문 읽기 *시간*은 엄격히 제한되지만, 바이트 크기 상한은 현재 전송 계층에서 제한되지 않습니다([`src/lib/http-client.ts:26-27`](../src/lib/http-client.ts#L26-L27)).
 
 ### 4. 상관관계 ID 전파
+
 - 인바운드 `x-correlation-id`·`x-request-id`는 [`src/lib/operation-context.ts`](../src/lib/operation-context.ts)의 `resolveCorrelationId()`/`readInboundCorrelationId()`로만 읽습니다. 값은 `^[A-Za-z0-9._-]{1,128}$`에 맞아야 하며, 맞지 않으면 새 ID를 생성합니다(형식이 잘못된 ID는 재사용·반사하지 않음).
 - `fetchWithPolicy`는 호출자가 넘긴 상관관계 ID를 `X-Correlation-Id` 헤더로 전파합니다([`src/lib/http-client.ts`](../src/lib/http-client.ts)). 호출자가 넘기지 않으면 헤더를 만들지 않습니다.
 

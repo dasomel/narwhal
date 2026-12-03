@@ -55,6 +55,7 @@ distributed correlation, body deadlines, and sensitive credential redaction.
   length, UTF-8 byte counting, exact boundaries, defaults, invalid overrides, and cancellation.
 
 ### 4. Correlation Propagation
+
 - Inbound `x-correlation-id` and `x-request-id` are read only through `resolveCorrelationId()` /
   `readInboundCorrelationId()` in [`src/lib/operation-context.ts`](../src/lib/operation-context.ts): a value must match
   `^[A-Za-z0-9._-]{1,128}$`, otherwise a fresh id is generated (a malformed id is never reused or echoed).

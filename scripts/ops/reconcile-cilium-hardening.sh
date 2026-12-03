@@ -5,12 +5,14 @@
 #
 # Run on master-1 with sudo. Supports --dry-run (default)
 # and --apply. Reads live user-supplied Helm values and deep-merges only the hardening
-# overlay via yq v4 without using helm --reuse-values.
+# overlay via yq v4 without using helm --reuse-values. --allow-routing-change is the explicit
+# opt-in for D-CILIUM-ROUTING-GUARD (a datapath-changing overlay value); it changes neither mode.
 set -euo pipefail
 
 export PATH="${PATH}:/usr/local/bin"
 
 MODE="dry-run"
+ALLOW_ROUTING_CHANGE="false"
 FINDMNT="${FINDMNT:-findmnt}"
 KUBECTL="${KUBECTL:-kubectl}"
 HELM="${HELM:-helm}"
@@ -23,8 +25,9 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run) MODE="dry-run" ;;
     --apply) MODE="apply" ;;
+    --allow-routing-change) ALLOW_ROUTING_CHANGE="true" ;;
     *)
-      echo "Usage: $0 [--dry-run|--apply]" >&2
+      echo "Usage: $0 [--dry-run|--apply] [--allow-routing-change]" >&2
       exit 1
       ;;
   esac
@@ -65,8 +68,10 @@ trap 'rm -rf "${WORK}"' EXIT
 tar xzf "${CILIUM_CHART_TGZ}" -C "${WORK}"
 
 # D-CILIUM-RECONCILE-BASE: read live user-supplied values and deep-merge only the hardening
-# overlay via yq v4 so existing settings (e.g. routingMode, tunnelProtocol, IPAM, operator.replicas)
-# survive without --reuse-values. Cost: requires mikefarah/yq v4; escape: pass a hand-merged
+# overlay via yq v4 so existing settings the overlay does not name (e.g. IPAM, operator.replicas)
+# survive without --reuse-values. The ambient baseline keys (kubeProxyReplacement, routingMode,
+# tunnelProtocol, ...) are named by the overlay and therefore win over live values; see
+# D-CILIUM-ROUTING-GUARD below. Cost: requires mikefarah/yq v4; escape: pass a hand-merged
 # values file directly to `helm upgrade cilium ... -f <file>`.
 "${HELM}" get values cilium -n kube-system -o yaml > "${WORK}/live-values.yaml"
 if ! "${YQ}" '.' "${WORK}/live-values.yaml" >/dev/null 2>&1; then
@@ -164,7 +169,9 @@ tls:
   secretSync:
     enabled: false
 # D-AMBIENT-CILIUM-COMPAT (#128, R452): match 03-cni-install.sh — the Istio ambient coexistence baseline.
-# Cost: none on a conforming cluster (live already runs these); a drifted cluster is converged back.
+# Cost: no change on a conforming cluster, but on a drifted one converging routingMode,
+# tunnelProtocol or kubeProxyReplacement is a full datapath change (agent restart, dropped
+# connections); D-CILIUM-ROUTING-GUARD below refuses it unless --allow-routing-change is given.
 kubeProxyReplacement: true
 cni:
   exclusive: false
@@ -173,6 +180,24 @@ socketLB:
 routingMode: tunnel
 tunnelProtocol: vxlan
 EOF
+
+# D-CILIUM-ROUTING-GUARD (#128): the overlay names routing-mode, tunnel-protocol and
+# kube-proxy-replacement, so a drifted live cluster would be re-plumbed by an otherwise routine
+# hardening run. Compare the live cilium-config with the overlay first and refuse (dry-run too,
+# so the operator learns before --apply) unless --allow-routing-change is passed. An unreadable
+# live value also refuses (fail closed). Cost: one extra kubectl read; escape hatch:
+# --allow-routing-change after reviewing the dry-run diff.
+for pair in routing-mode:routingMode tunnel-protocol:tunnelProtocol kube-proxy-replacement:kubeProxyReplacement; do
+  cm_key="${pair%%:*}"
+  values_key="${pair##*:}"
+  want="$("${YQ}" -r ".${values_key}" "${WORK}/hardening-overlay.yaml")"
+  live_cfg="$("${KUBECTL}" -n kube-system get cm cilium-config -o "jsonpath={.data.${cm_key}}" 2>/dev/null || true)"
+  if [ "${live_cfg}" != "${want}" ] && [ "${ALLOW_ROUTING_CHANGE}" != "true" ]; then
+    echo "ERROR: D-CILIUM-ROUTING-GUARD: live cilium-config ${cm_key}='${live_cfg}' differs from overlay ${values_key}='${want}'." >&2
+    echo "Converging it is a full datapath change. Review the diff, then rerun with --allow-routing-change." >&2
+    exit 1
+  fi
+done
 
 "${YQ}" eval-all '. as $item ireduce ({}; . * $item)' "${WORK}/live-values.yaml" "${WORK}/hardening-overlay.yaml" > "${WORK}/merged-values.yaml"
 

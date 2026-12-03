@@ -136,7 +136,8 @@ case "${CNI_PLUGIN}" in
       # D-AMBIENT-CILIUM-COMPAT (#128, R452): ambient coexistence needs kubeProxyReplacement=true with
       # socketLB.hostNamespaceOnly=true (socket LB otherwise bypasses ztunnel) and cni.exclusive=false (istio-cni
       # chains instead of being deleted). routingMode/tunnelProtocol equal the chart defaults and are explicit so
-      # the baseline is auditable; scripts/ops/reconcile-cilium-hardening.sh carries the same keys.
+      # the baseline is auditable; scripts/ops/reconcile-cilium-hardening.sh carries the same keys and refuses to
+      # converge a drifted live routing mode without --allow-routing-change (D-CILIUM-ROUTING-GUARD).
       # Escape hatch: docs/common/ambient-cilium-baseline.md; changing any of these re-opens #128.
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \

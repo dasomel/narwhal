@@ -202,7 +202,7 @@ def _make_dummy_chart_tgz(dest: Path) -> None:
         tf.addfile(info, io.BytesIO(data))
 
 
-def _verify_ops_merge_behavior(ops_text: str) -> list[str]:
+def _verify_ops_merge_behavior(ops_text: str, cni_text: str) -> list[str]:
     if shutil.which("yq") is None:
         return ["yq v4 is required for R425 ops merge behavioural test"]
 
@@ -281,6 +281,11 @@ exit 1
             f"""#!/bin/bash
 set -euo pipefail
 echo "$*" >> "{kubectl_calls}"
+case "$*" in
+  *"get cm cilium-config"*routing-mode*) printf '%s' "${{STUB_CM_ROUTING_MODE-tunnel}}"; exit 0 ;;
+  *"get cm cilium-config"*tunnel-protocol*) printf '%s' "${{STUB_CM_TUNNEL_PROTOCOL-vxlan}}"; exit 0 ;;
+  *"get cm cilium-config"*kube-proxy-replacement*) printf '%s' "${{STUB_CM_KPR-true}}"; exit 0 ;;
+esac
 if [ -n "${{STUB_FAIL_TARGET:-}}" ]; then
   for arg in "$@"; do
     if [ "${{arg}}" = "${{STUB_FAIL_TARGET}}" ]; then
@@ -339,17 +344,42 @@ exit 0
             return [*errs, "reconcile-cilium-hardening.sh --dry-run did not pass -f merged values to helm upgrade"]
 
         merged = yaml.safe_load(captured_values.read_text(encoding="utf-8")) or {}
+        # Live and overlay agree on routingMode/tunnelProtocol/kubeProxyReplacement, so those cannot prove
+        # preservation; the keys below exist only in the live fixture and must survive the merge.
         for k, want in (
-            ("routingMode", "tunnel"),
-            ("tunnelProtocol", "vxlan"),
             ("unrelatedCustomKey", "preserve-me"),
             ("nestedCustom", {"enabled": True, "note": "keep-intact"}),
-            ("kubeProxyReplacement", True),
             ("k8sServiceHost", "192.168.56.100"),
             ("k8sServicePort", 6443),
         ):
             if merged.get(k) != want:
                 errs.append(f"merged values dropped/altered live key {k}: got={merged.get(k)!r} want={want!r}")
+
+        # The overlay wins over live for the ambient baseline keys, so it must equal what the installer sets.
+        installer = dict(re.findall(r"--set\s+([A-Za-z0-9_.]+)=(\S+)", cni_text))
+        for dotted in ("kubeProxyReplacement", "socketLB.hostNamespaceOnly", "cni.exclusive", "routingMode", "tunnelProtocol"):
+            node: object = merged
+            for part in dotted.split("."):
+                node = node.get(part) if isinstance(node, dict) else None
+            if str(node).lower() != installer.get(dotted):
+                errs.append(f"overlay {dotted}={node!r} must equal the installer value {installer.get(dotted)!r}")
+
+        # D-CILIUM-ROUTING-GUARD: drifted live routing refuses unless --allow-routing-change; default stays dry-run.
+        for label, extra_env, args, want_rc0 in (
+            ("drifted routing-mode, dry-run", {"STUB_CM_ROUTING_MODE": "native"}, ["--dry-run"], False),
+            ("drifted tunnel-protocol, dry-run", {"STUB_CM_TUNNEL_PROTOCOL": "geneve"}, [], False),
+            ("drifted kube-proxy-replacement, --apply", {"STUB_CM_KPR": "false"}, ["--apply"], False),
+            ("unreadable live routing-mode, --apply", {"STUB_CM_ROUTING_MODE": ""}, ["--apply"], False),
+            ("drifted routing-mode with --allow-routing-change, dry-run", {"STUB_CM_ROUTING_MODE": "native"}, ["--allow-routing-change"], True),
+        ):
+            helm_calls.unlink(missing_ok=True)
+            guard = subprocess.run(["bash", str(ops_path), *args], capture_output=True, text=True, env={**base_env, **extra_env})
+            helm_log_guard = helm_calls.read_text(encoding="utf-8") if helm_calls.is_file() else ""
+            if want_rc0:
+                if guard.returncode != 0 or "--dry-run=server" not in helm_log_guard:
+                    errs.append(f"reconcile-cilium-hardening.sh guard: {label} must proceed as a dry-run (rc={guard.returncode})")
+            elif guard.returncode == 0 or "D-CILIUM-ROUTING-GUARD" not in guard.stderr or "upgrade" in helm_log_guard:
+                errs.append(f"reconcile-cilium-hardening.sh guard: {label} must refuse before any helm upgrade (rc={guard.returncode})")
 
         if merged.get("bpf") != {"masquerade": True, "autoMount": {"enabled": False}}:
             errs.append(f"merged bpf mismatch: {merged.get('bpf')!r}")
@@ -508,7 +538,7 @@ def check(texts: dict[str, str], *, render_helm: bool = False, run_ops_behavior:
     if render_helm:
         errors.extend(_verify_helm_render(cni))
     if run_ops_behavior:
-        errors.extend(_verify_ops_merge_behavior(ops))
+        errors.extend(_verify_ops_merge_behavior(ops, cni))
     return errors
 
 
@@ -538,6 +568,11 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("ops helper drops hubble-ui rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay'),
     ("ops helper drops hubble-relay rollout wait", "ops", 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-relay deploy/hubble-ui', 'ds/cilium ds/cilium-envoy deploy/cilium-operator deploy/hubble-ui'),
     ("ops helper drops exact helm rollback command", "ops", '  helm rollback cilium ${PREV_REV} -n kube-system --wait', '  echo "rollback manually"'),
+    ("ops helper ignores live routing drift", "ops", '[ "${live_cfg}" != "${want}" ] && [ "${ALLOW_ROUTING_CHANGE}" != "true" ]', 'false'),
+    ("ops helper makes --allow-routing-change a no-op", "ops", '[ "${ALLOW_ROUTING_CHANGE}" != "true" ]', 'true'),
+    ("ops helper skips the tunnel-protocol read", "ops", 'routing-mode:routingMode tunnel-protocol:tunnelProtocol ', 'routing-mode:routingMode '),
+    ("ops overlay routingMode diverges from the installer", "ops", "routingMode: tunnel\n", "routingMode: native\n"),
+    ("installer tunnelProtocol diverges from the overlay", "cni", "--set tunnelProtocol=vxlan", "--set tunnelProtocol=geneve"),
     ("drop i18n ciliumOperatorHost", "i18n", '"compliance.acceptedReason.ciliumOperatorHost"', '"compliance.acceptedReason.removed"'),
     ("drop i18n corednsKubeadm", "i18n", '"compliance.acceptedReason.corednsKubeadm"', '"compliance.acceptedReason.removed"'),
     ("drop R425 wiring", "reg", "check R425 ", "check R9999 "),
@@ -558,7 +593,7 @@ def main() -> int:
                 print(f"FAIL: mutation target not found for {name}", file=sys.stderr)
                 return 1
             mutated[key] = mutated[key].replace(old, new, 1)
-            if not check(mutated, run_ops_behavior=(key == "ops")):
+            if not check(mutated, run_ops_behavior=(key == "ops" or name.startswith("installer "))):
                 print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
                 return 1
 

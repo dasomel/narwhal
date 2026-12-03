@@ -11,7 +11,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Added
 
-- Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; documented-but-unenforced rules (OpenBao https in the status view, OTEL endpoint requirement, secure-cookie/trusted-host settings, https for other upstreams) are recorded as `it.todo`. (#359)
+- Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; four open items are recorded as `it.todo`: two documented-but-unenforced rules (OpenBao https at startup, the OTEL endpoint requirement), one undocumented gap (nothing checks that `AUTH_URL` is present and https in production), and one design question (whether in-cluster `ARGOCD_URL`/`APISIX_ADMIN_URL` must be https). (#359)
 
 ## [1.1.42] - 2026-12-02
 

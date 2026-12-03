@@ -157,13 +157,13 @@ describe("documented production rules the code does not enforce (report to orche
   // branch unreachable, so a missing endpoint silently uses the in-cluster default.
   it.todo("register() throws in production when OTEL_ENABLED=true and OTEL_EXPORTER_OTLP_ENDPOINT is unset")
 
-  // GAP: no explicit session-cookie `secure` / `useSecureCookies` setting and no trusted-host
-  // allowlist in auth.ts; secure cookies depend on Auth.js inferring https from AUTH_URL /
-  // x-forwarded-proto, and AUTH_TRUST_HOST is only supplied by deployment config.
-  it.todo("production Auth.js config forces secure session cookies and rejects untrusted hosts")
+  // GAP (undocumented): Auth.js enables secure session cookies when AUTH_URL is https, and the
+  // deployment sets AUTH_URL=https://… and AUTH_TRUST_HOST=true (13-2-narwhal-portal-bindings.sh),
+  // but nothing in the Portal checks that AUTH_URL is present and https in production.
+  it.todo("production startup rejects a missing or http:// AUTH_URL")
 
-  // GAP: only KEYCLOAK_ISSUER, GITEA_URL and OPENBAO_ADDR are https-checked; getDependencyUrl
-  // accepts http:// for PROMETHEUS_URL, ARGOCD_URL, APISIX_ADMIN_URL, etc. in production
-  // (in-cluster http is the deployed default, so this may be intentional).
-  it.todo("getDependencyUrl rejects http:// credential-bearing upstreams (ARGOCD_URL, APISIX_ADMIN_URL) in production")
+  // DESIGN NOTE (not a documented rule): only KEYCLOAK_ISSUER, GITEA_URL and OPENBAO_ADDR are
+  // https-checked; ARGOCD_URL and APISIX_ADMIN_URL are http:// in-cluster by deployment default.
+  // Kept as a todo to revisit if those upstreams ever leave the cluster network.
+  it.todo("decide whether credential-bearing upstreams (ARGOCD_URL, APISIX_ADMIN_URL) must be https in production")
 })

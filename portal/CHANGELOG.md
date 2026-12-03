@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Added
+
+- **Tenant-scope regression coverage and silence-expiry scope check (#359):** `DELETE /api/alerts/silence` now runs `checkSilenceScope` on the existing silence before a non-admin expires it, and `checkSilenceScope` evaluates every `namespace` matcher (a later regex or out-of-scope namespace matcher can no longer hide behind an allowed first one). Route and unit tests cover allow/deny for in-scope, missing, regex and out-of-scope namespace matchers, and `getVisibilityScope` tests cover conflicting role and team claims (cluster-admin wins, mapped teams union, unmapped claims never widen scope).
+
 ## [1.1.42] - 2026-12-02
 
 ### Changed

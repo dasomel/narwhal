@@ -198,6 +198,16 @@ export async function DELETE(req: Request) {
         return NextResponse.json({ error: "Forbidden: not silence owner" }, { status: 403 })
       }
       namespaceHint = existing.matchers.find((m) => m.name === "namespace")?.value
+      const scope = await getEffectiveScope({ groups: session.groups ?? [], teams: session.teams ?? [] })
+      const scopeVerdict = checkSilenceScope(
+        existing.matchers.map((m) => ({ name: m.name, value: m.value, isRegex: m.isRegex === true })),
+        session.user.role,
+        scope,
+      )
+      if (!scopeVerdict.ok) {
+        const errorKind = scopeVerdict.status === 403 ? "Forbidden" : "ValidationError"
+        return NextResponse.json({ error: errorKind, message: scopeVerdict.message }, { status: scopeVerdict.status })
+      }
     } catch (err) {
       // A failed lookup is unknown provider state, not "silence absent" — never 404.
       const lookup =

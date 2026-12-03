@@ -98,6 +98,30 @@ describe("checkSilenceScope — non-admin roles", () => {
     expect(verdict.ok).toBe(false)
   })
 
+  it("rejects a later namespace matcher outside scope even when the first is allowed", () => {
+    const verdict = checkSilenceScope(
+      [
+        { name: "namespace", value: "team-a", isRegex: false },
+        { name: "namespace", value: "team-b", isRegex: false },
+      ],
+      "developer",
+      fakeScope({ namespaces: new Set(["team-a"]) }),
+    )
+    expect(verdict).toEqual({ ok: false, status: 403, message: expect.stringContaining("team-b") })
+  })
+
+  it("rejects a later regex namespace matcher even when the first is allowed", () => {
+    const verdict = checkSilenceScope(
+      [
+        { name: "namespace", value: "team-a", isRegex: false },
+        { name: "namespace", value: "team-.*", isRegex: true },
+      ],
+      "developer",
+      fakeScope({ namespaces: new Set(["team-a"]) }),
+    )
+    expect(verdict).toEqual({ ok: false, status: 403, message: expect.stringContaining("exact match") })
+  })
+
   it("applies the same rules to viewer/guest as developer", () => {
     const event = [{ name: "namespace", value: "team-b", isRegex: false }]
     expect(checkSilenceScope(event, "viewer", fakeScope({ namespaces: new Set(["team-a"]) })).ok).toBe(false)

@@ -38,16 +38,18 @@ export function checkSilenceScope(matchers: SilenceMatcher[], role: string, scop
 
   if (role === "cluster-admin") return { ok: true }
 
-  const nsMatcher = matchers.find((m) => m.name === "namespace")
-  if (!nsMatcher) {
+  const namespaceMatchers = matchers.filter((m) => m.name === "namespace")
+  if (namespaceMatchers.length === 0) {
     return { ok: false, status: 403, message: "a namespace-less (global) silence requires cluster-admin" }
   }
-  if (nsMatcher.isRegex) {
+  if (namespaceMatchers.some((m) => m.isRegex)) {
     return { ok: false, status: 403, message: "the namespace matcher must be an exact match for non-admin roles" }
   }
 
-  if (!scope.hasMapping || !namespaceVisible(nsMatcher.value, scope)) {
-    return { ok: false, status: 403, message: `not authorized for namespace '${nsMatcher.value}'` }
+  const outOfScope = namespaceMatchers.find((m) => !namespaceVisible(m.value, scope))
+  if (!scope.hasMapping || outOfScope) {
+    const namespace = outOfScope?.value ?? namespaceMatchers[0].value
+    return { ok: false, status: 403, message: `not authorized for namespace '${namespace}'` }
   }
   return { ok: true }
 }

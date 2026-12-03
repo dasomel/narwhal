@@ -6,17 +6,20 @@ Static checks, no cluster and no node:
   2. the golden examples (supported, partial, unavailable) validate against the schema and
      carry the capability state their name says; the partial one covers a cluster-scoped
      (namespace null) service.
-  3. the schema's required fields, properties, field types/nullability, array element refs
-     and enums equal the TS types in portal/src/lib/domain/{envelope,service}.ts, and a fixed
-     constraint table (minLength/minimum) is pinned.
+  3. the schema's required fields, properties, field types/nullability, $ref targets, array
+     element refs and enums equal the TS types in portal/src/lib/domain/{envelope,service}.ts,
+     and a fixed constraint table (minLength/minimum/format) is pinned exactly: a missing or an
+     extra constraint keyword on any property fails.
   --mutation-verify proves every case above is rejected for the right reason.
 
 D-SERVICES-CONTRACT-HELPERS: the strict validator and the TS parsing helpers come from R450
 (check-domain-cluster-contract.py), but the object/array comparison (_cmp_array_items,
 Array<> support, nullable inline objects) is copied here instead of edited into R450, because
 the policy/permissions schema change (R454) edits those R450 functions and a second edit would
-conflict on merge. Cost: two near-identical comparison helpers until both land. Escape hatch:
-once R454 is merged, delete the copy and call r450._cmp_object with item_refs.
+conflict on merge. Cost: two near-identical comparison helpers. Escape hatch: the copy must stay
+until R450's _cmp_object supports nullable inline objects (the lastDeploy branch below); #925's
+_cmp_object has none, so deleting the copy once #925 merges would silently drop the lastDeploy
+comparison. Only then call r450._cmp_object with item_refs.
 D-SERVICES-NULLABLE-OBJECT: `lastDeploy: ServiceLastDeploy | null` is declared inline as
 type [object, null] (the validator subset has no anyOf); this check compares that inline
 object to the TS interface ServiceLastDeploy.
@@ -51,9 +54,17 @@ SCHEMA_PATH = ROOT / "schemas/domain-services-1.0.schema.json"
 EXPECTED_ID = "https://dasomel.github.io/narwhal/schemas/domain-services-1.0.schema.json"
 EXPECTED_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 EXPECTED_VERSION = "1.0"
-# D-DOMAIN-CONSTRAINTS: TS cannot express these, so they are a fixed table (definition, field, keyword, value).
-# Cost: a deliberate change needs a table edit. Escape hatch: derive them from a TS branded type.
+# D-DOMAIN-CONSTRAINTS: TS cannot express these, so they are a fixed table (definition, field, keyword, value);
+# "$root" is the response object itself. The table is exact: any constraint keyword (CONSTRAINT_KEYWORDS) on any
+# property that is not listed fails. Cost: a deliberate change needs a table edit. Escape hatch: derive them from a TS branded type.
+CONSTRAINT_KEYWORDS = frozenset({
+    "minLength", "maxLength", "pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "multipleOf", "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties",
+})
 EXPECTED_CONSTRAINTS = (
+    ("$root", "generatedAt", "format", "date-time"),
+    ("$root", "correlationId", "minLength", 1),
+    ("DomainFreshness", "asOf", "format", "date-time"),
     ("DomainFreshness", "cacheAgeSeconds", "minimum", 0),
     ("ServiceDomainObject", "id", "minLength", 1),
     ("ServiceDomainObject", "name", "minLength", 1),
@@ -137,6 +148,12 @@ def _cmp_object(
             _cmp_object(errors, prop, f"{label}.{field}", r450.ts_interface(ts_sources["service"], nullable_obj.group(1), "service.ts"), defs, ts_sources)
         elif not ({"$ref", "const", "enum"} & set(prop)):
             errors.append(f"{label}.{field} type differs from TS: TS is {ts_type!r}, schema declares no $ref/const/enum")
+        elif "$ref" in prop:
+            expected = ts_type if re.fullmatch(r"[A-Z]\w*", ts_type) else None
+            if expected is None or prop["$ref"] != f"#/$defs/{expected}":
+                errors.append(f"{label}.{field} must reference {expected or ts_type} (TS type), got {prop['$ref']!r}")
+            elif expected not in defs:
+                errors.append(f"{label}.{field} reference {expected} is not defined in $defs")
 
 
 # ------------------------------------------------------------------ checks
@@ -179,9 +196,18 @@ def check_contract(schema: dict[str, Any], examples: dict[str, Any], ts: dict[st
     r450._cmp_enum(errors, svc_props.get("health", {}).get("enum"), "health", r450.ts_union(ts["service"], "ServiceHealthStatus", "service.ts"))
 
     for def_name, field, keyword, value in EXPECTED_CONSTRAINTS:
-        prop = defs.get(def_name, {}).get("properties", {}).get(field, {})
-        if prop.get(keyword) != value:
+        owner = schema if def_name == "$root" else defs.get(def_name, {})
+        if owner.get("properties", {}).get(field, {}).get(keyword) != value:
             errors.append(f"{def_name}.{field} must set {keyword} {value} (pinned constraint)")
+    expected_kw = {(d, f, k) for d, f, k, _ in EXPECTED_CONSTRAINTS}
+    owners = [("$root", schema)] + sorted(defs.items())
+    for def_name, owner in owners:
+        for field, p in sorted(owner.get("properties", {}).items()):
+            nested = [(f"{field}.{f}", np) for f, np in sorted(p.get("properties", {}).items())] if isinstance(p, dict) else []
+            for fname, fp in [(field, p)] + nested:
+                for kw in sorted(CONSTRAINT_KEYWORDS & set(fp)) if isinstance(fp, dict) else []:
+                    if (def_name, fname, kw) not in expected_kw:
+                        errors.append(f"{def_name}.{fname} has unpinned constraint {kw} {fp[kw]!r} (add it to EXPECTED_CONSTRAINTS)")
 
     # 3. golden examples validate and carry the state their name says
     for kind, example in sorted(examples.items()):
@@ -304,7 +330,16 @@ def build_mutations(schema: dict[str, Any], examples: dict[str, Any], ts: dict[s
     sc("source enum drift", lambda m: m["$defs"]["DomainSourceKind"]["enum"].append("disk"), "source kind enum differs from TS")
     sc("freshness cacheAgeSeconds non-nullable", lambda m: m["$defs"]["DomainFreshness"]["properties"]["cacheAgeSeconds"].update(type="integer"), "DomainFreshness.cacheAgeSeconds type differs from TS")
     for c_def, c_field, c_kw, c_val in EXPECTED_CONSTRAINTS:
-        sc(f"{c_def}.{c_field} drops {c_kw}", lambda m, d=c_def, f=c_field, k=c_kw: m["$defs"][d]["properties"][f].pop(k), f"{c_def}.{c_field} must set {c_kw} {c_val}")
+        sc(f"{c_def}.{c_field} drops {c_kw}", lambda m, d=c_def, f=c_field, k=c_kw: (m if d == "$root" else m["$defs"][d])["properties"][f].pop(k), f"{c_def}.{c_field} must set {c_kw} {c_val}")
+    sc("service name gains pattern", lambda m: prop(m, "name").update(pattern="^[a-z]+$"), "ServiceDomainObject.name has unpinned constraint pattern")
+    sc("service team gains minLength", lambda m: prop(m, "team").update(minLength=1), "ServiceDomainObject.team has unpinned constraint minLength")
+    sc("link url gains format", lambda m: m["$defs"]["ServiceDeepLink"]["properties"]["url"].update(format="uri"), "ServiceDeepLink.url has unpinned constraint format")
+    sc("lastDeploy revision gains minLength", lambda m: prop(m, "lastDeploy")["properties"]["revision"].update(minLength=1), "ServiceDomainObject.lastDeploy.revision has unpinned constraint minLength")
+    sc("root degraded gains format", lambda m: m["properties"]["degraded"].update(format="x"), "$root.degraded has unpinned constraint format")
+    sc("freshness source ref retargeted", lambda m: m["$defs"]["DomainFreshness"]["properties"]["source"].update({"$ref": "#/$defs/DomainCapabilityStatus"}), "DomainFreshness.source must reference DomainSourceKind")
+    sc("resource ref retargeted", lambda m: prop(m, "resource").update({"$ref": "#/$defs/ServiceDeepLink"}), "ServiceDomainObject.resource must reference EventResource")
+    sc("freshness ref retargeted", lambda m: m["properties"]["freshness"].update({"$ref": "#/$defs/DomainEnvelopeCapability"}), "services response.freshness must reference DomainFreshness")
+    sc("capability ref to undefined def", lambda m: m["$defs"].pop("DomainEnvelopeCapability"), "services response.capability reference DomainEnvelopeCapability is not defined")
     sc("id minLength loosened", lambda m: prop(m, "id").update(minLength=0), "ServiceDomainObject.id must set minLength 1")
 
     # TS drift against a fixed schema

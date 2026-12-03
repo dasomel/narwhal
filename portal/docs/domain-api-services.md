@@ -28,7 +28,7 @@ ArgoCD Applications projected to services, filtered to the caller's effective sc
 - `?fixture=true` serves offline fixtures (no ArgoCD, no cache); still authenticated, scope-filtered and
   role-filtered for deep-links, like the live path.
 - `X-Narwhal-Scope` is set on 200 responses; the 503 failure envelope carries no scope header.
-- `X-Correlation-Id` is echoed when well-formed (`[A-Za-z0-9._-]{1,128}`, shared `resolveCorrelationId`), else a new one is minted, as on the other domain routes (`D6`).
+- `X-Correlation-Id` is echoed when well-formed (`[A-Za-z0-9._-]{1,128}`, shared `resolveCorrelationId`), else a new one is minted, as on the policies and permissions routes (`D6`; `/api/domain/clusters` still echoes the raw header until its sibling PR merges).
 
 ### Item
 

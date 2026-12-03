@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-08-25T01:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "clusters": [
+    {
+      "schemaVersion": "1.0",
+      "id": "fixture-reachable",
+      "name": "Fixture — Reachable Cluster",
+      "environment": "sandbox",
+      "provider": "on-prem",
+      "region": null,
+      "health": "healthy",
+      "capabilities": {
+        "argocd": { "status": "supported", "source": "registry" },
+        "metrics": { "status": "supported", "source": "registry" },
+        "events": { "status": "supported", "source": "registry" },
+        "storage": { "status": "partial", "source": "registry" },
+        "rbac": { "status": "supported", "source": "registry" },
+        "logs": { "status": "supported", "source": "registry" }
+      },
+      "resource": { "cluster": "fixture-reachable" },
+      "freshness": { "asOf": "2026-08-25T01:00:00.000Z", "source": "fixture", "cacheAgeSeconds": null }
+    },
+    {
+      "schemaVersion": "1.0",
+      "id": "fixture-unreachable",
+      "name": "Fixture — Unreachable Cluster (destroyed)",
+      "environment": "production",
+      "provider": "kakao-cloud",
+      "region": "kr-central-2",
+      "health": "offline",
+      "capabilities": {
+        "argocd": { "status": "unavailable", "source": "live-probe", "detail": "cluster unreachable" },
+        "metrics": { "status": "unavailable", "source": "live-probe", "detail": "cluster unreachable" },
+        "events": { "status": "unavailable", "source": "live-probe", "detail": "cluster unreachable" },
+        "storage": { "status": "unavailable", "source": "live-probe", "detail": "cluster unreachable" },
+        "rbac": { "status": "unavailable", "source": "live-probe", "detail": "cluster unreachable" },
+        "logs": { "status": "not-applicable", "source": "registry" }
+      },
+      "resource": { "cluster": "fixture-unreachable" },
+      "freshness": { "asOf": "2026-08-25T01:00:00.000Z", "source": "fixture", "cacheAgeSeconds": null }
+    },
+    {
+      "schemaVersion": "1.0",
+      "id": "fixture-degraded",
+      "name": "Fixture — Unauthenticated Cluster",
+      "environment": "sandbox",
+      "provider": "on-prem",
+      "region": null,
+      "health": "degraded",
+      "capabilities": {
+        "argocd": { "status": "partial", "source": "live-probe", "detail": "cluster reachable but not authenticated" },
+        "metrics": { "status": "partial", "source": "live-probe", "detail": "cluster reachable but not authenticated" },
+        "events": { "status": "partial", "source": "live-probe", "detail": "cluster reachable but not authenticated" },
+        "storage": { "status": "partial", "source": "live-probe", "detail": "cluster reachable but not authenticated" },
+        "rbac": { "status": "partial", "source": "live-probe", "detail": "cluster reachable but not authenticated" },
+        "logs": { "status": "partial", "source": "live-probe", "detail": "cluster reachable but not authenticated" }
+      },
+      "resource": { "cluster": "fixture-degraded" },
+      "freshness": { "asOf": "2026-08-25T01:00:00.000Z", "source": "fixture", "cacheAgeSeconds": null }
+    }
+  ]
+}

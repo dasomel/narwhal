@@ -102,14 +102,37 @@ fi
 # 로컬 호스트에서 실행 시 port-forward 필요.
 GITEA_BASE_URL=""
 PF_PID=""
+WORK_DIR=""
+ASKPASS_SCRIPT=""
 
-cleanup_pf() {
+cleanup_all() {
   if [[ -n "${PF_PID}" ]]; then
     kill "${PF_PID}" 2>/dev/null || true
     PF_PID=""
   fi
+  if [[ -n "${WORK_DIR}" && -d "${WORK_DIR}" ]]; then
+    rm -rf "${WORK_DIR}"
+    WORK_DIR=""
+  fi
+  if [[ -n "${ASKPASS_SCRIPT}" && -f "${ASKPASS_SCRIPT}" ]]; then
+    rm -f "${ASKPASS_SCRIPT}"
+    ASKPASS_SCRIPT=""
+  fi
 }
-trap cleanup_pf EXIT
+trap cleanup_all EXIT
+
+# portal#23 / narwhal#362: pass Gitea API credentials over curl stdin (--config -)
+# instead of `-u user:pass` on argv so the password never appears in ps/process args.
+gitea_curl() {
+  local creds="${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}"
+  if [[ "${creds}" == *$'\n'* || "${creds}" == *$'\r'* ]]; then
+    red "Gitea 자격 증명에 줄바꿈 문자를 포함할 수 없습니다."
+    return 1
+  fi
+  creds="${creds//\\/\\\\}"
+  creds="${creds//\"/\\\"}"
+  printf 'user = "%s"\n' "${creds}" | curl --config - "$@"
+}
 
 # in-cluster 여부 확인: gitea-http DNS 직접 resolve 시도
 if curl -s --max-time 3 \
@@ -127,29 +150,38 @@ else
 fi
 
 GITEA_API="${GITEA_BASE_URL}/api/v1"
-GITEA_AUTH="-u ${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}"
 
 # ---- 5. Gitea repo 생성 (없으면) -------------------------------------------
 info "Gitea 저장소 확인: ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
-REPO_CHECK_HTTP=$(curl -s -o /dev/null -w "%{http_code}" \
-  ${GITEA_AUTH} \
+REPO_CHECK_HTTP="$(gitea_curl -s -o /dev/null -w "%{http_code}" \
   "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}" \
-  --max-time 10 2>/dev/null || echo "000")
+  --max-time 10 2>/dev/null || true)"
+REPO_CHECK_HTTP="${REPO_CHECK_HTTP:-000}"
 
-if [[ "${REPO_CHECK_HTTP}" != "200" ]]; then
+if [[ "${REPO_CHECK_HTTP}" == "200" ]]; then
+  info "저장소 이미 존재 — 건너뜀"
+elif [[ "${REPO_CHECK_HTTP}" == "404" ]]; then
   info "저장소 없음 — 생성 중..."
-  curl -s -X POST "${GITEA_API}/user/repos" \
+  CREATE_REPO_PAYLOAD="$(jq -n --arg name "${GITEA_PORTAL_REPO}" '{
+    name: $name,
+    description: "narwhal-portal source (Kaniko build source)",
+    private: true,
+    auto_init: false
+  }')"
+  REPO_CREATE_HTTP="$(gitea_curl -s -o /dev/null -w "%{http_code}" \
+    -X POST "${GITEA_API}/user/repos" \
     -H "Content-Type: application/json" \
-    ${GITEA_AUTH} \
-    -d "{
-      \"name\": \"${GITEA_PORTAL_REPO}\",
-      \"description\": \"narwhal-portal source (Kaniko build source)\",
-      \"private\": true,
-      \"auto_init\": false
-    }" >/dev/null || true
+    -d "${CREATE_REPO_PAYLOAD}" \
+    --max-time 10 2>/dev/null || true)"
+  REPO_CREATE_HTTP="${REPO_CREATE_HTTP:-000}"
+  if [[ "${REPO_CREATE_HTTP}" != "201" && "${REPO_CREATE_HTTP}" != "200" && "${REPO_CREATE_HTTP}" != "409" ]]; then
+    red "Gitea 저장소 생성 실패 (HTTP ${REPO_CREATE_HTTP})"
+    exit 1
+  fi
   info "저장소 생성 완료"
 else
-  info "저장소 이미 존재 — 건너뜀"
+  red "Gitea 저장소 조회 실패 (HTTP ${REPO_CHECK_HTTP})"
+  exit 1
 fi
 
 # ---- 6. narwhal-portal 소스 push -------------------------------------------
@@ -165,7 +197,6 @@ else
 
   WORK_DIR="$(mktemp -d)"
   ASKPASS_SCRIPT="$(mktemp)"
-  trap 'cleanup_pf; rm -rf "${WORK_DIR}"; rm -f "${ASKPASS_SCRIPT}"' EXIT
 
   cat > "${ASKPASS_SCRIPT}" <<'EOF'
 #!/usr/bin/env bash
@@ -175,8 +206,8 @@ printf '%s\n' "${GITEA_ADMIN_PASSWORD}"
 EOF
   chmod 700 "${ASKPASS_SCRIPT}"
 
-  # 현재 narwhal-portal 소스 복사 (node_modules, .next 제외)
-  rsync -a --exclude='.git' --exclude='node_modules' --exclude='.next' \
+  # 현재 narwhal-portal 소스 복사 (node_modules, .next, build-evidence 제외)
+  rsync -a --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='build-evidence' \
     "${REPO_ROOT}/" "${WORK_DIR}/"
 
   cd "${WORK_DIR}"
@@ -209,22 +240,113 @@ if [[ -n "${HARBOR_TAG_OVERRIDE}" && ! "${HARBOR_TAG_OVERRIDE}" =~ ^v?[0-9]+\.[0
 fi
 BUILD_EVIDENCE_PATH="${BUILD_EVIDENCE_PATH_OVERRIDE:-${REPO_ROOT}/build-evidence/${HARBOR_TAG}.json}"
 
-# portal#23 build-evidence: lockfile hash must match the exact revision the Job builds,
-# never the (possibly dirty) working tree — read the blob via `git show <sha>:path`.
-# WORK_DIR (the throwaway push commit) is still on disk at this point in the script;
+# portal#23 build-evidence: lockfile hash and Dockerfile base images must match the exact
+# revision the Job builds, never the (possibly dirty) working tree — read the blobs via
+# `git show <sha>:path`. WORK_DIR (the throwaway push commit) is still on disk here;
 # --skip-push has no WORK_DIR and reuses the already-pushed REPO_ROOT revision instead.
 if [[ -n "${WORK_DIR:-}" ]]; then
-  LOCKFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
+  LOCKFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
+  DOCKERFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./Dockerfile" | shasum -a 256 | awk '{print $1}')"
+  DOCKERFILE_TEXT="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./Dockerfile")"
 else
-  LOCKFILE_SHA256="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
+  LOCKFILE_SHA256="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:./pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
+  DOCKERFILE_SHA256="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:./Dockerfile" | shasum -a 256 | awk '{print $1}')"
+  DOCKERFILE_TEXT="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:./Dockerfile")"
 fi
 if [[ ! "${LOCKFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
   red "pnpm-lock.yaml sha256 계산 실패 (revision ${BUILD_GIT_SHA})"
   exit 1
 fi
+if [[ ! "${DOCKERFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+  red "Dockerfile sha256 계산 실패 (revision ${BUILD_GIT_SHA})"
+  exit 1
+fi
 
-cleanup_pf
-trap - EXIT
+# narwhal#362 AC2: verify every external FROM stage in Dockerfile is pinned by @sha256:<64 hex>
+# and collect the unique base/runtime image refs for build-evidence before touching the cluster.
+BASE_IMAGES_RAW="$(printf '%s\n' "${DOCKERFILE_TEXT}" | awk '
+  BEGIN { line = ""; out_n = 0; failed = 0 }
+  { sub(/\r$/, "") }
+  /^[[:space:]]*#/ { next }
+  /^[[:space:]]*$/ { if (line == "") next }
+  {
+    sub(/^[[:space:]]+/, "")
+    sub(/[[:space:]]+$/, "")
+    if (line != "") line = line " " $0
+    else line = $0
+    if (line ~ /\\$/) {
+      sub(/\\$/, "", line)
+      sub(/[[:space:]]+$/, "", line)
+      next
+    }
+    if (tolower(line) ~ /^from[[:space:]]+/) {
+      n = split(line, tok)
+      idx = 2
+      while (idx <= n && tok[idx] ~ /^--/) idx++
+      if (idx > n) {
+        print "ERROR: malformed FROM instruction: " line > "/dev/stderr"
+        failed = 1
+        exit 1
+      }
+      ref = tok[idx]
+      if (idx + 2 <= n && tolower(tok[idx + 1]) == "as") {
+        stage = tolower(tok[idx + 2])
+      } else {
+        stage = ""
+      }
+      lref = tolower(ref)
+      if (lref != "scratch" && !(lref in stages)) {
+        dn = split(ref, dparts, "@sha256:")
+        if (dn != 2 || dparts[1] == "" || index(dparts[1], "@") > 0 || length(dparts[2]) != 64 || dparts[2] !~ /^[0-9a-f]+$/ || index(ref, "$") > 0) {
+          print "ERROR: unpinned Dockerfile FROM image (requires @sha256:<64 hex>): " ref > "/dev/stderr"
+          failed = 1
+          exit 1
+        }
+        if (!(ref in seen)) {
+          seen[ref] = 1
+          out[++out_n] = ref
+        }
+      }
+      if (stage != "") stages[stage] = 1
+    }
+    line = ""
+  }
+  END {
+    if (failed) exit 1
+    if (out_n == 0) {
+      print "ERROR: no external FROM base image found in Dockerfile" > "/dev/stderr"
+      exit 1
+    }
+    for (i = 1; i <= out_n; i++) print out[i]
+  }
+')"
+if [[ -z "${BASE_IMAGES_RAW}" ]]; then
+  red "Dockerfile에서 digest 고정된 base 이미지를 확인할 수 없습니다."
+  exit 1
+fi
+
+cleanup_all
+
+# Render and verify the Job manifest BEFORE waiting on Harbor or applying anything to the
+# cluster, so missing builder/git-helper digest pins fail closed immediately.
+HARBOR_DESTINATION_PREFIX="${HARBOR_HOST}/${HARBOR_PROJECT}/${HARBOR_REPO}"
+HARBOR_DESTINATION="${HARBOR_DESTINATION_PREFIX}:${HARBOR_TAG}"
+RENDERED_JOB_YAML="$(sed \
+  -e "s|__HARBOR_DESTINATION_PREFIX__|${HARBOR_DESTINATION_PREFIX}|g" \
+  -e "s|__HARBOR_HOST__|${HARBOR_HOST}|g" \
+  -e "s|__GIT_SHA__|${BUILD_GIT_SHA}|g" \
+  -e "s|__HARBOR_TAG__|${HARBOR_TAG}|g" \
+  "${JOB_TEMPLATE}")"
+
+# Only `image:` lines count: the pin comments above them name the same image and would
+# otherwise match first ("alpine/git:v2.54.0." — no digest, trailing full stop).
+# Use awk (no head -1) so `set -o pipefail` never SIGPIPEs and missing pins reach the error below.
+BUILDER_IMAGE="$(printf '%s\n' "${RENDERED_JOB_YAML}" | awk '/^[[:space:]]*image:/ && match($0, /gcr\.io\/kaniko-project\/executor:[^[:space:]"\047]+/) { if (out == "") out = substr($0, RSTART, RLENGTH) } END { print out }')"
+GIT_HELPER_IMAGE="$(printf '%s\n' "${RENDERED_JOB_YAML}" | awk '/^[[:space:]]*image:/ && match($0, /alpine\/git:[^[:space:]"\047]+/) { if (out == "") out = substr($0, RSTART, RLENGTH) } END { print out }')"
+if [[ ! "${BUILDER_IMAGE}" =~ @sha256:[0-9a-f]{64}$ || ! "${GIT_HELPER_IMAGE}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+  red "렌더링된 Job YAML의 builder/git-helper 이미지에 @sha256:<64 hex> 고정이 없습니다: builder=${BUILDER_IMAGE:-empty} git=${GIT_HELPER_IMAGE:-empty}"
+  exit 1
+fi
 
 # ---- 7. Harbor 준비 대기 (D8: push race 방지) ---------------------------------
 # D8: On a clean install, harbor-core and harbor-registry restart several times
@@ -259,18 +381,7 @@ if kubectl get job "${JOB_NAME}" -n "${BUILD_NAMESPACE}" &>/dev/null; then
 fi
 
 # ---- 9. Job manifest 적용 (domain placeholder 치환) -----------------------
-HARBOR_DESTINATION_PREFIX="${HARBOR_HOST}/${HARBOR_PROJECT}/${HARBOR_REPO}"
-HARBOR_DESTINATION="${HARBOR_DESTINATION_PREFIX}:${HARBOR_TAG}"
 info "Kaniko Job 적용: destination=${HARBOR_DESTINATION}"
-
-# Kept in a variable (not just piped) so build-evidence below can read the builder /
-# git-helper image refs actually applied, not re-parse the un-rendered template.
-RENDERED_JOB_YAML="$(sed \
-  -e "s|__HARBOR_DESTINATION_PREFIX__|${HARBOR_DESTINATION_PREFIX}|g" \
-  -e "s|__HARBOR_HOST__|${HARBOR_HOST}|g" \
-  -e "s|__GIT_SHA__|${BUILD_GIT_SHA}|g" \
-  -e "s|__HARBOR_TAG__|${HARBOR_TAG}|g" \
-  "${JOB_TEMPLATE}")"
 printf '%s\n' "${RENDERED_JOB_YAML}" | kubectl apply -f -
 
 # ---- 10. Job 완료 대기 -------------------------------------------------------
@@ -312,34 +423,31 @@ if kubectl wait \
   green "  다이제스트: ${IMAGE_DIGEST}"
 
   # ---- 11. build-evidence(JSON) 기록 (portal#23 AC) -------------------------
-  # Builder/git-helper image refs come from RENDERED_JOB_YAML (the manifest actually
-  # applied above), not the un-rendered template, so the record reflects the real build.
-  # Only `image:` lines count: the pin comments above them name the same image and would
-  # otherwise match first ("alpine/git:v2.54.0." — no digest, trailing full stop).
-  BUILDER_IMAGE="$(printf '%s\n' "${RENDERED_JOB_YAML}" | grep -E '^[[:space:]]*image:' | grep -oE 'gcr\.io/kaniko-project/executor:[^[:space:]"]+' | head -1)"
-  GIT_HELPER_IMAGE="$(printf '%s\n' "${RENDERED_JOB_YAML}" | grep -E '^[[:space:]]*image:' | grep -oE 'alpine/git:[^[:space:]"]+' | head -1)"
-  if [[ -z "${BUILDER_IMAGE}" || -z "${GIT_HELPER_IMAGE}" ]]; then
-    red "렌더링된 Job YAML에서 builder/git-helper 이미지 참조를 찾을 수 없습니다."
-    exit 1
-  fi
-
+  IMAGE_DIGEST_REF="${HARBOR_DESTINATION_PREFIX}@${IMAGE_DIGEST}"
+  BASE_IMAGES_JSON="$(printf '%s\n' "${BASE_IMAGES_RAW}" | jq -R . | jq -s .)"
   mkdir -p "$(dirname "${BUILD_EVIDENCE_PATH}")"
   jq -n \
     --argjson schemaVersion 1 \
     --arg sourceRevision "${BUILD_GIT_SHA}" \
     --arg lockfileSha256 "${LOCKFILE_SHA256}" \
+    --arg dockerfileSha256 "${DOCKERFILE_SHA256}" \
+    --argjson baseImages "${BASE_IMAGES_JSON}" \
     --arg builderImage "${BUILDER_IMAGE}" \
     --arg gitHelperImage "${GIT_HELPER_IMAGE}" \
     --arg imageRef "${HARBOR_DESTINATION}" \
     --arg imageDigest "${IMAGE_DIGEST}" \
+    --arg imageDigestRef "${IMAGE_DIGEST_REF}" \
     '{
       schemaVersion: $schemaVersion,
       sourceRevision: $sourceRevision,
       lockfileSha256: $lockfileSha256,
+      dockerfileSha256: $dockerfileSha256,
+      baseImages: $baseImages,
       builderImage: $builderImage,
       gitHelperImage: $gitHelperImage,
       imageRef: $imageRef,
       imageDigest: $imageDigest,
+      imageDigestRef: $imageDigestRef,
       sbom: {status: "not-generated"},
       signature: {status: "not-signed"}
     }' > "${BUILD_EVIDENCE_PATH}"

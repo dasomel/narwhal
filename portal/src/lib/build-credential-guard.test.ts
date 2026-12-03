@@ -154,6 +154,18 @@ describe("build-credential-guard: Portal #23 AC1 credential-safe build", () => {
       expect(pushUrlLine).toMatch(/\$\{GITEA_ADMIN_USER\}@/);
     });
 
+    it("scripts/kaniko-build.sh passes Gitea API auth via curl --config - stdin, never argv -u", () => {
+      const curlArgCredOffenders = buildScriptLines.filter(
+        ({ line }) =>
+          /\bcurl\b/.test(line) &&
+          (/(?:^|\s)(?:-u|--user)(?:\s|=|$)/.test(line) || GITEA_PASSWORD_VAR_REGEX.test(line)),
+      );
+      expect(curlArgCredOffenders, `Found curl argv credential exposure in ${BUILD_SCRIPT_PATH}`).toEqual([]);
+      expect(buildScript).not.toContain("GITEA_AUTH=");
+      expect(buildScript).toContain("curl --config -");
+      expect(buildScript).toContain("gitea_curl");
+    });
+
     it("never echoes GITEA_ADMIN_PASSWORD / GITEA_PASSWORD to stdout", () => {
       // In job yaml: no echo/printf references the password at all
       const jobEchoOffenders = jobYamlLines.filter(
@@ -203,9 +215,12 @@ describe("build-credential-guard: Portal #23 AC1 credential-safe build", () => {
       expect(shaCapturePos, "source SHA must be resolved after clone").toBeGreaterThan(gitClonePos);
     });
 
-    it("scripts/kaniko-build.sh secures ASKPASS_SCRIPT with chmod 700 and removes it on EXIT trap", () => {
+    it("scripts/kaniko-build.sh secures ASKPASS_SCRIPT with chmod 700 and keeps cleanup trap active", () => {
       expect(buildScript).toContain('chmod 700 "${ASKPASS_SCRIPT}"');
       expect(buildScript).toContain('rm -f "${ASKPASS_SCRIPT}"');
+      expect(buildScript).toContain("trap cleanup_all EXIT");
+      expect(buildScript).not.toContain("trap - EXIT");
+      expect(buildScript).toContain("--exclude='build-evidence'");
 
       const chmodPos = buildScript.indexOf('chmod 700 "${ASKPASS_SCRIPT}"');
       const gitPushPos = buildScript.indexOf("git push");

@@ -3052,6 +3052,9 @@ assert '22[[:space:]]' in line and 'guest' in line, 'parser no longer selects gu
     bash -c 'grep -qE "^readOnlyPort:[[:space:]]*0[[:space:]]*$" scripts/cluster/02-init-cluster.sh && scripts/verify/kubelet-authz-check.sh --self-test'
   check R232 "kubeadm kubelet and apiserver authz baseline has no repository override (Narwhal#113)" \
     python3 scripts/test/lib/check-kubelet-authz-baseline.py --mutation-verify
+  # R451 (#113): explicit kubelet authn/authz/readOnlyPort/clientCAFile, apiserver Node,RBAC + NodeRestriction, and the in-repo nodes/* subresource RBAC allowlist.
+  check R451 "kubelet auth baseline is explicit (anonymous off, webhook authn/authz, clientCAFile, readOnlyPort 0, Node,RBAC, NodeRestriction) and node-subresource RBAC grants match the allowlist; 33 mutations rejected (#113)" \
+    python3 scripts/test/lib/check-kubelet-auth-baseline.py --mutation-verify
 
   # Narwhal#228/#229: provisioning regressions must detect literal CIDRs, chart-ignored
   # ambient labels, and APISIX controller resources wedged in ResourceSyncAborted.

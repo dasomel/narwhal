@@ -20,6 +20,12 @@ jobs:
     name: ShellCheck
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install shellcheck
@@ -55,6 +61,12 @@ jobs:
     name: Clean-install regression (static)
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # R65/R66 (narwhal#52's mutable-image-tag gate) render gitops/charts/ with
@@ -103,6 +115,12 @@ jobs:
     name: Mistakes Log format
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Every row parses as three columns
@@ -127,6 +145,12 @@ jobs:
     name: YAML Validate (GitOps)
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # `releases/latest/download` is a mutable reference: it resolved to whatever
@@ -157,6 +181,12 @@ jobs:
     name: kubeconform (K8s Resources)
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Same mutable reference as yq, plus a second problem the pipe created: `curl | tar`
@@ -187,6 +217,12 @@ jobs:
     name: Vagrantfile Syntax
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
@@ -200,6 +236,12 @@ jobs:
     name: Markdown Lint (docs)
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # D2: Share the integrity lock with the changed-line job. Refresh the lock
@@ -222,6 +264,12 @@ jobs:
     name: CI tool lockfiles cooling window
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

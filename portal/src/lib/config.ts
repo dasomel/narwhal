@@ -158,14 +158,20 @@ export function validateRuntimeConfig(): ConfigValidationResult {
     }
   }
 
-  // narwhal-portal#39: surface a non-TLS Keycloak/Gitea URL as a validation failure
+  // narwhal-portal#39: surface a non-TLS Keycloak/Gitea/OpenBao/Auth URL as a validation failure
   // too, not just the module-load throw — validateRuntimeConfig() also backs the
   // /api/health/status diagnostics view, and an operator should see this without
   // having to crash-loop the deployment first.
   if (isProd) {
+    // D-PROD-AUTH-URL: required in production (auth.ts throws at module load).
+    if (!process.env.AUTH_URL && process.env.AUTH_MOCK !== "true") {
+      missingRequired.push("AUTH_URL")
+    }
     for (const [key, url] of [
       ["KEYCLOAK_ISSUER", process.env.KEYCLOAK_ISSUER],
       ["GITEA_URL", process.env.GITEA_URL],
+      ["OPENBAO_ADDR", process.env.OPENBAO_ADDR],
+      ["AUTH_URL", process.env.AUTH_URL],
     ] as const) {
       if (url && !url.startsWith("https://")) {
         missingRequired.push(`${key} (must be https://)`)

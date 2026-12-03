@@ -133,6 +133,11 @@ case "${CNI_PLUGIN}" in
       # DaemonSet is untouched). Both images set GOPS_CONFIG_DIR=/home/gops and the gops cell is fatal when
       # it cannot create /home/gops/<pid> (live trial 2026-11-30), so relay and operator mount a 16Mi emptyDir
       # there; the gops diagnostics stay enabled. Helm deep-merges maps, so chart defaults (drop ALL, no privilege escalation) stay.
+      # D-AMBIENT-CILIUM-COMPAT (#128, R452): ambient coexistence needs kubeProxyReplacement=true with
+      # socketLB.hostNamespaceOnly=true (socket LB otherwise bypasses ztunnel) and cni.exclusive=false (istio-cni
+      # chains instead of being deleted). routingMode/tunnelProtocol equal the chart defaults and are explicit so
+      # the baseline is auditable; scripts/ops/reconcile-cilium-hardening.sh carries the same keys.
+      # Escape hatch: docs/common/ambient-cilium-baseline.md; changing any of these re-opens #128.
       cilium install --version "${CILIUM_VERSION}" \
       --chart-directory /tmp/cilium-chart/cilium \
       "${topology_args[@]+"${topology_args[@]}"}" \
@@ -171,6 +176,8 @@ case "${CNI_PLUGIN}" in
       --set tls.secretSync.enabled=false \
       --set cni.exclusive=false \
       --set socketLB.hostNamespaceOnly=true \
+      --set routingMode=tunnel \
+      --set tunnelProtocol=vxlan \
       --set operator.resources.requests.cpu=50m \
       --set operator.resources.requests.memory=128Mi \
       --set operator.resources.limits.memory=512Mi \

@@ -163,6 +163,15 @@ gatewayAPI:
 tls:
   secretSync:
     enabled: false
+# D-AMBIENT-CILIUM-COMPAT (#128, R452): match 03-cni-install.sh — the Istio ambient coexistence baseline.
+# Cost: none on a conforming cluster (live already runs these); a drifted cluster is converged back.
+kubeProxyReplacement: true
+cni:
+  exclusive: false
+socketLB:
+  hostNamespaceOnly: true
+routingMode: tunnel
+tunnelProtocol: vxlan
 EOF
 
 "${YQ}" eval-all '. as $item ireduce ({}; . * $item)' "${WORK}/live-values.yaml" "${WORK}/hardening-overlay.yaml" > "${WORK}/merged-values.yaml"

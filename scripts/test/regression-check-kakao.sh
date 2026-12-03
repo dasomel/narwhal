@@ -3711,6 +3711,9 @@ PYEOF'
   # R450 (#376-S3): root JSON Schema for the Cluster/Fleet domain pilot is pinned (id/version), validates the golden example and equals the Portal TS types' required fields, field types and enums.
   check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example; 33 mutations rejected (#376-S3)" \
     python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify
+  # R452 (#128, D-AMBIENT-CILIUM-COMPAT): Cilium kubeProxyReplacement/socketLB.hostNamespaceOnly/cni.exclusive/routing explicit with installer-overlay parity, ambient profile + istio-cni, HBONE 15008 allow per ambient default-deny namespace, exclusion inventory in docs/common/ambient-cilium-baseline.md.
+  check R452 "Ambient/Cilium coexistence baseline pinned (socketLB, cni.exclusive, KPR, routing parity, ambient profile, HBONE 15008 per default-deny ns, exclusion inventory); 10 mutations rejected (#128)" \
+    python3 scripts/test/lib/check-ambient-cilium-baseline.py --mutation-verify
 }
 
 #=========================================

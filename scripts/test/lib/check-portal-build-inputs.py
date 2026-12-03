@@ -7,7 +7,9 @@ Verifies:
    `build-evidence` from rsync, validates Dockerfile FROM and Kaniko Job image
    `@sha256:<64 hex>` digest pins BEFORE applying the Job, reads lockfile/Dockerfile
    from the committed git revision via `:./` (monorepo-safe), fails closed on Gitea
-   API errors, and records `dockerfileSha256`, `baseImages`, and `imageDigestRef`
+   API errors, retries only HTTP 000 (bounded, max 3), gates `COPY --from=<image>`
+   by the same digest pin as FROM, builds the Gitea `main` head under --skip-push
+   (never the monorepo HEAD), and records `dockerfileSha256`, `baseImages`, and `imageDigestRef`
    in `build-evidence/<HARBOR_TAG>.json`.
 2. portal/scripts/check-supply-chain-policy.mjs rejects unpinned Dockerfile FROM
    and deploy/kaniko-build-job.yaml image references.
@@ -123,8 +125,15 @@ def _run_kaniko_stub(
     *,
     gitea_repo_http: str = "200",
     dirty_lockfile: bool = False,
+    gitea_branch_http: str = "200",
+    gitea_raw_http: str = "200",
 ) -> dict[str, object]:
-    """Execute kaniko-build.sh --skip-push in a monorepo layout with stub CLIs."""
+    """Execute kaniko-build.sh --skip-push in a monorepo layout with stub CLIs.
+
+    gitea_repo_http is a comma-separated sequence of HTTP codes for the repo-existence
+    call (last one repeats). The stub Gitea is a separate git repo with the files at its
+    root, so its head SHA differs from the monorepo HEAD.
+    """
     with tempfile.TemporaryDirectory(prefix="r449-kaniko-") as td:
         base = Path(td)
         mono = base / "repo"
@@ -156,9 +165,21 @@ def _run_kaniko_stub(
         subprocess.run(["git", "init", "-b", "main"], cwd=mono, check=True, capture_output=True)
         subprocess.run(["git", "add", "portal/pnpm-lock.yaml", "portal/Dockerfile"], cwd=mono, check=True, capture_output=True)
         subprocess.run(["git", "commit", "-m", "seed"], cwd=mono, check=True, capture_output=True, env=git_env)
-        head_sha = subprocess.run(
+        mono_head_sha = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=mono, check=True, capture_output=True, text=True
         ).stdout.strip()
+
+        gitea_repo = base / "gitea-repo"
+        gitea_repo.mkdir()
+        (gitea_repo / "pnpm-lock.yaml").write_text(committed_lockfile, encoding="utf-8")
+        (gitea_repo / "Dockerfile").write_text(dockerfile_src, encoding="utf-8")
+        subprocess.run(["git", "init", "-b", "main"], cwd=gitea_repo, check=True, capture_output=True)
+        subprocess.run(["git", "add", "pnpm-lock.yaml", "Dockerfile"], cwd=gitea_repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "gitea head"], cwd=gitea_repo, check=True, capture_output=True, env=git_env)
+        head_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=gitea_repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        (base / "repo-http-seq").write_text("\n".join(gitea_repo_http.split(",")) + "\n", encoding="utf-8")
 
         if dirty_lockfile:
             (portal / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n# DIRTY\n", encoding="utf-8")
@@ -220,8 +241,37 @@ fi
 if [[ "$*" == *"/api/healthz"* ]]; then
   exit 0
 fi
+out_file=""
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == "-o" ]]; then out_file="$a"; fi
+  prev="$a"
+done
+if [[ "$*" == *"/raw/"* ]]; then
+  url="${{!#}}"
+  rel="${{url#*/raw/}}"
+  rel="${{rel%%\?*}}"
+  ref="${{url#*ref=}}"
+  if [[ "{gitea_raw_http}" == "200" ]] && git -C "{gitea_repo}" show "$ref:$rel" > "$out_file" 2>/dev/null; then
+    printf '200'
+  else
+    printf '404'
+  fi
+  exit 0
+fi
+if [[ "$*" == *"/branches/main"* ]]; then
+  if [[ "{gitea_branch_http}" == "200" ]]; then
+    printf '{{"name":"main","commit":{{"id":"{head_sha}"}}}}' > "$out_file"
+  fi
+  printf '%s' "{gitea_branch_http}"
+  exit 0
+fi
 if [[ "$*" == *"/api/v1/repos/"* ]]; then
-  printf '%s' "{gitea_repo_http}"
+  n=$(( $(cat "{base}/repo-calls" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "{base}/repo-calls"
+  code="$(sed -n "${{n}}p" "{base}/repo-http-seq")"
+  [[ -n "$code" ]] || code="$(tail -n 1 "{base}/repo-http-seq")"
+  printf '%s' "$code"
   exit 0
 fi
 if [[ "$*" == *"/api/v1/user/repos"* ]]; then
@@ -237,6 +287,7 @@ exit 0
             **os.environ,
             "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}",
             "BUILD_EVIDENCE_PATH": str(evidence_path),
+            "GITEA_HTTP_RETRY_SLEEP": "0",
         }
         proc = subprocess.run(
             ["bash", str(script_path), "--skip-push"],
@@ -257,6 +308,8 @@ exit 0
             "stdout": proc.stdout,
             "stderr": proc.stderr,
             "head_sha": head_sha,
+            "mono_head_sha": mono_head_sha,
+            "repo_calls": int((base / "repo-calls").read_text(encoding="utf-8").strip()) if (base / "repo-calls").exists() else 0,
             "committed_lockfile_sha256": hashlib.sha256(committed_lockfile.encode("utf-8")).hexdigest(),
             "committed_dockerfile_sha256": hashlib.sha256(dockerfile_src.encode("utf-8")).hexdigest(),
             "applied": applied,
@@ -292,6 +345,16 @@ def check_all(
     assert "curl --config -" in kaniko_src, "kaniko-build.sh must pass curl credentials via --config - stdin"
     assert "trap cleanup_all EXIT" in kaniko_src, "kaniko-build.sh must install trap cleanup_all EXIT"
     assert "trap - EXIT" not in kaniko_src, "kaniko-build.sh must not clear the EXIT cleanup trap with trap - EXIT"
+    assert kaniko_src.count("rev-parse HEAD") == 1 and "/branches/main" in kaniko_src, (
+        "kaniko-build.sh --skip-push must resolve BUILD_GIT_SHA from Gitea main head, not REPO_ROOT rev-parse HEAD"
+    )
+    assert 'show "${BUILD_GIT_SHA}:./pnpm-lock.yaml"' in kaniko_src and 'show "${BUILD_GIT_SHA}:./Dockerfile"' in kaniko_src, (
+        "kaniko-build.sh push path must read lockfile/Dockerfile via git show <sha>:./path (monorepo layout)"
+    )
+    assert "D-KANIKO-SKIP-PUSH-SHA" in kaniko_src, "kaniko-build.sh must record D-KANIKO-SKIP-PUSH-SHA"
+    assert '[[ "${code}" != "000" ||' in kaniko_src, (
+        "kaniko-build.sh gitea_http retry must be limited to HTTP 000 with a bounded attempt count"
+    )
     assert "--exclude='build-evidence'" in kaniko_src, "kaniko-build.sh rsync must exclude build-evidence"
 
     # 2. Behavioral: check-supply-chain-policy.mjs passes on real files and rejects unpinned refs
@@ -342,7 +405,8 @@ def check_all(
     ev = run_ok["evidence"]
     assert isinstance(ev, dict), "build-evidence JSON was not written"
     assert ev.get("schemaVersion") == 1, f"unexpected schemaVersion: {ev.get('schemaVersion')!r}"
-    assert ev.get("sourceRevision") == run_ok["head_sha"], "sourceRevision mismatch"
+    assert run_ok["head_sha"] != run_ok["mono_head_sha"], "test setup: Gitea head must differ from monorepo HEAD"
+    assert ev.get("sourceRevision") == run_ok["head_sha"], "sourceRevision mismatch (skip-push must build the Gitea head)"
     assert ev.get("lockfileSha256") == run_ok["committed_lockfile_sha256"], (
         "lockfileSha256 must match committed git blob, not dirty working tree"
     )
@@ -384,6 +448,45 @@ def check_all(
     run_gitea_500 = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="500")
     assert run_gitea_500["rc"] != 0 and run_gitea_500["applied"] is None, (
         "kaniko-build.sh failed to fail closed on Gitea API HTTP 500"
+    )
+
+    run_no_branch = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_branch_http="404")
+    assert run_no_branch["rc"] != 0 and run_no_branch["applied"] is None, (
+        "kaniko-build.sh --skip-push must fail closed when the Gitea main branch is missing"
+    )
+    run_no_raw = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_raw_http="404")
+    assert run_no_raw["rc"] != 0 and run_no_raw["applied"] is None, (
+        "kaniko-build.sh --skip-push must fail closed when the Gitea lockfile cannot be read"
+    )
+
+    run_500_once = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="500")
+    assert run_500_once["repo_calls"] == 1, (
+        f"gitea_http must not retry non-000 HTTP 500: calls={run_500_once['repo_calls']}"
+    )
+    run_000_recovers = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="000,000,200")
+    assert run_000_recovers["rc"] == 0 and run_000_recovers["repo_calls"] == 3, (
+        f"gitea_http must retry HTTP 000 and recover: rc={run_000_recovers['rc']} calls={run_000_recovers['repo_calls']}"
+    )
+    run_000_forever = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="000")
+    assert run_000_forever["rc"] != 0 and run_000_forever["applied"] is None and run_000_forever["repo_calls"] == 3, (
+        f"gitea_http must stop after 3 attempts and fail closed on HTTP 000: calls={run_000_forever['repo_calls']}"
+    )
+
+    # COPY --from=<image> must be digest-pinned unless it names an earlier stage or a stage index.
+    named = re.findall(r"(?im)^\s*FROM\s+\S+\s+AS\s+(\S+)", real_df)[0]
+    copy_ok_pinned = (
+        real_df
+        + f"\nCOPY --from=0 /a /b\nCOPY --chown=1:1 --from={named} /c /d\n"
+        + "COPY --from=docker.io/library/busybox@sha256:" + "b" * 64 + " /e /f\n"
+    )
+    run_copy_ok = _run_kaniko_stub(kaniko_src, job_yaml_src, copy_ok_pinned)
+    assert run_copy_ok["rc"] == 0, (
+        f"kaniko-build.sh rejected valid COPY --from (stage name/index/pinned image): {run_copy_ok['stderr']!r}"
+    )
+    copy_bad = real_df + "\nCOPY --from=docker.io/library/busybox:1.36 /e /f\n"
+    run_copy_bad = _run_kaniko_stub(kaniko_src, job_yaml_src, copy_bad)
+    assert run_copy_bad["rc"] != 0 and run_copy_bad["applied"] is None and "COPY --from image" in str(run_copy_bad["stderr"]), (
+        "kaniko-build.sh must reject an unpinned COPY --from image before kubectl apply"
     )
 
     # 5. CI workflow path triggers cover every digest-pinned file checked by check-supply-chain-policy.mjs
@@ -480,6 +583,34 @@ MUTATIONS: list[tuple[str, str, callable]] = [
         "Gitea API HTTP 500",
         lambda k, j, p, w, dd, de, dk: (
             k.replace('elif [[ "${REPO_CHECK_HTTP}" == "404" ]]; then', 'elif [[ "${REPO_CHECK_HTTP}" != "200" ]]; then', 1),
+            j, p, w, dd, de, dk,
+        ),
+    ),
+    (
+        "kaniko-build.sh --skip-push resolves the SHA from REPO_ROOT HEAD instead of Gitea",
+        "must resolve BUILD_GIT_SHA from Gitea main head",
+        lambda k, j, p, w, dd, de, dk: (
+            k.replace(
+                "BUILD_GIT_SHA=\"$(jq -r '.commit.id // empty' \"${BRANCH_JSON}\" 2>/dev/null || true)\"",
+                "BUILD_GIT_SHA=\"$(git -C \"${REPO_ROOT}\" rev-parse HEAD)\"",
+                1,
+            ),
+            j, p, w, dd, de, dk,
+        ),
+    ),
+    (
+        "kaniko-build.sh gitea_http retries every status, not only HTTP 000",
+        "retry must be limited to HTTP 000",
+        lambda k, j, p, w, dd, de, dk: (
+            k.replace('[[ "${code}" != "000" ||', '[[ "${code}" == "200" ||', 1),
+            j, p, w, dd, de, dk,
+        ),
+    ),
+    (
+        "kaniko-build.sh drops the COPY --from digest gate",
+        "kaniko-build.sh must reject an unpinned COPY --from image",
+        lambda k, j, p, w, dd, de, dk: (
+            k.replace("if (lcref in stages || lcref ~ /^[0-9]+$/) continue", "continue", 1),
             j, p, w, dd, de, dk,
         ),
     ),

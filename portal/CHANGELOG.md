@@ -9,6 +9,8 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+- **Make `portal/scripts/kaniko-build.sh --skip-push` build the Gitea head, retry only HTTP 000, and gate `COPY --from` images (#362, R449):** the earlier #362 entry's `:./` fix did not make `--skip-push` work, because without a push the script pinned the monorepo `HEAD`, a SHA that does not exist in the Gitea repo the Job clones. `--skip-push` now resolves the build SHA from the head of Gitea `main` (`D-KANIKO-SKIP-PUSH-SHA`), reads `pnpm-lock.yaml` and `Dockerfile` from the Gitea raw-file API at that SHA, and fails closed on a missing branch, a non-40-hex SHA, or an unreadable file. The Gitea API helper retries only HTTP 000 (connection failure, max 3 attempts) and never 4xx/5xx. The pre-apply Dockerfile gate now also requires `@sha256:<64 hex>` on any `COPY --from=<image>` that is not an earlier stage name or a stage index. `R449` pins all three (15 mutations); verified with stubbed CLIs only, not a live cluster build.
+
 ## [1.1.42] - 2026-12-02
 
 ### Changed

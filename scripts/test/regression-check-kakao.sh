@@ -3702,8 +3702,8 @@ PYEOF'
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
   check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
-  # R449 (#362): portal in-cluster Kaniko build passes Gitea API auth via curl --config - stdin, enforces pre-apply Dockerfile/Job digest pins, records baseImages/dockerfileSha256/imageDigestRef, and checks all Dockerfile/Job pins in CI.
-  check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile/Job digest pins, build-evidence fields, CI path triggers, no :latest docs; 12 mutations rejected (#362)" \
+  # R449 (#362): portal in-cluster Kaniko build passes Gitea API auth via curl --config - stdin, enforces pre-apply Dockerfile/Job digest pins, records baseImages/dockerfileSha256/imageDigestRef, checks all Dockerfile/Job pins in CI, and --skip-push builds the Gitea main head.
+  check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile FROM/COPY --from/Job digest pins, --skip-push builds the Gitea main head, HTTP 000-only bounded retry, build-evidence fields, CI path triggers, no :latest docs; 15 mutations rejected (#362)" \
     python3 scripts/test/lib/check-portal-build-inputs.py --mutation-verify
   # R448 (#369): Narwhal -> Portal capability parity matrix JSON/MD consistency, valid paths/enums/ids/issue refs, and PR template advisory checklist.
   check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 12 mutations rejected (#369)" \

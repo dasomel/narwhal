@@ -9,6 +9,8 @@
 
 ## [Unreleased]
 
+- **`portal/scripts/kaniko-build.sh --skip-push`가 Gitea head를 빌드하도록 수정하고, HTTP 000만 재시도하며, `COPY --from` 이미지를 검증 (#362, R449):** 앞선 #362 항목의 `:./` 수정만으로는 `--skip-push`가 동작하지 않았다. push 없이는 스크립트가 모노레포 `HEAD`를 고정하는데, 이 SHA는 Job이 clone하는 Gitea 저장소에 없기 때문이다. 이제 `--skip-push`는 Gitea `main` 브랜치 head에서 빌드 SHA를 얻고(`D-KANIKO-SKIP-PUSH-SHA`), 그 SHA 기준으로 Gitea raw-file API에서 `pnpm-lock.yaml`과 `Dockerfile`을 읽으며, 브랜치 누락·40자리 hex가 아닌 SHA·읽기 실패 시 fail-closed 처리한다. Gitea API 헬퍼는 HTTP 000(연결 실패)만 최대 3회 재시도하고 4xx/5xx는 재시도하지 않는다. 사전 적용 Dockerfile 검사는 이전 스테이지 이름이나 스테이지 번호가 아닌 `COPY --from=<이미지>`에도 `@sha256:<64 hex>`를 요구한다. `R449`가 세 가지를 모두 고정한다(변이 15건). 스텁 CLI로만 검증했으며 실제 클러스터 빌드는 아니다.
+
 ## [1.1.42] - 2026-12-02
 
 ### 변경

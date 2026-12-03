@@ -10,8 +10,14 @@ import { NextRequest } from "next/server"
 // fail-closed reading applies: reads and mutations are admin-only.
 //
 // Unlike the per-route tests, which mock requireRole/requireAdmin and so only
-// prove the 401/403 mapping, these tests run the REAL requireRole against a
-// mocked next-auth session, so the role decision itself is under test.
+// prove the 401/403 mapping, these tests run the REAL requireRole (scope check
+// first, then the cluster-admin role comparison) against a mocked next-auth
+// session. Two distinct 403 paths are asserted by body, so neither can mask the
+// other:
+//  - role denial: caller has scope (team mapped in role-filter.json) but is not
+//    cluster-admin -> { error: "Forbidden" } with no code;
+//  - scope denial: caller has no effective scope -> { error, code: ACCESS_NOT_GRANTED },
+//    returned before the role comparison runs.
 
 const mockAuth = vi.fn()
 vi.mock("next-auth", () => ({
@@ -35,7 +41,11 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
   return {
     ...actual,
-    getNamespaces: vi.fn(async () => []),
+    // One real namespace, labelled for no team: platform-team resolves through its
+    // role-filter.json mapping (platform-*), team-b has no mapping and no label.
+    getNamespaces: vi.fn(async () => [
+      { name: "platform-system", status: "Active", labels: {}, createdAt: "2025-01-01T00:00:00.000Z" },
+    ]),
     getCertificates: vi.fn(async () => [CERT]),
     getCertificate: vi.fn(async () => CERT),
     renewCertificate: vi.fn(async () => undefined),
@@ -77,7 +87,7 @@ const sessions = {
   admin: { groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin", email: "admin@example.com" } },
   developerInScope: {
     groups: ["developer"],
-    teams: ["platform-system"],
+    teams: ["platform-team"],
     user: { role: "developer", email: "dev@example.com" },
   },
   developerOutOfScope: {
@@ -85,10 +95,18 @@ const sessions = {
     teams: ["team-b"],
     user: { role: "developer", email: "dev-b@example.com" },
   },
-  viewer: { groups: ["viewer"], teams: ["platform-system"], user: { role: "viewer", email: "view@example.com" } },
+  viewer: { groups: ["viewer"], teams: ["platform-team"], user: { role: "viewer", email: "view@example.com" } },
   guest: { groups: ["guest"], teams: [], user: { role: "guest", email: "guest@example.com" } },
 }
-const nonAdmins = ["developerInScope", "developerOutOfScope", "viewer", "guest"] as const
+// Reach the role check (scope resolves non-empty) and fail it.
+const roleDenied = ["developerInScope", "viewer"] as const
+// Empty effective scope: denied by the scope check before the role check.
+const scopeDenied = ["developerOutOfScope", "guest"] as const
+const nonAdmins = [...roleDenied, ...scopeDenied] as const
+const ROLE_FORBIDDEN_BODY = { error: "Forbidden" }
+const SCOPE_FORBIDDEN_BODY = { error: "Forbidden", code: "ACCESS_NOT_GRANTED" }
+const bodyFor = (who: (typeof nonAdmins)[number]) =>
+  (roleDenied as readonly string[]).includes(who) ? ROLE_FORBIDDEN_BODY : SCOPE_FORBIDDEN_BODY
 
 function json(url: string, method: string, body?: unknown) {
   return new NextRequest(`http://localhost${url}`, {
@@ -104,17 +122,19 @@ interface Case {
   label: string
   call: () => Promise<Response>
   mutated: () => ReturnType<typeof vi.fn>[]
+  /** Data readers that must not run for a denied caller (GET routes). */
+  read?: () => ReturnType<typeof vi.fn>[]
   allowedStatus: number
 }
 const cases: Case[] = [
-  { label: "GET /api/settings/certs", call: () => certsRoute.GET(), mutated: () => [], allowedStatus: 200 },
+  { label: "GET /api/settings/certs", call: () => certsRoute.GET(), mutated: () => [], read: () => [vi.mocked(k8s.getCertificates)], allowedStatus: 200 },
   {
     label: "POST /api/settings/certs/renew",
     call: () => renewRoute.POST(json("/api/settings/certs/renew", "POST", { name: CERT.name, namespace: CERT.namespace })),
     mutated: () => [vi.mocked(k8s.renewCertificate)],
     allowedStatus: 200,
   },
-  { label: "GET /api/settings/users", call: () => usersRoute.GET(), mutated: () => [], allowedStatus: 200 },
+  { label: "GET /api/settings/users", call: () => usersRoute.GET(), mutated: () => [], read: () => [vi.mocked(kc.getUsers)], allowedStatus: 200 },
   {
     label: "POST /api/settings/users (create)",
     call: () => usersRoute.POST(json("/api/settings/users", "POST", userBody)),
@@ -130,7 +150,7 @@ const cases: Case[] = [
     mutated: () => [vi.mocked(kc.setUserActive)],
     allowedStatus: 200,
   },
-  { label: "GET /api/settings/groups", call: () => groupsRoute.GET(), mutated: () => [], allowedStatus: 200 },
+  { label: "GET /api/settings/groups", call: () => groupsRoute.GET(), mutated: () => [], read: () => [vi.mocked(kc.getGroupsDetailed)], allowedStatus: 200 },
   {
     label: "PATCH /api/settings/groups (add member)",
     call: () => groupsRoute.PATCH(json("/api/settings/groups", "PATCH", { action: "add", groupPk: "grp-admin", userPk: "u-1" })),
@@ -163,10 +183,12 @@ describe.each(cases)("$label authorization (real requireRole)", (c) => {
     for (const m of c.mutated()) expect(m).not.toHaveBeenCalled()
   })
 
-  it.each(nonAdmins)("403s %s and mutates nothing", async (who) => {
+  it.each(nonAdmins)("403s %s with the matching denial body and touches nothing", async (who) => {
     mockAuth.mockResolvedValue(sessions[who])
-    expect((await c.call()).status).toBe(403)
-    for (const m of c.mutated()) expect(m).not.toHaveBeenCalled()
+    const res = await c.call()
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual(bodyFor(who))
+    for (const m of [...c.mutated(), ...(c.read?.() ?? [])]) expect(m).not.toHaveBeenCalled()
   })
 
   it("allows cluster-admin", async () => {
@@ -182,13 +204,17 @@ describe("self-escalation to an admin group", () => {
 
   it.each(nonAdmins)("denies %s adding themselves to the cluster-admin group", async (who) => {
     mockAuth.mockResolvedValue(sessions[who])
-    expect((await selfAdd()).status).toBe(403)
+    const res = await selfAdd()
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual(bodyFor(who))
     expect(kc.addUserToGroup).not.toHaveBeenCalled()
   })
 
   it.each(nonAdmins)("denies %s creating a user that is placed in the cluster-admin group", async (who) => {
     mockAuth.mockResolvedValue(sessions[who])
-    expect((await usersRoute.POST(json("/api/settings/users", "POST", userBody))).status).toBe(403)
+    const res = await usersRoute.POST(json("/api/settings/users", "POST", userBody))
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual(bodyFor(who))
     expect(kc.createUser).not.toHaveBeenCalled()
     expect(kc.addUserToGroup).not.toHaveBeenCalled()
   })

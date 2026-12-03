@@ -56,7 +56,6 @@ Live roles (chart-rendered or built in). The live verifier `scripts/verify/kubel
 KC get clusterroles,clusterrolebindings -o json | jq -r '(.items|map(select(.kind=="ClusterRole"))|map({key:.metadata.name,value:.rules})|from_entries) as $r | .items[]|select(.kind=="ClusterRoleBinding")|.roleRef.name as $n | ($r[$n]//[])[] | select((.apiGroups//[])|any(.==""or .=="*")) | select((.resources//[])|any(.=="*" or .=="nodes/*" or test("^(nodes|\\*)/(proxy|log|stats|metrics|spec)$"))) | "\($n) | \(.resources|join(",")) | \(.verbs|join(","))"' | sort -u
 ```
 
-
 | Live role | Grants | Verdict | Reason |
 |---|---|---|---|
 | `system:kubelet-api-admin` (bound to `kube-apiserver-kubelet-client`) | proxy, log, stats, metrics, configz, healthz, pods | needed | apiserver -> kubelet path (logs, exec) |

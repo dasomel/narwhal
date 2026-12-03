@@ -13,22 +13,9 @@ export async function register() {
   }
 
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.OTEL_ENABLED === "true") {
-    // L-4: OTEL_EXPORTER_OTLP_ENDPOINT 미설정 시 처리
-    const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "http://tempo.monitoring.svc.cluster.local:4318"
-
-    if (!endpoint) {
-      if (process.env.NODE_ENV === "production") {
-        throw new Error(
-          "[OTEL] OTEL_EXPORTER_OTLP_ENDPOINT is required when OTEL_ENABLED=true in production"
-        )
-      } else {
-        console.warn(
-          "[OTEL] OTEL_EXPORTER_OTLP_ENDPOINT is not set — OTEL disabled. " +
-            "Set OTEL_EXPORTER_OTLP_ENDPOINT to enable tracing."
-        )
-        return
-      }
-    }
+    // D-OTEL-ENDPOINT: the deployment never sets OTEL_EXPORTER_OTLP_ENDPOINT, so the
+    // in-cluster Tempo OTLP/HTTP endpoint is the intended default in every environment.
+    const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || "http://tempo.monitoring.svc.cluster.local:4318"
 
     const { NodeSDK } = await import("@opentelemetry/sdk-node")
     const { resourceFromAttributes } = await import("@opentelemetry/resources")

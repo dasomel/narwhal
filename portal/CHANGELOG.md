@@ -9,9 +9,18 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Security
+
+- **Production startup now fails closed on a missing or non-https `AUTH_URL`, and `validateRuntimeConfig` flags a non-https `OPENBAO_ADDR` (`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** `auth.ts` throws at module load when `AUTH_URL` is unset or `http://` in production (skipped during `next build`), and `/api/health/status` / `/api/health/ready` report `AUTH_URL` as required and `AUTH_URL` / `OPENBAO_ADDR` as must-be-https. The deployment already sets `AUTH_URL=https://portal.<domain>` and `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`, so the deployed configuration is unaffected. **Behaviour change:** a production deploy without an https `AUTH_URL` now fails to start.
+
+### Fixed
+
+- **Removed the unreachable OTEL endpoint throw in `instrumentation.ts` (`D-OTEL-ENDPOINT`, #359):** the deployment never sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so the in-cluster Tempo default (`http://tempo.monitoring.svc.cluster.local:4318`) is the intended behaviour in every environment; the dead "required in production" branch is deleted and `docs/security-clean-install.md` §9 now says so. No runtime behaviour change.
+
 ### Added
 
-- Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; four open items are recorded as `it.todo`: two documented-but-unenforced rules (OpenBao https at startup, the OTEL endpoint requirement), one undocumented gap (nothing checks that `AUTH_URL` is present and https in production), and one design question (whether in-cluster `ARGOCD_URL`/`APISIX_ADMIN_URL` must be https). (#359)
+- Tests: offline production-configuration gate (`src/lib/production-config.test.ts`) covering the `AUTH_MOCK` boot guards in `auth.ts` and `instrumentation.ts`, the https-only Keycloak issuer, `getExternalK8sApiServer` fail-fast and the required production secrets in `validateRuntimeConfig`, each with a development counterpart and a valid production case; one open design question is recorded as `it.todo` (whether in-cluster `ARGOCD_URL`/`APISIX_ADMIN_URL` must be https). (#359)
+- Tests: the three enforceable gaps from that gate are now real tests (AUTH_URL, OPENBAO_ADDR https, OTEL endpoint default), each with production-failure, development-leniency, valid-production and build-phase cases. (#359)
 
 ### Security
 

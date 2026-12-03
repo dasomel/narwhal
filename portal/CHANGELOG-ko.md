@@ -9,9 +9,18 @@
 
 ## [Unreleased]
 
+### 보안
+
+- **production 시작 시 `AUTH_URL` 누락/non-https를 fail-closed로 차단하고 `validateRuntimeConfig`가 non-https `OPENBAO_ADDR`를 표시(`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** production에서 `AUTH_URL`이 없거나 `http://`이면 `auth.ts`가 모듈 로드 시 예외를 던진다(`next build` 중에는 건너뜀). `/api/health/status`·`/api/health/ready`는 `AUTH_URL`을 필수로, `AUTH_URL`/`OPENBAO_ADDR`를 https 필수로 보고한다. 배포는 이미 `AUTH_URL=https://portal.<domain>`, `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`을 설정하므로 배포 구성에는 영향이 없다. **동작 변경:** https `AUTH_URL` 없는 production 배포는 시작되지 않는다.
+
+### 수정
+
+- **`instrumentation.ts`의 도달 불가능한 OTEL 엔드포인트 예외 제거(`D-OTEL-ENDPOINT`, #359):** 배포는 `OTEL_EXPORTER_OTLP_ENDPOINT`를 설정하지 않으므로 클러스터 내부 Tempo 기본값(`http://tempo.monitoring.svc.cluster.local:4318`)이 모든 환경에서 의도된 동작이다. 죽은 "production 필수" 분기를 삭제하고 `docs/security-clean-install.md` §9에 명시했다. 런타임 동작 변경 없음.
+
 ### 추가
 
-- 테스트: 오프라인 production 설정 검증 게이트(`src/lib/production-config.test.ts`) 추가. `auth.ts`와 `instrumentation.ts`의 `AUTH_MOCK` 부팅 차단, https 전용 Keycloak issuer, `getExternalK8sApiServer` fail-fast, `validateRuntimeConfig`의 production 필수 시크릿을 각각 개발 환경 대응 케이스 및 유효한 production 케이스와 함께 검증한다. 미해결 4건은 `it.todo`로 기록했다: 문서에는 있으나 코드가 강제하지 않는 규칙 2건(시작 시 OpenBao https, OTEL 엔드포인트 필수), 문서에 없는 공백 1건(production에서 `AUTH_URL`이 존재하고 https인지 확인하지 않음), 설계 질문 1건(클러스터 내부 `ARGOCD_URL`/`APISIX_ADMIN_URL`에 https를 요구할지). (#359)
+- 테스트: 오프라인 production 설정 검증 게이트(`src/lib/production-config.test.ts`) 추가. `auth.ts`와 `instrumentation.ts`의 `AUTH_MOCK` 부팅 차단, https 전용 Keycloak issuer, `getExternalK8sApiServer` fail-fast, `validateRuntimeConfig`의 production 필수 시크릿을 각각 개발 환경 대응 케이스 및 유효한 production 케이스와 함께 검증한다. 미해결 설계 질문 1건(클러스터 내부 `ARGOCD_URL`/`APISIX_ADMIN_URL`에 https를 요구할지)은 `it.todo`로 기록했다. (#359)
+- 테스트: 위 게이트의 검증 가능한 공백 3건(AUTH_URL, OPENBAO_ADDR https, OTEL 엔드포인트 기본값)을 실제 테스트로 전환했다. 각각 production 실패, 개발 환경 허용, 유효한 production, 빌드 단계 건너뛰기 케이스를 포함한다. (#359)
 
 ### 보안
 

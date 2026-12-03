@@ -61,7 +61,12 @@ export const DEFAULT_CAPABILITY_PROFILE: ClusterCapabilityProfile = {
  */
 export interface ClusterCredentialRef {
   apiServerEnvVar: string
-  tokenEnvVar: string
+  /** Env var holding the token. Optional when `tokenFile` is set; `tokenFile` wins when both are present. */
+  tokenEnvVar?: string
+  /** 360-S2: absolute path of a mounted token file, re-read on every request (see cluster-credential-files.ts). */
+  tokenFile?: string
+  /** 360-S2: absolute path of a mounted PEM CA bundle that is the sole TLS trust anchor for this cluster. */
+  caFile?: string
 }
 
 export interface Cluster {
@@ -78,6 +83,28 @@ export interface Cluster {
   status: ClusterHealthStatus
   registeredAt: string
   updatedAt: string
+}
+
+/** A clusters.json entry that failed validation at load: excluded from the registry and surfaced as a health error. */
+export interface ClusterRegistryIssue {
+  id: string | null
+  field: string | null
+  message: string
+}
+
+/** GET /api/settings/clusters/[id]/preflight result — never carries token or CA contents. */
+export interface ClusterPreflightResult {
+  clusterId: string
+  reachable: boolean
+  authOk: boolean
+  tlsOk: boolean
+  kubernetesVersion: string | null
+  /** Wall-clock ms for the probe; null when it never started (credentials not usable). */
+  latencyMs: number | null
+  measuredAt: string
+  status: ClusterHealthStatus
+  /** Short machine-safe reason when a check failed; never includes secrets. */
+  error: string | null
 }
 
 /** POST /api/settings/clusters body shape. */
@@ -132,4 +159,10 @@ export function isClusterProvider(v: unknown): v is ClusterProvider {
 
 export function isClusterCapabilityStatus(v: unknown): v is ClusterCapabilityStatus {
   return typeof v === "string" && (CAPABILITY_STATUSES as string[]).includes(v)
+}
+
+const HEALTH_STATUSES: ClusterHealthStatus[] = ["unknown", "healthy", "degraded", "offline"]
+
+export function isClusterHealthStatus(v: unknown): v is ClusterHealthStatus {
+  return typeof v === "string" && (HEALTH_STATUSES as string[]).includes(v)
 }

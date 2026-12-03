@@ -16,6 +16,8 @@ vi.mock("./valkey", () => ({
 
 vi.mock("./k8s-client", () => ({
   getNamespaces: vi.fn(),
+  // scope.ts validates a non-default cluster first (360-S2); these fixtures are always resolvable.
+  assertClusterResolvable: vi.fn(),
 }))
 
 const { cacheSet } = await import("./valkey")

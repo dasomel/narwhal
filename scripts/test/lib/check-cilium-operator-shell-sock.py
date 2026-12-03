@@ -123,11 +123,20 @@ def _verify_ops_and_render(cni_text: str, ops_text: str, *, render_helm: bool) -
         stub_ok = tmp / "ok"
         stub_ok.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
         stub_ok.chmod(0o755)
+        # D-CILIUM-ROUTING-GUARD reads the live cilium-config; answer with the baseline so the guard passes.
+        stub_kubectl = tmp / "kubectl"
+        stub_kubectl.write_text(
+            "#!/bin/bash\ncase \"$*\" in\n"
+            "  *routing-mode*) printf tunnel ;;\n  *tunnel-protocol*) printf vxlan ;;\n"
+            "  *kube-proxy-replacement*) printf true ;;\nesac\nexit 0\n",
+            encoding="utf-8",
+        )
+        stub_kubectl.chmod(0o755)
         env = {
             **os.environ,
             "FINDMNT": str(stub_ok),
             "HELM": str(stub_helm),
-            "KUBECTL": str(stub_ok),
+            "KUBECTL": str(stub_kubectl),
             "CILIUM_CLI": str(tmp / "none"),
             "CILIUM_CHART_TGZ": str(chart_tgz),
         }

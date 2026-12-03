@@ -7,7 +7,7 @@
 
 import { createHmac, randomBytes } from "node:crypto"
 import { NextResponse } from "next/server"
-import { getNamespaces } from "./k8s-client"
+import { assertClusterResolvable, getNamespaces } from "./k8s-client"
 import {
   getVisibilityScope,
   resolveNamespaceScope,
@@ -181,6 +181,12 @@ export async function getEffectiveScope(session: ScopeSession, clusterId: string
   const teams = session.error ? [] : (session.teams ?? [])
   const scope = getVisibilityScope(groups, teams)
   const roleClass: "admin" | "non-admin" = groups.includes("cluster-admin") ? "admin" : "non-admin"
+
+  // D-SCOPE-CLUSTER-FIRST (360-S2): the cluster is validated BEFORE any role/mapping early
+  // return, so an admin (or an unmapped caller) naming a malformed/unregistered cluster gets
+  // the typed 400 (503 if unconfigured) instead of a scope that silently applies to nothing.
+  // No-op for the default cluster. Cost: one registry lookup per call for non-default ids.
+  if (clusterId !== DEFAULT_CLUSTER_ID) await assertClusterResolvable(clusterId)
 
   // A caller with no mapping and no team sees nothing, and asking the API for the
   // namespace list to prove that is wasted work. Teams without static mappings

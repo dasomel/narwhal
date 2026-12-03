@@ -52,6 +52,7 @@ describe("Runtime Configuration Validation (Issue #60)", () => {
     process.env.KEYCLOAK_ISSUER = "https://keycloak.narwhal.internal"
     process.env.KEYCLOAK_CLIENT_ID = "portal"
     process.env.KEYCLOAK_CLIENT_SECRET = "secret"
+    process.env.AUTH_URL = "https://portal.narwhal.internal"
     process.env.K8S_API_SERVER = "https://k8s.narwhal.internal:6443"
 
     const result = validateRuntimeConfig()

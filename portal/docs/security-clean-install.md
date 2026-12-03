@@ -343,7 +343,7 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 | 키 | 출처 단계 | 비고 |
 |---|---|---|
 | `AUTH_SECRET` | 1 | 자동 생성 |
-| `AUTH_URL` | 수동 | `https://portal.local.narwhal.internal` |
+| `AUTH_URL` | 수동 | `https://portal.local.narwhal.internal`. production에서 누락되거나 `http://`이면 부팅 차단 |
 | `AUTH_MOCK` | 미설정 또는 `false` | production에서 `true`면 부팅 차단 |
 | `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` | 2 | 포털 로그인 OIDC |
 | `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | 3 | Keycloak admin API |
@@ -353,12 +353,12 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 | `APISIX_ADMIN_URL`, `APISIX_API_KEY` | 수동 | APISIX admin 설정값 |
 | `PROMETHEUS_URL`, `ALERTMANAGER_URL`, `LOKI_URL` | 수동 | 클러스터 내부 DNS |
 | `VALKEY_URL`, `VALKEY_TLS=true`, `VALKEY_USERNAME=portal`, `VALKEY_PASSWORD` | 1+6 | rediss:// + ACL AUTH |
-| `OPENBAO_ADDR` | 7 | https:// 필수 |
+| `OPENBAO_ADDR` | 7 | https:// 필수 (production에서 `http://`이면 `/api/health/status`가 실패로 표시하고 `/api/health/ready`가 503을 반환해 readinessProbe가 실패) |
 | `OPENBAO_AUTH_METHOD`, `OPENBAO_K8S_ROLE`, `OPENBAO_K8S_AUTH_MOUNT`, `OPENBAO_K8S_TOKEN_PATH`, `OPENBAO_K8S_AUTH_AUDIENCE` | 7 | 클러스터 배포 기본값(Kubernetes auth); `OPENBAO_TOKEN`은 주입하지 않음 |
 | `OPENBAO_TOKEN` | 7 (로컬 전용) | Kubernetes SA 토큰이 없을 때만 폴백; production은 `OPENBAO_AUTH_METHOD=token`을 명시해야 이 폴백을 허용 |
 | `TUNING_JOB_IMAGE`, `TUNING_JOB_NAMESPACE` | 5 | digest pin |
 | `LIVE_INGEST_SECRET` | 1 | 자동 생성 |
-| `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT` | 수동 | OTEL 사용 시 둘 다 필수 |
+| `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT` | 수동 | `OTEL_ENABLED=true`만 필요. 엔드포인트 미설정 시 클러스터 내부 기본값(`http://tempo.monitoring.svc.cluster.local:4318`)을 사용한다 (의도된 동작) |
 
 전체 키 그룹·prod 필수 표기는 `.env.example` 참조.
 

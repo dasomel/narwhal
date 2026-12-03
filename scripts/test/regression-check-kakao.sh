@@ -147,7 +147,7 @@ run_static() {
   section "STATIC — known fixes still present in the repo"
 
   # R443 (D-RELEASE-FAIL-CLOSED): independent product tag namespaces, mandatory changelog sections, and duplicate-release guard.
-  check R443 "Platform and Portal tags use their own changelogs and fail closed on missing notes or duplicate releases; 9 mutations rejected (D-RELEASE-FAIL-CLOSED)" \
+  check R443 "Platform and Portal tags use their own changelogs and fail closed on missing notes or duplicate releases; 23 mutations rejected (D-RELEASE-FAIL-CLOSED)" \
     python3 scripts/test/lib/check-release-fail-closed.py --mutation-verify
 
   # narwhal#238 (2026-09-28): every active portal image pin must agree. Historical
@@ -3706,7 +3706,7 @@ PYEOF'
   check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile/Job digest pins, build-evidence fields, CI path triggers, no :latest docs; 12 mutations rejected (#362)" \
     python3 scripts/test/lib/check-portal-build-inputs.py --mutation-verify
   # R448 (#369): Narwhal -> Portal capability parity matrix JSON/MD consistency, valid paths/enums/ids/issue refs, and PR template advisory checklist.
-  check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 10 mutations rejected (#369)" \
+  check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 12 mutations rejected (#369)" \
     python3 scripts/test/lib/check-portal-capability-matrix.py --mutation-verify
 }
 

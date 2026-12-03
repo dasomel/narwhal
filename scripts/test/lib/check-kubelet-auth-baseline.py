@@ -3,7 +3,7 @@
 
 D-KUBELET-AUTH-BASELINE: the kubeadm config declares every kubelet auth value explicitly, and only
 the roles in ALLOWLIST may reach nodes/proxy, nodes/log, nodes/metrics, nodes/stats or nodes/spec
-(or a core-group wildcard that implies them) in the repository sources. Cost: a new in-repo grant
+(or a core-group wildcard, `*/<sub>` form or `kubectl create clusterrole|role --resource=` that implies them) in the repository sources. Cost: a new in-repo grant
 needs an allowlist row plus a docs/common/kubelet-api-baseline.md row. Escape: none, by design;
 chart-rendered roles are covered live by scripts/verify/kubelet-authz-check.sh.
 """
@@ -19,7 +19,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 INIT = "scripts/cluster/02-init-cluster.sh"
-SCAN_DIRS = ("gitops", "scripts")
+SCAN_DIRS = ("gitops", "scripts", "csp")
 SCAN_SUFFIXES = {".yaml", ".yml", ".tpl", ".sh"}
 SKIP_PARTS = ("scripts/test/", "scripts/verify/")
 SUBRESOURCES = ("proxy", "log", "metrics", "stats", "spec")
@@ -101,19 +101,57 @@ def role_docs(text):
         return None
 
 
+def role_items(docs):
+    for doc in docs:
+        if doc.get("kind") == "List":
+            yield from (i for i in doc.get("items") or [] if isinstance(i, dict))
+        else:
+            yield doc
+
+
+def grant_resource(res, core):
+    # Returns the offending resource string, or None. "*/proxy" on the core group is nodes/proxy.
+    if not isinstance(res, str) or not core:
+        return None
+    if res == "*":
+        return res
+    head, _, sub = res.partition("/")
+    if head in ("nodes", "*") and (sub == "*" or sub in SUBRESOURCES):
+        return res
+    return None
+
+
+def cli_grants(text):
+    # kubectl create clusterrole|role NAME --resource=a,b (line continuations joined).
+    joined = re.sub(r"\\\n", " ", text)
+    for m in re.finditer(r"kubectl\s+create\s+(?:cluster)?role\s+(\S+)([^\n]*)", joined):
+        for flag in re.finditer(r"--resources?[= ]['\"]?([^\s'\"]+)", m.group(2)):
+            for res in flag.group(1).split(","):
+                if "." not in res.split("/", 1)[0] and grant_resource(res, True):
+                    yield m.group(1).strip("'\""), res
+
+
+UNPARSED_WILDCARD = re.compile(
+    r"resources:\s*\[[^\]]*[\"']\*[\"']|resources:\s*(?:\n\s*-[^\n]*)*?\n\s*-\s*[\"']?\*[\"']?\s*(?:\n|$)")
+
+
 def rbac_errors(files):
     errors = []
     found = set()
     for rel, text in files.items():
+        for name, res in cli_grants(text):
+            found.add((rel, name, res))
         if "rules:" not in text or "resources" not in text:
             continue
         docs = role_docs(text)
         if docs is None:
-            # D-UNPARSED: fail closed only when an unparseable file mentions a node subresource.
-            if re.search(r"nodes/(\*|" + "|".join(SUBRESOURCES) + r")\b", text):
-                errors.append(f"{rel}: unparseable RBAC file mentions a nodes subresource")
+            # D-UNPARSED: fail closed when an unparseable file mentions a node subresource or a
+            # resources wildcard (apiGroups cannot be told apart there, so any wildcard counts).
+            if (re.search(r"(?:nodes|\*)/(\*|" + "|".join(SUBRESOURCES) + r")\b", text)
+                    or UNPARSED_WILDCARD.search(text)):
+                errors.append(f"{rel}: unparseable RBAC file mentions a nodes subresource or resources wildcard")
             continue
-        for doc in docs:
+        for doc in role_items(docs):
             if doc.get("kind") not in ("ClusterRole", "Role"):
                 continue
             name = str((doc.get("metadata") or {}).get("name", "?"))
@@ -121,10 +159,9 @@ def rbac_errors(files):
                 groups = rule.get("apiGroups") or []
                 core = "" in groups or "*" in groups
                 for res in rule.get("resources") or []:
-                    sub = res.startswith("nodes/") and (res == "nodes/*" or res.split("/", 1)[1] in SUBRESOURCES)
-                    wild = res == "*" and core
-                    if (sub and core) or wild:
-                        found.add((rel, name, res))
+                    hit = grant_resource(res, core)
+                    if hit:
+                        found.add((rel, name, hit))
     for key in sorted(found - ALLOWLIST.keys()):
         errors.append(f"RBAC grant {key[2]} in role {key[1]} ({key[0]}) is not in the R451 allowlist")
     for key in sorted(ALLOWLIST.keys() - found):
@@ -154,6 +191,11 @@ def mutation_verify(files):
     init_case("readOnlyPort open", "readOnlyPort: 0", "readOnlyPort: 10255", "readOnlyPort must be explicitly 0")
     init_case("Node authorizer dropped", 'value: "Node,RBAC"', 'value: "RBAC"', "must explicitly include Node")
     init_case("RBAC authorizer dropped", 'value: "Node,RBAC"', 'value: "Node"', "must explicitly include RBAC")
+    init_case("AlwaysAllow authorizer added", 'value: "Node,RBAC"', 'value: "Node,RBAC,AlwaysAllow"',
+              "must not include AlwaysAllow")
+    init_case("NodeRestriction disabled", 'value: "NodeRestriction,EventRateLimit"',
+              'value: "NodeRestriction,EventRateLimit"\n    - name: disable-admission-plugins\n      value: "NodeRestriction"',
+              "must not disable NodeRestriction")
     init_case("NodeRestriction dropped", 'value: "NodeRestriction,EventRateLimit"', 'value: "EventRateLimit"',
               "must explicitly include NodeRestriction")
 
@@ -164,6 +206,33 @@ def mutation_verify(files):
                        ('"nodes/*"', "nodes subresource wildcard"), ('"*"', "core wildcard resources")):
         cases.append((label, {**files, "gitops/resources/evil-rbac.yaml": grant.format(res=res)},
                       "is not in the R451 allowlist"))
+    allow = "is not in the R451 allowlist"
+    for res, label in (('"*/proxy"', "core */proxy grant"), ('"*/log"', "core */log grant"),
+                       ('"*/stats"', "core */stats grant"), ('"*/metrics"', "core */metrics grant"),
+                       ('"*/spec"', "core */spec grant")):
+        cases.append((label, {**files, "gitops/resources/evil-rbac.yaml": grant.format(res=res)}, allow))
+    cases.append(("apiGroups wildcard on nodes/proxy", {**files, "gitops/resources/evil-rbac.yaml":
+                  grant.format(res='"nodes/proxy"').replace('apiGroups: [""]', 'apiGroups: ["*"]')}, allow))
+    cases.append(("Role (not ClusterRole) grant", {**files, "gitops/resources/evil-rbac.yaml":
+                  grant.format(res='"nodes/proxy"').replace("kind: ClusterRole", "kind: Role")}, allow))
+    listed = ("apiVersion: v1\nkind: List\nitems:\n  - apiVersion: rbac.authorization.k8s.io/v1\n"
+              "    kind: ClusterRole\n    metadata:\n      name: evil\n    rules:\n"
+              "      - apiGroups: [\"\"]\n        resources: [\"nodes/proxy\"]\n        verbs: [get]\n")
+    cases.append(("ClusterRole inside kind: List", {**files, "gitops/resources/evil-list.yaml": listed}, allow))
+    broken = "key: [unclosed\nrules:\n  - apiGroups: [\"\"]\n    resources: {res}\n"
+    cases.append(("unparseable file with nodes/ subresource", {**files, "scripts/cluster/evil.sh":
+                  broken.format(res='["nodes/proxy"]')}, "unparseable RBAC file"))
+    cases.append(("unparseable file with core */proxy", {**files, "scripts/cluster/evil.sh":
+                  broken.format(res='["*/proxy"]')}, "unparseable RBAC file"))
+    cases.append(("unparseable file with flow wildcard", {**files, "scripts/cluster/evil.sh":
+                  broken.format(res='["*"]')}, "unparseable RBAC file"))
+    cases.append(("unparseable file with block wildcard", {**files, "scripts/cluster/evil.sh":
+                  broken.replace("resources: {res}", "resources:\n      - pods\n      - '*'")}, "unparseable RBAC file"))
+    for cmd, label in (("kubectl create clusterrole evil --verb=get --resource=nodes/proxy", "kubectl create clusterrole nodes/proxy"),
+                       ("kubectl create role evil --verb=get --resource=pods,nodes/log", "kubectl create role nodes/log"),
+                       ("kubectl create clusterrole evil --verb=get --resource='*'", "kubectl create clusterrole *"),
+                       ("kubectl create clusterrole evil --verb=get \\\n  --resource=nodes/stats", "kubectl create clusterrole continuation")):
+        cases.append((label, {**files, "scripts/cluster/evil.sh": "#!/bin/bash\n" + cmd + "\n"}, allow))
     stale = {k: v for k, v in files.items()
              if not k.endswith("metrics-server/templates/clusterrole.yaml")}
     cases.append(("stale allowlist entry", stale, "no longer matches a grant"))

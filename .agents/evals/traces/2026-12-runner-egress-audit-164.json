@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-runner-egress-audit-164-20261204",
+  "task": "Phase 1 of #164 runner egress control: add step-security/harden-runner (egress-policy: audit) as the first step of every workflow job that lacked it, and pin the invariant as R453.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-runner-egress-audit-164.json",
+      ".github/workflows/agent-behavior.yml",
+      ".github/workflows/cleanup-merged-branch.yml",
+      ".github/workflows/image-digest-drift.yml",
+      ".github/workflows/lint.yml",
+      ".github/workflows/markdown-changed.yml",
+      ".github/workflows/portal-agent-contract.yml",
+      ".github/workflows/portal-build-check.yml",
+      ".github/workflows/portal-design-lint.yml",
+      ".github/workflows/portal-docker-publish.yml",
+      ".github/workflows/portal-harness-rules.yml",
+      ".github/workflows/portal-license-and-sbom.yml",
+      ".github/workflows/portal-release.yml",
+      ".github/workflows/portal-test.yml",
+      ".github/workflows/release.yml",
+      ".github/workflows/research-evidence-backfill.yml",
+      ".github/workflows/research-evidence.yml",
+      ".github/workflows/version-check.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/test/lib/check-runner-egress.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added the SHA-pinned harden-runner audit step (same pin as the portal workflows, aebdcf61 v2.23.0) as first step to 30 jobs across 17 workflows; the 6 existing portal block jobs and all other job content are untouched; added R453 (scripts/test/lib/check-runner-egress.py) registered in regression-check-kakao.sh, phase 1/2 text in docs/common/supply-chain-policy.md and CHANGELOG entries. Not touched: block-mode jobs, GNUmakefile, live runners, phase 2 allowed-endpoints lists."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured on origin/main: 19 workflows, 4 portal workflows used harden-runner (6 jobs, all egress-policy block); 30 of 37 jobs started without it (15 workflows with none plus 5 jobs in block workflows); 1 job (publish-openforge-status.yml:publish) is a reusable-workflow caller with no steps."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Inserted the audit step after each job-level steps: key where the first step was not harden-runner (audit never blocks, so CI cannot break); exempted only the reusable-workflow caller job with an explicit reason; R453 requires first-step harden-runner or exemption, full 40-hex pin, audit|block policy, and portal block jobs staying block."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R453 with 7 mutations, actionlint on all 17 changed workflows, mutable-input guard, bash -n and shellcheck on regression-check-kakao.sh, git diff --check. Full make test left to orchestrator; live GitHub runner execution (audit insights) is not verified here.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-runner-egress.py --mutation-verify -> PASS: R453 36 jobs in 19 workflows start with harden-runner, 1 exempt, portal block jobs stay block + 7 mutations rejected",
+        "lint:actionlint on 17 changed workflows -> rc 0, no output",
+        "ci:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> Mutable-input guard passed for 20 file(s)",
+        "lint:bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> rc 0",
+        "test:grep -c 'check R453 ' scripts/test/regression-check-kakao.sh -> 1; git diff --check -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Phase 1 audit-mode harden-runner coverage and the R453 guard are complete and verified offline; phase 2 (block + allowed-endpoints per workflow) is not done and the #164 runner-egress item stays open."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within PR scope; phase 2 egress blocking, build provenance/SBOM and other #164 items remain open."
+    }
+  ]
+}

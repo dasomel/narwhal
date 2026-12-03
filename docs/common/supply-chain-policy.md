@@ -73,7 +73,7 @@ Dependabot의 `cooldown:` 설정은 pnpm 적용 시 내부적으로 `--config.mi
 
 다음 항목들은 현재 통제 수단이 적용되지 않는 명확한 한계 영역(Gap)이다.
 
-- CI/CD 빌드 작업의 아웃바운드 네트워크 통제 미적용 (`portal-*` 워크플로만 `step-security/harden-runner` 적용; `lint.yml` 등 비-포털 러너 egress 제한 및 빌드 provenance/build-time SBOM 생성은 #164 미해결 과제로 남음).
+- CI/CD 빌드 작업의 아웃바운드 네트워크 통제는 부분 적용이다 (#164 러너 egress 항목은 계속 열려 있음). 1단계(D-RUNNER-EGRESS-PHASED, R453)로 모든 워크플로 job의 첫 단계에 SHA 고정 `step-security/harden-runner`를 `egress-policy: audit`으로 추가했다(audit은 차단하지 않으므로 CI를 깨지 않는다). 기존 `portal-*` block job 6개(`portal-build-check` build, `portal-research-evidence` research-check, `portal-test` test·browser-e2e, `portal-license-and-sbom` notices·cooling)는 `block` + 허용 엔드포인트를 유지하며 R453이 audit으로의 후퇴를 막는다. 예외는 재사용 워크플로 호출 job `publish-openforge-status.yml:publish`(자체 steps/러너 없음) 하나뿐이다. **2단계는 아직 수행되지 않았다**: audit 인사이트(StepSecurity 런 인사이트)에서 워크플로별 실제 엔드포인트를 수집한 뒤 워크플로별로 `block` + `allowed-endpoints`로 전환한다. 빌드 provenance/build-time SBOM 생성도 #164 미해결 과제로 남음.
 - 여러 저장소 간 카나리/점진적 채택(Canary/progressive adoption) 메커니즘 부재.
 - 이슈 #165에서 언급된 다른 저장소들(`Beluga`, `OpenForge`, `KubeMetal`, `kube-ready-box`, `ldapium`, `nfs-quota-agent`)은 본 문서의 통제 대상에 포함되지 않음.
 - `Go`, `Rust`, `Java` 의존성 그래프의 통제 수단은 없음. Python `research-evidence.yml`·`portal-research-evidence.yml`은 `.github/requirements/research-evidence.txt`로 전이 의존성 hash-lock이 적용됐으나, OpenForge 템플릿 복사본인 `.github/workflows/research-evidence-backfill.yml`은 `jsonschema==4.25.1` 단독 핀만 사용하며 hash-lock 미적용. 이 파일 상단은 OpenForge 템플릿 소유와 저장소별 복사 방식을 명시하므로 로컬 수정 대상이 아니다. `lint.yml`의 `shellcheck` APT 설치 버전 미고정 및 수동 바이너리(`helm`, `yq`, `kubeconform`, `crane`)의 자동 쿨링 게이트도 미적용.
@@ -139,7 +139,7 @@ versions and frozen lockfile installs remain usable.
 
 This is a source-text guard, not a shell interpreter or malware scanner. It does
 not prove transitive package integrity, network containment, release age, SBOM
-completeness, or trust in an exact version. Existing runner egress and build
+completeness, or trust in an exact version. Runner egress is audit-only outside the portal block jobs (phase 1, R453; phase 2 `block` is not done) and build
 provenance gaps in #164 remain open. `research-evidence.yml` and
 `portal-research-evidence.yml` now enforce `--require-hashes` via
 `.github/requirements/research-evidence.txt`, and `scripts/ci/check-ci-tool-cooling.py`

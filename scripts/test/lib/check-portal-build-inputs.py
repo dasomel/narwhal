@@ -7,8 +7,8 @@ Verifies:
    `build-evidence` from rsync, validates Dockerfile FROM and Kaniko Job image
    `@sha256:<64 hex>` digest pins BEFORE applying the Job, reads lockfile/Dockerfile
    from the committed git revision via `:./` (monorepo-safe), fails closed on Gitea
-   API errors, retries only HTTP 000 (bounded, max 3), gates `COPY --from=<image>`
-   by the same digest pin as FROM, builds the Gitea `main` head under --skip-push
+   API errors, retries only HTTP 000 (bounded, max 3; a non-zero curl exit never counts as a 2xx), gates `COPY --from=<image>`
+   by the same digest pin as FROM, builds the Gitea default-branch head under --skip-push
    (never the monorepo HEAD), and records `dockerfileSha256`, `baseImages`, and `imageDigestRef`
    in `build-evidence/<HARBOR_TAG>.json`.
 2. portal/scripts/check-supply-chain-policy.mjs rejects unpinned Dockerfile FROM
@@ -127,12 +127,17 @@ def _run_kaniko_stub(
     dirty_lockfile: bool = False,
     gitea_branch_http: str = "200",
     gitea_raw_http: str = "200",
+    raw_partial_rc: int = 0,
+    default_branch: str = "main",
+    retry_sleep: str = "0",
 ) -> dict[str, object]:
     """Execute kaniko-build.sh --skip-push in a monorepo layout with stub CLIs.
 
     gitea_repo_http is a comma-separated sequence of HTTP codes for the repo-existence
     call (last one repeats). The stub Gitea is a separate git repo with the files at its
-    root, so its head SHA differs from the monorepo HEAD.
+    root, so its head SHA differs from the monorepo HEAD. raw_partial_rc != 0 makes the
+    stub emit a truncated pnpm-lock.yaml body, print 200, then exit with that curl rc.
+    default_branch is what the repo API reports and the only branch the stub serves.
     """
     with tempfile.TemporaryDirectory(prefix="r449-kaniko-") as td:
         base = Path(td)
@@ -253,15 +258,24 @@ if [[ "$*" == *"/raw/"* ]]; then
   rel="${{rel%%\?*}}"
   ref="${{url#*ref=}}"
   if [[ "{gitea_raw_http}" == "200" ]] && git -C "{gitea_repo}" show "$ref:$rel" > "$out_file" 2>/dev/null; then
+    if [[ "{raw_partial_rc}" -ne 0 && "$rel" == "pnpm-lock.yaml" ]]; then
+      head -c 8 "$out_file" > "$out_file.part" && mv "$out_file.part" "$out_file"
+      printf '200'
+      exit {raw_partial_rc}
+    fi
     printf '200'
   else
     printf '404'
   fi
   exit 0
 fi
-if [[ "$*" == *"/branches/main"* ]]; then
+if [[ "$*" == *"/branches/"* ]]; then
+  if [[ "$*" != *"/branches/{default_branch}"* ]]; then
+    printf '404'
+    exit 0
+  fi
   if [[ "{gitea_branch_http}" == "200" ]]; then
-    printf '{{"name":"main","commit":{{"id":"{head_sha}"}}}}' > "$out_file"
+    printf '{{"name":"{default_branch}","commit":{{"id":"{head_sha}"}}}}' > "$out_file"
   fi
   printf '%s' "{gitea_branch_http}"
   exit 0
@@ -271,6 +285,9 @@ if [[ "$*" == *"/api/v1/repos/"* ]]; then
   echo "$n" > "{base}/repo-calls"
   code="$(sed -n "${{n}}p" "{base}/repo-http-seq")"
   [[ -n "$code" ]] || code="$(tail -n 1 "{base}/repo-http-seq")"
+  if [[ "$code" == "200" && "$out_file" != "/dev/null" ]]; then
+    printf '{{"default_branch":"{default_branch}"}}' > "$out_file"
+  fi
   printf '%s' "$code"
   exit 0
 fi
@@ -287,7 +304,7 @@ exit 0
             **os.environ,
             "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}",
             "BUILD_EVIDENCE_PATH": str(evidence_path),
-            "GITEA_HTTP_RETRY_SLEEP": "0",
+            "GITEA_HTTP_RETRY_SLEEP": retry_sleep,
         }
         proc = subprocess.run(
             ["bash", str(script_path), "--skip-push"],
@@ -345,16 +362,10 @@ def check_all(
     assert "curl --config -" in kaniko_src, "kaniko-build.sh must pass curl credentials via --config - stdin"
     assert "trap cleanup_all EXIT" in kaniko_src, "kaniko-build.sh must install trap cleanup_all EXIT"
     assert "trap - EXIT" not in kaniko_src, "kaniko-build.sh must not clear the EXIT cleanup trap with trap - EXIT"
-    assert kaniko_src.count("rev-parse HEAD") == 1 and "/branches/main" in kaniko_src, (
-        "kaniko-build.sh --skip-push must resolve BUILD_GIT_SHA from Gitea main head, not REPO_ROOT rev-parse HEAD"
-    )
     assert 'show "${BUILD_GIT_SHA}:./pnpm-lock.yaml"' in kaniko_src and 'show "${BUILD_GIT_SHA}:./Dockerfile"' in kaniko_src, (
         "kaniko-build.sh push path must read lockfile/Dockerfile via git show <sha>:./path (monorepo layout)"
     )
     assert "D-KANIKO-SKIP-PUSH-SHA" in kaniko_src, "kaniko-build.sh must record D-KANIKO-SKIP-PUSH-SHA"
-    assert '[[ "${code}" != "000" ||' in kaniko_src, (
-        "kaniko-build.sh gitea_http retry must be limited to HTTP 000 with a bounded attempt count"
-    )
     assert "--exclude='build-evidence'" in kaniko_src, "kaniko-build.sh rsync must exclude build-evidence"
 
     # 2. Behavioral: check-supply-chain-policy.mjs passes on real files and rejects unpinned refs
@@ -390,6 +401,9 @@ def check_all(
 
     # 3. Behavioral: kaniko-build.sh normal monorepo --skip-push run (with dirty working-tree lockfile)
     run_ok = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="200", dirty_lockfile=True)
+    assert f"ref={run_ok['head_sha']}" in str(run_ok["curl_argv"]), (
+        "sourceRevision mismatch: --skip-push must read raw files at the Gitea head, not the monorepo HEAD"
+    )
     assert run_ok["rc"] == 0, (
         f"kaniko-build.sh --skip-push failed in monorepo layout: rc={run_ok['rc']} stderr={run_ok['stderr']!r}"
     )
@@ -407,6 +421,11 @@ def check_all(
     assert ev.get("schemaVersion") == 1, f"unexpected schemaVersion: {ev.get('schemaVersion')!r}"
     assert run_ok["head_sha"] != run_ok["mono_head_sha"], "test setup: Gitea head must differ from monorepo HEAD"
     assert ev.get("sourceRevision") == run_ok["head_sha"], "sourceRevision mismatch (skip-push must build the Gitea head)"
+    skip_block = kaniko_src.split('if [[ "${SKIP_PUSH}" == "true" ]]; then', 1)[1].split("\nelse\n", 1)[0]
+    skip_code = "\n".join(ln for ln in skip_block.splitlines() if not ln.strip().startswith("#"))
+    assert "rev-parse" not in skip_code and "REPO_ROOT" not in skip_code, (
+        "sourceRevision mismatch risk: the --skip-push block must not derive BUILD_GIT_SHA from REPO_ROOT"
+    )
     assert ev.get("lockfileSha256") == run_ok["committed_lockfile_sha256"], (
         "lockfileSha256 must match committed git blob, not dirty working tree"
     )
@@ -446,7 +465,7 @@ def check_all(
     )
 
     run_gitea_500 = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="500")
-    assert run_gitea_500["rc"] != 0 and run_gitea_500["applied"] is None, (
+    assert run_gitea_500["rc"] != 0 and run_gitea_500["applied"] is None and "HTTP 500" in str(run_gitea_500["stderr"] + run_gitea_500["stdout"]), (
         "kaniko-build.sh failed to fail closed on Gitea API HTTP 500"
     )
 
@@ -457,6 +476,20 @@ def check_all(
     run_no_raw = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_raw_http="404")
     assert run_no_raw["rc"] != 0 and run_no_raw["applied"] is None, (
         "kaniko-build.sh --skip-push must fail closed when the Gitea lockfile cannot be read"
+    )
+
+    run_partial = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, raw_partial_rc=18)
+    assert run_partial["rc"] != 0 and run_partial["applied"] is None and run_partial["evidence"] is None, (
+        "kaniko-build.sh --skip-push must fail closed on a truncated Gitea raw read "
+        f"(HTTP 200 with curl rc=18 and a partial body): rc={run_partial['rc']}"
+    )
+    run_branch = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, default_branch="develop")
+    assert run_branch["rc"] == 0 and run_branch["evidence"] is not None and (
+        run_branch["evidence"].get("sourceRevision") == run_branch["head_sha"]
+    ), f"--skip-push must build the repo default_branch head, not a hardcoded main: rc={run_branch['rc']}"
+    run_bad_sleep = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, retry_sleep="abc")
+    assert run_bad_sleep["rc"] != 0 and "GITEA_HTTP_RETRY_SLEEP" in str(run_bad_sleep["stderr"] + run_bad_sleep["stdout"]), (
+        "kaniko-build.sh must reject a non-integer GITEA_HTTP_RETRY_SLEEP"
     )
 
     run_500_once = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="500")
@@ -588,7 +621,7 @@ MUTATIONS: list[tuple[str, str, callable]] = [
     ),
     (
         "kaniko-build.sh --skip-push resolves the SHA from REPO_ROOT HEAD instead of Gitea",
-        "must resolve BUILD_GIT_SHA from Gitea main head",
+        "sourceRevision mismatch",
         lambda k, j, p, w, dd, de, dk: (
             k.replace(
                 "BUILD_GIT_SHA=\"$(jq -r '.commit.id // empty' \"${BRANCH_JSON}\" 2>/dev/null || true)\"",
@@ -600,9 +633,33 @@ MUTATIONS: list[tuple[str, str, callable]] = [
     ),
     (
         "kaniko-build.sh gitea_http retries every status, not only HTTP 000",
-        "retry must be limited to HTTP 000",
+        "must not retry non-000 HTTP 500",
         lambda k, j, p, w, dd, de, dk: (
             k.replace('[[ "${code}" != "000" ||', '[[ "${code}" == "200" ||', 1),
+            j, p, w, dd, de, dk,
+        ),
+    ),
+    (
+        "kaniko-build.sh gitea_http swallows curl's non-zero exit again (|| true)",
+        "truncated Gitea raw read",
+        lambda k, j, p, w, dd, de, dk: (
+            k.replace('2>/dev/null)" || rc=$?', '2>/dev/null)" || true', 1),
+            j, p, w, dd, de, dk,
+        ),
+    ),
+    (
+        "kaniko-build.sh --skip-push hardcodes the main branch instead of default_branch",
+        "default_branch head, not a hardcoded main",
+        lambda k, j, p, w, dd, de, dk: (
+            k.replace("branches/${GITEA_DEFAULT_BRANCH}", "branches/main", 1),
+            j, p, w, dd, de, dk,
+        ),
+    ),
+    (
+        "kaniko-build.sh drops GITEA_HTTP_RETRY_SLEEP validation",
+        "non-integer GITEA_HTTP_RETRY_SLEEP",
+        lambda k, j, p, w, dd, de, dk: (
+            k.replace('if [[ ! "${GITEA_HTTP_RETRY_SLEEP}" =~ ^[0-9]+$ ]]; then', "if false; then", 1),
             j, p, w, dd, de, dk,
         ),
     ),

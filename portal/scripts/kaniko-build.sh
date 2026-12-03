@@ -107,6 +107,8 @@ GITEA_BASE_URL=""
 PF_PID=""
 WORK_DIR=""
 FETCH_DIR=""
+BRANCH_JSON=""
+REPO_JSON=""
 ASKPASS_SCRIPT=""
 
 cleanup_all() {
@@ -121,6 +123,14 @@ cleanup_all() {
   if [[ -n "${FETCH_DIR}" && -d "${FETCH_DIR}" ]]; then
     rm -rf "${FETCH_DIR}"
     FETCH_DIR=""
+  fi
+  if [[ -n "${BRANCH_JSON}" ]]; then
+    rm -f "${BRANCH_JSON}"
+    BRANCH_JSON=""
+  fi
+  if [[ -n "${REPO_JSON}" ]]; then
+    rm -f "${REPO_JSON}"
+    REPO_JSON=""
   fi
   if [[ -n "${ASKPASS_SCRIPT}" && -f "${ASKPASS_SCRIPT}" ]]; then
     rm -f "${ASKPASS_SCRIPT}"
@@ -145,15 +155,26 @@ gitea_curl() {
 # narwhal#362: a connection failure (curl prints HTTP 000) is usually a port-forward or
 # DNS blip, so retry it a bounded number of times. Any real HTTP status (2xx/4xx/5xx) is
 # returned at once — never retried — and 000 after the last attempt is returned as-is so
-# every caller still fails closed. Usage: gitea_http <body-out-file> <curl args...>
+# every caller still fails closed. A non-zero curl exit that still printed a status (e.g.
+# rc=18 partial transfer: "200" with a truncated body) is reported as ERR<rc>, never as the
+# status, and is not retried: the body on disk cannot be trusted.
+# Usage: gitea_http <body-out-file> <curl args...>
 GITEA_HTTP_MAX_ATTEMPTS=3
 GITEA_HTTP_RETRY_SLEEP="${GITEA_HTTP_RETRY_SLEEP:-2}"
+if [[ ! "${GITEA_HTTP_RETRY_SLEEP}" =~ ^[0-9]+$ ]]; then
+  red "GITEA_HTTP_RETRY_SLEEP 는 0 이상의 정수(초)여야 합니다: ${GITEA_HTTP_RETRY_SLEEP}"
+  exit 1
+fi
 gitea_http() {
-  local out_file="$1" attempt=1 code
+  local out_file="$1" attempt=1 code rc
   shift
   while :; do
-    code="$(gitea_curl -s -o "${out_file}" -w "%{http_code}" --max-time 10 "$@" 2>/dev/null || true)"
+    rc=0
+    code="$(gitea_curl -s -o "${out_file}" -w "%{http_code}" --max-time 10 "$@" 2>/dev/null)" || rc=$?
     code="${code:-000}"
+    if [[ "${rc}" -ne 0 && "${code}" != "000" ]]; then
+      code="ERR${rc}"
+    fi
     if [[ "${code}" != "000" || "${attempt}" -ge "${GITEA_HTTP_MAX_ATTEMPTS}" ]]; then
       printf '%s' "${code}"
       return 0
@@ -182,7 +203,8 @@ GITEA_API="${GITEA_BASE_URL}/api/v1"
 
 # ---- 5. Gitea repo 생성 (없으면) -------------------------------------------
 info "Gitea 저장소 확인: ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
-REPO_CHECK_HTTP="$(gitea_http /dev/null \
+REPO_JSON="$(mktemp)"
+REPO_CHECK_HTTP="$(gitea_http "${REPO_JSON}" \
   "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}")"
 
 if [[ "${REPO_CHECK_HTTP}" == "200" ]]; then
@@ -215,20 +237,25 @@ if [[ "${SKIP_PUSH}" == "true" ]]; then
   # D-KANIKO-SKIP-PUSH-SHA: with no push there is no throwaway commit, and the monorepo
   # HEAD does not exist in the Gitea repo the Job clones — pinning it made the Job SHA
   # check and the lockfile read target a revision Gitea never had. The build target is
-  # therefore the head of Gitea's `main`, read through the fail-closed gitea_http helper.
+  # therefore the head of the repo's default branch (what the Job clones), read through
+  # the fail-closed gitea_http helper.
   # Cost: --skip-push builds whatever Gitea holds, not the local tree (that is its
   # contract). Escape hatch: omit --skip-push to push and build the local tree.
+  GITEA_DEFAULT_BRANCH="$(jq -r '.default_branch // empty' "${REPO_JSON}" 2>/dev/null || true)"
+  if [[ ! "${GITEA_DEFAULT_BRANCH}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    red "Gitea 저장소의 default_branch 를 확인할 수 없습니다: ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
+    red "  --skip-push 없이 실행해 소스를 먼저 push 하세요."
+    exit 1
+  fi
   BRANCH_JSON="$(mktemp)"
   BRANCH_HTTP="$(gitea_http "${BRANCH_JSON}" \
-    "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}/branches/main")"
+    "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}/branches/${GITEA_DEFAULT_BRANCH}")"
   if [[ "${BRANCH_HTTP}" != "200" ]]; then
-    rm -f "${BRANCH_JSON}"
-    red "Gitea main 브랜치 조회 실패 (HTTP ${BRANCH_HTTP}): ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
+    red "Gitea ${GITEA_DEFAULT_BRANCH} 브랜치 조회 실패 (HTTP ${BRANCH_HTTP}): ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
     red "  --skip-push 없이 실행해 소스를 먼저 push 하세요."
     exit 1
   fi
   BUILD_GIT_SHA="$(jq -r '.commit.id // empty' "${BRANCH_JSON}" 2>/dev/null || true)"
-  rm -f "${BRANCH_JSON}"
 else
   info "narwhal-portal 소스를 Gitea에 push 중..."
 
@@ -283,8 +310,8 @@ BUILD_EVIDENCE_PATH="${BUILD_EVIDENCE_PATH_OVERRIDE:-${REPO_ROOT}/build-evidence
 # revision the Job builds, never the (possibly dirty) working tree — read the blobs via
 # `git show <sha>:path`. WORK_DIR (the throwaway push commit) is still on disk here.
 # --skip-push has no WORK_DIR: the revision lives only in Gitea (D-KANIKO-SKIP-PUSH-SHA),
-# so read both files from the Gitea raw-file API at ref=<sha>; an unreadable or empty
-# file fails closed.
+# so read both files from the Gitea raw-file API at ref=<sha>; an unreadable, empty, or
+# truncated read (curl non-zero exit, reported by gitea_http as non-200) fails closed.
 if [[ -n "${WORK_DIR:-}" ]]; then
   LOCKFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
   DOCKERFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./Dockerfile" | shasum -a 256 | awk '{print $1}')"

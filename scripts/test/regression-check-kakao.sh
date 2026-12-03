@@ -3655,7 +3655,7 @@ PYEOF'
   check R420 "ArgoCD privilege split Stage 1: read-only argocd-server (no secrets, no workload writes, no '*' resources), exact 12-kind AppProject/platform clusterResourceWhitelist with empty tenants, and exact argocd-application-controller KSV044/KSV046 acceptance; 16 mutations caught" \
     python3 scripts/test/lib/check-argocd-privilege-split-stage1.py --mutation-verify
   # 2026-11-28 (D-CILIUM-BPFFS-SELINUX, D-CILIUM-HARDENING): Cilium 1.19.4 bpffs/seLinux/seccomp/UID hardening and CoreDNS kubeadm acceptance (lane A)
-  check R425 "Cilium 1.19.4 hardening (systemd-mounted bpffs verified + bpf.autoMount=false, envoy bpf-maps/RuntimeDefault/runAsGroup 10100, operator 10100:10100, hubble-ui drop ALL/seccomp/runAsNonRoot) and exact Cilium/CoreDNS acceptance" \
+  check R425 "Cilium 1.19.4 hardening (systemd-mounted bpffs verified + bpf.autoMount=false, envoy bpf-maps/RuntimeDefault/runAsGroup 10100, operator 10100:10100, hubble-ui drop ALL/seccomp/runAsNonRoot), reconcile overlay equal to the installer ambient keys, D-CILIUM-ROUTING-GUARD (live routing drift refused without --allow-routing-change) and exact Cilium/CoreDNS acceptance" \
     python3 scripts/test/lib/check-cilium-coredns-hardening.py --mutation-verify
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
@@ -3705,8 +3705,11 @@ PYEOF'
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
   check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
-  # R449 (#362): portal in-cluster Kaniko build passes Gitea API auth via curl --config - stdin, enforces pre-apply Dockerfile/Job digest pins, records baseImages/dockerfileSha256/imageDigestRef, and checks all Dockerfile/Job pins in CI.
-  check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile/Job digest pins, build-evidence fields, CI path triggers, no :latest docs; 12 mutations rejected (#362)" \
+  # R453 (#164): every workflow job starts with step-security/harden-runner (audit mode in phase 1); the portal block jobs stay block.
+  check R453 "Every workflow job starts with SHA-pinned harden-runner (audit or block), portal block jobs stay block with pinned allowed-endpoints, no if/continue-on-error/timeout 0 on the step, one pin SHA, exemptions are uses-only callers plus the R379-restricted portal sign job (named guarding check, no harden-runner step); 20 mutations rejected (#164)" \
+    python3 scripts/test/lib/check-runner-egress.py --mutation-verify
+  # R449 (#362): portal in-cluster Kaniko build passes Gitea API auth via curl --config - stdin, enforces pre-apply Dockerfile/Job digest pins, records baseImages/dockerfileSha256/imageDigestRef, checks all Dockerfile/Job pins in CI, and --skip-push builds the Gitea default-branch head.
+  check R449 "Portal Kaniko build inputs: curl stdin auth, EXIT trap, monorepo git show, pre-apply Dockerfile FROM/COPY --from/Job digest pins, --skip-push builds the Gitea default-branch head, HTTP 000-only bounded retry, build-evidence fields, CI path triggers, no :latest docs; 18 mutations rejected (#362)" \
     python3 scripts/test/lib/check-portal-build-inputs.py --mutation-verify
   # R448 (#369): Narwhal -> Portal capability parity matrix JSON/MD consistency, valid paths/enums/ids/issue refs, and PR template advisory checklist.
   check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 12 mutations rejected (#369)" \
@@ -3714,6 +3717,9 @@ PYEOF'
   # R450 (#376-S3): root JSON Schema for the Cluster/Fleet domain pilot is pinned (id/version), validates the golden example and equals the Portal TS types' required fields, field types and enums.
   check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example; 33 mutations rejected (#376-S3)" \
     python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify
+  # R452 (#128, D-AMBIENT-CILIUM-COMPAT): Cilium kubeProxyReplacement/socketLB.hostNamespaceOnly/cni.exclusive/routing explicit with installer-overlay parity, ambient profile + istio-cni, HBONE 15008 allow per ambient default-deny namespace (NetworkPolicy and Cilium policy), namespace universe derived from gitops/ and scripts/ with exactly one inventory row each, and a counted row for every workload-level istio.io/dataplane-mode=none opt-out in docs/common/ambient-cilium-baseline.md.
+  check R452 "Ambient/Cilium coexistence baseline pinned (socketLB, cni.exclusive, KPR, routing and tunnel parity, routing-guard flag, ambient profile + label, HBONE 15008 per default-deny ns incl. Cilium policies, repo-derived namespace inventory with one row each, workload opt-out rows); 37 mutations rejected (#128)" \
+    python3 scripts/test/lib/check-ambient-cilium-baseline.py --mutation-verify
 }
 
 #=========================================

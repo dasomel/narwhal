@@ -47,6 +47,12 @@ jobs:
       run:
         working-directory: portal
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check rule baselines
         run: bash scripts/harness-rules.sh
@@ -58,6 +64,12 @@ jobs:
       run:
         working-directory: portal
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

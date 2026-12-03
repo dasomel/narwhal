@@ -25,6 +25,12 @@ jobs:
       github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - name: Delete only branches proven identical to merged PR heads
         env:
           GH_TOKEN: ${{ github.token }}

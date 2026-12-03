@@ -152,6 +152,12 @@ jobs:
     # with a re-include for the last of those — exactly the kind of interaction
     # that fails silently in review and loudly during a release.
     steps:
+      - name: Harden Runner (audit)
+        # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build (no push)

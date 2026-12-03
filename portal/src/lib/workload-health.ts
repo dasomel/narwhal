@@ -1,4 +1,5 @@
-import { listBounded } from "./k8s-client"
+import { assertClusterResolvable, listBounded } from "./k8s-client"
+import { DEFAULT_CLUSTER_ID } from "./cluster-registry"
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
 
@@ -26,15 +27,21 @@ export function readiness(desired: unknown, ready: unknown): WorkloadStatus | un
 
 // D1 (#646): share bounded lists across both views for 30s; cost: stale readiness.
 // Escape hatch: shorten this cache TTL, never request Jobs/ReplicaSets or widen RBAC.
-export async function getWorkloadSnapshot(): Promise<WorkloadSnapshot> {
-  const key = cacheKeys.architectureWorkloads()
+// 360-S3: `clusterId` (absent = DEFAULT_CLUSTER_ID, unchanged) selects the cluster; the cluster is
+// resolved BEFORE the cache read (and outside the allSettled below, which would swallow the typed
+// error into an empty snapshot). Cost: one registry lookup per non-default call.
+export async function getWorkloadSnapshot(clusterId?: string): Promise<WorkloadSnapshot> {
+  const isDefault = clusterId === undefined || clusterId === DEFAULT_CLUSTER_ID
+  if (!isDefault) await assertClusterResolvable(clusterId)
+  const key = isDefault ? cacheKeys.architectureWorkloads() : cacheKeys.architectureWorkloadsForCluster(clusterId as string)
+  const opts = isDefault ? {} : { clusterId: clusterId as string }
   const cached = await cacheGet<WorkloadSnapshot>(key)
   if (cached && Array.isArray(cached.livePods)) return cached
   const snapshot: WorkloadSnapshot = { complete: false, workloads: [], livePods: [], hidden: [] }
   const kinds = ["Deployment", "StatefulSet", "DaemonSet"] as const
   const results = await Promise.allSettled([
-    ...["deployments", "statefulsets", "daemonsets"].map((resource) => listBounded<Resource>(`/apis/apps/v1/${resource}`)),
-    listBounded<Resource>("/api/v1/pods", { maxPages: 40 }),
+    ...["deployments", "statefulsets", "daemonsets"].map((resource) => listBounded<Resource>(`/apis/apps/v1/${resource}`, opts)),
+    listBounded<Resource>("/api/v1/pods", { ...opts, maxPages: 40 }),
   ])
   results.forEach((result, index) => {
     if (result.status !== "fulfilled") return

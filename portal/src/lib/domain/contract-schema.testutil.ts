@@ -86,3 +86,10 @@ export const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as SchemaNod
 export const example = JSON.parse(readFileSync(EXAMPLE_PATH, "utf8")) as Record<string, unknown> & { clusters: Array<Record<string, unknown>> }
 export const validateResponse = (value: unknown) => validateSchema(schema, schema, value)
 export const validateCluster = (value: unknown) => validateSchema(schema, { $ref: "#/$defs/ClusterDomainObject" }, value)
+
+// Generic loaders for the envelope-based domain schemas (#376 policies/permissions, R454).
+const SCHEMAS_DIR = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../../schemas")
+export const loadSchema = (name: string) => JSON.parse(readFileSync(resolve(SCHEMAS_DIR, `${name}-1.0.schema.json`), "utf8")) as SchemaNode
+export const loadExample = (name: string, kind: "supported" | "partial" | "unavailable") =>
+  JSON.parse(readFileSync(resolve(SCHEMAS_DIR, "examples", `${name}-1.0.${kind}.response.json`), "utf8")) as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+export const validateAgainst = (rootSchema: SchemaNode, value: unknown) => validateSchema(rootSchema, rootSchema, value)

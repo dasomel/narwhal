@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "freshness": {
+    "asOf": "2026-12-04T00:00:00.000Z",
+    "source": "live-probe",
+    "cacheAgeSeconds": null
+  },
+  "capability": {
+    "status": "unavailable",
+    "source": "live-probe",
+    "detail": "policy data could not be read"
+  },
+  "degraded": true,
+  "items": []
+}

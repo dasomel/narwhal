@@ -128,6 +128,10 @@ export async function resolveEffectiveAccess(
   clusterId: string = DEFAULT_CLUSTER_ID,
 ): Promise<{ allowed: true; scope?: EffectiveScope } | { allowed: false }> {
   if (session.error) return { allowed: false }
+  // D-SCOPE-CLUSTER-FIRST (360-S3): same rule as getEffectiveScope — validate the cluster before
+  // the admin ("*") shortcut below, so an admin naming an unknown/unconfigured cluster gets the
+  // typed 400/503 rather than access to nothing. No-op for the default cluster.
+  if (clusterId !== DEFAULT_CLUSTER_ID) await assertClusterResolvable(clusterId)
   const groups = normalizeScopeGroups(session)
   const teams = session.teams ?? []
   const vis = getVisibilityScope(groups, teams)

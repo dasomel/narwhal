@@ -70,8 +70,9 @@ describe("getVisibilityScope per cluster (D-TEAM-MAPPING-CLUSTER)", () => {
 })
 
 describe("role-filter config validation (D-TEAM-MAPPING-CLUSTER)", () => {
-  it.each([
+  const BAD: [string, unknown][] = [
     ["a string instead of an array", "cluster-b"],
+    ["a non-array object", { id: "cluster-b" }],
     ["a non-string entry", ["cluster-b", 7]],
     ["a null entry", [null]],
     ["an uppercase id", ["Cluster-B"]],
@@ -79,22 +80,52 @@ describe("role-filter config validation (D-TEAM-MAPPING-CLUSTER)", () => {
     ["a path-like id", ["../primary"]],
     ["an empty id", [""]],
     ["a partial wildcard", ["cluster-*"]],
-  ])("rejects %s", async (_label, clusters) => {
-    const { validateRoleFilterConfig, getVisibilityScope } = await load([mapping("t", { clusters })])
-    expect(() => validateRoleFilterConfig({ teamMappings: [mapping("t", { clusters })] })).toThrow(/clusters/)
-    // fail closed: the whole static config is dropped, so the team keeps nothing anywhere
-    expect(getVisibilityScope([], ["t"]).hasMapping).toBe(false)
+  ]
+
+  it.each(BAD)("rejects only the clusters field for %s", async (_label, clusters) => {
+    const { getVisibilityScope } = await load([
+      mapping("bad", { namespaces: ["bad-ns"], clusters }),
+      mapping("good", { namespaces: ["good-ns"], clusters: ["cluster-b"] }),
+    ])
+    // the bad mapping keeps its primary access and gets nothing on cluster-b
+    expect(getVisibilityScope([], ["bad"]).namespaces).toEqual(["bad-ns"])
+    expect(getVisibilityScope([], ["bad"], "cluster-b").hasMapping).toBe(false)
+    // the other team is unaffected on both
+    expect(getVisibilityScope([], ["good"]).namespaces).toEqual(["good-ns"])
+    expect(getVisibilityScope([], ["good"], "cluster-b").namespaces).toEqual(["good-ns"])
+    expect(console.warn).not.toHaveBeenCalled()
   })
 
-  it("accepts well-formed ids, the wildcard and an empty list", async () => {
-    const { validateRoleFilterConfig } = await load([])
-    for (const clusters of [["cluster-b", "prod-seoul-1"], ["*"], [], undefined]) {
-      expect(() => validateRoleFilterConfig({ teamMappings: [mapping("t", { clusters })] })).not.toThrow()
+  it("logs the malformed field as an error", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { sanitizeRoleFilterConfig } = await load([])
+    sanitizeRoleFilterConfig({ teamMappings: [mapping("t", { clusters: "cluster-b" })] })
+    expect(err).toHaveBeenCalledWith(expect.stringContaining("teamMappings[t].clusters"))
+  })
+
+  it("accepts well-formed ids, the wildcard and an empty list unchanged", async () => {
+    const { sanitizeRoleFilterConfig } = await load([])
+    for (const clusters of [["cluster-b", "prod-seoul-1"], ["*"], []]) {
+      const out = sanitizeRoleFilterConfig({ teamMappings: [mapping("t", { clusters })] })
+      expect(out.teamMappings?.[0].clusters).toEqual(clusters)
     }
   })
 
-  it("also validates the legacy groupMappings key", async () => {
-    const { validateRoleFilterConfig } = await load([])
-    expect(() => validateRoleFilterConfig({ groupMappings: [mapping("t", { clusters: [1] })] } as never)).toThrow(/clusters/)
+  it("also sanitizes the legacy groupMappings key", async () => {
+    const { sanitizeRoleFilterConfig } = await load([])
+    const out = sanitizeRoleFilterConfig({ groupMappings: [mapping("t", { clusters: [1] })] } as never)
+    expect(out.groupMappings?.[0].clusters).toBeUndefined()
+  })
+
+  it("other structural errors still drop the whole config", async () => {
+    // a non-object mapping entry cannot be attributed to a team: whole-config fallback
+    const { getVisibilityScope } = await load([null, mapping("t")])
+    expect(getVisibilityScope([], ["t"]).hasMapping).toBe(false)
+    // invalid JSON likewise
+    configJson = "{ not json"
+    vi.resetModules()
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const again = await import("./role-filter")
+    expect(again.getVisibilityScope([], ["t"]).hasMapping).toBe(false)
   })
 })

@@ -73,7 +73,7 @@ The static `teamMappings` in `portal/config/role-filter.json` used to be cluster
 - On any other cluster a mapping applies only if its `clusters` list names that cluster or contains `*`. Otherwise the team gets no static namespaces there (the read routes answer `403 ACCESS_NOT_GRANTED`).
 - `narwhal.io/team` label ownership is read from the requested cluster's own namespace list and is not affected by `clusters`.
 - `cluster-admin` is unchanged. `getUserScope` (write authorization) stays primary-only.
-- Validation: `clusters` must be an array whose entries are `*` or match the cluster id pattern; a config that violates this is dropped whole, so no static mapping applies (fail closed).
+- Validation: `clusters` must be an array whose entries are `*` or match the cluster id pattern; a mapping that violates this is kept as a primary-only mapping (its `clusters` is treated as absent) and an error is logged; every other mapping and team is unaffected. This cannot widen access, because `clusters` only adds clusters and never restricts primary. Other structural errors (invalid JSON, a non-object mapping) still drop the whole config. Cost: the team silently has no static access on the other cluster until the typo is fixed.
 
 Production registers only the primary cluster today, so no live user's access changes. Cost: a team that needs another cluster must be listed explicitly; the escape hatch is `clusters: ["*"]` or labelling that cluster's namespaces.
 

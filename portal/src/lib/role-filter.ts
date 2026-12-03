@@ -37,21 +37,36 @@ let _config: RoleFilterConfig | null = null
 
 /**
  * D-TEAM-MAPPING-CLUSTER: a mapping's `clusters` must be an array of "*" or well-formed cluster
- * ids. Throws on anything else; loadConfig turns that into the empty config (fail closed: no
- * static mappings at all) rather than guessing which cluster a malformed entry meant.
+ * ids. Only that field degrades: a mapping with a malformed `clusters` is kept as a primary-only
+ * mapping (`clusters` treated as absent) and the error is logged; every other mapping and team is
+ * untouched. This never widens access, because `clusters` only adds clusters and never restricts
+ * primary, so dropping a bad value grants nothing elsewhere. Reason: one typo must not drop the
+ * whole config and strip every mapped team of primary access (the prior fail-whole behaviour).
+ * Cost: a team meant for cluster-b silently has no static access there until the typo is fixed
+ * (label ownership still works); the error log is the signal. Other structural errors (invalid
+ * JSON, a non-object mapping) still throw and loadConfig falls back to the empty config.
+ * Mutates `config` in place.
  */
-export function validateRoleFilterConfig(config: RoleFilterConfig): void {
+export function sanitizeRoleFilterConfig(config: RoleFilterConfig): RoleFilterConfig {
   for (const mapping of teamMappingsOf(config)) {
     if (mapping.clusters === undefined) continue
-    if (!Array.isArray(mapping.clusters)) {
-      throw new Error(`teamMappings[${mapping.group}].clusters must be an array`)
-    }
-    for (const id of mapping.clusters) {
-      if (typeof id !== "string" || (id !== "*" && !CLUSTER_ID_RE.test(id))) {
-        throw new Error(`teamMappings[${mapping.group}].clusters entry ${JSON.stringify(id)} must be "*" or match ${CLUSTER_ID_RE.source}`)
-      }
+    const reason = clustersError(mapping.clusters)
+    if (reason) {
+      console.error(`[role-filter] teamMappings[${mapping.group}].clusters ignored (mapping kept primary-only): ${reason}`)
+      delete mapping.clusters
     }
   }
+  return config
+}
+
+function clustersError(clusters: unknown): string | null {
+  if (!Array.isArray(clusters)) return "must be an array"
+  for (const id of clusters) {
+    if (typeof id !== "string" || (id !== "*" && !CLUSTER_ID_RE.test(id))) {
+      return `entry ${JSON.stringify(id)} must be "*" or match ${CLUSTER_ID_RE.source}`
+    }
+  }
+  return null
 }
 
 /** Whether a static mapping grants anything on `clusterId`. Default cluster: always (unchanged). */
@@ -66,8 +81,7 @@ function loadConfig(): RoleFilterConfig {
     const configPath = join(process.cwd(), "config", "role-filter.json")
     const raw = readFileSync(configPath, "utf-8")
     const parsed = JSON.parse(raw) as RoleFilterConfig
-    validateRoleFilterConfig(parsed)
-    _config = parsed
+    _config = sanitizeRoleFilterConfig(parsed)
   } catch (err) {
     console.warn("[role-filter] Could not load config/role-filter.json, using empty config:", (err as Error).message)
     _config = {}

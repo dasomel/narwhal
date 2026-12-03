@@ -61,13 +61,22 @@ describe("validateClusterRegistration", () => {
   })
 
   it("rejects a credential env var reused from another cluster — the cross-cluster leak this issue flags", () => {
-    const existing = [fakeCluster()]
+    const existing = [fakeCluster({ id: "member", credentialRef: { apiServerEnvVar: "K8S_MEMBER_API_SERVER", tokenEnvVar: "K8S_MEMBER_SA_TOKEN" } })]
     expect(() =>
       validateClusterRegistration(
-        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "OTHER_TOKEN" } }),
+        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_MEMBER_API_SERVER", tokenEnvVar: "K8S_OTHER_TOKEN" } }),
         existing,
       ),
-    ).toThrow(/already used by cluster 'primary'/)
+    ).toThrow(/already used by cluster 'member'/)
+  })
+
+  it("rejects the primary pair for a non-primary cluster as reserved (360-S2 D-ENV-ALLOW)", () => {
+    expect(() =>
+      validateClusterRegistration(
+        registrationInput({ credentialRef: { apiServerEnvVar: "K8S_API_SERVER", tokenEnvVar: "K8S_OTHER_TOKEN" } }),
+        [fakeCluster()],
+      ),
+    ).toThrow(ValidationError)
   })
 
   it("rejects an invalid id format", () => {

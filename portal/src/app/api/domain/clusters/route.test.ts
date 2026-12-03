@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import type { Cluster } from "@/types/cluster"
+import { validateResponse } from "@/lib/domain/contract-schema.testutil"
 
 // portal#53 AC-4: GET /api/domain/clusters resolves each cluster through
 // clusterCacheKey(cluster.id, "domain") (CACHE_NAMESPACES["cluster:{id}:domain"],
@@ -104,6 +105,18 @@ describe("GET /api/domain/clusters — cross-cluster cache isolation", () => {
     const body = await res.json()
     const ids = body.clusters.map((c: { id: string }) => c.id)
     expect(ids).toEqual(["cluster-a", "cluster-b"])
+  })
+
+  it("serves a body that validates against the root schema (fixture and cache-hit)", async () => {
+    const fixtureRes = await GET(new NextRequest("http://localhost/api/domain/clusters?fixture=true"))
+    const fixtureBody = await fixtureRes.json()
+    expect(validateResponse(fixtureBody)).toEqual([])
+    expect(fixtureBody.clusters[0].freshness.source).toBe("fixture")
+
+    await GET(req("cluster-a"))
+    const hit = await (await GET(req("cluster-a"))).json()
+    expect(hit.clusters[0].freshness.source).toBe("cache")
+    expect(validateResponse(hit)).toEqual([])
   })
 
   it("401s an unauthenticated caller", async () => {

@@ -20,6 +20,19 @@ vi.mock("@/lib/valkey", () => ({
   }),
 }))
 vi.mock("@/lib/cache-invalidation", () => ({ invalidateFor: vi.fn().mockResolvedValue(undefined) }))
+// Tenant scope is not under test here (route.test.ts covers it): the developer owns a
+// silence pinned to "storefront", so give them that namespace and keep the ownership
+// and lookup-mapping assertions unchanged.
+vi.mock("@/lib/scope", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/scope")>()
+  return {
+    ...actual,
+    getEffectiveScope: vi.fn().mockResolvedValue({
+      all: false, namespaces: new Set(["storefront"]), argocdProjects: [], hasMapping: true,
+      fingerprint: "storefront", resolved: { all: false, names: new Set(["storefront"]), byLabel: new Set(), byPattern: new Set() }, clusterId: "default",
+    }),
+  }
+})
 vi.mock("@/lib/live-stream", () => ({ pushEvent: vi.fn().mockResolvedValue(undefined) }))
 
 const FAKE_HOST = "alertmanager.internal.example"

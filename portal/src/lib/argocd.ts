@@ -47,7 +47,7 @@ export interface ArgoApp {
   spec: {
     project?: string
     source?: { repoURL?: string; targetRevision?: string; chart?: string; path?: string }
-    destination?: { server?: string; namespace?: string }
+    destination?: { server?: string; name?: string; namespace?: string }
   }
   status: {
     sync: { status: string; revision?: string }

@@ -661,20 +661,23 @@
       "id": "unified-domain-api-model",
       "domain": "platform-architecture",
       "narwhalCapability": "Provider-independent management model aggregating Narwhal OSS capabilities",
-      "portalSurface": "Pilot GET /api/domain/clusters (domain/cluster.ts, cluster.fixtures.ts), 9 additional pure domain modules, and OSS deep-links (tools.ts)",
+      "portalSurface": "Pilot GET /api/domain/clusters (domain/cluster.ts, cluster.fixtures.ts), GET /api/domain/services (domain/service.ts, service.fixtures.ts), 12 additional pure domain modules, and OSS deep-links (tools.ts)",
       "status": "partial",
       "evidencePaths": [
         "portal/docs/domain-api-cluster-fleet.md",
         "portal/src/lib/domain/cluster.ts",
         "portal/src/lib/domain/cluster.fixtures.ts",
         "portal/src/app/api/domain/clusters/route.ts",
+        "portal/docs/domain-api-services.md",
+        "portal/src/lib/domain/service.ts",
+        "portal/src/app/api/domain/services/route.ts",
         "portal/src/lib/tools.ts"
       ],
       "relatedIssues": [
         "#376"
       ],
       "seamChecks": [],
-      "gaps": "No shared DomainEnvelope base, no /api/domain/* routes beyond clusters, zero UI pages consuming /api/domain/*, and no root JSON Schemas for domain projections."
+      "gaps": "/api/domain/* has no Operation route yet (clusters, policies, permissions and services exist), zero UI pages consuming /api/domain/*, and no root JSON Schemas for domain projections."
     },
     {
       "id": "dependency-health-freshness-contract",

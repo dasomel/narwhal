@@ -9,6 +9,8 @@
 
 ## [Unreleased]
 
+- **`portal/scripts/kaniko-build.sh --skip-push`가 Gitea head를 빌드하도록 수정하고, HTTP 000만 재시도하며, `COPY --from` 이미지를 검증 (#362, R449):** 앞선 #362 항목의 `:./` 수정만으로는 `--skip-push`가 동작하지 않았다. push 없이는 스크립트가 모노레포 `HEAD`를 고정하는데, 이 SHA는 Job이 clone하는 Gitea 저장소에 없기 때문이다. 이제 `--skip-push`는 Gitea 기본 브랜치(Job이 clone하는 브랜치) head에서 빌드 SHA를 얻고(`D-KANIKO-SKIP-PUSH-SHA`), 그 SHA 기준으로 Gitea raw-file API에서 `pnpm-lock.yaml`과 `Dockerfile`을 읽으며, 브랜치 누락·40자리 hex가 아닌 SHA·읽기 실패·잘림(curl 비정상 종료, HTTP 200이어도)·일부만 읽힌 경우 fail-closed 처리한다. Gitea API 헬퍼는 HTTP 000(연결 실패)만 최대 3회 재시도하고 4xx/5xx는 재시도하지 않는다. 사전 적용 Dockerfile 검사는 이전 스테이지 이름이나 스테이지 번호가 아닌 `COPY --from=<이미지>`에도 `@sha256:<64 hex>`를 요구한다. `R449`가 세 가지를 모두 고정한다(변이 18건). 스텁 CLI로만 검증했으며 실제 클러스터 빌드는 아니다.
+
 ### 보안
 
 - **production 시작 시 `AUTH_URL` 누락/non-https를 fail-closed로 차단하고 `validateRuntimeConfig`가 non-https `OPENBAO_ADDR`를 표시(`D-PROD-AUTH-URL`, `D-PROD-OPENBAO-HTTPS`, #359):** production에서 `AUTH_URL`이 없거나 `http://`이면 `auth.ts`가 모듈 로드 시 예외를 던진다(`next build` 중에는 건너뜀). `/api/health/status`·`/api/health/ready`는 `AUTH_URL`을 필수로, `AUTH_URL`/`OPENBAO_ADDR`를 https 필수로 보고한다. 배포는 이미 `AUTH_URL=https://portal.<domain>`, `OPENBAO_ADDR=https://openbao.storage.svc.cluster.local:8200`을 설정하므로 배포 구성에는 영향이 없다. **동작 변경:** production에서 `AUTH_URL`이 https가 아니거나 없을 때, 또는 `OPENBAO_ADDR`가 https가 아닐 때 liveness는 200을 유지하지만 `/api/health/ready`가 503을 반환해 파드가 Ready가 되지 않는다. `AUTH_URL`이 잘못되면 `auth.ts`가 첫 import에서 예외를 던져 인증 라우트도 500으로 실패한다.

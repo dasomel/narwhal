@@ -17,7 +17,9 @@
 #   - 이전 Job이 있으면 삭제 후 재생성
 #
 # 사용: ./scripts/kaniko-build.sh [--skip-push]
-#   --skip-push : Gitea push 생략 (소스가 이미 최신 상태일 때 사용)
+#   --skip-push : Gitea push 생략 (소스가 이미 최신 상태일 때 사용).
+#                 빌드 대상은 Gitea ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO} 의 main 브랜치 head 커밋
+#                 (monorepo HEAD 가 아님 — D-KANIKO-SKIP-PUSH-SHA)
 #
 # 환경변수 오버라이드:
 #   DOMAIN=local.narwhal.internal
@@ -28,6 +30,7 @@
 #   GITEA_ADMIN_USER=gitea-admin
 #   GITEA_PORTAL_REPO=narwhal-portal
 #   JOB_TIMEOUT=1200   # seconds (default 20 min)
+#   GITEA_HTTP_RETRY_SLEEP=2  # seconds between Gitea API retries (HTTP 000 only, max 3 attempts)
 #   BUILD_EVIDENCE_PATH  # portal#23 AC; default <repo>/build-evidence/<HARBOR_TAG>.json
 #   SCRIPT_DIR        # auto-detected; override only for testing
 #
@@ -103,6 +106,9 @@ fi
 GITEA_BASE_URL=""
 PF_PID=""
 WORK_DIR=""
+FETCH_DIR=""
+BRANCH_JSON=""
+REPO_JSON=""
 ASKPASS_SCRIPT=""
 
 cleanup_all() {
@@ -113,6 +119,18 @@ cleanup_all() {
   if [[ -n "${WORK_DIR}" && -d "${WORK_DIR}" ]]; then
     rm -rf "${WORK_DIR}"
     WORK_DIR=""
+  fi
+  if [[ -n "${FETCH_DIR}" && -d "${FETCH_DIR}" ]]; then
+    rm -rf "${FETCH_DIR}"
+    FETCH_DIR=""
+  fi
+  if [[ -n "${BRANCH_JSON}" ]]; then
+    rm -f "${BRANCH_JSON}"
+    BRANCH_JSON=""
+  fi
+  if [[ -n "${REPO_JSON}" ]]; then
+    rm -f "${REPO_JSON}"
+    REPO_JSON=""
   fi
   if [[ -n "${ASKPASS_SCRIPT}" && -f "${ASKPASS_SCRIPT}" ]]; then
     rm -f "${ASKPASS_SCRIPT}"
@@ -134,6 +152,38 @@ gitea_curl() {
   printf 'user = "%s"\n' "${creds}" | curl --config - "$@"
 }
 
+# narwhal#362: a connection failure (curl prints HTTP 000) is usually a port-forward or
+# DNS blip, so retry it a bounded number of times. Any real HTTP status (2xx/4xx/5xx) is
+# returned at once — never retried — and 000 after the last attempt is returned as-is so
+# every caller still fails closed. A non-zero curl exit that still printed a status (e.g.
+# rc=18 partial transfer: "200" with a truncated body) is reported as ERR<rc>, never as the
+# status, and is not retried: the body on disk cannot be trusted.
+# Usage: gitea_http <body-out-file> <curl args...>
+GITEA_HTTP_MAX_ATTEMPTS=3
+GITEA_HTTP_RETRY_SLEEP="${GITEA_HTTP_RETRY_SLEEP:-2}"
+if [[ ! "${GITEA_HTTP_RETRY_SLEEP}" =~ ^[0-9]+$ ]]; then
+  red "GITEA_HTTP_RETRY_SLEEP 는 0 이상의 정수(초)여야 합니다: ${GITEA_HTTP_RETRY_SLEEP}"
+  exit 1
+fi
+gitea_http() {
+  local out_file="$1" attempt=1 code rc
+  shift
+  while :; do
+    rc=0
+    code="$(gitea_curl -s -o "${out_file}" -w "%{http_code}" --max-time 10 "$@" 2>/dev/null)" || rc=$?
+    code="${code:-000}"
+    if [[ "${rc}" -ne 0 && "${code}" != "000" ]]; then
+      code="ERR${rc}"
+    fi
+    if [[ "${code}" != "000" || "${attempt}" -ge "${GITEA_HTTP_MAX_ATTEMPTS}" ]]; then
+      printf '%s' "${code}"
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep "${GITEA_HTTP_RETRY_SLEEP}"
+  done
+}
+
 # in-cluster 여부 확인: gitea-http DNS 직접 resolve 시도
 if curl -s --max-time 3 \
     "http://gitea-http.${BUILD_NAMESPACE}.svc.cluster.local:3000/api/healthz" \
@@ -153,10 +203,9 @@ GITEA_API="${GITEA_BASE_URL}/api/v1"
 
 # ---- 5. Gitea repo 생성 (없으면) -------------------------------------------
 info "Gitea 저장소 확인: ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
-REPO_CHECK_HTTP="$(gitea_curl -s -o /dev/null -w "%{http_code}" \
-  "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}" \
-  --max-time 10 2>/dev/null || true)"
-REPO_CHECK_HTTP="${REPO_CHECK_HTTP:-000}"
+REPO_JSON="$(mktemp)"
+REPO_CHECK_HTTP="$(gitea_http "${REPO_JSON}" \
+  "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}")"
 
 if [[ "${REPO_CHECK_HTTP}" == "200" ]]; then
   info "저장소 이미 존재 — 건너뜀"
@@ -168,12 +217,10 @@ elif [[ "${REPO_CHECK_HTTP}" == "404" ]]; then
     private: true,
     auto_init: false
   }')"
-  REPO_CREATE_HTTP="$(gitea_curl -s -o /dev/null -w "%{http_code}" \
+  REPO_CREATE_HTTP="$(gitea_http /dev/null \
     -X POST "${GITEA_API}/user/repos" \
     -H "Content-Type: application/json" \
-    -d "${CREATE_REPO_PAYLOAD}" \
-    --max-time 10 2>/dev/null || true)"
-  REPO_CREATE_HTTP="${REPO_CREATE_HTTP:-000}"
+    -d "${CREATE_REPO_PAYLOAD}")"
   if [[ "${REPO_CREATE_HTTP}" != "201" && "${REPO_CREATE_HTTP}" != "200" && "${REPO_CREATE_HTTP}" != "409" ]]; then
     red "Gitea 저장소 생성 실패 (HTTP ${REPO_CREATE_HTTP})"
     exit 1
@@ -187,6 +234,28 @@ fi
 # ---- 6. narwhal-portal 소스 push -------------------------------------------
 if [[ "${SKIP_PUSH}" == "true" ]]; then
   yellow "[--skip-push] Gitea push 생략"
+  # D-KANIKO-SKIP-PUSH-SHA: with no push there is no throwaway commit, and the monorepo
+  # HEAD does not exist in the Gitea repo the Job clones — pinning it made the Job SHA
+  # check and the lockfile read target a revision Gitea never had. The build target is
+  # therefore the head of the repo's default branch (what the Job clones), read through
+  # the fail-closed gitea_http helper.
+  # Cost: --skip-push builds whatever Gitea holds, not the local tree (that is its
+  # contract). Escape hatch: omit --skip-push to push and build the local tree.
+  GITEA_DEFAULT_BRANCH="$(jq -r '.default_branch // empty' "${REPO_JSON}" 2>/dev/null || true)"
+  if [[ ! "${GITEA_DEFAULT_BRANCH}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    red "Gitea 저장소의 default_branch 를 확인할 수 없습니다: ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
+    red "  --skip-push 없이 실행해 소스를 먼저 push 하세요."
+    exit 1
+  fi
+  BRANCH_JSON="$(mktemp)"
+  BRANCH_HTTP="$(gitea_http "${BRANCH_JSON}" \
+    "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}/branches/${GITEA_DEFAULT_BRANCH}")"
+  if [[ "${BRANCH_HTTP}" != "200" ]]; then
+    red "Gitea ${GITEA_DEFAULT_BRANCH} 브랜치 조회 실패 (HTTP ${BRANCH_HTTP}): ${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}"
+    red "  --skip-push 없이 실행해 소스를 먼저 push 하세요."
+    exit 1
+  fi
+  BUILD_GIT_SHA="$(jq -r '.commit.id // empty' "${BRANCH_JSON}" 2>/dev/null || true)"
 else
   info "narwhal-portal 소스를 Gitea에 push 중..."
 
@@ -226,10 +295,7 @@ EOF
   info "Gitea push 완료"
 fi
 
-if [[ -z "${BUILD_GIT_SHA:-}" ]]; then
-  BUILD_GIT_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || true)"
-fi
-if [[ ! "${BUILD_GIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+if [[ ! "${BUILD_GIT_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
   red "소스의 전체 Git SHA를 확인할 수 없습니다: ${BUILD_GIT_SHA:-empty}"
   exit 1
 fi
@@ -242,16 +308,27 @@ BUILD_EVIDENCE_PATH="${BUILD_EVIDENCE_PATH_OVERRIDE:-${REPO_ROOT}/build-evidence
 
 # portal#23 build-evidence: lockfile hash and Dockerfile base images must match the exact
 # revision the Job builds, never the (possibly dirty) working tree — read the blobs via
-# `git show <sha>:path`. WORK_DIR (the throwaway push commit) is still on disk here;
-# --skip-push has no WORK_DIR and reuses the already-pushed REPO_ROOT revision instead.
+# `git show <sha>:path`. WORK_DIR (the throwaway push commit) is still on disk here.
+# --skip-push has no WORK_DIR: the revision lives only in Gitea (D-KANIKO-SKIP-PUSH-SHA),
+# so read both files from the Gitea raw-file API at ref=<sha>; an unreadable, empty, or
+# truncated read (curl non-zero exit, reported by gitea_http as non-200) fails closed.
 if [[ -n "${WORK_DIR:-}" ]]; then
   LOCKFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
   DOCKERFILE_SHA256="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./Dockerfile" | shasum -a 256 | awk '{print $1}')"
   DOCKERFILE_TEXT="$(git -C "${WORK_DIR}" show "${BUILD_GIT_SHA}:./Dockerfile")"
 else
-  LOCKFILE_SHA256="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:./pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
-  DOCKERFILE_SHA256="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:./Dockerfile" | shasum -a 256 | awk '{print $1}')"
-  DOCKERFILE_TEXT="$(git -C "${REPO_ROOT}" show "${BUILD_GIT_SHA}:./Dockerfile")"
+  FETCH_DIR="$(mktemp -d)"
+  for rel in pnpm-lock.yaml Dockerfile; do
+    RAW_HTTP="$(gitea_http "${FETCH_DIR}/${rel}" \
+      "${GITEA_API}/repos/${GITEA_ADMIN_USER}/${GITEA_PORTAL_REPO}/raw/${rel}?ref=${BUILD_GIT_SHA}")"
+    if [[ "${RAW_HTTP}" != "200" || ! -s "${FETCH_DIR}/${rel}" ]]; then
+      red "Gitea에서 ${rel} 를 읽을 수 없습니다 (HTTP ${RAW_HTTP}, revision ${BUILD_GIT_SHA})"
+      exit 1
+    fi
+  done
+  LOCKFILE_SHA256="$(shasum -a 256 "${FETCH_DIR}/pnpm-lock.yaml" | awk '{print $1}')"
+  DOCKERFILE_SHA256="$(shasum -a 256 "${FETCH_DIR}/Dockerfile" | awk '{print $1}')"
+  DOCKERFILE_TEXT="$(cat "${FETCH_DIR}/Dockerfile")"
 fi
 if [[ ! "${LOCKFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
   red "pnpm-lock.yaml sha256 계산 실패 (revision ${BUILD_GIT_SHA})"
@@ -262,7 +339,7 @@ if [[ ! "${DOCKERFILE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
-# narwhal#362 AC2: verify every external FROM stage in Dockerfile is pinned by @sha256:<64 hex>
+# narwhal#362 AC2: verify every external FROM stage (and COPY --from image) in Dockerfile is pinned by @sha256:<64 hex>
 # and collect the unique base/runtime image refs for build-evidence before touching the cluster.
 BASE_IMAGES_RAW="$(printf '%s\n' "${DOCKERFILE_TEXT}" | awk '
   BEGIN { line = ""; out_n = 0; failed = 0 }
@@ -308,6 +385,24 @@ BASE_IMAGES_RAW="$(printf '%s\n' "${DOCKERFILE_TEXT}" | awk '
         }
       }
       if (stage != "") stages[stage] = 1
+    } else if (tolower(line) ~ /^copy[[:space:]]+/) {
+      # COPY --from=<image> pulls files from an external image just like FROM does, so a
+      # value that is neither a stage defined earlier nor a numeric stage index must be
+      # digest-pinned too.
+      n = split(line, tok)
+      for (idx = 2; idx <= n; idx++) {
+        if (tok[idx] !~ /^--/) break
+        if (tolower(tok[idx]) !~ /^--from=/) continue
+        cref = substr(tok[idx], 8)
+        lcref = tolower(cref)
+        if (lcref in stages || lcref ~ /^[0-9]+$/) continue
+        cn = split(cref, cparts, "@sha256:")
+        if (cn != 2 || cparts[1] == "" || index(cparts[1], "@") > 0 || length(cparts[2]) != 64 || cparts[2] !~ /^[0-9a-f]+$/ || index(cref, "$") > 0) {
+          print "ERROR: unpinned Dockerfile COPY --from image (requires @sha256:<64 hex>): " cref > "/dev/stderr"
+          failed = 1
+          exit 1
+        }
+      }
     }
     line = ""
   }

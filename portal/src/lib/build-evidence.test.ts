@@ -28,9 +28,17 @@ describe("build-evidence: Portal #23 AC build evidence fields", () => {
     expect(buildScript).toContain('signature: {status: "not-signed"}');
   });
 
-  it("computes lockfileSha256 from the built revision via git show, not the working tree", () => {
+  it("computes lockfileSha256 from the built revision in both modes, never the working tree", () => {
+    // Normal mode: the pushed throwaway commit, read via git show.
     expect(buildScript).toMatch(/git -C "\$\{WORK_DIR\}" show "\$\{BUILD_GIT_SHA\}:\.\/pnpm-lock\.yaml" \| shasum -a 256/);
-    expect(buildScript).toMatch(/git -C "\$\{REPO_ROOT\}" show "\$\{BUILD_GIT_SHA\}:\.\/pnpm-lock\.yaml" \| shasum -a 256/);
+    // --skip-push mode: the Gitea default-branch head, read via the raw API pinned to that SHA.
+    expect(buildScript).toContain('/raw/${rel}?ref=${BUILD_GIT_SHA}');
+    expect(buildScript).toMatch(/shasum -a 256 "\$\{FETCH_DIR\}\/pnpm-lock\.yaml"/);
+    // Contract: no lockfile hash may be taken from the working tree or the monorepo checkout.
+    expect(buildScript).not.toMatch(/shasum -a 256 "?\$\{REPO_ROOT\}[^|\n]*pnpm-lock\.yaml/);
+    expect(buildScript).not.toMatch(/shasum -a 256 "?(\.\/|\$PWD\/)?pnpm-lock\.yaml/);
+    expect(buildScript).not.toMatch(/git -C "\$\{REPO_ROOT\}" show/);
+    expect(buildScript.match(/LOCKFILE_SHA256="\$\(/g)).toHaveLength(2);
   });
 
   it("validates lockfileSha256, dockerfileSha256, and Dockerfile FROM digest pins before apply", () => {

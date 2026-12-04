@@ -85,8 +85,8 @@ export interface DoraMetrics {
   // % of deployments with a KNOWN outcome that failed; null when no
   // deployment in the window has outcome evidence (distinct from 0%).
   changeFailureRate: number | null
-  knownOutcomeDeploys: number
-  unknownOutcomeDeploys: number
+  knownOutcomeDeploys: number | null   // null only when dependency.state is "unavailable" (#377)
+  unknownOutcomeDeploys: number | null
   // Prometheus ALERTS firing-episode duration, NOT incident-lifecycle MTTR
   // (no ITSM/incident-command evidence source wired up — see #106).
   mttrMinutes: number | null

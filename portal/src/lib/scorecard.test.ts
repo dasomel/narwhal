@@ -143,7 +143,10 @@ describe("ArgoCD dependency state", () => {
   it("evaluateAll does not cache the empty list built while ArgoCD is unavailable", async () => {
     vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "network" })
 
-    await expect(evaluateAll()).resolves.toEqual([])
+    await expect(evaluateAll()).resolves.toEqual({
+      evals: [],
+      dependency: { state: "unavailable", reason: "network" },
+    })
 
     // (loadRules caches the rules doc itself; only the evaluation list must not be cached)
     expect(cacheSet).not.toHaveBeenCalledWith("scorecard:all:1:", expect.anything(), expect.anything())
@@ -152,8 +155,28 @@ describe("ArgoCD dependency state", () => {
   it("evaluateAll still caches an empty list when ArgoCD answered with no applications", async () => {
     vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "ok" })
 
-    await expect(evaluateAll()).resolves.toEqual([])
+    await expect(evaluateAll()).resolves.toEqual({ evals: [], dependency: { state: "ok" } })
 
     expect(cacheSet).toHaveBeenCalledWith("scorecard:all:1:", [], expect.anything())
+  })
+
+  it("evaluateAll reports unavailable and caches nothing when one per-app lookup was unavailable", async () => {
+    vi.mocked(getArgoAppsResult).mockResolvedValue({
+      apps: [{ metadata: { name: "svc-a" } }, { metadata: { name: "svc-b" } }] as never,
+      state: "ok",
+    })
+    vi.mocked(getArgoAppResult).mockImplementation(async (name: string) =>
+      name === "svc-a"
+        ? { app: { metadata: { name }, spec: {}, status: { sync: { status: "Synced" }, health: { status: "Healthy" } } } as never, state: "ok" }
+        : { app: null, state: "unavailable", reason: "timeout" },
+    )
+
+    global.fetch = vi.fn().mockImplementation(async () => configMapResponse(rulesA))
+
+    const result = await evaluateAll()
+
+    expect(result.evals.map((e) => e.serviceId)).toEqual(["svc-a"])
+    expect(result.dependency).toEqual({ state: "unavailable", reason: "timeout" })
+    expect(cacheSet).not.toHaveBeenCalledWith("scorecard:all:1:", expect.anything(), expect.anything())
   })
 })

@@ -5,7 +5,7 @@ import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import { K8S_POLICY } from "./k8s-client"
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
-import { getArgoAppsResult, getArgoAppResult, type ArgoAppsReason } from "./argocd"
+import { getArgoAppsResult, getArgoAppResult, type ArgoAppsReason, type ArgoDependency } from "./argocd"
 
 const SCORECARD_CM_NAME = process.env.SCORECARD_CONFIGMAP_NAME ?? "narwhal-scorecard-rules"
 const SCORECARD_CM_NS = process.env.SCORECARD_CONFIGMAP_NAMESPACE ?? "devtools"
@@ -419,28 +419,42 @@ export async function evaluateService(serviceId: string): Promise<ScorecardEvalu
   return evaluation
 }
 
+// D-377-SCORECARD-LIST: evaluateAll reports the ArgoCD dependency next to the list.
+// ArgoDependency has no "degraded" state, so a list missing services because a
+// per-app lookup was unavailable is reported as "unavailable" (reason from that
+// lookup, "upstream_error" if untyped). Reason: ok with undercounted totals read as
+// a complete fleet. Cost: callers cannot tell partial from empty by state alone; they
+// still get the evaluated subset. Escape hatch: add "degraded" to ArgoDependency.
+export interface ScorecardListResult {
+  evals: ScorecardEvaluation[]
+  dependency: ArgoDependency
+}
+
 export async function evaluateAll(
   tierFilter?: string,
-): Promise<ScorecardEvaluation[]> {
+): Promise<ScorecardListResult> {
   // See evaluateService: load rules first so rules.version can bust this key
   // when the ConfigMap changes, instead of relying on this cache's own 60s TTL.
   const rules = await loadRules()
   const cacheKey = cacheKeys.scorecardAll(rules.version, tierFilter)
   const cached = await cacheGet<ScorecardEvaluation[]>(cacheKey)
-  if (cached) return cached
+  if (cached) return { evals: cached, dependency: { state: "ok" } }
 
   const argo = await getArgoAppsResult()
   // D-377-NOCACHE: an empty list built while ArgoCD is unavailable is not "no services";
   // return it uncached so the recovery is not hidden for the cache TTL. The list route
   // reports the dependency state next to it.
-  if (argo.state === "unavailable") return []
+  if (argo.state === "unavailable") {
+    return { evals: [], dependency: { state: "unavailable", ...(argo.reason ? { reason: argo.reason } : {}) } }
+  }
   const apps = argo.apps
   const results = await Promise.allSettled(
     apps.map((app) => evaluateService(app.metadata.name)),
   )
-  const sawUnavailable = results.some(
-    (r) => r.status === "rejected" && r.reason instanceof ArgoUnavailableError,
+  const unavailableLookup = results.find(
+    (r): r is PromiseRejectedResult => r.status === "rejected" && r.reason instanceof ArgoUnavailableError,
   )
+  const sawUnavailable = unavailableLookup !== undefined
 
   let evals = results
     .filter((r): r is PromiseFulfilledResult<ScorecardEvaluation> => r.status === "fulfilled")
@@ -451,5 +465,6 @@ export async function evaluateAll(
   }
 
   if (!sawUnavailable) await cacheSet(cacheKey, evals, cacheTtl("scorecardAll"))
-  return evals
+  const reason = (unavailableLookup?.reason as ArgoUnavailableError | undefined)?.reason ?? "upstream_error"
+  return { evals, dependency: sawUnavailable ? { state: "unavailable", reason } : { state: "ok" } }
 }

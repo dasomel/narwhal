@@ -59,3 +59,25 @@ describe("DORA summary and app table rendering", () => {
     }
   })
 })
+
+describe("DORA widget while ArgoCD is unavailable (#377)", () => {
+  it("marks deploy metrics unavailable but still shows MTTR", () => {
+    const down = {
+      ...data,
+      totalDeploys: null,
+      deployFrequency: null,
+      leadTimeHours: null,
+      leadTimeMinutes: null,
+      knownOutcomeDeploys: null,
+      unknownOutcomeDeploys: null,
+      mttrMinutes: 42,
+      perApp: [],
+      dependency: { state: "unavailable" as const, reason: "network" },
+    }
+    vi.mocked(useQuery).mockReturnValue({ data: down, isLoading: false, isError: false, refetch: vi.fn() } as never)
+    const html = renderToStaticMarkup(<LocaleProvider locale="en"><DoraMetricsWidget /></LocaleProvider>)
+
+    expect(html).toContain(">42<")
+    expect(html).not.toContain("0.00")
+  })
+})

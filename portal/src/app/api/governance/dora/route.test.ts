@@ -266,8 +266,24 @@ describe("GET /api/governance/dora — ArgoCD dependency state", () => {
     expect(body.deployFrequency).toBeNull()
     expect(body.totalDeploys).toBeNull()
     expect(body.changeFailureRate).toBeNull()
+    expect(body.knownOutcomeDeploys).toBeNull()
+    expect(body.unknownOutcomeDeploys).toBeNull()
     expect(body.dependency).toEqual({ state: "unavailable", reason: "rejected" })
     expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("still computes MTTR from Prometheus while ArgoCD is unavailable (D-377-DORA-MTTR)", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "network" })
+    const end = Math.floor(Date.now() / 1000)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json({ data: { result: [{ values: [[end - 10800, "1"], [end - 10500, "1"]] }] } }),
+    ))
+
+    const body = await (await GET()).json()
+
+    expect(body.mttrMinutes).toBe(10)
+    expect(body.totalDeploys).toBeNull()
   })
 
   it("keeps numeric zero counts with dependency ok when ArgoCD answered with no applications", async () => {

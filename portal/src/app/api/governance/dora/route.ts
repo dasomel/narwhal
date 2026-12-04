@@ -58,8 +58,9 @@ export interface DoraMetrics {
   // null when no deployment in the window has outcome evidence — distinct
   // from 0%, which means "known outcomes, zero of them failed".
   changeFailureRate: number | null
-  knownOutcomeDeploys: number
-  unknownOutcomeDeploys: number
+  // #377: null with dependency.state "unavailable" (no deploy list to classify), never 0.
+  knownOutcomeDeploys: number | null
+  unknownOutcomeDeploys: number | null
   // mttrMinutes is derived from Prometheus ALERTS firing-episode duration,
   // NOT from an incident-lifecycle (start/ack/recovery-verification) model —
   // no ITSM/incident-command evidence source is wired up yet (see #106).
@@ -160,7 +161,9 @@ export async function GET() {
     // D-377-DORA: ArgoCD unreadable means the deploy history is unknown, not empty. The
     // degraded value carries null counts plus the dependency state and is never cached
     // (D-377-NOCACHE). Reason: a 0 deploys/day card read as a healthy-but-idle platform.
-    // Cost: the MTTR query is skipped during an outage. Escape hatch: query it here.
+    // D-377-DORA-MTTR: MTTR comes from Prometheus/Alertmanager, not ArgoCD, so it is still
+    // computed during an outage and the widget shows it beside the unavailable deploy
+    // metrics. Cost: one extra Prometheus query on the degraded path (5s budget, no retry).
     if (argo.state === "unavailable") {
       const nowIso = new Date().toISOString()
       const degraded: DoraMetrics = {
@@ -171,9 +174,9 @@ export async function GET() {
         leadTimeHours: null,
         leadTimeMinutes: null,
         changeFailureRate: null,
-        knownOutcomeDeploys: 0,
-        unknownOutcomeDeploys: 0,
-        mttrMinutes: null,
+        knownOutcomeDeploys: null,
+        unknownOutcomeDeploys: null,
+        mttrMinutes: await getMttrMinutes(Date.now() - 7 * 24 * 60 * 60 * 1000),
         mttrSource: "alert-episode-duration",
         evidenceWindow: { start: nowIso, end: nowIso },
         dailyDeploys: [],

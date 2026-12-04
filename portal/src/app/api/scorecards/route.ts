@@ -21,7 +21,8 @@ export interface ScorecardListResponse {
   // incomplete rather than a clean pass/fail signal.
   servicesWithIncompleteEvidence: number
   tierCounts: { gold: number; silver: number; bronze: number; none: number }
-  // #377: "unavailable" means ArgoCD could not be read, so an empty services list is not "no services".
+  // #377: "unavailable" means ArgoCD could not be read (or a per-app lookup failed, so
+  // services may be missing); an empty or short services list is then not "no services".
   dependency: ArgoDependency
   services: Array<{
     id: string
@@ -66,12 +67,17 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [argoResult, evals, scope] = await Promise.all([
+    const [argoResult, evaluated, scope] = await Promise.all([
       getArgoAppsResult(),
       evaluateAll(tierFilter),
       getEffectiveScope(gate.session),
     ])
 
+    const evals = evaluated.evals
+    // D-377-SCORECARD-LIST: unavailable if either the list read or any per-app lookup
+    // was unavailable; the list read's reason wins when both are.
+    const dependency: ArgoDependency =
+      argoResult.state === "unavailable" ? { state: "unavailable", ...(argoResult.reason ? { reason: argoResult.reason } : {}) } : evaluated.dependency
     const apps = argoResult.apps
     const serviceMap = new Map(apps.map((a) => [a.metadata.name, appToCatalogService(a)]))
 
@@ -119,7 +125,7 @@ export async function GET(req: NextRequest) {
       totalServices: services.length,
       servicesWithIncompleteEvidence: services.filter((s) => !s.evaluationComplete).length,
       tierCounts,
-      dependency: { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) },
+      dependency,
       services,
     }
 

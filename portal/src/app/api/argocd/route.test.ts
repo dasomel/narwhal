@@ -5,7 +5,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
@@ -13,7 +13,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { auth } = await import("@/lib/auth")
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
 
@@ -38,7 +38,7 @@ const frontendApp = fakeApp("frontend-app", "apps", "frontend-app")
 
 beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp])
+  vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
 })
 
 describe("GET /api/argocd — scope enforcement", () => {
@@ -61,6 +61,28 @@ describe("GET /api/argocd — scope enforcement", () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.apps.map((app: { name: string }) => app.name)).toEqual(["platform-app"])
+  })
+
+  it("reports ok dependency with real counts when ArgoCD is readable", async () => {
+    vi.mocked(auth).mockResolvedValue(frontendTeamSession as never)
+
+    const body = await (await GET()).json()
+
+    expect(body.dependency).toEqual({ state: "ok" })
+  })
+
+  it("does not read as a healthy zero-app summary when ArgoCD is unavailable (#377)", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "rejected" })
+
+    const res = await GET()
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.dependency).toEqual({ state: "unavailable", reason: "rejected" })
+    expect(body.summary).toEqual({ total: null, synced: null, outOfSync: null, degraded: null })
+    expect(body.apps).toEqual([])
+    expect(JSON.stringify(body)).not.toMatch(/token|bearer|secret/i)
   })
 
   it("401s an unauthenticated caller", async () => {

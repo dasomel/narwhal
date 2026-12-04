@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoApps } from "@/lib/argocd"
+import { getArgoAppsResult } from "@/lib/argocd"
 import { getAlerts } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -173,7 +173,7 @@ function appToIncident(app: ArgoCDApp, severity: "warning" | "critical"): HeroIn
 // ---------------------------------------------------------------------------
 
 function buildScopedEvents(
-  rawApps: Awaited<ReturnType<typeof getArgoApps>>,
+  rawApps: Awaited<ReturnType<typeof getArgoAppsResult>>["apps"],
   alerts: MyAppsAlert[],
   scope: EffectiveScope
 ): TimelineEvent[] {
@@ -310,11 +310,16 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
   try {
     // Fan out in parallel
     const [rawAppsResult, rawAlertsResult] = await Promise.allSettled([
-      getArgoApps(),
+      getArgoAppsResult(),
       getAlerts(),
     ])
 
-    const rawApps = rawAppsResult.status === "fulfilled" ? rawAppsResult.value : []
+    const argoResult = rawAppsResult.status === "fulfilled" ? rawAppsResult.value : null
+    const rawApps = argoResult?.apps ?? []
+    // D-377-ARGO-RESULT: surface the ArgoCD state so an empty scopedApps is not read as "no apps".
+    const argocdState: { state: "ok" | "unavailable"; reason?: string } = argoResult
+      ? { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) }
+      : { state: "unavailable", reason: "upstream_error" }
     const rawAlerts = rawAlertsResult.status === "fulfilled" ? rawAlertsResult.value : []
 
     // Filter apps to scope
@@ -362,9 +367,11 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
       scopedEvents,
       hero,
       generatedAt: new Date().toISOString(),
+      dependencies: { argocd: argocdState },
     }
 
-    await cacheSet(cacheKey, response, cacheTtl("myApps"))
+    // Do not pin an outage for the cache TTL (the next request should retry ArgoCD).
+    if (argocdState.state === "ok") await cacheSet(cacheKey, response, cacheTtl("myApps"))
     return withScopeHeader(NextResponse.json(response), scope)
   } catch (err) {
     console.error("[api/my-apps]", err)

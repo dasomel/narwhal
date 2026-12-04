@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getArgoApps, appToCatalogService } from "@/lib/argocd"
+import { getArgoAppsResult, appToCatalogService } from "@/lib/argocd"
 import { evaluateAll, loadRules } from "@/lib/scorecard"
 import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
 
@@ -21,6 +21,8 @@ export interface ScorecardListResponse {
   // incomplete rather than a clean pass/fail signal.
   servicesWithIncompleteEvidence: number
   tierCounts: { gold: number; silver: number; bronze: number; none: number }
+  // #377: "unavailable" means ArgoCD could not be read, so an empty services list is not "no services".
+  dependency: { state: "ok" | "unavailable"; reason?: string }
   services: Array<{
     id: string
     name: string
@@ -64,12 +66,13 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [apps, evals, scope] = await Promise.all([
-      getArgoApps(),
+    const [argoResult, evals, scope] = await Promise.all([
+      getArgoAppsResult(),
       evaluateAll(tierFilter),
       getEffectiveScope(gate.session),
     ])
 
+    const apps = argoResult.apps
     const serviceMap = new Map(apps.map((a) => [a.metadata.name, appToCatalogService(a)]))
 
     // portal#31: this endpoint returned every service's scorecard to any
@@ -116,6 +119,7 @@ export async function GET(req: NextRequest) {
       totalServices: services.length,
       servicesWithIncompleteEvidence: services.filter((s) => !s.evaluationComplete).length,
       tierCounts,
+      dependency: { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) },
       services,
     }
 

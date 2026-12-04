@@ -19,6 +19,8 @@ export interface MyAppsResponse {
     incidents: HeroIncident[]
   }
   generatedAt: string
+  /** #377: ArgoCD read state; "unavailable" means an empty scopedApps is not evidence of no apps. */
+  dependencies?: { argocd: { state: "ok" | "unavailable"; reason?: string } }
 }
 
 export interface MyAppsAlert {

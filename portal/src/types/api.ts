@@ -21,6 +21,8 @@ export interface HeroResponse {
     subtitle: string       // fact line
   }
   generatedAt: string      // ISO8601
+  /** #377: ArgoCD read state; "unavailable" means the app-derived signals above are not evidence of health. */
+  dependencies?: { argocd: { state: "ok" | "unavailable"; reason?: string } }
 }
 
 export interface HeroIncident {
@@ -43,9 +45,12 @@ export interface HeroAction {
   mutationBody: Record<string, unknown> | null  // POST body; client spreads as-is
 }
 
+// D-377-ARGO-RESULT: summary counts are null (not 0) when ArgoCD could not be read,
+// so an outage never renders as a healthy zero-app inventory.
 export interface ArgoCDResponse {
-  summary: { synced: number; outOfSync: number; degraded: number; total: number }
+  summary: { synced: number | null; outOfSync: number | null; degraded: number | null; total: number | null }
   apps: ArgoCDApp[]
+  dependency: { state: "ok" | "unavailable"; reason?: string }
 }
 
 export interface ArgoCDApp {

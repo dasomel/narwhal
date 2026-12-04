@@ -1,7 +1,7 @@
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
 import { getAlerts } from "./alertmanager"
-import { getArgoApps } from "./argocd"
+import { getArgoAppsResult } from "./argocd"
 import { getClusterMetrics } from "./prometheus"
 import { getK8sApiServer } from "./config"
 import { getK8sBearerToken } from "./k8s-token"
@@ -255,13 +255,17 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   const [alertsResult, appsResult, metricsResult, pressureResult] =
     await Promise.allSettled([
       getAlerts(),
-      getArgoApps(),
+      getArgoAppsResult(),
       getClusterMetrics(),
       scope.all ? getNodePressureNodes() : Promise.resolve([]),
     ])
 
   const rawAlerts = alertsResult.status === "fulfilled" ? alertsResult.value : []
-  const rawApps = appsResult.status === "fulfilled" ? appsResult.value : []
+  const argoResult = appsResult.status === "fulfilled" ? appsResult.value : null
+  const rawApps = argoResult?.apps ?? []
+  const argocdState: { state: "ok" | "unavailable"; reason?: string } = argoResult
+    ? { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) }
+    : { state: "unavailable", reason: "upstream_error" }
   const alerts = rawAlerts.filter((a) => alertVisible(a.labels, scope))
   const apps = rawApps.filter((a) =>
     appVisible(
@@ -370,6 +374,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
     incidentTotalCount,
     copy: { title, subtitle },
     generatedAt: new Date().toISOString(),
+    dependencies: { argocd: argocdState },
   }
 }
 

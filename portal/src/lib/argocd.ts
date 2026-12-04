@@ -2,7 +2,8 @@ import { cacheDel, cacheGet, cacheSet } from "./valkey"
 import { getUserScope, type OwnershipMismatch } from "./role-filter"
 import { getEffectiveScope, namespaceVisible } from "./scope"
 import { getDependencyUrl, isProduction } from "./config"
-import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy } from "./http-client"
+import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, HttpClientError } from "./http-client"
+import type { DependencyState } from "./dependency-health"
 
 function argocdUrl(): string {
   return getDependencyUrl("ARGOCD_URL", "http://localhost:8080")
@@ -133,15 +134,40 @@ export async function getArgoAppsOrThrow(): Promise<ArgoApp[]> {
 // D-382-5: this contract is kept in slice 2; the OSS Updates `argocd` field therefore
 // still has no credential state (open for #382).
 export async function getArgoApps(): Promise<ArgoApp[]> {
+  return (await getArgoAppsResult()).apps
+}
+
+// D-377-ARGO-RESULT: a read that cannot reach ArgoCD must not look like an empty
+// inventory. getArgoAppsResult carries the dependency state next to the apps so the
+// summary/hero/scorecard consumers can say "unavailable" instead of a healthy 0.
+// Reason: getArgoApps() collapsed credential and transport failures into [] (false
+// green, #377). Cost: one more export; getArgoApps() keeps its non-throwing contract
+// (D-382-5) as a thin wrapper, so untouched callers change nothing. Credential
+// failures map to "unavailable" (not "unauthorized") on purpose: the caller sees the
+// data as not obtainable, and the typed `reason` (missing|empty|rejected) says why.
+// `reason` is only a typed credential reason or an HttpClientError kind, never a
+// message body, URL or credential value. Escape hatch: callers needing the throw use
+// getArgoAppsOrThrow.
+export interface ArgoAppsResult {
+  apps: ArgoApp[]
+  state: Extract<DependencyState, "ok" | "unavailable">
+  reason?: string
+}
+
+export async function getArgoAppsResult(): Promise<ArgoAppsResult> {
   try {
-    return await loadArgoApps()
+    return { apps: await loadArgoApps(), state: "ok" }
   } catch (err) {
     if (err instanceof ArgoCDCredentialError) {
       console.error("[argocd] credential rejected/missing — check ARGOCD_TOKEN", err.message)
-      return []
+      return { apps: [], state: "unavailable", reason: err.reason }
     }
     console.warn("[argocd] Connection failed, returning empty:", (err as Error).message)
-    return []
+    return {
+      apps: [],
+      state: "unavailable",
+      reason: err instanceof HttpClientError ? err.kind : "upstream_error",
+    }
   }
 }
 

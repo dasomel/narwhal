@@ -52,6 +52,63 @@ describe("parseK8sAuditEvent", () => {
     expect(r.record.impersonatedUser).toBeUndefined()
   })
 
+  it("emits exactly the documented key set and never user.extra/uid", () => {
+    const canary = "CANARY-credential-9f3a"
+    const e = valid() as Record<string, unknown>
+    e.user = { username: "alice", groups: ["g"], uid: canary, extra: { token: [canary] } }
+    e.impersonatedUser = { username: "bob", extra: { token: [canary] } }
+    const r = parseK8sAuditEvent(e)
+    if (!r.ok) throw new Error("expected ok")
+    expect(Object.keys(r.record).sort()).toEqual(
+      [
+        "annotations", "auditID", "evidenceKind", "impersonatedUser", "level", "objectRef", "provenance",
+        "requestReceivedTimestamp", "requestURI", "responseStatusCode", "sourceIPs", "stage", "stageTimestamp",
+        "user", "userAgent", "verb",
+      ].sort(),
+    )
+    expect(Object.keys(r.record.user).sort()).toEqual(["groups", "username"])
+    expect(Object.keys(r.record.impersonatedUser as object).sort()).toEqual(["groups", "username"])
+    expect(JSON.stringify(r.record)).not.toContain(canary)
+  })
+
+  it("omits objectRef when it has no allowlisted fields", () => {
+    const e = valid() as Record<string, unknown>
+    e.objectRef = { uid: "x", resourceVersion: "1" }
+    const r = parseK8sAuditEvent(e)
+    if (!r.ok) throw new Error("expected ok")
+    expect(r.record).not.toHaveProperty("objectRef")
+  })
+
+  it("requires strict RFC3339 timestamps", () => {
+    expect(reject((e) => { e.requestReceivedTimestamp = "2026" })).toBe("invalid requestReceivedTimestamp")
+    expect(reject((e) => { e.stageTimestamp = "2026-12-01" })).toBe("invalid stageTimestamp")
+    expect(reject((e) => { e.stageTimestamp = "2026-13-45T10:00:00Z" })).toBe("invalid stageTimestamp")
+    const e = valid() as Record<string, unknown>
+    e.requestReceivedTimestamp = "2026-12-01T10:00:00.123456Z"
+    e.stageTimestamp = "2026-12-01T19:00:00+09:00"
+    expect(parseK8sAuditEvent(e).ok).toBe(true)
+  })
+
+  it("rejects a whitespace-only username, including the impersonated one", () => {
+    expect(reject((e) => { e.user = { username: "   " } })).toBe("missing user.username")
+    expect(reject((e) => { e.impersonatedUser = { username: "\t " } })).toBe("missing impersonatedUser.username")
+  })
+
+  it("reads own properties only", () => {
+    const proto = { apiVersion: "audit.k8s.io/v1", kind: "Event", auditID: "a", stage: "ResponseComplete", verb: "get", user: { username: "u" } }
+    const inherited = Object.create(proto) as Record<string, unknown>
+    expect(parseK8sAuditEvent(inherited)).toEqual({ ok: false, reason: "wrong apiVersion" })
+    const e = valid() as Record<string, unknown>
+    e.user = Object.create({ username: "inherited" })
+    expect(parseK8sAuditEvent(e)).toEqual({ ok: false, reason: "missing user.username" })
+  })
+
+  it("turns a throwing getter into unreadable instead of throwing", () => {
+    const e = valid() as Record<string, unknown>
+    Object.defineProperty(e, "verb", { enumerable: true, get() { throw new Error("boom") } })
+    expect(parseK8sAuditEvent(e)).toEqual({ ok: false, reason: "unreadable" })
+  })
+
   it("keeps only the two allowlisted annotations", () => {
     const r = parseK8sAuditEvent(valid())
     if (!r.ok) throw new Error("expected ok")
@@ -162,6 +219,17 @@ describe("parseK8sAuditLog", () => {
     const out = parseK8sAuditLog(long + "\n" + JSON.stringify(valid()))
     expect(out.records).toHaveLength(1)
     expect(out.rejected).toEqual([{ line: 1, reason: "line too long" }])
+  })
+
+  it("accepts a CRLF line of exactly maxLineLength chars and rejects one more", () => {
+    const base = JSON.stringify({ ...valid(), pad: "" })
+    const exact = JSON.stringify({ ...valid(), pad: "x".repeat(K8S_AUDIT_LIMITS.maxLineLength - base.length) })
+    expect(exact).toHaveLength(K8S_AUDIT_LIMITS.maxLineLength)
+    const ok = parseK8sAuditLog(exact + "\r\n")
+    expect(ok.records).toHaveLength(1)
+    expect(ok.rejected).toEqual([])
+    const over = parseK8sAuditLog(exact.replace('"pad":"', '"pad":"x') + "\r\n")
+    expect(over.rejected).toEqual([{ line: 1, reason: "line too long" }])
   })
 
   it("caps the number of lines and stops", () => {

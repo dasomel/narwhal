@@ -13,6 +13,19 @@
 //   data. Only an explicit allowlist of fields is copied.
 // - Over-cap strings and arrays are rejected, not truncated: a truncated
 //   username or auditID would silently become a different identity.
+// - Only own properties are read (a prototype-polluted or inherited field is
+//   not evidence), and a throwing getter becomes `{ ok: false, reason: "unreadable" }`.
+// - A whitespace-only username is as missing as an empty one.
+// - Timestamps must be strict RFC3339 (a bare "2026" parses in Date.parse but is not one).
+//
+// Caller contract (the ingest slice, not this module, must enforce these):
+// - `parseK8sAuditLog` past the line-count cap returns the first N records plus
+//   ONE "too many lines" rejection; callers must check `rejected`, not just `records`.
+// - There is no total byte cap here (only per-line); the ingest slice must cap
+//   the whole input before calling.
+// - The kube-apiserver webhook backend POSTs an `audit.k8s.io/v1` EventList
+//   (kind "EventList", events in `items`); the ingest slice must unwrap `items`
+//   and parse each Event, since `parseK8sAuditEvent` rejects the list itself.
 
 export const AUDIT_API_VERSION = "audit.k8s.io/v1"
 export const AUDIT_KIND = "Event"
@@ -25,6 +38,8 @@ export const K8S_AUDIT_LIMITS = {
   maxAnnotationValue: 1024,
   maxGroups: 64,
   maxSourceIps: 16,
+  maxSourceIpLength: 64, // one sourceIPs entry (IPv6 with zone fits)
+  maxTimestamp: 64, // RFC3339 with 9 fractional digits is 35 chars
   /** JSON-lines: longest accepted line (an event with bodies can be large; bodies are dropped after parse). */
   maxLineLength: 1024 * 1024,
   /** JSON-lines: most non-empty lines parsed from one input. */
@@ -74,20 +89,23 @@ export interface K8sAuditLogResult {
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
 
+/** Own-property read only: inherited fields are not evidence (D-357-AUDIT-PARSER). */
+const get = (o: Obj, key: string): unknown => (Object.hasOwn(o, key) ? o[key] : undefined)
+
 class Reject extends Error {}
 const fail = (reason: string): never => {
   throw new Reject(reason)
 }
 
 function reqString(o: Obj, key: string, label: string, max: number = K8S_AUDIT_LIMITS.maxShortString): string {
-  const v = o[key]
-  if (typeof v !== "string" || v === "") return fail(`missing ${label}`)
+  const v = get(o, key)
+  if (typeof v !== "string" || v.trim() === "") return fail(`missing ${label}`)
   if (v.length > max) return fail(`${label} too long`)
   return v
 }
 
 function optString(o: Obj, key: string, label: string, max: number = K8S_AUDIT_LIMITS.maxShortString): string | undefined {
-  const v = o[key]
+  const v = get(o, key)
   if (v === undefined || v === null || v === "") return undefined
   if (typeof v !== "string") return fail(`invalid ${label}`)
   if (v.length > max) return fail(`${label} too long`)
@@ -105,9 +123,11 @@ function stringArray(v: unknown, label: string, maxItems: number, maxLen: number
   })
 }
 
+const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/
+
 function timestamp(o: Obj, key: string): string | undefined {
-  const v = optString(o, key, key, 64)
-  if (v !== undefined && Number.isNaN(Date.parse(v))) return fail(`invalid ${key}`)
+  const v = optString(o, key, key, K8S_AUDIT_LIMITS.maxTimestamp)
+  if (v !== undefined && (!RFC3339.test(v) || Number.isNaN(Date.parse(v)))) return fail(`invalid ${key}`)
   return v
 }
 
@@ -116,20 +136,20 @@ function userInfo(v: unknown, label: string, required: boolean): { username: str
   if (!isObj(v)) return fail(`invalid ${label}`)
   return {
     username: reqString(v, "username", `${label}.username`),
-    groups: stringArray(v.groups, `${label}.groups`, K8S_AUDIT_LIMITS.maxGroups, K8S_AUDIT_LIMITS.maxShortString),
+    groups: stringArray(get(v, "groups"), `${label}.groups`, K8S_AUDIT_LIMITS.maxGroups, K8S_AUDIT_LIMITS.maxShortString),
   }
 }
 
 function build(input: unknown): K8sAuditRecord {
   if (!isObj(input)) return fail("not an object")
-  if (input.apiVersion !== AUDIT_API_VERSION) return fail("wrong apiVersion")
-  if (input.kind !== AUDIT_KIND) return fail("wrong kind")
+  if (get(input, "apiVersion") !== AUDIT_API_VERSION) return fail("wrong apiVersion")
+  if (get(input, "kind") !== AUDIT_KIND) return fail("wrong kind")
 
   const auditID = reqString(input, "auditID", "auditID")
   const stage = reqString(input, "stage", "stage")
   if (!(STAGES as readonly string[]).includes(stage)) return fail("invalid stage")
   const verb = reqString(input, "verb", "verb")
-  const user = userInfo(input.user, "user", true) as { username: string; groups: string[] }
+  const user = userInfo(get(input, "user"), "user", true) as { username: string; groups: string[] }
 
   const level = optString(input, "level", "level")
   if (level !== undefined && !(LEVELS as readonly string[]).includes(level)) return fail("invalid level")
@@ -141,35 +161,37 @@ function build(input: unknown): K8sAuditRecord {
     stage: stage as K8sAuditStage,
     verb,
     user,
-    sourceIPs: stringArray(input.sourceIPs, "sourceIPs", K8S_AUDIT_LIMITS.maxSourceIps, 64),
+    sourceIPs: stringArray(get(input, "sourceIPs"), "sourceIPs", K8S_AUDIT_LIMITS.maxSourceIps, K8S_AUDIT_LIMITS.maxSourceIpLength),
     annotations: {},
   }
   if (level !== undefined) record.level = level as K8sAuditLevel
   const requestURI = optString(input, "requestURI", "requestURI", K8S_AUDIT_LIMITS.maxRequestUri)
   if (requestURI !== undefined) record.requestURI = requestURI
-  const impersonated = userInfo(input.impersonatedUser, "impersonatedUser", false)
+  const impersonated = userInfo(get(input, "impersonatedUser"), "impersonatedUser", false)
   if (impersonated) record.impersonatedUser = impersonated
   const userAgent = optString(input, "userAgent", "userAgent", K8S_AUDIT_LIMITS.maxUserAgent)
   if (userAgent !== undefined) record.userAgent = userAgent
 
-  if (input.objectRef !== undefined && input.objectRef !== null) {
-    if (!isObj(input.objectRef)) return fail("invalid objectRef")
+  const objectRef = get(input, "objectRef")
+  if (objectRef !== undefined && objectRef !== null) {
+    if (!isObj(objectRef)) return fail("invalid objectRef")
     const ref: NonNullable<K8sAuditRecord["objectRef"]> = {}
     for (const k of ["resource", "namespace", "name", "apiGroup", "apiVersion", "subresource"] as const) {
-      const v = optString(input.objectRef, k, `objectRef.${k}`)
+      const v = optString(objectRef, k, `objectRef.${k}`)
       if (v !== undefined) ref[k] = v
     }
-    record.objectRef = ref
+    if (Object.keys(ref).length > 0) record.objectRef = ref
   }
 
-  const status = input.responseStatus
+  const status = get(input, "responseStatus")
   if (status !== undefined && status !== null) {
     if (!isObj(status)) return fail("invalid responseStatus")
-    if (status.code !== undefined) {
-      if (typeof status.code !== "number" || !Number.isInteger(status.code) || status.code < 100 || status.code > 599) {
+    const code = get(status, "code")
+    if (code !== undefined) {
+      if (typeof code !== "number" || !Number.isInteger(code) || code < 100 || code > 599) {
         return fail("invalid responseStatus.code")
       }
-      record.responseStatusCode = status.code
+      record.responseStatusCode = code
     }
   }
 
@@ -178,11 +200,11 @@ function build(input: unknown): K8sAuditRecord {
   const staged = timestamp(input, "stageTimestamp")
   if (staged !== undefined) record.stageTimestamp = staged
 
-  const ann = input.annotations
+  const ann = get(input, "annotations")
   if (ann !== undefined && ann !== null) {
     if (!isObj(ann)) return fail("invalid annotations")
     for (const k of ANNOTATION_ALLOWLIST) {
-      const v = ann[k]
+      const v = get(ann, k)
       if (v === undefined) continue
       if (typeof v !== "string") return fail("invalid annotations")
       if (v.length > K8S_AUDIT_LIMITS.maxAnnotationValue) return fail("annotation too long")
@@ -198,7 +220,7 @@ export function parseK8sAuditEvent(input: unknown): K8sAuditParseResult {
     return { ok: true, record: build(input) }
   } catch (err) {
     if (err instanceof Reject) return { ok: false, reason: err.message }
-    throw err
+    return { ok: false, reason: "unreadable" } // throwing getter / Proxy trap
   }
 }
 

@@ -44,7 +44,10 @@
         "sample": [],
         "sampleTruncated": false,
         "exceptionsTotal": null,
-        "exceptionsActive": null
+        "exceptionsActive": null,
+        "exceptionsUnsafe": null,
+        "exceptionsUnsafeReasons": [],
+        "exceptionsCovered": null
       }
     }
   ]

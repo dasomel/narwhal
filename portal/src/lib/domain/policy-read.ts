@@ -76,6 +76,12 @@ export interface PolicyEvidenceDomain {
   exceptionsTotal: number | null
   /** Of those, the ones the default-deny evaluator accepts. */
   exceptionsActive: number | null
+  /** Of those, the ones with an unsafe scope (cluster-wide, namespaceSelector, glob): never active. */
+  exceptionsUnsafe: number | null
+  exceptionsUnsafeReasons: string[]
+  /** true when the active exceptions cover every rule in every violating namespace (state "exception");
+   * false with exceptionsActive > 0 is a partial exception that does not mask the violation state. */
+  exceptionsCovered: boolean | null
 }
 
 export interface PolicyDomainObject {
@@ -86,7 +92,8 @@ export interface PolicyDomainObject {
   enforcement: PolicyEnforcement
   ready: boolean
   state: PolicyState
-  evidence: PolicyEvidenceDomain
+  /** Optional in the 1.0 contract so the field is additive for older producers/consumers; this producer always sets it. */
+  evidence?: PolicyEvidenceDomain
   ruleCount: number
   title: string | null
   description: string | null
@@ -114,6 +121,7 @@ export function projectPolicyDomain(
     status: "unavailable", driftChecked: false,
     pass: null, fail: null, warn: null, error: null, skip: null,
     rules: [], sample: [], sampleTruncated: false, exceptionsTotal: null, exceptionsActive: null,
+    exceptionsUnsafe: null, exceptionsUnsafeReasons: [], exceptionsCovered: null,
   }
   let violationCount: number | null = null
   let exception = null
@@ -121,8 +129,16 @@ export function projectPolicyDomain(
   if (source) {
     const violations: PolicyViolationEvidence | null = source.reports === null
       ? null
-      : (reports?.get(id) ?? { pass: 0, fail: 0, warn: 0, error: 0, skip: 0, rules: [], sample: [], sampleTruncated: false })
-    const evaluated = evaluateExceptionsForPolicy({ name: policy.name, namespace: policy.namespace }, source.exceptions, now)
+      : (reports?.get(id) ?? { pass: 0, fail: 0, warn: 0, error: 0, skip: 0, rules: [], sample: [], sampleTruncated: false, violationScopes: new Map() })
+    // D-EXCEPTION-TARGET (#365): activeException is set only when the exceptions cover every rule in every
+    // violating namespace; a partial one leaves the violation state in charge (see policy-evidence.ts).
+    const evaluated = evaluateExceptionsForPolicy(
+      { name: policy.name, namespace: policy.namespace, ruleNames: policy.rules.map((r) => r.name) },
+      source.exceptions,
+      now,
+      violations?.violationScopes,
+      source.truncated,
+    )
     exception = evaluated.activeException?.exception ?? null
     // A cluster policy has no namespace of its own: evaluate it for the namespace its active exception covers.
     if (evaluated.activeException) targetNamespace = evaluated.activeException.namespace
@@ -144,6 +160,9 @@ export function projectPolicyDomain(
       sampleTruncated: violations?.sampleTruncated ?? false,
       exceptionsTotal: evaluated.exceptions.total,
       exceptionsActive: evaluated.exceptions.active,
+      exceptionsUnsafe: evaluated.exceptions.unsafe,
+      exceptionsUnsafeReasons: evaluated.exceptions.unsafeReasons,
+      exceptionsCovered: evaluated.exceptions.covered,
     }
   }
   const state = classifyPolicyState(
@@ -189,12 +208,18 @@ export function projectPoliciesForScope(
   source: KyvernoPolicyEvidenceSource | null = null,
 ): PolicyDomainObject[] {
   const reports = source?.reports ? aggregatePolicyReports(source.reports) : null
+  // D-EXCEPTION-COUNT-SCOPE (#365): a non-admin's exception counts/evaluation only see exceptions in the
+  // caller's own namespaces, so exceptionsTotal does not disclose other tenants' exception objects.
+  // Cost: a foreign exception that would cover a team policy is not counted. Escape hatch: cluster-admin.
+  const scoped = source && !scope.all
+    ? { ...source, exceptions: source.exceptions.filter((e) => e.metadata?.namespace !== undefined && scope.namespaces.has(e.metadata.namespace)) }
+    : source
   // D-SAMPLE-SCOPE (#365): defense in depth, a sampled resource outside the caller's scope is dropped
   // even though non-admins already only receive their own namespaced policies. Cost: none today.
   const sampleVisible = (ns: string | null) => scope.all || (ns !== null && scope.namespaces.has(ns))
   return policies
     .filter((p) => scope.all || (p.scope === "namespace" && p.namespace !== null && scope.namespaces.has(p.namespace)))
-    .map((p) => projectPolicyDomain(p, now, source, reports, sampleVisible))
+    .map((p) => projectPolicyDomain(p, now, scoped, reports, sampleVisible))
 }
 
 const FIXTURE_BASE: Pick<KyvernoPolicy, "background" | "validationFailureAction" | "ready" | "rulesCount" | "rules"> = {

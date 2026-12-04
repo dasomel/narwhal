@@ -161,7 +161,7 @@ describe("GET /api/domain/policies", () => {
     expect(body.items.map((i: { id: string }) => i.id)).toEqual(["team-b/team-b-pol"])
     expect(body.freshness.source).not.toBe("cache")
     const keys = vi.mocked(cacheSet).mock.calls.map((c) => c[0])
-    expect(keys).toEqual(["domain:policies:v1:fp-team-a", "domain:policies:v1:fp-team-b"])
+    expect(keys).toEqual(["domain:policies:v2:fp-team-a", "domain:policies:v2:fp-team-b"])
   })
 
   it("serves a repeat request from cache with cache freshness", async () => {
@@ -216,7 +216,14 @@ describe("GET /api/domain/policies", () => {
       expect(item.state).toBe("unknown")
       expect(item.evidence).toMatchObject({ status: "unavailable", fail: null, pass: null })
     }
-    expect(cacheSet).not.toHaveBeenCalled()
+    // D-PARTIAL-CACHE: cached for 10 s only (never the 30 s full TTL), and the hit stays partial, so a 403 is not re-listed per request.
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(cacheSet).mock.calls[0][2]).toBe(10)
+    const hit = await (await get()).json()
+    expect(hit.freshness.source).toBe("cache")
+    expect(hit.capability).toMatchObject({ status: "partial", source: "cache", detail: "policy violation evidence could not be read" })
+    expect(hit.degraded).toBe(true)
+    expect(getKyvernoPolicyEvidence).toHaveBeenCalledTimes(1)
   })
 
   it("a not-installed PolicyReport API is partial with status not-installed and unknown state", async () => {
@@ -226,15 +233,28 @@ describe("GET /api/domain/policies", () => {
     expect(body.capability.status).toBe("partial")
     expect(body.capability.detail).toContain("not installed")
     for (const item of body.items) expect(item).toMatchObject({ state: "unknown", evidence: { status: "not-installed", fail: null } })
-    expect(cacheSet).not.toHaveBeenCalled()
+    expect(vi.mocked(cacheSet).mock.calls.map((c) => c[2])).toEqual([10])
   })
 
-  it("a truncated evidence list is partial and not cached", async () => {
+  it("a truncated evidence list is partial and cached for 10 s only, as partial", async () => {
     vi.mocked(getKyvernoPolicyEvidence).mockResolvedValue({ ...EVIDENCE, truncated: true })
     const body = await (await get()).json()
     expect(body.capability.status).toBe("partial")
     expect(body.items[0].evidence.status).toBe("incomplete")
-    expect(cacheSet).not.toHaveBeenCalled()
+    expect(vi.mocked(cacheSet).mock.calls.map((c) => c[2])).toEqual([10])
+    expect((await (await get()).json()).capability.status).toBe("partial")
+  })
+
+  it("the full result keeps the normal 30 s TTL and a hit is supported", async () => {
+    await get()
+    expect(vi.mocked(cacheSet).mock.calls.map((c) => c[2])).toEqual([30])
+    expect((await (await get()).json()).capability.status).toBe("supported")
+  })
+
+  it("a legacy 1.0 body without items[].evidence still validates against the schema (evidence is optional)", async () => {
+    const body = await (await get()).json()
+    for (const item of body.items) delete item.evidence
+    expect(validateAgainst(policiesSchema, body)).toEqual([])
   })
 
   it("an unexpected evidence error is the typed unavailable 503, not a swallowed zero", async () => {
@@ -330,9 +350,9 @@ describe("domainPolicies cache key (real scopeFingerprint)", () => {
     expect(key(["cluster-admin"], ["team-a"], true, "admin")).not.toBe(key(["developer"], ["team-a"], false, "non-admin"))
   })
 
-  it("identical scope yields the same key under the domain:policies:v1 prefix", () => {
+  it("identical scope yields the same key under the domain:policies:v2 prefix", () => {
     const a = key(["developer"], ["team-a"], false, "non-admin")
     expect(a).toBe(key(["developer"], ["team-a"], false, "non-admin"))
-    expect(a.startsWith("domain:policies:v1:")).toBe(true)
+    expect(a.startsWith("domain:policies:v2:")).toBe(true)
   })
 })

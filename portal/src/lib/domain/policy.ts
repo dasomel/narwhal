@@ -97,6 +97,8 @@ export function classifyPolicyState(
     (obs.validationFailureAction !== "Enforce" && obs.validationFailureAction !== "Audit")
   ) return "unknown"
   if (!obs.ready) return "not-ready"
+  // D-EXCEPTION-TARGET (#365): an exception here masks violations, so a caller must pass it only when it
+  // covers the policy's rules in every violating namespace (policy-evidence.ts evaluateExceptionsForPolicy).
   if (obs.exception && evaluatePolicyException(obs.exception, now, targetNamespace).active) return "exception"
   if (obs.driftedFromGit) return "drifted"
   if (obs.violationCount > 0) return "violating"

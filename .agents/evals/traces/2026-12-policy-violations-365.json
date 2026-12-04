@@ -10,9 +10,12 @@
       "portal/CHANGELOG-ko.md",
       "portal/CHANGELOG.md",
       "portal/docs/domain-api-policy-permissions.md",
+      "portal/docs/lessons-log.md",
       "portal/src/app/api/cluster-reads-s4.multicluster.test.ts",
       "portal/src/app/api/domain/policies/route.test.ts",
       "portal/src/app/api/domain/policies/route.ts",
+      "portal/src/lib/cache-keys.contract.test.ts",
+      "portal/src/lib/cache-keys.ts",
       "portal/src/lib/domain/policy-evidence.test.ts",
       "portal/src/lib/domain/policy-evidence.ts",
       "portal/src/lib/domain/policy-read.test.ts",
@@ -22,6 +25,7 @@
       "portal/src/lib/k8s-client.policy-evidence.test.ts",
       "portal/src/lib/k8s-client.ts",
       "schemas/domain-policies-1.0.schema.json",
+      "schemas/examples/domain-policies-1.0.legacy.response.json",
       "schemas/examples/domain-policies-1.0.partial.response.json",
       "schemas/examples/domain-policies-1.0.supported.response.json",
       "scripts/test/lib/check-domain-policy-permissions-contract.py",
@@ -33,17 +37,17 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "D-EVIDENCE-PARTIAL, D-EXCEPTION-ANNOTATIONS, D-DRIFT-UNCHECKED; list-only RBAC widening on clusterpolicyreports and policyexceptions; GitOps drift detection left open; no live application."
+      "summary": "D-EVIDENCE-PARTIAL, D-EXCEPTION-ANNOTATIONS, D-DRIFT-UNCHECKED; list-only RBAC widening on clusterpolicyreports and policyexceptions; GitOps drift detection left open; no live application. Review round (Opus FAIL) fixes: D-EXCEPTION-SCOPE (unsafe scopes never active), D-EXCEPTION-TARGET (cover all rules/namespaces), D-EXCEPTION-NAME, D-REPORT-SOURCE, D-EXCEPTION-COUNT-SCOPE, D-EVIDENCE-OPTIONAL, D-PARTIAL-CACHE (10 s)."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Before the change /api/domain/policies passed violationCount null so every item was state unknown; an own test caught a cluster policy being classified against namespace empty string, hiding an active exception."
+      "summary": "Before the change /api/domain/policies passed violationCount null so every item was state unknown; an own test caught a cluster policy being classified against namespace empty string, hiding an active exception. Independent review found exceptions could hide real violations: cluster-wide/namespaceSelector/glob scopes were read as active and a partial-rule exception set the whole policy to exception."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Added PolicyReport aggregation with a 10-item kind/namespace/name sample, default-deny PolicyException evaluation, a cluster-aware evidence reader (unavailable throws, absent group is not-installed, capped list is truncated) and the additive evidence field with schema, goldens and R454/R378/R397 pins."
+      "summary": "Added PolicyReport aggregation with a 10-item kind/namespace/name sample, default-deny PolicyException evaluation, a cluster-aware evidence reader (unavailable throws, absent group is not-installed, capped list is truncated) and the additive evidence field with schema, goldens and R454/R378/R397 pins. Follow-up: unsafe-scope classification, rule/namespace cover requirement, ns/name-only matching for namespaced Policy, kyverno-only report results, scoped tenant exception counts, optional evidence with a legacy golden, cache key v2 and 10 s partial cache."
     },
     {
       "id": "e4",
@@ -51,11 +55,14 @@
       "status": "passed",
       "scope": "Offline only: vitest, tsc and static seam checks; NOT applied to a live cluster.",
       "evidence": [
-        "test:pnpm exec vitest run -> 226 files, 3610 passed, 1 todo",
+        "test:pnpm exec vitest run -> 226 files, 3640 passed, 1 todo",
         "test:pnpm exec tsc --noEmit -> PASS",
-        "test:python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify -> PASS (89 mutations rejected)",
+        "test:python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify -> PASS (93 mutations rejected)",
         "test:python3 scripts/test/lib/check-portal-replicasets-rbac.py --mutation-verify -> PASS (35 mutations rejected)",
-        "test:python3 scripts/test/lib/check-portal-kisa-live-controls.py --mutation-verify -> PASS (79 mutations rejected)"
+        "test:python3 scripts/test/lib/check-portal-kisa-live-controls.py --mutation-verify -> PASS (79 mutations rejected)",
+        "test:python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify -> PASS (35 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-evidence-precedence.py --mutation-verify -> PASS (13 mutations rejected)",
+        "test:unsafe-scope fix temporarily reverted to the own-namespace fallback -> 9 vitest cases failed (cluster-wide, wildcard x4, any-OR, 3 read-level); restored -> 769 passed"
       ]
     },
     {

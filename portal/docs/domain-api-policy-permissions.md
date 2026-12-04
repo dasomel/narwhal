@@ -45,19 +45,37 @@ Kyverno policy inventory, filtered to the caller's effective scope.
   and `enforced`/`audit` mean "no violations seen", not "matches Git"), result counts
   `pass|fail|warn|error|skip` (null = not collected, never zero), per-rule counts `rules`, a bounded
   `sample` of failing resources (`kind`, `namespace`, `name` only; at most 10, `sampleTruncated`
-  says more exist) and `exceptionsTotal`/`exceptionsActive`. Counts come from Kyverno
+  says more exist) and `exceptionsTotal`/`exceptionsActive`/`exceptionsUnsafe`/`exceptionsUnsafeReasons`/
+  `exceptionsCovered`. `evidence` itself is optional in 1.0 (additive; older bodies without it validate) and
+  this producer always sets it. Only results whose `source` is `kyverno` (or absent) are counted;
+  ValidatingAdmissionPolicy and other engines are excluded (`D-REPORT-SOURCE`). Counts come from Kyverno
   `PolicyReport`/`ClusterPolicyReport` (`wgpolicyk8s.io/v1alpha2`); `violating` means `fail + error > 0`.
 - Exceptions are Kyverno `PolicyException` (`kyverno.io/v2`) evaluated default-deny by
   `evaluatePolicyException`. Owner, reason, expiry and approver are read from the annotations
   `narwhal.io/exception-{owner,reason,expires-at,approved-by}`; an exception without them is counted
   but never active (`D-EXCEPTION-ANNOTATIONS`, `policy-evidence.ts`).
+- Unsafe scope (`D-EXCEPTION-SCOPE`, Kyverno 1.18.1): the scope comes only from `spec.match`, never from the
+  exception's own namespace. A match without a namespaces list applies to every namespace, a
+  `namespaceSelector` cannot be evaluated statically, and a glob (`*`, `team-*`, `*` mixed with names) cannot
+  be enumerated; all three are never active and are counted in `exceptionsUnsafe` with the reason
+  (`cluster-wide`, `namespace-selector`, `wildcard`) in `exceptionsUnsafeReasons`. A bare `policyName` matches
+  only a ClusterPolicy; a namespaced Policy needs the exact `ns/name`.
+- Partial exceptions (`D-EXCEPTION-TARGET`): `state` is `exception` only when the active, safe exceptions
+  cover every rule of the policy (spec rules plus rules seen in reports; globbed `ruleNames` do not count) in
+  every namespace where it has violations. Otherwise the violation state wins and the partial exception shows
+  as `exceptionsActive` > 0 with `exceptionsCovered` false. A truncated report list never proves cover.
+- `exceptionsTotal` for a non-admin counts only exceptions in the caller's own namespaces; cluster-admin sees
+  the full count (`D-EXCEPTION-COUNT-SCOPE`).
 - `state` is `unknown` when evidence is not `collected` (reader failed, API not installed, or a
   list was truncated with zero seen failures; `D1`, `D-EVIDENCE-TRUNCATED`, `policy-read.ts`).
 - Evidence failure (`D-EVIDENCE-PARTIAL`, `route.ts`): the policies are still served with capability
   `partial`, `evidence.status` `unavailable`/`not-installed`/`incomplete`, null counts and state
-  `unknown`, and nothing is cached. Needs the narwhal-portal ClusterRole list verbs on
+  `unknown`. A truncated list reads numeric lower bounds: counts are what was seen, a non-zero count
+  still reads `violating`, zero seen failures reads `unknown`, and `evidence.status` is `incomplete`. Needs the narwhal-portal ClusterRole list verbs on
   `clusterpolicyreports` and `policyexceptions` (`narwhal-portal-k8s.yaml`, R378/R397).
-- Cache: `domain:policies:v1:{scopeFingerprint}`, 30 s; an unavailable or partial result is never cached.
+- Cache: `domain:policies:v2:{scopeFingerprint}`, 30 s; an unavailable result is never cached. A partial
+  result is cached for 10 s only (`D-PARTIAL-CACHE`), with its partial detail stored, so a hit is served as
+  `partial` and a persistent 403 or capped list is not re-listed on every request.
 - Capability: `unavailable` when no policy data comes back (Kyverno absent or unreadable are not
   distinguishable at the k8s client seam, `D2`, `route.ts`).
 

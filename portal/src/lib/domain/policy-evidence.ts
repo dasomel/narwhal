@@ -19,9 +19,27 @@
  * without them is inactive by construction (the evaluator answers missing-*), never granted.
  * Cost: the convention is Narwhal's own, not Kyverno's. Escape hatch: change the keys here.
  *
- * D-EXCEPTION-SCOPE (#365): the exception's namespaces are those named in spec.match
- * (any/all resources.namespaces), else its own namespace. A wildcard stays "*" and the
- * evaluator rejects it as out-of-scope.
+ * D-EXCEPTION-SCOPE (#365, Kyverno 1.18.1): an exception's scope is read ONLY from spec.match
+ * (any: union of resources.namespaces; all: intersection), never from the exception's own namespace.
+ * A match with no namespaces list applies to EVERY namespace, a namespaceSelector cannot be evaluated
+ * statically, and a glob ("*", "team-*", "*" mixed with names) names namespaces we cannot enumerate.
+ * All three are an UNSAFE scope: never active, counted in `unsafe` with a reason. Cost: a legitimately
+ * broad exception reads as inactive until narrowed to explicit namespaces. Escape hatch: relax
+ * unsafeScopeReason once a selector/glob can be resolved against the live namespace list.
+ *
+ * D-EXCEPTION-TARGET (#365): an active, safe exception only turns the policy state to `exception`
+ * when the active exceptions cover EVERY rule the policy has (spec rules plus rules seen in reports)
+ * for EVERY namespace where it has violations. A partial cover (some ruleNames, some namespaces, a
+ * glob in ruleNames, a truncated report list) leaves the violation state in charge and is reported in
+ * evidence (`exceptionsActive` > 0 with `exceptionsCovered` false). Cost: a partially excepted policy
+ * keeps reading violating. Escape hatch: project per-rule exception state instead of one policy state.
+ *
+ * D-EXCEPTION-NAME (#365): `policyName` is "ns/name" for a namespaced Policy and a bare name for a
+ * ClusterPolicy; a bare name never matches a namespaced Policy.
+ *
+ * D-REPORT-SOURCE (#365): only results whose `source` is "kyverno" (or absent) are counted. Reports also
+ * carry ValidatingAdmissionPolicy and other engines' results under the same policy names; counting them
+ * would attribute foreign violations to Kyverno policies.
  */
 import { evaluatePolicyException, type PolicyException } from "./policy"
 
@@ -40,12 +58,13 @@ export interface RawPolicyReport {
     policy?: string
     rule?: string
     result?: string
+    source?: string
     resources?: Array<{ kind?: string; namespace?: string; name?: string }>
   }>
 }
 
 interface RawExceptionFilter {
-  resources?: { namespaces?: string[] }
+  resources?: { namespaces?: string[]; namespaceSelector?: unknown }
 }
 
 export interface RawPolicyException {
@@ -78,6 +97,8 @@ export interface PolicyViolationEvidence extends ResultCounts {
   rules: RuleEvidence[]
   sample: ViolationResource[]
   sampleTruncated: boolean
+  /** rule -> namespaces (null = cluster-scoped or unknown) with a fail/error result; never projected. */
+  violationScopes: Map<string, Set<string | null>>
 }
 
 export interface ExceptionEvidence {
@@ -85,6 +106,11 @@ export interface ExceptionEvidence {
   total: number
   /** Of those, the ones the default-deny evaluator accepts for some namespace. */
   active: number
+  /** Of those, the ones with an unsafe scope (cluster-wide, selector, glob): never active. */
+  unsafe: number
+  unsafeReasons: UnsafeScopeReason[]
+  /** true when the active exceptions cover every rule in every violating namespace (state "exception"). */
+  covered: boolean
 }
 
 /** The observation inputs for one policy; null members mean "not collected". */
@@ -94,6 +120,8 @@ export interface PolicyEvidence {
   /** Exception to feed classifyPolicyState, with the namespace it is active for. */
   activeException: { exception: PolicyException; namespace: string } | null
 }
+
+export type UnsafeScopeReason = "cluster-wide" | "namespace-selector" | "wildcard"
 
 const emptyCounts = (): ResultCounts => ({ pass: 0, fail: 0, warn: 0, error: 0, skip: 0 })
 
@@ -117,10 +145,11 @@ export function aggregatePolicyReports(reports: readonly RawPolicyReport[]): Map
     for (const r of report.results ?? []) {
       const key = countKey(r.result)
       if (!key || typeof r.policy !== "string" || r.policy === "") continue
+      if (r.source !== undefined && r.source !== "kyverno") continue
       const id = policyIdFromReportName(r.policy)
       let ev = byPolicy.get(id)
       if (!ev) {
-        ev = { ...emptyCounts(), rules: [], sample: [], sampleTruncated: false }
+        ev = { ...emptyCounts(), rules: [], sample: [], sampleTruncated: false, violationScopes: new Map() }
         byPolicy.set(id, ev)
         seen.set(id, new Set())
       }
@@ -133,7 +162,12 @@ export function aggregatePolicyReports(reports: readonly RawPolicyReport[]): Map
       }
       rule[key]++
       if (key !== "fail" && key !== "error") continue
+      const scopes = ev.violationScopes.get(ruleName) ?? new Set<string | null>()
+      ev.violationScopes.set(ruleName, scopes)
+      const reportNs = report.metadata?.namespace || null
+      if (!r.resources?.length) scopes.add(reportNs)
       for (const res of r.resources ?? []) {
+        scopes.add(res.namespace || reportNs)
         if (typeof res.kind !== "string" || typeof res.name !== "string" || res.kind === "" || res.name === "") continue
         const namespace = res.namespace || report.metadata?.namespace || null
         const dedupe = `${res.kind}/${namespace ?? ""}/${res.name}`
@@ -152,19 +186,49 @@ export function violationCountOf(ev: Pick<ResultCounts, "fail" | "error">): numb
   return ev.fail + ev.error
 }
 
-function toDomainException(raw: RawPolicyException): { exception: PolicyException; namespaces: string[] } {
+interface ParsedException {
+  raw: RawPolicyException
+  exception: PolicyException
+  /** null = unsafe scope (see reason). */
+  unsafe: UnsafeScopeReason | null
+  /** rule names this exception lists for the policy; globbed names are dropped (never counted as cover). */
+  ruleNames: Set<string>
+}
+
+const hasGlob = (n: string) => n.includes("*") || n.includes("?")
+
+/** D-EXCEPTION-SCOPE: the safe namespace list from spec.match, or the reason it is unsafe. */
+function matchScope(raw: RawPolicyException): { namespaces: string[] } | { unsafe: UnsafeScopeReason } {
+  const nsOf = (f: RawExceptionFilter) => (f.resources?.namespaces ?? []).filter((n): n is string => typeof n === "string" && n !== "")
+  const any = raw.spec?.match?.any ?? []
+  const all = raw.spec?.match?.all ?? []
+  if ([...any, ...all].some((f) => f.resources?.namespaceSelector !== undefined)) return { unsafe: "namespace-selector" }
+  // `any` filters are OR'd: one without namespaces matches everything. `all` filters are AND'd: it narrows nothing.
+  if (any.some((f) => nsOf(f).length === 0)) return { unsafe: "cluster-wide" }
+  let namespaces: string[] | null = any.length > 0 ? [...new Set(any.flatMap(nsOf))] : null
+  for (const f of all) {
+    const ns = nsOf(f)
+    if (ns.length === 0) continue
+    namespaces = namespaces === null ? [...new Set(ns)] : namespaces.filter((n) => ns.includes(n))
+  }
+  if (namespaces === null) return { unsafe: "cluster-wide" }
+  if (namespaces.some(hasGlob)) return { unsafe: "wildcard" }
+  return { namespaces }
+}
+
+function parseException(raw: RawPolicyException, ruleNames: Set<string>): ParsedException {
   const ann = raw.metadata?.annotations ?? {}
-  const filters = [...(raw.spec?.match?.any ?? []), ...(raw.spec?.match?.all ?? [])]
-  const matched = filters.flatMap((f) => f.resources?.namespaces ?? []).filter((n): n is string => typeof n === "string" && n !== "")
-  const namespaces = matched.length > 0 ? [...new Set(matched)] : raw.metadata?.namespace ? [raw.metadata.namespace] : []
+  const scope = matchScope(raw)
   return {
-    namespaces,
+    raw,
+    unsafe: "unsafe" in scope ? scope.unsafe : null,
+    ruleNames,
     exception: {
       owner: ann[EXCEPTION_ANNOTATIONS.owner] ?? "",
       reason: ann[EXCEPTION_ANNOTATIONS.reason] ?? "",
       expiresAt: ann[EXCEPTION_ANNOTATIONS.expiresAt] ?? null,
       approvedBy: ann[EXCEPTION_ANNOTATIONS.approvedBy] ?? null,
-      scope: { namespaces },
+      scope: { namespaces: "namespaces" in scope ? scope.namespaces : [] },
     },
   }
 }
@@ -172,37 +236,59 @@ function toDomainException(raw: RawPolicyException): { exception: PolicyExceptio
 export interface PolicyRef {
   name: string
   namespace: string | null
+  /** Rule names from the policy spec; reported rule names are added by the evaluator. */
+  ruleNames?: readonly string[]
 }
 
 /**
- * Evaluates the exceptions that name `policy` with the default-deny evaluator. For a namespaced
- * policy the target namespace is the policy's own; for a cluster policy each namespace the
- * exception covers is tried and the first active one wins (D-EXCEPTION-TARGET: the policy state
- * says "an active exception exists", the per-namespace detail is not projected. Cost: it can
- * mask violations in other namespaces behind the module's precedence; counts still show them).
+ * Evaluates the exceptions that name `policy` with the default-deny evaluator (D-EXCEPTION-SCOPE,
+ * D-EXCEPTION-NAME, D-EXCEPTION-TARGET). `activeException` is non-null only when the active, safe
+ * exceptions cover every rule in every violating namespace; it is then a representative one for
+ * classifyPolicyState. `truncated` means the report list is a lower bound, so coverage cannot be proven.
  */
 export function evaluateExceptionsForPolicy(
   policy: PolicyRef,
   exceptions: readonly RawPolicyException[],
   now: Date,
+  violationScopes: ReadonlyMap<string, ReadonlySet<string | null>> = new Map(),
+  truncated = false,
 ): { exceptions: ExceptionEvidence; activeException: PolicyEvidence["activeException"] } {
-  let total = 0
-  let active = 0
-  let activeException: PolicyEvidence["activeException"] = null
+  const parsed: ParsedException[] = []
   for (const raw of exceptions) {
-    const exNs = raw.metadata?.namespace ?? null
-    const names = (raw.spec?.exceptions ?? []).map((e) => e.policyName)
-    const targets = (policy.namespace
-      ? names.some((n) => n === `${policy.namespace}/${policy.name}` || (n === policy.name && exNs === policy.namespace))
-      : names.includes(policy.name))
-    if (!targets) continue
-    total++
-    const { exception, namespaces } = toDomainException(raw)
-    const candidates = policy.namespace ? [policy.namespace] : namespaces
-    const hit = candidates.find((ns) => evaluatePolicyException(exception, now, ns).active)
-    if (hit === undefined) continue
-    active++
-    activeException ??= { exception, namespace: hit }
+    const entries = (raw.spec?.exceptions ?? []).filter((e) => (policy.namespace ? e.policyName === `${policy.namespace}/${policy.name}` : e.policyName === policy.name))
+    if (entries.length === 0) continue
+    const ruleNames = new Set(entries.flatMap((e) => e.ruleNames ?? []).filter((n) => typeof n === "string" && n !== "" && !hasGlob(n)))
+    parsed.push(parseException(raw, ruleNames))
   }
-  return { exceptions: { total, active }, activeException }
+  const candidates = (p: ParsedException) =>
+    p.unsafe ? [] : (policy.namespace ? p.exception.scope.namespaces.filter((n) => n === policy.namespace) : p.exception.scope.namespaces)
+  const activeIn = (p: ParsedException, ns: string) => candidates(p).includes(ns) && evaluatePolicyException(p.exception, now, ns).active
+  const activeAny = parsed.filter((p) => candidates(p).some((ns) => activeIn(p, ns)))
+  const unsafe = parsed.filter((p) => p.unsafe !== null)
+
+  const required = new Set([...(policy.ruleNames ?? []), ...violationScopes.keys()])
+  const covers = (rule: string, ns: string) => parsed.some((p) => p.ruleNames.has(rule) && activeIn(p, ns))
+  let covered = !truncated && required.size > 0 && activeAny.length > 0
+  if (covered) {
+    for (const rule of required) {
+      const namespaces = [...(violationScopes.get(rule) ?? [])]
+      // No violations for this rule: any active cover for it, in a namespace its exception is scoped to.
+      const ok = namespaces.length === 0
+        ? activeAny.some((p) => p.ruleNames.has(rule))
+        : namespaces.every((ns) => ns !== null && covers(rule, ns))
+      if (!ok) { covered = false; break }
+    }
+  }
+  const rep = covered ? activeAny[0] : undefined
+  const repNs = rep ? candidates(rep).find((ns) => activeIn(rep, ns)) : undefined
+  return {
+    exceptions: {
+      total: parsed.length,
+      active: activeAny.length,
+      unsafe: unsafe.length,
+      unsafeReasons: [...new Set(unsafe.map((p) => p.unsafe as UnsafeScopeReason))].sort(),
+      covered,
+    },
+    activeException: rep && repNs !== undefined ? { exception: rep.exception, namespace: repNs } : null,
+  }
 }

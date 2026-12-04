@@ -52,8 +52,8 @@ describe("projectPoliciesForScope with violation/exception evidence", () => {
       { metadata: { namespace: "team-a" }, results: [{ policy: "enforce-clean", rule: "r", result: "pass" }, fail("has-fails", "p1"), fail("has-fails", "p2"), fail("excepted", "p3"), fail("expired-exc", "p4"), fail("team-a/team-a-pol", "p5")] },
     ],
     exceptions: [
-      { metadata: { name: "e1", namespace: "team-a", annotations: { [EXCEPTION_ANNOTATIONS.owner]: "o", [EXCEPTION_ANNOTATIONS.reason]: "r", [EXCEPTION_ANNOTATIONS.expiresAt]: "2026-12-31T00:00:00Z", [EXCEPTION_ANNOTATIONS.approvedBy]: "a" } }, spec: { exceptions: [{ policyName: "excepted" }] } },
-      { metadata: { name: "e2", namespace: "team-a", annotations: { [EXCEPTION_ANNOTATIONS.owner]: "o", [EXCEPTION_ANNOTATIONS.reason]: "r", [EXCEPTION_ANNOTATIONS.expiresAt]: "2026-12-01T00:00:00Z", [EXCEPTION_ANNOTATIONS.approvedBy]: "a" } }, spec: { exceptions: [{ policyName: "expired-exc" }] } },
+      { metadata: { name: "e1", namespace: "team-a", annotations: { [EXCEPTION_ANNOTATIONS.owner]: "o", [EXCEPTION_ANNOTATIONS.reason]: "r", [EXCEPTION_ANNOTATIONS.expiresAt]: "2026-12-31T00:00:00Z", [EXCEPTION_ANNOTATIONS.approvedBy]: "a" } }, spec: { exceptions: [{ policyName: "excepted", ruleNames: ["r"] }], match: { any: [{ resources: { namespaces: ["team-a"] } }] } } },
+      { metadata: { name: "e2", namespace: "team-a", annotations: { [EXCEPTION_ANNOTATIONS.owner]: "o", [EXCEPTION_ANNOTATIONS.reason]: "r", [EXCEPTION_ANNOTATIONS.expiresAt]: "2026-12-01T00:00:00Z", [EXCEPTION_ANNOTATIONS.approvedBy]: "a" } }, spec: { exceptions: [{ policyName: "expired-exc", ruleNames: ["r"] }], match: { any: [{ resources: { namespaces: ["team-a"] } }] } } },
     ],
     truncated: false,
   }
@@ -72,11 +72,11 @@ describe("projectPoliciesForScope with violation/exception evidence", () => {
   it("exposes counts, rules, bounded sample and exception tallies", () => {
     const m = by(projectPoliciesForScope(inventory, admin, now, source))
     expect(m["cluster/has-fails"].evidence).toMatchObject({
-      status: "collected", driftChecked: false, pass: 0, fail: 2, warn: 0, error: 0, skip: 0, sampleTruncated: false, exceptionsTotal: 0, exceptionsActive: 0,
+      status: "collected", driftChecked: false, pass: 0, fail: 2, warn: 0, error: 0, skip: 0, sampleTruncated: false, exceptionsTotal: 0, exceptionsActive: 0, exceptionsUnsafe: 0, exceptionsUnsafeReasons: [], exceptionsCovered: false,
     })
-    expect(m["cluster/has-fails"].evidence.sample.map((s) => s.name)).toEqual(["p1", "p2"])
+    expect(m["cluster/has-fails"].evidence!.sample.map((s) => s.name)).toEqual(["p1", "p2"])
     expect(m["cluster/enforce-clean"].evidence).toMatchObject({ pass: 1, fail: 0 })
-    expect(m["cluster/excepted"].evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 1 })
+    expect(m["cluster/excepted"].evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 1, exceptionsCovered: true })
     expect(m["cluster/expired-exc"].evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 0 })
   })
 
@@ -98,14 +98,101 @@ describe("projectPoliciesForScope with violation/exception evidence", () => {
   it("a truncated list never proves absence: zero seen failures is unknown, seen failures still violate", () => {
     const m = by(projectPoliciesForScope(inventory, admin, now, { ...source, truncated: true }))
     expect(m["cluster/enforce-clean"].state).toBe("unknown")
-    expect(m["cluster/enforce-clean"].evidence.status).toBe("incomplete")
+    expect(m["cluster/enforce-clean"].evidence!.status).toBe("incomplete")
     expect(m["cluster/has-fails"].state).toBe("violating")
   })
 
   it("a non-admin never receives a sampled resource outside their namespaces", () => {
     const wide: KyvernoPolicyEvidenceSource = { ...source, reports: [{ metadata: { namespace: "team-a" }, results: [{ policy: "team-a/team-a-pol", rule: "r", result: "fail", resources: [{ kind: "Pod", namespace: "team-b", name: "leak" }, { kind: "Pod", namespace: "team-a", name: "mine" }] }] }] }
     const [item] = projectPoliciesForScope(inventory, { all: false, namespaces: new Set(["team-a"]) }, now, wide)
-    expect(item.evidence.fail).toBe(1)
-    expect(item.evidence.sample.map((s) => s.name)).toEqual(["mine"])
+    expect(item.evidence!.fail).toBe(1)
+    expect(item.evidence!.sample.map((s) => s.name)).toEqual(["mine"])
+  })
+
+  // D-EXCEPTION-TARGET / D-EXCEPTION-SCOPE (#365): an exception only turns the state to "exception" when it
+  // provably covers the policy; every case below must keep "violating" and say why in the evidence.
+  describe("exception safety", () => {
+    const ann = { [EXCEPTION_ANNOTATIONS.owner]: "o", [EXCEPTION_ANNOTATIONS.reason]: "r", [EXCEPTION_ANNOTATIONS.expiresAt]: "2026-12-31T00:00:00Z", [EXCEPTION_ANNOTATIONS.approvedBy]: "a" }
+    const exc = (spec: NonNullable<KyvernoPolicyEvidenceSource["exceptions"][number]["spec"]>, namespace = "team-a") => ({ metadata: { name: "e", namespace, annotations: ann }, spec })
+    const one = (exceptions: KyvernoPolicyEvidenceSource["exceptions"], rules: string[] = ["r"], scope = admin) => {
+      const p = { ...policy("excepted", null, "Enforce"), rules: rules.map((name) => ({ name })) } as unknown as KyvernoPolicy
+      const src: KyvernoPolicyEvidenceSource = { reports: source.reports, exceptions, truncated: false }
+      return projectPoliciesForScope([p], scope, now, src)[0]
+    }
+    const scoped = { exceptions: [{ policyName: "excepted", ruleNames: ["r"] }], match: { any: [{ resources: { namespaces: ["team-a"] } }] } }
+
+    it("control: a safe exception covering the only rule in the violating namespace gives state exception", () => {
+      expect(one([exc(scoped)]).state).toBe("exception")
+    })
+
+    it("a cluster-wide exception (no match namespaces) does not mask violations and is counted unsafe", () => {
+      const item = one([exc({ exceptions: [{ policyName: "excepted", ruleNames: ["r"] }] })])
+      expect(item.state).toBe("violating")
+      expect(item.evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 0, exceptionsUnsafe: 1, exceptionsUnsafeReasons: ["cluster-wide"], exceptionsCovered: false })
+    })
+
+    it("a namespaceSelector exception does not mask violations", () => {
+      const item = one([exc({ exceptions: scoped.exceptions, match: { any: [{ resources: { namespaceSelector: { matchLabels: { a: "b" } } } }] } })])
+      expect(item.state).toBe("violating")
+      expect(item.evidence).toMatchObject({ exceptionsUnsafe: 1, exceptionsUnsafeReasons: ["namespace-selector"] })
+    })
+
+    it.each([["*", "team-a"], ["team-*"]])("a wildcard scope (%s) does not mask violations", (...namespaces) => {
+      const item = one([exc({ exceptions: scoped.exceptions, match: { any: [{ resources: { namespaces } }] } })])
+      expect(item.state).toBe("violating")
+      expect(item.evidence).toMatchObject({ exceptionsActive: 0, exceptionsUnsafe: 1, exceptionsUnsafeReasons: ["wildcard"] })
+    })
+
+    it("a partial-rule exception does not mask the policy: it stays violating and the partial exception is visible", () => {
+      const item = one([exc(scoped)], ["r", "other-rule"])
+      expect(item.state).toBe("violating")
+      expect(item.evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 1, exceptionsCovered: false })
+    })
+
+    it("an exception for one namespace does not mask a violation in another", () => {
+      const p = policy("excepted", null, "Enforce")
+      const reports = [{ results: [{ policy: "excepted", rule: "r", result: "fail", resources: [{ kind: "Pod", namespace: "team-a", name: "a" }, { kind: "Pod", namespace: "team-b", name: "b" }] }] }]
+      const item = projectPoliciesForScope([p], admin, now, { reports, exceptions: [exc(scoped)], truncated: false })[0]
+      expect(item.state).toBe("violating")
+      expect(item.evidence).toMatchObject({ exceptionsActive: 1, exceptionsCovered: false })
+    })
+
+    it("a truncated report list never lets an exception mask violations", () => {
+      const p = policy("excepted", null, "Enforce")
+      const item = projectPoliciesForScope([p], admin, now, { ...source, exceptions: [exc(scoped)], truncated: true })[0]
+      expect(item.state).toBe("violating")
+    })
+
+    it("a bare policyName does not except a namespaced Policy; ns/name does", () => {
+      const p = policy("team-a-pol", "team-a", "Audit")
+      const team = { all: false, namespaces: new Set(["team-a"]) }
+      const run = (policyName: string) => projectPoliciesForScope([p], team, now, { reports: source.reports, exceptions: [exc({ exceptions: [{ policyName, ruleNames: ["r"] }], match: { any: [{ resources: { namespaces: ["team-a"] } }] } })], truncated: false })[0]
+      expect(run("team-a-pol")).toMatchObject({ state: "violating", evidence: { exceptionsTotal: 0 } })
+      expect(run("team-a/team-a-pol")).toMatchObject({ state: "exception", evidence: { exceptionsTotal: 1, exceptionsCovered: true } })
+    })
+
+    it("a non-kyverno result source is not counted as a Kyverno violation", () => {
+      const p = policy("vap-only", null, "Enforce")
+      const reports = [{ results: [{ policy: "vap-only", rule: "r", result: "fail", source: "ValidatingAdmissionPolicy", resources: [{ kind: "Pod", namespace: "x", name: "p" }] }, { policy: "vap-only", rule: "r", result: "pass", source: "kyverno" }] }]
+      const item = projectPoliciesForScope([p], admin, now, { reports, exceptions: [], truncated: false })[0]
+      expect(item.state).toBe("enforced")
+      expect(item.evidence).toMatchObject({ fail: 0, pass: 1 })
+    })
+
+    it("tenant exceptionsTotal counts only exceptions in the caller's namespaces; cluster-admin keeps the full count", () => {
+      const p = policy("team-a-pol", "team-a", "Audit")
+      const mk = (namespace: string) => exc({ exceptions: [{ policyName: "team-a/team-a-pol", ruleNames: ["r"] }], match: { any: [{ resources: { namespaces: ["team-a"] } }] } }, namespace)
+      const exceptions = [mk("team-a"), mk("team-b"), mk("team-c")]
+      const run = (scope: { all: boolean; namespaces: Set<string> }) => projectPoliciesForScope([p], scope, now, { reports: source.reports, exceptions, truncated: false })[0]
+      expect(run({ all: false, namespaces: new Set(["team-a"]) }).evidence!.exceptionsTotal).toBe(1)
+      expect(run({ all: true, namespaces: new Set() }).evidence!.exceptionsTotal).toBe(3)
+    })
+
+    it("a response without evidence is still a valid PolicyDomainObject shape (evidence is optional in 1.0)", () => {
+      const item = one([exc(scoped)])
+      const { evidence: _evidence, ...legacy } = item
+      expect(legacy.state).toBe("exception")
+      expect("evidence" in legacy).toBe(false)
+    })
   })
 })

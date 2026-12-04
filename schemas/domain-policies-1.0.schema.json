@@ -139,7 +139,6 @@
         "enforcement",
         "ready",
         "state",
-        "evidence",
         "ruleCount",
         "title",
         "description",
@@ -291,7 +290,7 @@
       "additionalProperties": false
     },
     "PolicyEvidenceDomain": {
-      "description": "#365 per-policy violation and exception evidence (portal/src/lib/domain/policy-read.ts). D-EVIDENCE-FLAT: always an object with nullable counts (null = not collected, never zero; status says why) because the validators support no anyOf/oneOf. sample is bounded (VIOLATION_SAMPLE_LIMIT in policy-evidence.ts, 10) and carries kind/namespace/name only.",
+      "description": "#365 per-policy violation and exception evidence (portal/src/lib/domain/policy-read.ts). D-EVIDENCE-FLAT: always an object with nullable counts (null = not collected, never zero; status says why) because the validators support no anyOf/oneOf. sample is bounded (VIOLATION_SAMPLE_LIMIT in policy-evidence.ts, 10) and carries kind/namespace/name only. exceptionsUnsafe counts exceptions with an unsafe scope (cluster-wide, namespaceSelector or glob namespaces; never active, reasons listed). exceptionsCovered is true only when the active exceptions cover every rule in every violating namespace; a partial exception stays visible as exceptionsActive > 0 with exceptionsCovered false.",
       "type": "object",
       "required": [
         "status",
@@ -305,7 +304,10 @@
         "sample",
         "sampleTruncated",
         "exceptionsTotal",
-        "exceptionsActive"
+        "exceptionsActive",
+        "exceptionsUnsafe",
+        "exceptionsUnsafeReasons",
+        "exceptionsCovered"
       ],
       "properties": {
         "status": {
@@ -382,6 +384,25 @@
             "null"
           ],
           "minimum": 0
+        },
+        "exceptionsUnsafe": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "exceptionsUnsafeReasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exceptionsCovered": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

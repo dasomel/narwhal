@@ -29,9 +29,9 @@
  *
  * D-EVIDENCE-PARTIAL (#365): violation/exception evidence (getKyvernoPolicyEvidence) is read after the
  * inventory. If that reader fails (K8sReaderUnavailableError, e.g. the SA lacks the new list verbs
- * during a rollout) the policies are still served with evidence null and state "unknown" (never zero
- * violations), capability "partial" and nothing cached. Same for a not-installed PolicyReport API and a
- * truncated list. Only an inventory failure is the 503 unavailable envelope. Cost: a broken evidence read
+ * during a rollout) the policies are still served with null counts and state "unknown" (never zero
+ * violations) and capability "partial", cached only briefly (D-PARTIAL-CACHE). Same for a not-installed
+ * PolicyReport API and a truncated list (counts are then lower bounds, a non-zero count still reads violating). Only an inventory failure is the 503 unavailable envelope. Cost: a broken evidence read
  * is a degraded 200, not a 503; `degraded` and capability.detail say so. Escape hatch: rethrow here.
  * The evidence is additive (`items[].evidence`); the existing fields are unchanged.
  */
@@ -55,7 +55,15 @@ export const dynamic = "force-dynamic"
 interface CachedPolicies {
   items: PolicyDomainObject[]
   cachedAt: string
+  /** Set on a short-TTL partial entry (D-PARTIAL-CACHE); a hit then stays partial with this detail. */
+  partialDetail?: string
 }
+
+// D-PARTIAL-CACHE (#365): a partial result (evidence 403, truncated list, API not installed) is cached for
+// 10 s so a persistent condition does not re-list the cluster on every request; the full result keeps its
+// normal TTL. The entry carries the partial detail, so a hit is never served as supported. Cost: a fixed
+// RBAC or a fixed cap shows up within 10 s, not at once. Escape hatch: set the constant to 0 and skip cacheSet.
+const PARTIAL_CACHE_TTL_SECONDS = 10
 
 export async function GET(request: NextRequest) {
   const session = await auth()
@@ -84,7 +92,7 @@ export async function GET(request: NextRequest) {
     const cached = await cacheGet<CachedPolicies>(key)
     if (cached) {
       const cacheAgeSeconds = Math.max(0, Math.round((now.getTime() - new Date(cached.cachedAt).getTime()) / 1000))
-      const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: true, source: "cache" })
+      const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: cached.partialDetail === undefined, source: "cache", detail: cached.partialDetail })
       return withScopeHeader(
         NextResponse.json(
           buildDomainEnvelope({ items: cached.items, capability, correlationId, now, asOf: new Date(cached.cachedAt), cacheAgeSeconds }),
@@ -124,9 +132,11 @@ export async function GET(request: NextRequest) {
       source: "live-probe",
       detail: evidenceDetail,
     })
-    if (evidenceDetail === undefined) {
-      await cacheSet(key, { items, cachedAt: now.toISOString() } satisfies CachedPolicies, cacheTtl("domainPolicies"))
-    }
+    await cacheSet(
+      key,
+      { items, cachedAt: now.toISOString(), ...(evidenceDetail === undefined ? {} : { partialDetail: evidenceDetail }) } satisfies CachedPolicies,
+      evidenceDetail === undefined ? cacheTtl("domainPolicies") : PARTIAL_CACHE_TTL_SECONDS,
+    )
     return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
   } catch (err) {
     const mapped = clusterContextErrorResponse(err, clusterId)

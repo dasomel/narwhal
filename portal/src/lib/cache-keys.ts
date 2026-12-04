@@ -219,7 +219,7 @@ export const cacheKeys = {
   governanceScorecard: (scopeFingerprint: string) => join("governance", "scorecard", scopeFingerprint),
 
   // 376-S1: scope-filtered domain policy projection — value differs per caller scope.
-  domainPolicies: (scopeFingerprint: string) => join("domain", "policies", "v1", scopeFingerprint),
+  domainPolicies: (scopeFingerprint: string) => join("domain", "policies", "v2", scopeFingerprint),
 
   // 376-S2: scope-filtered domain service projection — value differs per caller scope.
   domainServices: (scopeFingerprint: string) => join("domain", "services", "v1", scopeFingerprint),
@@ -672,14 +672,15 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     securitySensitive: true,
   },
   "domain:policies": {
-    example: "domain:policies:v1:{scopeFingerprint}",
+    example: "domain:policies:v2:{scopeFingerprint}",
     dimensions: ["scope"],
     ttlSeconds: 30,
     owner: "src/app/api/domain/policies/route.ts",
     invalidation: "prefix purge on IAM or namespace changes; policy data expires after 30 seconds",
     invalidationTriggers: ["iam.changed", "namespace.changed"],
-    invalidationPatterns: ["domain:policies:v1:*"],
-    cachesPartial: false,
+    invalidationPatterns: ["domain:policies:v2:*"],
+    // D-PARTIAL-CACHE (#365): partial evidence is cached for 10 s only (route.ts), with its detail stored in the entry.
+    cachesPartial: true,
     securitySensitive: true,
     note: "Policy list is filtered to the caller's effective namespaces; cluster-scoped policies are cluster-admin only.",
   },

@@ -41,8 +41,10 @@ function keycloakAdminRealm(): string {
 // /api/health/status) can tell a credential-rotation problem apart from a
 // provider-outage. Neither ever carries the client secret or the token —
 // only an HTTP status / generic network-error message.
+export type KeycloakCredentialFailure = "missing" | "empty" | "rejected" | "malformed"
+
 export class KeycloakCredentialError extends Error {
-  constructor(message: string) {
+  constructor(readonly reason: KeycloakCredentialFailure, message: string) {
     super(message)
     this.name = "KeycloakCredentialError"
   }
@@ -79,7 +81,12 @@ async function fetchAdminToken(): Promise<CachedAdminToken> {
     if (!isProduction() && process.env.KEYCLOAK_ADMIN_TOKEN) {
       return { token: process.env.KEYCLOAK_ADMIN_TOKEN, expiresAt: Date.now() + 50 * 60 * 1000 }
     }
+    // D-382-4 (Keycloak): the admin client id/secret are static env from
+    // narwhal-portal-secrets (envFrom), so rotating the secret needs a pod
+    // restart; the access token itself is short-lived and re-fetched at 80% of
+    // its lifetime. Escape hatch: mount the secret as a file and re-read it.
     throw new KeycloakCredentialError(
+      clientId === undefined || clientSecret === undefined ? "missing" : "empty",
       "Keycloak admin client credentials are not configured. " +
         "Set KEYCLOAK_ADMIN_CLIENT_ID and KEYCLOAK_ADMIN_CLIENT_SECRET (service account with realm-management:realm-admin role)."
     )
@@ -117,13 +124,13 @@ async function fetchAdminToken(): Promise<CachedAdminToken> {
     if (res.status >= 500) {
       throw new KeycloakUnavailableError(`Keycloak admin token request failed (HTTP ${res.status})`)
     }
-    throw new KeycloakCredentialError(`Keycloak admin token request rejected (HTTP ${res.status})`)
+    throw new KeycloakCredentialError("rejected", `Keycloak admin token request rejected (HTTP ${res.status})`)
   }
 
   const data = await readJsonWithPolicy<{ access_token?: string; expires_in?: number }>(res)
   const token: string | undefined = data.access_token
   if (!token) {
-    throw new KeycloakCredentialError("Keycloak token response missing access_token")
+    throw new KeycloakCredentialError("malformed", "Keycloak token response missing access_token")
   }
 
   const rawExpiresIn = Number(data.expires_in)

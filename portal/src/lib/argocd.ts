@@ -12,8 +12,10 @@ function argocdUrl(): string {
 // from "ArgoCD is unreachable" so callers don't mistake a credential gap for an
 // outage or an empty application inventory (mirrors ApisixCredentialError /
 // KeycloakCredentialError).
+export type ArgoCDCredentialFailure = "missing" | "empty" | "rejected"
+
 export class ArgoCDCredentialError extends Error {
-  constructor(message: string) {
+  constructor(readonly reason: ArgoCDCredentialFailure, message: string) {
     super(message)
     this.name = "ArgoCDCredentialError"
   }
@@ -22,11 +24,20 @@ export class ArgoCDCredentialError extends Error {
 // Read at call-time (not a module-level const) — mirrors apisix-client / keycloak-client
 // so credential rotation via a re-mounted env/secret takes effect on the next call
 // without a process restart.
+// D-382-4: ArgoCD reads a static credential from env that the live
+// Deployment injects via envFrom (narwhal-portal-secrets); the pod gets no mounted
+// file, so the value only changes with a pod restart. Reason: moving to
+// file-injected credentials needs a manifest change (a volume + file path), which
+// is owner-gated and out of this slice. Cost: no in-process rotation. The env is
+// still read at call time, so a changed value is picked up without a restart if the
+// process env is updated. Escape hatch: mount the credential as a file and re-read it
+// like k8s-token.ts does. No new production source is added here.
 export function getArgoToken(): string {
   const token = process.env.ARGOCD_TOKEN
-  if (token) return token
+  if (token?.trim()) return token
   if (!isProduction()) return ""
   throw new ArgoCDCredentialError(
+    token === undefined ? "missing" : "empty",
     "ARGOCD_TOKEN is not configured. Set ARGOCD_TOKEN to an ArgoCD auth token."
   )
 }
@@ -90,6 +101,7 @@ async function argoFetch(path: string, timeoutMs = 5000): Promise<Response> {
   )
   if (res.status === 401) {
     throw new ArgoCDCredentialError(
+      "rejected",
       `ArgoCD request rejected (HTTP ${res.status}): check ARGOCD_TOKEN`
     )
   }
@@ -282,6 +294,7 @@ export async function syncArgoApp(name: string): Promise<SyncResult> {
 
   if (res.status === 401) {
     throw new ArgoCDCredentialError(
+      "rejected",
       `ArgoCD sync rejected (HTTP ${res.status}): check ARGOCD_TOKEN`
     )
   }
@@ -346,6 +359,7 @@ export async function rollbackArgoApp(name: string, id: number): Promise<boolean
   }
   if (res.status === 401) {
     throw new ArgoCDCredentialError(
+      "rejected",
       `ArgoCD rollback rejected (HTTP ${res.status}): check ARGOCD_TOKEN`
     )
   }

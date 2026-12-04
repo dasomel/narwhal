@@ -362,6 +362,19 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 
 전체 키 그룹·prod 필수 표기는 `.env.example` 참조.
 
+### 프로바이더 자격 증명 (#382)
+
+| 프로바이더 | 자격 증명 출처 | 대상(audience) | 수명 | 회전 | 실패 방식 |
+|---|---|---|---|---|---|
+| Kubernetes | projected SA 토큰 파일 | API 서버 issuer | 1h | 파일 재읽기(60초), 재시작 불필요 | `K8sTokenError` (`missing`/`empty`/`unreadable`) |
+| OpenBao | projected SA JWT로 Kubernetes auth 로그인 | `vault` | 1h JWT, 로그인 토큰 캐시 | 파일 재읽기, 재시작 불필요 | `OpenBaoCredentialError` |
+| Keycloak admin | `KEYCLOAK_ADMIN_CLIENT_ID/SECRET` env(`narwhal-portal-secrets`)로 client_credentials | `narwhal` realm | 액세스 토큰 단기(80%에 재발급), 클라이언트 시크릿은 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `KeycloakCredentialError` (`missing`/`empty`/`rejected`/`malformed`), 설정 API는 503 + `reason` |
+| Gitea | `GITEA_TOKEN` env(`narwhal-portal-secrets`) | 포털 서비스 계정 | 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `GiteaCredentialError` (`missing`/`empty`/`rejected`), 네임스페이스 요청은 503 |
+| ArgoCD | `ARGOCD_TOKEN` env(`narwhal-portal-secrets`) | `narwhal-portal` 계정 | 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `ArgoCDCredentialError` (`missing`/`empty`/`rejected`), 쓰기 API 503, 서비스 도메인은 503 + `ArgoCD credential <reason>` |
+| APISIX | `APISIX_API_KEY`(쓰기), `APISIX_API_KEY_READONLY`(읽기) env(`narwhal-portal-secrets`) | APISIX admin | 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `ApisixCredentialError` (`missing`/`empty`), 설정 라우트 API는 503 + `reason` |
+
+Keycloak·Gitea·ArgoCD·APISIX는 라이브 Deployment가 `envFrom`으로 정적 값을 주입한다. 파일 주입으로 바꾸려면 매니페스트(볼륨)가 필요해 이 조각에서 하지 않았다(D-382-4, #382에 열린 항목으로 남김). 값은 호출 시점에 env에서 읽으므로 새 프로덕션 출처는 추가되지 않았고, 오류 메시지는 변수 이름만 담고 값은 담지 않는다.
+
 ---
 
 ## 10. 배포 직전 체크리스트

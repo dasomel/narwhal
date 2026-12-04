@@ -30,6 +30,7 @@ vi.mock("@/lib/keycloak-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/keycloak-client")>()
   return {
     KEYCLOAK_CACHE_KEYS: actual.KEYCLOAK_CACHE_KEYS,
+    KeycloakCredentialError: actual.KeycloakCredentialError,
     getGroupsDetailed: vi.fn(),
     getUsers: vi.fn(),
     addUserToGroup: vi.fn(),
@@ -47,11 +48,24 @@ const {
   removeUserFromGroup,
   updateGroupAttributes,
   KEYCLOAK_CACHE_KEYS,
+  KeycloakCredentialError,
 } = await import("@/lib/keycloak-client")
 const { cacheSet, cacheDel } = await import("@/lib/valkey")
 const { GET, PATCH } = await import("./route")
 
 const adminSession = { user: { role: "cluster-admin", email: "admin@example.com" } }
+
+// #382: a Keycloak admin credential failure is a credential state, not a generic 500.
+describe("Keycloak credential failure mapping", () => {
+  it("GET maps KeycloakCredentialError to 503 with the reason", async () => {
+    vi.mocked(requireAdmin).mockResolvedValue({ session: adminSession } as never)
+    valkeyStore.clear()
+    vi.mocked(getGroupsDetailed).mockRejectedValue(new KeycloakCredentialError("missing", "Keycloak admin client credentials are not configured"))
+    const res = await GET()
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "Keycloak admin credential unavailable", reason: "missing" })
+  })
+})
 
 const user1: KeycloakUser = {
   pk: "user-1",

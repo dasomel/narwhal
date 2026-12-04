@@ -37,8 +37,10 @@ const BASE_BRANCH = process.env.GITEA_BASE_BRANCH ?? "main"
 // Portal #54: distinguishes "the Gitea auth credential is missing/rejected"
 // from "Gitea is unreachable" (mirrors ApisixCredentialError /
 // KeycloakCredentialError).
+export type GiteaCredentialFailure = "missing" | "empty" | "rejected"
+
 export class GiteaCredentialError extends Error {
-  constructor(message: string) {
+  constructor(readonly reason: GiteaCredentialFailure, message: string) {
     super(message)
     this.name = "GiteaCredentialError"
   }
@@ -47,11 +49,20 @@ export class GiteaCredentialError extends Error {
 // Read at call-time (not a module-level const) — mirrors apisix-client / keycloak-client
 // so credential rotation via a re-mounted env/secret takes effect on the next call
 // without a process restart.
+// D-382-4: these four providers read a static credential from env that the live
+// Deployment injects via envFrom (narwhal-portal-secrets); the pod gets no mounted
+// file, so the value only changes with a pod restart. Reason: moving to
+// file-injected credentials needs a manifest change (a volume + file path), which
+// is owner-gated and out of this slice. Cost: no in-process rotation. The env is
+// still read at call time, so a changed value is picked up without a restart if the
+// process env is updated. Escape hatch: mount the credential as a file and re-read it
+// like k8s-token.ts does. No new production source is added here.
 export function getGiteaToken(): string {
   const token = process.env.GITEA_TOKEN
-  if (token) return token
+  if (token?.trim()) return token
   if (!isProduction()) return ""
   throw new GiteaCredentialError(
+    token === undefined ? "missing" : "empty",
     "GITEA_TOKEN is not configured. Set GITEA_TOKEN to a Gitea access token."
   )
 }
@@ -141,6 +152,7 @@ async function api<T>(path: string, init: RequestInit): Promise<T> {
   assertJsonApiResponse(res)
   if (res.status === 401) {
     throw new GiteaCredentialError(
+      "rejected",
       `Gitea request rejected (HTTP ${res.status}): check GITEA_TOKEN`
     )
   }
@@ -321,6 +333,7 @@ export async function getCommitTimestamp(sha: string): Promise<string | null> {
 
     if (res.status === 401) {
       throw new GiteaCredentialError(
+        "rejected",
         `Gitea request rejected (HTTP ${res.status}): check GITEA_TOKEN`
       )
     }

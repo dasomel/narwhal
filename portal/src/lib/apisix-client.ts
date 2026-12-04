@@ -10,8 +10,10 @@ function apisixUrl(): string {
 // Portal #54: distinguishes "the admin credential itself is missing/misconfigured"
 // from "APISIX is unreachable" so callers don't mistake a credential gap for a
 // provider outage (mirrors KeycloakCredentialError/KeycloakUnavailableError).
+export type ApisixCredentialFailure = "missing" | "empty"
+
 export class ApisixCredentialError extends Error {
-  constructor(message: string) {
+  constructor(readonly reason: ApisixCredentialFailure, message: string) {
     super(message)
     this.name = "ApisixCredentialError"
   }
@@ -21,11 +23,20 @@ export class ApisixCredentialError extends Error {
 // Read at call-time (not module-level consts) — mirrors getDependencyUrl's contract
 // in config.ts so credential rotation via a re-mounted env/secret takes effect on
 // the next call without a process restart.
+// D-382-4: APISIX reads a static credential from env that the live
+// Deployment injects via envFrom (narwhal-portal-secrets); the pod gets no mounted
+// file, so the value only changes with a pod restart. Reason: moving to
+// file-injected credentials needs a manifest change (a volume + file path), which
+// is owner-gated and out of this slice. Cost: no in-process rotation. The env is
+// still read at call time, so a changed value is picked up without a restart if the
+// process env is updated. Escape hatch: mount the credential as a file and re-read it
+// like k8s-token.ts does. No new production source is added here.
 function apisixAdminKey(): string {
   const key = process.env.APISIX_API_KEY
-  if (key) return key
+  if (key?.trim()) return key
   if (!isProduction()) return ""
   throw new ApisixCredentialError(
+    key === undefined ? "missing" : "empty",
     "APISIX_API_KEY is not configured. Set APISIX_API_KEY to the admin-scoped API key."
   )
 }
@@ -38,9 +49,10 @@ function apisixAdminKey(): string {
 // OPENBAO_TOKEN dev-only fallbacks in keycloak-client.ts / openbao.ts).
 function apisixReadonlyKey(): string {
   const key = process.env.APISIX_API_KEY_READONLY
-  if (key) return key
+  if (key?.trim()) return key
   if (!isProduction()) return apisixAdminKey()
   throw new ApisixCredentialError(
+    key === undefined ? "missing" : "empty",
     "APISIX_API_KEY_READONLY is not configured. Set APISIX_API_KEY_READONLY to a read-only scoped API key."
   )
 }

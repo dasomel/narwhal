@@ -27,11 +27,14 @@ test("one operator session: login, effective permissions, scoped view, approved 
   // step; no admin session is needed because a non-admin can perform the catalog sync
   // (same mutation as admin-catalog-mutation). The confirm dialog is user confirmation, not a signed
   // approval envelope. Cost: mock auth, offline fixtures, no live ArgoCD/OIDC evidence.
-  // D2: Step 2 is API-level. The /settings permissions panel (EffectivePermissions) is cluster-admin
-  // only (settings/page.tsx redirects every other role to "/"), so the developer session cannot open
-  // it; we assert that redirect in the browser and read the same endpoint the panel renders from.
-  // Cost: the panel's rendering for a non-admin is not covered. Escape hatch: expose the panel to
-  // non-admins (a product decision), then assert it here.
+  // D2: Step 2 drives the /me/permissions page (the self-service view every role can open) and asserts
+  // the rendered role, team, ArgoCD projects and namespaces via data-testid hooks. The /settings
+  // permissions panel is cluster-admin only (settings/page.tsx redirects every other role to "/"), so
+  // we keep asserting that redirect. A secondary read of GET /api/domain/permissions, the endpoint the
+  // page itself reads, checks that the rendered role, team, projects and namespaces equal that response
+  // and covers the via/owner of each namespace (the page shows no testid for them). Namespaces are
+  // compared as sorted sets on both sides, so ordering cannot fail the test. Cost: the /settings panel's rendering for an
+  // admin is not covered here.
   // D3: Fixture names cannot be imported (upstream-server.mjs starts a server on import), so apps and
   // namespaces are read from the fixture's own API and checked against config/role-filter.json.
   if (!fixtureURL || !valkeyStateURL) throw new Error("Playwright fixtures not configured")
@@ -62,23 +65,35 @@ test("one operator session: login, effective permissions, scoped view, approved 
   await page.getByRole("button", { name: "Platform Team Developer으로 로그인" }).click()
   await expect(page).toHaveURL(/\/catalog$/)
 
-  // 2. Effective permissions (API-level, see D2): role, team, project and namespace scope.
+  // 2. Effective permissions: the /me/permissions page as rendered (see D2), then the API as a cross-check.
+  await page.goto("/me/permissions")
+  await expect(page.getByTestId("perm-role")).toHaveText(ROLE)
+  await expect(page.getByTestId("perm-teams")).toHaveText(TEAM)
+  await expect(page.getByTestId("perm-projects").locator(":scope > *")).toHaveText(platformTeam.argocdProjects)
+  const sorted = (names: string[]) => [...names].sort()
+  const renderedNamespaces = await page.getByTestId("perm-namespaces").locator("tbody tr td:first-child").allTextContents()
+  expect(sorted(renderedNamespaces)).toEqual(sorted(expectedNamespaces))
+  expect(renderedNamespaces).toContain(inNs)
+  expect(renderedNamespaces).not.toContain(outNs)
   const permissions = await page.evaluate(async () => {
-    const response = await fetch("/api/settings/effective-permissions")
+    const response = await fetch("/api/domain/permissions")
     return { status: response.status, body: await response.json() }
   })
   expect(permissions.status).toBe(200)
-  expect(permissions.body.identity.role).toBe(ROLE)
-  expect(permissions.body.claims.mappedTeams).toEqual([TEAM])
-  expect(permissions.body.allNamespaces).toBe(false)
-  expect(permissions.body.argocdProjects).toEqual(platformTeam.argocdProjects)
-  expect(permissions.body.namespaces).toEqual(
-    expectedNamespaces.map((name) => expect.objectContaining({ name, via: "label", owner: TEAM })),
-  )
-  const scopedNamespaces: string[] = permissions.body.namespaces.map((n: { name: string }) => n.name)
-  for (const ns of expectedNamespaces) expect(scopedNamespaces).toContain(ns)
-  expect(scopedNamespaces).toContain(inNs)
-  expect(scopedNamespaces).not.toContain(outNs)
+  expect(permissions.body.items).toHaveLength(1)
+  const mine = permissions.body.items[0] as {
+    identity: { role: string }
+    mappedTeams: string[]
+    allNamespaces: boolean
+    argocdProjects: string[]
+    namespaces: { name: string; via: string; owner: string | null }[]
+  }
+  expect(mine.identity.role).toBe(ROLE)
+  expect(mine.mappedTeams).toEqual([TEAM])
+  expect(mine.allNamespaces).toBe(false)
+  expect(mine.argocdProjects).toEqual(platformTeam.argocdProjects)
+  expect(sorted(mine.namespaces.map((n) => n.name))).toEqual(sorted(renderedNamespaces))
+  for (const n of mine.namespaces) expect(n).toMatchObject({ via: "label", owner: TEAM })
   // Browser: the permissions panel is admin-only, so the developer is bounced off /settings.
   await page.goto("/settings")
   await expect(page).not.toHaveURL(/\/settings/)

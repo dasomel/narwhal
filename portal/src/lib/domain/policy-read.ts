@@ -79,9 +79,12 @@ export interface PolicyEvidenceDomain {
   /** Of those, the ones with an unsafe scope (cluster-wide, namespaceSelector, glob): never active. */
   exceptionsUnsafe: number | null
   exceptionsUnsafeReasons: string[]
-  /** true when the active exceptions cover every rule in every violating namespace (state "exception");
-   * false with exceptionsActive > 0 is a partial exception that does not mask the violation state. */
+  /** Information only, never changes `state`: true when active, namespace-wide exceptions cover every rule in
+   * every violating namespace. A policy with fail+error > 0 is `violating` whatever this says (D-EXCEPTION-TARGET). */
   exceptionsCovered: boolean | null
+  /** D-EXCEPTION-GATE: always false. Exceptions are declared intent; whether Kyverno honours them depends on its
+   * `policyExceptions` feature gate and namespace setting, which the portal does not read. Optional in the schema. */
+  exceptionsEnforcementVerified?: boolean
 }
 
 export interface PolicyDomainObject {
@@ -130,8 +133,9 @@ export function projectPolicyDomain(
     const violations: PolicyViolationEvidence | null = source.reports === null
       ? null
       : (reports?.get(id) ?? { pass: 0, fail: 0, warn: 0, error: 0, skip: 0, rules: [], sample: [], sampleTruncated: false, violationScopes: new Map() })
-    // D-EXCEPTION-TARGET (#365): activeException is set only when the exceptions cover every rule in every
-    // violating namespace; a partial one leaves the violation state in charge (see policy-evidence.ts).
+    // D-EXCEPTION-TARGET (#365): an exception never masks a reported violation (Kyverno writes `skip` for what
+    // it exempted, so a remaining fail/error is NOT exempted). It is handed to the classifier only below,
+    // when the read is complete and fail+error is exactly zero. Coverage in evidence is information only.
     const evaluated = evaluateExceptionsForPolicy(
       { name: policy.name, namespace: policy.namespace, ruleNames: policy.rules.map((r) => r.name) },
       source.exceptions,
@@ -139,13 +143,15 @@ export function projectPolicyDomain(
       violations?.violationScopes,
       source.truncated,
     )
-    exception = evaluated.activeException?.exception ?? null
-    // A cluster policy has no namespace of its own: evaluate it for the namespace its active exception covers.
-    if (evaluated.activeException) targetNamespace = evaluated.activeException.namespace
     // D-EVIDENCE-TRUNCATED (#365): a capped list proves failures it shows but not their absence.
     if (violations) {
       const count = violationCountOf(violations)
       violationCount = source.truncated && count === 0 ? null : count
+    }
+    if (violationCount === 0 && !source.truncated && evaluated.activeException) {
+      exception = evaluated.activeException.exception
+      // A cluster policy has no namespace of its own: evaluate it for the namespace its active exception covers.
+      targetNamespace = evaluated.activeException.namespace
     }
     evidence = {
       status: violations === null ? "not-installed" : source.truncated ? "incomplete" : "collected",
@@ -163,6 +169,8 @@ export function projectPolicyDomain(
       exceptionsUnsafe: evaluated.exceptions.unsafe,
       exceptionsUnsafeReasons: evaluated.exceptions.unsafeReasons,
       exceptionsCovered: evaluated.exceptions.covered,
+      // D-EXCEPTION-GATE (#365): declared intent only; the portal does not read Kyverno's policyExceptions gate.
+      exceptionsEnforcementVerified: false,
     }
   }
   const state = classifyPolicyState(
@@ -211,6 +219,7 @@ export function projectPoliciesForScope(
   // D-EXCEPTION-COUNT-SCOPE (#365): a non-admin's exception counts/evaluation only see exceptions in the
   // caller's own namespaces, so exceptionsTotal does not disclose other tenants' exception objects.
   // Cost: a foreign exception that would cover a team policy is not counted. Escape hatch: cluster-admin.
+  // This cannot change a violating state: an exception only matters at violation count zero (D-EXCEPTION-TARGET).
   const scoped = source && !scope.all
     ? { ...source, exceptions: source.exceptions.filter((e) => e.metadata?.namespace !== undefined && scope.namespaces.has(e.metadata.namespace)) }
     : source

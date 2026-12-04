@@ -290,7 +290,7 @@
       "additionalProperties": false
     },
     "PolicyEvidenceDomain": {
-      "description": "#365 per-policy violation and exception evidence (portal/src/lib/domain/policy-read.ts). D-EVIDENCE-FLAT: always an object with nullable counts (null = not collected, never zero; status says why) because the validators support no anyOf/oneOf. sample is bounded (VIOLATION_SAMPLE_LIMIT in policy-evidence.ts, 10) and carries kind/namespace/name only. exceptionsUnsafe counts exceptions with an unsafe scope (cluster-wide, namespaceSelector or glob namespaces; never active, reasons listed). exceptionsCovered is true only when the active exceptions cover every rule in every violating namespace; a partial exception stays visible as exceptionsActive > 0 with exceptionsCovered false.",
+      "description": "#365 per-policy violation and exception evidence (portal/src/lib/domain/policy-read.ts). D-EVIDENCE-FLAT: always an object with nullable counts (null = not collected, never zero; status says why) because the validators support no anyOf/oneOf. sample is bounded (VIOLATION_SAMPLE_LIMIT in policy-evidence.ts, 10) and carries kind/namespace/name only. exceptionsUnsafe counts exceptions with an unsafe scope (cluster-wide, namespaceSelector or glob namespaces; never active, reasons listed). exceptionsCovered is information only and never changes state: it is true when active, namespace-wide exceptions (no kinds/names/selector/operations/subjects/roles/clusterRoles/conditions/podSecurity narrowing) cover every rule in every violating namespace. A policy with fail+error > 0 is always violating; state exception needs zero violations and a complete read. exceptionsEnforcementVerified is always false: exceptions are declared intent, and whether Kyverno honours them depends on its policyExceptions feature gate, which the portal does not read.",
       "type": "object",
       "required": [
         "status",
@@ -403,6 +403,9 @@
             "boolean",
             "null"
           ]
+        },
+        "exceptionsEnforcementVerified": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

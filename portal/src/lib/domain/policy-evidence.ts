@@ -27,12 +27,27 @@
  * broad exception reads as inactive until narrowed to explicit namespaces. Escape hatch: relax
  * unsafeScopeReason once a selector/glob can be resolved against the live namespace list.
  *
- * D-EXCEPTION-TARGET (#365): an active, safe exception only turns the policy state to `exception`
- * when the active exceptions cover EVERY rule the policy has (spec rules plus rules seen in reports)
- * for EVERY namespace where it has violations. A partial cover (some ruleNames, some namespaces, a
- * glob in ruleNames, a truncated report list) leaves the violation state in charge and is reported in
- * evidence (`exceptionsActive` > 0 with `exceptionsCovered` false). Cost: a partially excepted policy
- * keeps reading violating. Escape hatch: project per-rule exception state instead of one policy state.
+ * D-EXCEPTION-TARGET (#365): an exception NEVER masks a reported violation. Kyverno itself writes `skip`
+ * for a resource it exempted, so any remaining fail/error is a resource Kyverno did NOT exempt. A policy
+ * with fail+error > 0 is always `violating`. `activeException` (-> state `exception`) is returned only when
+ * the report read is complete, the violation count is exactly zero, and at least one active, safe exception
+ * targets the policy. `exceptionsCovered` (every rule in every violating namespace has an active,
+ * namespace-wide cover) and `exceptionsUnsafe` are information only and never change `state`. Cost: a fully
+ * excepted policy whose resources still report fail reads violating. Escape hatch: project per-rule state.
+ *
+ * D-EXCEPTION-NARROWING (#365): an exception whose match uses a narrowing field (kinds, names, selector,
+ * operations, subjects, roles, clusterRoles) or spec.conditions / spec.podSecurity exempts only a subset of
+ * a namespace, so it gives NO namespace-wide cover in `exceptionsCovered`. It still counts as active.
+ * Cost: a narrow exception never reads as covering. Escape hatch: evaluate the narrowing against the report.
+ *
+ * D-EXCEPTION-GATE (#365): PolicyException objects are reported as declared intent only. Whether Kyverno
+ * honours them depends on its `features.policyExceptions` gate and namespace setting, which the portal does
+ * not read (no RBAC on Kyverno's config). This repo's chart currently leaves the gate disabled, so
+ * `exceptionsEnforcementVerified` is always false. Cost: `exception` can describe an exception Kyverno
+ * ignores. Escape hatch: read the Kyverno ConfigMap/args and set the field from it.
+ *
+ * D-EXCEPTION-APPROVER (#365): `narwhal.io/exception-approved-by` is self-asserted by whoever created the
+ * object; it is display metadata, not proof of approval.
  *
  * D-EXCEPTION-NAME (#365): `policyName` is "ns/name" for a namespaced Policy and a bare name for a
  * ClusterPolicy; a bare name never matches a namespaced Policy.
@@ -64,7 +79,10 @@ export interface RawPolicyReport {
 }
 
 interface RawExceptionFilter {
-  resources?: { namespaces?: string[]; namespaceSelector?: unknown }
+  resources?: { namespaces?: string[]; namespaceSelector?: unknown; kinds?: unknown; names?: unknown; selector?: unknown; operations?: unknown }
+  subjects?: unknown
+  roles?: unknown
+  clusterRoles?: unknown
 }
 
 export interface RawPolicyException {
@@ -72,6 +90,8 @@ export interface RawPolicyException {
   spec?: {
     exceptions?: Array<{ policyName?: string; ruleNames?: string[] }>
     match?: { any?: RawExceptionFilter[]; all?: RawExceptionFilter[] }
+    conditions?: unknown
+    podSecurity?: unknown
   }
 }
 
@@ -109,7 +129,8 @@ export interface ExceptionEvidence {
   /** Of those, the ones with an unsafe scope (cluster-wide, selector, glob): never active. */
   unsafe: number
   unsafeReasons: UnsafeScopeReason[]
-  /** true when the active exceptions cover every rule in every violating namespace (state "exception"). */
+  /** Information only: true when active, namespace-wide exceptions cover every rule in every violating
+   * namespace. Never changes `state` (D-EXCEPTION-TARGET). */
   covered: boolean
 }
 
@@ -191,6 +212,8 @@ interface ParsedException {
   exception: PolicyException
   /** null = unsafe scope (see reason). */
   unsafe: UnsafeScopeReason | null
+  /** D-EXCEPTION-NARROWING: match narrows below the namespace, so it gives no namespace-wide cover. */
+  narrowed: boolean
   /** rule names this exception lists for the policy; globbed names are dropped (never counted as cover). */
   ruleNames: Set<string>
 }
@@ -216,12 +239,22 @@ function matchScope(raw: RawPolicyException): { namespaces: string[] } | { unsaf
   return { namespaces }
 }
 
+const present = (v: unknown) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && !(typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0)
+
+function isNarrowed(raw: RawPolicyException): boolean {
+  const filters = [...(raw.spec?.match?.any ?? []), ...(raw.spec?.match?.all ?? [])]
+  return present(raw.spec?.conditions) || present(raw.spec?.podSecurity) || filters.some((f) =>
+    present(f.resources?.kinds) || present(f.resources?.names) || present(f.resources?.selector) || present(f.resources?.operations) ||
+    present(f.subjects) || present(f.roles) || present(f.clusterRoles))
+}
+
 function parseException(raw: RawPolicyException, ruleNames: Set<string>): ParsedException {
   const ann = raw.metadata?.annotations ?? {}
   const scope = matchScope(raw)
   return {
     raw,
     unsafe: "unsafe" in scope ? scope.unsafe : null,
+    narrowed: isNarrowed(raw),
     ruleNames,
     exception: {
       owner: ann[EXCEPTION_ANNOTATIONS.owner] ?? "",
@@ -242,9 +275,9 @@ export interface PolicyRef {
 
 /**
  * Evaluates the exceptions that name `policy` with the default-deny evaluator (D-EXCEPTION-SCOPE,
- * D-EXCEPTION-NAME, D-EXCEPTION-TARGET). `activeException` is non-null only when the active, safe
- * exceptions cover every rule in every violating namespace; it is then a representative one for
- * classifyPolicyState. `truncated` means the report list is a lower bound, so coverage cannot be proven.
+ * D-EXCEPTION-NAME, D-EXCEPTION-TARGET). `activeException` is the first active, safe exception (null when
+ * none or `truncated`); policy-read.ts passes it to classifyPolicyState only when the violation count is
+ * zero. `covered` is information only. `truncated` means the report list is a lower bound.
  */
 export function evaluateExceptionsForPolicy(
   policy: PolicyRef,
@@ -267,19 +300,19 @@ export function evaluateExceptionsForPolicy(
   const unsafe = parsed.filter((p) => p.unsafe !== null)
 
   const required = new Set([...(policy.ruleNames ?? []), ...violationScopes.keys()])
-  const covers = (rule: string, ns: string) => parsed.some((p) => p.ruleNames.has(rule) && activeIn(p, ns))
+  const covers = (rule: string, ns: string) => parsed.some((p) => !p.narrowed && p.ruleNames.has(rule) && activeIn(p, ns))
   let covered = !truncated && required.size > 0 && activeAny.length > 0
   if (covered) {
     for (const rule of required) {
       const namespaces = [...(violationScopes.get(rule) ?? [])]
       // No violations for this rule: any active cover for it, in a namespace its exception is scoped to.
       const ok = namespaces.length === 0
-        ? activeAny.some((p) => p.ruleNames.has(rule))
+        ? activeAny.some((p) => !p.narrowed && p.ruleNames.has(rule))
         : namespaces.every((ns) => ns !== null && covers(rule, ns))
       if (!ok) { covered = false; break }
     }
   }
-  const rep = covered ? activeAny[0] : undefined
+  const rep = truncated ? undefined : activeAny[0]
   const repNs = rep ? candidates(rep).find((ns) => activeIn(rep, ns)) : undefined
   return {
     exceptions: {

@@ -166,11 +166,29 @@ describe("evaluateExceptionsForPolicy (default deny)", () => {
     expect(evaluateExceptionsForPolicy(cluster, [ex], now, viol("r1", "team-b")).exceptions).toMatchObject({ active: 1, covered: true })
   })
 
-  it("a partial-rule exception is active but does not cover the policy (covered false, no activeException)", () => {
+  it("a partial-rule exception is active but is not full cover (covered false is information only; it is still the active exception)", () => {
     const two = { name: "require-labels", namespace: null, ruleNames: ["r1", "r2"] }
     const r = evaluateExceptionsForPolicy(two, [exception(FULL, ["team-a"])], now, viol("r1", "team-a"))
     expect(r.exceptions).toMatchObject({ total: 1, active: 1, covered: false })
-    expect(r.activeException).toBeNull()
+    expect(r.activeException?.namespace).toBe("team-a")
+  })
+
+  // D-EXCEPTION-NARROWING (#365): a narrowing field exempts a subset of a namespace, so it is active but never cover.
+  it.each([
+    ["kinds", { any: [{ resources: { namespaces: ["team-a"], kinds: ["Pod"] } }] }, undefined],
+    ["names", { any: [{ resources: { namespaces: ["team-a"], names: ["web-*"] } }] }, undefined],
+    ["selector", { any: [{ resources: { namespaces: ["team-a"], selector: { matchLabels: { a: "b" } } } }] }, undefined],
+    ["operations", { any: [{ resources: { namespaces: ["team-a"], operations: ["CREATE"] } }] }, undefined],
+    ["subjects", { any: [{ resources: { namespaces: ["team-a"] }, subjects: [{ kind: "User", name: "x" }] }] }, undefined],
+    ["roles", { any: [{ resources: { namespaces: ["team-a"] }, roles: ["r"] }] }, undefined],
+    ["clusterRoles", { any: [{ resources: { namespaces: ["team-a"] }, clusterRoles: ["c"] }] }, undefined],
+    ["conditions", matchNs("team-a"), { conditions: { any: [{ key: "a", operator: "Equals", value: "b" }] } }],
+    ["podSecurity", matchNs("team-a"), { podSecurity: [{ controlName: "Capabilities" }] }],
+  ])("a %s-narrowed exception is active but gives no namespace-wide cover", (_n, match, extra) => {
+    const ex = exceptionIn("team-a", FULL, { exceptions: [entry("require-labels")], match, ...(extra ?? {}) })
+    const r = evaluateExceptionsForPolicy(cluster, [ex], now, viol("r1", "team-a"))
+    expect(r.exceptions).toMatchObject({ total: 1, active: 1, covered: false })
+    expect(r.activeException?.namespace).toBe("team-a")
   })
 
   it("two exceptions together cover both rules; a namespace left uncovered breaks the cover", () => {

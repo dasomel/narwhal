@@ -97,9 +97,11 @@ export function classifyPolicyState(
     (obs.validationFailureAction !== "Enforce" && obs.validationFailureAction !== "Audit")
   ) return "unknown"
   if (!obs.ready) return "not-ready"
-  // D-EXCEPTION-TARGET (#365): an exception here masks violations, so a caller must pass it only when it
-  // covers the policy's rules in every violating namespace (policy-evidence.ts evaluateExceptionsForPolicy).
-  if (obs.exception && evaluatePolicyException(obs.exception, now, targetNamespace).active) return "exception"
+  // D-EXCEPTION-TARGET (#365): an exception never masks violations: a caller must pass it only when the
+  // report read is complete and fail+error is exactly zero (policy-read.ts). Kyverno marks what it exempted
+  // as `skip`, so any remaining violation is un-exempted. This classifier does not see the count's source,
+  // so it also refuses to answer `exception` when violationCount > 0 (defense in depth).
+  if (obs.violationCount === 0 && obs.exception && evaluatePolicyException(obs.exception, now, targetNamespace).active) return "exception"
   if (obs.driftedFromGit) return "drifted"
   if (obs.violationCount > 0) return "violating"
   if (obs.validationFailureAction === "Enforce") return "enforced"

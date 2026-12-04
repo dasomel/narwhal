@@ -23,11 +23,27 @@
  *    Authorization/Cookie by hand
  *
  * Left open, not attempted here: TLS-verification enforcement (already handled
- * per-URL by config.ts's assertHttpsInProduction), streaming watch exceptions,
- * and per-provider
+ * per-URL by config.ts's assertHttpsInProduction) and per-provider
  * circuit/health metrics — each is a separate #48 AC that touches call sites
  * this slice doesn't.
  */
+
+/**
+ * D-OUTBOUND-378: the one place that lists every server-side outbound call
+ * allowed to bypass {@link fetchWithPolicy}, each with its reason. Anything not
+ * listed (and not browser-side: `"use client"` files, src/components, src/hooks)
+ * must use the policy client; src/lib/outbound-http.regression.test.ts scans
+ * src and fails on a new raw `fetch(`/node:http(s) request outside this list.
+ * Cost: a new legitimate exception needs an entry here with a reason in the same
+ * change. Escape hatch: delete the entry once the call is migrated.
+ */
+export const OUTBOUND_HTTP_EXCEPTIONS: Readonly<Record<string, string>> = {
+  "src/lib/http-client.ts": "the policy primitive itself; it wraps the one underlying fetch()",
+  "src/lib/live-k8s-informer.ts":
+    "watchOnce() is a long-lived Kubernetes events watch stream (timeoutSeconds=300); a total-time timeout would cut it, so it keeps a raw fetch with the caller's AbortSignal. The one-shot list call in the same file uses fetchWithPolicy",
+  "src/lib/cluster-transport.ts":
+    "per-cluster CA trust needs a per-request node:https Agent (fetch cannot take one without a direct undici dependency); it re-implements timeout, abort and the response-size cap and throws HttpClientError",
+}
 
 export const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
   "GET",

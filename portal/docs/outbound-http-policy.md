@@ -113,3 +113,13 @@ and the internal timeout. Either caller source cancels the request and retry sle
 already-aborted requests send no HTTP call. The listener-based compatibility fallback also
 checks pre-aborted sources and removes caller listeners after each attempt. Only the internal
 timeout is classified as `timeout`; either caller cancellation remains `aborted`.
+
+## Explicit exceptions
+
+Server-side outbound calls that bypass `fetchWithPolicy` are listed, each with its reason, in
+`OUTBOUND_HTTP_EXCEPTIONS` in [`src/lib/http-client.ts`](../src/lib/http-client.ts). Today: the
+client itself, the live-informer Kubernetes events watch stream (a total-time timeout would cut a
+long-lived watch), and the per-cluster CA `node:https` transport in `cluster-transport.ts`.
+Browser-side code that calls the portal's own `/api` routes is out of scope.
+`src/lib/outbound-http.regression.test.ts` fails when a new raw server-side `fetch(` appears
+outside that list.

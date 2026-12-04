@@ -1,3 +1,6 @@
+"use client"
+
+// D-SCAN-378: browser-only helper; the directive (not its path) exempts it from the outbound-fetch scan.
 import type { Certificate } from "@/lib/k8s-client"
 import { apiFetch } from "@/lib/scope-guard"
 

@@ -4,7 +4,8 @@ import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { cacheGetWithMeta, cacheSet } from "@/lib/valkey"
 import { getCluster, resolveClusterCredentials, clusterCacheKey, DEFAULT_CLUSTER_ID } from "@/lib/cluster-registry"
 import { isValidClusterId } from "@/types/cluster"
-import { K8sClusterContextError } from "@/lib/k8s-client"
+import { K8sClusterContextError, K8S_POLICY } from "@/lib/k8s-client"
+import { fetchWithPolicy, readJsonWithPolicy } from "@/lib/http-client"
 import { getEffectiveScope, namespaceVisible, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
@@ -48,22 +49,30 @@ export interface ClusterInfra {
 const LEGACY_API_SERVER_FALLBACK = "https://192.168.56.100:6443"
 
 async function k8sFetch<T>(apiServer: string, token: string, path: string): Promise<T> {
-  const res = await fetch(`${apiServer}${path}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
+  // D-OUTBOUND-378: this call had no timeout; K8S_POLICY (no retry) + the 10s default now bounds it.
+  const res = await fetchWithPolicy(
+    `${apiServer}${path}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
     },
-    cache: "no-store",
-  })
+    K8S_POLICY,
+  )
   if (!res.ok) throw new Error(`K8s API ${res.status}: ${path}`)
-  return res.json() as Promise<T>
+  return readJsonWithPolicy<T>(res)
 }
 
 // portal#52: this route resolves a per-request cluster's credentials (portal#21),
 // so it can't reuse k8s-client.ts's single-cluster listBounded — this is the same
 // continue-token-following shape, scoped to this route's own k8sFetch.
-const LIST_LIMIT = 500
-const LIST_MAX_PAGES = 20
+// D-LIST-PAGE-378: 200 per page (was 500). A pod is ~19.5 KB in a list response, so a
+// 500-pod page (~9.8 MB) exceeded the 8 MiB fetchWithPolicy cap; 200 is ~3.9 MB. Pages
+// scale 20 -> 50 so the 10,000-item ceiling is unchanged. Escape hatch: maxResponseBytes.
+const LIST_LIMIT = 200
+const LIST_MAX_PAGES = 50
 
 async function listBoundedFrom<T>(
   apiServer: string,

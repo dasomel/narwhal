@@ -5,6 +5,7 @@ import Credentials from "next-auth/providers/credentials"
 import { getTeamMappings } from "./role-filter"
 import { ACCESS_NOT_GRANTED_CODE, hasSessionAccess } from "./scope"
 import { assertHttpsInProduction } from "./config"
+import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 
 // H-8: AUTH_MOCK production guard — module-load-time check
 if (process.env.NODE_ENV === "production" && process.env.AUTH_MOCK === "true") {
@@ -282,18 +283,24 @@ function refreshKeycloakToken(refreshToken: string): Promise<RefreshedToken> {
   const existing = inflightRefresh.get(refreshToken)
   if (existing) return existing
   const p = (async (): Promise<RefreshedToken> => {
-    const res = await fetch(`${process.env.KEYCLOAK_ISSUER}/protocol/openid-connect/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: process.env.KEYCLOAK_CLIENT_ID ?? "",
-        client_secret: process.env.KEYCLOAK_CLIENT_SECRET ?? "",
-        refresh_token: refreshToken,
-      }),
-    })
+    // D-OUTBOUND-378: a refresh-token POST is never retried (a rotated token would be
+    // consumed twice -> invalid_grant); it was unbounded, now capped at 10s.
+    const res = await fetchWithPolicy(
+      `${process.env.KEYCLOAK_ISSUER}/protocol/openid-connect/token`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          client_id: process.env.KEYCLOAK_CLIENT_ID ?? "",
+          client_secret: process.env.KEYCLOAK_CLIENT_SECRET ?? "",
+          refresh_token: refreshToken,
+        }),
+      },
+      { timeoutMs: 10_000, retry: false },
+    )
     if (!res.ok) throw new Error(`keycloak refresh failed: ${res.status}`)
-    return res.json()
+    return readJsonWithPolicy<RefreshedToken>(res)
   })().finally(() => inflightRefresh.delete(refreshToken))
   inflightRefresh.set(refreshToken, p)
   return p

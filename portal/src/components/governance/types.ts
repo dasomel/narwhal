@@ -77,16 +77,16 @@ export interface DoraPerApp {
 export interface DoraMetrics {
   period: "7d"
   metricDefinitionVersion: string
-  deployFrequency: number        // per day
-  totalDeploys: number
+  deployFrequency: number | null // per day; null only when dependency.state is "unavailable" (#377)
+  totalDeploys: number | null
   // Optional only for cached responses produced before minute precision was added.
   leadTimeMinutes?: number | null
   leadTimeHours: number | null   // REAL lead time: gitea commit ts -> argocd deployedAt (avg)
   // % of deployments with a KNOWN outcome that failed; null when no
   // deployment in the window has outcome evidence (distinct from 0%).
   changeFailureRate: number | null
-  knownOutcomeDeploys: number
-  unknownOutcomeDeploys: number
+  knownOutcomeDeploys: number | null   // null only when dependency.state is "unavailable" (#377)
+  unknownOutcomeDeploys: number | null
   // Prometheus ALERTS firing-episode duration, NOT incident-lifecycle MTTR
   // (no ITSM/incident-command evidence source wired up — see #106).
   mttrMinutes: number | null
@@ -95,6 +95,8 @@ export interface DoraMetrics {
   dailyDeploys: { date: string; count: number }[]   // 7 entries, oldest first, date "MM-DD"
   perApp: DoraPerApp[]           // sorted by deploys desc, max 15
   recent: DoraDeployment[]       // newest first, max 20
+  // #377: "unavailable" = ArgoCD could not be read; the deploy counts are null, not 0.
+  dependency?: { state: "ok" | "unavailable"; reason?: string }
 }
 
 export type RbacRisk = "critical" | "high" | "medium" | "low"

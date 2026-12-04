@@ -18,7 +18,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn(), getArgoAppsOrThrow: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn(), getArgoAppsOrThrow: vi.fn() }
 })
 vi.mock("@/lib/workload-health", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/workload-health")>()
@@ -26,7 +26,7 @@ vi.mock("@/lib/workload-health", async (importOriginal) => {
 })
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 
-const { getArgoApps, getArgoAppsOrThrow } = await import("@/lib/argocd")
+const { getArgoAppsResult, getArgoAppsOrThrow } = await import("@/lib/argocd")
 const { getWorkloadSnapshot } = await import("@/lib/workload-health")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { GET } = await import("./route")
@@ -62,11 +62,11 @@ describe("GET /api/service-graph/[svc] — tenant scope", () => {
     vi.mocked(cacheSet).mockImplementation(async (k: string, v: unknown) => {
       cache.set(k, v)
     })
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       makeApp("svc-a1", "team-a-ns"),
       makeApp("svc-a2", "team-a-ns"),
       makeApp("svc-b1", "team-b-ns"),
-    ])
+    ], state: "ok" })
     vi.mocked(getArgoAppsOrThrow).mockResolvedValue([
       makeApp("svc-a1", "team-a-ns"),
       makeApp("svc-a2", "team-a-ns"),

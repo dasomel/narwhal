@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoApps } from "@/lib/argocd"
+import { getArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
 import { getCommitTimestamp, isGitSha } from "@/lib/gitea"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -48,16 +48,19 @@ export const DORA_METRIC_DEFINITION_VERSION = "dora-v2-2026-09-18"
 export interface DoraMetrics {
   period: "7d"
   metricDefinitionVersion: string
-  deployFrequency: number
-  totalDeploys: number
+  // #377: null only with dependency.state "unavailable" (ArgoCD could not be read),
+  // never 0, so an outage does not read as "no deploys".
+  deployFrequency: number | null
+  totalDeploys: number | null
   leadTimeHours: number | null
   leadTimeMinutes: number | null
   // % of deployments with a KNOWN outcome (Succeeded|Failed) that failed.
   // null when no deployment in the window has outcome evidence — distinct
   // from 0%, which means "known outcomes, zero of them failed".
   changeFailureRate: number | null
-  knownOutcomeDeploys: number
-  unknownOutcomeDeploys: number
+  // #377: null with dependency.state "unavailable" (no deploy list to classify), never 0.
+  knownOutcomeDeploys: number | null
+  unknownOutcomeDeploys: number | null
   // mttrMinutes is derived from Prometheus ALERTS firing-episode duration,
   // NOT from an incident-lifecycle (start/ack/recovery-verification) model —
   // no ITSM/incident-command evidence source is wired up yet (see #106).
@@ -68,6 +71,8 @@ export interface DoraMetrics {
   dailyDeploys: { date: string; count: number }[]
   perApp: DoraPerApp[]
   recent: DoraDeployment[]
+  // #377: additive. Absent on cached pre-#377 payloads, which were built from ok reads.
+  dependency?: ArgoDependency
 }
 
 async function getMttrMinutes(sevenDaysAgoMs: number): Promise<number | null> {
@@ -152,7 +157,36 @@ export async function GET() {
   }
 
   try {
-    const apps = (await getArgoApps()).filter((app) =>
+    const argo = await getArgoAppsResult()
+    // D-377-DORA: ArgoCD unreadable means the deploy history is unknown, not empty. The
+    // degraded value carries null counts plus the dependency state and is never cached
+    // (D-377-NOCACHE). Reason: a 0 deploys/day card read as a healthy-but-idle platform.
+    // D-377-DORA-MTTR: MTTR comes from Prometheus/Alertmanager, not ArgoCD, so it is still
+    // computed during an outage and the widget shows it beside the unavailable deploy
+    // metrics. Cost: one extra Prometheus query on the degraded path (5s budget, no retry).
+    if (argo.state === "unavailable") {
+      const nowIso = new Date().toISOString()
+      const degraded: DoraMetrics = {
+        period: "7d",
+        metricDefinitionVersion: DORA_METRIC_DEFINITION_VERSION,
+        deployFrequency: null,
+        totalDeploys: null,
+        leadTimeHours: null,
+        leadTimeMinutes: null,
+        changeFailureRate: null,
+        knownOutcomeDeploys: null,
+        unknownOutcomeDeploys: null,
+        mttrMinutes: await getMttrMinutes(Date.now() - 7 * 24 * 60 * 60 * 1000),
+        mttrSource: "alert-episode-duration",
+        evidenceWindow: { start: nowIso, end: nowIso },
+        dailyDeploys: [],
+        perApp: [],
+        recent: [],
+        dependency: { state: "unavailable", ...(argo.reason ? { reason: argo.reason } : {}) },
+      }
+      return withScopeHeader(NextResponse.json(degraded), scope)
+    }
+    const apps = argo.apps.filter((app) =>
       appVisible(app.spec.project ?? "default", app.spec.destination?.namespace ?? app.metadata.namespace ?? "default", scope),
     )
 
@@ -356,6 +390,7 @@ export async function GET() {
       dailyDeploys,
       perApp: perAppSlice,
       recent,
+      dependency: { state: "ok" },
     }
 
     // ArgoCD가 일시적으로 빈 목록을 반환한 경우(0건)는 캐시에 박제하지 않는다

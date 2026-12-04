@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoApps, appToCatalogService } from "@/lib/argocd"
+import { getArgoAppsResult, appToCatalogService } from "@/lib/argocd"
 import { appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { findOwnershipMismatch, getTeamMappings } from "@/lib/role-filter"
 
@@ -21,7 +21,19 @@ export async function GET() {
   const { scope } = scoped
 
   try {
-    const apps = await getArgoApps()
+    const argo = await getArgoAppsResult()
+    // D-377-CATALOG-503: the response is a bare array, so it has no room for a
+    // `dependency` field. An unreachable ArgoCD answers 503 `{ error, reason }`
+    // (D-382-6 shape) instead of `[]`, which the catalog table would render as
+    // "no services". Reason: false empty (#377). Cost: the table shows its error
+    // state during an outage. Escape hatch: wrap the array in an object (breaking).
+    if (argo.state === "unavailable") {
+      return withScopeHeader(
+        NextResponse.json({ error: "ArgoCD unavailable", reason: argo.reason }, { status: 503 }),
+        scope,
+      )
+    }
+    const apps = argo.apps
     const teamMappings = getTeamMappings()
     const services = apps
       .filter((a) =>

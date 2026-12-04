@@ -18,7 +18,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/workload-health", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/workload-health")>()
@@ -26,7 +26,7 @@ vi.mock("@/lib/workload-health", async (importOriginal) => {
 })
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getWorkloadSnapshot } = await import("@/lib/workload-health")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { GET } = await import("./route")
@@ -56,11 +56,11 @@ describe("GET /api/service-graph — tenant scope", () => {
     vi.mocked(cacheSet).mockImplementation(async (k: string, v: unknown) => {
       cache.set(k, v)
     })
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       makeApp("svc-a1", "team-a-ns"),
       makeApp("svc-a2", "team-a-ns"),
       makeApp("svc-b1", "team-b-ns"),
-    ])
+    ], state: "ok" })
     vi.mocked(getWorkloadSnapshot).mockResolvedValue({
       complete: true,
       workloads: [
@@ -188,14 +188,14 @@ describe("GET /api/service-graph — tenant scope", () => {
   })
 
   it.each(["developer", "viewer"] as const)("does not resolve team-a workload team-b-secret-deadbeef to team-b ArgoCD app or inherit its degraded status for %s", async (role) => {
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       {
         metadata: { name: "team-b-secret" },
         spec: { project: "default", destination: { namespace: "team-b-ns" } },
         status: { sync: { status: "Synced" }, health: { status: "Degraded" } },
       },
       makeApp("svc-a1", "team-a-ns"),
-    ])
+    ], state: "ok" })
     vi.mocked(getWorkloadSnapshot).mockResolvedValue({
       complete: true,
       workloads: [

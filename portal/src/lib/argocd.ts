@@ -177,24 +177,46 @@ export async function getArgoAppsResult(): Promise<ArgoAppsResult> {
   }
 }
 
-export async function getArgoApp(name: string): Promise<ArgoApp | null> {
+// D-377-APP-RESULT: single-app counterpart of getArgoAppsResult. `app: null` with
+// state "ok" means ArgoCD answered 404 (the application does not exist); a credential,
+// transport, 403/5xx or unreadable-body failure is "unavailable" with a typed reason, so
+// a detail route can answer 503 instead of "not found" (false 404, #377). Reason: the old
+// getArgoApp() folded both into null. Cost: one more export; getArgoApp() stays the
+// non-throwing wrapper (D-382-5). A 403 is treated as unavailable, not absent: ArgoCD
+// may answer 403 for an app the token cannot see, and that is not proof it is missing.
+// Only successful reads are cached (D-377-NOCACHE). Reason is a typed code, never a
+// message, URL or credential value.
+export interface ArgoAppResult extends ArgoDependency {
+  app: ArgoApp | null
+}
+
+export async function getArgoAppResult(name: string): Promise<ArgoAppResult> {
   const cacheKey = `argocd:app:${name}`
   const cached = await cacheGet<ArgoApp>(cacheKey)
-  if (cached) return cached
+  if (cached) return { app: cached, state: "ok" }
 
   try {
     const res = await argoFetch(`/api/v1/applications/${encodeURIComponent(name)}`)
-    if (!res.ok) return null
+    if (res.status === 404) return { app: null, state: "ok" }
+    if (!res.ok) return { app: null, state: "unavailable", reason: "upstream_error" }
     const app: ArgoApp = await readJsonWithPolicy<ArgoApp>(res)
     await cacheSet(cacheKey, app, 10)
-    return app
+    return { app, state: "ok" }
   } catch (err) {
     if (err instanceof ArgoCDCredentialError) {
       console.error("[argocd] credential rejected/missing — check ARGOCD_TOKEN", err.message)
-      return null
+      return { app: null, state: "unavailable", reason: err.reason }
     }
-    return null
+    return {
+      app: null,
+      state: "unavailable",
+      reason: err instanceof HttpClientError ? err.kind : "upstream_error",
+    }
   }
+}
+
+export async function getArgoApp(name: string): Promise<ArgoApp | null> {
+  return (await getArgoAppResult(name)).app
 }
 
 /**
@@ -495,15 +517,4 @@ export async function assertAppAccessible(name: string, actor: ArgoActor): Promi
     )
   }
   return app
-}
-
-export async function getArgoStatus() {
-  const apps = await getArgoApps()
-  return {
-    total: apps.length,
-    synced: apps.filter((a) => a.status.sync.status === "Synced").length,
-    outOfSync: apps.filter((a) => a.status.sync.status === "OutOfSync").length,
-    degraded: apps.filter((a) => a.status.health.status === "Degraded").length,
-    healthy: apps.filter((a) => a.status.health.status === "Healthy").length,
-  }
 }

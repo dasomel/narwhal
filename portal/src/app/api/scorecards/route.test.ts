@@ -63,7 +63,7 @@ function requestUrl() {
 beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
-  vi.mocked(evaluateAll).mockResolvedValue([fakeEval("platform-app"), fakeEval("frontend-app")])
+  vi.mocked(evaluateAll).mockResolvedValue({ evals: [fakeEval("platform-app"), fakeEval("frontend-app")], dependency: { state: "ok" } })
   vi.mocked(loadRules).mockResolvedValue(rulesDoc)
 })
 
@@ -103,11 +103,10 @@ describe("GET /api/scorecards — owner filtering", () => {
     const otherSilver = fakeApp("other-silver", "platform", "platform-system", "team-y")
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
     vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [ownerGold, ownerBronze, otherSilver], state: "ok" })
-    vi.mocked(evaluateAll).mockResolvedValue([
-      fakeEval("owner-gold", "gold"),
-      fakeEval("owner-bronze", "bronze"),
-      fakeEval("other-silver", "silver"),
-    ])
+    vi.mocked(evaluateAll).mockResolvedValue({
+      evals: [fakeEval("owner-gold", "gold"), fakeEval("owner-bronze", "bronze"), fakeEval("other-silver", "silver")],
+      dependency: { state: "ok" },
+    })
 
     const res = await GET(new NextRequest("http://localhost/api/scorecards?owner=team-x"))
 
@@ -123,6 +122,18 @@ describe("GET /api/scorecards — ArgoCD dependency (#377)", () => {
   it("reports dependency unavailable with the typed reason instead of a plain empty list", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
     vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
+
+    const body = await (await GET(requestUrl())).json()
+
+    expect(body.dependency).toEqual({ state: "unavailable", reason: "timeout" })
+  })
+
+  it("reports dependency unavailable when the list read is ok but a per-app lookup was unavailable", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
+    vi.mocked(evaluateAll).mockResolvedValue({
+      evals: [fakeEval("platform-app")],
+      dependency: { state: "unavailable", reason: "timeout" },
+    })
 
     const body = await (await GET(requestUrl())).json()
 

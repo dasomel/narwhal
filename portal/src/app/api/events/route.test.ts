@@ -11,7 +11,7 @@ import { SCOPE_FINGERPRINT_HEADER } from "@/lib/scope-constants"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
@@ -21,7 +21,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { auth } = await import("@/lib/auth")
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getAlerts } = await import("@/lib/alertmanager")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { getNamespaces } = await import("@/lib/k8s-client")
@@ -86,7 +86,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   const cache = new Map<string, unknown>()
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp])
+  vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
   vi.mocked(getAlerts).mockResolvedValue([])
   vi.mocked(cacheGet).mockImplementation(async (key: string) => cache.get(key) ?? null)
   vi.mocked(cacheSet).mockImplementation(async (key: string, value: unknown) => {
@@ -276,10 +276,10 @@ describe("GET /api/events — project revocation cache isolation (M2)", () => {
         const actual = await importOriginal<typeof import("@/lib/argocd")>()
         return {
           ...actual,
-          getArgoApps: vi.fn().mockResolvedValue([
+          getArgoAppsResult: vi.fn().mockResolvedValue({ apps: [
             fakeApp("team-a-app", "alpha", "team-a-ns"),
             fakeApp("team-b-secret", "beta", "team-b-ns"),
-          ]),
+          ], state: "ok" }),
         }
       })
       vi.doMock("@/lib/alertmanager", () => ({ getAlerts: vi.fn().mockResolvedValue([]) }))
@@ -339,5 +339,44 @@ describe("GET /api/events — project revocation cache isolation (M2)", () => {
     } finally {
       vi.doUnmock("fs")
     }
+  })
+})
+
+// #377 (D-377-EVENTS-HEADER, D-377-NOCACHE): an unreadable ArgoCD is a partial timeline, not "no deploys".
+describe("GET /api/events — ArgoCD dependency state", () => {
+  it("flags an unavailable ArgoCD in X-Argocd-State / X-Argocd-Reason, keeps alerts and does not cache", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
+    vi.mocked(getAlerts).mockResolvedValue([
+      {
+        labels: { alertname: "OwnAlert", namespace: "platform-system", severity: "warning" },
+        annotations: { summary: "own alert" },
+        status: { state: "active" },
+        startsAt: "2026-11-17T00:00:00Z",
+      },
+    ] as never)
+
+    const res = await GET(req())
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get("X-Argocd-State")).toBe("unavailable")
+    expect(res.headers.get("X-Argocd-Reason")).toBe("timeout")
+    expect((await res.json()).map((e: { title: string }) => e.title)).toEqual(["OwnAlert"])
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("sets no dependency header and caches when ArgoCD answered", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const res = await GET(req())
+    expect(res.headers.get("X-Argocd-State")).toBeNull()
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+  })
+
+  it("answers an ok but empty ArgoCD with 200 [] and no dependency header", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "ok" })
+    const res = await GET(req())
+    expect(res.headers.get("X-Argocd-State")).toBeNull()
+    expect(await res.json()).toEqual([])
   })
 })

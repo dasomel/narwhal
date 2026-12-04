@@ -100,8 +100,8 @@ vi.mock("@/lib/valkey", () => ({
   cacheSet: vi.fn(async (key: string, val: unknown) => void mockCache.set(key, val)),
   cacheDel: vi.fn(),
 }))
-const getArgoApps = vi.fn()
-vi.mock("@/lib/argocd", () => ({ getArgoApps: (...a: unknown[]) => getArgoApps(...a) }))
+const getArgoAppsResult = vi.fn()
+vi.mock("@/lib/argocd", () => ({ getArgoAppsResult: (...a: unknown[]) => getArgoAppsResult(...a) }))
 
 declare global {
   var __mcPrimaryUrl: string | undefined
@@ -167,8 +167,8 @@ afterAll(async () => {
 beforeEach(() => {
   for (const a of [apiA, apiB, apiPrimary]) a.hits.length = 0
   mockCache.clear()
-  getArgoApps.mockReset()
-  getArgoApps.mockResolvedValue([{ metadata: { name: "prometheus-stack" }, status: { health: { status: "Healthy" } } }])
+  getArgoAppsResult.mockReset()
+  getArgoAppsResult.mockResolvedValue({ apps: [{ metadata: { name: "prometheus-stack" }, status: { health: { status: "Healthy" } } }], state: "ok" })
   vi.mocked(auth).mockResolvedValue(adminSession as never)
   registry.clear()
   registry.set("cluster-a", cluster("cluster-a", "MC3_A_API", "MC3_A_TOKEN"))
@@ -293,10 +293,10 @@ describe("/api/architecture ArgoCD attribution", () => {
       return body.nodes.find((n) => n.id === "grafana")?.status
     }
     expect(await grafana()).toBe("healthy")
-    expect(getArgoApps).toHaveBeenCalledTimes(1)
+    expect(getArgoAppsResult).toHaveBeenCalledTimes(1)
     mockCache.clear()
     expect(await grafana("cluster-a")).toBe("unknown")
-    expect(getArgoApps).toHaveBeenCalledTimes(1)
+    expect(getArgoAppsResult).toHaveBeenCalledTimes(1)
   })
 })
 

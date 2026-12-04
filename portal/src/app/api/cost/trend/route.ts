@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getArgoApp } from "@/lib/argocd"
+import { getArgoAppResult } from "@/lib/argocd"
 import { CostPricingConfigurationError, getCostPricing, getCostTrend } from "@/lib/cost"
 import { appVisible, getEffectiveScope, namespaceVisible, withScopeHeader } from "@/lib/scope"
 import { K8S_NAME_RE, K8S_NAMESPACE_RE, ValidationError, toValidationErrorBody } from "@/lib/validation"
@@ -74,7 +74,15 @@ export async function GET(req: NextRequest) {
     }
     let serviceNamespace: string | undefined
     if (scope === "service") {
-      const app = await getArgoApp(id)
+      const argo = await getArgoAppResult(id)
+      // D-377-APP-RESULT: an unreachable ArgoCD is 503, not "Service not found".
+      if (argo.state === "unavailable") {
+        return withScopeHeader(
+          NextResponse.json({ error: "ArgoCD unavailable", reason: argo.reason }, { status: 503 }),
+          effScope,
+        )
+      }
+      const app = argo.app
       const namespace = app?.spec.destination?.namespace ?? "default"
       if (!K8S_NAMESPACE_RE.test(namespace)) {
         throw new ValidationError("invalid service destination namespace: must match RFC 1123 label", "namespace")

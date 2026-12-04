@@ -27,6 +27,7 @@ import {
   ArgoCDCredentialError,
   getArgoApp,
   getArgoApps,
+  getArgoAppResult,
   getArgoAppsResult,
   getArgoAppsOrThrow,
   getArgoToken,
@@ -396,6 +397,69 @@ describe("argocd credential handling", () => {
     mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
 
     await expect(getArgoAppsResult()).resolves.toEqual({ apps: [], state: "ok" })
+  })
+
+  // D-377-APP-RESULT: single-app lookup separates "does not exist" from "cannot ask".
+  it("getArgoAppResult reports ok with a null app for a 404 and does not cache it", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    vi.mocked(cacheSet).mockClear()
+    mockFetch.mockResolvedValueOnce(new Response("{}", { status: 404 }))
+
+    await expect(getArgoAppResult("gone")).resolves.toEqual({ app: null, state: "ok" })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("getArgoAppResult returns the app with state ok on a 200", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    const app = makeApp("default", "ns")
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify(app), { status: 200 }))
+
+    await expect(getArgoAppResult("svc")).resolves.toEqual({ app, state: "ok" })
+  })
+
+  it("getArgoAppResult reports unavailable/rejected on 401 without leaking the token", async () => {
+    const secretToken = "super-secret-argo-jwt-token-377-app"
+    process.env.ARGOCD_TOKEN = secretToken
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 401 })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const result = await getArgoAppResult("svc")
+
+    expect(result).toEqual({ app: null, state: "unavailable", reason: "rejected" })
+    expect(JSON.stringify(result)).not.toContain(secretToken)
+  })
+
+  it("getArgoAppResult reports unavailable for a missing credential in production", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    delete process.env.ARGOCD_TOKEN
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    await expect(getArgoAppResult("svc")).resolves.toEqual({ app: null, state: "unavailable", reason: "missing" })
+  })
+
+  it("getArgoAppResult reports unavailable on 403/5xx and on a connection error, with a typed reason only", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    vi.mocked(cacheSet).mockClear()
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 403 })
+    await expect(getArgoAppResult("svc")).resolves.toEqual({ app: null, state: "unavailable", reason: "upstream_error" })
+
+    mockFetch.mockResolvedValue({ ok: false, status: 500 })
+    await expect(getArgoAppResult("svc")).resolves.toMatchObject({ app: null, state: "unavailable" })
+
+    mockFetch.mockReset()
+    mockFetch.mockRejectedValueOnce(new TypeError("fetch failed: https://argocd.internal.example/secret-path"))
+    const result = await getArgoAppResult("svc")
+    expect(result).toEqual({ app: null, state: "unavailable", reason: "network" })
+    expect(JSON.stringify(result)).not.toContain("internal.example")
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("getArgoApp stays the non-throwing wrapper: null for 404 and for an unavailable ArgoCD", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    mockFetch.mockResolvedValueOnce(new Response("{}", { status: 404 }))
+    await expect(getArgoApp("gone")).resolves.toBeNull()
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 500 })
+    await expect(getArgoApp("svc")).resolves.toBeNull()
   })
 
   it("throws ArgoCDCredentialError in production when ARGOCD_TOKEN is unset for sync and rollback", async () => {

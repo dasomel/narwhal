@@ -72,14 +72,19 @@ export function DoraMetricsWidget() {
   if (isLoading && !data) return <DataState state="loading" onRetry={() => { void refetch() }} />
   if (isError && !data) return <DataState state="unavailable" onRetry={() => { void refetch() }} />
   if (!data) return <DataState state="empty" />
+  // #377 (D-377-DORA-MTTR): ArgoCD could not be read, so the deploy metrics are unknown
+  // (null), not zero. MTTR comes from Prometheus and is still shown.
+  const argoDown = data.dependency?.state === "unavailable"
+  const deployFrequency = data.deployFrequency ?? 0
+  const totalDeploys = data.totalDeploys ?? 0
 
   // Determine statuses for DORA metrics based on industry benchmarks
   // Deploy Frequency: Elite/High >= 1 per day
-  const freqStatus = data.deployFrequency >= 1 ? "success" : data.deployFrequency >= 0.14 ? "warning" : "danger"
+  const freqStatus = argoDown ? "normal" : deployFrequency >= 1 ? "success" : deployFrequency >= 0.14 ? "warning" : "danger"
   
   // Lead Time: Elite/High <= 24 hours
   const leadStatus =
-    data.leadTimeHours === null
+    argoDown || data.leadTimeHours === null
       ? "normal"
       : data.leadTimeHours <= 24
       ? "success"
@@ -89,7 +94,7 @@ export function DoraMetricsWidget() {
 
   // Failure Rate: Elite/High/Medium <= 15%; null = no known-outcome evidence
   const failStatus =
-    data.changeFailureRate === null ? "normal" : data.changeFailureRate <= 15 ? "success" : "danger"
+    argoDown || data.changeFailureRate === null ? "normal" : data.changeFailureRate <= 15 ? "success" : "danger"
 
   // MTTR: Elite/High <= 60 minutes
   const mttrStatus =
@@ -101,11 +106,12 @@ export function DoraMetricsWidget() {
       ? "warning"
       : "danger"
 
-  const hasData = data.totalDeploys > 0
+  const hasData = totalDeploys > 0
 
   return (
     <div className="space-y-6">
       {isError && <DataState state="stale" onRetry={() => { void refetch() }} />}
+      {argoDown && <DataState state="unavailable" onRetry={() => { void refetch() }} />}
       <div className="flex items-center justify-between">
         <h2 className="font-semibold text-foreground text-base">{t("dora.title")}</h2>
         <span className="text-xs text-muted-foreground">{t("dora.period")}</span>
@@ -115,22 +121,22 @@ export function DoraMetricsWidget() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title={t("dora.deployFrequency")}
-          value={data.deployFrequency.toFixed(2)}
-          unit={t("dora.deployFrequencyUnit")}
+          value={argoDown ? "—" : deployFrequency.toFixed(2)}
+          unit={argoDown ? "" : t("dora.deployFrequencyUnit")}
           desc={t("dora.deployFrequencyDesc")}
           status={freqStatus}
         />
         <StatCard
           title={t("dora.leadTime")}
-          value={formatLeadTime(data, t)}
+          value={argoDown ? "—" : formatLeadTime(data, t)}
           unit=""
           desc={t("dora.leadTimeDesc")}
           status={leadStatus}
         />
         <StatCard
           title={t("dora.failureRate")}
-          value={data.changeFailureRate !== null ? data.changeFailureRate.toFixed(1) : "—"}
-          unit={data.changeFailureRate !== null ? "%" : ""}
+          value={!argoDown && data.changeFailureRate !== null ? data.changeFailureRate.toFixed(1) : "—"}
+          unit={!argoDown && data.changeFailureRate !== null ? "%" : ""}
           desc={t("dora.failureRateDesc")}
           status={failStatus}
         />
@@ -143,7 +149,7 @@ export function DoraMetricsWidget() {
         />
       </div>
 
-      {!hasData ? (
+      {argoDown ? null : !hasData ? (
         <Card className="p-6">
           <DataState state="empty" reason={t("dora.emptyDeploys")} />
         </Card>

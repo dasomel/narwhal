@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoApp } from "@/lib/argocd"
+import { getArgoAppResult } from "@/lib/argocd"
 import { getAlerts } from "@/lib/alertmanager"
 import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 
@@ -17,7 +17,16 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
   const { name } = await params
 
   try {
-    const [app, alerts] = await Promise.all([getArgoApp(name), getAlerts()])
+    const [argo, alerts] = await Promise.all([getArgoAppResult(name), getAlerts()])
+
+    // D-377-APP-RESULT: an unreachable ArgoCD is 503, not "Not found".
+    if (argo.state === "unavailable") {
+      return withScopeHeader(
+        NextResponse.json({ error: "ArgoCD unavailable", reason: argo.reason }, { status: 503 }),
+        scope,
+      )
+    }
+    const app = argo.app
 
     if (!app) return withScopeHeader(NextResponse.json({ error: "Not found" }, { status: 404 }), scope)
 

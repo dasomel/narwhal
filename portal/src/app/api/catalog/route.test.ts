@@ -16,7 +16,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
@@ -24,7 +24,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { auth } = await import("@/lib/auth")
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
 
@@ -63,7 +63,7 @@ const frontendApp = fakeApp("frontend-app", "apps", "frontend-app")
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp])
+  vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
 })
 
 describe("GET /api/catalog — scope enforcement", () => {
@@ -111,7 +111,7 @@ describe("GET /api/catalog — scope enforcement", () => {
     const res = await GET()
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
-    expect(getArgoApps).not.toHaveBeenCalled()
+    expect(getArgoAppsResult).not.toHaveBeenCalled()
   })
 })
 
@@ -122,7 +122,7 @@ describe("GET /api/catalog — ownership mismatch flag", () => {
   it("flags an app whose project and namespace belong to different teams", async () => {
     vi.mocked(auth).mockResolvedValue(adminSession as never)
     const crossedApp = fakeApp("crossed-app", "platform", "frontend-app")
-    vi.mocked(getArgoApps).mockResolvedValue([crossedApp])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [crossedApp], state: "ok" })
     const res = await GET()
     const body = await res.json()
     const entry = body.find((s: { name: string }) => s.name === "crossed-app")
@@ -140,5 +140,24 @@ describe("GET /api/catalog — ownership mismatch flag", () => {
     const body = await res.json()
     const entry = body.find((s: { name: string }) => s.name === "platform-app")
     expect(entry.ownershipMismatch).toBeNull()
+  })
+})
+
+// #377 (D-377-CATALOG-503): an unreadable ArgoCD is not an empty catalog.
+describe("GET /api/catalog — ArgoCD dependency state", () => {
+  it("answers 503 { error, reason } instead of [] when ArgoCD is unavailable", async () => {
+    vi.mocked(auth).mockResolvedValue(adminSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
+    const res = await GET()
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "ArgoCD unavailable", reason: "timeout" })
+  })
+
+  it("still answers 200 [] when ArgoCD answered with zero applications", async () => {
+    vi.mocked(auth).mockResolvedValue(adminSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "ok" })
+    const res = await GET()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual([])
   })
 })

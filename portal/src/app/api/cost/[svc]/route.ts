@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getArgoApp } from "@/lib/argocd"
+import { getArgoAppResult } from "@/lib/argocd"
 import { CostPricingConfigurationError, getCostByService, getCostPricing } from "@/lib/cost"
 import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { ValidationError, toValidationErrorBody, K8S_NAME_RE, K8S_NAMESPACE_RE } from "@/lib/validation"
@@ -36,12 +36,20 @@ export async function GET(
     // the PromQL query) and passed into getCostByService so the query itself is
     // pinned to it — a duplicate service label in another team's namespace can't
     // leak through.
-    const app = await getArgoApp(svc)
+    const effScope = await getEffectiveScope(gate.session)
+    const argo = await getArgoAppResult(svc)
+    // D-377-APP-RESULT: an unreachable ArgoCD is 503, not "Service not found".
+    if (argo.state === "unavailable") {
+      return withScopeHeader(
+        NextResponse.json({ error: "ArgoCD unavailable", reason: argo.reason }, { status: 503 }),
+        effScope,
+      )
+    }
+    const app = argo.app
     const namespace = app?.spec.destination?.namespace ?? "default"
     if (!K8S_NAMESPACE_RE.test(namespace)) {
       throw new ValidationError("invalid service destination namespace: must match RFC 1123 label", "namespace")
     }
-    const effScope = await getEffectiveScope(gate.session)
     if (!app || !appVisible(app.spec.project ?? "default", namespace, effScope)) {
       return withScopeHeader(NextResponse.json({ error: "Service not found" }, { status: 404 }), effScope)
     }

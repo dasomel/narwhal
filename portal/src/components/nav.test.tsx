@@ -45,6 +45,11 @@ describe("Nav", () => {
     }
   })
 
+  it.each(["cluster-admin", "developer", "viewer", "guest"])("links the account card to My permissions for %s", (role) => {
+    session.user.role = role
+    expect(renderToString(<Nav />)).toContain('href="/me/permissions"')
+  })
+
   it.each(["developer", "viewer", "guest"])("hides admin settings in the rendered %s navigation", (role) => {
     const adminHtml = renderToString(<Nav />)
     expect(adminHtml).toContain('href="/settings"')

@@ -166,4 +166,23 @@ describe("resolveCorrelationId", () => {
     expect(ctx.correlationId).toBe(ctx.operationId)
     expect(ctx.causationId).toBeNull()
   })
+
+  it("beginOperation replaces a malformed x-request-id with a generated one and keeps a valid one", async () => {
+    const begin = (value: string) =>
+      beginOperation({
+        request: { headers: { get: (n: string) => (n === "x-request-id" ? value : null) } } as unknown as Request,
+        session: fakeSession(),
+        operationType: "argocd.sync",
+        source: "argocd",
+        resource: {},
+        title: "test",
+      })
+    for (const bad of ["r".repeat(129), "req\u00e9", "req 1", "ok\r\nSet-Cookie: x=1"]) {
+      const ctx = await begin(bad)
+      expect(ctx.requestId).toMatch(UUID)
+      expect(ctx.requestId).not.toBe(bad)
+    }
+    expect((await begin("r".repeat(128))).requestId).toBe("r".repeat(128))
+    expect((await begin("req-1.a_B")).requestId).toBe("req-1.a_B")
+  })
 })

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { DEFAULT_CLUSTER_ID } from "./cluster-registry"
-import { K8sClusterContextError } from "./k8s-client"
+import { K8sClusterContextError, K8sReaderUnavailableError } from "./k8s-client"
 import { isValidClusterId } from "@/types/cluster"
 
 // 360-S3: the `?cluster_id=` contract /api/cluster established (portal#21), shared by the
@@ -31,4 +31,11 @@ export function clusterContextErrorResponse(err: unknown, clusterId: string): Ne
   return err.status === 400
     ? NextResponse.json({ error: "ValidationError", message: err.kind === "malformed" ? "cluster_id is not a valid cluster id" : `cluster '${clusterId}' is not registered`, field: "cluster_id" }, { status: 400 })
     : NextResponse.json({ error: "cluster credentials are not configured", cluster_id: clusterId }, { status: 503 })
+}
+
+// D-READER-UNAVAILABLE (360): a reader whose upstream read failed is 503 with a stable body.
+// No upstream text, status or message is echoed; the detail is in the server log.
+export function readerUnavailableResponse(err: unknown, clusterId: string): NextResponse | null {
+  if (!(err instanceof K8sReaderUnavailableError)) return null
+  return NextResponse.json({ error: "upstream unavailable", cluster_id: clusterId }, { status: 503 })
 }

@@ -9,10 +9,10 @@
  * env var this replaces, which was read once at module load and never changed
  * for the life of the pod (see k8s-client.ts / live-k8s-informer.ts history).
  *
- * K8S_SA_TOKEN remains a fallback outside production. In production it is
- * honoured ONLY with the explicit opt-in K8S_ALLOW_STATIC_TOKEN=true (D-382-1);
- * otherwise a pod with no usable token file throws a typed K8sCredentialError
- * rather than silently falling back to a long-lived static credential.
+ * K8S_SA_TOKEN remains a fallback outside production only. In production it is
+ * never used (D-382-1): a pod with no usable token file throws a typed
+ * K8sTokenError rather than silently falling back to a long-lived static
+ * credential.
  *
  * The `aud` claim is checked ONLY when K8S_TOKEN_AUDIENCE is explicitly set —
  * see the comment on expectedAudience() below for why there's no default.
@@ -34,12 +34,15 @@ let warnedNoAudienceConfigured = false
  * unreachable or returning no data. Messages carry the file path and env var
  * NAMES only, never a token value.
  */
-export type K8sCredentialFailure = "missing" | "empty" | "unreadable" | "static_fallback_refused"
+export type K8sTokenFailure = "missing" | "empty" | "unreadable"
 
-export class K8sCredentialError extends Error {
-  constructor(readonly reason: K8sCredentialFailure, message: string) {
+// Named K8sTokenError (not K8sCredentialError): k8s-client.ts already exports a
+// K8sCredentialError (401/403 from the API server, extends K8sHttpError); its
+// caller mappers also recognise this class and map it to the same credential state.
+export class K8sTokenError extends Error {
+  constructor(readonly reason: K8sTokenFailure, message: string) {
     super(message)
-    this.name = "K8sCredentialError"
+    this.name = "K8sTokenError"
   }
 }
 
@@ -147,25 +150,13 @@ export function getK8sBearerToken(): string {
     return envToken
   }
 
-  // D-382-1: a production static token needs an explicit opt-in. Reason: the
-  // live Deployment mounts a projected token and injects no K8S_SA_TOKEN, so
-  // nothing legitimate depends on this path; a stale env value (e.g. from
-  // ENABLE_LEGACY_K8S_SA_TOKEN) must not silently become the production path.
-  // Cost: a deployment that really runs on a static token must set
-  // K8S_ALLOW_STATIC_TOKEN=true. Escape hatch: that variable.
-  const detail = `projected service account token ${file.reason} at ${path}`
-  if (process.env.K8S_SA_TOKEN) {
-    if (process.env.K8S_ALLOW_STATIC_TOKEN !== "true") {
-      throw new K8sCredentialError(
-        "static_fallback_refused",
-        `Missing required production configuration: ${detail}; K8S_SA_TOKEN is refused in production unless K8S_ALLOW_STATIC_TOKEN=true`,
-      )
-    }
-    cached = { value: process.env.K8S_SA_TOKEN, readAtMs: now }
-    return process.env.K8S_SA_TOKEN
-  }
-  throw new K8sCredentialError(
-    file.reason,
-    `Missing required production configuration: ${detail} (K8S_SA_TOKEN is dev-only unless K8S_ALLOW_STATIC_TOKEN=true)`,
-  )
+  // D-382-1: the static env token is refused in production. Reason: the live
+  // Deployment mounts a projected token and injects no K8S_SA_TOKEN, so nothing
+  // legitimate depends on it, and #382 asks to remove static-token reliance; a
+  // stale env value (e.g. from ENABLE_LEGACY_K8S_SA_TOKEN) must not become a
+  // production credential source. Cost: a deployment that really runs on a static
+  // token breaks. Escape hatch: a code change plus an owner decision (no env opt-in).
+  // The real file fault stays as `reason`; the ignored env var is noted by name only.
+  const ignored = process.env.K8S_SA_TOKEN ? "; K8S_SA_TOKEN is ignored in production" : ""
+  throw new K8sTokenError(file.reason, `Missing required production configuration: projected service account token ${file.reason} at ${path}${ignored}`)
 }

@@ -76,7 +76,7 @@ function readFileIfExists(path: string): string | null {
     return readFileSync(path, "utf-8").trim()
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new OpenBaoCredentialError(`[OpenBao] Kubernetes auth JWT unreadable at ${path}`)
+      throw new OpenBaoCredentialError(`[OpenBao] Kubernetes auth JWT unreadable at ${path}; FALLBACK_K8S_TOKEN_PATH was not tried`)
     }
     return null
   }

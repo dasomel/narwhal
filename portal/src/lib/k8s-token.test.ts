@@ -95,27 +95,25 @@ describe("k8s-token", () => {
     expect(() => getK8sBearerToken()).toThrow(/Missing required production configuration/)
   })
 
-  it("production: refuses the static K8S_SA_TOKEN without the opt-in, allows it with K8S_ALLOW_STATIC_TOKEN=true (D-382-1)", async () => {
+  it("production: K8S_SA_TOKEN is never used; the file fault stays the reason (D-382-1)", async () => {
     ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
     process.env.K8S_SA_TOKEN_FILE = join(dir, "does-not-exist")
     process.env.K8S_SA_TOKEN = "static-secret-value"
-    delete process.env.K8S_ALLOW_STATIC_TOKEN
+    process.env.K8S_ALLOW_STATIC_TOKEN = "true" // the removed opt-in must have no effect
 
-    const { getK8sBearerToken, K8sCredentialError } = await import("./k8s-token")
-    const refused = (() => { try { getK8sBearerToken() } catch (e) { return e } })()
-    expect(refused).toBeInstanceOf(K8sCredentialError)
-    expect((refused as InstanceType<typeof K8sCredentialError>).reason).toBe("static_fallback_refused")
-
-    process.env.K8S_ALLOW_STATIC_TOKEN = "true"
-    expect(getK8sBearerToken()).toBe("static-secret-value")
+    const { getK8sBearerToken, K8sTokenError } = await import("./k8s-token")
+    const refused = (() => { try { return getK8sBearerToken() } catch (e) { return e } })()
+    expect(refused).toBeInstanceOf(K8sTokenError)
+    expect((refused as InstanceType<typeof K8sTokenError>).reason).toBe("missing")
+    expect((refused as Error).message).toContain("K8S_SA_TOKEN is ignored in production")
+    expect((refused as Error).message).not.toContain("static-secret-value")
   })
 
-  it("production: a rotated token file wins over the opted-in static token and is picked up without restart", async () => {
+  it("production: a rotated token file is picked up without restart and the env token is ignored", async () => {
     const file = join(dir, "token")
     ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
     process.env.K8S_SA_TOKEN_FILE = file
     process.env.K8S_SA_TOKEN = "static-secret-value"
-    process.env.K8S_ALLOW_STATIC_TOKEN = "true"
     writeFileSync(file, "file-token-v1")
 
     const { getK8sBearerToken } = await import("./k8s-token")
@@ -129,11 +127,11 @@ describe("k8s-token", () => {
   it("production: missing, empty and unreadable token files give a typed, distinguishable error", async () => {
     ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
     delete process.env.K8S_SA_TOKEN
-    const { getK8sBearerToken, invalidateK8sBearerToken, K8sCredentialError } = await import("./k8s-token")
+    const { getK8sBearerToken, invalidateK8sBearerToken, K8sTokenError } = await import("./k8s-token")
     const reasonFor = (path: string) => {
       process.env.K8S_SA_TOKEN_FILE = path
       invalidateK8sBearerToken()
-      try { getK8sBearerToken() } catch (e) { expect(e).toBeInstanceOf(K8sCredentialError); return (e as InstanceType<typeof K8sCredentialError>).reason }
+      try { getK8sBearerToken() } catch (e) { expect(e).toBeInstanceOf(K8sTokenError); return (e as InstanceType<typeof K8sTokenError>).reason }
       return "no-error"
     }
     const empty = join(dir, "empty")
@@ -151,9 +149,6 @@ describe("k8s-token", () => {
     const e = (() => { try { getK8sBearerToken() } catch (err) { return err as Error } })()
     expect(e?.message).toBeTruthy()
     expect(e?.message).not.toContain("CANARY-static-token-382")
-    process.env.K8S_ALLOW_STATIC_TOKEN = "false"
-    const e2 = (() => { try { getK8sBearerToken() } catch (err) { return err as Error } })()
-    expect(e2?.message).not.toContain("CANARY-static-token-382")
   })
 
   it("accepts any audience when K8S_TOKEN_AUDIENCE is not configured (kubeadm default varies by issuer)", async () => {

@@ -469,6 +469,8 @@ kubectl create serviceaccount narwhal-portal -n devtools \
 # K8S_SA_TOKEN_FILE/K8S_TOKEN_AUDIENCE env). Only mint/inject the long-lived token when an
 # operator explicitly opts into the legacy path, same gating pattern as
 # ENABLE_LEGACY_OPENBAO_TOKEN above.
+# portal#382 (D-382-1): the portal ignores K8S_SA_TOKEN in production (it throws K8sTokenError
+# when the projected file is unusable); the minted value only serves non-production use.
 ENABLE_LEGACY_K8S_SA_TOKEN="${ENABLE_LEGACY_K8S_SA_TOKEN:-false}"
 K8S_SA_TOKEN=""
 if [ "${ENABLE_LEGACY_K8S_SA_TOKEN}" = "true" ]; then

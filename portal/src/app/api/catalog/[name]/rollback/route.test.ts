@@ -169,7 +169,7 @@ describe("POST /api/catalog/[name]/rollback", () => {
   // generic rollback failure.
   it("returns 503 when rollbackArgoApp throws ArgoCDCredentialError", async () => {
     vi.mocked(rollbackArgoApp).mockRejectedValue(
-      new ArgoCDCredentialError("ArgoCD rollback rejected (HTTP 401): check ARGOCD_TOKEN"),
+      new ArgoCDCredentialError("rejected", "ArgoCD rollback rejected (HTTP 401): check ARGOCD_TOKEN"),
     )
     const req = new Request("http://localhost/api/catalog/checkout-api/rollback", {
       method: "POST",

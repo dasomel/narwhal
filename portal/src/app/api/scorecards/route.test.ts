@@ -10,7 +10,7 @@ import type { ScorecardEvaluation, ScorecardRulesDoc } from "@/lib/scorecard"
 vi.mock("@/lib/auth", () => ({ requireRole: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/scorecard", () => ({ evaluateAll: vi.fn(), loadRules: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
@@ -19,7 +19,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { requireRole } = await import("@/lib/auth")
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { evaluateAll, loadRules } = await import("@/lib/scorecard")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
@@ -62,7 +62,7 @@ function requestUrl() {
 
 beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp])
+  vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
   vi.mocked(evaluateAll).mockResolvedValue([fakeEval("platform-app"), fakeEval("frontend-app")])
   vi.mocked(loadRules).mockResolvedValue(rulesDoc)
 })
@@ -102,7 +102,7 @@ describe("GET /api/scorecards — owner filtering", () => {
     const ownerBronze = fakeApp("owner-bronze", "platform", "platform-system", "team-x")
     const otherSilver = fakeApp("other-silver", "platform", "platform-system", "team-y")
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
-    vi.mocked(getArgoApps).mockResolvedValue([ownerGold, ownerBronze, otherSilver])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [ownerGold, ownerBronze, otherSilver], state: "ok" })
     vi.mocked(evaluateAll).mockResolvedValue([
       fakeEval("owner-gold", "gold"),
       fakeEval("owner-bronze", "bronze"),
@@ -116,5 +116,24 @@ describe("GET /api/scorecards — owner filtering", () => {
     expect(body.services.map((service: { id: string }) => service.id)).toEqual(["owner-gold", "owner-bronze"])
     expect(body.totalServices).toBe(2)
     expect(body.tierCounts).toEqual({ gold: 1, silver: 0, bronze: 1, none: 0 })
+  })
+})
+
+describe("GET /api/scorecards — ArgoCD dependency (#377)", () => {
+  it("reports dependency unavailable with the typed reason instead of a plain empty list", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
+
+    const body = await (await GET(requestUrl())).json()
+
+    expect(body.dependency).toEqual({ state: "unavailable", reason: "timeout" })
+  })
+
+  it("reports dependency ok when ArgoCD is readable", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
+
+    const body = await (await GET(requestUrl())).json()
+
+    expect(body.dependency).toEqual({ state: "ok" })
   })
 })

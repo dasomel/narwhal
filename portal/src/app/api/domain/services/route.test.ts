@@ -10,7 +10,10 @@ import { validateSchema, type SchemaNode } from "@/lib/domain/contract-schema.te
 // fingerprint; ?fixture=true needs no ArgoCD; ArgoCD down is a typed unavailable 503.
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
-vi.mock("@/lib/argocd", () => ({ getArgoAppsOrThrow: vi.fn() }))
+vi.mock("@/lib/argocd", async (importOriginal) => ({
+  ArgoCDCredentialError: (await importOriginal<typeof import("@/lib/argocd")>()).ArgoCDCredentialError,
+  getArgoAppsOrThrow: vi.fn(),
+}))
 vi.mock("@/lib/scope", () => ({
   requireEffectiveScope: vi.fn(),
   withScopeHeader: <T>(r: T) => r,
@@ -18,7 +21,7 @@ vi.mock("@/lib/scope", () => ({
 
 const { auth } = await import("@/lib/auth")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
-const { getArgoAppsOrThrow } = await import("@/lib/argocd")
+const { getArgoAppsOrThrow, ArgoCDCredentialError } = await import("@/lib/argocd")
 const { requireEffectiveScope } = await import("@/lib/scope")
 const { GET } = await import("./route")
 const { scopeFingerprint } = await import("@/lib/role-filter")
@@ -82,6 +85,12 @@ describe("GET /api/domain/services", () => {
     const partial = await (await get()).json()
     expect(partial.capability.status).toBe("partial")
     expect(validateBody(partial)).toEqual([])
+
+    // #382: a credential failure says so in the capability detail (still 503).
+    vi.mocked(getArgoAppsOrThrow).mockRejectedValue(new ArgoCDCredentialError("missing", "ARGOCD_TOKEN is not configured"))
+    const credRes = await get()
+    expect(credRes.status).toBe(503)
+    expect((await credRes.json()).capability.detail).toBe("ArgoCD credential missing")
 
     vi.mocked(getArgoAppsOrThrow).mockRejectedValue(new Error("argocd down"))
     const res = await get()

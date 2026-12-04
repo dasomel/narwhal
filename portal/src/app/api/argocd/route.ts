@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { getArgoApps } from "@/lib/argocd"
+import { getArgoAppsResult } from "@/lib/argocd"
 import { auth } from "@/lib/auth"
 import { appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import type { ArgoCDResponse, ArgoCDApp } from "@/types/api"
@@ -15,7 +15,8 @@ export async function GET(): Promise<NextResponse<ArgoCDResponse | { error: stri
   const { scope } = scoped
 
   try {
-    const rawApps = await getArgoApps()
+    const { apps: rawApps, state, reason } = await getArgoAppsResult()
+    const dependency: ArgoCDResponse["dependency"] = { state, ...(reason ? { reason } : {}) }
 
     const apps: ArgoCDApp[] = rawApps
       .filter((app) =>
@@ -31,14 +32,15 @@ export async function GET(): Promise<NextResponse<ArgoCDResponse | { error: stri
         lastSyncedAt: a.status.operationState?.finishedAt ?? a.status.history?.at(-1)?.deployedAt ?? null,
       }))
 
-    const summary = {
+    // D-377-ARGO-RESULT: unavailable -> null counts, never a healthy 0.
+    const summary: ArgoCDResponse["summary"] = state !== "ok" ? { total: null, synced: null, outOfSync: null, degraded: null } : {
       total: apps.length,
       synced: apps.filter((a) => a.syncStatus === "Synced").length,
       outOfSync: apps.filter((a) => a.syncStatus === "OutOfSync").length,
       degraded: apps.filter((a) => a.healthStatus === "Degraded" || a.healthStatus === "Missing").length,
     }
 
-    return withScopeHeader(NextResponse.json({ summary, apps }), scope)
+    return withScopeHeader(NextResponse.json({ summary, apps, dependency }), scope)
   } catch (err) {
     console.error("[api/argocd]", err)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

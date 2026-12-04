@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getUsers, createUser, getGroups, addUserToGroup } from "@/lib/keycloak-client"
+import { getUsers, createUser, getGroups, addUserToGroup, KeycloakCredentialError } from "@/lib/keycloak-client"
 import type { KeycloakUser } from "@/lib/keycloak-client"
 import { requireAdmin, getActorId, ALLOWED_GROUPS, type UserRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
@@ -35,6 +35,9 @@ export async function GET() {
     return NextResponse.json(await getUsers())
   } catch (err) {
     console.error("GET /api/settings/users error:", err)
+    if (err instanceof KeycloakCredentialError) {
+      return NextResponse.json({ error: "Keycloak admin credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }
@@ -218,6 +221,9 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     await failOperation(ctx, `User create failed: ${payload.username}`, (err as Error).message)
     console.error("POST /api/settings/users error:", err)
+    if (err instanceof KeycloakCredentialError) {
+      return NextResponse.json({ error: "Keycloak admin credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 

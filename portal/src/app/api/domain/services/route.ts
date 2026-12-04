@@ -19,8 +19,9 @@
  * tenant's incomplete app must not change this caller's capability or caching.
  *
  * D4: the scope-lookup failure and the ArgoCD failure are both typed 503s but carry
- * distinct fixed details ("scope unavailable" / "ArgoCD could not be read"); the
- * internal error text is never echoed.
+ * distinct fixed details ("scope unavailable" / "ArgoCD could not be read", or
+ * "ArgoCD credential <reason>" for an ArgoCDCredentialError, D-382-7); the internal
+ * error text is never echoed.
  *
  * D5: the fixture path applies the same role filtering to deep-links as the live path.
  *
@@ -33,7 +34,7 @@ import { auth } from "@/lib/auth"
 import { requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
-import { getArgoAppsOrThrow } from "@/lib/argocd"
+import { getArgoAppsOrThrow, ArgoCDCredentialError } from "@/lib/argocd"
 import { getTeamMappings } from "@/lib/role-filter"
 import { getToolsForRole } from "@/lib/tools"
 import { resolveCorrelationId } from "@/lib/operation-context"
@@ -110,7 +111,13 @@ export async function GET(request: NextRequest) {
     return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
   } catch (err) {
     console.error("[api/domain/services]", err)
-    return unavailable(correlationId, now, "ArgoCD could not be read")
+    // D-382-7: a missing/rejected ArgoCD token says so, not "could not be read"
+    // (the status stays 503; the envelope has no separate credential state).
+    return unavailable(
+      correlationId,
+      now,
+      err instanceof ArgoCDCredentialError ? `ArgoCD credential ${err.reason}` : "ArgoCD could not be read",
+    )
   }
 }
 

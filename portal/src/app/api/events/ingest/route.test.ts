@@ -97,6 +97,25 @@ describe("/api/events/ingest hardening", () => {
   // -------------------------------------------------------------------------
   // 1. Replay & Idempotency Deduplication
   // -------------------------------------------------------------------------
+  describe("cluster_id is never caller-supplied (D-379-CLUSTER-STAMP)", () => {
+    it("ignores a body cluster_id; only trusted in-process producers set it", async () => {
+      const payload = {
+        type: "alert",
+        severity: "warning",
+        title: "spoof",
+        source: "alertmanager",
+        source_event_id: "spoof-1",
+        cluster_id: "other",
+      }
+      const res = await POST(createRequest(payload, { secret: "am-secret-123" }))
+      expect(res.status).toBe(200)
+      const pushed = vi.mocked(pushEvent).mock.calls.at(-1)![0]
+      expect(pushed.cluster_id ?? null).toBeNull()
+      // this file clears only some mocks per test; do not leak the accepted count
+      vi.mocked(recordLiveEventAccepted).mockClear()
+    })
+  })
+
   describe("Idempotency & Replay Deduplication", () => {
     it("deduplicates replayed events using source_event_id and does not push duplicate", async () => {
       const payload = {

@@ -98,7 +98,7 @@ export function ArgoCDAppsTable({ apps: propApps }: ArgoCDAppsTableProps = {}) {
     )
   }
 
-  if (propApps === undefined && (error || !data)) {
+  if (propApps === undefined && (error || !data || data.dependency?.state === "unavailable")) {
     return (
       <DataState state="unavailable" onRetry={() => { void refetch() }} />
     )
@@ -106,7 +106,7 @@ export function ArgoCDAppsTable({ apps: propApps }: ArgoCDAppsTableProps = {}) {
 
   const appsSource = propApps ?? data!.apps
   const sorted = sortApps(appsSource)
-  const totalCount = propApps !== undefined ? propApps.length : data!.summary.total
+  const totalCount = propApps !== undefined ? propApps.length : (data!.summary.total ?? 0)
 
   return (
     <Card className="overflow-hidden" >

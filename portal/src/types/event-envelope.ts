@@ -9,7 +9,7 @@
  * `LiveEvent` (src/types/live.ts) stays the dashboard-facing, backward-compatible
  * type — it now carries an optional subset of these fields (resource, actor,
  * operation_id, correlation_id, causation_id, idempotency_key, source_event_id,
- * event_type) so existing consumers that only read id/type/severity/... keep
+ * event_type, cluster_id) so existing consumers that only read id/type/severity/... keep
  * working unchanged, while envelope-aware producers/consumers (operation-context,
  * the ingest route, the SSE stream's namespace filter) get the structured data.
  */
@@ -58,6 +58,8 @@ export interface EventEnvelope<TData = Record<string, unknown>> {
   resource: EventResource | null
   idempotency_key: string | null
   source_event_id: string | null
+  /** Authoritative originating cluster (D-379-CLUSTER-STAMP); set only by in-process producers. */
+  cluster_id?: string | null
   data: TData
 }
 

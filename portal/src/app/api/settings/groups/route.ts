@@ -6,6 +6,7 @@ import {
   removeUserFromGroup,
   updateGroupAttributes,
   KEYCLOAK_CACHE_KEYS,
+  KeycloakCredentialError,
 } from "@/lib/keycloak-client"
 import type { KeycloakUser } from "@/lib/keycloak-client"
 import { requireAdmin } from "@/lib/auth"
@@ -42,6 +43,9 @@ export async function GET() {
     return NextResponse.json(enriched)
   } catch (err) {
     console.error("GET /api/settings/groups error:", err)
+    if (err instanceof KeycloakCredentialError) {
+      return NextResponse.json({ error: "Keycloak admin credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }
@@ -71,6 +75,9 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true })
   } catch (err) {
     console.error("PATCH /api/settings/groups error:", err)
+    if (err instanceof KeycloakCredentialError) {
+      return NextResponse.json({ error: "Keycloak admin credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }

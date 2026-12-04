@@ -30,7 +30,7 @@ function authHeaders(apiServer: string): Record<string, string> {
 // (listBounded's 410/Gone restart logic) can branch on it without parsing
 // the message string.
 export class K8sHttpError extends Error {
-  constructor(public readonly status: number, path: string) {
+  constructor(public readonly status: number, path: string, public readonly body?: string) {
     super(`K8s API ${status}: ${path}`)
     this.name = "K8sHttpError"
   }
@@ -92,13 +92,44 @@ function readerFailure(err: unknown, reader: string, clusterId: string | undefin
   throw new K8sReaderUnavailableError(reader, clusterId ?? DEFAULT_CLUSTER_ID, err instanceof K8sHttpError ? err.status : undefined)
 }
 
-// A CRD-backed reader (cert-manager, Kyverno) treats 404 as "this API group is not installed":
-// a real, empty answer. Every other failure (incl. 401/403) stays a failure.
-function emptyIfNotInstalled<T extends { items: unknown[] }>(p: Promise<T>): Promise<T | { items: [] }> {
-  return p.catch((err) => {
-    if (err instanceof K8sHttpError && err.status === 404) return { items: [] as [] }
+// D-NOT-INSTALLED (360): a CRD-backed reader (cert-manager, Kyverno) returns [] only when the API group is
+// PROVEN absent. A bare 404 on the resource path is not proof (wrong API server URL, a proxy 404 would read as
+// "not installed" and be cached). On a 404 we probe the group discovery endpoint /apis/<group>: only a 404 whose
+// body is a Kubernetes Status (kind Status, reason NotFound) means absent. A body-less 404, a probe that succeeds
+// (group exists, so the resource 404 is unexplained) or any other probe failure throws, and the caller turns it
+// into K8sReaderUnavailableError. Cost: one extra GET only on the 404 path. Escape hatch: none; "not installed"
+// must be positively shown. Absent results are cached with a short TTL (NOT_INSTALLED_TTL_SECONDS) so a later
+// install becomes visible quickly.
+const NOT_INSTALLED_TTL_SECONDS = 30
+
+async function emptyIfNotInstalled<T extends { items: unknown[] }>(
+  group: string,
+  p: Promise<T>,
+  clusterId: string | undefined,
+): Promise<T | { items: []; notInstalled: true }> {
+  try {
+    return await p
+  } catch (err) {
+    if (!(err instanceof K8sHttpError) || err.status !== 404) throw err
+    try {
+      await k8sFetch<unknown>(`/apis/${group}`, undefined, undefined, clusterId)
+    } catch (probeErr) {
+      if (probeErr instanceof K8sHttpError && probeErr.status === 404 && isNotFoundStatus(probeErr.body)) {
+        return { items: [] as [], notInstalled: true }
+      }
+    }
     throw err
-  })
+  }
+}
+
+function isNotFoundStatus(body: string | undefined): boolean {
+  if (!body) return false
+  try {
+    const status = JSON.parse(body) as { kind?: unknown; reason?: unknown }
+    return status.kind === "Status" && status.reason === "NotFound"
+  } catch {
+    return false
+  }
 }
 
 interface K8sTarget {
@@ -199,6 +230,8 @@ async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOption
     res = await request({ ...headers, ...target.authHeaders() })
   }
   if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, path)
+  // 404 only: keep the body so emptyIfNotInstalled can tell a Kubernetes NotFound Status from a proxy 404.
+  if (res.status === 404) throw new K8sHttpError(404, path, await res.text().catch(() => undefined))
   if (!res.ok) throw new K8sHttpError(res.status, path)
   return readJsonWithPolicy<T>(res)
 }
@@ -891,9 +924,11 @@ export async function getCertificates(clusterId?: string): Promise<Certificate[]
   if (cached) return cached
 
   try {
-    const data = await emptyIfNotInstalled(k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId))
+    const data = await emptyIfNotInstalled("cert-manager.io", k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId), clusterId)
     const certs = data.items.map(mapCertificate)
-    await cacheSet(cacheKey, certs, cacheTtl(cacheName))
+    // A proven-absent group is cached briefly (D-NOT-INSTALLED) so a later install is not hidden for the full TTL.
+    const ttl = "notInstalled" in data ? Math.min(cacheTtl(cacheName), NOT_INSTALLED_TTL_SECONDS) : cacheTtl(cacheName)
+    await cacheSet(cacheKey, certs, ttl)
     return certs
   } catch (err) {
     console.warn("[k8s] Certificates fetch failed:", (err as Error).message)
@@ -1135,15 +1170,19 @@ export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPol
 
   try {
     const [cluster, namespaced] = await Promise.all([
-      emptyIfNotInstalled(k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId)),
-      emptyIfNotInstalled(k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId)),
+      emptyIfNotInstalled("kyverno.io", k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId), clusterId),
+      emptyIfNotInstalled("kyverno.io", k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId), clusterId),
     ])
 
     const policies: KyvernoPolicy[] = [
       ...cluster.items.map((i) => mapPolicy(i, "cluster")),
       ...namespaced.items.map((i) => mapPolicy(i, "namespace")),
     ]
-    await cacheSet(cacheKey, policies, cacheTtl(cacheName))
+    // A proven-absent group is cached briefly (D-NOT-INSTALLED) so a later install is not hidden for the full TTL.
+    const ttl = "notInstalled" in cluster || "notInstalled" in namespaced
+      ? Math.min(cacheTtl(cacheName), NOT_INSTALLED_TTL_SECONDS)
+      : cacheTtl(cacheName)
+    await cacheSet(cacheKey, policies, ttl)
     return policies
   } catch (err) {
     console.warn("[k8s] Kyverno policies fetch failed:", (err as Error).message)

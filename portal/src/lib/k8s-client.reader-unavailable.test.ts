@@ -39,7 +39,8 @@ const failures: Array<[string, () => Response | Promise<Response>, number | unde
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(cacheGet).mockResolvedValue(null)
+  vi.mocked(cacheGet).mockReset().mockResolvedValue(null)
+  vi.mocked(cacheSet).mockReset()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -68,6 +69,10 @@ describe.each(readers)("%s", (name, call, cached) => {
   })
 
   it("after a failure, a later success is returned and not masked by an empty value", async () => {
+    // Stateful cache: if a failure (or an empty stand-in) were cached, the second call would read it back.
+    const store = new Map<string, unknown>()
+    vi.mocked(cacheSet).mockImplementation(async (k: string, v: unknown) => { store.set(k, v) })
+    vi.mocked(cacheGet).mockImplementation(async (k: string) => (store.has(k) ? store.get(k) : null) as never)
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })))
     await expect(call()).rejects.toBeInstanceOf(K8sReaderUnavailableError)
     expect(cacheSet).not.toHaveBeenCalled()
@@ -77,17 +82,60 @@ describe.each(readers)("%s", (name, call, cached) => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [item] })))
     const out = (await call()) as unknown[]
     expect(out.length).toBeGreaterThan(0)
+    if (cached) expect(store.size).toBe(1)
   })
 })
 
-describe("404 on a CRD-backed reader means the API group is not installed", () => {
-  it.each([["getCertificates", () => getCertificates()], ["getKyvernoPolicies", () => getKyvernoPolicies()]])(
-    "%s returns []",
-    async (_n, call) => {
-      vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })))
-      expect(await call()).toEqual([])
-    },
-  )
+const notFoundStatus = () =>
+  new Response(JSON.stringify({ kind: "Status", apiVersion: "v1", status: "Failure", reason: "NotFound", code: 404 }), { status: 404 })
+
+// D-NOT-INSTALLED (360): [] only when the group discovery probe proves the group absent.
+describe("404 on a CRD-backed reader: only a proven-absent API group is 'not installed'", () => {
+  const crd: Array<[string, () => Promise<unknown>, string]> = [
+    ["getCertificates", () => getCertificates(), "cert-manager.io"],
+    ["getKyvernoPolicies", () => getKyvernoPolicies(), "kyverno.io"],
+  ]
+
+  it.each(crd)("%s: resource 404 + group probe 404 Status NotFound returns [] and caches it with a short TTL", async (_n, call, group) => {
+    const fetchMock = vi.fn(async () => notFoundStatus())
+    vi.stubGlobal("fetch", fetchMock)
+    expect(await call()).toEqual([])
+    expect((fetchMock.mock.calls as unknown as Array<[string]>).some(([u]) => u.endsWith(`/apis/${group}`))).toBe(true)
+    expect(cacheSet).toHaveBeenCalledWith(expect.any(String), [], expect.any(Number))
+    expect(vi.mocked(cacheSet).mock.calls[0][2]).toBeLessThanOrEqual(30)
+  })
+
+  it.each(crd)("%s: a body-less 404 (proxy / wrong URL) throws and caches nothing", async (_n, call) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })))
+    await expect(call()).rejects.toBeInstanceOf(K8sReaderUnavailableError)
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it.each(crd)("%s: a 404 whose group probe succeeds throws and caches nothing", async (_n, call, group) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.endsWith(`/apis/${group}`) ? Response.json({ kind: "APIGroup", name: group }) : notFoundStatus()))
+    await expect(call()).rejects.toBeInstanceOf(K8sReaderUnavailableError)
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it.each(crd)("%s: a 404 whose group probe fails (500) throws and caches nothing", async (_n, call, group) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.endsWith(`/apis/${group}`) ? new Response("", { status: 500 }) : notFoundStatus()))
+    await expect(call()).rejects.toBeInstanceOf(K8sReaderUnavailableError)
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+})
+
+describe("404 on an RBAC reader is never 'not installed' (core API)", () => {
+  it.each([
+    ["getRbacBindings", () => getRbacBindings()],
+    ["getClusterRoles", () => getClusterRoles()],
+    ["getRoles", () => getRoles()],
+  ])("%s throws on a Status NotFound 404 and caches nothing", async (_n, call) => {
+    vi.stubGlobal("fetch", vi.fn(async () => notFoundStatus()))
+    await expect(call()).rejects.toBeInstanceOf(K8sReaderUnavailableError)
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
 })
 
 describe("routes map K8sReaderUnavailableError to 503 with a stable body", () => {

@@ -11,6 +11,7 @@ vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 // K8sClusterContextError is real: the route maps it (360-S4) via cluster-request.ts.
 vi.mock("@/lib/k8s-client", async (importOriginal) => ({
   K8sClusterContextError: (await importOriginal<typeof import("@/lib/k8s-client")>()).K8sClusterContextError,
+  K8sReaderUnavailableError: (await importOriginal<typeof import("@/lib/k8s-client")>()).K8sReaderUnavailableError,
   getKyvernoPolicies: vi.fn(),
 }))
 vi.mock("@/lib/scope", () => ({
@@ -203,6 +204,18 @@ describe("GET /api/domain/policies", () => {
     const body = await res.json()
     expect(body.capability.status).toBe("unavailable")
     expect(body.items).toEqual([])
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("D-READER-UNAVAILABLE: a K8sReaderUnavailableError is the unavailable envelope (503, no items), caching nothing", async () => {
+    const { K8sReaderUnavailableError } = await import("@/lib/k8s-client")
+    vi.mocked(getKyvernoPolicies).mockRejectedValue(new K8sReaderUnavailableError("getKyvernoPolicies", "default", 403))
+    const res = await get()
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.items).toEqual([])
+    expect(JSON.stringify(body)).not.toContain("403")
     expect(cacheSet).not.toHaveBeenCalled()
   })
 

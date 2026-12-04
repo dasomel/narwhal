@@ -68,24 +68,40 @@ export function evaluatePolicyException(
   return { active: true, reason: "ok" }
 }
 
+export interface ClassifyPolicyOptions {
+  /**
+   * D-DRIFT-UNCHECKED: a caller that does not collect GitOps drift yet may pass
+   * driftedFromGit null and say so here; null is then treated as "not drifted".
+   * Default (unset) keeps D2: null drift is incomplete evidence and answers "unknown".
+   * Cost: a state computed this way says nothing about drift, so the caller must
+   * surface that. Escape hatch: drop the option once drift evidence is collected.
+   */
+  driftUnchecked?: boolean
+}
+
 export function classifyPolicyState(
   obs: PolicyObservation,
   now: Date,
   targetNamespace: string,
+  options: ClassifyPolicyOptions = {},
 ): PolicyState {
   // D1: Unknown outranks not-ready for an unrecognised action because the enforcement mode cannot be trusted; revise the mode contract to relax this.
   // D2: Validate before precedence; incomplete evidence costs availability. Relax only with a revised observation contract.
   if (
     !obs ||
     typeof obs.ready !== "boolean" ||
-    typeof obs.driftedFromGit !== "boolean" ||
+    (typeof obs.driftedFromGit !== "boolean" && !(options.driftUnchecked === true && obs.driftedFromGit === null)) ||
     typeof obs.violationCount !== "number" ||
     !Number.isInteger(obs.violationCount) ||
     obs.violationCount < 0 ||
     (obs.validationFailureAction !== "Enforce" && obs.validationFailureAction !== "Audit")
   ) return "unknown"
   if (!obs.ready) return "not-ready"
-  if (obs.exception && evaluatePolicyException(obs.exception, now, targetNamespace).active) return "exception"
+  // D-EXCEPTION-TARGET (#365): an exception never masks violations: a caller must pass it only when the
+  // report read is complete and fail+error is exactly zero (policy-read.ts). Kyverno marks what it exempted
+  // as `skip`, so any remaining violation is un-exempted. This classifier does not see the count's source,
+  // so it also refuses to answer `exception` when violationCount > 0 (defense in depth).
+  if (obs.violationCount === 0 && obs.exception && evaluatePolicyException(obs.exception, now, targetNamespace).active) return "exception"
   if (obs.driftedFromGit) return "drifted"
   if (obs.violationCount > 0) return "violating"
   if (obs.validationFailureAction === "Enforce") return "enforced"

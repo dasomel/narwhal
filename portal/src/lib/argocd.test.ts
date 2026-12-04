@@ -27,6 +27,7 @@ import {
   ArgoCDCredentialError,
   getArgoApp,
   getArgoApps,
+  getArgoAppsResult,
   getArgoAppsOrThrow,
   getArgoToken,
   syncArgoApp,
@@ -346,6 +347,55 @@ describe("argocd credential handling", () => {
     const loggedArgs = errorSpy.mock.calls.flat().map(String)
     expect(loggedArgs.some((a) => a.includes(secretToken))).toBe(false)
     expect(loggedArgs.some((a) => a.includes("ARGOCD_TOKEN"))).toBe(true)
+  })
+
+  // D-377-ARGO-RESULT: a failed read must say "unavailable", never look like an empty inventory.
+  it("getArgoAppsResult reports unavailable with the typed reason when the credential is missing", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    delete process.env.ARGOCD_TOKEN
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    await expect(getArgoAppsResult()).resolves.toEqual({ apps: [], state: "unavailable", reason: "missing" })
+  })
+
+  it("getArgoAppsResult reports unavailable/rejected on 401 without leaking the token", async () => {
+    const secretToken = "super-secret-argo-jwt-token-377"
+    process.env.ARGOCD_TOKEN = secretToken
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 401 })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const result = await getArgoAppsResult()
+
+    expect(result).toEqual({ apps: [], state: "unavailable", reason: "rejected" })
+    expect(JSON.stringify(result)).not.toContain(secretToken)
+  })
+
+  it("getArgoAppsResult reports unavailable on a connection error with a transport class, not the message", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    mockFetch.mockRejectedValueOnce(new TypeError("fetch failed: https://argocd.internal.example/secret-path"))
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    const result = await getArgoAppsResult()
+
+    expect(result.state).toBe("unavailable")
+    expect(result.apps).toEqual([])
+    expect(result.reason).toBe("network")
+    expect(JSON.stringify(result)).not.toContain("internal.example")
+  })
+
+  it("getArgoAppsResult reports unavailable on a non-auth 5xx", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    mockFetch.mockResolvedValue({ ok: false, status: 500 })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    await expect(getArgoAppsResult()).resolves.toMatchObject({ apps: [], state: "unavailable" })
+  })
+
+  it("getArgoAppsResult reports ok with zero apps for a genuinely empty inventory", async () => {
+    process.env.ARGOCD_TOKEN = "some-token"
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
+
+    await expect(getArgoAppsResult()).resolves.toEqual({ apps: [], state: "ok" })
   })
 
   it("throws ArgoCDCredentialError in production when ARGOCD_TOKEN is unset for sync and rollback", async () => {

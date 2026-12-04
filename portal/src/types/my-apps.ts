@@ -1,3 +1,4 @@
+import type { ArgoDependency } from "@/lib/argocd"
 import type { ArgoCDApp, HeroIncident, MascotState, HeroMode } from "./api"
 import type { TimelineEvent } from "@/app/api/events/route"
 
@@ -19,6 +20,8 @@ export interface MyAppsResponse {
     incidents: HeroIncident[]
   }
   generatedAt: string
+  /** #377: ArgoCD read state; "unavailable" means an empty scopedApps is not evidence of no apps. */
+  dependencies?: { argocd: ArgoDependency }
 }
 
 export interface MyAppsAlert {

@@ -103,7 +103,7 @@ export async function pushEvent(ingest: LiveEventIngest): Promise<LiveEvent> {
     request_id: ingest.request_id ?? null, idempotency_key: ingest.idempotency_key ?? null,
     source_event_id: ingest.source_event_id ?? null, event_type: ingest.event_type ?? null,
     visibility: ingest.visibility ?? null, producer: ingest.producer ?? null,
-    credential_scope: ingest.credential_scope ?? null,
+    credential_scope: ingest.credential_scope ?? null, cluster_id: ingest.cluster_id ?? null,
   }
 
   memoryRing.unshift(event)

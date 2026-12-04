@@ -17,7 +17,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
 vi.mock("@/lib/prometheus", async (importOriginal) => {
@@ -26,7 +26,7 @@ vi.mock("@/lib/prometheus", async (importOriginal) => {
 })
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getAlerts } = await import("@/lib/alertmanager")
 const { getClusterMetrics } = await import("@/lib/prometheus")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
@@ -56,10 +56,10 @@ describe("GET /api/hero — tenant scope", () => {
     vi.mocked(cacheSet).mockImplementation(async (k: string, v: unknown) => {
       cache.set(k, v)
     })
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       makeApp("team-a-api", "team-a-ns", "Healthy"),
       makeApp("team-b-secret-svc", "team-b-ns", "Degraded"),
-    ])
+    ], state: "ok" })
     vi.mocked(getAlerts).mockResolvedValue([
       {
         labels: { alertname: "TeamAWarning", namespace: "team-a-ns", severity: "warning" },
@@ -121,5 +121,25 @@ describe("GET /api/hero — tenant scope", () => {
     expect(serialized).not.toContain("TeamBCritical")
     expect(serialized).not.toContain("NodeDiskPressure")
     expect(serialized).not.toContain("worker-node-9")
+  })
+
+  // D-377-NOCACHE: an outage hero must not be cached; the dependency state is reported.
+  it("reports ArgoCD unavailable and does not cache that response", async () => {
+    mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "rejected" })
+
+    const body = await (await GET()).json()
+
+    expect(body.dependencies).toEqual({ argocd: { state: "unavailable", reason: "rejected" } })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("reports ArgoCD ok and caches that response", async () => {
+    mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+
+    const body = await (await GET()).json()
+
+    expect(body.dependencies).toEqual({ argocd: { state: "ok" } })
+    expect(cacheSet).toHaveBeenCalledTimes(1)
   })
 })

@@ -34,6 +34,8 @@ interface EventEnvelopeFields {
   // portal#12: required for a non-admin viewer to see an event that carries no
   // `resource.namespace` — absence of both is default-deny, not implicit public.
   visibility?: LiveEventVisibility | null
+  // D-379-CLUSTER-STAMP: originating cluster; additive, absent for producers that do not know it.
+  cluster_id?: string | null
   producer?: string | null
   credential_scope?: string | null
 }

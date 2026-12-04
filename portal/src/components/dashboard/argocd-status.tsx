@@ -18,7 +18,7 @@ export function ArgoCDStatus() {
   })
 
   if (isLoading && !data) return <Card className="p-5"><DataState state="loading" onRetry={() => { void refetch() }} /></Card>
-  if (!data) return <Card className="p-5"><DataState state={isError ? "unavailable" : "loading"} onRetry={() => { void refetch() }} /></Card>
+  if (!data || data.dependency?.state === "unavailable") return <Card className="p-5"><DataState state={isError || data ? "unavailable" : "loading"} onRetry={() => { void refetch() }} /></Card>
 
   return (
     <Card className="p-5">
@@ -35,7 +35,7 @@ export function ArgoCDStatus() {
           ✗ Degraded: {data.summary.degraded}
         </Badge>
       </div>
-      <p className="text-xs text-muted-foreground mt-3">{t("argocd.totalApps", { count: data.summary.total })}</p>
+      <p className="text-xs text-muted-foreground mt-3">{t("argocd.totalApps", { count: data.summary.total ?? 0 })}</p>
     </Card>
   )
 }

@@ -35,6 +35,11 @@ function startApi(tag: string): Promise<MockApi> {
     }
     if (path === "/apis/kyverno.io/v1/clusterpolicies") return void res.end(list([policy(`cpol-${tag}`)]))
     if (path === "/apis/kyverno.io/v1/policies") return void res.end(list([policy(`npol-${tag}`, "app-ns")]))
+    // #365 evidence: one failing result per cluster whose resource name carries the cluster tag.
+    if (path === "/apis/wgpolicyk8s.io/v1alpha2/policyreports") {
+      return void res.end(list([{ metadata: { namespace: "app-ns" }, results: [{ policy: `cpol-${tag}`, rule: "r", result: "fail", resources: [{ kind: "Pod", namespace: "app-ns", name: `bad-${tag}` }] }] }]))
+    }
+    if (path === "/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports" || path === "/apis/kyverno.io/v2/policyexceptions") return void res.end(list([]))
     if (path === "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings") {
       return void res.end(list([{ metadata: { name: `crb-${tag}` }, roleRef: { kind: "ClusterRole", name: "view" }, subjects: [] }]))
     }
@@ -311,6 +316,19 @@ describe.each(routes.filter((r) => r.adminOnly))("$name is cluster-admin only on
 // D-TEAM-MAPPING-CLUSTER: a static team mapping is primary-only unless it names the cluster or "*".
 // Fixture: team-x -> app-ns (no `clusters`), team-b -> app-ns on cluster-b, team-all -> app-ns on "*".
 // A non-admin sees only namespaced policies in their scope, so each cluster yields `npol-<tag>`.
+describe("/api/domain/policies evidence per cluster (#365)", () => {
+  it("each cluster's violation evidence comes from its own reports, never another cluster's", async () => {
+    const body = async (c: string) => (await getDomainPolicies(req("/api/domain/policies", c))).json() as Promise<{ items: Array<{ id: string; evidence: { fail: number | null; sample: Array<{ name: string }> } }> }>
+    const a = (await body("cluster-a")).items.find((i) => i.id === "cluster/cpol-a")!
+    expect(a.evidence.fail).toBe(1)
+    expect(a.evidence.sample.map((x) => x.name)).toEqual(["bad-a"])
+    mockCache.clear()
+    const b = await body("cluster-b")
+    expect(JSON.stringify(b)).not.toContain("bad-a")
+    expect(b.items.find((i) => i.id === "cluster/cpol-b")!.evidence.sample.map((x) => x.name)).toEqual(["bad-b"])
+  })
+})
+
 describe("/api/domain/policies team mappings per cluster", () => {
   const route = routes.find((r) => r.name === "/api/domain/policies")!
   const as = (team: string) => vi.mocked(auth).mockResolvedValue({ groups: ["developer"], teams: [team], user: { role: "developer" } } as never)

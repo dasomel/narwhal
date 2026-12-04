@@ -9,6 +9,8 @@ Verifies the owner decisions:
   security.istio.io/peerauthentications, wgpolicyk8s.io/policyreports, and
   cilium.io/{ciliumnetworkpolicies,ciliumclusterwidenetworkpolicies}, plus get/list on batch/cronjobs
   (no watch, no write verbs, no secrets).
+- #365 (policy domain evidence): read-only list on wgpolicyk8s.io/clusterpolicyreports and
+  kyverno.io/policyexceptions, each as its own rule.
 Pins every rule in ClusterRole narwhal-portal via exact set equality (including resourceNames),
 and keeps docs/common/compliance-hardening.md aligned. --mutation-verify proves broken copies fail.
 """
@@ -84,6 +86,9 @@ EXPECTED_CLUSTERROLE_RULES: set[RuleTuple] = {
     (frozenset({"batch"}), frozenset({"cronjobs"}), frozenset({"get", "list"}), frozenset()),
     (frozenset({"wgpolicyk8s.io"}), frozenset({"policyreports"}), frozenset({"list"}), frozenset()),
     (frozenset({"cilium.io"}), frozenset({"ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"}), frozenset({"list"}), frozenset()),
+    # #365 policy violation/exception evidence: list-only, own rules.
+    (frozenset({"wgpolicyk8s.io"}), frozenset({"clusterpolicyreports"}), frozenset({"list"}), frozenset()),
+    (frozenset({"kyverno.io"}), frozenset({"policyexceptions"}), frozenset({"list"}), frozenset()),
 }
 
 
@@ -219,6 +224,8 @@ MUTATIONS = [
     "get verb added to policyreports",
     "watch verb added to policyreports",
     "extra resource clusterpolicyreports in policyreports rule",
+    "policyexceptions rule removed",
+    "delete verb added to policyexceptions",
     "ciliumnetworkpolicies rule removed",
     "get verb added to ciliumnetworkpolicies",
     "watch verb added to ciliumnetworkpolicies",
@@ -285,6 +292,10 @@ def mutate(name: str, base_docs: list[dict], base_doc_text: str) -> tuple[list[d
         _group_rule(docs, "wgpolicyk8s.io")["verbs"].append("watch")
     elif name == "extra resource clusterpolicyreports in policyreports rule":
         _group_rule(docs, "wgpolicyk8s.io")["resources"].append("clusterpolicyreports")
+    elif name == "policyexceptions rule removed":
+        cr["rules"].remove(_group_rule(docs, "kyverno.io"))
+    elif name == "delete verb added to policyexceptions":
+        _group_rule(docs, "kyverno.io")["verbs"].append("delete")
     elif name == "ciliumnetworkpolicies rule removed":
         cr["rules"].remove(_group_rule(docs, "cilium.io"))
     elif name == "get verb added to ciliumnetworkpolicies":

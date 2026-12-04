@@ -38,10 +38,60 @@ Kyverno policy inventory, filtered to the caller's effective scope.
 - Failure: a scope-lookup, cache or inventory error returns a typed envelope with capability
   `unavailable`, no items, HTTP 503 (auth failures keep 401/403).
 - Item: `id`, `name`, `scope`, `namespace`, `enforcement` (`Enforce|Audit|Mixed|Disabled|unknown`),
-  `ready`, `state`, `ruleCount`, `title`, `description`, `category`, `severity`, `resource`. No rule
-  bodies, match/exclude blocks, excluded namespaces or spec digests.
-- `state` is `unknown` until a PolicyReport/Git-drift source is wired (`D1`, `policy-read.ts`).
-- Cache: `domain:policies:v1:{scopeFingerprint}`, 30 s; an unavailable result is never cached.
+  `ready`, `state`, `evidence`, `ruleCount`, `title`, `description`, `category`, `severity`,
+  `resource`. No rule bodies, match/exclude blocks, excluded namespaces or spec digests.
+- `evidence` (#365, additive): `status` (`collected|incomplete|not-installed|unavailable`),
+  `driftChecked` (always `false`: GitOps drift is not collected yet, so `state` never reads `drifted`
+  and `enforced`/`audit` mean "no violations seen", not "matches Git"), result counts
+  `pass|fail|warn|error|skip` (null = not collected, never zero), per-rule counts `rules`, a bounded
+  `sample` of failing resources (`kind`, `namespace`, `name` only; at most 10, `sampleTruncated`
+  says more exist) and `exceptionsTotal`/`exceptionsActive`/`exceptionsUnsafe`/`exceptionsUnsafeReasons`/
+  `exceptionsCovered`/`exceptionsEnforcementVerified`. `evidence` itself is optional in 1.0 (additive; older bodies without it validate) and
+  this producer always sets it. Only results whose `source` is `kyverno` (or absent) are counted;
+  ValidatingAdmissionPolicy and other engines are excluded (`D-REPORT-SOURCE`). Counts come from Kyverno
+  `PolicyReport`/`ClusterPolicyReport` (`wgpolicyk8s.io/v1alpha2`); `violating` means `fail + error > 0`.
+- Exceptions are Kyverno `PolicyException` (`kyverno.io/v2`) evaluated default-deny by
+  `evaluatePolicyException`. Owner, reason, expiry and approver are read from the annotations
+  `narwhal.io/exception-{owner,reason,expires-at,approved-by}`; an exception without them is counted
+  but never active (`D-EXCEPTION-ANNOTATIONS`, `policy-evidence.ts`).
+- Unsafe scope (`D-EXCEPTION-SCOPE`, Kyverno 1.18.1): the scope comes only from `spec.match`, never from the
+  exception's own namespace. A match without a namespaces list applies to every namespace, a
+  `namespaceSelector` cannot be evaluated statically, and a glob (`*`, `team-*`, `*` mixed with names) cannot
+  be enumerated; all three are never active and are counted in `exceptionsUnsafe` with the reason
+  (`cluster-wide`, `namespace-selector`, `wildcard`) in `exceptionsUnsafeReasons`. A bare `policyName` matches
+  only a ClusterPolicy; a namespaced Policy needs the exact `ns/name`.
+- An exception never masks a violation (`D-EXCEPTION-TARGET`): Kyverno writes `skip` for a resource it
+  exempted, so any remaining `fail`/`error` was not exempted. A policy with `fail + error` > 0 is always
+  `violating`, whatever its exceptions. `state` is `exception` only when the read is complete, the violation
+  count is exactly zero and at least one active, safe exception targets the policy. `exceptionsCovered`
+  (active, namespace-wide exceptions cover every rule, spec rules plus rules seen in reports, in every
+  violating namespace; globbed `ruleNames` do not count) and `exceptionsUnsafe` are information only and never
+  change `state`.
+- Narrowing (`D-EXCEPTION-NARROWING`): an exception whose match uses `kinds`, `names`, `selector`,
+  `operations`, `subjects`, `roles`, `clusterRoles`, or that uses `spec.conditions` or `podSecurity`, exempts
+  only part of a namespace. It still counts as active but gives no namespace-wide cover in `exceptionsCovered`.
+- Declared intent only (`D-EXCEPTION-GATE`): `exceptionsEnforcementVerified` (optional in the schema) is always
+  `false`. Whether Kyverno honours PolicyExceptions depends on its `policyExceptions` feature gate and namespace
+  setting, which the portal does not read (no RBAC on Kyverno's config). This repo's Kyverno chart currently
+  leaves the gate disabled, so an `exception` state describes an object Kyverno may ignore.
+- Approver (`D-EXCEPTION-APPROVER`): `narwhal.io/exception-approved-by` is self-asserted by whoever created the
+  object. It is display metadata, not proof of approval.
+- `exceptionsTotal` for a non-admin counts only exceptions in the caller's own namespaces; cluster-admin sees
+  the full count (`D-EXCEPTION-COUNT-SCOPE`).
+- `state` is `unknown` when the evidence read failed or the API is not installed (null counts), or when a
+  truncated read saw zero failures (numeric lower bounds, `incomplete`); a truncated read that saw failures is
+  `violating` (`D1`, `D-EVIDENCE-TRUNCATED`, `policy-read.ts`). With zero violations, `exception` also needs an
+  active safe exception that targets one of the policy's rules (exact `ruleNames` match, or no `ruleNames`;
+  `D-EXCEPTION-RULE-TARGET`).
+- Evidence failure (`D-EVIDENCE-PARTIAL`, `route.ts`): the policies are still served with capability
+  `partial`, `evidence.status` `unavailable`/`not-installed`/`incomplete` and, unless the list was only
+  truncated, null counts and state `unknown`. A truncated list is flagged `evidence.status` `incomplete` and its counts are numeric lower bounds
+  (what was seen): a non-zero count reads `violating`, zero seen failures reads `unknown`, and the state is
+  never `exception` when violations exist. Needs the narwhal-portal ClusterRole list verbs on
+  `clusterpolicyreports` and `policyexceptions` (`narwhal-portal-k8s.yaml`, R378/R397).
+- Cache: `domain:policies:v2:{scopeFingerprint}`, 30 s; an unavailable result is never cached. A partial
+  result is cached for 10 s only (`D-PARTIAL-CACHE`), with its partial detail stored, so a hit is served as
+  `partial` and a persistent 403 or capped list is not re-listed on every request.
 - Capability: `unavailable` when no policy data comes back (Kyverno absent or unreadable are not
   distinguishable at the k8s client seam, `D2`, `route.ts`).
 

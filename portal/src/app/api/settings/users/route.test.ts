@@ -6,7 +6,8 @@ vi.mock("@/lib/auth", () => ({
   getActorId: vi.fn((s) => s.user.email ?? "unknown"),
   ALLOWED_GROUPS: new Set(["cluster-admin", "developer", "viewer", "guest"]),
 }))
-vi.mock("@/lib/keycloak-client", () => ({
+vi.mock("@/lib/keycloak-client", async (importOriginal) => ({
+  KeycloakCredentialError: (await importOriginal<typeof import("@/lib/keycloak-client")>()).KeycloakCredentialError,
   getUsers: vi.fn(),
   createUser: vi.fn(),
   getGroups: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock("@/lib/cache-invalidation", () => ({ invalidateFor: vi.fn().mockResolved
 
 const { requireAdmin } = await import("@/lib/auth")
 const { invalidateFor } = await import("@/lib/cache-invalidation")
-const { getUsers, createUser, getGroups, addUserToGroup } = await import("@/lib/keycloak-client")
+const { getUsers, createUser, getGroups, addUserToGroup, KeycloakCredentialError } = await import("@/lib/keycloak-client")
 const { beginOperation, completeOperation, failOperation } = await import("@/lib/operation-context")
 const { getIdempotencyStore, fulfillIdempotencyKey } = await import("@/lib/idempotency")
 const { GET, POST } = await import("./route")
@@ -35,6 +36,17 @@ const newUser: KeycloakUser = {
   name: "Jane Doe",
   is_active: true,
 } as KeycloakUser
+
+// #382: a Keycloak admin credential failure is a credential state, not a generic 500.
+describe("Keycloak credential failure mapping", () => {
+  it("GET maps KeycloakCredentialError to 503 with the reason", async () => {
+    vi.mocked(requireAdmin).mockResolvedValue({ session: adminSession } as never)
+    vi.mocked(getUsers).mockRejectedValue(new KeycloakCredentialError("rejected", "Keycloak admin token request rejected (HTTP 401)"))
+    const res = await GET()
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "Keycloak admin credential unavailable", reason: "rejected" })
+  })
+})
 
 const validBody = { username: "jdoe", email: "jdoe@example.com", name: "Jane Doe", password: "correct-horse" }
 

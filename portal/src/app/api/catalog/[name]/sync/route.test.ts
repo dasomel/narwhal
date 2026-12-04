@@ -153,7 +153,7 @@ describe("POST /api/catalog/[name]/sync", () => {
   // generic sync failure.
   it("returns 503 when syncArgoApp throws ArgoCDCredentialError", async () => {
     vi.mocked(syncArgoApp).mockRejectedValue(
-      new ArgoCDCredentialError("ArgoCD sync rejected (HTTP 401): check ARGOCD_TOKEN"),
+      new ArgoCDCredentialError("rejected", "ArgoCD sync rejected (HTTP 401): check ARGOCD_TOKEN"),
     )
     const req = new Request("http://localhost/api/catalog/checkout-api/sync", { method: "POST" })
     const res = await POST(req, params("checkout-api"))

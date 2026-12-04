@@ -60,7 +60,7 @@ so no Tempo link is emitted until one is registered.
 |---|---|---|
 | `supported` | ArgoCD answered and every Application visible to the caller has a known sync and health status. An empty list is a legitimate empty view | 200 |
 | `partial` | ArgoCD answered but some of the caller's Applications lack a sync or health status, or carry an unknown value (`D5`); those read `Unknown`. Not cached. Other tenants' apps never count | 200, `degraded: true` |
-| `unavailable` | ArgoCD could not be read (detail "ArgoCD could not be read") or the scope lookup failed (detail "scope unavailable"); typed envelope, no items, error text not echoed | 503, `degraded: true` |
+| `unavailable` | ArgoCD could not be read (detail "ArgoCD could not be read", or "ArgoCD credential <reason>" when the ArgoCD token is missing, empty or rejected, D-382-7) or the scope lookup failed (detail "scope unavailable"); typed envelope, no items, error text not echoed | 503, `degraded: true` |
 
 ArgoCD is read with `getArgoAppsOrThrow`, because `getArgoApps` turns every error into an empty
 list and would make "ArgoCD down" look like "no services" (`D2`, `route.ts`).

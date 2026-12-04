@@ -132,6 +132,9 @@ async function emitLifecycle(
       source: ctx.source,
       event_type: eventType,
       resource: ctx.resource,
+      // D-379-CLUSTER-STAMP: top-level cluster_id (authoritative) mirrors the
+      // resource.cluster stamped in beginOperation.
+      cluster_id: ctx.resource.cluster ?? DEFAULT_CLUSTER_ID,
       // portal#12: an operation on a namespaced resource is namespace-scoped like any
       // other event; one with no resource.namespace (node tuning, a cluster-scoped
       // ArgoCD app) is a cluster-level operation the actor themselves triggered —

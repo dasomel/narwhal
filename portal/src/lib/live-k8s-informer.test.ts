@@ -204,6 +204,7 @@ describe("live-k8s-informer", () => {
       type: "deploy",
       severity: "info",
       visibility: "namespace",
+      cluster_id: "primary", // D-379-CLUSTER-STAMP
       resource: { kind: "Pod", name: "pod-1", namespace: "default" },
     })
 
@@ -219,7 +220,12 @@ describe("live-k8s-informer", () => {
       type: "node",
       severity: "info",
       visibility: "cluster",
+      cluster_id: "primary",
     })
+    // every ingested event carries the stamp, resync and watch alike
+    expect(mockPushEvent.mock.calls.every(([c]) => c.cluster_id === "primary")).toBe(true)
+    // both cluster fields agree (D-379-CLUSTER-STAMP)
+    expect(mockPushEvent.mock.calls.every(([c]) => c.resource?.cluster === c.cluster_id)).toBe(true)
   })
 
   it("deduplicates duplicate delivery: same uid/resourceVersion delivered twice results in at most one ingested event", async () => {
@@ -597,5 +603,10 @@ describe("live-k8s-informer", () => {
     startLiveK8sInformer()
     await vi.waitFor(() => expect(mockPushEvent).toHaveBeenCalledTimes(eventLines.length), { timeout: 10_000 })
     expect(getLiveK8sInformerStatus().droppedByBackpressure).toBe(0)
+  })
+
+  it("keeps the primary-cluster lease key byte-identical so a rolling update never runs two leaders (D-379-CLUSTER-STAMP)", async () => {
+    const { cacheKeys } = await import("./cache-keys")
+    expect(cacheKeys.liveK8sInformerLease()).toBe("live:k8s-informer:lease")
   })
 })

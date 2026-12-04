@@ -35,6 +35,25 @@ function fakeRequest(headers: Record<string, string> = {}): Request {
 }
 
 describe("beginOperation", () => {
+  it("stamps top-level cluster_id equal to resource.cluster on lifecycle events (D-379-CLUSTER-STAMP)", async () => {
+    vi.mocked(pushEvent).mockClear()
+    const ctx = await beginOperation({
+      request: fakeRequest(),
+      session: fakeSession(),
+      operationType: "argocd.sync",
+      source: "argocd",
+      resource: { kind: "Application", name: "api" },
+      title: "test",
+    })
+    await completeOperation(ctx, "done")
+    const calls = vi.mocked(pushEvent).mock.calls.map(([c]) => c)
+    expect(calls.length).toBeGreaterThanOrEqual(2)
+    for (const c of calls) {
+      expect(c.cluster_id).toBe("primary")
+      expect(c.resource?.cluster).toBe(c.cluster_id)
+    }
+  })
+
   it("mints a fresh correlation id with no causation parent when no header is present", async () => {
     const ctx = await beginOperation({
       request: fakeRequest(),

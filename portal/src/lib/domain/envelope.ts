@@ -16,8 +16,10 @@
  * Cost: two envelope shapes coexist until a schema 2.0 of the cluster route.
  * Escape hatch: add a `clusters` -> `items` adapter at that version bump.
  *
- * D2: the root JSON schemas for this envelope are schemas/domain-policies-1.0.schema.json
- * and schemas/domain-permissions-1.0.schema.json (pinned to these types by R454).
+ * D2: each domain schema carries the envelope definitions, pinned to this TS type by its
+ * R-check: schemas/domain-policies-1.0.schema.json and schemas/domain-permissions-1.0.schema.json
+ * (R454), schemas/domain-services-1.0.schema.json (R455). There is no separate envelope root
+ * schema; the TS type stays the contract source of truth.
  */
 import type { ClusterCapabilityStatus } from "@/types/cluster"
 import type { DomainFreshness, DomainSourceKind } from "@/lib/domain/cluster"

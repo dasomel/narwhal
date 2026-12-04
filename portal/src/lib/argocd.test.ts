@@ -379,7 +379,7 @@ describe("argocd credential handling", () => {
 
     expect(result.state).toBe("unavailable")
     expect(result.apps).toEqual([])
-    expect(result.reason).toEqual(expect.any(String))
+    expect(result.reason).toBe("network")
     expect(JSON.stringify(result)).not.toContain("internal.example")
   })
 

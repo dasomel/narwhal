@@ -118,3 +118,22 @@ describe("GET /api/scorecards — owner filtering", () => {
     expect(body.tierCounts).toEqual({ gold: 1, silver: 0, bronze: 1, none: 0 })
   })
 })
+
+describe("GET /api/scorecards — ArgoCD dependency (#377)", () => {
+  it("reports dependency unavailable with the typed reason instead of a plain empty list", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
+
+    const body = await (await GET(requestUrl())).json()
+
+    expect(body.dependency).toEqual({ state: "unavailable", reason: "timeout" })
+  })
+
+  it("reports dependency ok when ArgoCD is readable", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
+
+    const body = await (await GET(requestUrl())).json()
+
+    expect(body.dependency).toEqual({ state: "ok" })
+  })
+})

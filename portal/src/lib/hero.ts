@@ -1,7 +1,7 @@
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
 import { getAlerts } from "./alertmanager"
-import { getArgoAppsResult } from "./argocd"
+import { getArgoAppsResult, type ArgoDependency } from "./argocd"
 import { getClusterMetrics } from "./prometheus"
 import { getK8sApiServer } from "./config"
 import { getK8sBearerToken } from "./k8s-token"
@@ -263,7 +263,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   const rawAlerts = alertsResult.status === "fulfilled" ? alertsResult.value : []
   const argoResult = appsResult.status === "fulfilled" ? appsResult.value : null
   const rawApps = argoResult?.apps ?? []
-  const argocdState: { state: "ok" | "unavailable"; reason?: string } = argoResult
+  const argocdState: ArgoDependency = argoResult
     ? { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) }
     : { state: "unavailable", reason: "upstream_error" }
   const alerts = rawAlerts.filter((a) => alertVisible(a.labels, scope))
@@ -385,8 +385,11 @@ export async function getHeroResponse(scope: EffectiveScope): Promise<HeroRespon
 
   const hero = await buildHeroResponse(scope)
 
+  // D-377-NOCACHE: do not pin an ArgoCD outage for the TTL (same rule as /api/my-apps).
+  // Cost: during an outage each request waits for the ArgoCD timeout instead of being
+  // absorbed by the cache (intended). Escape hatch: drop the guard to cache again.
   // Cache failure is non-fatal — cacheSet swallows errors internally
-  await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
+  if (hero.dependencies?.argocd.state === "ok") await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
 
   return hero
 }

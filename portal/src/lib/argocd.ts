@@ -2,7 +2,7 @@ import { cacheDel, cacheGet, cacheSet } from "./valkey"
 import { getUserScope, type OwnershipMismatch } from "./role-filter"
 import { getEffectiveScope, namespaceVisible } from "./scope"
 import { getDependencyUrl, isProduction } from "./config"
-import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, HttpClientError } from "./http-client"
+import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, HttpClientError, type HttpClientErrorKind } from "./http-client"
 import type { DependencyState } from "./dependency-health"
 
 function argocdUrl(): string {
@@ -148,10 +148,16 @@ export async function getArgoApps(): Promise<ArgoApp[]> {
 // `reason` is only a typed credential reason or an HttpClientError kind, never a
 // message body, URL or credential value. Escape hatch: callers needing the throw use
 // getArgoAppsOrThrow.
-export interface ArgoAppsResult {
-  apps: ArgoApp[]
+// D-377-TYPE: one exported reason/dependency shape so the API, hero, my-apps and
+// scorecards payloads cannot drift apart from what getArgoAppsResult produces.
+export type ArgoAppsReason = ArgoCDCredentialFailure | HttpClientErrorKind | "upstream_error"
+export interface ArgoDependency {
   state: Extract<DependencyState, "ok" | "unavailable">
-  reason?: string
+  reason?: ArgoAppsReason
+}
+
+export interface ArgoAppsResult extends ArgoDependency {
+  apps: ArgoApp[]
 }
 
 export async function getArgoAppsResult(): Promise<ArgoAppsResult> {

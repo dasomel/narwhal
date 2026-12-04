@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoAppsResult } from "@/lib/argocd"
+import { getArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
 import { getAlerts } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -317,7 +317,7 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
     const argoResult = rawAppsResult.status === "fulfilled" ? rawAppsResult.value : null
     const rawApps = argoResult?.apps ?? []
     // D-377-ARGO-RESULT: surface the ArgoCD state so an empty scopedApps is not read as "no apps".
-    const argocdState: { state: "ok" | "unavailable"; reason?: string } = argoResult
+    const argocdState: ArgoDependency = argoResult
       ? { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) }
       : { state: "unavailable", reason: "upstream_error" }
     const rawAlerts = rawAlertsResult.status === "fulfilled" ? rawAlertsResult.value : []

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getArgoAppsResult, appToCatalogService } from "@/lib/argocd"
+import { getArgoAppsResult, appToCatalogService, type ArgoDependency } from "@/lib/argocd"
 import { evaluateAll, loadRules } from "@/lib/scorecard"
 import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
 
@@ -22,7 +22,7 @@ export interface ScorecardListResponse {
   servicesWithIncompleteEvidence: number
   tierCounts: { gold: number; silver: number; bronze: number; none: number }
   // #377: "unavailable" means ArgoCD could not be read, so an empty services list is not "no services".
-  dependency: { state: "ok" | "unavailable"; reason?: string }
+  dependency: ArgoDependency
   services: Array<{
     id: string
     name: string

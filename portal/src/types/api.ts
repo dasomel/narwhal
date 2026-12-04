@@ -1,3 +1,5 @@
+import type { ArgoDependency } from "@/lib/argocd"
+
 // API response shape contracts — consumed directly by frontend components.
 // Phase A: hero, argocd, alerts (severity filter), events (since filter).
 
@@ -22,7 +24,7 @@ export interface HeroResponse {
   }
   generatedAt: string      // ISO8601
   /** #377: ArgoCD read state; "unavailable" means the app-derived signals above are not evidence of health. */
-  dependencies?: { argocd: { state: "ok" | "unavailable"; reason?: string } }
+  dependencies?: { argocd: ArgoDependency }
 }
 
 export interface HeroIncident {
@@ -50,7 +52,7 @@ export interface HeroAction {
 export interface ArgoCDResponse {
   summary: { synced: number | null; outOfSync: number | null; degraded: number | null; total: number | null }
   apps: ArgoCDApp[]
-  dependency: { state: "ok" | "unavailable"; reason?: string }
+  dependency: ArgoDependency
 }
 
 export interface ArgoCDApp {

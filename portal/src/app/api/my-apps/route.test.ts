@@ -253,4 +253,24 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     expect(getArgoAppsResult).not.toHaveBeenCalled()
     expect(getAlerts).not.toHaveBeenCalled()
   })
+
+  // D-377-NOCACHE: an outage response must not be pinned for the TTL; an ok one is cached.
+  it("does not cache a response built while ArgoCD is unavailable, and reports the dependency", async () => {
+    vi.mocked(auth).mockResolvedValue(platformUserA as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "network" })
+
+    const body = await (await GET()).json() as MyAppsResponse
+
+    expect(body.dependencies).toEqual({ argocd: { state: "unavailable", reason: "network" } })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("caches a response built while ArgoCD is ok", async () => {
+    vi.mocked(auth).mockResolvedValue(platformUserA as never)
+
+    const body = await (await GET()).json() as MyAppsResponse
+
+    expect(body.dependencies).toEqual({ argocd: { state: "ok" } })
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+  })
 })

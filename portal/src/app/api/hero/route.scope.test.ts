@@ -122,4 +122,24 @@ describe("GET /api/hero — tenant scope", () => {
     expect(serialized).not.toContain("NodeDiskPressure")
     expect(serialized).not.toContain("worker-node-9")
   })
+
+  // D-377-NOCACHE: an outage hero must not be cached; the dependency state is reported.
+  it("reports ArgoCD unavailable and does not cache that response", async () => {
+    mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "rejected" })
+
+    const body = await (await GET()).json()
+
+    expect(body.dependencies).toEqual({ argocd: { state: "unavailable", reason: "rejected" } })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("reports ArgoCD ok and caches that response", async () => {
+    mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+
+    const body = await (await GET()).json()
+
+    expect(body.dependencies).toEqual({ argocd: { state: "ok" } })
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+  })
 })

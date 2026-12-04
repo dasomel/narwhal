@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { DataState } from "@/components/ui/data-state"
+import { MyPermissionsView } from "@/components/permissions/my-permissions-view"
 import { LocaleSwitcher, useT } from "@/lib/i18n-client"
 import { cn } from "@/lib/utils"
 
@@ -78,6 +79,11 @@ export function AccessDeniedView({ account, role, variant = "denied" }: AccessDe
               <span className="font-mono text-foreground">{account} ({role})</span>
             </div>
           )}
+
+          {/* #927: the callers who land here (unmapped, guest, no scope) most need the "why is my portal empty" answer; the session is guaranteed by the page. */}
+          <div className="border-t pt-5">
+            <MyPermissionsView embedded />
+          </div>
 
           <Button
             type="button"

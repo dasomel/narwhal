@@ -111,6 +111,15 @@ rules:
   - apiGroups: [cilium.io]
     resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies]
     verbs: [list]
+  # #365 (policy violation/exception evidence for /api/domain/policies): read-only list of Kyverno
+  # ClusterPolicyReports (policyreports above is the namespaced counterpart) and PolicyExceptions.
+  # Same least-privilege shape as the KISA grants: no get/watch, no write, no secrets.
+  - apiGroups: [wgpolicyk8s.io]
+    resources: [clusterpolicyreports]
+    verbs: [list]
+  - apiGroups: [kyverno.io]
+    resources: [policyexceptions]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

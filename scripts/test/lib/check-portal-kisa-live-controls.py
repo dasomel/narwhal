@@ -426,6 +426,7 @@ def check(texts: dict[str, str]) -> list[str]:
         errors.append("narwhal-portal-k8s.yaml missing ClusterRole narwhal-portal")
     else:
         seen_cilium: set[str] = set()
+        seen_evidence: set[str] = set()
         for rule in cr.get("rules") or []:
             resources = rule.get("resources") or []
             verbs = set(rule.get("verbs") or [])
@@ -435,6 +436,11 @@ def check(texts: dict[str, str]) -> list[str]:
                 errors.append(f"ClusterRole narwhal-portal peerauthentications verbs must be ['list'], got {sorted(verbs)}")
             if "policyreports" in resources and verbs != {"list"}:
                 errors.append(f"ClusterRole narwhal-portal policyreports verbs must be ['list'], got {sorted(verbs)}")
+            for evidence_resource in ("clusterpolicyreports", "policyexceptions"):
+                if evidence_resource in resources:
+                    seen_evidence.add(evidence_resource)
+                    if verbs != {"list"} or len(resources) != 1:
+                        errors.append(f"ClusterRole narwhal-portal {evidence_resource} must be its own list-only rule (#365), got {resources} {sorted(verbs)}")
             if "cilium.io" in (rule.get("apiGroups") or []):
                 seen_cilium.update(resources)
                 if verbs != {"list"}:
@@ -444,6 +450,8 @@ def check(texts: dict[str, str]) -> list[str]:
                     errors.append(f"ClusterRole narwhal-portal cilium.io unexpected resources: {sorted(extra_cilium)}")
             if "cronjobs" in resources and verbs != {"get", "list"}:
                 errors.append(f"ClusterRole narwhal-portal cronjobs verbs must be ['get', 'list'], got {sorted(verbs)}")
+        if seen_evidence != {"clusterpolicyreports", "policyexceptions"}:
+            errors.append(f"ClusterRole narwhal-portal must grant list on clusterpolicyreports and policyexceptions (#365), got {sorted(seen_evidence)}")
         if seen_cilium != {"ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"}:
             errors.append(f"ClusterRole narwhal-portal cilium.io resources must be exact set, got {sorted(seen_cilium)}")
 
@@ -560,6 +568,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("drop exact matchRbacException in KISA-RBAC-02", "checks_ops", "matchRbacException(name, cid, roleNs, kind) !== null", "true"),
     ("drop PartialObjectMetadata header on Secret read", "k8s", 'Accept: "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"', 'Accept: "application/json"'),
     ("grant secrets read in ClusterRole narwhal-portal", "rbac", "    resources: [cronjobs]", "    resources: [cronjobs, secrets]"),
+    ("widen policyexceptions verbs in ClusterRole narwhal-portal", "rbac", "    resources: [policyexceptions]\n    verbs: [list]", "    resources: [policyexceptions]\n    verbs: [list, delete]"),
+    ("drop clusterpolicyreports grant in ClusterRole narwhal-portal", "rbac", "    resources: [clusterpolicyreports]", "    resources: [clusterpolicyreportz]"),
     ("revert KISA cache key to v3", "keys", 'kisaComplianceList: () => "compliance:v4:kisa:list"', 'kisaComplianceList: () => "compliance:v3:kisa:list"'),
     ("drop English i18n entry for obsNoChannel", "i18n", '"compliance.kisa.reason.obsNoChannel": "No notification channel configured (null receiver only)"', '"compliance.kisa.reason.removed": "x"'),
     ("drop detailLocalized rendering in KisaChecklist", "ui", "pick(control.detailLocalized ?? control.detail, locale)", "control.detail"),

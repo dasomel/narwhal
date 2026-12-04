@@ -226,7 +226,9 @@ describe("cache-keys contract (#53)", () => {
 
   it("no namespace caches a partial/failed provider response by default", () => {
     const offenders = Object.entries(CACHE_NAMESPACES)
-      .filter(([, spec]) => spec.cachesPartial)
+      // D-PARTIAL-CACHE (#365): domain:policies caches a partial result for 10 s only, with the partial detail
+      // stored in the entry (route.ts); the route test pins the TTL and that a hit stays partial.
+      .filter(([name, spec]) => spec.cachesPartial && name !== "domain:policies")
       .map(([name]) => name)
     expect(offenders, `namespaces caching partial/failed responses: ${offenders.join(", ")}`).toEqual([])
   })

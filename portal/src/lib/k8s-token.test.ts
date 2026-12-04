@@ -95,6 +95,61 @@ describe("k8s-token", () => {
     expect(() => getK8sBearerToken()).toThrow(/Missing required production configuration/)
   })
 
+  it("production: K8S_SA_TOKEN is never used; the file fault stays the reason (D-382-1)", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    process.env.K8S_SA_TOKEN_FILE = join(dir, "does-not-exist")
+    process.env.K8S_SA_TOKEN = "static-secret-value"
+
+    const { getK8sBearerToken, K8sTokenError } = await import("./k8s-token")
+    const refused = (() => { try { return getK8sBearerToken() } catch (e) { return e } })()
+    expect(refused).toBeInstanceOf(K8sTokenError)
+    expect((refused as InstanceType<typeof K8sTokenError>).reason).toBe("missing")
+    expect((refused as Error).message).toContain("K8S_SA_TOKEN is ignored in production")
+    expect((refused as Error).message).not.toContain("static-secret-value")
+  })
+
+  it("production: a rotated token file is picked up without restart and the env token is ignored", async () => {
+    const file = join(dir, "token")
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    process.env.K8S_SA_TOKEN_FILE = file
+    process.env.K8S_SA_TOKEN = "static-secret-value"
+    writeFileSync(file, "file-token-v1")
+
+    const { getK8sBearerToken } = await import("./k8s-token")
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(2_000_000)
+    expect(getK8sBearerToken()).toBe("file-token-v1")
+    writeFileSync(file, "file-token-v2")
+    nowSpy.mockReturnValue(2_000_000 + 61_000)
+    expect(getK8sBearerToken()).toBe("file-token-v2")
+  })
+
+  it("production: missing, empty and unreadable token files give a typed, distinguishable error", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    delete process.env.K8S_SA_TOKEN
+    const { getK8sBearerToken, invalidateK8sBearerToken, K8sTokenError } = await import("./k8s-token")
+    const reasonFor = (path: string) => {
+      process.env.K8S_SA_TOKEN_FILE = path
+      invalidateK8sBearerToken()
+      try { getK8sBearerToken() } catch (e) { expect(e).toBeInstanceOf(K8sTokenError); return (e as InstanceType<typeof K8sTokenError>).reason }
+      return "no-error"
+    }
+    const empty = join(dir, "empty")
+    writeFileSync(empty, "  \n")
+    expect(reasonFor(join(dir, "nope"))).toBe("missing")
+    expect(reasonFor(empty)).toBe("empty")
+    expect(reasonFor(dir)).toBe("unreadable") // a directory: EISDIR, not ENOENT
+  })
+
+  it("never puts a token value in the error message", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    process.env.K8S_SA_TOKEN_FILE = join(dir, "does-not-exist")
+    process.env.K8S_SA_TOKEN = "CANARY-static-token-382"
+    const { getK8sBearerToken } = await import("./k8s-token")
+    const e = (() => { try { getK8sBearerToken() } catch (err) { return err as Error } })()
+    expect(e?.message).toBeTruthy()
+    expect(e?.message).not.toContain("CANARY-static-token-382")
+  })
+
   it("accepts any audience when K8S_TOKEN_AUDIENCE is not configured (kubeadm default varies by issuer)", async () => {
     const file = join(dir, "token")
     // A real kubeadm cluster's default projected-token audience is commonly the

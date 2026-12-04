@@ -5,7 +5,7 @@ import { assertK8sName, assertK8sNamespace, assertK8sNodeName, safeK8sSegment } 
 import { getK8sApiServer } from "./config"
 import { getCluster, resolveClusterCredentials } from "./cluster-registry"
 import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
-import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
+import { getK8sBearerToken, invalidateK8sBearerToken, K8sTokenError } from "./k8s-token"
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, type RetryOptions } from "./http-client"
 import { clusterFetch } from "./cluster-transport"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
@@ -3016,7 +3016,7 @@ function mapRawPod(item: RawOssPod): OssPodSpecItem {
 }
 
 function mapOssFetchError<T>(resource: string, err: unknown): OssResourceFetch<T> {
-  if (err instanceof K8sCredentialError) return { status: "no-permission", resource }
+  if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "no-permission", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }
   console.warn(`[oss-updates] K8s read failed (${resource}):`, err instanceof Error ? err.message : err)
   return { status: "error" }
@@ -3371,8 +3371,12 @@ export interface KisaRbacSnapshot {
   roles: KisaFetchResult<Array<{ metadata: { name: string; namespace: string }; rules?: K8sPolicyRule[] }>>
 }
 
+// D-382-3: a missing/empty/unreadable SA token maps to "forbidden" on purpose.
+// The KISA result type has no separate credential state, and K8sCredentialError
+// already maps to the same value here. Escape hatch: add a distinct state to
+// KisaFetchResult and map K8sTokenError to it.
 function mapKisaFetchError<T>(resource: string, err: unknown): KisaFetchResult<T> {
-  if (err instanceof K8sCredentialError) return { status: "forbidden", resource }
+  if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "forbidden", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }
   return { status: "error", resource, message: err instanceof Error ? err.message : String(err) }
 }

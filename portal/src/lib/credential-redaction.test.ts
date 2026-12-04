@@ -126,12 +126,12 @@ describe("provider credential redaction and rotation", () => {
     expect(serialized(unavailable)).not.toContain(CANARY)
   })
 
-  it("documents missing OpenBao production token as untyped, see follow-up", async () => {
+  it("raises a typed OpenBaoCredentialError for a missing OpenBao production token", async () => {
     ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
     process.env.OPENBAO_AUTH_METHOD = "token"
     delete process.env.OPENBAO_TOKEN
-    const { getOpenBaoToken } = await import("./openbao")
-    await expect(getOpenBaoToken()).rejects.toThrowError(Error)
+    const { getOpenBaoToken, OpenBaoCredentialError } = await import("./openbao")
+    await expect(getOpenBaoToken()).rejects.toBeInstanceOf(OpenBaoCredentialError)
     await expect(getOpenBaoToken()).rejects.toThrow(/Missing required production configuration/)
   })
 

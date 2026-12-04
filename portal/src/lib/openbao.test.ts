@@ -24,7 +24,7 @@ vi.mock("./valkey", () => ({
 
 import { readFileSync } from "fs"
 import { cacheGet, cacheSet } from "./valkey"
-import { baoFetch, listSecrets, SecretMetadataError, getOpenBaoToken } from "./openbao"
+import { baoFetch, listSecrets, SecretMetadataError, getOpenBaoToken, OpenBaoCredentialError } from "./openbao"
 
 const mockedReadFileSync = vi.mocked(readFileSync)
 const mockedCacheGet = vi.mocked(cacheGet)
@@ -400,5 +400,39 @@ describe("openbao Kubernetes auth token provider", () => {
 
     await expect(getOpenBaoToken()).rejects.toThrow(/Missing required production configuration/)
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it("types credential failures and keeps token values out of the message (portal#382)", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    process.env.OPENBAO_TOKEN = "CANARY-bao-token-382"
+    delete process.env.OPENBAO_AUTH_METHOD
+    const refused = await getOpenBaoToken().catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(OpenBaoCredentialError)
+    expect((refused as Error).message).not.toContain("CANARY-bao-token-382")
+
+    // Empty JWT file -> typed error, not an upstream login attempt.
+    process.env.OPENBAO_AUTH_METHOD = "kubernetes"
+    mockedReadFileSync.mockReturnValue("  \n")
+    await expect(getOpenBaoToken()).rejects.toBeInstanceOf(OpenBaoCredentialError)
+    expect(mockFetch).not.toHaveBeenCalled()
+
+    // Unreadable (EACCES) JWT file -> typed error.
+    mockedReadFileSync.mockImplementation(() => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+    })
+    await expect(getOpenBaoToken()).rejects.toBeInstanceOf(OpenBaoCredentialError)
+  })
+
+  it("names the fallback path when only the fallback JWT is unreadable (portal#382)", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    process.env.OPENBAO_AUTH_METHOD = "kubernetes"
+    mockedReadFileSync.mockImplementation((path) => {
+      const code = String(path).includes("kubernetes.io/serviceaccount") ? "EACCES" : "ENOENT"
+      throw Object.assign(new Error(code), { code })
+    })
+    const refused = await getOpenBaoToken().catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(OpenBaoCredentialError)
+    expect((refused as Error).message).toContain("/var/run/secrets/kubernetes.io/serviceaccount/token")
+    expect((refused as Error).message).not.toContain("was not tried")
   })
 })

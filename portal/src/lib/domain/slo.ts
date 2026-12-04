@@ -2,6 +2,8 @@
 
 import { createHash } from "node:crypto"
 
+import { canonicalJson } from "../kisa-policy-canonical.mjs"
+
 export const SLO_STATES = ["healthy", "at-risk", "breached", "no-data", "stale", "invalid"] as const
 export type SloState = (typeof SLO_STATES)[number]
 
@@ -131,17 +133,6 @@ export function evaluateSlo(def: unknown, obs: unknown, now: Date): SloResult {
   return { ...metrics, state, reasons: [] }
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
-  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : "null"
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>
-    const entries = Object.keys(record).sort().filter((key) => record[key] !== undefined)
-    return `{${entries.map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`
-  }
-  return JSON.stringify(value) ?? "null"
-}
-
 function sourceOf(value: unknown): { kind: string; query?: string } | null {
   if (typeof value !== "object" || value === null) return null
   const { kind, query } = value as Record<string, unknown>
@@ -151,47 +142,57 @@ function sourceOf(value: unknown): { kind: string; query?: string } | null {
 }
 
 /**
- * Deterministic evidence record for an evaluated SLO: sorted keys, no clock reads (the caller passes evaluatedAt), and an
- * evidenceDigest of the canonical JSON without the digest field.
- * D-366-SLO-EVIDENCE: the state comes only from the evaluation result and is demoted, never promoted: unversioned or
- * malformed definitions export as "invalid", and a "healthy" result without finite metrics exports as "no-data". Cost: an
- * unversioned definition cannot produce usable evidence. Escape hatch: version the definition.
+ * Deterministic evidence record for an SLO: sorted keys, no clock reads (the caller passes evaluatedAt), and an
+ * evidenceDigest of the canonical JSON without the digest field. The export evaluates the SLO itself from the definition and
+ * observation at evaluatedAt, so state, time and data cannot disagree.
+ * D-366-SLO-EVIDENCE: no caller-supplied result is trusted (a forged "healthy" is impossible). An unversioned definition
+ * exports as "invalid"; an evaluatedAt that is not strict RFC3339 fails closed as state "invalid" with reason
+ * "invalid-evaluated-at" and evaluatedAt null (no throw, so a batch export still produces a digest-carrying record). Cost: an
+ * unversioned definition or a bad timestamp cannot produce usable evidence. Escape hatch: version the definition, fix the clock.
+ * D-366-CANONICAL: reuses canonicalJson (kisa-policy-canonical); it is only fed the plain body built below (finite numbers,
+ * strings, null, string arrays, one source object), so bigint/function/cycle inputs cannot reach it.
+ * source.query is exported verbatim (up to 2048 chars): the author must not put secrets in it.
  */
-export function buildSloEvidenceExport(def: unknown, obs: unknown, result: SloResult, evaluatedAt: string): string {
+export function buildSloEvidenceExport(def: unknown, obs: unknown, evaluatedAt: string): string {
+  // Snapshot getters once; evaluateSlo and the export then read the same plain values.
   let d: Record<string, unknown>
   let o: Record<string, unknown>
   try {
-    d = snapshot(def, ["schemaVersion", "policyVersion", "objective", "windowSeconds"])
+    d = snapshot(def, ["schemaVersion", "policyVersion", "objective", "windowSeconds", "freshnessSeconds", "atRiskBudgetRemaining"])
     o = snapshot(obs, ["source", "goodEvents", "totalEvents", "observedAt", "windowCoveredSeconds"])
   } catch {
     d = {}
     o = {}
   }
+  const evaluatedMs = strictTimestamp(evaluatedAt)
   const versioned = validVersions(d.schemaVersion, d.policyVersion)
-  const known = (SLO_STATES as readonly string[]).includes(result?.state)
-  let state: SloState = versioned && known ? result.state : "invalid"
-  const metricsFinite = finite(result?.attainment) && finite(result?.errorBudgetRemaining) && finite(result?.burnRate)
-  if (state === "healthy" && !metricsFinite) state = "no-data"
+  const result = evaluatedMs === null ? null : evaluateSlo(d, o, new Date(evaluatedMs))
+  const state: SloState = result === null || !versioned ? "invalid" : result.state
+  const reasons = new Set<string>(result?.reasons.filter((reason): reason is string => typeof reason === "string"))
+  if (result === null) reasons.add("invalid-evaluated-at")
+  if (!versioned) reasons.add("invalid-definition-version")
   const events = finite(o.goodEvents) && finite(o.totalEvents) ? { good: o.goodEvents, total: o.totalEvents } : null
-  const reasons = [...(Array.isArray(result?.reasons) ? result.reasons : [])]
-  if (!versioned) reasons.push("invalid-definition-version")
+  const num = (value: unknown) => (finite(value) ? value : null)
   const body = {
-    attainment: finite(result?.attainment) ? result.attainment : null,
+    attainment: num(result?.attainment),
+    burnRate: num(result?.burnRate),
     definition: {
-      objective: finite(d.objective) ? d.objective : null,
+      atRiskBudgetRemaining: num(d.atRiskBudgetRemaining),
+      freshnessSeconds: num(d.freshnessSeconds),
+      objective: num(d.objective),
       policyVersion: versioned ? d.policyVersion : null,
       schemaVersion: versioned ? d.schemaVersion : null,
-      windowSeconds: finite(d.windowSeconds) ? d.windowSeconds : null,
+      windowSeconds: num(d.windowSeconds),
     },
-    errorBudgetRemaining: finite(result?.errorBudgetRemaining) ? result.errorBudgetRemaining : null,
-    evaluatedAt,
+    errorBudgetRemaining: num(result?.errorBudgetRemaining),
+    evaluatedAt: evaluatedMs === null ? null : evaluatedAt,
     events,
     observedAt: typeof o.observedAt === "string" ? o.observedAt : null,
-    reasons,
+    reasons: [...reasons].sort(),
     source: sourceOf(o.source),
     state,
-    windowCoveredSeconds: finite(o.windowCoveredSeconds) ? o.windowCoveredSeconds : null,
+    windowCoveredSeconds: num(o.windowCoveredSeconds),
   }
-  const evidenceDigest = createHash("sha256").update(canonical(body)).digest("hex")
-  return canonical({ ...body, evidenceDigest })
+  const evidenceDigest = createHash("sha256").update(canonicalJson(body)).digest("hex")
+  return canonicalJson({ ...body, evidenceDigest })
 }

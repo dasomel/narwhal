@@ -661,17 +661,37 @@ async function k8sCountsFallback(): Promise<{
     const apiServer = getK8sApiServer()
     // D-OUTBOUND-378: was unbounded; full-cluster lists get a 30s budget, single attempt.
     const listPolicy = { ...PROM_POLICY, timeoutMs: 30_000 }
-    const [nodesRes, podsRes] = await Promise.all([
+    // D-PODS-PAGED-378: pods are listed 200 per page and followed via metadata.continue
+    // (a single full-cluster list is ~19.5 KB/pod and passes the 8 MiB cap at ~430 pods).
+    // Cost: sequential round-trips, each with the 30s budget. Over 50 pages (10,000
+    // pods) we return null rather than report a partial count. The missing Authorization
+    // header on these calls is pre-existing and deliberately untouched here.
+    const listPods = async (): Promise<PodItem[] | null> => {
+      const all: PodItem[] = []
+      let cont: string | undefined
+      for (let page = 0; page < 50; page++) {
+        const q = new URLSearchParams({ limit: "200" })
+        if (cont) q.set("continue", cont)
+        const res = await fetchWithPolicy(`${apiServer}/api/v1/pods?${q}`, { next: { revalidate: 10 } }, listPolicy)
+        if (!res.ok) return null
+        const data = await readJsonWithPolicy<{ metadata?: { continue?: string }; items?: PodItem[] }>(res)
+        all.push(...(data.items ?? []))
+        cont = data.metadata?.continue
+        if (!cont) return all
+      }
+      return null
+    }
+    const [nodesRes, podItemsOrNull] = await Promise.all([
       fetchWithPolicy(`${apiServer}/api/v1/nodes`, { next: { revalidate: 10 } }, listPolicy),
-      fetchWithPolicy(`${apiServer}/api/v1/pods`, { next: { revalidate: 10 } }, listPolicy),
+      listPods(),
     ])
-    if (!nodesRes.ok || !podsRes.ok) return null
-    const [nodes, pods] = await Promise.all([readJsonWithPolicy<{ items?: NodeItem[] }>(nodesRes), readJsonWithPolicy<{ items?: PodItem[] }>(podsRes)])
+    if (!nodesRes.ok || !podItemsOrNull) return null
+    const nodes = await readJsonWithPolicy<{ items?: NodeItem[] }>(nodesRes)
     const nodeItems: NodeItem[] = nodes.items ?? []
     const ready = nodeItems.filter((n) =>
       n.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True")
     ).length
-    const podItems: PodItem[] = pods.items ?? []
+    const podItems: PodItem[] = podItemsOrNull
     const running = podItems.filter((p) => p.status?.phase === "Running").length
     return {
       nodes: { total: nodeItems.length, ready },

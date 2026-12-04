@@ -110,4 +110,26 @@ describe("GET /api/pods/[namespace]/[pod]/logs — scope enforcement", () => {
     // frontend-app's request missed the cache and hit the (mocked) K8s API instead.
     expect((await frontendRes.json()).logs).toContain("log line 1")
   })
+
+  it("sends limitBytes below the 8 MiB response cap (D-LOGS-CAP-378)", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    await GET(req("platform-system"), params("platform-system"))
+    const url = new URL(String(fetchSpy.mock.calls[0][0]))
+    expect(url.searchParams.get("limitBytes")).toBe(String(4 * 1024 * 1024))
+  })
+
+  it.each([["abc"], ["-5"], ["0"]])("falls back to the default 200 lines for tailLines=%s", async (raw) => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const request = new Request(`http://localhost/api/pods/platform-system/pod-1/logs?tailLines=${raw}`)
+    const res = await GET(request, params("platform-system"))
+    expect(res.status).toBe(200)
+    expect(new URL(String(fetchSpy.mock.calls[0][0])).searchParams.get("tailLines")).toBe("200")
+  })
+
+  it("still clamps a large tailLines to 1000", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const request = new Request("http://localhost/api/pods/platform-system/pod-1/logs?tailLines=99999")
+    await GET(request, params("platform-system"))
+    expect(new URL(String(fetchSpy.mock.calls[0][0])).searchParams.get("tailLines")).toBe("1000")
+  })
 })

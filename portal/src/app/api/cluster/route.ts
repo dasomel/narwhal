@@ -68,8 +68,11 @@ async function k8sFetch<T>(apiServer: string, token: string, path: string): Prom
 // portal#52: this route resolves a per-request cluster's credentials (portal#21),
 // so it can't reuse k8s-client.ts's single-cluster listBounded — this is the same
 // continue-token-following shape, scoped to this route's own k8sFetch.
-const LIST_LIMIT = 500
-const LIST_MAX_PAGES = 20
+// D-LIST-PAGE-378: 200 per page (was 500). A pod is ~19.5 KB in a list response, so a
+// 500-pod page (~9.8 MB) exceeded the 8 MiB fetchWithPolicy cap; 200 is ~3.9 MB. Pages
+// scale 20 -> 50 so the 10,000-item ceiling is unchanged. Escape hatch: maxResponseBytes.
+const LIST_LIMIT = 200
+const LIST_MAX_PAGES = 50
 
 async function listBoundedFrom<T>(
   apiServer: string,

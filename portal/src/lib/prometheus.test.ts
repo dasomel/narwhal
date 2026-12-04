@@ -523,6 +523,32 @@ describe("Prometheus Telemetry Semantics & Projections (Issue #51)", () => {
       expect(cluster.components.podCount.source).toBe("kubernetes")
     })
 
+    it("pages the pod-count fallback 200 at a time and follows continue (D-PODS-PAGED-378)", async () => {
+      const nowSec = Math.floor(Date.now() / 1000)
+      const podUrls: string[] = []
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes("kube_node_info") || url.includes("kube_pod_info") || url.includes("kube_node_status") || url.includes("kube_pod_status")) {
+            return jsonResponse(FIXTURE_EMPTY_VECTOR)
+          }
+          if (url.includes("/api/v1/nodes")) return jsonResponse({ items: [] })
+          if (url.includes("/api/v1/pods")) {
+            podUrls.push(url)
+            return url.includes("continue=tok")
+              ? jsonResponse({ items: [{ status: { phase: "Pending" } }] })
+              : jsonResponse({ metadata: { continue: "tok" }, items: [{ status: { phase: "Running" } }, { status: { phase: "Running" } }] })
+          }
+          return jsonResponse({ status: "success", data: { resultType: "vector", result: [{ metric: {}, value: [nowSec, "15"] }] } })
+        })
+      )
+      const cluster = await getClusterMetrics()
+      expect(podUrls).toHaveLength(2)
+      expect(podUrls.every((u) => u.includes("limit=200"))).toBe(true)
+      expect(cluster.pods.total).toBe(3)
+      expect(cluster.pods.running).toBe(2)
+    })
+
     it("sets status to partial when some queries fail and no fallback is possible", async () => {
       const nowSec = Math.floor(Date.now() / 1000)
       vi.stubGlobal(

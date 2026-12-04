@@ -246,8 +246,10 @@ export interface ListBoundedOptions {
   clusterId?: string
 }
 
-export const DEFAULT_LIST_LIMIT = 500
-export const DEFAULT_LIST_MAX_PAGES = 20
+// D-LIST-PAGE-378: 200 per page (was 500) keeps a pod page (~19.5 KB/pod, ~3.9 MB) under
+// the 8 MiB fetchWithPolicy cap; pages 20 -> 50 keep the 10,000-item ceiling.
+export const DEFAULT_LIST_LIMIT = 200
+export const DEFAULT_LIST_MAX_PAGES = 50
 
 /**
  * Fetches `path` (a base list path with no query string, e.g. "/api/v1/pods" or

@@ -25,6 +25,9 @@ export interface PodLogsResponse {
 }
 
 const ALLOWED_ROLES = ["cluster-admin", "developer", "viewer"]
+// D-LOGS-CAP-378: ask the API server to stop at 4 MiB so a verbose log tail stays under the
+// 8 MiB fetchWithPolicy cap instead of erroring. Cost: very long lines can truncate the tail.
+const LOG_LIMIT_BYTES = 4 * 1024 * 1024
 const CONTAINER_NAME_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
 
 export async function GET(
@@ -72,7 +75,9 @@ export async function GET(
       scope,
     )
   }
-  const tailLines = Math.min(Number(searchParams.get("tailLines") ?? "200"), 1000)
+  // D-LOGS-CAP-378: a non-numeric/non-positive tailLines falls back to 200 (was NaN).
+  const requestedTail = Number(searchParams.get("tailLines") ?? "200")
+  const tailLines = Number.isFinite(requestedTail) && requestedTail > 0 ? Math.min(Math.floor(requestedTail), 1000) : 200
   const previous = searchParams.get("previous") === "true"
 
   const cacheKey = cacheKeys.podsLogs(namespace, pod, container, tailLines, previous)
@@ -80,7 +85,7 @@ export async function GET(
   if (cached) return withScopeHeader(NextResponse.json(cached), scope)
 
   try {
-    const query = new URLSearchParams({ tailLines: String(tailLines) })
+    const query = new URLSearchParams({ tailLines: String(tailLines), limitBytes: String(LOG_LIMIT_BYTES) })
     if (container) query.set("container", container)
     if (previous) query.set("previous", "true")
 

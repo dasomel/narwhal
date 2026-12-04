@@ -15,7 +15,7 @@ import { claimIdempotencyKey, getIdempotencyStore } from "./idempotency"
 import { getValkey } from "./valkey"
 import { cacheKeys } from "./cache-keys"
 import { K8sCredentialError, K8S_POLICY } from "./k8s-client"
-import { fetchWithPolicy } from "./http-client"
+import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import type { LiveEventIngest, LiveEventType, LiveSeverity } from "@/types/live"
 import type { EventResource } from "@/types/event-envelope"
 
@@ -145,7 +145,7 @@ async function listLatestEvent(apiServer: string, signal?: AbortSignal): Promise
     if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, "/api/v1/events?limit=1")
     throw new Error(`list events ${res.status}`)
   }
-  const body = (await res.json()) as { metadata?: { resourceVersion?: string }; items?: K8sEvent[] }
+  const body = await readJsonWithPolicy<{ metadata?: { resourceVersion?: string }; items?: K8sEvent[] }>(res)
   return { resourceVersion: body.metadata?.resourceVersion ?? "0", items: body.items ?? [] }
 }
 

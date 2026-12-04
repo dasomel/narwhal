@@ -12,6 +12,9 @@ const PORTAL_ROOT = path.resolve(SRC, "..")
 // Raw fetch( (not fetchWithPolicy( / .fetch(), node:http(s) request/get, sockets.
 const RAW_OUTBOUND = [
   /(?<![.\w$])fetch\s*\(/,
+  /\bglobalThis\.fetch\s*\(/,
+  /\bfrom\s*["'](?:node:)?undici["']/,
+  /\brequire\s*\(\s*["'](?:node:)?undici["']\s*\)/,
   /\b(?:http|https)\.(?:request|get)\s*\(/,
   /import\s*\{[^}]*\b(?:request|get)\b[^}]*\}\s*from\s*["'](?:node:)?https?["']/,
   /\bnew\s+(?:WebSocket|EventSource)\s*\(/,
@@ -34,15 +37,20 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
-function isBrowserSide(rel: string, source: string): boolean {
-  if (rel.startsWith("src/components/") || rel.startsWith("src/hooks/")) return true
+// D-SCAN-378: no path-based skip (a server-only file under src/components or src/hooks
+// is scanned); only the "use client" directive marks a file browser-side.
+function isBrowserSide(source: string): boolean {
   return /^\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*["']use client["']/.test(source)
 }
 
-function findRawOutbound(rel: string, source: string): boolean {
-  if (isBrowserSide(rel, source)) return false
+function findRawOutbound(_rel: string, source: string): boolean {
+  if (isBrowserSide(source)) return false
   const code = stripComments(source)
-  return RAW_OUTBOUND.some((re) => re.test(code))
+  if (RAW_OUTBOUND.some((re) => re.test(code))) return true
+  // A namespace/default import of node:http(s) counts only when its alias is used with .request/.get.
+  const ns = code.match(/import\s+(?:\*\s+as\s+(\w+)|(\w+))\s+from\s*["'](?:node:)?https?["']/)
+  const alias = ns?.[1] ?? ns?.[2]
+  return alias ? new RegExp(`\\b${alias}\\.(?:request|get)\\s*\\(`).test(code) : false
 }
 
 describe("outbound HTTP policy (portal#378)", () => {
@@ -62,14 +70,22 @@ describe("outbound HTTP policy (portal#378)", () => {
     }
   })
 
-  it("detects raw calls but not fetchWithPolicy, comments, or browser-side files", () => {
+  it("detects raw calls but not fetchWithPolicy, comments, or \"use client\" files", () => {
     expect(findRawOutbound("src/lib/x.ts", "await fetch(url)")).toBe(true)
     expect(findRawOutbound("src/app/api/x/route.ts", "const r = await fetch(`${a}/b`)")).toBe(true)
     expect(findRawOutbound("src/lib/x.ts", 'import { request } from "https"')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", "await globalThis.fetch(url)")).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import { fetch } from "undici"')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import * as undici from "node:undici"')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import * as nodeHttps from "node:https"\nnodeHttps.request(o)')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import http from "http"\nhttp.get(u)')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import * as h from "https"\nh.get(u)')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import * as h from "node:http"\nh.STATUS_CODES')).toBe(false)
+    expect(findRawOutbound("src/components/x.tsx", "await fetch(url)")).toBe(true)
     expect(findRawOutbound("src/lib/x.ts", "await fetchWithPolicy(url)")).toBe(false)
     expect(findRawOutbound("src/lib/x.ts", "// fetch(url) is wrapped\n/* fetch(x) */")).toBe(false)
     expect(findRawOutbound("src/lib/x.ts", "guard.fetch(url)")).toBe(false)
-    expect(findRawOutbound("src/components/x.tsx", "fetch('/api/x')")).toBe(false)
+    expect(findRawOutbound("src/components/x.tsx", '"use client"\nfetch("/api/x")')).toBe(false)
     expect(findRawOutbound("src/lib/scope-guard.ts", '"use client"\n\nawait fetch(input)')).toBe(false)
   })
 })

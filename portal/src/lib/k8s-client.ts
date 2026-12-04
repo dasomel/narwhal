@@ -67,6 +67,40 @@ export class K8sClusterContextError extends Error {
   }
 }
 
+// D-READER-UNAVAILABLE (360): the cluster-aware list readers (getRbacBindings, getClusterRoles,
+// getRoles, getCertificates, getKyvernoPolicies) used to turn ANY read failure (401/403/5xx,
+// network, a half-failed fan-out) into `[]`, and the first two cached it, so a broken credential
+// read as "no bindings/policies". They now throw this typed error instead and never cache the
+// failure; an API answer that is genuinely empty still returns (and caches) `[]`. Routes map it
+// to 503. The message carries the reader name and cluster id only, never upstream text.
+// Cost: callers that rendered an empty list on failure now see an error (primary included).
+// Escape hatch: none intended; an empty list must mean "the API said empty".
+export class K8sReaderUnavailableError extends Error {
+  constructor(
+    public readonly reader: string,
+    public readonly clusterId: string,
+    /** HTTP status of the failed upstream read; absent for network/parse failures. */
+    public readonly upstreamStatus?: number,
+  ) {
+    super(`K8s reader '${reader}' unavailable on cluster '${clusterId}'${upstreamStatus ? ` (upstream ${upstreamStatus})` : ""}`)
+    this.name = "K8sReaderUnavailableError"
+  }
+}
+
+function readerFailure(err: unknown, reader: string, clusterId: string | undefined): never {
+  if (err instanceof K8sClusterContextError || err instanceof K8sReaderUnavailableError) throw err
+  throw new K8sReaderUnavailableError(reader, clusterId ?? DEFAULT_CLUSTER_ID, err instanceof K8sHttpError ? err.status : undefined)
+}
+
+// A CRD-backed reader (cert-manager, Kyverno) treats 404 as "this API group is not installed":
+// a real, empty answer. Every other failure (incl. 401/403) stays a failure.
+function emptyIfNotInstalled<T extends { items: unknown[] }>(p: Promise<T>): Promise<T | { items: [] }> {
+  return p.catch((err) => {
+    if (err instanceof K8sHttpError && err.status === 404) return { items: [] as [] }
+    throw err
+  })
+}
+
 interface K8sTarget {
   apiServer: string
   authHeaders: () => Record<string, string>
@@ -617,29 +651,24 @@ export async function getRbacBindings(clusterId?: string): Promise<RbacBinding[]
   const cached = await cacheGet<RbacBinding[]>(cacheKey)
   if (cached) return cached
   try {
-    const [cluster, namespaced] = await Promise.allSettled([
+    const [cluster, namespaced] = await Promise.all([
       listBounded<{ metadata: { name: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", { clusterId }),
       listBounded<{ metadata: { name: string; namespace: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/rolebindings", { clusterId }),
     ])
     const bindings: RbacBinding[] = []
-    if (cluster.status === "fulfilled") {
-      if (cluster.value.truncated) console.warn("[k8s] ClusterRoleBindings list truncated — some bindings are missing")
-      for (const i of cluster.value.items) {
-        bindings.push({ name: i.metadata.name, namespace: null, scope: "cluster", roleRef: i.roleRef, subjects: i.subjects ?? [] })
-      }
+    if (cluster.truncated) console.warn("[k8s] ClusterRoleBindings list truncated — some bindings are missing")
+    for (const i of cluster.items) {
+      bindings.push({ name: i.metadata.name, namespace: null, scope: "cluster", roleRef: i.roleRef, subjects: i.subjects ?? [] })
     }
-    if (namespaced.status === "fulfilled") {
-      if (namespaced.value.truncated) console.warn("[k8s] RoleBindings list truncated — some bindings are missing")
-      for (const i of namespaced.value.items) {
-        bindings.push({ name: i.metadata.name, namespace: i.metadata.namespace, scope: "namespace", roleRef: i.roleRef, subjects: i.subjects ?? [] })
-      }
+    if (namespaced.truncated) console.warn("[k8s] RoleBindings list truncated — some bindings are missing")
+    for (const i of namespaced.items) {
+      bindings.push({ name: i.metadata.name, namespace: i.metadata.namespace, scope: "namespace", roleRef: i.roleRef, subjects: i.subjects ?? [] })
     }
     await cacheSet(cacheKey, bindings, cacheTtl(cacheName))
     return bindings
   } catch (err) {
-    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] RBAC fetch failed:", (err as Error).message)
-    return []
+    return readerFailure(err, "getRbacBindings", clusterId)
   }
 }
 
@@ -862,14 +891,13 @@ export async function getCertificates(clusterId?: string): Promise<Certificate[]
   if (cached) return cached
 
   try {
-    const data = await k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId)
+    const data = await emptyIfNotInstalled(k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId))
     const certs = data.items.map(mapCertificate)
     await cacheSet(cacheKey, certs, cacheTtl(cacheName))
     return certs
   } catch (err) {
-    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Certificates fetch failed:", (err as Error).message)
-    return []
+    return readerFailure(err, "getCertificates", clusterId)
   }
 }
 
@@ -1106,21 +1134,20 @@ export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPol
   if (cached) return cached
 
   try {
-    const [cluster, namespaced] = await Promise.allSettled([
-      k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId),
-      k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId),
+    const [cluster, namespaced] = await Promise.all([
+      emptyIfNotInstalled(k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId)),
+      emptyIfNotInstalled(k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId)),
     ])
 
     const policies: KyvernoPolicy[] = [
-      ...(cluster.status === "fulfilled" ? cluster.value.items.map((i) => mapPolicy(i, "cluster")) : []),
-      ...(namespaced.status === "fulfilled" ? namespaced.value.items.map((i) => mapPolicy(i, "namespace")) : []),
+      ...cluster.items.map((i) => mapPolicy(i, "cluster")),
+      ...namespaced.items.map((i) => mapPolicy(i, "namespace")),
     ]
     await cacheSet(cacheKey, policies, cacheTtl(cacheName))
     return policies
   } catch (err) {
-    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Kyverno policies fetch failed:", (err as Error).message)
-    return []
+    return readerFailure(err, "getKyvernoPolicies", clusterId)
   }
 }
 
@@ -2403,7 +2430,8 @@ export async function getClusterRoles(clusterId?: string): Promise<K8sClusterRol
         },
       ]
     }
-    return []
+    // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
+    return readerFailure(err, "getClusterRoles", clusterId)
   }
 }
 
@@ -2438,7 +2466,8 @@ export async function getRoles(clusterId?: string): Promise<K8sRole[]> {
         },
       ]
     }
-    return []
+    // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
+    return readerFailure(err, "getRoles", clusterId)
   }
 }
 

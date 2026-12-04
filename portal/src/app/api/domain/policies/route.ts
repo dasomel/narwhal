@@ -9,12 +9,15 @@
  * so a cache hit cannot cross tenants. The raw inventory underneath
  * (getKyvernoPolicies) is cluster-wide state and is only ever filtered here.
  *
- * D2: getKyvernoPolicies swallows fetch errors and returns [], so "Kyverno
- * absent/unreadable" and "no policies" are indistinguishable at this seam. An
- * empty unfiltered inventory is reported as capability "unavailable" and is not
- * cached. A thrown error (scope lookup, cache or inventory) is the same: a typed
- * envelope with capability "unavailable", no items, HTTP 503. Auth failures keep
- * their 401/403. Escape hatch: make the client report errors.
+ * D2: an empty unfiltered inventory is reported as capability "unavailable" and is
+ * not cached (Kyverno not installed and "no policies" are not told apart here). A
+ * thrown error (scope lookup, cache or inventory) is the same: a typed envelope
+ * with capability "unavailable", no items, HTTP 503. Auth failures keep their
+ * 401/403.
+ *
+ * D-READER-UNAVAILABLE (360): getKyvernoPolicies no longer swallows read failures
+ * into []; a 401/403/5xx/network failure arrives here as K8sReaderUnavailableError
+ * and takes the same thrown-error path (unavailable envelope, 503, nothing cached).
  *
  * D-DOMAIN-POLICY-CLUSTER (360-S4): ?cluster_id= selects the cluster (absent = default,
  * unchanged). An unknown/malformed id is 400 and an unconfigured one 503 (never the generic

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { assertClusterResolvable, getRbacBindings, getClusterRoles, getRoles } from "@/lib/k8s-client"
-import { clusterContextErrorResponse, clusterTail, isDefaultClusterId, parseClusterId } from "@/lib/cluster-request"
+import { clusterContextErrorResponse, clusterTail, isDefaultClusterId, parseClusterId, readerUnavailableResponse } from "@/lib/cluster-request"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 
@@ -238,6 +238,8 @@ export async function GET(req?: NextRequest) {
   } catch (err) {
     const mapped = clusterContextErrorResponse(err, clusterId)
     if (mapped) return mapped
+    const unavailable = readerUnavailableResponse(err, clusterId)
+    if (unavailable) return unavailable
     console.error("[governance/rbac]", err)
     return NextResponse.json({ error: "Failed to fetch RBAC data" }, { status: 500 })
   }

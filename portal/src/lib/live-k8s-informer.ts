@@ -89,6 +89,13 @@ function headers(apiServer: string): Record<string, string> {
 
 // D-379-CLUSTER-STAMP: clusterId is a parameter, not a module global, so a future
 // per-cluster informer passes its own. Today the singleton stamps DEFAULT_CLUSTER_ID.
+// Two fields, one authority: top-level `cluster_id` is authoritative, set only by
+// trusted in-process producers (this informer, operation-context); the ingest route
+// never copies it from a body. `resource.cluster` is descriptive (a webhook producer
+// may supply it), so any cluster scoping must key on `cluster_id`, never on
+// `resource.cluster`. Both are set to the same value here so they cannot disagree.
+// Open: the idempotency key `source-event:kubernetes:<uid>:<rv>` carries no cluster;
+// per-cluster watches must add one or two clusters' events could collide.
 function toIngest(ev: K8sEvent, clusterId: string): LiveEventIngest | null {
   const reason = ev.reason ?? ""
   const isWarning = ev.type === "Warning"
@@ -123,7 +130,7 @@ function toIngest(ev: K8sEvent, clusterId: string): LiveEventIngest | null {
   // (Pod, Deployment, ...) is scoped via resource.namespace like everything else; a
   // cluster-scoped one (Node, LeaderElection) has no namespace and must declare
   // visibility explicitly — "cluster" here, not left absent (which now default-denies).
-  const resource: EventResource = { kind: io.kind, name: io.name, namespace: io.namespace }
+  const resource: EventResource = { cluster: clusterId, kind: io.kind, name: io.name, namespace: io.namespace }
   return {
     type,
     severity,

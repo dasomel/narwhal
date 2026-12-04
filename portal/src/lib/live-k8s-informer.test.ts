@@ -224,6 +224,8 @@ describe("live-k8s-informer", () => {
     })
     // every ingested event carries the stamp, resync and watch alike
     expect(mockPushEvent.mock.calls.every(([c]) => c.cluster_id === "primary")).toBe(true)
+    // both cluster fields agree (D-379-CLUSTER-STAMP)
+    expect(mockPushEvent.mock.calls.every(([c]) => c.resource?.cluster === c.cluster_id)).toBe(true)
   })
 
   it("deduplicates duplicate delivery: same uid/resourceVersion delivered twice results in at most one ingested event", async () => {

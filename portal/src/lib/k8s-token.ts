@@ -9,10 +9,10 @@
  * env var this replaces, which was read once at module load and never changed
  * for the life of the pod (see k8s-client.ts / live-k8s-informer.ts history).
  *
- * K8S_SA_TOKEN remains a fallback, but ONLY outside production — mirrors
- * getDependencyUrl's fail-fast contract in config.ts: a production pod with no
- * mounted token file throws rather than silently falling back to a long-lived
- * static credential.
+ * K8S_SA_TOKEN remains a fallback outside production. In production it is
+ * honoured ONLY with the explicit opt-in K8S_ALLOW_STATIC_TOKEN=true (D-382-1);
+ * otherwise a pod with no usable token file throws a typed K8sCredentialError
+ * rather than silently falling back to a long-lived static credential.
  *
  * The `aud` claim is checked ONLY when K8S_TOKEN_AUDIENCE is explicitly set —
  * see the comment on expectedAudience() below for why there's no default.
@@ -27,6 +27,21 @@ const DEFAULT_TOKEN_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 const REFRESH_INTERVAL_MS = 60_000
 
 let warnedNoAudienceConfigured = false
+
+/**
+ * Typed credential failure (portal#382): "the Kubernetes bearer token is
+ * missing/empty/unreadable/refused" — distinct from the API server being
+ * unreachable or returning no data. Messages carry the file path and env var
+ * NAMES only, never a token value.
+ */
+export type K8sCredentialFailure = "missing" | "empty" | "unreadable" | "static_fallback_refused"
+
+export class K8sCredentialError extends Error {
+  constructor(readonly reason: K8sCredentialFailure, message: string) {
+    super(message)
+    this.name = "K8sCredentialError"
+  }
+}
 
 interface CachedToken {
   value: string
@@ -51,12 +66,14 @@ function expectedAudience(): string | null {
   return process.env.K8S_TOKEN_AUDIENCE || null
 }
 
-function readTokenFile(path: string): string | null {
+type TokenFileRead = { ok: true; token: string } | { ok: false; reason: "missing" | "empty" | "unreadable" }
+
+function readTokenFile(path: string): TokenFileRead {
   try {
     const raw = readFileSync(path, "utf8").trim()
-    return raw.length > 0 ? raw : null
-  } catch {
-    return null
+    return raw.length > 0 ? { ok: true, token: raw } : { ok: false, reason: "empty" }
+  } catch (err) {
+    return { ok: false, reason: (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable" }
   }
 }
 
@@ -116,11 +133,12 @@ export function getK8sBearerToken(): string {
     return cached.value
   }
 
-  const fromFile = readTokenFile(tokenFilePath())
-  if (fromFile) {
-    assertAudience(fromFile)
-    cached = { value: fromFile, readAtMs: now }
-    return fromFile
+  const path = tokenFilePath()
+  const file = readTokenFile(path)
+  if (file.ok) {
+    assertAudience(file.token)
+    cached = { value: file.token, readAtMs: now }
+    return file.token
   }
 
   if (!isProduction()) {
@@ -129,7 +147,25 @@ export function getK8sBearerToken(): string {
     return envToken
   }
 
-  throw new Error(
-    `Missing required production configuration: projected service account token not found at ${tokenFilePath()} (K8S_SA_TOKEN env fallback is dev-only)`,
+  // D-382-1: a production static token needs an explicit opt-in. Reason: the
+  // live Deployment mounts a projected token and injects no K8S_SA_TOKEN, so
+  // nothing legitimate depends on this path; a stale env value (e.g. from
+  // ENABLE_LEGACY_K8S_SA_TOKEN) must not silently become the production path.
+  // Cost: a deployment that really runs on a static token must set
+  // K8S_ALLOW_STATIC_TOKEN=true. Escape hatch: that variable.
+  const detail = `projected service account token ${file.reason} at ${path}`
+  if (process.env.K8S_SA_TOKEN) {
+    if (process.env.K8S_ALLOW_STATIC_TOKEN !== "true") {
+      throw new K8sCredentialError(
+        "static_fallback_refused",
+        `Missing required production configuration: ${detail}; K8S_SA_TOKEN is refused in production unless K8S_ALLOW_STATIC_TOKEN=true`,
+      )
+    }
+    cached = { value: process.env.K8S_SA_TOKEN, readAtMs: now }
+    return process.env.K8S_SA_TOKEN
+  }
+  throw new K8sCredentialError(
+    file.reason,
+    `Missing required production configuration: ${detail} (K8S_SA_TOKEN is dev-only unless K8S_ALLOW_STATIC_TOKEN=true)`,
   )
 }

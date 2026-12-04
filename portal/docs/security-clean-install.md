@@ -348,7 +348,7 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 | `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` | 2 | 포털 로그인 OIDC |
 | `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_ADMIN_CLIENT_ID`, `KEYCLOAK_ADMIN_CLIENT_SECRET` | 3 | Keycloak admin API |
 | `K8S_API_SERVER` | 8 | 클러스터 내 부팅 시 in-cluster config 자동 사용 가능 |
-| `K8S_SA_TOKEN` | 8 | **개발 전용 폴백만.** production은 옵션 A의 projected token 볼륨을 요구하며 이 값을 무시한다 |
+| `K8S_SA_TOKEN` | 8 | **개발 전용 폴백.** production은 옵션 A의 projected token 볼륨을 요구하며, 정적 토큰은 `K8S_ALLOW_STATIC_TOKEN=true`를 명시한 경우에만 허용한다(없으면 `K8sCredentialError`) |
 | `ARGOCD_URL`, `ARGOCD_TOKEN`, `ARGOCD_DEVELOPER_PROJECTS` | 4 | |
 | `APISIX_ADMIN_URL`, `APISIX_API_KEY` | 수동 | APISIX admin 설정값 |
 | `PROMETHEUS_URL`, `ALERTMANAGER_URL`, `LOKI_URL` | 수동 | 클러스터 내부 DNS |

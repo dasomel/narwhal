@@ -64,11 +64,14 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
       <div className="m-4 mt-auto flex shrink-0 items-center gap-2.5 rounded-lg border bg-card p-2.5">
-        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-narwhal-accent-soft text-xs font-semibold text-narwhal-detail dark:text-narwhal-accent">{initials}</span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium" title={name}>{name}</div>
-          <div className="truncate font-mono text-[10px] text-muted-foreground">{role}</div>
-        </div>
+        <Link href="/me/permissions" onClick={onNavigate} aria-label={t("nav.myPermissions")} title={t("nav.myPermissions")}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring">
+          <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-narwhal-accent-soft text-xs font-semibold text-narwhal-detail dark:text-narwhal-accent">{initials}</span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium" title={name}>{name}</div>
+            <div className="truncate font-mono text-[10px] text-muted-foreground">{role}</div>
+          </div>
+        </Link>
         <Button variant="ghost" size="icon-sm" aria-label={t("nav.logout")} title={t("nav.logout")}
           onClick={async () => {
             // Preserve CSRF-verified federated logout and the local fallback.

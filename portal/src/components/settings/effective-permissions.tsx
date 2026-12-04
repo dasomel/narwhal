@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n-client"
 import { apiFetchJson } from "@/lib/scope-guard"
 import type { EffectivePermissions as Data } from "@/app/api/settings/effective-permissions/route"
 import { DataState } from "@/components/ui/data-state"
+import { PermissionChain } from "@/components/permissions/permission-chain"
 
 // Answers "why can I see what I see" for the signed-in user.
 //
@@ -55,84 +56,15 @@ export function EffectivePermissions() {
         </Card>
       )}
 
-      <Card className="p-5">
-        <h2 className="font-semibold text-foreground mb-4">{t("perm.chainTitle")}</h2>
-        <dl className="grid gap-3 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="text-muted-foreground">{t("perm.role")}</dt>
-            <dd className="text-foreground font-medium">{data.identity.role}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t("perm.teams")}</dt>
-            <dd className="flex gap-1 flex-wrap mt-0.5">
-              {data.claims.mappedTeams.length === 0 ? (
-                <span className="text-muted-foreground">{t("perm.none")}</span>
-              ) : (
-                data.claims.mappedTeams.map((g) => (
-                  <Badge key={g} className="bg-muted text-muted-foreground">{g}</Badge>
-                ))
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t("perm.argocdProjects")}</dt>
-            <dd className="flex gap-1 flex-wrap mt-0.5">
-              {data.argocdProjects.length === 0 ? (
-                <span className="text-muted-foreground">{t("perm.none")}</span>
-              ) : (
-                data.argocdProjects.map((p) => (
-                  <Badge key={p} className="bg-muted text-muted-foreground">{p}</Badge>
-                ))
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t("perm.nsCount")}</dt>
-            <dd className="text-foreground font-medium">
-              {data.allNamespaces ? t("perm.allNamespaces") : data.namespaces.length}
-            </dd>
-          </div>
-        </dl>
-      </Card>
-
-      <Card className="p-5">
-        <h2 className="font-semibold text-foreground mb-1">{t("perm.nsTitle")}</h2>
-        <p className="text-xs text-muted-foreground mb-4">{t("perm.nsWhy")}</p>
-        {data.namespaces.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("perm.nsEmpty")}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-muted-foreground border-b border-border">
-                  <th className="py-2 pr-4 font-medium">{t("perm.colNamespace")}</th>
-                  <th className="py-2 pr-4 font-medium">{t("perm.colVia")}</th>
-                  <th className="py-2 font-medium">{t("perm.colOwner")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.namespaces.map((ns) => (
-                  <tr key={ns.name} className="border-b border-border/50 last:border-0">
-                    <td className="py-2 pr-4 text-foreground">{ns.name}</td>
-                    <td className="py-2 pr-4">
-                      <Badge
-                        className={
-                          ns.via === "label"
-                            ? "bg-narwhal-success/15 text-narwhal-success"
-                            : "bg-muted text-muted-foreground"
-                        }
-                      >
-                        {t(ns.via === "label" ? "perm.viaLabel" : ns.via === "all" ? "perm.viaAll" : "perm.viaPattern")}
-                      </Badge>
-                    </td>
-                    <td className="py-2 text-muted-foreground">{ns.owner ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+      <PermissionChain
+        data={{
+          role: data.identity.role,
+          mappedTeams: data.claims.mappedTeams,
+          argocdProjects: data.argocdProjects,
+          allNamespaces: data.allNamespaces,
+          namespaces: data.namespaces,
+        }}
+      />
 
       <Card className="p-5">
         <h2 className="font-semibold text-foreground mb-1">{t("perm.defaultsTitle")}</h2>

@@ -1,16 +1,32 @@
 /** Pure SLO attainment and error budget domain rules. */
 
+import { createHash } from "node:crypto"
+
 export const SLO_STATES = ["healthy", "at-risk", "breached", "no-data", "stale", "invalid"] as const
 export type SloState = (typeof SLO_STATES)[number]
 
+// D-366-SLO-EVIDENCE: schemaVersion/policyVersion are optional on the type so existing unversioned definitions keep evaluating,
+// but the evidence export requires both and a half-set or malformed pair is invalid. Cost: legacy defs cannot be exported as
+// evidence. Escape hatch: make both required once every definition author supplies them.
+export const SLO_SCHEMA_VERSION = "slo/1"
+const POLICY_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/
+
 export interface SloDefinition {
+  schemaVersion?: string
+  policyVersion?: string
   objective: number
   windowSeconds: number
   freshnessSeconds: number
   atRiskBudgetRemaining: number
 }
 
+export interface SloSource {
+  kind: string
+  query?: string
+}
+
 export interface SloObservation {
+  source?: SloSource
   goodEvents: number
   totalEvents: number
   observedAt: string
@@ -53,6 +69,10 @@ function strictTimestamp(value: unknown): number | null {
   return date.getTime() + Number(`0.${match[7] ?? "0"}`) * 1000 - offset * 60000
 }
 
+function validVersions(schemaVersion: unknown, policyVersion: unknown): boolean {
+  return schemaVersion === SLO_SCHEMA_VERSION && typeof policyVersion === "string" && POLICY_VERSION_RE.test(policyVersion)
+}
+
 export function evaluateSlo(def: unknown, obs: unknown, now: Date): SloResult {
   const empty = (state: SloState, reason: string): SloResult => ({
     state, attainment: null, errorBudgetRemaining: null, burnRate: null, reasons: [reason],
@@ -61,12 +81,16 @@ export function evaluateSlo(def: unknown, obs: unknown, now: Date): SloResult {
   let currentTime: number
   // D2: Snapshot getters once and fail closed; costs unavailable evidence. Accept richer inputs only with a revised validation contract.
   try {
-    definition = snapshot(def, ["objective", "windowSeconds", "freshnessSeconds", "atRiskBudgetRemaining"])
+    definition = snapshot(def, ["objective", "windowSeconds", "freshnessSeconds", "atRiskBudgetRemaining", "schemaVersion", "policyVersion"])
     currentTime = Date.prototype.getTime.call(now)
   } catch {
     return empty("invalid", "invalid-definition-or-clock")
   }
   const { objective, windowSeconds, freshnessSeconds, atRiskBudgetRemaining } = definition
+  if (
+    (definition.schemaVersion !== undefined || definition.policyVersion !== undefined) &&
+    !validVersions(definition.schemaVersion, definition.policyVersion)
+  ) return empty("invalid", "invalid-definition-version")
   if (
     !finite(objective) || !(objective > 0 && objective < 1) ||
     !finite(windowSeconds) || !Number.isSafeInteger(windowSeconds) || !(windowSeconds > 0 && windowSeconds <= 366 * 86400) ||
@@ -105,4 +129,69 @@ export function evaluateSlo(def: unknown, obs: unknown, now: Date): SloResult {
     return { ...metrics, state: "no-data", reasons: ["partial-window"] }
   }
   return { ...metrics, state, reasons: [] }
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
+  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : "null"
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>
+    const entries = Object.keys(record).sort().filter((key) => record[key] !== undefined)
+    return `{${entries.map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "null"
+}
+
+function sourceOf(value: unknown): { kind: string; query?: string } | null {
+  if (typeof value !== "object" || value === null) return null
+  const { kind, query } = value as Record<string, unknown>
+  if (typeof kind !== "string" || kind.length === 0 || kind.length > 64) return null
+  if (query === undefined) return { kind }
+  return typeof query === "string" && query.length <= 2048 ? { kind, query } : null
+}
+
+/**
+ * Deterministic evidence record for an evaluated SLO: sorted keys, no clock reads (the caller passes evaluatedAt), and an
+ * evidenceDigest of the canonical JSON without the digest field.
+ * D-366-SLO-EVIDENCE: the state comes only from the evaluation result and is demoted, never promoted: unversioned or
+ * malformed definitions export as "invalid", and a "healthy" result without finite metrics exports as "no-data". Cost: an
+ * unversioned definition cannot produce usable evidence. Escape hatch: version the definition.
+ */
+export function buildSloEvidenceExport(def: unknown, obs: unknown, result: SloResult, evaluatedAt: string): string {
+  let d: Record<string, unknown>
+  let o: Record<string, unknown>
+  try {
+    d = snapshot(def, ["schemaVersion", "policyVersion", "objective", "windowSeconds"])
+    o = snapshot(obs, ["source", "goodEvents", "totalEvents", "observedAt", "windowCoveredSeconds"])
+  } catch {
+    d = {}
+    o = {}
+  }
+  const versioned = validVersions(d.schemaVersion, d.policyVersion)
+  const known = (SLO_STATES as readonly string[]).includes(result?.state)
+  let state: SloState = versioned && known ? result.state : "invalid"
+  const metricsFinite = finite(result?.attainment) && finite(result?.errorBudgetRemaining) && finite(result?.burnRate)
+  if (state === "healthy" && !metricsFinite) state = "no-data"
+  const events = finite(o.goodEvents) && finite(o.totalEvents) ? { good: o.goodEvents, total: o.totalEvents } : null
+  const reasons = [...(Array.isArray(result?.reasons) ? result.reasons : [])]
+  if (!versioned) reasons.push("invalid-definition-version")
+  const body = {
+    attainment: finite(result?.attainment) ? result.attainment : null,
+    definition: {
+      objective: finite(d.objective) ? d.objective : null,
+      policyVersion: versioned ? d.policyVersion : null,
+      schemaVersion: versioned ? d.schemaVersion : null,
+      windowSeconds: finite(d.windowSeconds) ? d.windowSeconds : null,
+    },
+    errorBudgetRemaining: finite(result?.errorBudgetRemaining) ? result.errorBudgetRemaining : null,
+    evaluatedAt,
+    events,
+    observedAt: typeof o.observedAt === "string" ? o.observedAt : null,
+    reasons,
+    source: sourceOf(o.source),
+    state,
+    windowCoveredSeconds: finite(o.windowCoveredSeconds) ? o.windowCoveredSeconds : null,
+  }
+  const evidenceDigest = createHash("sha256").update(canonical(body)).digest("hex")
+  return canonical({ ...body, evidenceDigest })
 }

@@ -149,4 +149,13 @@ describe("live stream replay", () => {
       connectedClients: 0, disconnectCleanups: 1,
     })
   })
+
+  it("carries cluster_id through to the stored/broadcast event and stays null for producers without one (D-379-CLUSTER-STAMP)", async () => {
+    state.fail = false
+    const stamped = await pushEvent({ type: "custom", severity: "info", title: "s", description: "s", source: "kubernetes", cluster_id: "primary" })
+    const bare = await add("bare")
+    expect(stamped.cluster_id).toBe("primary")
+    expect(bare.cluster_id).toBeNull()
+    expect(JSON.parse(state.rows[1]).cluster_id).toBe("primary")
+  })
 })

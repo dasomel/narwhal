@@ -129,6 +129,30 @@ describe("listBounded (portal#52)", () => {
     expect(result.truncated).toBe(true)
   })
 
+  // D-LIST-PAGE-378: the page size dropped 500 -> 200, so explicit maxPages scale 2.5x to keep
+  // each caller's item ceiling (cluster-wide pods 40 x 500 = 20,000; events 10 x 500 = 5,000).
+  it("keeps the 20,000-pod and 5,000-event ceilings for the explicit-maxPages callers", async () => {
+    const { getAllPodsMinimal, getEventsBounded } = await import("./k8s-client")
+    const full = (n: number) => Response.json({
+      metadata: { continue: "keep-going" },
+      items: Array.from({ length: n }, () => ({ metadata: { name: "x" } })),
+    })
+    mockFetch.mockImplementation(async (url: string) => {
+      const limit = Number(new URL(url).searchParams.get("limit"))
+      return full(limit)
+    })
+
+    const pods = await getAllPodsMinimal()
+    expect(pods.items).toHaveLength(20_000)
+    expect(pods.truncated).toBe(true)
+
+    mockFetch.mockClear()
+    mockCache.clear()
+    const events = await getEventsBounded()
+    expect(events.items).toHaveLength(5_000)
+    expect(events.truncated).toBe(true)
+  })
+
   it("restarts the list once on a 410 (expired continue token) and returns the full result", async () => {
     // Page 1 succeeds and hands back a continue token; page 2 (following that
     // token) has expired server-side (410). listBounded should restart the

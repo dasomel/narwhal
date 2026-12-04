@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { getToolsForRole } from "@/lib/tools"
 import { cacheGet, cacheSet } from "@/lib/valkey"
+import { fetchWithPolicy } from "@/lib/http-client"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { auth } from "@/lib/auth"
 import type { UserRole } from "@/lib/auth"
@@ -10,10 +11,8 @@ export const dynamic = "force-dynamic"
 
 async function checkHealth(url: string): Promise<"healthy" | "degraded" | "offline"> {
   try {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 3000)
-    const res = await fetch(url, { method: "HEAD", signal: controller.signal, redirect: "follow" })
-    clearTimeout(timeout)
+    // D-OUTBOUND-378: a liveness probe must report the first answer, not retry past it.
+    const res = await fetchWithPolicy(url, { method: "HEAD", redirect: "follow" }, { timeoutMs: 3000, retry: false })
     return res.status < 500 ? "healthy" : "degraded"
   } catch {
     return "offline"

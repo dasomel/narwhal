@@ -37,6 +37,9 @@ DOMAINS = {
     "permissions": {"item": "PermissionDomainObject", "ts": "permission"},
 }
 KINDS = ("supported", "partial", "unavailable")
+# D-EVIDENCE-OPTIONAL (#365): `evidence` is optional in policies-1.0 (additive within 1.0); the "legacy"
+# golden is a supported response WITHOUT it and must keep validating. Cost: one more golden. Escape hatch: drop with 2.0.
+EXTRA_EXAMPLES = (("policies", "legacy"),)
 TS_PATHS = {
     "envelope": ROOT / "portal/src/lib/domain/envelope.ts",
     "cluster": ROOT / "portal/src/lib/domain/cluster.ts",
@@ -56,6 +59,8 @@ EXPECTED_CONSTRAINTS = (
     ("policies", "PolicyDomainObject", "id", "minLength", 1),
     ("policies", "PolicyDomainObject", "name", "minLength", 1),
     ("policies", "PolicyDomainObject", "ruleCount", "minimum", 0),
+    ("policies", "PolicyEvidenceDomain", "fail", "minimum", 0),
+    ("policies", "PolicyViolationSample", "name", "minLength", 1),
     ("permissions", "DomainFreshness", "cacheAgeSeconds", "minimum", 0),
     ("permissions", "PermissionIdentity", "role", "minLength", 1),
     ("permissions", "PermissionNamespace", "name", "minLength", 1),
@@ -154,6 +159,14 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
     cmp_enum(errors, pol_props.get("state", {}).get("enum"), "policy state", ts_const_array(ts["policy-state"], "POLICY_STATES", "policy.ts"))
     if not isinstance(pol_ts, str):
         cmp_enum(errors, pol_props.get("scope", {}).get("enum"), "policy scope", union_members(pol_ts[2].get("scope", "")))
+    # #365 evidence: the nested definitions are pinned to their TS interfaces and the evidence status enum.
+    pol_evidence = pol.get("PolicyEvidenceDomain", {})
+    cmp_object(errors, pol_evidence, "PolicyEvidenceDomain", r450.ts_interface(ts["policy"], "PolicyEvidenceDomain", "policy-read.ts"), defs=pol, item_refs={"rules": "PolicyRuleEvidence", "sample": "PolicyViolationSample"})
+    cmp_object(errors, pol.get("PolicyRuleEvidence", {}), "PolicyRuleEvidence", r450.ts_interface(ts["policy"], "PolicyRuleEvidence", "policy-read.ts"))
+    cmp_object(errors, pol.get("PolicyViolationSample", {}), "PolicyViolationSample", r450.ts_interface(ts["policy"], "PolicyViolationSample", "policy-read.ts"))
+    cmp_enum(errors, pol_evidence.get("properties", {}).get("status", {}).get("enum"), "policy evidence status", r450.ts_union(ts["policy"], "PolicyEvidenceStatus", "policy-read.ts"))
+    if pol_props.get("evidence", {}).get("$ref") != "#/$defs/PolicyEvidenceDomain":
+        errors.append("PolicyDomainObject.evidence must reference PolicyEvidenceDomain")
 
     perm = schemas["permissions"]["$defs"]
     perm_obj = perm.get("PermissionDomainObject", {})
@@ -189,7 +202,7 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
             continue
         status = (example.get("capability") or {}).get("status")
         degraded, items = example.get("degraded"), example.get("items")
-        want = {"supported": ("supported", False), "partial": ("partial", True), "unavailable": ("unavailable", True)}[kind]
+        want = {"supported": ("supported", False), "legacy": ("supported", False), "partial": ("partial", True), "unavailable": ("unavailable", True)}[kind]
         if status != want[0]:
             errors.append(f"example {name}/{kind} capability status is {status!r}, expected {want[0]!r}")
         if degraded is not want[1]:
@@ -198,6 +211,11 @@ def check_contract(schemas: dict[str, Any], examples: dict[tuple[str, str], Any]
             errors.append(f"example {name}/{kind} must have no items")
         if kind != "unavailable" and not items:
             errors.append(f"example {name}/{kind} must have items")
+    legacy = examples.get(("policies", "legacy"), {})
+    if isinstance(legacy, dict) and any("evidence" in i for i in legacy.get("items", []) if isinstance(i, dict)):
+        errors.append("example policies/legacy must carry no evidence (it pins evidence as optional)")
+    if "evidence" in pol_obj.get("required", []):
+        errors.append("PolicyDomainObject.evidence must stay optional in 1.0 (D-EVIDENCE-OPTIONAL)")
     policies_supported = examples.get(("policies", "supported"), {})
     scopes = {i.get("scope") for i in policies_supported.get("items", []) if isinstance(i, dict)} if isinstance(policies_supported, dict) else set()
     for needed in ("cluster", "namespace"):
@@ -267,6 +285,15 @@ def build_mutations(schemas: dict[str, Any], examples: dict[tuple[str, str], Any
     sc("policy schema makes title non-nullable", "policies", lambda m: m["$defs"]["PolicyDomainObject"]["properties"]["title"].update(type="string"), "PolicyDomainObject.title type differs from TS")
     sc("policy enforcement loses Mixed", "policies", lambda m: m["$defs"]["PolicyDomainObject"]["properties"]["enforcement"]["enum"].remove("Mixed"), "enforcement enum differs from TS")
     sc("policy state loses drifted", "policies", lambda m: m["$defs"]["PolicyDomainObject"]["properties"]["state"]["enum"].remove("drifted"), "policy state enum differs from TS")
+    sc("policy evidence made required again", "policies", lambda m: m["$defs"]["PolicyDomainObject"]["required"].append("evidence"), "PolicyDomainObject.evidence must stay optional")
+    ex("legacy example gains evidence", ("policies", "legacy"), lambda m: m["items"][0].update(evidence=copy.deepcopy(examples[pol_s]["items"][0]["evidence"])), "example policies/legacy must carry no evidence")
+    tsm("TS evidence required again", "policy", "  evidence?: PolicyEvidenceDomain", "  evidence: PolicyEvidenceDomain", "PolicyDomainObject required fields differ from TS")
+    sc("policy evidence drops required status", "policies", lambda m: m["$defs"]["PolicyEvidenceDomain"]["required"].remove("status"), "PolicyEvidenceDomain required fields differ from TS")
+    sc("policy evidence counts non-nullable", "policies", lambda m: m["$defs"]["PolicyEvidenceDomain"]["properties"]["fail"].update(type="integer"), "PolicyEvidenceDomain.fail type differs from TS")
+    sc("policy evidence status loses not-installed", "policies", lambda m: m["$defs"]["PolicyEvidenceDomain"]["properties"]["status"]["enum"].remove("not-installed"), "policy evidence status enum differs from TS")
+    sc("policy evidence sample items wrong def", "policies", lambda m: m["$defs"]["PolicyEvidenceDomain"]["properties"]["sample"]["items"].update({"$ref": "#/$defs/PolicyRuleEvidence"}), "PolicyEvidenceDomain.sample items must reference PolicyViolationSample")
+    sc("policy sample gains message", "policies", lambda m: m["$defs"]["PolicyViolationSample"]["properties"].update(message={"type": "string"}), "PolicyViolationSample properties differ from TS")
+    sc("policy evidence ref dropped", "policies", lambda m: m["$defs"]["PolicyDomainObject"]["properties"]["evidence"].update({"$ref": "#/$defs/EventResource"}), "PolicyDomainObject.evidence must reference PolicyEvidenceDomain")
     sc("policy scope gains global", "policies", lambda m: m["$defs"]["PolicyDomainObject"]["properties"]["scope"]["enum"].append("global"), "policy scope enum differs from TS")
     sc("policy resource stops requiring cluster", "policies", lambda m: m["$defs"]["EventResource"]["required"].remove("cluster"), "EventResource must require cluster")
     sc("policies items reference wrong def", "policies", lambda m: m["properties"]["items"]["items"].update({"$ref": "#/$defs/EventResource"}), "policies items must reference PolicyDomainObject")
@@ -295,6 +322,11 @@ def build_mutations(schemas: dict[str, Any], examples: dict[tuple[str, str], Any
     tsm("TS envelope version bumped", "envelope", "DOMAIN_ENVELOPE_SCHEMA_VERSION: DomainEnvelopeSchemaVersion = \"1.0\"", "DOMAIN_ENVELOPE_SCHEMA_VERSION: DomainEnvelopeSchemaVersion = \"1.1\"", "TS DOMAIN_ENVELOPE_SCHEMA_VERSION is not 1.0")
     tsm("TS capability status alias dropped", "envelope", "DomainCapabilityStatus = ClusterCapabilityStatus", "DomainCapabilityStatus = \"ok\"", "TS DomainCapabilityStatus is no longer an alias")
     tsm("TS policy adds required field", "policy", "  resource: EventResource\n}", "  resource: EventResource\n  owner: string\n}", "PolicyDomainObject required fields differ from TS")
+    tsm("TS evidence adds required field", "policy", "  exceptionsEnforcementVerified?: boolean\n}", "  exceptionsEnforcementVerified?: boolean\n  owner: string\n}", "PolicyEvidenceDomain required fields differ from TS")
+    tsm("TS enforcement-verified made required", "policy", "  exceptionsEnforcementVerified?: boolean", "  exceptionsEnforcementVerified: boolean", "PolicyEvidenceDomain required fields differ from TS")
+    tsm("TS evidence status adds value", "policy", "\"not-installed\" | \"unavailable\"", "\"not-installed\" | \"stale\" | \"unavailable\"", "policy evidence status enum differs from TS")
+    tsm("TS evidence unsafe-count type changed", "policy", "  exceptionsUnsafe: number | null", "  exceptionsUnsafe: string", "PolicyEvidenceDomain.exceptionsUnsafe type differs from TS")
+    tsm("TS evidence count non-nullable", "policy", "  fail: number | null", "  fail: number", "PolicyEvidenceDomain.fail type differs from TS")
     tsm("TS policy ruleCount retyped", "policy", "  ruleCount: number", "  ruleCount: string", "PolicyDomainObject.ruleCount type differs from TS")
     tsm("TS policy severity non-nullable", "policy", "  severity: string | null", "  severity: string", "PolicyDomainObject.severity type differs from TS")
     tsm("TS policy enforcement adds value", "policy", "| \"Disabled\" | \"unknown\"", "| \"Disabled\" | \"Paused\" | \"unknown\"", "enforcement enum differs from TS")
@@ -318,6 +350,7 @@ def main() -> int:
     try:
         schemas = {n: json.loads(schema_path(n).read_text(encoding="utf-8")) for n in DOMAINS}
         examples = {(n, k): json.loads(example_path(n, k).read_text(encoding="utf-8")) for n in DOMAINS for k in KINDS}
+        examples.update({(n, k): json.loads(example_path(n, k).read_text(encoding="utf-8")) for n, k in EXTRA_EXAMPLES})
         ts = {key: path.read_text(encoding="utf-8") for key, path in TS_PATHS.items()}
     except (OSError, json.JSONDecodeError) as exc:
         print(f"FAIL: could not load contract inputs: {exc}")

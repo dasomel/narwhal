@@ -163,11 +163,7 @@ describe("live-k8s-informer", () => {
     let watchCalls = 0
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("/api/v1/events?limit=1")) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ metadata: { resourceVersion: "100" } }),
-        } as Response
+        return new Response(JSON.stringify({ metadata: { resourceVersion: "100" } }))
       }
       if (url.includes("watch=1")) {
         watchCalls++
@@ -208,6 +204,7 @@ describe("live-k8s-informer", () => {
       type: "deploy",
       severity: "info",
       visibility: "namespace",
+      cluster_id: "primary", // D-379-CLUSTER-STAMP
       resource: { kind: "Pod", name: "pod-1", namespace: "default" },
     })
 
@@ -223,7 +220,12 @@ describe("live-k8s-informer", () => {
       type: "node",
       severity: "info",
       visibility: "cluster",
+      cluster_id: "primary",
     })
+    // every ingested event carries the stamp, resync and watch alike
+    expect(mockPushEvent.mock.calls.every(([c]) => c.cluster_id === "primary")).toBe(true)
+    // both cluster fields agree (D-379-CLUSTER-STAMP)
+    expect(mockPushEvent.mock.calls.every(([c]) => c.resource?.cluster === c.cluster_id)).toBe(true)
   })
 
   it("deduplicates duplicate delivery: same uid/resourceVersion delivered twice results in at most one ingested event", async () => {
@@ -255,11 +257,7 @@ describe("live-k8s-informer", () => {
     let watchCalls = 0
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("/api/v1/events?limit=1")) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ metadata: { resourceVersion: "499" } }),
-        } as Response
+        return new Response(JSON.stringify({ metadata: { resourceVersion: "499" } }))
       }
       if (url.includes("watch=1")) {
         watchCalls++
@@ -322,11 +320,7 @@ describe("live-k8s-informer", () => {
 
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes("/api/v1/events?limit=1")) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ metadata: { resourceVersion: "300" } }),
-        } as Response
+        return new Response(JSON.stringify({ metadata: { resourceVersion: "300" } }))
       }
       if (url.includes("watch=1")) {
         watchAttempt++
@@ -451,7 +445,7 @@ describe("live-k8s-informer", () => {
   it("falls back to a local watch and reports it when Valkey is down", async () => {
     valkeyState.down = true
     vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("limit=1")
-      ? { ok: true, status: 200, json: async () => ({ metadata: { resourceVersion: "1" } }) } as Response
+      ? new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
       : { ok: true, status: 200, body: makePendingStream() } as unknown as Response))
     const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
     stopInformer = stopLiveK8sInformerForTesting
@@ -466,7 +460,7 @@ describe("live-k8s-informer", () => {
     let listCalls = 0
     const watchVersions: string[] = []
     vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("limit=1")
-      ? (listCalls++, { ok: true, status: 200, json: async () => ({ metadata: { resourceVersion: String(listCalls) } }) } as Response)
+      ? (listCalls++, new Response(JSON.stringify({ metadata: { resourceVersion: String(listCalls) } })))
       : (watchVersions.push(new URL(url).searchParams.get("resourceVersion") ?? ""), watchCalls++, { ok: true, status: 200, body: makePendingStream() } as unknown as Response)))
     const replica1 = await import("./live-k8s-informer")
     replica1.startLiveK8sInformer()
@@ -557,7 +551,7 @@ describe("live-k8s-informer", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("limit=1")) {
         lists++
-        return { ok: true, status: 200, json: async () => ({ metadata: { resourceVersion: "1" } }) } as Response
+        return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
       }
       watchVersions.push(new URL(url).searchParams.get("resourceVersion") ?? "")
       watches++
@@ -583,7 +577,7 @@ describe("live-k8s-informer", () => {
     })
     let watches = 0
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (url.includes("limit=1")) return { ok: true, status: 200, json: async () => ({ metadata: { resourceVersion: "1" } }) } as Response
+      if (url.includes("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
       watches++
       return { ok: true, status: 200, body: watches === 1 ? oversizedStream : makePendingStream() } as unknown as Response
     }))
@@ -600,7 +594,7 @@ describe("live-k8s-informer", () => {
     const burst = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(encoder.encode(eventLines.join("\n") + "\n")); controller.close() } })
     let watches = 0
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (url.includes("limit=1")) return { ok: true, status: 200, json: async () => ({ metadata: { resourceVersion: "1" } }) } as Response
+      if (url.includes("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
       watches++
       return { ok: true, status: 200, body: watches === 1 ? burst : makePendingStream() } as unknown as Response
     }))
@@ -609,5 +603,10 @@ describe("live-k8s-informer", () => {
     startLiveK8sInformer()
     await vi.waitFor(() => expect(mockPushEvent).toHaveBeenCalledTimes(eventLines.length), { timeout: 10_000 })
     expect(getLiveK8sInformerStatus().droppedByBackpressure).toBe(0)
+  })
+
+  it("keeps the primary-cluster lease key byte-identical so a rolling update never runs two leaders (D-379-CLUSTER-STAMP)", async () => {
+    const { cacheKeys } = await import("./cache-keys")
+    expect(cacheKeys.liveK8sInformerLease()).toBe("live:k8s-informer:lease")
   })
 })

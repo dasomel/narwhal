@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getK8sApiServer } from "@/lib/config"
 import { getK8sBearerToken } from "@/lib/k8s-token"
+import { K8S_POLICY } from "@/lib/k8s-client"
+import { fetchWithPolicy, readTextWithPolicy } from "@/lib/http-client"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import {
@@ -23,6 +25,9 @@ export interface PodLogsResponse {
 }
 
 const ALLOWED_ROLES = ["cluster-admin", "developer", "viewer"]
+// D-LOGS-CAP-378: ask the API server to stop at 4 MiB so a verbose log tail stays under the
+// 8 MiB fetchWithPolicy cap instead of erroring. Cost: very long lines can truncate the tail.
+const LOG_LIMIT_BYTES = 4 * 1024 * 1024
 const CONTAINER_NAME_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
 
 export async function GET(
@@ -70,7 +75,9 @@ export async function GET(
       scope,
     )
   }
-  const tailLines = Math.min(Number(searchParams.get("tailLines") ?? "200"), 1000)
+  // D-LOGS-CAP-378: a non-numeric/non-positive tailLines falls back to 200 (was NaN).
+  const requestedTail = Number(searchParams.get("tailLines") ?? "200")
+  const tailLines = Number.isFinite(requestedTail) && requestedTail > 0 ? Math.min(Math.floor(requestedTail), 1000) : 200
   const previous = searchParams.get("previous") === "true"
 
   const cacheKey = cacheKeys.podsLogs(namespace, pod, container, tailLines, previous)
@@ -78,30 +85,36 @@ export async function GET(
   if (cached) return withScopeHeader(NextResponse.json(cached), scope)
 
   try {
-    const query = new URLSearchParams({ tailLines: String(tailLines) })
+    const query = new URLSearchParams({ tailLines: String(tailLines), limitBytes: String(LOG_LIMIT_BYTES) })
     if (container) query.set("container", container)
     if (previous) query.set("previous", "true")
 
     const path = `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods/${safeK8sSegment(pod)}/log?${query}`
-    const res = await fetch(`${getK8sApiServer()}${path}`, {
-      headers: {
-        // Reads the projected serviceAccountToken file each call (cached briefly,
-        // auto-refreshed) instead of a token captured once at module load — see
-        // src/lib/k8s-token.ts (Portal #20).
-        Authorization: `Bearer ${getK8sBearerToken()}`,
-        // K8s pod-log subresource rejects `Accept: text/plain` with 406 on this API server;
-        // `*/*` returns the plain-text log body (we read it via res.text() below).
-        Accept: "*/*",
+    // D-OUTBOUND-378: was unbounded; K8S_POLICY (no retry) + the 10s default now bounds it.
+    // A one-shot tailLines read, not a `follow=true` stream.
+    const res = await fetchWithPolicy(
+      `${getK8sApiServer()}${path}`,
+      {
+        headers: {
+          // Reads the projected serviceAccountToken file each call (cached briefly,
+          // auto-refreshed) instead of a token captured once at module load — see
+          // src/lib/k8s-token.ts (Portal #20).
+          Authorization: `Bearer ${getK8sBearerToken()}`,
+          // K8s pod-log subresource rejects `Accept: text/plain` with 406 on this API server;
+          // `*/*` returns the plain-text log body (we read it via readTextWithPolicy below).
+          Accept: "*/*",
+        },
       },
-    })
+      K8S_POLICY,
+    )
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => "")
+      const errText = await readTextWithPolicy(res).catch(() => "")
       console.error(`[api/pods/logs] K8s API ${res.status}: ${path}`, errText)
       return NextResponse.json({ error: `K8s API error: ${res.status}` }, { status: res.status })
     }
 
-    const logs = await res.text()
+    const logs = await readTextWithPolicy(res)
     const result: PodLogsResponse = {
       logs,
       container: container || "default",

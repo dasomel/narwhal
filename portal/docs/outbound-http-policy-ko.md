@@ -71,3 +71,12 @@
 | **모든 작업** | 호출자 시그널 취소 (`signal.aborted === true`) | **아니오** | 1회 시도 (또는 진행 중인 백오프 지연 완료 후 종료). `HttpClientError(kind: "aborted")` 발생. | 호출자가 취소를 요청했으므로 재시도 없이 중단함. 제한 사항: 재시도 백오프 `delay()`는 중단 시그널을 감지하지 않으므로([`src/lib/http-client.ts:136-138, 404, 422`](../src/lib/http-client.ts#L136)), 백오프 대기 중에 취소된 경우 해당 대기가 끝난 뒤에 종료됨. [`src/lib/http-client.ts:416-425`](../src/lib/http-client.ts#L416-L425) |
 | **비멱등성 변이 작업** (`POST`, `PATCH`, 비표준 메서드) | 모든 실패 (네트워크, 429, 5xx, 타임아웃) | **아니오** | 1회 시도 (`maxAttempts = 1`). HTTP 상태면 `Response` 반환 또는 `HttpClientError` 발생. | 상태 변경 중복 실행 방지 (예: 커밋 중복 생성, 중복 동기화 트리거). [`src/lib/http-client.ts:373-374`](../src/lib/http-client.ts#L373-L374) |
 | **명시적 단발 호출자** (`retry: false`, 예: `K8S_POLICY`, `PROM_POLICY`, Keycloak 관리자 PUT/DELETE, OpenBao 로그인, Alertmanager 사일런스 삭제) | 모든 실패 (네트워크, 429, 5xx, 타임아웃) | **아니오** | 1회 시도 (`maxAttempts = 1`). | 쿠버네티스 APF 스로틀링 충돌 방지, Prometheus 과부하 곱셈 방지, 관리자 상태 변이 중복 방지. [`src/lib/k8s-client.ts:16`](../src/lib/k8s-client.ts#L16), [`src/lib/prometheus.ts:11`](../src/lib/prometheus.ts#L11), [`src/lib/keycloak-client.ts:182`](../src/lib/keycloak-client.ts#L182) |
+
+## 명시적 예외
+
+`fetchWithPolicy`를 거치지 않는 서버 측 outbound 호출은 이유와 함께
+[`src/lib/http-client.ts`](../src/lib/http-client.ts)의 `OUTBOUND_HTTP_EXCEPTIONS`에 모두 기록한다.
+현재는 클라이언트 자신, 라이브 informer의 Kubernetes 이벤트 watch 스트림(전체 시간 타임아웃이
+장기 watch를 끊음), `cluster-transport.ts`의 클러스터별 CA `node:https` 전송이다. 포털 자체
+`/api` 라우트를 호출하는 브라우저 측 코드는 범위 밖이다.
+`src/lib/outbound-http.regression.test.ts`는 이 목록 밖에 새 raw 서버 측 `fetch(`가 생기면 실패한다.

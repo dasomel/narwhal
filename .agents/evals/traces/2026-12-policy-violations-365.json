@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-policy-violations-365-20261204",
+  "task": "Project Kyverno PolicyReport/ClusterPolicyReport violations and PolicyException objects into the policy domain view (#365); no live application.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-policy-violations-365.json",
+      "docs/common/multicluster-control-plane.md",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "portal/CHANGELOG-ko.md",
+      "portal/CHANGELOG.md",
+      "portal/docs/domain-api-policy-permissions.md",
+      "portal/docs/lessons-log.md",
+      "portal/src/app/api/cluster-reads-s4.multicluster.test.ts",
+      "portal/src/app/api/domain/policies/route.test.ts",
+      "portal/src/app/api/domain/policies/route.ts",
+      "portal/src/lib/cache-keys.contract.test.ts",
+      "portal/src/lib/cache-keys.ts",
+      "portal/src/lib/domain/policy-evidence.test.ts",
+      "portal/src/lib/domain/policy-evidence.ts",
+      "portal/src/lib/domain/policy-read.test.ts",
+      "portal/src/lib/domain/policy-read.ts",
+      "portal/src/lib/domain/policy.test.ts",
+      "portal/src/lib/domain/policy.ts",
+      "portal/src/lib/k8s-client.policy-evidence.test.ts",
+      "portal/src/lib/k8s-client.ts",
+      "schemas/domain-policies-1.0.schema.json",
+      "schemas/examples/domain-policies-1.0.legacy.response.json",
+      "schemas/examples/domain-policies-1.0.partial.response.json",
+      "schemas/examples/domain-policies-1.0.supported.response.json",
+      "scripts/test/lib/check-domain-policy-permissions-contract.py",
+      "scripts/test/lib/check-portal-kisa-live-controls.py",
+      "scripts/test/lib/check-portal-replicasets-rbac.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "D-EVIDENCE-PARTIAL, D-EXCEPTION-ANNOTATIONS, D-DRIFT-UNCHECKED; list-only RBAC widening on clusterpolicyreports and policyexceptions; GitOps drift detection left open; no live application. Review round (Opus FAIL) fixes: D-EXCEPTION-SCOPE (unsafe scopes never active), D-EXCEPTION-TARGET (cover all rules/namespaces), D-EXCEPTION-NAME, D-REPORT-SOURCE, D-EXCEPTION-COUNT-SCOPE, D-EVIDENCE-OPTIONAL, D-PARTIAL-CACHE (10 s). Second review (Opus FAIL) fixes: D-EXCEPTION-TARGET rewritten (an exception never masks a reported violation), D-EXCEPTION-NARROWING, D-EXCEPTION-GATE (exceptionsEnforcementVerified always false; Kyverno chart gate left disabled and unchanged), D-EXCEPTION-APPROVER (self-asserted). Third round: D-EXCEPTION-RULE-TARGET (exception state needs an active safe exception that targets a rule of the policy), reader-unavailable test no longer asserts on generated timestamps/ids, goldens carry exceptionsEnforcementVerified false."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the change /api/domain/policies passed violationCount null so every item was state unknown; an own test caught a cluster policy being classified against namespace empty string, hiding an active exception. Independent review found exceptions could hide real violations: cluster-wide/namespaceSelector/glob scopes were read as active and a partial-rule exception set the whole policy to exception. Second review: a full-cover exception plus a fail result still read exception, although Kyverno marks exempted resources skip; narrowed exceptions (kinds/names/selector/...) counted as namespace-wide cover; the chart leaves features.policyExceptions disabled."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added PolicyReport aggregation with a 10-item kind/namespace/name sample, default-deny PolicyException evaluation, a cluster-aware evidence reader (unavailable throws, absent group is not-installed, capped list is truncated) and the additive evidence field with schema, goldens and R454/R378/R397 pins. Follow-up: unsafe-scope classification, rule/namespace cover requirement, ns/name-only matching for namespaced Policy, kyverno-only report results, scoped tenant exception counts, optional evidence with a legacy golden, cache key v2 and 10 s partial cache. Second follow-up: fail+error > 0 is always violating, exception only at zero violations on a complete read (classifier also refuses exception when count > 0), narrowing fields give no cover, optional exceptionsEnforcementVerified=false in schema/TS/R454, docs and cache-key doc v2."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Offline only: vitest, tsc and static seam checks; NOT applied to a live cluster.",
+      "evidence": [
+        "test:pnpm exec vitest run -> 226 files, 3655 passed, 1 todo",
+        "test:pnpm exec tsc --noEmit -> PASS",
+        "test:python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify -> PASS (94 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-replicasets-rbac.py --mutation-verify -> PASS (35 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-kisa-live-controls.py --mutation-verify -> PASS (79 mutations rejected)",
+        "test:python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify -> PASS (35 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-evidence-precedence.py --mutation-verify -> PASS (13 mutations rejected)",
+        "test:unsafe-scope fix temporarily reverted to the own-namespace fallback -> 9 vitest cases failed (cluster-wide, wildcard x4, any-OR, 3 read-level); restored -> 769 passed",
+        "test:D-EXCEPTION-RULE-TARGET filter temporarily reverted (first active exception used regardless of rule) -> 3 vitest cases failed (evidence unit, read-level enforced state, partial-rule); restored -> 3655 passed",
+        "test:exception-mask fix temporarily reverted (exception handed to classifier regardless of violation count, classifier guard removed) -> 6 vitest cases failed (full-cover plus fail, error, partial-rule, other-namespace, bare policyName, classifier precedence); restored -> 3653 passed"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Repository changes verified offline; the portal image pin and live RBAC rollout are not done."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete in repo scope; UI table and GitOps drift remain open."
+    }
+  ]
+}

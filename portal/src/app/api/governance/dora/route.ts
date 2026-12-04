@@ -7,6 +7,7 @@ import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { assertPromQLSafe } from "@/lib/validation"
 import { getDependencyUrl } from "@/lib/config"
+import { fetchWithPolicy, readJsonWithPolicy } from "@/lib/http-client"
 
 export const dynamic = "force-dynamic"
 
@@ -77,16 +78,14 @@ async function getMttrMinutes(sevenDaysAgoMs: number): Promise<number | null> {
     assertPromQLSafe(promql)
 
     const url = `${prometheusUrl()}/api/v1/query_range?query=${encodeURIComponent(promql)}&start=${start}&end=${end}&step=300`
-    const res = await fetch(url, {
-      next: { revalidate: 0 },
-      signal: AbortSignal.timeout(5000),
-    })
+    // D-OUTBOUND-378: same 5s budget, single attempt (matches PROM_POLICY's no-retry rule).
+    const res = await fetchWithPolicy(url, { next: { revalidate: 0 } }, { timeoutMs: 5000, retry: false })
     if (!res.ok) {
       console.warn(`[dora-metrics] Prometheus query failed: ${res.status}`)
       return null
     }
 
-    const data = await res.json()
+    const data = await readJsonWithPolicy<{ data?: { result?: Array<{ values?: [number, string][] }> } }>(res)
     const results = data?.data?.result ?? []
     if (results.length === 0) return null
 

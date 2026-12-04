@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getArgoApp, appToCatalogService } from "@/lib/argocd"
-import { evaluateService, loadRules } from "@/lib/scorecard"
+import { getArgoAppResult, appToCatalogService } from "@/lib/argocd"
+import { ArgoUnavailableError, evaluateService, loadRules } from "@/lib/scorecard"
 import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
@@ -54,10 +54,13 @@ export async function GET(
   }
 
   try {
-    const [app, evaluation] = await Promise.all([
-      getArgoApp(svc),
-      evaluateService(svc),
-    ])
+    const argo = await getArgoAppResult(svc)
+    // D-377-SCORECARD: an unreachable ArgoCD is 503 `{ error, reason }`, never the 404 below.
+    if (argo.state === "unavailable") {
+      return NextResponse.json({ error: "ArgoCD unavailable", reason: argo.reason }, { status: 503 })
+    }
+    const app = argo.app
+    const evaluation = await evaluateService(svc)
 
     if (!app) {
       return NextResponse.json({ error: "Service not found" }, { status: 404 })
@@ -128,6 +131,9 @@ export async function GET(
 
     return withScopeHeader(NextResponse.json(response), scope)
   } catch (err) {
+    if (err instanceof ArgoUnavailableError) {
+      return NextResponse.json({ error: "ArgoCD unavailable", reason: err.reason }, { status: 503 })
+    }
     const msg = (err as Error).message ?? ""
     if (msg.includes("not found")) {
       return NextResponse.json({ error: "Service not found" }, { status: 404 })

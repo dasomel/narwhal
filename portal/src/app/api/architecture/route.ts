@@ -6,7 +6,7 @@ import { requireSessionAccess, type ScopeSession } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { getWorkloadSnapshot, workloadStatus, type WorkloadKind } from "@/lib/workload-health"
-import { getArgoApps } from "@/lib/argocd"
+import { getArgoAppsResult, type ArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
 
 export const dynamic = "force-dynamic"
 
@@ -27,6 +27,9 @@ export interface ArchEdge {
 export interface ArchitectureData {
   nodes: ArchNode[]
   edges: ArchEdge[]
+  // #377: additive, default cluster only. "unavailable" means ArgoCD could not be read,
+  // so the "unknown" statuses are missing evidence, not an unobserved-but-fine platform.
+  dependency?: ArgoDependency
 }
 
 function mapArgoHealth(h?: string): ArchNode["status"] {
@@ -152,13 +155,14 @@ async function readArchitecture(session: ScopeSession, clusterId: string, isDefa
   // The portal has one ArgoCD (argocd.ts is single-URL), so its application health describes
   // the default cluster only: a non-default cluster's topology is resolved from that cluster's
   // own workload snapshot and never borrows the central ArgoCD's health.
-  const [apps, snapshot] = await Promise.all([
-    isDefault ? getArgoApps() : Promise.resolve([]),
+  const [argo, snapshot] = await Promise.all([
+    isDefault ? getArgoAppsResult() : Promise.resolve<ArgoAppsResult | null>(null),
     getWorkloadSnapshot(...clusterTail(clusterId)).catch((err) => {
       if (err instanceof K8sClusterContextError) throw err
       return { complete: false, workloads: [], hidden: [] }
     }),
   ])
+  const apps = argo?.apps ?? []
   const healthByName = new Map(apps.map((a) => [a.metadata.name, a.status?.health?.status]))
   const argoReachable = apps.length > 0
 
@@ -178,8 +182,14 @@ async function readArchitecture(session: ScopeSession, clusterId: string, isDefa
   const data: ArchitectureData = {
     nodes: ARCHITECTURE_NODES.map((node) => ({ ...node, status: resolveStatus(node.id), responseMs: 0 })),
     edges: ARCHITECTURE_EDGES,
+    ...(argo ? { dependency: { state: argo.state, ...(argo.reason ? { reason: argo.reason } : {}) } } : {}),
   }
 
-  await cacheSet(cacheKey, data, cacheTtl(isDefault ? "architectureTopology" : "architectureTopologyForCluster"))
+  // D-377-NOCACHE: a topology built while ArgoCD is unavailable is not cached, so the
+  // recovery shows on the next request instead of after the TTL. Cost: each request
+  // during the outage waits for the ArgoCD timeout.
+  if (argo?.state !== "unavailable") {
+    await cacheSet(cacheKey, data, cacheTtl(isDefault ? "architectureTopology" : "architectureTopologyForCluster"))
+  }
   return NextResponse.json(data)
 }

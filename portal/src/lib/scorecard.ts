@@ -5,7 +5,7 @@ import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import { K8S_POLICY } from "./k8s-client"
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
-import { getArgoApps, getArgoApp } from "./argocd"
+import { getArgoAppsResult, getArgoAppResult, type ArgoAppsReason } from "./argocd"
 
 const SCORECARD_CM_NAME = process.env.SCORECARD_CONFIGMAP_NAME ?? "narwhal-scorecard-rules"
 const SCORECARD_CM_NS = process.env.SCORECARD_CONFIGMAP_NAMESPACE ?? "devtools"
@@ -321,6 +321,18 @@ function evalArgoCDHistory(
 // Main evaluator
 // ---------------------------------------------------------------------------
 
+// D-377-SCORECARD: an ArgoCD that cannot be read is not "application not found".
+// evaluateService throws this (fixed message, typed reason, never a URL or token) so
+// callers answer 503 instead of the 404 the "not found" message maps to. Nothing is
+// cached on this path. Escape hatch: callers that want the old behaviour match the
+// "not found" message, which this error deliberately does not contain.
+export class ArgoUnavailableError extends Error {
+  constructor(readonly reason: ArgoAppsReason | undefined) {
+    super("ArgoCD unavailable")
+    this.name = "ArgoUnavailableError"
+  }
+}
+
 export async function evaluateService(serviceId: string): Promise<ScorecardEvaluation> {
   // Load rules before the cache lookup so a ConfigMap version change (rules.version)
   // busts this key instead of serving an evaluation computed under stale rules —
@@ -330,7 +342,9 @@ export async function evaluateService(serviceId: string): Promise<ScorecardEvalu
   const cached = await cacheGet<ScorecardEvaluation>(cacheKey)
   if (cached) return cached
 
-  const app = await getArgoApp(serviceId)
+  const argo = await getArgoAppResult(serviceId)
+  if (argo.state === "unavailable") throw new ArgoUnavailableError(argo.reason)
+  const app = argo.app
   if (!app) throw new Error(`ArgoCD application not found: ${serviceId}`)
 
   const namespace = app.spec.destination?.namespace ?? "default"
@@ -415,9 +429,17 @@ export async function evaluateAll(
   const cached = await cacheGet<ScorecardEvaluation[]>(cacheKey)
   if (cached) return cached
 
-  const apps = await getArgoApps()
+  const argo = await getArgoAppsResult()
+  // D-377-NOCACHE: an empty list built while ArgoCD is unavailable is not "no services";
+  // return it uncached so the recovery is not hidden for the cache TTL. The list route
+  // reports the dependency state next to it.
+  if (argo.state === "unavailable") return []
+  const apps = argo.apps
   const results = await Promise.allSettled(
     apps.map((app) => evaluateService(app.metadata.name)),
+  )
+  const sawUnavailable = results.some(
+    (r) => r.status === "rejected" && r.reason instanceof ArgoUnavailableError,
   )
 
   let evals = results
@@ -428,6 +450,6 @@ export async function evaluateAll(
     evals = evals.filter((e) => e.tier === tierFilter)
   }
 
-  await cacheSet(cacheKey, evals, cacheTtl("scorecardAll"))
+  if (!sawUnavailable) await cacheSet(cacheKey, evals, cacheTtl("scorecardAll"))
   return evals
 }

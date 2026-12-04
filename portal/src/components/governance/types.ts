@@ -77,8 +77,8 @@ export interface DoraPerApp {
 export interface DoraMetrics {
   period: "7d"
   metricDefinitionVersion: string
-  deployFrequency: number        // per day
-  totalDeploys: number
+  deployFrequency: number | null // per day; null only when dependency.state is "unavailable" (#377)
+  totalDeploys: number | null
   // Optional only for cached responses produced before minute precision was added.
   leadTimeMinutes?: number | null
   leadTimeHours: number | null   // REAL lead time: gitea commit ts -> argocd deployedAt (avg)
@@ -95,6 +95,8 @@ export interface DoraMetrics {
   dailyDeploys: { date: string; count: number }[]   // 7 entries, oldest first, date "MM-DD"
   perApp: DoraPerApp[]           // sorted by deploys desc, max 15
   recent: DoraDeployment[]       // newest first, max 20
+  // #377: "unavailable" = ArgoCD could not be read; the deploy counts are null, not 0.
+  dependency?: { state: "ok" | "unavailable"; reason?: string }
 }
 
 export type RbacRisk = "critical" | "high" | "medium" | "low"

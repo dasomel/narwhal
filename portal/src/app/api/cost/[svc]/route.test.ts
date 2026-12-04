@@ -10,7 +10,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 // be steered by a malformed namespace value (getCostByService is exercised for real
 // here, not mocked, so the namespace-pinning defense actually runs).
 vi.mock("@/lib/auth", () => ({ requireRole: vi.fn() }))
-vi.mock("@/lib/argocd", () => ({ getArgoApp: vi.fn() }))
+vi.mock("@/lib/argocd", () => ({ getArgoAppResult: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
@@ -18,7 +18,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { requireRole } = await import("@/lib/auth")
-const { getArgoApp } = await import("@/lib/argocd")
+const { getArgoAppResult } = await import("@/lib/argocd")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
@@ -60,7 +60,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe("GET /api/cost/[svc] — scope enforcement", () => {
   it("404s a guessed service id outside the caller's scope", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: frontendTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue(app("platform-system") as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: app("platform-system") as never, state: "ok" })
 
     const res = await GET(request("platform-app"), params("platform-app"))
 
@@ -70,7 +70,7 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
 
   it("404s an id that does not resolve to any ArgoCD app", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue(null)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: null, state: "ok" })
 
     const res = await GET(request("unknown-app"), params("unknown-app"))
 
@@ -80,7 +80,7 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
 
   it("returns detail for a service the caller's team owns (positive control)", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue(app("platform-system") as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: app("platform-system") as never, state: "ok" })
 
     const res = await GET(request("platform-app"), params("platform-app"))
 
@@ -96,12 +96,12 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
   })
 
   it("uses the effective scope fingerprint in detail cache keys", async () => {
-    vi.mocked(getArgoApp).mockResolvedValue(app("platform-system") as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: app("platform-system") as never, state: "ok" })
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
     await GET(request(), params("platform-app"))
 
     vi.mocked(requireRole).mockResolvedValue({ session: frontendTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue(app("frontend-app") as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: app("frontend-app") as never, state: "ok" })
     await GET(request(), params("platform-app"))
 
     const keys = vi.mocked(cacheSet).mock.calls.map(([key]) => key).filter((key) => key.startsWith("cost:service:v2:"))
@@ -110,13 +110,13 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
 
   it("rejects an invalid authorized app destination namespace before PromQL is queried", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: frontendTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue({
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: {
       metadata: { namespace: 'frontend-app"} or vector(1) or namespace="frontend-app' },
       spec: {
         destination: { namespace: 'frontend-app"} or vector(1) or namespace="frontend-app' },
         project: "apps",
       },
-    } as never)
+    } as never, state: "ok" })
 
     const res = await GET(request(), params("platform-app"))
 
@@ -126,10 +126,10 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
 
   it("uses the Kubernetes default namespace when an app omits its destination namespace", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue({
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: {
       metadata: { namespace: "argocd" },
       spec: { destination: {}, project: "default" },
-    } as never)
+    } as never, state: "ok" })
 
     const res = await GET(request(), params("platform-app"))
 
@@ -141,7 +141,7 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
   // not just a bare `{ items: [], notice }` indistinguishable from "no cost data".
   it("exposes telemetry.state=unavailable when Prometheus is down for the service detail", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue(app("platform-system") as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: app("platform-system") as never, state: "ok" })
     vi.stubGlobal("fetch", vi.fn(async () => {
       throw new Error("ECONNREFUSED")
     }))
@@ -152,5 +152,20 @@ describe("GET /api/cost/[svc] — scope enforcement", () => {
     const body = await res.json()
     expect(body.items).toEqual([])
     expect(body.telemetry.state).toBe("unavailable")
+  })
+})
+
+// #377 (D-377-APP-RESULT): an unreadable ArgoCD is not "Service not found".
+describe("GET /api/cost/[svc] — ArgoCD dependency state", () => {
+  it("answers 503 { error, reason } rather than 404, without querying Prometheus or caching", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: platformTeamSession } as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: null, state: "unavailable", reason: "network" })
+
+    const res = await GET(request("platform-app"), params("platform-app"))
+
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "ArgoCD unavailable", reason: "network" })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(cacheSet).not.toHaveBeenCalled()
   })
 })

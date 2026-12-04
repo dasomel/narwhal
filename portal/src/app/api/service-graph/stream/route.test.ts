@@ -17,13 +17,14 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn(async () => []) }
+  return { ...actual, getArgoAppsResult: vi.fn(async () => ({ apps: [], state: "ok" })) }
 })
 vi.mock("@/lib/hubble-stream", () => ({
   startFlowStream: vi.fn(() => ({ cancel: vi.fn() })),
 }))
 
 const { startFlowStream } = await import("@/lib/hubble-stream")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { GET } = await import("./route")
 
 const namespaces: NamespaceInfo[] = [
@@ -84,6 +85,41 @@ describe("GET /api/service-graph/stream — cluster-admin only", () => {
       await expect(done).resolves.toBe(true)
       // The lifetime comes from the session the admin gate authorised: one auth() read only.
       expect(mockAuth).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // #377 (D-377-STREAM): every id resolves to unmapped-pods:* when ArgoCD is unreadable at connect time.
+  it("adds the unavailable ArgoCD state to each tick payload", async () => {
+    vi.useFakeTimers()
+    try {
+      mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+      vi.mocked(getArgoAppsResult).mockResolvedValueOnce({ apps: [], state: "unavailable", reason: "timeout" })
+      const res = await GET(new NextRequest("http://localhost/api/service-graph/stream"))
+      const reader = res.body!.getReader()
+      const first = reader.read()
+      await vi.advanceTimersByTimeAsync(2_100)
+      const chunk = new TextDecoder().decode((await first).value)
+      expect(JSON.parse(chunk.replace(/^data: /, "")).dependency).toEqual({ state: "unavailable", reason: "timeout" })
+      await reader.cancel()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("adds no dependency field to a tick payload when ArgoCD answered", async () => {
+    vi.useFakeTimers()
+    try {
+      mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+      vi.mocked(getArgoAppsResult).mockResolvedValueOnce({ apps: [], state: "ok" })
+      const res = await GET(new NextRequest("http://localhost/api/service-graph/stream"))
+      const reader = res.body!.getReader()
+      const first = reader.read()
+      await vi.advanceTimersByTimeAsync(2_100)
+      const chunk = new TextDecoder().decode((await first).value)
+      expect(JSON.parse(chunk.replace(/^data: /, ""))).not.toHaveProperty("dependency")
+      await reader.cancel()
     } finally {
       vi.useRealTimers()
     }

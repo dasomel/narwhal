@@ -1,13 +1,14 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("./valkey", () => ({ cacheGet: vi.fn(async () => null), cacheSet: vi.fn() }))
-vi.mock("./argocd", () => ({ getArgoApps: vi.fn(async () => []) }))
+vi.mock("./argocd", () => ({ getArgoAppsResult: vi.fn(async () => ({ apps: [], state: "ok" })) }))
 
 vi.mock("./workload-health", async (original) => ({ ...await original<typeof import("./workload-health")>(), getWorkloadSnapshot: vi.fn(async () => ({ complete: false, workloads: [], hidden: [] })) }))
 
-import { getArgoApps } from "./argocd"
+import { getArgoAppsResult } from "./argocd"
 import { getWorkloadSnapshot } from "./workload-health"
-import { getServiceGraph } from "./service-graph"
+import { cacheSet } from "./valkey"
+import { getServiceDependencies, getServiceGraph } from "./service-graph"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -33,7 +34,7 @@ describe("service graph Prometheus transport", () => {
 describe("service graph workload evidence", () => {
   beforeEach(() => {
     process.env.SERVICE_GRAPH_SOURCE = "istio-tcp"
-    vi.mocked(getArgoApps).mockResolvedValue([{ metadata: { name: "app" }, status: { health: { status: "Healthy" } } }] as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [{ metadata: { name: "app" }, status: { health: { status: "Healthy" } } }] as never, state: "ok" })
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ status: "success", data: { result: ["worker", "backup"].map((destination) => ({
       metric: { source_workload: "app", source_workload_namespace: "ns", destination_workload: destination, destination_workload_namespace: "ns" }, value: [1, "2"],
     })) } })))
@@ -171,5 +172,44 @@ describe("service graph workload evidence", () => {
     const graph = await getServiceGraph("1h")
     expect(graph.nodes.map((n) => n.status)).toEqual(["healthy", "unknown", "unknown"])
     expect(graph.hiddenOneOffCount).toBe(0)
+  })
+})
+
+// #377 (D-377-NOCACHE): a graph built while ArgoCD is unreadable is flagged and never cached.
+describe("service graph ArgoCD dependency state", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.SERVICE_GRAPH_SOURCE = "istio-tcp"
+    vi.mocked(getWorkloadSnapshot).mockResolvedValue({ complete: false, workloads: [], hidden: [] })
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ status: "success", data: { result: [{
+      metric: { source_workload: "app", source_workload_namespace: "ns", destination_workload: "db", destination_workload_namespace: "ns" }, value: [1, "2"],
+    }] } })))
+  })
+
+  it("flags an unavailable ArgoCD on the graph and does not cache it", async () => {
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
+
+    const graph = await getServiceGraph("1h")
+
+    expect(graph.dependency).toEqual({ state: "unavailable", reason: "timeout" })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("reports dependency ok and caches the graph when ArgoCD answered with no applications", async () => {
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "ok" })
+
+    const graph = await getServiceGraph("1h")
+
+    expect(graph.dependency).toEqual({ state: "ok" })
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+  })
+
+  it("carries the unavailable state into service dependencies and does not cache them", async () => {
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "network" })
+
+    const result = await getServiceDependencies("unmapped-pods:app", "1h")
+
+    expect(result.dependency).toEqual({ state: "unavailable", reason: "network" })
+    expect(cacheSet).not.toHaveBeenCalled()
   })
 })

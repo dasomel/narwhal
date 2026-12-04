@@ -5,7 +5,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/gitea", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/gitea")>()
@@ -18,7 +18,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { auth } = await import("@/lib/auth")
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getCommitTimestamp } = await import("@/lib/gitea")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { getNamespaces } = await import("@/lib/k8s-client")
@@ -50,7 +50,7 @@ const frontendApp = fakeApp("frontend-app", "apps", "frontend-app", "bbbbbbb2222
 beforeEach(() => {
   const cache = new Map<string, unknown>()
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp])
+  vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
   vi.mocked(getCommitTimestamp).mockResolvedValue(new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString())
   vi.mocked(cacheGet).mockImplementation(async (key) => cache.get(key) ?? null)
   vi.mocked(cacheSet).mockImplementation(async (key, value) => {
@@ -122,7 +122,7 @@ describe("GET /api/governance/dora — deployment outcome semantics (#32)", () =
         ],
       },
     }
-    vi.mocked(getArgoApps).mockResolvedValue([appWithHistory])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [appWithHistory], state: "ok" })
 
     const res = await GET()
     const body = await res.json()
@@ -151,7 +151,7 @@ describe("GET /api/governance/dora — deployment outcome semantics (#32)", () =
         ],
       },
     }
-    vi.mocked(getArgoApps).mockResolvedValue([failedLatestApp])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [failedLatestApp], state: "ok" })
 
     const res = await GET()
     const body = await res.json()
@@ -185,11 +185,11 @@ describe("GET /api/governance/dora — deployment outcome semantics (#32)", () =
 describe("GET /api/governance/dora — only git SHAs are looked up (Gitea SSO-redirect fix)", () => {
   it("never sends a Helm chart version to Gitea and marks that app's lead time as not applicable", async () => {
     vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       fakeApp("platform-app", "platform", "platform-system", "aaaaaaa1111"),
       fakeApp("chart-app", "platform", "platform-system", "86.2.3"),
       fakeApp("chart-v-app", "platform", "platform-system", "v1.20.2"),
-    ])
+    ], state: "ok" })
     vi.mocked(getCommitTimestamp).mockClear()
 
     const body = await (await GET()).json()
@@ -212,7 +212,7 @@ describe("GET /api/governance/dora — minute precision", () => {
     const deployedAt = first.status.history![0].deployedAt
     second.status.history![0].deployedAt = deployedAt
     first.status.history!.push({ id: 2, revision: "ccccccc3333", deployedAt })
-    vi.mocked(getArgoApps).mockResolvedValue([first, second])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [first, second], state: "ok" })
     const durations: Record<string, number> = { aaaaaaa1111: 30000, bbbbbbb2222: 150000, ccccccc3333: 90000 }
     vi.mocked(getCommitTimestamp).mockImplementation(async (sha) => new Date(Date.parse(deployedAt) - durations[sha]).toISOString())
 
@@ -233,7 +233,7 @@ describe("GET /api/governance/dora — minute precision", () => {
   ])("handles elapsed milliseconds %s as minutes %s", async (elapsed, expected) => {
     vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
     const app = fakeApp("platform-app", "platform", "platform-system", "aaaaaaa1111")
-    vi.mocked(getArgoApps).mockResolvedValue([app])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [app], state: "ok" })
     const deployedAtMs = Date.parse(app.status.history![0].deployedAt)
     vi.mocked(getCommitTimestamp).mockResolvedValue(elapsed === null ? null : Number.isNaN(elapsed) ? "invalid" : new Date(deployedAtMs - elapsed).toISOString())
     const body = await (await GET()).json()
@@ -245,9 +245,39 @@ describe("GET /api/governance/dora — minute precision", () => {
 
   it("keeps Helm apps inapplicable with null minutes", async () => {
     vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
-    vi.mocked(getArgoApps).mockResolvedValue([fakeApp("chart", "platform", "platform-system", "86.2.3")])
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [fakeApp("chart", "platform", "platform-system", "86.2.3")], state: "ok" })
     const body = await (await GET()).json()
     expect(body.leadTimeMinutes).toBeNull()
     expect(body.perApp[0]).toMatchObject({ leadTimeMinutes: null, leadTimeHours: null, leadTimeApplicable: false })
+  })
+})
+
+// #377 (D-377-DORA): an unreadable ArgoCD is not "zero deploys".
+describe("GET /api/governance/dora — ArgoCD dependency state", () => {
+  it("returns null counts with dependency unavailable (not 0) and caches nothing", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "rejected" })
+    vi.mocked(cacheSet).mockClear()
+
+    const res = await GET()
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.deployFrequency).toBeNull()
+    expect(body.totalDeploys).toBeNull()
+    expect(body.changeFailureRate).toBeNull()
+    expect(body.dependency).toEqual({ state: "unavailable", reason: "rejected" })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("keeps numeric zero counts with dependency ok when ArgoCD answered with no applications", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "ok" })
+
+    const body = await (await GET()).json()
+
+    expect(body.deployFrequency).toBe(0)
+    expect(body.totalDeploys).toBe(0)
+    expect(body.dependency).toEqual({ state: "ok" })
   })
 })

@@ -7,8 +7,8 @@
 import { getWorkloadSnapshot, workloadStatus, livePodStatus, type WorkloadStatus } from "./workload-health"
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
-import { getArgoApps } from "./argocd"
-import type { ScoreTier } from "./argocd"
+import { getArgoAppsResult } from "./argocd"
+import type { ArgoDependency, ScoreTier } from "./argocd"
 import { getDependencyUrl } from "./config"
 import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import { PROM_POLICY } from "./prometheus"
@@ -64,6 +64,9 @@ export interface ServiceGraphResult {
   metricKind?: "l7" | "l4" | "hubble" | "mixed"
   hiddenOneOffCount?: number
   notice?: string
+  // #377: "unavailable" = ArgoCD could not be read, so workloads are not mapped to
+  // services (they appear as unmapped-pods) and node status falls back to "unknown".
+  dependency?: ArgoDependency
 }
 
 export interface ServiceDependenciesResult {
@@ -71,6 +74,8 @@ export interface ServiceDependenciesResult {
   inbound: Array<{ source: string; requestRate: number; errorRate: number; p95LatencyMs?: number | null }>
   outbound: Array<{ destination: string; requestRate: number; errorRate: number; p95LatencyMs?: number | null }>
   notice?: string
+  // #377: copied from the graph this was derived from.
+  dependency?: ArgoDependency
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +119,8 @@ async function queryPrometheus(promql: string, timeoutMs = 10000): Promise<Vecto
 export interface WorkloadServiceMap {
   byNamespace: Map<string, Map<string, string>>
   unnamespaced: Map<string, string>
+  // #377: state of the ArgoCD read this map was built from.
+  dependency?: ArgoDependency
 }
 
 export interface NodeStatusMap {
@@ -127,7 +134,8 @@ export interface NodeStatusMap {
  * - 매핑 실패 시 "unmapped-pods" 그룹
  */
 export async function buildWorkloadToServiceMap(): Promise<WorkloadServiceMap> {
-  const apps = await getArgoApps()
+  const argo = await getArgoAppsResult()
+  const apps = argo.apps
   const byNamespace = new Map<string, Map<string, string>>()
   const unnamespaced = new Map<string, string>()
 
@@ -145,7 +153,11 @@ export async function buildWorkloadToServiceMap(): Promise<WorkloadServiceMap> {
       unnamespaced.set(name, name)
     }
   }
-  return { byNamespace, unnamespaced }
+  return {
+    byNamespace,
+    unnamespaced,
+    dependency: { state: argo.state, ...(argo.reason ? { reason: argo.reason } : {}) },
+  }
 }
 
 export function resolveWorkload(
@@ -177,7 +189,7 @@ export function resolveWorkload(
 // ---------------------------------------------------------------------------
 
 async function buildNodeStatusMap(): Promise<NodeStatusMap> {
-  const apps = await getArgoApps()
+  const { apps } = await getArgoAppsResult()
   const byNamespace = new Map<string, Map<string, "healthy" | "degraded" | "unknown">>()
   const unnamespaced = new Map<string, "healthy" | "degraded" | "unknown">()
 
@@ -636,10 +648,15 @@ export async function getServiceGraph(
     hiddenOneOffCount: hidden.size,
     namespaces: allNamespaces,
     metricKind,
+    ...(serviceMap.dependency ? { dependency: serviceMap.dependency } : {}),
   }
 
   // 1분 TTL (spec §4.5). 실시간(1m) 모드는 5초 — 폴링 주기와 맞춤.
-  await cacheSet(cacheKey, result, window === "1m" ? 5 : 60)
+  // D-377-NOCACHE: a graph built while ArgoCD is unavailable has every workload as
+  // unmapped-pods; it is not cached, so recovery shows on the next request.
+  if (serviceMap.dependency?.state !== "unavailable") {
+    await cacheSet(cacheKey, result, window === "1m" ? 5 : 60)
+  }
   return result
 }
 
@@ -666,6 +683,7 @@ export async function getServiceDependencies(
       inbound: [],
       outbound: [],
       notice: graph.notice,
+      ...(graph.dependency ? { dependency: graph.dependency } : {}),
     }
     return result
   }
@@ -692,9 +710,12 @@ export async function getServiceDependencies(
     serviceId,
     inbound,
     outbound,
+    ...(graph.dependency ? { dependency: graph.dependency } : {}),
   }
 
-  // 1분 TTL (spec §4.5)
-  await cacheSet(cacheKey, result, cacheTtl("serviceGraphSvc"))
+  // 1분 TTL (spec §4.5). D-377-NOCACHE: not while the graph was built without ArgoCD.
+  if (graph.dependency?.state !== "unavailable") {
+    await cacheSet(cacheKey, result, cacheTtl("serviceGraphSvc"))
+  }
   return result
 }

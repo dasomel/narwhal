@@ -83,7 +83,10 @@ export async function GET(req: NextRequest) {
         })
         buckets.clear()
         try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ts: Date.now(), edges })}\n\n`))
+          // D-377-STREAM: when ArgoCD was unreadable at connect time every id resolved
+          // to unmapped-pods:*; say so in the payload (additive, only when unavailable).
+          const dependency = serviceMap.dependency?.state === "unavailable" ? { dependency: serviceMap.dependency } : {}
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ts: Date.now(), edges, ...dependency })}\n\n`))
         } catch {
           safeClose()
         }

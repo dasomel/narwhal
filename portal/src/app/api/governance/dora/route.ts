@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoApps } from "@/lib/argocd"
+import { getArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
 import { getCommitTimestamp, isGitSha } from "@/lib/gitea"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -48,8 +48,10 @@ export const DORA_METRIC_DEFINITION_VERSION = "dora-v2-2026-09-18"
 export interface DoraMetrics {
   period: "7d"
   metricDefinitionVersion: string
-  deployFrequency: number
-  totalDeploys: number
+  // #377: null only with dependency.state "unavailable" (ArgoCD could not be read),
+  // never 0, so an outage does not read as "no deploys".
+  deployFrequency: number | null
+  totalDeploys: number | null
   leadTimeHours: number | null
   leadTimeMinutes: number | null
   // % of deployments with a KNOWN outcome (Succeeded|Failed) that failed.
@@ -68,6 +70,8 @@ export interface DoraMetrics {
   dailyDeploys: { date: string; count: number }[]
   perApp: DoraPerApp[]
   recent: DoraDeployment[]
+  // #377: additive. Absent on cached pre-#377 payloads, which were built from ok reads.
+  dependency?: ArgoDependency
 }
 
 async function getMttrMinutes(sevenDaysAgoMs: number): Promise<number | null> {
@@ -152,7 +156,34 @@ export async function GET() {
   }
 
   try {
-    const apps = (await getArgoApps()).filter((app) =>
+    const argo = await getArgoAppsResult()
+    // D-377-DORA: ArgoCD unreadable means the deploy history is unknown, not empty. The
+    // degraded value carries null counts plus the dependency state and is never cached
+    // (D-377-NOCACHE). Reason: a 0 deploys/day card read as a healthy-but-idle platform.
+    // Cost: the MTTR query is skipped during an outage. Escape hatch: query it here.
+    if (argo.state === "unavailable") {
+      const nowIso = new Date().toISOString()
+      const degraded: DoraMetrics = {
+        period: "7d",
+        metricDefinitionVersion: DORA_METRIC_DEFINITION_VERSION,
+        deployFrequency: null,
+        totalDeploys: null,
+        leadTimeHours: null,
+        leadTimeMinutes: null,
+        changeFailureRate: null,
+        knownOutcomeDeploys: 0,
+        unknownOutcomeDeploys: 0,
+        mttrMinutes: null,
+        mttrSource: "alert-episode-duration",
+        evidenceWindow: { start: nowIso, end: nowIso },
+        dailyDeploys: [],
+        perApp: [],
+        recent: [],
+        dependency: { state: "unavailable", ...(argo.reason ? { reason: argo.reason } : {}) },
+      }
+      return withScopeHeader(NextResponse.json(degraded), scope)
+    }
+    const apps = argo.apps.filter((app) =>
       appVisible(app.spec.project ?? "default", app.spec.destination?.namespace ?? app.metadata.namespace ?? "default", scope),
     )
 
@@ -356,6 +387,7 @@ export async function GET() {
       dailyDeploys,
       perApp: perAppSlice,
       recent,
+      dependency: { state: "ok" },
     }
 
     // ArgoCD가 일시적으로 빈 목록을 반환한 경우(0건)는 캐시에 박제하지 않는다

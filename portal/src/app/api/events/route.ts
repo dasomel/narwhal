@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { getArgoApps } from "@/lib/argocd"
+import { getArgoAppsResult } from "@/lib/argocd"
 import { getAlerts } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -111,7 +111,8 @@ export async function GET(request: Request) {
   }
 
   try {
-    const [apps, alerts] = await Promise.all([getArgoApps(), getAlerts()])
+    const [argo, alerts] = await Promise.all([getArgoAppsResult(), getAlerts()])
+    const apps = argo.apps
 
     const records: CachedTimelineRecord[] = []
 
@@ -182,12 +183,24 @@ export async function GET(request: Request) {
       ? records.filter((r) => new Date(r.event.timestamp).getTime() > sinceDate!.getTime())
       : records
 
-    // Only cache the unfiltered result
-    if (!sinceDate) {
+    // Only cache the unfiltered result. D-377-NOCACHE: not while ArgoCD is unavailable,
+    // or the deploy/sync history stays missing for the TTL after ArgoCD recovers.
+    if (!sinceDate && argo.state === "ok") {
       await cacheSet(cacheKey, records, cacheTtl("eventsTimeline"))
     }
 
-    return withScopeHeader(NextResponse.json(projectTimeline(filtered, scope)), scope)
+    const response = withScopeHeader(NextResponse.json(projectTimeline(filtered, scope)), scope)
+    // D-377-EVENTS-HEADER: the body is a bare array (every consumer does Array.isArray),
+    // so the dependency state cannot be a body field without a breaking change. An
+    // unreadable ArgoCD leaves alerts only, which is a partial timeline, not "no deploys":
+    // it is flagged with X-Argocd-State / X-Argocd-Reason (typed code, never a message).
+    // Cost: UI consumers do not read the header yet (listed open on #377). Escape hatch:
+    // wrap the array in an object with `dependency` as a versioned response.
+    if (argo.state === "unavailable") {
+      response.headers.set("X-Argocd-State", "unavailable")
+      if (argo.reason) response.headers.set("X-Argocd-Reason", argo.reason)
+    }
+    return response
   } catch (err) {
     console.error("[api/events]", err)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

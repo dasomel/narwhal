@@ -72,10 +72,16 @@ export function DoraMetricsWidget() {
   if (isLoading && !data) return <DataState state="loading" onRetry={() => { void refetch() }} />
   if (isError && !data) return <DataState state="unavailable" onRetry={() => { void refetch() }} />
   if (!data) return <DataState state="empty" />
+  // #377: ArgoCD could not be read, so the deploy counts are unknown (null), not zero.
+  if (data.dependency?.state === "unavailable") {
+    return <DataState state="unavailable" onRetry={() => { void refetch() }} />
+  }
+  const deployFrequency = data.deployFrequency ?? 0
+  const totalDeploys = data.totalDeploys ?? 0
 
   // Determine statuses for DORA metrics based on industry benchmarks
   // Deploy Frequency: Elite/High >= 1 per day
-  const freqStatus = data.deployFrequency >= 1 ? "success" : data.deployFrequency >= 0.14 ? "warning" : "danger"
+  const freqStatus = deployFrequency >= 1 ? "success" : deployFrequency >= 0.14 ? "warning" : "danger"
   
   // Lead Time: Elite/High <= 24 hours
   const leadStatus =
@@ -101,7 +107,7 @@ export function DoraMetricsWidget() {
       ? "warning"
       : "danger"
 
-  const hasData = data.totalDeploys > 0
+  const hasData = totalDeploys > 0
 
   return (
     <div className="space-y-6">
@@ -115,7 +121,7 @@ export function DoraMetricsWidget() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title={t("dora.deployFrequency")}
-          value={data.deployFrequency.toFixed(2)}
+          value={deployFrequency.toFixed(2)}
           unit={t("dora.deployFrequencyUnit")}
           desc={t("dora.deployFrequencyDesc")}
           status={freqStatus}

@@ -13,7 +13,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 // defense inside getCostTrend are actually exercised end to end against a stubbed
 // fetch/valkey.
 vi.mock("@/lib/auth", () => ({ requireRole: vi.fn() }))
-vi.mock("@/lib/argocd", () => ({ getArgoApp: vi.fn() }))
+vi.mock("@/lib/argocd", () => ({ getArgoAppResult: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
@@ -21,7 +21,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { requireRole } = await import("@/lib/auth")
-const { getArgoApp } = await import("@/lib/argocd")
+const { getArgoAppResult } = await import("@/lib/argocd")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { GET } = await import("./route")
@@ -70,7 +70,7 @@ function configurePricing() {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getArgoApp).mockImplementation(async (name: string) => (name === "platform-app" ? platformApp : null))
+  vi.mocked(getArgoAppResult).mockImplementation(async (name: string) => ({ app: name === "platform-app" ? platformApp : null, state: "ok" as const }))
   vi.mocked(cacheGet).mockResolvedValue(null)
   vi.mocked(cacheSet).mockResolvedValue(undefined)
   vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
@@ -171,13 +171,13 @@ describe("GET /api/cost/trend pricing", () => {
 
   it("rejects an invalid authorized app destination namespace before PromQL is queried", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: frontendTeamSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue({
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: {
       metadata: { namespace: 'frontend-app"} or vector(1) or namespace="frontend-app' },
       spec: {
         destination: { namespace: 'frontend-app"} or vector(1) or namespace="frontend-app' },
         project: "apps",
       },
-    } as never)
+    } as never, state: "ok" })
 
     const res = await GET(new NextRequest("http://localhost/api/cost/trend?scope=service&id=platform-app&days=7"))
 
@@ -187,10 +187,10 @@ describe("GET /api/cost/trend pricing", () => {
 
   it("uses the Kubernetes default namespace when an app omits its destination namespace", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
-    vi.mocked(getArgoApp).mockResolvedValue({
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: {
       metadata: { namespace: "argocd" },
       spec: { destination: {}, project: "default" },
-    } as never)
+    } as never, state: "ok" })
 
     const res = await GET(new NextRequest("http://localhost/api/cost/trend?scope=service&id=platform-app&days=7"))
 
@@ -227,5 +227,28 @@ describe("GET /api/cost/trend pricing", () => {
     const body = await res.json()
     expect(body.points).toEqual([])
     expect(body.telemetry.state).toBe("unavailable")
+  })
+})
+
+// #377 (D-377-APP-RESULT): an unreadable ArgoCD is not "Service not found".
+describe("GET /api/cost/trend — ArgoCD dependency state", () => {
+  it("answers 503 { error, reason } rather than 404 for scope=service when ArgoCD is unavailable", async () => {
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: null, state: "unavailable", reason: "timeout" })
+
+    const res = await GET(new NextRequest("http://localhost/api/cost/trend?scope=service&id=platform-app&days=7"))
+
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "ArgoCD unavailable", reason: "timeout" })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("does not read ArgoCD for scope=cluster, so an ArgoCD outage does not affect it", async () => {
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: null, state: "unavailable", reason: "timeout" })
+
+    const res = await GET(new NextRequest("http://localhost/api/cost/trend?scope=cluster&days=7"))
+
+    expect(res.status).toBe(200)
+    expect(getArgoAppResult).not.toHaveBeenCalled()
   })
 })

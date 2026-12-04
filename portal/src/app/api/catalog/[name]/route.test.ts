@@ -8,7 +8,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApp: vi.fn() }
+  return { ...actual, getArgoAppResult: vi.fn() }
 })
 vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
@@ -17,7 +17,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 })
 
 const { auth } = await import("@/lib/auth")
-const { getArgoApp } = await import("@/lib/argocd")
+const { getArgoAppResult } = await import("@/lib/argocd")
 const { getAlerts } = await import("@/lib/alertmanager")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
@@ -45,7 +45,7 @@ function params(name: string) {
 beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(getAlerts).mockResolvedValue([])
-  vi.mocked(getArgoApp).mockImplementation(async (name: string) => (name === "platform-app" ? platformApp : null))
+  vi.mocked(getArgoAppResult).mockImplementation(async (name: string) => ({ app: name === "platform-app" ? platformApp : null, state: "ok" as const }))
 })
 
 describe("GET /api/catalog/[name] — scope enforcement", () => {
@@ -110,5 +110,22 @@ describe("GET /api/catalog/[name] — scope enforcement", () => {
     expect(adminRes.status).toBe(200)
     const adminBody = await adminRes.json()
     expect(adminBody.alerts).toHaveLength(3)
+  })
+})
+
+// #377 (D-377-APP-RESULT): an unreadable ArgoCD is not "Not found".
+describe("GET /api/catalog/[name] — ArgoCD dependency state", () => {
+  it("answers 503 { error, reason } rather than 404 when ArgoCD is unavailable", async () => {
+    vi.mocked(auth).mockResolvedValue(adminSession as never)
+    vi.mocked(getArgoAppResult).mockResolvedValue({ app: null, state: "unavailable", reason: "rejected" })
+    const res = await GET(new Request("http://localhost/api/catalog/platform-app"), params("platform-app"))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "ArgoCD unavailable", reason: "rejected" })
+  })
+
+  it("still answers 404 when ArgoCD answered and the app does not exist", async () => {
+    vi.mocked(auth).mockResolvedValue(adminSession as never)
+    const res = await GET(new Request("http://localhost/api/catalog/nope"), params("nope"))
+    expect(res.status).toBe(404)
   })
 })

@@ -23,9 +23,12 @@
  * internal error text is never echoed.
  *
  * D5: the fixture path applies the same role filtering to deep-links as the live path.
+ *
+ * D6: the inbound X-Correlation-Id goes through the shared resolveCorrelationId
+ * (operation-context.ts): a malformed or oversized id is replaced by a minted one
+ * instead of being echoed. The contract is schemas/domain-services-1.0.schema.json (R455).
  */
 import { NextRequest, NextResponse } from "next/server"
-import { randomUUID } from "crypto"
 import { auth } from "@/lib/auth"
 import { requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
@@ -33,6 +36,7 @@ import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { getArgoAppsOrThrow } from "@/lib/argocd"
 import { getTeamMappings } from "@/lib/role-filter"
 import { getToolsForRole } from "@/lib/tools"
+import { resolveCorrelationId } from "@/lib/operation-context"
 import type { UserRole } from "@/lib/auth"
 import { buildDomainEnvelope, deriveDomainCapability } from "@/lib/domain/envelope"
 import { filterAppsForScope, isAppStatusComplete, projectServiceDomain, projectServicesForScope, type ServiceDomainObject } from "@/lib/domain/service"
@@ -45,17 +49,12 @@ interface CachedServices {
   cachedAt: string
 }
 
-function readCorrelationId(request: NextRequest): string {
-  const inbound = request.headers.get("x-correlation-id")
-  return inbound && inbound.trim().length > 0 ? inbound.trim() : randomUUID()
-}
-
 export async function GET(request: NextRequest) {
   const session = await auth()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const now = new Date()
-  const correlationId = readCorrelationId(request)
+  const correlationId = resolveCorrelationId(request)
 
   const role = (session.user?.role ?? "viewer") as UserRole
 

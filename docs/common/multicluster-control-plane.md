@@ -77,7 +77,16 @@ The static `teamMappings` in `portal/config/role-filter.json` used to be cluster
 
 Production registers only the primary cluster today, so no live user's access changes. Cost: a team that needs another cluster must be listed explicitly; the escape hatch is `clusters: ["*"]` or labelling that cluster's namespaces.
 
-Deliberately not migrated: `POST /api/namespaces` (a mutation: opens a GitOps pull request; cross-cluster mutations need their own design), `dr/restore-preflight` and `storage/pvc-expansion-preflight` (still reject any non-primary cluster), and the other `k8s-client.ts` readers and routes, which still read the primary cluster.
+#### Config and policy reads (Portal 360-S4)
+
+`GET /api/settings/certs`, `GET /api/settings/policies`, `GET /api/governance/rbac` and `GET /api/domain/policies` accept `?cluster_id=` with the same contract as above (400 for a malformed or unregistered id, 503 for an unconfigured cluster, no primary fallback, cluster resolved before any cache read, no `cluster_id` or `primary` unchanged).
+
+- The first three are `cluster-admin` only, so the role gate runs first and a non-admin gets `403` on every cluster whatever the team mapping says (no registry probing); `clusters` mappings do not apply to them. `GET /api/domain/policies` applies the requested cluster's effective scope, so per-cluster team mappings apply (a team without a `clusters` entry for the cluster gets `403 ACCESS_NOT_GRANTED`; an unknown or unconfigured cluster is 400/503 instead of the route's generic "unavailable" 503 envelope).
+- Non-default clusters cache under `cluster:{id}:k8s:certs`, `cluster:{id}:k8s:kyverno`, `cluster:{id}:k8s:rbac` and `cluster:{id}:governance:rbac:v2`; `cluster.changed` purges them by pattern (`k8s:rbac` also on `iam.changed`). `domain:policies:v1:{scopeFingerprint}` needs no new builder: the fingerprint already embeds the cluster id (`D-DOMAIN-POLICY-CLUSTER`).
+- `getRbacBindings`, `getClusterRoles`, `getRoles`, `getCertificates` and `getKyvernoPolicies` take an optional cluster id. The development-only fixture roles that `getClusterRoles`/`getRoles` return on a fetch failure apply to the default cluster only.
+- Certificate renewal (`POST /api/settings/certs/renew`) and its cache invalidation stay primary-only.
+
+Deliberately not migrated: `POST /api/namespaces` (a mutation: opens a GitOps pull request; cross-cluster mutations need their own design), `dr/restore-preflight` and `storage/pvc-expansion-preflight` (still reject any non-primary cluster), routes that also call Prometheus or ArgoCD (`/api/nodes/[name]`, `/api/governance/resources`, `/api/governance/distribution`, `/api/events`, which wait for the fleet-topology decision), `/api/pods` (calls the Kubernetes API directly, not through `k8s-client.ts`), `/api/settings/effective-permissions` and `/api/settings/role-mappings/preflight` (read the primary namespace list against cluster-agnostic config), and the other `k8s-client.ts` readers and routes, which still read the primary cluster.
 
 ### Rotation and removal
 

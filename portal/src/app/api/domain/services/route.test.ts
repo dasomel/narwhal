@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
 import type { ArgoApp } from "@/lib/argocd"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { validateSchema, type SchemaNode } from "@/lib/domain/contract-schema.testutil"
 
 // 376-S2 contract (portal/docs/domain-api-services.md): auth required; non-admins see only
 // services in their exact namespaces; no raw ArgoCD field; cache key carries the scope
@@ -44,6 +47,9 @@ const adminScope = { all: true, namespaces: new Set<string>(), fingerprint: "fp-
 const teamAScope = { all: false, namespaces: new Set(["team-a"]), fingerprint: "fp-team-a" }
 const teamBScope = { all: false, namespaces: new Set(["team-b"]), fingerprint: "fp-team-b" }
 
+const servicesSchema = JSON.parse(readFileSync(resolve(__dirname, "../../../../../../schemas/domain-services-1.0.schema.json"), "utf8")) as SchemaNode
+const validateBody = (body: unknown) => validateSchema(servicesSchema, servicesSchema, body)
+
 const store = new Map<string, unknown>()
 const get = (qs = "") => GET(new NextRequest(`http://localhost/api/domain/services${qs}`))
 const ids = (body: { items: { id: string }[] }) => body.items.map((i) => i.id)
@@ -61,6 +67,32 @@ beforeEach(() => {
 })
 
 describe("GET /api/domain/services", () => {
+  it("serves bodies that validate against the root schema (live, partial, cache hit, fixture, 503)", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    const live = await (await get()).json()
+    expect(live.items.length).toBeGreaterThan(0)
+    expect(validateBody(live)).toEqual([])
+    const hit = await (await get()).json()
+    expect(hit.freshness.source).toBe("cache")
+    expect(validateBody(hit)).toEqual([])
+    expect(validateBody(await (await get("?fixture=true")).json())).toEqual([])
+
+    store.clear()
+    vi.mocked(getArgoAppsOrThrow).mockResolvedValue([{ metadata: { name: "no-status", namespace: "argocd" }, spec: { project: "p", destination: { server: "https://kubernetes.default.svc", namespace: "team-a" } } } as ArgoApp])
+    const partial = await (await get()).json()
+    expect(partial.capability.status).toBe("partial")
+    expect(validateBody(partial)).toEqual([])
+
+    vi.mocked(getArgoAppsOrThrow).mockRejectedValue(new Error("argocd down"))
+    const res = await get()
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(validateBody(body)).toEqual([])
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.degraded).toBe(true)
+    expect(body.items).toEqual([])
+  })
+
   it("401s without a session and 403s a caller with no effective scope", async () => {
     vi.mocked(auth).mockResolvedValue(null as never)
     expect((await get()).status).toBe(401)
@@ -252,6 +284,19 @@ describe("GET /api/domain/services", () => {
     const res = await GET(new NextRequest("http://localhost/api/domain/services", { headers: { "x-correlation-id": "corr-9" } }))
     expect((await res.json()).correlationId).toBe("corr-9")
     expect(typeof (await (await get()).json()).correlationId).toBe("string")
+  })
+
+  it("replaces a malformed or oversized inbound X-Correlation-Id with a minted one (D6)", async () => {
+    for (const bad of ["has space", "semi;colon", "a".repeat(129), "caf\u00e9"]) {
+      const res = await GET(new NextRequest("http://localhost/api/domain/services", { headers: { "x-correlation-id": bad } }))
+      const id = (await res.json()).correlationId
+      expect(id).not.toBe(bad)
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+    }
+    const fixture = await GET(new NextRequest("http://localhost/api/domain/services?fixture=true", { headers: { "x-correlation-id": "bad id" } }))
+    expect((await fixture.json()).correlationId).not.toBe("bad id")
+    const ok = await GET(new NextRequest("http://localhost/api/domain/services", { headers: { "x-correlation-id": "a".repeat(128) } }))
+    expect((await ok.json()).correlationId).toBe("a".repeat(128))
   })
 })
 

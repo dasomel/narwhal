@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getRbacBindings, getClusterRoles, getRoles } from "@/lib/k8s-client"
+import { assertClusterResolvable, getRbacBindings, getClusterRoles, getRoles } from "@/lib/k8s-client"
+import { clusterContextErrorResponse, clusterTail, isDefaultClusterId, parseClusterId } from "@/lib/cluster-request"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 
@@ -42,11 +43,27 @@ export interface RbacResponseV2 {
   summary: RbacSummary
 }
 
-export async function GET() {
+export async function GET(req?: NextRequest) {
   const gate = await requireRole("cluster-admin")
   if ("error" in gate) return roleGateErrorResponse(gate)
 
-  const cacheKey = cacheKeys.governanceRbacV2()
+  // 360-S4: ?cluster_id= selects the cluster (absent = default, unchanged); cluster-admin only.
+  // The cluster is resolved before the cache read, so an unknown/unconfigured one is a 400/503
+  // and is never answered from a stale entry.
+  const parsed = parseClusterId(req?.nextUrl.searchParams ?? new URLSearchParams())
+  if ("error" in parsed) return parsed.error
+  const { clusterId } = parsed
+  try {
+    await assertClusterResolvable(isDefaultClusterId(clusterId) ? undefined : clusterId)
+  } catch (err) {
+    const mapped = clusterContextErrorResponse(err, clusterId)
+    if (mapped) return mapped
+    throw err
+  }
+  const tail = clusterTail(clusterId)
+
+  const cacheKey = isDefaultClusterId(clusterId) ? cacheKeys.governanceRbacV2() : cacheKeys.governanceRbacV2ForCluster(clusterId)
+  const cacheName = isDefaultClusterId(clusterId) ? "governanceRbacV2" : "governanceRbacV2ForCluster"
   try {
     const cached = await cacheGet<RbacResponseV2>(cacheKey)
     if (cached) return NextResponse.json(cached)
@@ -56,9 +73,9 @@ export async function GET() {
 
   try {
     const [bindings, clusterRoles, roles] = await Promise.all([
-      getRbacBindings(),
-      getClusterRoles(),
-      getRoles(),
+      getRbacBindings(...tail),
+      getClusterRoles(...tail),
+      getRoles(...tail),
     ])
 
     // Index roles for fast lookup
@@ -212,13 +229,15 @@ export async function GET() {
     const response: RbacResponseV2 = { bindings: bindingsV2, summary }
 
     try {
-      await cacheSet(cacheKey, response, cacheTtl("governanceRbacV2"))
+      await cacheSet(cacheKey, response, cacheTtl(cacheName))
     } catch (err) {
       console.warn("[governance/rbac] Cache write failed (non-fatal):", err)
     }
 
     return NextResponse.json(response)
   } catch (err) {
+    const mapped = clusterContextErrorResponse(err, clusterId)
+    if (mapped) return mapped
     console.error("[governance/rbac]", err)
     return NextResponse.json({ error: "Failed to fetch RBAC data" }, { status: 500 })
   }

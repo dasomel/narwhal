@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dasomel.github.io/narwhal/schemas/domain-services-1.0.schema.json",
+  "title": "Narwhal Service domain list response",
+  "description": "Producer-side contract for GET /api/domain/services (portal/src/app/api/domain/services/route.ts), the DomainEnvelope in portal/src/lib/domain/envelope.ts and the ServiceDomainObject projection in portal/src/lib/domain/service.ts. D-DOMAIN-SCHEMA-STRICT: every object is closed (additionalProperties false) so any field the Portal starts emitting must be added here in the same change; the contract test (Vitest + R455) is the drift detector. Cost: an additive field needs a schema edit. Escape hatch: consumers should still ignore unknown members, and a future minor version can open an object by dropping additionalProperties. D-DOMAIN-SCHEMA-ENVELOPE-DUP: the shared envelope definitions (DomainSourceKind, DomainCapabilityStatus, DomainFreshness, DomainEnvelopeCapability) are duplicated in each domain schema instead of a shared domain-envelope schema, because the strict validators (Vitest and R455) resolve only same-file #/$defs refs. Cost: the copies must stay equal; R455 compares this copy to envelope.ts. Escape hatch: extract schemas/domain-envelope-1.0.schema.json once the validators learn cross-file $ref. D-DOMAIN-SCHEMA-UNAVAILABLE: the typed unavailable envelope (HTTP 503 when ArgoCD or the scope lookup fails; an empty list from a reachable ArgoCD is a supported 200, not unavailable) has the same shape as a success body (capability.status unavailable, degraded true, items []), which the validators' keyword subset cannot pin as a conditional; the route tests and R455 pin it through the golden unavailable example instead. D-SERVICES-NULLABLE-OBJECT: lastDeploy is `ServiceLastDeploy | null`; the validators' subset has no anyOf and a $ref ignores sibling keywords, so the object is declared inline with type [object, null] and closed members. Cost: the inline shape is not reusable. Escape hatch: add anyOf support to both validators and reference a ServiceLastDeploy definition.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "correlationId",
+    "freshness",
+    "capability",
+    "degraded",
+    "items"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "freshness": {
+      "$ref": "#/$defs/DomainFreshness"
+    },
+    "capability": {
+      "$ref": "#/$defs/DomainEnvelopeCapability"
+    },
+    "degraded": {
+      "type": "boolean"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ServiceDomainObject"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "DomainSourceKind": {
+      "enum": [
+        "registry",
+        "live-probe",
+        "cache",
+        "fixture"
+      ]
+    },
+    "DomainCapabilityStatus": {
+      "enum": [
+        "supported",
+        "partial",
+        "unavailable",
+        "not-applicable"
+      ]
+    },
+    "DomainFreshness": {
+      "type": "object",
+      "required": [
+        "asOf",
+        "source",
+        "cacheAgeSeconds"
+      ],
+      "properties": {
+        "asOf": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "source": {
+          "$ref": "#/$defs/DomainSourceKind"
+        },
+        "cacheAgeSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "DomainEnvelopeCapability": {
+      "type": "object",
+      "required": [
+        "status",
+        "source"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/DomainCapabilityStatus"
+        },
+        "source": {
+          "$ref": "#/$defs/DomainSourceKind"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EventResource": {
+      "description": "portal/src/types/event-envelope.ts EventResource. D-DOMAIN-SCHEMA-RESOURCE-CLUSTER: the TS type makes every member optional, but projectServiceDomain always sets cluster, so this schema requires it. Cost: stricter than the TS type. Escape hatch: drop cluster from required.",
+      "type": "object",
+      "required": [
+        "cluster"
+      ],
+      "properties": {
+        "cluster": {
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "workload": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServiceDeepLink": {
+      "type": "object",
+      "required": [
+        "tool",
+        "label",
+        "url"
+      ],
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServiceDomainObject": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "namespace",
+        "team",
+        "sync",
+        "health",
+        "lastDeploy",
+        "links",
+        "resource"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sync": {
+          "enum": [
+            "Synced",
+            "OutOfSync",
+            "Unknown"
+          ]
+        },
+        "health": {
+          "enum": [
+            "Healthy",
+            "Progressing",
+            "Degraded",
+            "Suspended",
+            "Missing",
+            "Unknown"
+          ]
+        },
+        "lastDeploy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "revision",
+            "deployedAt"
+          ],
+          "properties": {
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deployedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServiceDeepLink"
+          }
+        },
+        "resource": {
+          "$ref": "#/$defs/EventResource"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

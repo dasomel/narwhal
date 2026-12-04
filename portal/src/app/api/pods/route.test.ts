@@ -29,18 +29,16 @@ const namespaces: NamespaceInfo[] = [
 ]
 
 function k8sPodListResponse() {
-  return {
-    ok: true,
-    json: async () => ({
-      items: [
-        {
-          metadata: { name: "pod-1", namespace: "platform-system" },
-          spec: { nodeName: "node-1", containers: [{ name: "app" }] },
-          status: { phase: "Running" },
-        },
-      ],
-    }),
-  } as Response
+  // A real Response: the route reads the body through readJsonWithPolicy (portal#378).
+  return Response.json({
+    items: [
+      {
+        metadata: { name: "pod-1", namespace: "platform-system" },
+        spec: { nodeName: "node-1", containers: [{ name: "app" }] },
+        status: { phase: "Running" },
+      },
+    ],
+  })
 }
 
 function req(namespace: string) {
@@ -54,7 +52,7 @@ beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(cacheGet).mockResolvedValue(null)
   vi.mocked(cacheSet).mockResolvedValue(undefined)
-  fetchSpy = vi.fn().mockResolvedValue(k8sPodListResponse())
+  fetchSpy = vi.fn().mockImplementation(async () => k8sPodListResponse())
   vi.stubGlobal("fetch", fetchSpy)
 })
 

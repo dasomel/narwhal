@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getK8sApiServer } from "@/lib/config"
 import { getK8sBearerToken } from "@/lib/k8s-token"
+import { K8S_POLICY } from "@/lib/k8s-client"
+import { fetchWithPolicy, readTextWithPolicy } from "@/lib/http-client"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import {
@@ -83,25 +85,31 @@ export async function GET(
     if (previous) query.set("previous", "true")
 
     const path = `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods/${safeK8sSegment(pod)}/log?${query}`
-    const res = await fetch(`${getK8sApiServer()}${path}`, {
-      headers: {
-        // Reads the projected serviceAccountToken file each call (cached briefly,
-        // auto-refreshed) instead of a token captured once at module load — see
-        // src/lib/k8s-token.ts (Portal #20).
-        Authorization: `Bearer ${getK8sBearerToken()}`,
-        // K8s pod-log subresource rejects `Accept: text/plain` with 406 on this API server;
-        // `*/*` returns the plain-text log body (we read it via res.text() below).
-        Accept: "*/*",
+    // D-OUTBOUND-378: was unbounded; K8S_POLICY (no retry) + the 10s default now bounds it.
+    // A one-shot tailLines read, not a `follow=true` stream.
+    const res = await fetchWithPolicy(
+      `${getK8sApiServer()}${path}`,
+      {
+        headers: {
+          // Reads the projected serviceAccountToken file each call (cached briefly,
+          // auto-refreshed) instead of a token captured once at module load — see
+          // src/lib/k8s-token.ts (Portal #20).
+          Authorization: `Bearer ${getK8sBearerToken()}`,
+          // K8s pod-log subresource rejects `Accept: text/plain` with 406 on this API server;
+          // `*/*` returns the plain-text log body (we read it via readTextWithPolicy below).
+          Accept: "*/*",
+        },
       },
-    })
+      K8S_POLICY,
+    )
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => "")
+      const errText = await readTextWithPolicy(res).catch(() => "")
       console.error(`[api/pods/logs] K8s API ${res.status}: ${path}`, errText)
       return NextResponse.json({ error: `K8s API error: ${res.status}` }, { status: res.status })
     }
 
-    const logs = await res.text()
+    const logs = await readTextWithPolicy(res)
     const result: PodLogsResponse = {
       logs,
       container: container || "default",

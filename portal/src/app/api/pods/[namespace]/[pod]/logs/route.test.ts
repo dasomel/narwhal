@@ -30,7 +30,8 @@ const namespaces: NamespaceInfo[] = [
 ]
 
 function logsResponse(body = "log line 1\nlog line 2") {
-  return { ok: true, text: async () => body } as Response
+  // A real Response: the route reads the body through readTextWithPolicy (portal#378).
+  return new Response(body)
 }
 
 function req(namespace: string, pod = "pod-1") {
@@ -48,7 +49,7 @@ beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(cacheGet).mockResolvedValue(null)
   vi.mocked(cacheSet).mockResolvedValue(undefined)
-  fetchSpy = vi.fn().mockResolvedValue(logsResponse())
+  fetchSpy = vi.fn().mockImplementation(async () => logsResponse())
   vi.stubGlobal("fetch", fetchSpy)
 })
 

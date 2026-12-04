@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getK8sApiServer } from "@/lib/config"
 import { getK8sBearerToken } from "@/lib/k8s-token"
+import { K8S_POLICY } from "@/lib/k8s-client"
+import { fetchWithPolicy, readJsonWithPolicy } from "@/lib/http-client"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { ValidationError, toValidationErrorBody, assertK8sNamespace } from "@/lib/validation"
@@ -47,18 +49,23 @@ async function fetchPodsByNamespace(namespace: string, instance?: string): Promi
     ? `?${new URLSearchParams({ labelSelector: `app.kubernetes.io/instance=${useInstance}` })}`
     : ""
   const path = `/api/v1/namespaces/${namespace}/pods${query}`
-  const res = await fetch(`${getK8sApiServer()}${path}`, {
-    headers: {
-      // Reads the projected serviceAccountToken file each call (cached briefly,
-      // auto-refreshed) instead of a token captured once at module load — see
-      // src/lib/k8s-token.ts (Portal #20).
-      Authorization: `Bearer ${getK8sBearerToken()}`,
-      Accept: "application/json",
+  // D-OUTBOUND-378: was unbounded; K8S_POLICY (no retry) + the 10s default now bounds it.
+  const res = await fetchWithPolicy(
+    `${getK8sApiServer()}${path}`,
+    {
+      headers: {
+        // Reads the projected serviceAccountToken file each call (cached briefly,
+        // auto-refreshed) instead of a token captured once at module load — see
+        // src/lib/k8s-token.ts (Portal #20).
+        Authorization: `Bearer ${getK8sBearerToken()}`,
+        Accept: "application/json",
+      },
     },
-  })
+    K8S_POLICY,
+  )
   if (!res.ok) throw new Error(`K8s API ${res.status}: ${path}`)
 
-  const data = (await res.json()) as K8sPodList
+  const data = await readJsonWithPolicy<K8sPodList>(res)
   const pods: PodSummary[] = data.items.map((p) => ({
     name: p.metadata.name,
     namespace: p.metadata.namespace,

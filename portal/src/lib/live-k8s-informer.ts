@@ -14,7 +14,8 @@ import { pushEvent } from "./live-stream"
 import { claimIdempotencyKey, getIdempotencyStore } from "./idempotency"
 import { getValkey } from "./valkey"
 import { cacheKeys } from "./cache-keys"
-import { K8sCredentialError } from "./k8s-client"
+import { K8sCredentialError, K8S_POLICY } from "./k8s-client"
+import { fetchWithPolicy } from "./http-client"
 import type { LiveEventIngest, LiveEventType, LiveSeverity } from "@/types/live"
 import type { EventResource } from "@/types/event-envelope"
 
@@ -135,7 +136,8 @@ function toIngest(ev: K8sEvent): LiveEventIngest | null {
 }
 
 async function listLatestEvent(apiServer: string, signal?: AbortSignal): Promise<{ resourceVersion: string; items: K8sEvent[] }> {
-  const res = await fetch(`${apiServer}/api/v1/events?limit=1`, { headers: headers(apiServer), signal })
+  // D-OUTBOUND-378: the one-shot list is a plain request; watchOnce below stays a raw fetch (long-lived stream).
+  const res = await fetchWithPolicy(`${apiServer}/api/v1/events?limit=1`, { headers: headers(apiServer) }, { ...K8S_POLICY, signal })
   if (!res.ok) {
     // Rotated/expired token — drop the cache so the next retry (outer loop's
     // backoff in startLiveK8sInformer) re-reads the projected token file.

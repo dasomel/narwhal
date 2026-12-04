@@ -4,7 +4,8 @@ import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { cacheGetWithMeta, cacheSet } from "@/lib/valkey"
 import { getCluster, resolveClusterCredentials, clusterCacheKey, DEFAULT_CLUSTER_ID } from "@/lib/cluster-registry"
 import { isValidClusterId } from "@/types/cluster"
-import { K8sClusterContextError } from "@/lib/k8s-client"
+import { K8sClusterContextError, K8S_POLICY } from "@/lib/k8s-client"
+import { fetchWithPolicy, readJsonWithPolicy } from "@/lib/http-client"
 import { getEffectiveScope, namespaceVisible, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
@@ -48,15 +49,20 @@ export interface ClusterInfra {
 const LEGACY_API_SERVER_FALLBACK = "https://192.168.56.100:6443"
 
 async function k8sFetch<T>(apiServer: string, token: string, path: string): Promise<T> {
-  const res = await fetch(`${apiServer}${path}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
+  // D-OUTBOUND-378: this call had no timeout; K8S_POLICY (no retry) + the 10s default now bounds it.
+  const res = await fetchWithPolicy(
+    `${apiServer}${path}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
     },
-    cache: "no-store",
-  })
+    K8S_POLICY,
+  )
   if (!res.ok) throw new Error(`K8s API ${res.status}: ${path}`)
-  return res.json() as Promise<T>
+  return readJsonWithPolicy<T>(res)
 }
 
 // portal#52: this route resolves a per-request cluster's credentials (portal#21),

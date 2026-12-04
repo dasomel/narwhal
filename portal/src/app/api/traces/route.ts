@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { getDependencyUrl } from "@/lib/config"
+import { fetchWithPolicy, readJsonWithPolicy } from "@/lib/http-client"
 import { namespaceVisible, requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
 import { buildServiceNamespaceMap, hasServiceInScope } from "@/lib/service-namespace"
 import { TRACES_WINDOW_LIMIT } from "@/lib/traces"
@@ -315,13 +316,15 @@ export async function GET(req: Request) {
 
     // D-TRACES-LIMIT: 100 traces so per-operation p50/p95 in the Traces tab mean something
     // (20 gave 1-3 samples per operation). Cost: larger cached payload; escape hatch: lower it.
-    const res = await fetch(
+    // D-OUTBOUND-378: same 5s budget as before, single attempt (a cached, user-polled read).
+    const res = await fetchWithPolicy(
       `${tempoUrl()}/api/search?q=${encodeURIComponent(query)}&limit=${TRACES_WINDOW_LIMIT}`,
-      { signal: AbortSignal.timeout(5000) },
+      {},
+      { timeoutMs: 5000, retry: false },
     )
     if (!res.ok) return withScopeHeader(NextResponse.json([]), scope)
 
-    const data = await res.json() as { traces?: TempoSearchTrace[] }
+    const data = await readJsonWithPolicy<{ traces?: TempoSearchTrace[] }>(res)
     if (scope.all) {
       const entries = (data.traces ?? []).map(projectAdminTrace)
       await cacheSet(cacheKey, entries, cacheTtl("traces"))

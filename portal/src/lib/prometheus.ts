@@ -646,6 +646,9 @@ export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Pr
   return metrics
 }
 
+type NodeItem = { status: { conditions: Array<{ type: string; status: string }> } }
+type PodItem = { status: { phase: string } }
+
 /**
  * Fallback node/pod counts from the K8s API directly — used when
  * kube-state-metrics is unavailable or empty.
@@ -656,17 +659,19 @@ async function k8sCountsFallback(): Promise<{
 } | null> {
   try {
     const apiServer = getK8sApiServer()
+    // D-OUTBOUND-378: was unbounded; full-cluster lists get a 30s budget, single attempt.
+    const listPolicy = { ...PROM_POLICY, timeoutMs: 30_000 }
     const [nodesRes, podsRes] = await Promise.all([
-      fetch(`${apiServer}/api/v1/nodes`, { next: { revalidate: 10 } }),
-      fetch(`${apiServer}/api/v1/pods`, { next: { revalidate: 10 } }),
+      fetchWithPolicy(`${apiServer}/api/v1/nodes`, { next: { revalidate: 10 } }, listPolicy),
+      fetchWithPolicy(`${apiServer}/api/v1/pods`, { next: { revalidate: 10 } }, listPolicy),
     ])
     if (!nodesRes.ok || !podsRes.ok) return null
-    const [nodes, pods] = await Promise.all([nodesRes.json(), podsRes.json()])
-    const nodeItems: Array<{ status: { conditions: Array<{ type: string; status: string }> } }> = nodes.items ?? []
+    const [nodes, pods] = await Promise.all([readJsonWithPolicy<{ items?: NodeItem[] }>(nodesRes), readJsonWithPolicy<{ items?: PodItem[] }>(podsRes)])
+    const nodeItems: NodeItem[] = nodes.items ?? []
     const ready = nodeItems.filter((n) =>
       n.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True")
     ).length
-    const podItems: Array<{ status: { phase: string } }> = pods.items ?? []
+    const podItems: PodItem[] = pods.items ?? []
     const running = podItems.filter((p) => p.status?.phase === "Running").length
     return {
       nodes: { total: nodeItems.length, ready },

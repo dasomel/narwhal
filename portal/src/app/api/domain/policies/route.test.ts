@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
 import type { KyvernoPolicy } from "@/lib/k8s-client"
+import { loadSchema, validateAgainst } from "@/lib/domain/contract-schema.testutil"
 
 // 376-S1 contract (portal/docs/domain-api-policy-permissions.md): auth required;
 // non-admins see only namespaced policies in their scope; no raw Kyverno field;
@@ -65,7 +66,31 @@ beforeEach(() => {
   })
 })
 
+const policiesSchema = loadSchema("domain-policies")
+
 describe("GET /api/domain/policies", () => {
+  it("serves bodies that validate against the root schema (fixture, live, cache hit, empty inventory, 503)", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    expect(validateAgainst(policiesSchema, await (await get("?fixture=true")).json())).toEqual([])
+    expect(validateAgainst(policiesSchema, await (await get()).json())).toEqual([])
+    const hit = await (await get()).json()
+    expect(hit.freshness.source).toBe("cache")
+    expect(validateAgainst(policiesSchema, hit)).toEqual([])
+
+    vi.mocked(getKyvernoPolicies).mockResolvedValue([])
+    store.clear()
+    expect(validateAgainst(policiesSchema, await (await get()).json())).toEqual([])
+
+    vi.mocked(requireEffectiveScope).mockRejectedValue(new Error("k8s down"))
+    const res = await get()
+    expect(res.status).toBe(503)
+    const body = await res.json()
+    expect(validateAgainst(policiesSchema, body)).toEqual([])
+    expect(body.capability.status).toBe("unavailable")
+    expect(body.degraded).toBe(true)
+    expect(body.items).toEqual([])
+  })
+
   it("401s without a session and 403s a caller with no effective scope", async () => {
     vi.mocked(auth).mockResolvedValue(null as never)
     expect((await get()).status).toBe(401)
@@ -180,6 +205,16 @@ describe("GET /api/domain/policies", () => {
   it("echoes X-Correlation-Id", async () => {
     const res = await GET(new NextRequest("http://localhost/api/domain/policies", { headers: { "x-correlation-id": "corr-9" } }))
     expect((await res.json()).correlationId).toBe("corr-9")
+  })
+
+  it.each([
+    ["over-long", "a".repeat(129)],
+    ["inner whitespace", "corr 1"],
+  ])("replaces a %s X-Correlation-Id with a generated one", async (_label, value) => {
+    const res = await GET(new NextRequest("http://localhost/api/domain/policies", { headers: { "x-correlation-id": value } }))
+    const { correlationId } = await res.json()
+    expect(correlationId).not.toBe(value)
+    expect(correlationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
   })
 })
 

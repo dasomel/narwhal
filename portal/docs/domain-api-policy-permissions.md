@@ -3,8 +3,7 @@
 Additive read routes under `/api/domain/*` (issue #376). The legacy routes
 (`/api/settings/policies`, `/api/settings/effective-permissions`) are unchanged. The contract
 source of truth is the TypeScript projection plus the shared envelope in
-`src/lib/domain/envelope.ts`; a root JSON schema for these two routes is a follow-up, not part of
-this slice.
+`src/lib/domain/envelope.ts`, pinned by root JSON Schemas (see "Contract schemas" below).
 
 ## Shared envelope
 
@@ -53,9 +52,42 @@ The caller's own authorization chain, projected from `/api/settings/effective-pe
 - Own chain only; there is no user parameter.
 - Auth only, no access gate: a caller with no scope gets capability `partial` and an empty view,
   which is the "why is my portal empty" diagnosis (`D1`, `route.ts`).
-- Item (`id: "self"`): `identity`, `claimStatus`, `fellBackToGuest`, `mappedTeams`, `namespaces`
+- Item (`id: "self"`): `identity` (an empty `role` is reported as `guest`, `D-DOMAIN-ROLE-GUEST`, `permissions-read.ts`), `claimStatus`, `fellBackToGuest`, `mappedTeams`, `namespaces`
   (with `via`/`owner`), `allNamespaces`, `argocdProjects`. The legacy `configured` block and raw
   `claims.groups` are not projected (`D1`, `permissions-read.ts`).
 - Failure: a non-ok wrapped response is never parsed as permissions. 401/403 pass through; any other
   failure or a throw is a typed `unavailable` envelope, no items, HTTP 503 (`D4`, `route.ts`).
 - Not cached (`D2`, `route.ts`): the body is bound to the caller's identity.
+
+## Contract schemas
+
+- `../../schemas/domain-policies-1.0.schema.json` (`$id`
+  `https://dasomel.github.io/narwhal/schemas/domain-policies-1.0.schema.json`) and
+  `../../schemas/domain-permissions-1.0.schema.json` (`$id`
+  `https://dasomel.github.io/narwhal/schemas/domain-permissions-1.0.schema.json`), JSON Schema
+  2020-12, describe the envelope above plus `PolicyDomainObject` / `PermissionDomainObject`. Every
+  object is closed (`D-DOMAIN-SCHEMA-STRICT`), so a newly emitted field must be added to the schema
+  in the same change.
+- `D-DOMAIN-SCHEMA-ENVELOPE-DUP`: the shared envelope definitions are duplicated in both schemas
+  rather than `$ref`-ed from a third file, because the strict validators resolve only same-file
+  `#/$defs` refs. R454 compares both copies to each other and to `envelope.ts`. Escape hatch:
+  extract `schemas/domain-envelope-1.0.schema.json` once the validators support cross-file `$ref`.
+- `D-DOMAIN-SCHEMA-UNAVAILABLE`: the typed `unavailable` envelope (HTTP 503 on a failure; policies also returns it with HTTP 200 for an empty inventory) has the success shape
+  (`capability.status: "unavailable"`, `degraded: true`, `items: []`). The validators' keyword
+  subset has no conditionals, so that coupling is pinned by the golden unavailable examples and the
+  route tests, not by the schema.
+- Golden examples (`../../schemas/examples/domain-{policies,permissions}-1.0.{supported,partial,unavailable}.response.json`)
+  are hand-written. The policies route does not emit `partial` today (its capability is `supported`
+  or `unavailable`); the `partial` example documents the envelope vocabulary. The permissions route
+  emits `partial` for a caller with no effective scope.
+- **Vitest**: `src/lib/domain/envelope-schema.test.ts` validates the golden files and the fixture
+  projections (the supported fixture envelope equals its golden file) and rejects a mutated
+  `schemaVersion`, a missing required field, an unknown field, a wrong enum and a wrong type; the two
+  route tests validate real bodies (fixture, live, cache hit, empty inventory / no scope, 503). The
+  validator is `contract-schema.testutil.ts` (`D-DOMAIN-SCHEMA-VALIDATOR`).
+- **R454** (`scripts/test/lib/check-domain-policy-permissions-contract.py`, in
+  `regression-check-kakao.sh`): pins `$id`/version, validates the golden files, and compares the
+  schemas' required fields, properties, field types/nullability and enums with the TS types;
+  `--mutation-verify` runs 78 mutations. It also pins array element types (`items` must be the TS
+  element's primitive type or a `$ref` to its definition) and a fixed table of `minimum`/`minLength`
+  constraints TS cannot express (`D-DOMAIN-CONSTRAINTS`).

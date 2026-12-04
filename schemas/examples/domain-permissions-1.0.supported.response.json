@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "freshness": {
+    "asOf": "2026-12-04T00:00:00.000Z",
+    "source": "fixture",
+    "cacheAgeSeconds": null
+  },
+  "capability": {
+    "status": "supported",
+    "source": "fixture"
+  },
+  "degraded": false,
+  "items": [
+    {
+      "id": "self",
+      "identity": {
+        "name": "Fixture Developer",
+        "email": "fixture-dev@example.invalid",
+        "role": "developer"
+      },
+      "claimStatus": "ok",
+      "fellBackToGuest": false,
+      "mappedTeams": [
+        "fixture-team-a"
+      ],
+      "namespaces": [
+        {
+          "name": "fixture-team-a",
+          "via": "label",
+          "owner": "fixture-team-a"
+        }
+      ],
+      "allNamespaces": false,
+      "argocdProjects": [
+        "fixture-team-a"
+      ]
+    }
+  ]
+}

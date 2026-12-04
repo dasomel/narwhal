@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "freshness": {
+    "asOf": "2026-12-04T00:00:00.000Z",
+    "source": "live-probe",
+    "cacheAgeSeconds": null
+  },
+  "capability": {
+    "status": "partial",
+    "source": "live-probe",
+    "detail": "caller has no effective scope"
+  },
+  "degraded": true,
+  "items": [
+    {
+      "id": "self",
+      "identity": {
+        "name": "Fixture Guest",
+        "email": null,
+        "role": "guest"
+      },
+      "claimStatus": "no_groups",
+      "fellBackToGuest": true,
+      "mappedTeams": [],
+      "namespaces": [],
+      "allNamespaces": false,
+      "argocdProjects": []
+    }
+  ]
+}

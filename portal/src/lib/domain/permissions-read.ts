@@ -9,6 +9,11 @@
  * only the caller's own resolved chain. Cost: the settings page keeps using the
  * legacy route for the "configured" diagnosis. Escape hatch: a cluster-admin-only
  * projection if the domain API ever needs it.
+ *
+ * D-DOMAIN-ROLE-GUEST: an empty role is meaningless, so the projection reports it as
+ * "guest" (the legacy route already defaults a missing role to "guest"); the schema
+ * keeps role minLength 1 (pinned by R454). Cost: an empty string never reaches a
+ * consumer. Escape hatch: drop minLength from the schema and this fallback together.
  */
 import type { EffectivePermissions } from "@/app/api/settings/effective-permissions/route"
 
@@ -26,7 +31,7 @@ export interface PermissionDomainObject {
 export function projectPermissionDomain(p: EffectivePermissions): PermissionDomainObject {
   return {
     id: "self",
-    identity: { name: p.identity.name, email: p.identity.email, role: p.identity.role },
+    identity: { name: p.identity.name, email: p.identity.email, role: p.identity.role || "guest" },
     claimStatus: p.claims.groupClaimStatus,
     fellBackToGuest: p.claims.fellBackToGuest,
     mappedTeams: [...p.claims.mappedTeams],

@@ -3715,11 +3715,14 @@ PYEOF'
   check R448 "Narwhal->Portal capability parity matrix JSON/MD valid and synced with advisory PR checklist; 12 mutations rejected (#369)" \
     python3 scripts/test/lib/check-portal-capability-matrix.py --mutation-verify
   # R450 (#376-S3): root JSON Schema for the Cluster/Fleet domain pilot is pinned (id/version), validates the golden example and equals the Portal TS types' required fields, field types and enums.
-  check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example; 33 mutations rejected (#376-S3)" \
+  check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example, array element types; 35 mutations rejected (#376-S3)" \
     python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify
   # R455 (#376): root JSON Schema for GET /api/domain/services is pinned (id/version), validates its golden examples (supported, partial, unavailable) and equals the Portal TS types' required fields, field types/nullability, array element refs, $ref targets and enums.
   check R455 "Service domain contract schema pinned to portal TS types and golden examples, array element refs, JSON-ref targets, nullable lastDeploy and exact pinned constraints; 102 mutations rejected (#376)" \
     python3 scripts/test/lib/check-domain-services-contract.py --mutation-verify
+  # R454 (#376): root JSON Schemas for GET /api/domain/policies and /api/domain/permissions are pinned (id/version), validate their golden examples (supported, partial, unavailable) and equal the Portal TS types' required fields, field types/nullability and enums.
+  check R454 "Policy/Permissions domain contract schemas pinned to portal TS types and golden examples, array element types and pinned constraints; 78 mutations rejected (#376)" \
+    python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify
   # R452 (#128, D-AMBIENT-CILIUM-COMPAT): Cilium kubeProxyReplacement/socketLB.hostNamespaceOnly/cni.exclusive/routing explicit with installer-overlay parity, ambient profile + istio-cni, HBONE 15008 allow per ambient default-deny namespace (NetworkPolicy and Cilium policy), namespace universe derived from gitops/ and scripts/ with exactly one inventory row each, and a counted row for every workload-level istio.io/dataplane-mode=none opt-out in docs/common/ambient-cilium-baseline.md.
   check R452 "Ambient/Cilium coexistence baseline pinned (socketLB, cni.exclusive, KPR, routing and tunnel parity, routing-guard flag, ambient profile + label, HBONE 15008 per default-deny ns incl. Cilium policies, repo-derived namespace inventory with one row each, workload opt-out rows); 37 mutations rejected (#128)" \
     python3 scripts/test/lib/check-ambient-cilium-baseline.py --mutation-verify

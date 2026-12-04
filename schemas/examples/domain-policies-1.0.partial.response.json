@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "correlationId": "fixture-correlation",
+  "freshness": {
+    "asOf": "2026-12-04T00:00:00.000Z",
+    "source": "live-probe",
+    "cacheAgeSeconds": null
+  },
+  "capability": {
+    "status": "partial",
+    "source": "live-probe",
+    "detail": "illustrative example, the policies route does not emit partial today: policy inventory is incomplete"
+  },
+  "degraded": true,
+  "items": [
+    {
+      "id": "cluster/fixture-require-labels",
+      "name": "fixture-require-labels",
+      "scope": "cluster",
+      "namespace": null,
+      "enforcement": "Enforce",
+      "ready": true,
+      "state": "unknown",
+      "ruleCount": 1,
+      "title": "Require labels",
+      "description": "Fixture cluster baseline policy.",
+      "category": "Best Practices",
+      "severity": "medium",
+      "resource": {
+        "cluster": "primary",
+        "kind": "ClusterPolicy",
+        "name": "fixture-require-labels"
+      }
+    }
+  ]
+}

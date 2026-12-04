@@ -142,5 +142,5 @@ of any Narwhal Management API server; routes are additive: they are added alongs
   Portal dependency.
 - **R450** (`scripts/test/lib/check-domain-cluster-contract.py`, in `regression-check-kakao.sh`):
   statically pins `$id`/version, validates the golden file, and compares the schema's required
-  fields, properties and enums with the TS interfaces and unions; `--mutation-verify` runs 28
-  mutations.
+  fields, properties, array element types and enums with the TS interfaces and unions;
+  `--mutation-verify` runs 35 mutations.

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getRoutes, toggleRoute } from "@/lib/apisix-client"
+import { getRoutes, toggleRoute, ApisixCredentialError } from "@/lib/apisix-client"
 import { requireAdmin } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { cacheGet, cacheSet } from "@/lib/valkey"
@@ -21,6 +21,10 @@ export async function GET() {
   }
   catch (err) {
     console.error("GET /api/settings/routes error:", err)
+    // D-382-6: a credential failure is a 503 `{ error, reason }`, not a generic 500.
+    if (err instanceof ApisixCredentialError) {
+      return NextResponse.json({ error: "APISIX credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }
@@ -38,6 +42,9 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true })
   } catch (err) {
     console.error("PATCH /api/settings/routes error:", err)
+    if (err instanceof ApisixCredentialError) {
+      return NextResponse.json({ error: "APISIX credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }

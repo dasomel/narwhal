@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { setUserActive } from "@/lib/keycloak-client"
+import { setUserActive, KeycloakCredentialError } from "@/lib/keycloak-client"
 import { requireAdmin } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { assertUuid, ValidationError, toValidationErrorBody } from "@/lib/validation"
@@ -36,6 +36,9 @@ export async function PATCH(
     return NextResponse.json({ ok: true })
   } catch (err) {
     console.error("PATCH /api/settings/users/[pk] error:", err)
+    if (err instanceof KeycloakCredentialError) {
+      return NextResponse.json({ error: "Keycloak admin credential unavailable", reason: err.reason }, { status: 503 })
+    }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }

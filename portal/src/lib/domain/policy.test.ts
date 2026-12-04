@@ -205,3 +205,28 @@ describe("policy state classification", () => {
     }
   })
 })
+
+describe("driftUnchecked option (D-DRIFT-UNCHECKED)", () => {
+  const noDrift = { ...observation, driftedFromGit: null }
+
+  it("keeps null drift as incomplete evidence by default", () => {
+    expect(classifyPolicyState(noDrift, now, namespace)).toBe("unknown")
+    expect(classifyPolicyState(noDrift, now, namespace, { driftUnchecked: false })).toBe("unknown")
+  })
+
+  it("when the caller declares drift unchecked, null drift is not drifted and the rest of the precedence holds", () => {
+    const opts = { driftUnchecked: true }
+    expect(classifyPolicyState(noDrift, now, namespace, opts)).toBe("enforced")
+    expect(classifyPolicyState({ ...noDrift, validationFailureAction: "Audit" }, now, namespace, opts)).toBe("audit")
+    expect(classifyPolicyState({ ...noDrift, violationCount: 2 }, now, namespace, opts)).toBe("violating")
+    expect(classifyPolicyState({ ...noDrift, ready: false }, now, namespace, opts)).toBe("not-ready")
+    expect(classifyPolicyState({ ...noDrift, exception }, now, namespace, opts)).toBe("exception")
+  })
+
+  it("does not relax any other validation: null violation count or a non-boolean drift stays unknown", () => {
+    const opts = { driftUnchecked: true }
+    expect(classifyPolicyState({ ...noDrift, violationCount: null }, now, namespace, opts)).toBe("unknown")
+    expect(classifyPolicyState(malformedObservation({ ...noDrift, driftedFromGit: "no" }), now, namespace, opts)).toBe("unknown")
+    expect(classifyPolicyState(malformedObservation({ ...noDrift, driftedFromGit: undefined }), now, namespace, opts)).toBe("unknown")
+  })
+})

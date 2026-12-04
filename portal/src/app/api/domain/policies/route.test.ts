@@ -13,6 +13,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => ({
   K8sClusterContextError: (await importOriginal<typeof import("@/lib/k8s-client")>()).K8sClusterContextError,
   K8sReaderUnavailableError: (await importOriginal<typeof import("@/lib/k8s-client")>()).K8sReaderUnavailableError,
   getKyvernoPolicies: vi.fn(),
+  getKyvernoPolicyEvidence: vi.fn(),
 }))
 vi.mock("@/lib/scope", () => ({
   requireEffectiveScope: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock("@/lib/scope", () => ({
 
 const { auth } = await import("@/lib/auth")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
-const { getKyvernoPolicies } = await import("@/lib/k8s-client")
+const { getKyvernoPolicies, getKyvernoPolicyEvidence, K8sReaderUnavailableError } = await import("@/lib/k8s-client")
 const { requireEffectiveScope } = await import("@/lib/scope")
 const { GET } = await import("./route")
 const { scopeFingerprint } = await import("@/lib/role-filter")
@@ -52,6 +53,19 @@ function raw(name: string, namespace: string | null): KyvernoPolicy {
 
 const INVENTORY = [raw("baseline", null), raw("team-a-pol", "team-a"), raw("team-b-pol", "team-b")]
 
+// #365: baseline has 1 failing Pod in team-a and 1 in team-b (the sample must not cross tenants); team-a-pol is clean.
+const EVIDENCE = {
+  reports: [
+    { metadata: { namespace: "team-a" }, results: [
+      { policy: "baseline", rule: "r1", result: "fail", resources: [{ kind: "Pod", namespace: "team-a", name: "a-pod" }, { kind: "Pod", namespace: "team-b", name: "b-pod" }] },
+      { policy: "team-a/team-a-pol", rule: "r1", result: "pass" },
+      { policy: "team-b/team-b-pol", rule: "r1", result: "fail", resources: [{ kind: "Pod", namespace: "team-b", name: "b2" }] },
+    ] },
+  ],
+  exceptions: [],
+  truncated: false,
+}
+
 const adminScope = { all: true, namespaces: new Set<string>(), fingerprint: "fp-admin" }
 const teamAScope = { all: false, namespaces: new Set(["team-a"]), fingerprint: "fp-team-a" }
 const teamBScope = { all: false, namespaces: new Set(["team-b"]), fingerprint: "fp-team-b" }
@@ -65,6 +79,7 @@ beforeEach(() => {
   vi.mocked(auth).mockResolvedValue({ groups: ["developer"], teams: ["team-a"], user: { role: "developer" } } as never)
   vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: teamAScope } as never)
   vi.mocked(getKyvernoPolicies).mockResolvedValue(INVENTORY)
+  vi.mocked(getKyvernoPolicyEvidence).mockResolvedValue(EVIDENCE)
   vi.mocked(cacheGet).mockImplementation(async (k: string) => store.get(k) ?? null)
   vi.mocked(cacheSet).mockImplementation(async (k: string, v: unknown) => {
     store.set(k, v)
@@ -122,12 +137,14 @@ describe("GET /api/domain/policies", () => {
   it("leaks no raw Kubernetes/Kyverno field or value", async () => {
     vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
     const text = JSON.stringify(await (await get()).json())
-    for (const forbidden of ["specSha256", "excludeNamespaces", "matchKinds", "excludeKinds", "rules\"", "background", "hasOverrides", "effectiveEnforcement", "secret-rule-message", "tenant-b-hidden", "deadbeef"]) {
+    for (const forbidden of ["specSha256", "excludeNamespaces", "matchKinds", "excludeKinds", "background", "hasOverrides", "effectiveEnforcement", "secret-rule-message", "tenant-b-hidden", "deadbeef"]) {
       expect(text).not.toContain(forbidden)
     }
+    // #365: evidence.rules is per-rule result counts (names only); no rule body/message field may appear.
+    expect(text).not.toContain('"validate"')
     const body = JSON.parse(text)
     expect(Object.keys(body.items[1]).sort()).toEqual(
-      ["category", "description", "enforcement", "id", "name", "namespace", "ready", "resource", "ruleCount", "scope", "severity", "state", "title"],
+      ["category", "description", "enforcement", "evidence", "id", "name", "namespace", "ready", "resource", "ruleCount", "scope", "severity", "state", "title"],
     )
   })
 
@@ -163,6 +180,68 @@ describe("GET /api/domain/policies", () => {
     expect(body.degraded).toBe(true)
     expect(body.items).toEqual([])
     expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("projects violation evidence and state from PolicyReports (admin sees the cluster baseline as violating)", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    const body = await (await get()).json()
+    expect(validateAgainst(policiesSchema, body)).toEqual([])
+    const byId = Object.fromEntries(body.items.map((i: { id: string }) => [i.id, i]))
+    expect(byId["cluster/baseline"]).toMatchObject({ state: "violating", evidence: { status: "collected", fail: 1 } })
+    expect(byId["team-a/team-a-pol"]).toMatchObject({ state: "enforced", evidence: { status: "collected", pass: 1, fail: 0 } })
+    expect(body.capability).toEqual({ status: "supported", source: "live-probe" })
+  })
+
+  it("never shows another tenant's sampled resource to a team caller", async () => {
+    vi.mocked(getKyvernoPolicyEvidence).mockResolvedValue({
+      ...EVIDENCE,
+      reports: [{ metadata: { namespace: "team-a" }, results: [{ policy: "team-a/team-a-pol", rule: "r", result: "fail", resources: [{ kind: "Pod", namespace: "team-b", name: "leak" }, { kind: "Pod", namespace: "team-a", name: "mine" }] }] }],
+    })
+    const text = JSON.stringify(await (await get()).json())
+    expect(text).toContain("mine")
+    expect(text).not.toContain("leak")
+  })
+
+  it("an unavailable evidence reader is a partial 200 with null counts and state unknown, not zero violations, and is not cached", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    vi.mocked(getKyvernoPolicyEvidence).mockRejectedValue(new K8sReaderUnavailableError("getKyvernoPolicyEvidence", "primary", 403))
+    const res = await get()
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(validateAgainst(policiesSchema, body)).toEqual([])
+    expect(body.capability.status).toBe("partial")
+    expect(body.degraded).toBe(true)
+    expect(body.items.length).toBe(3)
+    for (const item of body.items) {
+      expect(item.state).toBe("unknown")
+      expect(item.evidence).toMatchObject({ status: "unavailable", fail: null, pass: null })
+    }
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("a not-installed PolicyReport API is partial with status not-installed and unknown state", async () => {
+    vi.mocked(requireEffectiveScope).mockResolvedValue({ scope: adminScope } as never)
+    vi.mocked(getKyvernoPolicyEvidence).mockResolvedValue({ reports: null, exceptions: [], truncated: false })
+    const body = await (await get()).json()
+    expect(body.capability.status).toBe("partial")
+    expect(body.capability.detail).toContain("not installed")
+    for (const item of body.items) expect(item).toMatchObject({ state: "unknown", evidence: { status: "not-installed", fail: null } })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("a truncated evidence list is partial and not cached", async () => {
+    vi.mocked(getKyvernoPolicyEvidence).mockResolvedValue({ ...EVIDENCE, truncated: true })
+    const body = await (await get()).json()
+    expect(body.capability.status).toBe("partial")
+    expect(body.items[0].evidence.status).toBe("incomplete")
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("an unexpected evidence error is the typed unavailable 503, not a swallowed zero", async () => {
+    vi.mocked(getKyvernoPolicyEvidence).mockRejectedValue(new Error("boom"))
+    const res = await get()
+    expect(res.status).toBe(503)
+    expect((await res.json()).items).toEqual([])
   })
 
   it("?fixture=true needs no cluster or cache and is stamped fixture", async () => {

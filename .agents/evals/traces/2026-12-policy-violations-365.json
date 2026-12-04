@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-policy-violations-365-20261204",
+  "task": "Project Kyverno PolicyReport/ClusterPolicyReport violations and PolicyException objects into the policy domain view (#365); no live application.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-policy-violations-365.json",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "portal/CHANGELOG-ko.md",
+      "portal/CHANGELOG.md",
+      "portal/docs/domain-api-policy-permissions.md",
+      "portal/src/app/api/cluster-reads-s4.multicluster.test.ts",
+      "portal/src/app/api/domain/policies/route.test.ts",
+      "portal/src/app/api/domain/policies/route.ts",
+      "portal/src/lib/domain/policy-evidence.test.ts",
+      "portal/src/lib/domain/policy-evidence.ts",
+      "portal/src/lib/domain/policy-read.test.ts",
+      "portal/src/lib/domain/policy-read.ts",
+      "portal/src/lib/domain/policy.test.ts",
+      "portal/src/lib/domain/policy.ts",
+      "portal/src/lib/k8s-client.policy-evidence.test.ts",
+      "portal/src/lib/k8s-client.ts",
+      "schemas/domain-policies-1.0.schema.json",
+      "schemas/examples/domain-policies-1.0.partial.response.json",
+      "schemas/examples/domain-policies-1.0.supported.response.json",
+      "scripts/test/lib/check-domain-policy-permissions-contract.py",
+      "scripts/test/lib/check-portal-kisa-live-controls.py",
+      "scripts/test/lib/check-portal-replicasets-rbac.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "D-EVIDENCE-PARTIAL, D-EXCEPTION-ANNOTATIONS, D-DRIFT-UNCHECKED; list-only RBAC widening on clusterpolicyreports and policyexceptions; GitOps drift detection left open; no live application."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the change /api/domain/policies passed violationCount null so every item was state unknown; an own test caught a cluster policy being classified against namespace empty string, hiding an active exception."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added PolicyReport aggregation with a 10-item kind/namespace/name sample, default-deny PolicyException evaluation, a cluster-aware evidence reader (unavailable throws, absent group is not-installed, capped list is truncated) and the additive evidence field with schema, goldens and R454/R378/R397 pins."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Offline only: vitest, tsc and static seam checks; NOT applied to a live cluster.",
+      "evidence": [
+        "test:pnpm exec vitest run -> 226 files, 3610 passed, 1 todo",
+        "test:pnpm exec tsc --noEmit -> PASS",
+        "test:python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify -> PASS (89 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-replicasets-rbac.py --mutation-verify -> PASS (35 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-kisa-live-controls.py --mutation-verify -> PASS (79 mutations rejected)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Repository changes verified offline; the portal image pin and live RBAC rollout are not done."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete in repo scope; UI table and GitOps drift remain open."
+    }
+  ]
+}

@@ -68,17 +68,29 @@ export function evaluatePolicyException(
   return { active: true, reason: "ok" }
 }
 
+export interface ClassifyPolicyOptions {
+  /**
+   * D-DRIFT-UNCHECKED: a caller that does not collect GitOps drift yet may pass
+   * driftedFromGit null and say so here; null is then treated as "not drifted".
+   * Default (unset) keeps D2: null drift is incomplete evidence and answers "unknown".
+   * Cost: a state computed this way says nothing about drift, so the caller must
+   * surface that. Escape hatch: drop the option once drift evidence is collected.
+   */
+  driftUnchecked?: boolean
+}
+
 export function classifyPolicyState(
   obs: PolicyObservation,
   now: Date,
   targetNamespace: string,
+  options: ClassifyPolicyOptions = {},
 ): PolicyState {
   // D1: Unknown outranks not-ready for an unrecognised action because the enforcement mode cannot be trusted; revise the mode contract to relax this.
   // D2: Validate before precedence; incomplete evidence costs availability. Relax only with a revised observation contract.
   if (
     !obs ||
     typeof obs.ready !== "boolean" ||
-    typeof obs.driftedFromGit !== "boolean" ||
+    (typeof obs.driftedFromGit !== "boolean" && !(options.driftUnchecked === true && obs.driftedFromGit === null)) ||
     typeof obs.violationCount !== "number" ||
     !Number.isInteger(obs.violationCount) ||
     obs.violationCount < 0 ||

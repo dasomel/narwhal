@@ -26,6 +26,14 @@
  * which already carries the cluster id (scopeFingerprint), so entries are per cluster and the
  * default key is unchanged. Cost: the isolation rests on the fingerprint, so the multicluster
  * test pins it. Escape hatch: a `domainPoliciesForCluster` builder if the fingerprint changes.
+ *
+ * D-EVIDENCE-PARTIAL (#365): violation/exception evidence (getKyvernoPolicyEvidence) is read after the
+ * inventory. If that reader fails (K8sReaderUnavailableError, e.g. the SA lacks the new list verbs
+ * during a rollout) the policies are still served with evidence null and state "unknown" (never zero
+ * violations), capability "partial" and nothing cached. Same for a not-installed PolicyReport API and a
+ * truncated list. Only an inventory failure is the 503 unavailable envelope. Cost: a broken evidence read
+ * is a degraded 200, not a 503; `degraded` and capability.detail say so. Escape hatch: rethrow here.
+ * The evidence is additive (`items[].evidence`); the existing fields are unchanged.
  */
 import { NextRequest, NextResponse } from "next/server"
 import { resolveCorrelationId } from "@/lib/operation-context"
@@ -33,7 +41,7 @@ import { auth } from "@/lib/auth"
 import { requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
-import { getKyvernoPolicies } from "@/lib/k8s-client"
+import { getKyvernoPolicies, getKyvernoPolicyEvidence, K8sReaderUnavailableError, type KyvernoPolicyEvidenceSource } from "@/lib/k8s-client"
 import { clusterContextErrorResponse, clusterTail, parseClusterId } from "@/lib/cluster-request"
 import { buildDomainEnvelope, deriveDomainCapability } from "@/lib/domain/envelope"
 import {
@@ -97,9 +105,28 @@ export async function GET(request: NextRequest) {
       return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items: [], capability, correlationId, now })), scope)
     }
 
-    const items = projectPoliciesForScope(inventory, scope, now)
-    await cacheSet(key, { items, cachedAt: now.toISOString() } satisfies CachedPolicies, cacheTtl("domainPolicies"))
-    const capability = deriveDomainCapability({ applicable: true, reachable: true, complete: true, source: "live-probe" })
+    let source: KyvernoPolicyEvidenceSource | null = null
+    let evidenceDetail: string | undefined
+    try {
+      source = await getKyvernoPolicyEvidence(...clusterTail(clusterId))
+      if (source.reports === null) evidenceDetail = "PolicyReport API not installed; violation evidence unavailable"
+      else if (source.truncated) evidenceDetail = "policy evidence list truncated; violation counts may be incomplete"
+    } catch (err) {
+      if (!(err instanceof K8sReaderUnavailableError)) throw err
+      evidenceDetail = "policy violation evidence could not be read"
+    }
+
+    const items = projectPoliciesForScope(inventory, scope, now, source)
+    const capability = deriveDomainCapability({
+      applicable: true,
+      reachable: true,
+      complete: evidenceDetail === undefined,
+      source: "live-probe",
+      detail: evidenceDetail,
+    })
+    if (evidenceDetail === undefined) {
+      await cacheSet(key, { items, cachedAt: now.toISOString() } satisfies CachedPolicies, cacheTtl("domainPolicies"))
+    }
     return withScopeHeader(NextResponse.json(buildDomainEnvelope({ items, capability, correlationId, now })), scope)
   } catch (err) {
     const mapped = clusterContextErrorResponse(err, clusterId)

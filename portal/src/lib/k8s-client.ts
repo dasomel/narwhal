@@ -14,6 +14,7 @@ export type { Localized, MaybeLocalized } from "./i18n-utils"
 export { pick } from "./i18n-utils"
 
 import type { MaybeLocalized } from "./i18n-utils"
+import type { RawPolicyException, RawPolicyReport } from "./domain/policy-evidence"
 import type { Locale } from "./i18n"
 
 // Kubernetes callers were single-shot before #48; 401 refresh and 410 list restart remain the only retries, so don't retry into APF throttling.
@@ -1187,6 +1188,40 @@ export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPol
   } catch (err) {
     console.warn("[k8s] Kyverno policies fetch failed:", (err as Error).message)
     return readerFailure(err, "getKyvernoPolicies", clusterId)
+  }
+}
+
+// #365: violation/exception evidence for the policy domain view. Cluster-aware like getKyvernoPolicies.
+// D-EVIDENCE-READER (#365): a failed read throws K8sReaderUnavailableError (never []/zero violations);
+// only a PROVEN-absent API group (emptyIfNotInstalled) is "not installed": reports -> null, exceptions -> [].
+// A truncated list (page cap) is reported, not hidden, so counts are never presented as complete.
+// Not cached here: the route caches the projected, scope-filtered result. Cost: one extra read per
+// uncached request. Escape hatch: add a cache key as for getKyvernoPolicies.
+export interface KyvernoPolicyEvidenceSource {
+  /** null = the wgpolicyk8s.io API group is not installed (violation evidence does not exist). */
+  reports: RawPolicyReport[] | null
+  exceptions: RawPolicyException[]
+  truncated: boolean
+}
+
+export async function getKyvernoPolicyEvidence(clusterId?: string): Promise<KyvernoPolicyEvidenceSource> {
+  await assertClusterResolvable(clusterId)
+  const list = <T>(path: string) => listBounded<T>(path, { clusterId, maxPages: CLUSTER_WIDE_POD_MAX_PAGES })
+  try {
+    const [nsReports, clusterReports, exceptions] = await Promise.all([
+      emptyIfNotInstalled("wgpolicyk8s.io", list<RawPolicyReport>("/apis/wgpolicyk8s.io/v1alpha2/policyreports"), clusterId),
+      emptyIfNotInstalled("wgpolicyk8s.io", list<RawPolicyReport>("/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports"), clusterId),
+      emptyIfNotInstalled("kyverno.io", list<RawPolicyException>("/apis/kyverno.io/v2/policyexceptions"), clusterId),
+    ])
+    const lists = [nsReports, clusterReports, exceptions]
+    return {
+      reports: "notInstalled" in nsReports && "notInstalled" in clusterReports ? null : [...nsReports.items, ...clusterReports.items],
+      exceptions: exceptions.items,
+      truncated: lists.some((l) => "truncated" in l && l.truncated === true),
+    }
+  } catch (err) {
+    console.warn("[k8s] Kyverno policy evidence fetch failed:", (err as Error).message)
+    return readerFailure(err, "getKyvernoPolicyEvidence", clusterId)
   }
 }
 

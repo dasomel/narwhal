@@ -139,6 +139,7 @@
         "enforcement",
         "ready",
         "state",
+        "evidence",
         "ruleCount",
         "title",
         "description",
@@ -190,6 +191,9 @@
             "unknown"
           ]
         },
+        "evidence": {
+          "$ref": "#/$defs/PolicyEvidenceDomain"
+        },
         "ruleCount": {
           "type": "integer",
           "minimum": 0
@@ -220,6 +224,164 @@
         },
         "resource": {
           "$ref": "#/$defs/EventResource"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PolicyRuleEvidence": {
+      "type": "object",
+      "required": [
+        "name",
+        "pass",
+        "fail",
+        "warn",
+        "error",
+        "skip"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "PolicyViolationSample": {
+      "type": "object",
+      "required": [
+        "kind",
+        "namespace",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "PolicyEvidenceDomain": {
+      "description": "#365 per-policy violation and exception evidence (portal/src/lib/domain/policy-read.ts). D-EVIDENCE-FLAT: always an object with nullable counts (null = not collected, never zero; status says why) because the validators support no anyOf/oneOf. sample is bounded (VIOLATION_SAMPLE_LIMIT in policy-evidence.ts, 10) and carries kind/namespace/name only.",
+      "type": "object",
+      "required": [
+        "status",
+        "driftChecked",
+        "pass",
+        "fail",
+        "warn",
+        "error",
+        "skip",
+        "rules",
+        "sample",
+        "sampleTruncated",
+        "exceptionsTotal",
+        "exceptionsActive"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "collected",
+            "incomplete",
+            "not-installed",
+            "unavailable"
+          ]
+        },
+        "driftChecked": {
+          "type": "boolean"
+        },
+        "pass": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "fail": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "warn": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "error": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "skip": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PolicyRuleEvidence"
+          }
+        },
+        "sample": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PolicyViolationSample"
+          }
+        },
+        "sampleTruncated": {
+          "type": "boolean"
+        },
+        "exceptionsTotal": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "exceptionsActive": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
         }
       },
       "additionalProperties": false

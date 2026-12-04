@@ -38,10 +38,26 @@ Kyverno policy inventory, filtered to the caller's effective scope.
 - Failure: a scope-lookup, cache or inventory error returns a typed envelope with capability
   `unavailable`, no items, HTTP 503 (auth failures keep 401/403).
 - Item: `id`, `name`, `scope`, `namespace`, `enforcement` (`Enforce|Audit|Mixed|Disabled|unknown`),
-  `ready`, `state`, `ruleCount`, `title`, `description`, `category`, `severity`, `resource`. No rule
-  bodies, match/exclude blocks, excluded namespaces or spec digests.
-- `state` is `unknown` until a PolicyReport/Git-drift source is wired (`D1`, `policy-read.ts`).
-- Cache: `domain:policies:v1:{scopeFingerprint}`, 30 s; an unavailable result is never cached.
+  `ready`, `state`, `evidence`, `ruleCount`, `title`, `description`, `category`, `severity`,
+  `resource`. No rule bodies, match/exclude blocks, excluded namespaces or spec digests.
+- `evidence` (#365, additive): `status` (`collected|incomplete|not-installed|unavailable`),
+  `driftChecked` (always `false`: GitOps drift is not collected yet, so `state` never reads `drifted`
+  and `enforced`/`audit` mean "no violations seen", not "matches Git"), result counts
+  `pass|fail|warn|error|skip` (null = not collected, never zero), per-rule counts `rules`, a bounded
+  `sample` of failing resources (`kind`, `namespace`, `name` only; at most 10, `sampleTruncated`
+  says more exist) and `exceptionsTotal`/`exceptionsActive`. Counts come from Kyverno
+  `PolicyReport`/`ClusterPolicyReport` (`wgpolicyk8s.io/v1alpha2`); `violating` means `fail + error > 0`.
+- Exceptions are Kyverno `PolicyException` (`kyverno.io/v2`) evaluated default-deny by
+  `evaluatePolicyException`. Owner, reason, expiry and approver are read from the annotations
+  `narwhal.io/exception-{owner,reason,expires-at,approved-by}`; an exception without them is counted
+  but never active (`D-EXCEPTION-ANNOTATIONS`, `policy-evidence.ts`).
+- `state` is `unknown` when evidence is not `collected` (reader failed, API not installed, or a
+  list was truncated with zero seen failures; `D1`, `D-EVIDENCE-TRUNCATED`, `policy-read.ts`).
+- Evidence failure (`D-EVIDENCE-PARTIAL`, `route.ts`): the policies are still served with capability
+  `partial`, `evidence.status` `unavailable`/`not-installed`/`incomplete`, null counts and state
+  `unknown`, and nothing is cached. Needs the narwhal-portal ClusterRole list verbs on
+  `clusterpolicyreports` and `policyexceptions` (`narwhal-portal-k8s.yaml`, R378/R397).
+- Cache: `domain:policies:v1:{scopeFingerprint}`, 30 s; an unavailable or partial result is never cached.
 - Capability: `unavailable` when no policy data comes back (Kyverno absent or unreadable are not
   distinguishable at the k8s client seam, `D2`, `route.ts`).
 

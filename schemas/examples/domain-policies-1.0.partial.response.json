@@ -31,6 +31,20 @@
         "cluster": "primary",
         "kind": "ClusterPolicy",
         "name": "fixture-require-labels"
+      },
+      "evidence": {
+        "status": "unavailable",
+        "driftChecked": false,
+        "pass": null,
+        "fail": null,
+        "warn": null,
+        "error": null,
+        "skip": null,
+        "rules": [],
+        "sample": [],
+        "sampleTruncated": false,
+        "exceptionsTotal": null,
+        "exceptionsActive": null
       }
     }
   ]

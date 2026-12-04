@@ -216,6 +216,8 @@ interface ParsedException {
   narrowed: boolean
   /** rule names this exception lists for the policy; globbed names are dropped (never counted as cover). */
   ruleNames: Set<string>
+  /** D-EXCEPTION-RULE-TARGET: some entry for this policy lists no ruleNames, i.e. targets all of its rules. */
+  allRules: boolean
 }
 
 const hasGlob = (n: string) => n.includes("*") || n.includes("?")
@@ -248,7 +250,7 @@ function isNarrowed(raw: RawPolicyException): boolean {
     present(f.subjects) || present(f.roles) || present(f.clusterRoles))
 }
 
-function parseException(raw: RawPolicyException, ruleNames: Set<string>): ParsedException {
+function parseException(raw: RawPolicyException, ruleNames: Set<string>, allRules: boolean): ParsedException {
   const ann = raw.metadata?.annotations ?? {}
   const scope = matchScope(raw)
   return {
@@ -256,6 +258,7 @@ function parseException(raw: RawPolicyException, ruleNames: Set<string>): Parsed
     unsafe: "unsafe" in scope ? scope.unsafe : null,
     narrowed: isNarrowed(raw),
     ruleNames,
+    allRules,
     exception: {
       owner: ann[EXCEPTION_ANNOTATIONS.owner] ?? "",
       reason: ann[EXCEPTION_ANNOTATIONS.reason] ?? "",
@@ -291,7 +294,7 @@ export function evaluateExceptionsForPolicy(
     const entries = (raw.spec?.exceptions ?? []).filter((e) => (policy.namespace ? e.policyName === `${policy.namespace}/${policy.name}` : e.policyName === policy.name))
     if (entries.length === 0) continue
     const ruleNames = new Set(entries.flatMap((e) => e.ruleNames ?? []).filter((n) => typeof n === "string" && n !== "" && !hasGlob(n)))
-    parsed.push(parseException(raw, ruleNames))
+    parsed.push(parseException(raw, ruleNames, entries.some((e) => !e.ruleNames || e.ruleNames.length === 0)))
   }
   const candidates = (p: ParsedException) =>
     p.unsafe ? [] : (policy.namespace ? p.exception.scope.namespaces.filter((n) => n === policy.namespace) : p.exception.scope.namespaces)
@@ -312,7 +315,12 @@ export function evaluateExceptionsForPolicy(
       if (!ok) { covered = false; break }
     }
   }
-  const rep = truncated ? undefined : activeAny[0]
+  // D-EXCEPTION-RULE-TARGET: `exception` state needs an active safe exception that targets a rule this policy actually has
+  // (exact ruleNames match, or no ruleNames = all rules). Reason: an exception for an unrelated rule must not relabel a
+  // clean policy. Cost: a policy whose spec rules are unknown never reads `exception` via explicit ruleNames. Escape hatch: drop the filter.
+  const known = new Set(policy.ruleNames ?? [])
+  const targets = (p: ParsedException) => p.allRules || [...p.ruleNames].some((n) => known.has(n))
+  const rep = truncated ? undefined : activeAny.find(targets)
   const repNs = rep ? candidates(rep).find((ns) => activeIn(rep, ns)) : undefined
   return {
     exceptions: {

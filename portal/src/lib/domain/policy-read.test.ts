@@ -42,7 +42,7 @@ describe("projectPoliciesForScope with violation/exception evidence", () => {
     policy("enforce-clean", null, "Enforce"),
     policy("audit-clean", null, "Audit"),
     policy("has-fails", null, "Enforce"),
-    policy("excepted", null, "Enforce"),
+    { ...policy("excepted", null, "Enforce"), rules: [{ name: "r" }] } as unknown as KyvernoPolicy,
     policy("expired-exc", null, "Enforce"),
     policy("team-a-pol", "team-a", "Audit"),
   ]
@@ -76,7 +76,7 @@ describe("projectPoliciesForScope with violation/exception evidence", () => {
     })
     expect(m["cluster/has-fails"].evidence!.sample.map((s) => s.name)).toEqual(["p1", "p2"])
     expect(m["cluster/enforce-clean"].evidence).toMatchObject({ pass: 1, fail: 0 })
-    expect(m["cluster/excepted"].evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 1, exceptionsCovered: false })
+    expect(m["cluster/excepted"].evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 1, exceptionsCovered: true })
     expect(m["cluster/expired-exc"].evidence).toMatchObject({ exceptionsTotal: 1, exceptionsActive: 0 })
   })
 
@@ -128,6 +128,13 @@ describe("projectPoliciesForScope with violation/exception evidence", () => {
       const item = one([exc(scoped)], ["r"], admin, exempted)
       expect(item.state).toBe("exception")
       expect(item.evidence).toMatchObject({ fail: 0, skip: 1, exceptionsActive: 1, exceptionsCovered: true, exceptionsEnforcementVerified: false })
+    })
+
+    it("D-EXCEPTION-RULE-TARGET: zero violations and an active exception for a rule the policy lacks keeps the normal enforced state", () => {
+      const other = { exceptions: [{ policyName: "excepted", ruleNames: ["not-a-rule"] }], match: { any: [{ resources: { namespaces: ["team-a"] } }] } }
+      const item = one([exc(other)], ["r"], admin, exempted)
+      expect(item.state).toBe("enforced")
+      expect(item.evidence).toMatchObject({ exceptionsActive: 1 })
     })
 
     it("a full-cover safe exception plus a fail result is violating: an exception never masks a violation", () => {

@@ -125,6 +125,7 @@ export function projectPolicyDomain(
     pass: null, fail: null, warn: null, error: null, skip: null,
     rules: [], sample: [], sampleTruncated: false, exceptionsTotal: null, exceptionsActive: null,
     exceptionsUnsafe: null, exceptionsUnsafeReasons: [], exceptionsCovered: null,
+    exceptionsEnforcementVerified: false,
   }
   let violationCount: number | null = null
   let exception = null

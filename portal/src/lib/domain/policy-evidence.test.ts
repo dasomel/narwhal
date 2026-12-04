@@ -113,6 +113,15 @@ describe("evaluateExceptionsForPolicy (default deny)", () => {
     expect(r.activeException?.namespace).toBe("team-a")
   })
 
+  it("D-EXCEPTION-RULE-TARGET: an active exception for a rule the policy does not have is no activeException; no ruleNames means all rules", () => {
+    const other = exceptionIn("team-a", FULL, { exceptions: [entry("require-labels", ["other-rule"])], match: matchNs("team-a") })
+    const r = evaluateExceptionsForPolicy(cluster, [other], now)
+    expect(r.exceptions).toMatchObject({ total: 1, active: 1 })
+    expect(r.activeException).toBeNull()
+    const all = exceptionIn("team-a", FULL, { exceptions: [{ policyName: "require-labels" }], match: matchNs("team-a") })
+    expect(evaluateExceptionsForPolicy(cluster, [other, all], now).activeException?.namespace).toBe("team-a")
+  })
+
   it.each([
     ["no annotations at all", {}],
     ["missing approver", { ...FULL, [EXCEPTION_ANNOTATIONS.approvedBy]: "" }],

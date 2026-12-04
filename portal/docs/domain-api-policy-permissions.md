@@ -78,8 +78,11 @@ Kyverno policy inventory, filtered to the caller's effective scope.
   object. It is display metadata, not proof of approval.
 - `exceptionsTotal` for a non-admin counts only exceptions in the caller's own namespaces; cluster-admin sees
   the full count (`D-EXCEPTION-COUNT-SCOPE`).
-- `state` is `unknown` when evidence is not `collected` (reader failed, API not installed, or a
-  list was truncated with zero seen failures; `D1`, `D-EVIDENCE-TRUNCATED`, `policy-read.ts`).
+- `state` is `unknown` when the evidence read failed or the API is not installed (null counts), or when a
+  truncated read saw zero failures (numeric lower bounds, `incomplete`); a truncated read that saw failures is
+  `violating` (`D1`, `D-EVIDENCE-TRUNCATED`, `policy-read.ts`). With zero violations, `exception` also needs an
+  active safe exception that targets one of the policy's rules (exact `ruleNames` match, or no `ruleNames`;
+  `D-EXCEPTION-RULE-TARGET`).
 - Evidence failure (`D-EVIDENCE-PARTIAL`, `route.ts`): the policies are still served with capability
   `partial`, `evidence.status` `unavailable`/`not-installed`/`incomplete` and, unless the list was only
   truncated, null counts and state `unknown`. A truncated list is flagged `evidence.status` `incomplete` and its counts are numeric lower bounds

@@ -38,7 +38,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "D-EVIDENCE-PARTIAL, D-EXCEPTION-ANNOTATIONS, D-DRIFT-UNCHECKED; list-only RBAC widening on clusterpolicyreports and policyexceptions; GitOps drift detection left open; no live application. Review round (Opus FAIL) fixes: D-EXCEPTION-SCOPE (unsafe scopes never active), D-EXCEPTION-TARGET (cover all rules/namespaces), D-EXCEPTION-NAME, D-REPORT-SOURCE, D-EXCEPTION-COUNT-SCOPE, D-EVIDENCE-OPTIONAL, D-PARTIAL-CACHE (10 s). Second review (Opus FAIL) fixes: D-EXCEPTION-TARGET rewritten (an exception never masks a reported violation), D-EXCEPTION-NARROWING, D-EXCEPTION-GATE (exceptionsEnforcementVerified always false; Kyverno chart gate left disabled and unchanged), D-EXCEPTION-APPROVER (self-asserted)."
+      "summary": "D-EVIDENCE-PARTIAL, D-EXCEPTION-ANNOTATIONS, D-DRIFT-UNCHECKED; list-only RBAC widening on clusterpolicyreports and policyexceptions; GitOps drift detection left open; no live application. Review round (Opus FAIL) fixes: D-EXCEPTION-SCOPE (unsafe scopes never active), D-EXCEPTION-TARGET (cover all rules/namespaces), D-EXCEPTION-NAME, D-REPORT-SOURCE, D-EXCEPTION-COUNT-SCOPE, D-EVIDENCE-OPTIONAL, D-PARTIAL-CACHE (10 s). Second review (Opus FAIL) fixes: D-EXCEPTION-TARGET rewritten (an exception never masks a reported violation), D-EXCEPTION-NARROWING, D-EXCEPTION-GATE (exceptionsEnforcementVerified always false; Kyverno chart gate left disabled and unchanged), D-EXCEPTION-APPROVER (self-asserted). Third round: D-EXCEPTION-RULE-TARGET (exception state needs an active safe exception that targets a rule of the policy), reader-unavailable test no longer asserts on generated timestamps/ids, goldens carry exceptionsEnforcementVerified false."
     },
     {
       "id": "e2",
@@ -56,7 +56,7 @@
       "status": "passed",
       "scope": "Offline only: vitest, tsc and static seam checks; NOT applied to a live cluster.",
       "evidence": [
-        "test:pnpm exec vitest run -> 226 files, 3653 passed, 1 todo",
+        "test:pnpm exec vitest run -> 226 files, 3655 passed, 1 todo",
         "test:pnpm exec tsc --noEmit -> PASS",
         "test:python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify -> PASS (94 mutations rejected)",
         "test:python3 scripts/test/lib/check-portal-replicasets-rbac.py --mutation-verify -> PASS (35 mutations rejected)",
@@ -64,6 +64,7 @@
         "test:python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify -> PASS (35 mutations rejected)",
         "test:python3 scripts/test/lib/check-portal-evidence-precedence.py --mutation-verify -> PASS (13 mutations rejected)",
         "test:unsafe-scope fix temporarily reverted to the own-namespace fallback -> 9 vitest cases failed (cluster-wide, wildcard x4, any-OR, 3 read-level); restored -> 769 passed",
+        "test:D-EXCEPTION-RULE-TARGET filter temporarily reverted (first active exception used regardless of rule) -> 3 vitest cases failed (evidence unit, read-level enforced state, partial-rule); restored -> 3655 passed",
         "test:exception-mask fix temporarily reverted (exception handed to classifier regardless of violation count, classifier guard removed) -> 6 vitest cases failed (full-cover plus fail, error, partial-rule, other-namespace, bare policyName, classifier precedence); restored -> 3653 passed"
       ]
     },

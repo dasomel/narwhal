@@ -314,7 +314,10 @@ describe("GET /api/domain/policies", () => {
     const body = await res.json()
     expect(body.capability.status).toBe("unavailable")
     expect(body.items).toEqual([])
-    expect(JSON.stringify(body)).not.toContain("403")
+    // generatedAt, freshness.asOf and correlationId are generated values that can contain "403" (e.g. ms .403); assert on the rest only.
+    const { generatedAt: _g, correlationId: _c, freshness: { asOf: _a, ...freshness }, ...others } = body
+    const rest = { ...others, freshness }
+    expect(JSON.stringify(rest)).not.toContain("403")
     expect(cacheSet).not.toHaveBeenCalled()
   })
 

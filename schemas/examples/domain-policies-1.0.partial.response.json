@@ -47,7 +47,8 @@
         "exceptionsActive": null,
         "exceptionsUnsafe": null,
         "exceptionsUnsafeReasons": [],
-        "exceptionsCovered": null
+        "exceptionsCovered": null,
+        "exceptionsEnforcementVerified": false
       }
     }
   ]

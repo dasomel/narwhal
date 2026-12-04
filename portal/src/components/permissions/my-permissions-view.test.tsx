@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 
 vi.mock("@tanstack/react-query", () => ({ useQuery: vi.fn() }))
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { email: "me@example.com" } } }) }))
 vi.mock("@/lib/i18n-client", () => ({ useT: () => (key: string) => key }))
 vi.mock("@/components/ui/data-state", () => ({
   DataState: ({ state }: { state: string }) => <div data-state={state} />,
@@ -73,6 +74,12 @@ describe("MyPermissionsView", () => {
     const html = render({ data: envelope("unavailable") })
     expect(html).toContain('data-state="unavailable"')
     expect(html).not.toContain("perm.chainTitle")
+  })
+
+  it("scopes the react-query key to the signed-in user", () => {
+    render({ isLoading: true })
+    const opts = vi.mocked(useQuery).mock.calls[0][0] as { queryKey: unknown[] }
+    expect(opts.queryKey).toEqual(["my-permissions", "me@example.com"])
   })
 
   it("shows loading and error states", () => {

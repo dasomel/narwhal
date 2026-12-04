@@ -45,7 +45,8 @@ describe("Nav", () => {
     }
   })
 
-  it.each(["cluster-admin", "developer", "viewer", "guest"])("links the account card to My permissions for %s", (role) => {
+  // Guests never reach the nav: requireDashboardAccess redirects them to /access-denied.
+  it.each(["cluster-admin", "developer", "viewer"])("links the account card to My permissions for %s", (role) => {
     session.user.role = role
     expect(renderToString(<Nav />)).toContain('href="/me/permissions"')
   })

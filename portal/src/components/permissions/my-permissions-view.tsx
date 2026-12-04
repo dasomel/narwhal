@@ -1,5 +1,6 @@
 "use client"
 import { useQuery } from "@tanstack/react-query"
+import { useSession } from "next-auth/react"
 import { Card } from "@/components/ui/card"
 import { DataState } from "@/components/ui/data-state"
 import { PermissionChain } from "@/components/permissions/permission-chain"
@@ -21,17 +22,22 @@ async function fetchMyPermissions(signal: AbortSignal): Promise<Envelope> {
   return (await res.json()) as Envelope
 }
 
-export function MyPermissionsView() {
+// `embedded` renders inside a page that already owns the h1 (/access-denied).
+export function MyPermissionsView({ embedded = false }: { embedded?: boolean }) {
   const t = useT()
+  const { data: session } = useSession()
+  // The key is user-scoped so one tab never serves another user's cached chain.
+  const userKey = session?.user?.email ?? session?.user?.name ?? "anonymous"
+  const Heading = embedded ? "h2" : "h1"
   const { data, isLoading, isError, refetch } = useQuery<Envelope>({
-    queryKey: ["my-permissions"],
+    queryKey: ["my-permissions", userKey],
     queryFn: ({ signal }) => fetchMyPermissions(signal),
   })
 
   const retry = () => { void refetch() }
   const header = (
     <div>
-      <h1 className="text-2xl font-bold text-foreground">{t("myPerm.title")}</h1>
+      <Heading className={embedded ? "text-lg font-semibold text-foreground" : "text-2xl font-bold text-foreground"}>{t("myPerm.title")}</Heading>
       <p className="text-sm text-muted-foreground mt-1">{t("myPerm.subtitle")}</p>
     </div>
   )

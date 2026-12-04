@@ -115,7 +115,7 @@
       "id": "multicluster-control-plane",
       "domain": "cluster-fleet",
       "narwhalCapability": "Multi-cluster identity (CLUSTER_ID) and least-privilege 24h TokenRequest credential export",
-      "portalSurface": "cluster-registry.ts, /api/settings/clusters, ?cluster_id= on /api/cluster, /api/domain/clusters, /api/architecture, /api/namespaces and the /api/k8s read routes (pods, events, resource)",
+      "portalSurface": "cluster-registry.ts, /api/settings/clusters, ?cluster_id= on /api/cluster, /api/domain/clusters, /api/architecture, /api/namespaces, the /api/k8s read routes (pods, events, resource), GET /api/settings/certs, GET /api/settings/policies, GET /api/governance/rbac and GET /api/domain/policies",
       "status": "partial",
       "evidencePaths": [
         "docs/common/multicluster-control-plane.md",
@@ -126,14 +126,15 @@
         "portal/src/app/api/settings/clusters/route.ts",
         "portal/src/app/api/cluster/route.ts",
         "portal/src/lib/cluster-request.ts",
-        "portal/src/app/api/k8s/k8s-reads.multicluster.test.ts"
+        "portal/src/app/api/k8s/k8s-reads.multicluster.test.ts",
+        "portal/src/app/api/cluster-reads-s4.multicluster.test.ts"
       ],
       "relatedIssues": [
         "#360",
         "dasomel/narwhal-portal#21"
       ],
       "seamChecks": [],
-      "gaps": "argocd.ts and prometheus.ts remain single global URLs (central-vs-per-cluster fleet topology undecided), so /api/architecture on a non-default cluster resolves from that cluster's own workloads only; the ~50 other k8s-client.ts readers and the remaining /api routes still read the primary cluster; mutating routes (including /api/namespaces POST) and dr/restore-preflight and storage/pvc-expansion-preflight stay primary-only; no cluster-selection UI."
+      "gaps": "argocd.ts and prometheus.ts remain single global URLs (central-vs-per-cluster fleet topology undecided), so /api/architecture on a non-default cluster resolves from that cluster's own workloads only; the remaining k8s-client.ts readers and the remaining /api routes still read the primary cluster; mutating routes (including /api/namespaces POST) and dr/restore-preflight and storage/pvc-expansion-preflight stay primary-only; no cluster-selection UI."
     },
     {
       "id": "fleet-health-rollout-decommission",

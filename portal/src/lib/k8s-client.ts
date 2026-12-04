@@ -608,13 +608,18 @@ export interface RbacBinding {
   subjects: Array<{ kind: string; name: string; namespace?: string }>
 }
 
-export async function getRbacBindings(): Promise<RbacBinding[]> {
-  const cached = await cacheGet<RbacBinding[]>(cacheKeys.k8sRbac())
+// 360-S4: `clusterId` (absent = DEFAULT_CLUSTER_ID, unchanged) selects the cluster; it is resolved
+// BEFORE the cache read so an unknown/unconfigured cluster is a typed 400/503, never a stale hit.
+export async function getRbacBindings(clusterId?: string): Promise<RbacBinding[]> {
+  await assertClusterResolvable(clusterId)
+  const cacheKey = isDefaultCluster(clusterId) ? cacheKeys.k8sRbac() : cacheKeys.k8sRbacForCluster(clusterId as string)
+  const cacheName = isDefaultCluster(clusterId) ? "k8sRbac" : "k8sRbacForCluster"
+  const cached = await cacheGet<RbacBinding[]>(cacheKey)
   if (cached) return cached
   try {
     const [cluster, namespaced] = await Promise.allSettled([
-      listBounded<{ metadata: { name: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"),
-      listBounded<{ metadata: { name: string; namespace: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/rolebindings"),
+      listBounded<{ metadata: { name: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", { clusterId }),
+      listBounded<{ metadata: { name: string; namespace: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/rolebindings", { clusterId }),
     ])
     const bindings: RbacBinding[] = []
     if (cluster.status === "fulfilled") {
@@ -629,9 +634,10 @@ export async function getRbacBindings(): Promise<RbacBinding[]> {
         bindings.push({ name: i.metadata.name, namespace: i.metadata.namespace, scope: "namespace", roleRef: i.roleRef, subjects: i.subjects ?? [] })
       }
     }
-    await cacheSet(cacheKeys.k8sRbac(), bindings, cacheTtl("k8sRbac"))
+    await cacheSet(cacheKey, bindings, cacheTtl(cacheName))
     return bindings
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] RBAC fetch failed:", (err as Error).message)
     return []
   }
@@ -847,16 +853,21 @@ function mapCertificate(item: RawCertificate): Certificate {
   }
 }
 
-export async function getCertificates(): Promise<Certificate[]> {
-  const cached = await cacheGet<Certificate[]>(cacheKeys.k8sCerts())
+// 360-S4: `clusterId` as on getRbacBindings (resolved before the cache read; default unchanged).
+export async function getCertificates(clusterId?: string): Promise<Certificate[]> {
+  await assertClusterResolvable(clusterId)
+  const cacheKey = isDefaultCluster(clusterId) ? cacheKeys.k8sCerts() : cacheKeys.k8sCertsForCluster(clusterId as string)
+  const cacheName = isDefaultCluster(clusterId) ? "k8sCerts" : "k8sCertsForCluster"
+  const cached = await cacheGet<Certificate[]>(cacheKey)
   if (cached) return cached
 
   try {
-    const data = await k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates")
+    const data = await k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId)
     const certs = data.items.map(mapCertificate)
-    await cacheSet(cacheKeys.k8sCerts(), certs, cacheTtl("k8sCerts"))
+    await cacheSet(cacheKey, certs, cacheTtl(cacheName))
     return certs
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Certificates fetch failed:", (err as Error).message)
     return []
   }
@@ -1086,23 +1097,28 @@ export function mapPolicy(item: PolicyItem, scope: "cluster" | "namespace"): Kyv
   }
 }
 
-export async function getKyvernoPolicies(): Promise<KyvernoPolicy[]> {
-  const cached = await cacheGet<KyvernoPolicy[]>(cacheKeys.k8sKyverno())
+// 360-S4: `clusterId` as on getRbacBindings (resolved before the cache read; default unchanged).
+export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPolicy[]> {
+  await assertClusterResolvable(clusterId)
+  const cacheKey = isDefaultCluster(clusterId) ? cacheKeys.k8sKyverno() : cacheKeys.k8sKyvernoForCluster(clusterId as string)
+  const cacheName = isDefaultCluster(clusterId) ? "k8sKyverno" : "k8sKyvernoForCluster"
+  const cached = await cacheGet<KyvernoPolicy[]>(cacheKey)
   if (cached) return cached
 
   try {
     const [cluster, namespaced] = await Promise.allSettled([
-      k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies"),
-      k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies"),
+      k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId),
+      k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId),
     ])
 
     const policies: KyvernoPolicy[] = [
       ...(cluster.status === "fulfilled" ? cluster.value.items.map((i) => mapPolicy(i, "cluster")) : []),
       ...(namespaced.status === "fulfilled" ? namespaced.value.items.map((i) => mapPolicy(i, "namespace")) : []),
     ]
-    await cacheSet(cacheKeys.k8sKyverno(), policies, cacheTtl("k8sKyverno"))
+    await cacheSet(cacheKey, policies, cacheTtl(cacheName))
     return policies
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Kyverno policies fetch failed:", (err as Error).message)
     return []
   }
@@ -2338,10 +2354,11 @@ export interface K8sRole {
   rules?: K8sPolicyRule[]
 }
 
-export async function getClusterRoles(): Promise<K8sClusterRole[]> {
+export async function getClusterRoles(clusterId?: string): Promise<K8sClusterRole[]> {
+  await assertClusterResolvable(clusterId)
   try {
     const { items, truncated } = await listBounded<{ metadata: { name: string }; rules?: K8sPolicyRule[] }>(
-      "/apis/rbac.authorization.k8s.io/v1/clusterroles"
+      "/apis/rbac.authorization.k8s.io/v1/clusterroles", { clusterId }
     )
     if (truncated) console.warn("[k8s] ClusterRoles list truncated — some roles are missing")
     return items.map((i) => ({
@@ -2349,8 +2366,10 @@ export async function getClusterRoles(): Promise<K8sClusterRole[]> {
       rules: i.rules,
     }))
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] ClusterRoles fetch failed:", (err as Error).message)
-    if (process.env.NODE_ENV === "development") {
+    // The dev fixture stands in for the local cluster only; never present it as another cluster's roles.
+    if (isDefaultCluster(clusterId) && process.env.NODE_ENV === "development") {
       return [
         {
           name: "cluster-admin",
@@ -2388,10 +2407,11 @@ export async function getClusterRoles(): Promise<K8sClusterRole[]> {
   }
 }
 
-export async function getRoles(): Promise<K8sRole[]> {
+export async function getRoles(clusterId?: string): Promise<K8sRole[]> {
+  await assertClusterResolvable(clusterId)
   try {
     const { items, truncated } = await listBounded<{ metadata: { name: string; namespace: string }; rules?: K8sPolicyRule[] }>(
-      "/apis/rbac.authorization.k8s.io/v1/roles"
+      "/apis/rbac.authorization.k8s.io/v1/roles", { clusterId }
     )
     if (truncated) console.warn("[k8s] Roles list truncated — some roles are missing")
     return items.map((i) => ({
@@ -2400,8 +2420,10 @@ export async function getRoles(): Promise<K8sRole[]> {
       rules: i.rules,
     }))
   } catch (err) {
+    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Roles fetch failed:", (err as Error).message)
-    if (process.env.NODE_ENV === "development") {
+    // The dev fixture stands in for the local cluster only; never present it as another cluster's roles.
+    if (isDefaultCluster(clusterId) && process.env.NODE_ENV === "development") {
       return [
         {
           name: "namespace-editor",

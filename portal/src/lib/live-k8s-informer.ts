@@ -18,6 +18,7 @@ import { K8sCredentialError, K8S_POLICY } from "./k8s-client"
 import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import type { LiveEventIngest, LiveEventType, LiveSeverity } from "@/types/live"
 import type { EventResource } from "@/types/event-envelope"
+import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
 
 function needsBearerToken(apiServer: string): boolean {
   return apiServer.startsWith("https://")
@@ -86,7 +87,9 @@ function headers(apiServer: string): Record<string, string> {
   return h
 }
 
-function toIngest(ev: K8sEvent): LiveEventIngest | null {
+// D-379-CLUSTER-STAMP: clusterId is a parameter, not a module global, so a future
+// per-cluster informer passes its own. Today the singleton stamps DEFAULT_CLUSTER_ID.
+function toIngest(ev: K8sEvent, clusterId: string): LiveEventIngest | null {
   const reason = ev.reason ?? ""
   const isWarning = ev.type === "Warning"
   if (!isWarning && !NORMAL_REASON_ALLOW.has(reason)) return null
@@ -129,6 +132,7 @@ function toIngest(ev: K8sEvent): LiveEventIngest | null {
     description: (ev.message ?? "").slice(0, 500),
     resource,
     visibility: io.namespace ? "namespace" : "cluster",
+    cluster_id: clusterId,
     source_event_id: ev.metadata?.uid && ev.metadata?.resourceVersion
       ? `${ev.metadata.uid}:${ev.metadata.resourceVersion}`
       : undefined,
@@ -156,8 +160,8 @@ async function getLatestResourceVersion(apiServer: string, signal?: AbortSignal)
   return (await listLatestEvent(apiServer, signal)).resourceVersion
 }
 
-async function ingestK8sEvent(ev: K8sEvent): Promise<void> {
-  const ingest = toIngest(ev)
+async function ingestK8sEvent(ev: K8sEvent, clusterId: string): Promise<void> {
+  const ingest = toIngest(ev, clusterId)
   if (!ingest) return
   if (ingest.source_event_id) {
     const claimed = await claimIdempotencyKey(
@@ -176,7 +180,7 @@ async function ingestK8sEvent(ev: K8sEvent): Promise<void> {
 
 /** Resync a complete bounded paginated snapshot before advancing the watch.
  * Partial snapshots fail/retry visibly rather than silently skipping events. */
-async function resyncAfterGone(apiServer: string, signal?: AbortSignal): Promise<string> {
+async function resyncAfterGone(apiServer: string, clusterId: string, signal?: AbortSignal): Promise<string> {
   let snapshot
   try {
     snapshot = await listEventsForResync(apiServer, headers(apiServer), signal)
@@ -186,13 +190,13 @@ async function resyncAfterGone(apiServer: string, signal?: AbortSignal): Promise
   }
   const { resourceVersion, items } = snapshot
   for (const item of items) {
-    await ingestK8sEvent(item)
+    await ingestK8sEvent(item, clusterId)
   }
   return resourceVersion
 }
 
 /** Runs one watch connection; returns the last-seen resourceVersion when it ends. */
-async function watchOnce(apiServer: string, resourceVersion: string, signal?: AbortSignal): Promise<string> {
+async function watchOnce(apiServer: string, resourceVersion: string, clusterId: string, signal?: AbortSignal): Promise<string> {
   const url =
     `${apiServer}/api/v1/events` +
     `?watch=1&resourceVersion=${encodeURIComponent(resourceVersion)}&timeoutSeconds=300`
@@ -240,7 +244,7 @@ async function watchOnce(apiServer: string, resourceVersion: string, signal?: Ab
           // /api/events/ingest dedups on — so an event delivered both via this
           // informer and via the ingest webhook (or via both watch and a 410
           // relist) is deduped against the other, not just against itself.
-          if (evt.type === "ADDED") await ingestK8sEvent(obj)
+          if (evt.type === "ADDED") await ingestK8sEvent(obj, clusterId)
         } catch {
           // malformed line — skip
         }
@@ -339,12 +343,12 @@ export function startLiveK8sInformer(): void {
       try {
         if (rv === "0") {
           rv = resyncDueTo410
-            ? await resyncAfterGone(apiServer, watchController.signal)
+            ? await resyncAfterGone(apiServer, DEFAULT_CLUSTER_ID, watchController.signal)
             : await getLatestResourceVersion(apiServer, watchController.signal)
           resyncDueTo410 = false
         }
         if (signal.aborted || watchController.signal.aborted) break
-        rv = await watchOnce(apiServer, rv, watchController.signal)
+        rv = await watchOnce(apiServer, rv, DEFAULT_CLUSTER_ID, watchController.signal)
         if (!signal.aborted) informerMetrics.reconnects++
         backoff = 1000 // clean cycle — reset backoff
       } catch (e) {

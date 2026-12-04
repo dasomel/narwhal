@@ -41,7 +41,8 @@ export async function getWorkloadSnapshot(clusterId?: string): Promise<WorkloadS
   const kinds = ["Deployment", "StatefulSet", "DaemonSet"] as const
   const results = await Promise.allSettled([
     ...["deployments", "statefulsets", "daemonsets"].map((resource) => listBounded<Resource>(`/apis/apps/v1/${resource}`, opts)),
-    listBounded<Resource>("/api/v1/pods", { ...opts, maxPages: 40 }),
+    // D-LIST-PAGE-378: 100 pages x 200 = 20,000 pods, the same ceiling as 40 x 500.
+    listBounded<Resource>("/api/v1/pods", { ...opts, maxPages: 100 }),
   ])
   results.forEach((result, index) => {
     if (result.status !== "fulfilled") return

@@ -549,6 +549,44 @@ describe("Prometheus Telemetry Semantics & Projections (Issue #51)", () => {
       expect(cluster.pods.running).toBe(2)
     })
 
+    it("fails closed to no fallback counts when the pod walk exhausts its 30s deadline (D-PODS-DEADLINE-378)", async () => {
+      const nowSec = Math.floor(Date.now() / 1000)
+      const realNow = Date.now.bind(Date)
+      let skew = 0
+      vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew)
+      let podCalls = 0
+      let nodesCancelled = false
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes("kube_node_info") || url.includes("kube_pod_info") || url.includes("kube_node_status") || url.includes("kube_pod_status")) {
+            return jsonResponse(FIXTURE_EMPTY_VECTOR)
+          }
+          if (url.includes("/api/v1/nodes")) {
+            const body = new ReadableStream({
+              start(c) { c.enqueue(new TextEncoder().encode('{"items":[]}')) },
+              cancel() { nodesCancelled = true },
+            })
+            return new Response(body, { status: 200, headers: { "content-type": "application/json" } })
+          }
+          if (url.includes("/api/v1/pods")) {
+            podCalls++
+            skew += 31_000 // the first page "takes" longer than the whole budget
+            return jsonResponse({ metadata: { continue: "tok" }, items: [{ status: { phase: "Running" } }] })
+          }
+          return jsonResponse({ status: "success", data: { resultType: "vector", result: [{ metric: {}, value: [nowSec, "15"] }] } })
+        })
+      )
+      try {
+        const cluster = await getClusterMetrics()
+        expect(podCalls).toBe(1)
+        expect(cluster.components.podCount.source).not.toBe("kubernetes")
+        expect(nodesCancelled).toBe(true)
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
     it("sets status to partial when some queries fail and no fallback is possible", async () => {
       const nowSec = Math.floor(Date.now() / 1000)
       vi.stubGlobal(

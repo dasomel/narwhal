@@ -138,7 +138,7 @@ describe("getOssClusterInventory", () => {
         return Response.json({ metadata: {}, items: [] })
       }
       if (url.includes("/api/v1/pods")) {
-        // Always return a continue token so listBounded hits DEFAULT_LIST_MAX_PAGES (20) -> truncated: true
+        // Always return a continue token so listBounded hits DEFAULT_LIST_MAX_PAGES (50) -> truncated: true
         return Response.json({
           metadata: { continue: "next-page" },
           items: [{

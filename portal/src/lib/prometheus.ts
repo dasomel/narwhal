@@ -663,16 +663,27 @@ async function k8sCountsFallback(): Promise<{
     const listPolicy = { ...PROM_POLICY, timeoutMs: 30_000 }
     // D-PODS-PAGED-378: pods are listed 200 per page and followed via metadata.continue
     // (a single full-cluster list is ~19.5 KB/pod and passes the 8 MiB cap at ~430 pods).
-    // Cost: sequential round-trips, each with the 30s budget. Over 50 pages (10,000
-    // pods) we return null rather than report a partial count. The missing Authorization
-    // header on these calls is pre-existing and deliberately untouched here.
+    // Cost: sequential round-trips. Over 50 pages (10,000
+    // pods) we return null rather than report a partial count.
+    // D-PODS-DEADLINE-378: one 30s deadline covers the whole pod walk (not 30s per page),
+    // each page's timeout is the remaining budget, and an exhausted budget fails closed to
+    // null. Cost: a slow API server on a huge cluster yields no fallback counts instead of
+    // up to 50 x 30s of waiting. The missing Authorization header on these calls is
+    // pre-existing and deliberately untouched here.
+    const deadline = Date.now() + 30_000
     const listPods = async (): Promise<PodItem[] | null> => {
       const all: PodItem[] = []
       let cont: string | undefined
       for (let page = 0; page < 50; page++) {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) return null
         const q = new URLSearchParams({ limit: "200" })
         if (cont) q.set("continue", cont)
-        const res = await fetchWithPolicy(`${apiServer}/api/v1/pods?${q}`, { next: { revalidate: 10 } }, listPolicy)
+        const res = await fetchWithPolicy(
+          `${apiServer}/api/v1/pods?${q}`,
+          { next: { revalidate: 10 } },
+          { ...listPolicy, timeoutMs: Math.min(listPolicy.timeoutMs, remaining) },
+        )
         if (!res.ok) return null
         const data = await readJsonWithPolicy<{ metadata?: { continue?: string }; items?: PodItem[] }>(res)
         all.push(...(data.items ?? []))
@@ -681,11 +692,18 @@ async function k8sCountsFallback(): Promise<{
       }
       return null
     }
-    const [nodesRes, podItemsOrNull] = await Promise.all([
+    const [nodesSettled, podsSettled] = await Promise.allSettled([
       fetchWithPolicy(`${apiServer}/api/v1/nodes`, { next: { revalidate: 10 } }, listPolicy),
       listPods(),
     ])
-    if (!nodesRes.ok || !podItemsOrNull) return null
+    if (nodesSettled.status !== "fulfilled") return null
+    const nodesRes = nodesSettled.value
+    const podItemsOrNull = podsSettled.status === "fulfilled" ? podsSettled.value : null
+    if (!nodesRes.ok || !podItemsOrNull) {
+      // Release the unread nodes body (also when the pod walk threw) instead of leaving it open.
+      await nodesRes.body?.cancel().catch(() => undefined)
+      return null
+    }
     const nodes = await readJsonWithPolicy<{ items?: NodeItem[] }>(nodesRes)
     const nodeItems: NodeItem[] = nodes.items ?? []
     const ready = nodeItems.filter((n) =>

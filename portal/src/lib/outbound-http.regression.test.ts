@@ -48,9 +48,17 @@ function findRawOutbound(_rel: string, source: string): boolean {
   const code = stripComments(source)
   if (RAW_OUTBOUND.some((re) => re.test(code))) return true
   // A namespace/default import of node:http(s) counts only when its alias is used with .request/.get.
-  const ns = code.match(/import\s+(?:\*\s+as\s+(\w+)|(\w+))\s+from\s*["'](?:node:)?https?["']/)
-  const alias = ns?.[1] ?? ns?.[2]
-  return alias ? new RegExp(`\\b${alias}\\.(?:request|get)\\s*\\(`).test(code) : false
+  // matchAll: every import statement counts, and each may bind a default alias and a `* as` alias
+  // (`import https, { Agent } from "https"`, `import d, * as n from "http"`).
+  for (const m of code.matchAll(/import\s+([^;'"]+?)\s+from\s*["'](?:node:)?https?["']/g)) {
+    const clause = m[1]
+    const aliases = [
+      ...[...clause.matchAll(/\*\s+as\s+(\w+)/g)].map((a) => a[1]),
+      ...(/^(\w+)\s*(?:,|$)/.exec(clause.trim()) ? [/^(\w+)/.exec(clause.trim())![1]] : []),
+    ]
+    if (aliases.some((alias) => new RegExp(`\\b${alias}\\.(?:request|get)\\s*\\(`).test(code))) return true
+  }
+  return false
 }
 
 describe("outbound HTTP policy (portal#378)", () => {
@@ -81,6 +89,9 @@ describe("outbound HTTP policy (portal#378)", () => {
     expect(findRawOutbound("src/lib/x.ts", 'import http from "http"\nhttp.get(u)')).toBe(true)
     expect(findRawOutbound("src/lib/x.ts", 'import * as h from "https"\nh.get(u)')).toBe(true)
     expect(findRawOutbound("src/lib/x.ts", 'import * as h from "node:http"\nh.STATUS_CODES')).toBe(false)
+    expect(findRawOutbound("src/lib/x.ts", 'import https, { Agent } from "https"\nhttps.request(o)')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import http from "http"\nimport https, { Agent } from "https"\nhttps.get(u)')).toBe(true)
+    expect(findRawOutbound("src/lib/x.ts", 'import d, * as n from "node:http"\nn.request(o)')).toBe(true)
     expect(findRawOutbound("src/components/x.tsx", "await fetch(url)")).toBe(true)
     expect(findRawOutbound("src/lib/x.ts", "await fetchWithPolicy(url)")).toBe(false)
     expect(findRawOutbound("src/lib/x.ts", "// fetch(url) is wrapped\n/* fetch(x) */")).toBe(false)

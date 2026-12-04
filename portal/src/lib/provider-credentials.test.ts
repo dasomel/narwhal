@@ -25,7 +25,7 @@ afterEach(() => {
 })
 
 describe("Gitea token", () => {
-  it("picks up a rotated value on the next call", () => {
+  it("reads the env at call time", () => {
     env.GITEA_TOKEN = "first"
     expect(getGiteaToken()).toBe("first")
     env.GITEA_TOKEN = "second"
@@ -59,7 +59,7 @@ describe("Gitea token", () => {
 })
 
 describe("ArgoCD token", () => {
-  it("picks up a rotated value on the next call", () => {
+  it("reads the env at call time", () => {
     env.ARGOCD_TOKEN = "first"
     expect(getArgoToken()).toBe("first")
     env.ARGOCD_TOKEN = "second"
@@ -113,7 +113,7 @@ describe("APISIX keys", () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 
-  it("picks up a rotated key on the next call", async () => {
+  it("reads the env at call time", async () => {
     env.APISIX_API_KEY_READONLY = "ro-1"
     vi.mocked(global.fetch).mockImplementation(async () => new Response(JSON.stringify({ list: [] }), { headers: { "content-type": "application/json" } }))
     await getRoutes()
@@ -155,7 +155,33 @@ describe("Keycloak admin client", () => {
     expect(malformed.message).not.toContain(CANARY)
   })
 
-  it("re-reads a rotated client secret on the next token fetch", async () => {
+  it("treats a blank client id or secret as empty, like the other providers", async () => {
+    env.KEYCLOAK_ADMIN_CLIENT_ID = "   "
+    env.KEYCLOAK_ADMIN_CLIENT_SECRET = "s"
+    global.fetch = vi.fn()
+    await expect(getKeycloakAdminToken(true)).rejects.toMatchObject({ reason: "empty" })
+    env.KEYCLOAK_ADMIN_CLIENT_ID = "portal-admin"
+    env.KEYCLOAK_ADMIN_CLIENT_SECRET = "  "
+    await expect(getKeycloakAdminToken(true)).rejects.toMatchObject({ reason: "empty" })
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it("maps only 400/401 to rejected; other non-5xx answers are unexpected_status without the body", async () => {
+    env.KEYCLOAK_ADMIN_CLIENT_ID = "portal-admin"
+    env.KEYCLOAK_ADMIN_CLIENT_SECRET = CANARY
+    for (const status of [403, 404, 429]) {
+      global.fetch = vi.fn().mockResolvedValueOnce(new Response("body-" + CANARY, { status }))
+      const err = await getKeycloakAdminToken(true).catch((e) => e)
+      expect(err).toBeInstanceOf(KeycloakCredentialError)
+      expect(err.reason).toBe("unexpected_status")
+      expect(err.message).toContain(String(status))
+      expect(err.message).not.toContain(CANARY)
+    }
+    global.fetch = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 400, headers: { "content-type": "application/json" } }))
+    await expect(getKeycloakAdminToken(true)).rejects.toMatchObject({ reason: "rejected" })
+  })
+
+  it("reads the client secret at call time", async () => {
     env.KEYCLOAK_ADMIN_CLIENT_ID = "portal-admin"
     const bodies: string[] = []
     global.fetch = vi.fn().mockImplementation(async (_u: string, init: RequestInit) => {

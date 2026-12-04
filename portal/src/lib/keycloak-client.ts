@@ -20,9 +20,9 @@ const KEYCLOAK_REALM = process.env.KEYCLOAK_REALM ?? "narwhal"
 // Configure in Keycloak: Clients > <client> > Service Account Roles > assign realm-management/realm-admin.
 //
 // Read at call-time (not a module-level const) — mirrors getDependencyUrl's
-// contract in config.ts ("call at call-time, never at module top level") so
-// credential rotation via a re-mounted env/secret takes effect on the next
-// token fetch without a process restart, and so it's testable per-call.
+// contract in config.ts ("call at call-time, never at module top level") so a
+// changed process env is seen on the next token fetch and it's testable per-call.
+// That is not rotation: with envFrom a changed Secret needs a pod restart (D-382-4).
 function keycloakAdminClientId(): string | undefined {
   return process.env.KEYCLOAK_ADMIN_CLIENT_ID
 }
@@ -41,7 +41,7 @@ function keycloakAdminRealm(): string {
 // /api/health/status) can tell a credential-rotation problem apart from a
 // provider-outage. Neither ever carries the client secret or the token —
 // only an HTTP status / generic network-error message.
-export type KeycloakCredentialFailure = "missing" | "empty" | "rejected" | "malformed"
+export type KeycloakCredentialFailure = "missing" | "empty" | "rejected" | "malformed" | "unexpected_status"
 
 export class KeycloakCredentialError extends Error {
   constructor(readonly reason: KeycloakCredentialFailure, message: string) {
@@ -72,7 +72,7 @@ async function fetchAdminToken(): Promise<CachedAdminToken> {
   const clientId = keycloakAdminClientId()
   const clientSecret = keycloakAdminClientSecret()
 
-  if (!clientId || !clientSecret) {
+  if (!clientId?.trim() || !clientSecret?.trim()) {
     // Dev-only convenience: a hand-issued admin token pasted into the env,
     // skipping the client_credentials round-trip against a local Keycloak.
     // Mirrors K8S_SA_TOKEN (k8s-token.ts) / OPENBAO_TOKEN (openbao.ts) — never
@@ -124,7 +124,14 @@ async function fetchAdminToken(): Promise<CachedAdminToken> {
     if (res.status >= 500) {
       throw new KeycloakUnavailableError(`Keycloak admin token request failed (HTTP ${res.status})`)
     }
-    throw new KeycloakCredentialError("rejected", `Keycloak admin token request rejected (HTTP ${res.status})`)
+    // D-382-8: only 400/401 prove the credential was refused. 403/404/429 and other
+    // non-5xx answers say something else (a proxy, a wrong realm path, rate limiting),
+    // so they get their own reason instead of a false "rejected". The status number is
+    // in the message; the body never is.
+    if (res.status === 400 || res.status === 401) {
+      throw new KeycloakCredentialError("rejected", `Keycloak admin token request rejected (HTTP ${res.status})`)
+    }
+    throw new KeycloakCredentialError("unexpected_status", `Keycloak admin token request returned unexpected HTTP ${res.status}`)
   }
 
   const data = await readJsonWithPolicy<{ access_token?: string; expires_in?: number }>(res)

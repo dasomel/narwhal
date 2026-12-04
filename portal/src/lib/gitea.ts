@@ -46,9 +46,8 @@ export class GiteaCredentialError extends Error {
   }
 }
 
-// Read at call-time (not a module-level const) — mirrors apisix-client / keycloak-client
-// so credential rotation via a re-mounted env/secret takes effect on the next call
-// without a process restart.
+// Read at call-time (not a module-level const) — mirrors apisix-client / keycloak-client,
+// so a changed process env is seen on the next call. That is not rotation: see D-382-4.
 // D-382-4: these four providers read a static credential from env that the live
 // Deployment injects via envFrom (narwhal-portal-secrets); the pod gets no mounted
 // file, so the value only changes with a pod restart. Reason: moving to

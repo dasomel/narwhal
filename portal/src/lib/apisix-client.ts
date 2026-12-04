@@ -21,8 +21,8 @@ export class ApisixCredentialError extends Error {
 
 // D05 least-privilege split: full admin key for writes (toggle), viewer key for reads (list).
 // Read at call-time (not module-level consts) — mirrors getDependencyUrl's contract
-// in config.ts so credential rotation via a re-mounted env/secret takes effect on
-// the next call without a process restart.
+// in config.ts, so a changed process env is seen on the next call. That is not
+// rotation: see D-382-4.
 // D-382-4: APISIX reads a static credential from env that the live
 // Deployment injects via envFrom (narwhal-portal-secrets); the pod gets no mounted
 // file, so the value only changes with a pod restart. Reason: moving to

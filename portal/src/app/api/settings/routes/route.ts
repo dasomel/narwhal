@@ -21,6 +21,7 @@ export async function GET() {
   }
   catch (err) {
     console.error("GET /api/settings/routes error:", err)
+    // D-382-6: a credential failure is a 503 `{ error, reason }`, not a generic 500.
     if (err instanceof ApisixCredentialError) {
       return NextResponse.json({ error: "APISIX credential unavailable", reason: err.reason }, { status: 503 })
     }

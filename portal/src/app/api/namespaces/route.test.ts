@@ -7,7 +7,9 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/k8s-client", () => ({ getNamespacesForScope: vi.fn() }))
 vi.mock("@/lib/gitea", () => ({
   GiteaError: class GiteaError extends Error { status = 500 },
-  GiteaCredentialError: class GiteaCredentialError extends Error {},
+  GiteaCredentialError: class GiteaCredentialError extends Error {
+    constructor(readonly reason: string, message: string) { super(message) }
+  },
   isGiteaConfigured: vi.fn(() => true),
   requestTenantNamespace: vi.fn(),
 }))
@@ -19,7 +21,7 @@ vi.mock("@/lib/operation-context", () => ({
 vi.mock("@/lib/cache-invalidation", () => ({ invalidateFor: vi.fn().mockResolvedValue(undefined) }))
 
 const { requireRole } = await import("@/lib/auth")
-const { requestTenantNamespace } = await import("@/lib/gitea")
+const { requestTenantNamespace, GiteaCredentialError } = await import("@/lib/gitea")
 const { invalidateFor } = await import("@/lib/cache-invalidation")
 const { POST } = await import("./route")
 
@@ -40,6 +42,15 @@ describe("POST /api/namespaces", () => {
     vi.mocked(requestTenantNamespace).mockRejectedValue(new Error("Git service unavailable"))
     const req = new Request("http://localhost/api/namespaces", { method: "POST", body: JSON.stringify({ name: "dev-team-a", team: "team-a" }) })
     expect((await POST(req)).status).toBe(502)
+    expect(invalidateFor).not.toHaveBeenCalled()
+  })
+
+  it("answers 503 with a reason when the Gitea credential is unusable (D-382-6)", async () => {
+    vi.mocked(requestTenantNamespace).mockRejectedValue(new GiteaCredentialError("empty", "GITEA_TOKEN is not configured."))
+    const req = new Request("http://localhost/api/namespaces", { method: "POST", body: JSON.stringify({ name: "dev-team-a", team: "team-a" }) })
+    const res = await POST(req)
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ reason: "empty" })
     expect(invalidateFor).not.toHaveBeenCalled()
   })
 })

@@ -121,7 +121,8 @@ export async function POST(req: Request) {
     if (err instanceof GiteaCredentialError) {
       const message = `Namespace requests are unavailable: ${err.message}`
       await failOperation(ctx, `Namespace request failed: ${name}`, message)
-      return NextResponse.json({ error: message }, { status: 503 })
+      // D-382-6: 503 `{ error, reason }`, the same shape as the other credential routes.
+      return NextResponse.json({ error: message, reason: err.reason }, { status: 503 })
     }
     if (err instanceof GiteaError) {
       // 409/422 from the contents API means the branch or file is already there —

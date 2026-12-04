@@ -21,7 +21,7 @@ import type { NamespaceInfo } from "@/lib/k8s-client"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
-  return { ...actual, getArgoApps: vi.fn() }
+  return { ...actual, getArgoAppsResult: vi.fn() }
 })
 vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
@@ -42,7 +42,7 @@ vi.mock("@/lib/valkey", () => ({
 }))
 
 const { auth } = await import("@/lib/auth")
-const { getArgoApps } = await import("@/lib/argocd")
+const { getArgoAppsResult } = await import("@/lib/argocd")
 const { getAlerts } = await import("@/lib/alertmanager")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
@@ -75,7 +75,7 @@ const frontendApp = fakeApp("frontend-app", "apps", "frontend-app")
 beforeEach(() => {
   vi.clearAllMocks()
   const cache = new Map<string, unknown>()
-  vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp])
+  vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
   vi.mocked(getAlerts).mockResolvedValue([])
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(cacheGet).mockImplementation(async (key: string) => cache.get(key) ?? null)
@@ -105,7 +105,7 @@ describe("GET /api/my-apps — scope enforcement", () => {
     expect(response.status).toBe(allowed ? 200 : 403)
     if (!allowed) {
       expect(await response.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
-      expect(getArgoApps).not.toHaveBeenCalled()
+      expect(getArgoAppsResult).not.toHaveBeenCalled()
       expect(getAlerts).not.toHaveBeenCalled()
     }
   })
@@ -153,7 +153,7 @@ describe("GET /api/my-apps — scope enforcement", () => {
     vi.mocked(auth).mockResolvedValue(null as never)
     const res = await GET()
     expect(res.status).toBe(401)
-    expect(getArgoApps).not.toHaveBeenCalled()
+    expect(getArgoAppsResult).not.toHaveBeenCalled()
   })
 })
 
@@ -162,14 +162,14 @@ describe("GET /api/my-apps — scope enforcement", () => {
 describe("GET /api/my-apps — tenant-derived views", () => {
   it("isolates alerts, timeline and hero after an admin cache is warmed for the same user", async () => {
     const timestamp = "2026-01-01T00:00:00Z"
-    vi.mocked(getArgoApps).mockResolvedValue([platformApp, frontendApp].map((app) => ({
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp].map((app) => ({
       ...app,
       status: {
         ...app.status,
         history: [{ id: 1, revision: "abcdef123", deployedAt: timestamp }],
         operationState: { phase: "Succeeded", finishedAt: timestamp },
       },
-    })))
+    })), state: "ok" })
     vi.mocked(getAlerts).mockResolvedValue([
       { labels: { namespace: "platform-system", alertname: "platform-warning", severity: "warning" },
         annotations: { summary: "platform summary" }, status: { state: "active" }, startsAt: timestamp },
@@ -199,7 +199,7 @@ describe("GET /api/my-apps — tenant-derived views", () => {
       expect(JSON.stringify(body)).not.toContain("frontend")
     }
     // Admin miss, tenant miss, then tenant hit: the second read exercises the cache.
-    expect(getArgoApps).toHaveBeenCalledTimes(2)
+    expect(getArgoAppsResult).toHaveBeenCalledTimes(2)
     expect(getAlerts).toHaveBeenCalledTimes(2)
     expect(cacheSet).toHaveBeenCalledTimes(2)
   })
@@ -211,7 +211,7 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     const response = await GET()
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
-    expect(getArgoApps).not.toHaveBeenCalled()
+    expect(getArgoAppsResult).not.toHaveBeenCalled()
     expect(getAlerts).not.toHaveBeenCalled()
   })
 
@@ -223,10 +223,10 @@ describe("GET /api/my-apps — tenant-derived views", () => {
       { name: "tenant-a", status: "Active", createdAt: "2026-01-01T00:00:00Z", labels: { "narwhal.io/team": "tenant-a-team" } },
       { name: "tenant-b", status: "Active", createdAt: "2026-01-01T00:00:00Z", labels: { "narwhal.io/team": "tenant-b-team" } },
     ])
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       fakeApp("app-a", "default", "tenant-a"),
       fakeApp("app-b", "default", "tenant-b"),
-    ])
+    ], state: "ok" })
 
     const response = await GET()
     expect(response.status).toBe(200)
@@ -243,14 +243,34 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     vi.mocked(getNamespaces).mockResolvedValue([
       { name: "tenant-a", status: "Active", createdAt: "2026-01-01T00:00:00Z", labels: { "narwhal.io/team": "tenant-a-team" } },
     ])
-    vi.mocked(getArgoApps).mockResolvedValue([
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
       fakeApp("app-a", "default", "tenant-a"),
-    ])
+    ], state: "ok" })
 
     const response = await GET()
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
-    expect(getArgoApps).not.toHaveBeenCalled()
+    expect(getArgoAppsResult).not.toHaveBeenCalled()
     expect(getAlerts).not.toHaveBeenCalled()
+  })
+
+  // D-377-NOCACHE: an outage response must not be pinned for the TTL; an ok one is cached.
+  it("does not cache a response built while ArgoCD is unavailable, and reports the dependency", async () => {
+    vi.mocked(auth).mockResolvedValue(platformUserA as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "network" })
+
+    const body = await (await GET()).json() as MyAppsResponse
+
+    expect(body.dependencies).toEqual({ argocd: { state: "unavailable", reason: "network" } })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("caches a response built while ArgoCD is ok", async () => {
+    vi.mocked(auth).mockResolvedValue(platformUserA as never)
+
+    const body = await (await GET()).json() as MyAppsResponse
+
+    expect(body.dependencies).toEqual({ argocd: { state: "ok" } })
+    expect(cacheSet).toHaveBeenCalledTimes(1)
   })
 })

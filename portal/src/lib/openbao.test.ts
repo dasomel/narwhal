@@ -422,4 +422,17 @@ describe("openbao Kubernetes auth token provider", () => {
     })
     await expect(getOpenBaoToken()).rejects.toBeInstanceOf(OpenBaoCredentialError)
   })
+
+  it("names the fallback path when only the fallback JWT is unreadable (portal#382)", async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
+    process.env.OPENBAO_AUTH_METHOD = "kubernetes"
+    mockedReadFileSync.mockImplementation((path) => {
+      const code = String(path).includes("kubernetes.io/serviceaccount") ? "EACCES" : "ENOENT"
+      throw Object.assign(new Error(code), { code })
+    })
+    const refused = await getOpenBaoToken().catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(OpenBaoCredentialError)
+    expect((refused as Error).message).toContain("/var/run/secrets/kubernetes.io/serviceaccount/token")
+    expect((refused as Error).message).not.toContain("was not tried")
+  })
 })

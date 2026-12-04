@@ -71,12 +71,12 @@ function k8sRole(): string {
   return process.env.OPENBAO_K8S_ROLE || DEFAULT_K8S_ROLE
 }
 
-function readFileIfExists(path: string): string | null {
+function readFileIfExists(path: string, isPrimary: boolean): string | null {
   try {
     return readFileSync(path, "utf-8").trim()
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new OpenBaoCredentialError(`[OpenBao] Kubernetes auth JWT unreadable at ${path}; FALLBACK_K8S_TOKEN_PATH was not tried`)
+      throw new OpenBaoCredentialError(`[OpenBao] Kubernetes auth JWT unreadable at ${path}${isPrimary ? "; FALLBACK_K8S_TOKEN_PATH was not tried" : ""}`)
     }
     return null
   }
@@ -86,7 +86,7 @@ function readFileIfExists(path: string): string | null {
 // token when the OpenBao-specific projected volume isn't mounted.
 function readK8sJwt(): string | null {
   const primary = process.env.OPENBAO_K8S_TOKEN_PATH || DEFAULT_K8S_TOKEN_PATH
-  return readFileIfExists(primary) ?? readFileIfExists(FALLBACK_K8S_TOKEN_PATH)
+  return readFileIfExists(primary, true) ?? readFileIfExists(FALLBACK_K8S_TOKEN_PATH, false)
 }
 
 function resolvedAuthMethod(): "kubernetes" | "token" {

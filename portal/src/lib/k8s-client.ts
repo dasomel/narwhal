@@ -3303,6 +3303,10 @@ export interface KisaRbacSnapshot {
   roles: KisaFetchResult<Array<{ metadata: { name: string; namespace: string }; rules?: K8sPolicyRule[] }>>
 }
 
+// D-382-3: a missing/empty/unreadable SA token maps to "forbidden" on purpose.
+// The KISA result type has no separate credential state, and K8sCredentialError
+// already maps to the same value here. Escape hatch: add a distinct state to
+// KisaFetchResult and map K8sTokenError to it.
 function mapKisaFetchError<T>(resource: string, err: unknown): KisaFetchResult<T> {
   if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "forbidden", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }

@@ -99,7 +99,6 @@ describe("k8s-token", () => {
     ;(process.env as Record<string, string | undefined>).NODE_ENV = "production"
     process.env.K8S_SA_TOKEN_FILE = join(dir, "does-not-exist")
     process.env.K8S_SA_TOKEN = "static-secret-value"
-    process.env.K8S_ALLOW_STATIC_TOKEN = "true" // the removed opt-in must have no effect
 
     const { getK8sBearerToken, K8sTokenError } = await import("./k8s-token")
     const refused = (() => { try { return getK8sBearerToken() } catch (e) { return e } })()

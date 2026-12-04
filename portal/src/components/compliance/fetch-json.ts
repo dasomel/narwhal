@@ -1,3 +1,6 @@
+"use client"
+
+// D-SCAN-378: browser-only helper; the directive (not its path) exempts it from the outbound-fetch scan.
 /**
  * Shared client fetch helper for Compliance API routes.
  * Fails loudly on non-2xx responses or explicit `{ unavailable: true }` payloads

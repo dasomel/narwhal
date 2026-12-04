@@ -250,14 +250,17 @@ async function k8sProbeFetch(signal: AbortSignal): Promise<void> {
     const token = getK8sBearerToken()
     if (token.length > 0) headers.Authorization = `Bearer ${token}`
   }
-  let res = await fetch(`${apiServer}/api/v1/namespaces?limit=1`, { headers, signal })
+  // D-OUTBOUND-378: the caller's probe timer aborts via `signal`; the policy timeout is only a ceiling.
+  const policy = { signal, timeoutMs: 10_000, retry: false } as const
+  let res = await fetchWithPolicy(`${apiServer}/api/v1/namespaces?limit=1`, { headers }, policy)
   if (res.status === 401) {
     invalidateK8sBearerToken()
     const token = getK8sBearerToken()
-    res = await fetch(`${apiServer}/api/v1/namespaces?limit=1`, {
-      headers: token.length > 0 ? { ...headers, Authorization: `Bearer ${token}` } : headers,
-      signal,
-    })
+    res = await fetchWithPolicy(
+      `${apiServer}/api/v1/namespaces?limit=1`,
+      { headers: token.length > 0 ? { ...headers, Authorization: `Bearer ${token}` } : headers },
+      policy,
+    )
   }
   if (!res.ok) {
     const err = new Error(`K8s API ${res.status}`) as Error & { status: number }

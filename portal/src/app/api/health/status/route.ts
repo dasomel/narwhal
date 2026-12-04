@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { validateRuntimeConfig } from "@/lib/config"
 import { getValkey } from "@/lib/valkey"
 import { requireRole } from "@/lib/auth"
+import { fetchWithPolicy } from "@/lib/http-client"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 
 export const dynamic = "force-dynamic"
@@ -25,15 +26,11 @@ interface DependencyCheck {
 // #47). Sufficient for operator diagnostics; readiness does not use this.
 async function probeHttpDependency(url: string | undefined): Promise<DependencyState> {
   if (!url) return "unconfigured"
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
   try {
-    const res = await fetch(url, { method: "GET", signal: controller.signal })
+    const res = await fetchWithPolicy(url, { method: "GET" }, { timeoutMs: PROBE_TIMEOUT_MS, retry: false })
     return res.ok ? "healthy" : "degraded"
   } catch {
     return "unavailable"
-  } finally {
-    clearTimeout(timer)
   }
 }
 

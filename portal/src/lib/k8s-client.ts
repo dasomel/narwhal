@@ -5,7 +5,7 @@ import { assertK8sName, assertK8sNamespace, assertK8sNodeName, safeK8sSegment } 
 import { getK8sApiServer } from "./config"
 import { getCluster, resolveClusterCredentials } from "./cluster-registry"
 import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
-import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
+import { getK8sBearerToken, invalidateK8sBearerToken, K8sTokenError } from "./k8s-token"
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, type RetryOptions } from "./http-client"
 import { clusterFetch } from "./cluster-transport"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
@@ -314,8 +314,12 @@ export interface ListBoundedOptions {
   clusterId?: string
 }
 
-export const DEFAULT_LIST_LIMIT = 500
-export const DEFAULT_LIST_MAX_PAGES = 20
+// D-LIST-PAGE-378: 200 per page (was 500) keeps a pod page (~19.5 KB/pod, ~3.9 MB) under
+// the 8 MiB fetchWithPolicy cap. Every caller's item ceiling (page size x maxPages) is
+// unchanged: the default 20 -> 50 pages, and each explicit maxPages is scaled by 2.5
+// (events 10 -> 25, cluster-wide pods 40 -> 100).
+export const DEFAULT_LIST_LIMIT = 200
+export const DEFAULT_LIST_MAX_PAGES = 50
 
 /**
  * Fetches `path` (a base list path with no query string, e.g. "/api/v1/pods" or
@@ -813,6 +817,9 @@ interface RawEvent {
   source?: { component?: string; host?: string }
 }
 
+// D-LIST-PAGE-378: 25 pages x 200 = 5,000 events, the same ceiling as 10 x 500.
+const EVENTS_MAX_PAGES = 25
+
 export async function getEvents(namespace?: string): Promise<K8sEvent[]> {
   if (namespace !== undefined) assertK8sNamespace(namespace)
   const path = namespace
@@ -826,7 +833,7 @@ export async function getEvents(namespace?: string): Promise<K8sEvent[]> {
     // (namespace undefined, e.g. /api/governance/audit) previously took a fixed
     // `?limit=100` with no continue-following, silently hiding anything past the
     // first page. listBounded follows continue so the cap is explicit instead.
-    const { items, truncated } = await listBounded<RawEvent>(path, namespace ? undefined : { maxPages: 10 })
+    const { items, truncated } = await listBounded<RawEvent>(path, namespace ? undefined : { maxPages: EVENTS_MAX_PAGES })
     if (truncated) console.warn(`[k8s] Events list truncated for ${namespace ?? "cluster-wide"} — some events are missing`)
     const events = items.map((i) => ({
       type: i.type,
@@ -848,7 +855,7 @@ export async function getEvents(namespace?: string): Promise<K8sEvent[]> {
 
 export async function getEventsBounded(): Promise<{ items: K8sEvent[]; truncated: boolean }> {
   try {
-    const { items, truncated } = await listBounded<RawEvent>("/api/v1/events", { maxPages: 10 })
+    const { items, truncated } = await listBounded<RawEvent>("/api/v1/events", { maxPages: EVENTS_MAX_PAGES })
     return {
       items: items.map((i) => ({
         type: i.type,
@@ -2566,7 +2573,8 @@ export interface K8sRawPodMinimal {
 // portal#52: pods can run into the thousands on a large cluster, so this follows
 // continue tokens (via listBounded) instead of a single unbounded LIST, and
 // returns `truncated` explicitly rather than silently dropping the tail.
-const CLUSTER_WIDE_POD_MAX_PAGES = 40
+// D-LIST-PAGE-378: 100 pages x 200 = 20,000 items, the same ceiling as 40 x 500.
+const CLUSTER_WIDE_POD_MAX_PAGES = 100
 
 export async function getAllPodsMinimal(): Promise<BoundedList<K8sRawPodMinimal>> {
   try {
@@ -3051,7 +3059,7 @@ function mapRawPod(item: RawOssPod): OssPodSpecItem {
 }
 
 function mapOssFetchError<T>(resource: string, err: unknown): OssResourceFetch<T> {
-  if (err instanceof K8sCredentialError) return { status: "no-permission", resource }
+  if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "no-permission", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }
   console.warn(`[oss-updates] K8s read failed (${resource}):`, err instanceof Error ? err.message : err)
   return { status: "error" }
@@ -3406,8 +3414,12 @@ export interface KisaRbacSnapshot {
   roles: KisaFetchResult<Array<{ metadata: { name: string; namespace: string }; rules?: K8sPolicyRule[] }>>
 }
 
+// D-382-3: a missing/empty/unreadable SA token maps to "forbidden" on purpose.
+// The KISA result type has no separate credential state, and K8sCredentialError
+// already maps to the same value here. Escape hatch: add a distinct state to
+// KisaFetchResult and map K8sTokenError to it.
 function mapKisaFetchError<T>(resource: string, err: unknown): KisaFetchResult<T> {
-  if (err instanceof K8sCredentialError) return { status: "forbidden", resource }
+  if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "forbidden", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }
   return { status: "error", resource, message: err instanceof Error ? err.message : String(err) }
 }

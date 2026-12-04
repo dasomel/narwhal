@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { getCertificates } from "@/lib/k8s-client"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { clusterContextErrorResponse, clusterTail, parseClusterId } from "@/lib/cluster-request"
+import { clusterContextErrorResponse, clusterTail, parseClusterId, readerUnavailableResponse } from "@/lib/cluster-request"
 
 export const dynamic = "force-dynamic"
 
@@ -20,6 +20,8 @@ export async function GET(req?: NextRequest) {
   } catch (err) {
     const mapped = clusterContextErrorResponse(err, clusterId)
     if (mapped) return mapped
+    const unavailable = readerUnavailableResponse(err, clusterId)
+    if (unavailable) return unavailable
     console.error("GET /api/settings/certs error:", err)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }

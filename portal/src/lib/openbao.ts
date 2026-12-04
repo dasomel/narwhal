@@ -37,6 +37,19 @@ export interface SecretEntry {
  */
 export class SecretMetadataError extends Error {}
 
+/**
+ * Typed credential failure (portal#382): the OpenBao token/JWT is missing,
+ * empty, unreadable or refused by policy — distinct from OpenBao being
+ * unreachable (fetch errors) or an empty inventory. Messages name env vars and
+ * paths only, never a token value.
+ */
+export class OpenBaoCredentialError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "OpenBaoCredentialError"
+  }
+}
+
 // --- Kubernetes auth token provider (narwhal#156 / portal#54) ---
 //
 // The cluster stopped injecting a long-lived OPENBAO_TOKEN and instead grants
@@ -58,11 +71,13 @@ function k8sRole(): string {
   return process.env.OPENBAO_K8S_ROLE || DEFAULT_K8S_ROLE
 }
 
-function readFileIfExists(path: string): string | null {
+function readFileIfExists(path: string, isPrimary: boolean): string | null {
   try {
     return readFileSync(path, "utf-8").trim()
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new OpenBaoCredentialError(`[OpenBao] Kubernetes auth JWT unreadable at ${path}${isPrimary ? "; FALLBACK_K8S_TOKEN_PATH was not tried" : ""}`)
+    }
     return null
   }
 }
@@ -71,7 +86,7 @@ function readFileIfExists(path: string): string | null {
 // token when the OpenBao-specific projected volume isn't mounted.
 function readK8sJwt(): string | null {
   const primary = process.env.OPENBAO_K8S_TOKEN_PATH || DEFAULT_K8S_TOKEN_PATH
-  return readFileIfExists(primary) ?? readFileIfExists(FALLBACK_K8S_TOKEN_PATH)
+  return readFileIfExists(primary, true) ?? readFileIfExists(FALLBACK_K8S_TOKEN_PATH, false)
 }
 
 function resolvedAuthMethod(): "kubernetes" | "token" {
@@ -86,18 +101,23 @@ function resolvedAuthMethod(): "kubernetes" | "token" {
 // getDependencyUrl()'s fail-fast pattern: throw in production, tolerate an
 // empty token in dev so local flows without OpenBao configured still boot.
 function tokenFromEnv(): string {
+  // D-382-2: read per call (never captured at module load) so a re-injected
+  // token takes effect without a restart. The production opt-in for a static
+  // token stays OPENBAO_AUTH_METHOD=token (D7): the cluster provisioner already
+  // sets it exactly when ENABLE_LEGACY_OPENBAO_TOKEN mints one, so live needs no
+  // manifest change and no second flag is introduced.
   const envToken = process.env.OPENBAO_TOKEN
   if (envToken) {
     // D7: Production legacy mode must be explicit, matching the cluster's
     // ENABLE_LEGACY_OPENBAO_TOKEN contract. Cost: reject accidental fallback;
     // operators can choose token mode intentionally until identity migration.
     if (isProduction() && process.env.OPENBAO_AUTH_METHOD !== "token") {
-      throw new Error("[OpenBao] Static credentials require explicit OPENBAO_AUTH_METHOD=token in production; prefer Kubernetes auth")
+      throw new OpenBaoCredentialError("[OpenBao] Static credentials require explicit OPENBAO_AUTH_METHOD=token in production; prefer Kubernetes auth")
     }
     return envToken
   }
   if (isProduction()) {
-    throw new Error(
+    throw new OpenBaoCredentialError(
       "[OpenBao] Missing required production configuration: no Kubernetes auth JWT found and OPENBAO_TOKEN is not set"
     )
   }
@@ -117,8 +137,8 @@ let loginInFlight: Promise<CachedToken> | null = null
 async function loginWithKubernetes(): Promise<CachedToken> {
   const jwt = readK8sJwt()
   if (!jwt) {
-    throw new Error(
-      "[OpenBao] Kubernetes auth JWT not found at OPENBAO_K8S_TOKEN_PATH or the default service-account token path"
+    throw new OpenBaoCredentialError(
+      "[OpenBao] Kubernetes auth JWT not found (missing or empty) at OPENBAO_K8S_TOKEN_PATH or the default service-account token path"
     )
   }
 
@@ -158,7 +178,7 @@ async function loginWithKubernetes(): Promise<CachedToken> {
 export async function getOpenBaoToken(forceRefresh = false): Promise<string> {
   const configured = process.env.OPENBAO_AUTH_METHOD
   if (configured && configured !== "kubernetes" && configured !== "token" && isProduction()) {
-    throw new Error("[OpenBao] OPENBAO_AUTH_METHOD must be kubernetes or token")
+    throw new OpenBaoCredentialError("[OpenBao] OPENBAO_AUTH_METHOD must be kubernetes or token")
   }
   // A valid cached Kubernetes-auth token wins before re-resolving the auth
   // method: with OPENBAO_AUTH_METHOD unset, resolution re-reads the JWT file,

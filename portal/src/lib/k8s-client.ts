@@ -5,8 +5,8 @@ import { assertK8sName, assertK8sNamespace, assertK8sNodeName, safeK8sSegment } 
 import { getK8sApiServer } from "./config"
 import { getCluster, resolveClusterCredentials } from "./cluster-registry"
 import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
-import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
-import { fetchWithPolicy, readJsonWithPolicy, type RetryOptions } from "./http-client"
+import { getK8sBearerToken, invalidateK8sBearerToken, K8sTokenError } from "./k8s-token"
+import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, type RetryOptions } from "./http-client"
 import { clusterFetch } from "./cluster-transport"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
 
@@ -30,7 +30,7 @@ function authHeaders(apiServer: string): Record<string, string> {
 // (listBounded's 410/Gone restart logic) can branch on it without parsing
 // the message string.
 export class K8sHttpError extends Error {
-  constructor(public readonly status: number, path: string) {
+  constructor(public readonly status: number, path: string, public readonly body?: string) {
     super(`K8s API ${status}: ${path}`)
     this.name = "K8sHttpError"
   }
@@ -64,6 +64,71 @@ export class K8sClusterContextError extends Error {
     super(`K8s cluster '${clusterId}': ${detail}`)
     this.name = "K8sClusterContextError"
     this.status = kind === "unconfigured" ? 503 : 400
+  }
+}
+
+// D-READER-UNAVAILABLE (360): the cluster-aware list readers (getRbacBindings, getClusterRoles,
+// getRoles, getCertificates, getKyvernoPolicies) used to turn ANY read failure (401/403/5xx,
+// network, a half-failed fan-out) into `[]`, and the first two cached it, so a broken credential
+// read as "no bindings/policies". They now throw this typed error instead and never cache the
+// failure; an API answer that is genuinely empty still returns (and caches) `[]`. Routes map it
+// to 503. The message carries the reader name and cluster id only, never upstream text.
+// Cost: callers that rendered an empty list on failure now see an error (primary included).
+// Escape hatch: none intended; an empty list must mean "the API said empty".
+export class K8sReaderUnavailableError extends Error {
+  constructor(
+    public readonly reader: string,
+    public readonly clusterId: string,
+    /** HTTP status of the failed upstream read; absent for network/parse failures. */
+    public readonly upstreamStatus?: number,
+  ) {
+    super(`K8s reader '${reader}' unavailable on cluster '${clusterId}'${upstreamStatus ? ` (upstream ${upstreamStatus})` : ""}`)
+    this.name = "K8sReaderUnavailableError"
+  }
+}
+
+function readerFailure(err: unknown, reader: string, clusterId: string | undefined): never {
+  if (err instanceof K8sClusterContextError || err instanceof K8sReaderUnavailableError) throw err
+  throw new K8sReaderUnavailableError(reader, clusterId ?? DEFAULT_CLUSTER_ID, err instanceof K8sHttpError ? err.status : undefined)
+}
+
+// D-NOT-INSTALLED (360): a CRD-backed reader (cert-manager, Kyverno) returns [] only when the API group is
+// PROVEN absent. A bare 404 on the resource path is not proof (wrong API server URL, a proxy 404 would read as
+// "not installed" and be cached). On a 404 we probe the group discovery endpoint /apis/<group>: only a 404 whose
+// body is a Kubernetes Status (kind Status, reason NotFound) means absent. A body-less 404, a probe that succeeds
+// (group exists, so the resource 404 is unexplained) or any other probe failure throws, and the caller turns it
+// into K8sReaderUnavailableError. Cost: one extra GET only on the 404 path. Escape hatch: none; "not installed"
+// must be positively shown. Absent results are cached with a short TTL (NOT_INSTALLED_TTL_SECONDS) so a later
+// install becomes visible quickly.
+const NOT_INSTALLED_TTL_SECONDS = 30
+
+async function emptyIfNotInstalled<T extends { items: unknown[] }>(
+  group: string,
+  p: Promise<T>,
+  clusterId: string | undefined,
+): Promise<T | { items: []; notInstalled: true }> {
+  try {
+    return await p
+  } catch (err) {
+    if (!(err instanceof K8sHttpError) || err.status !== 404) throw err
+    try {
+      await k8sFetch<unknown>(`/apis/${group}`, undefined, undefined, clusterId)
+    } catch (probeErr) {
+      if (probeErr instanceof K8sHttpError && probeErr.status === 404 && isNotFoundStatus(probeErr.body)) {
+        return { items: [] as [], notInstalled: true }
+      }
+    }
+    throw err
+  }
+}
+
+function isNotFoundStatus(body: string | undefined): boolean {
+  if (!body) return false
+  try {
+    const status = JSON.parse(body) as { kind?: unknown; reason?: unknown }
+    return status.kind === "Status" && status.reason === "NotFound"
+  } catch {
+    return false
   }
 }
 
@@ -165,6 +230,8 @@ async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOption
     res = await request({ ...headers, ...target.authHeaders() })
   }
   if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, path)
+  // 404 only: keep the body so emptyIfNotInstalled can tell a Kubernetes NotFound Status from a proxy 404.
+  if (res.status === 404) throw new K8sHttpError(404, path, await readTextWithPolicy(res).catch(() => undefined))
   if (!res.ok) throw new K8sHttpError(res.status, path)
   return readJsonWithPolicy<T>(res)
 }
@@ -621,29 +688,24 @@ export async function getRbacBindings(clusterId?: string): Promise<RbacBinding[]
   const cached = await cacheGet<RbacBinding[]>(cacheKey)
   if (cached) return cached
   try {
-    const [cluster, namespaced] = await Promise.allSettled([
+    const [cluster, namespaced] = await Promise.all([
       listBounded<{ metadata: { name: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", { clusterId }),
       listBounded<{ metadata: { name: string; namespace: string }; roleRef: { kind: string; name: string }; subjects?: Array<{ kind: string; name: string; namespace?: string }> }>("/apis/rbac.authorization.k8s.io/v1/rolebindings", { clusterId }),
     ])
     const bindings: RbacBinding[] = []
-    if (cluster.status === "fulfilled") {
-      if (cluster.value.truncated) console.warn("[k8s] ClusterRoleBindings list truncated — some bindings are missing")
-      for (const i of cluster.value.items) {
-        bindings.push({ name: i.metadata.name, namespace: null, scope: "cluster", roleRef: i.roleRef, subjects: i.subjects ?? [] })
-      }
+    if (cluster.truncated) console.warn("[k8s] ClusterRoleBindings list truncated — some bindings are missing")
+    for (const i of cluster.items) {
+      bindings.push({ name: i.metadata.name, namespace: null, scope: "cluster", roleRef: i.roleRef, subjects: i.subjects ?? [] })
     }
-    if (namespaced.status === "fulfilled") {
-      if (namespaced.value.truncated) console.warn("[k8s] RoleBindings list truncated — some bindings are missing")
-      for (const i of namespaced.value.items) {
-        bindings.push({ name: i.metadata.name, namespace: i.metadata.namespace, scope: "namespace", roleRef: i.roleRef, subjects: i.subjects ?? [] })
-      }
+    if (namespaced.truncated) console.warn("[k8s] RoleBindings list truncated — some bindings are missing")
+    for (const i of namespaced.items) {
+      bindings.push({ name: i.metadata.name, namespace: i.metadata.namespace, scope: "namespace", roleRef: i.roleRef, subjects: i.subjects ?? [] })
     }
     await cacheSet(cacheKey, bindings, cacheTtl(cacheName))
     return bindings
   } catch (err) {
-    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] RBAC fetch failed:", (err as Error).message)
-    return []
+    return readerFailure(err, "getRbacBindings", clusterId)
   }
 }
 
@@ -869,14 +931,15 @@ export async function getCertificates(clusterId?: string): Promise<Certificate[]
   if (cached) return cached
 
   try {
-    const data = await k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId)
+    const data = await emptyIfNotInstalled("cert-manager.io", k8sFetch<CertificateList>("/apis/cert-manager.io/v1/certificates", undefined, undefined, clusterId), clusterId)
     const certs = data.items.map(mapCertificate)
-    await cacheSet(cacheKey, certs, cacheTtl(cacheName))
+    // A proven-absent group is cached briefly (D-NOT-INSTALLED) so a later install is not hidden for the full TTL.
+    const ttl = "notInstalled" in data ? Math.min(cacheTtl(cacheName), NOT_INSTALLED_TTL_SECONDS) : cacheTtl(cacheName)
+    await cacheSet(cacheKey, certs, ttl)
     return certs
   } catch (err) {
-    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Certificates fetch failed:", (err as Error).message)
-    return []
+    return readerFailure(err, "getCertificates", clusterId)
   }
 }
 
@@ -1113,21 +1176,24 @@ export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPol
   if (cached) return cached
 
   try {
-    const [cluster, namespaced] = await Promise.allSettled([
-      k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId),
-      k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId),
+    const [cluster, namespaced] = await Promise.all([
+      emptyIfNotInstalled("kyverno.io", k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId), clusterId),
+      emptyIfNotInstalled("kyverno.io", k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId), clusterId),
     ])
 
     const policies: KyvernoPolicy[] = [
-      ...(cluster.status === "fulfilled" ? cluster.value.items.map((i) => mapPolicy(i, "cluster")) : []),
-      ...(namespaced.status === "fulfilled" ? namespaced.value.items.map((i) => mapPolicy(i, "namespace")) : []),
+      ...cluster.items.map((i) => mapPolicy(i, "cluster")),
+      ...namespaced.items.map((i) => mapPolicy(i, "namespace")),
     ]
-    await cacheSet(cacheKey, policies, cacheTtl(cacheName))
+    // A proven-absent group is cached briefly (D-NOT-INSTALLED) so a later install is not hidden for the full TTL.
+    const ttl = "notInstalled" in cluster || "notInstalled" in namespaced
+      ? Math.min(cacheTtl(cacheName), NOT_INSTALLED_TTL_SECONDS)
+      : cacheTtl(cacheName)
+    await cacheSet(cacheKey, policies, ttl)
     return policies
   } catch (err) {
-    if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Kyverno policies fetch failed:", (err as Error).message)
-    return []
+    return readerFailure(err, "getKyvernoPolicies", clusterId)
   }
 }
 
@@ -2410,7 +2476,8 @@ export async function getClusterRoles(clusterId?: string): Promise<K8sClusterRol
         },
       ]
     }
-    return []
+    // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
+    return readerFailure(err, "getClusterRoles", clusterId)
   }
 }
 
@@ -2445,7 +2512,8 @@ export async function getRoles(clusterId?: string): Promise<K8sRole[]> {
         },
       ]
     }
-    return []
+    // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
+    return readerFailure(err, "getRoles", clusterId)
   }
 }
 
@@ -2956,7 +3024,7 @@ function mapRawPod(item: RawOssPod): OssPodSpecItem {
 }
 
 function mapOssFetchError<T>(resource: string, err: unknown): OssResourceFetch<T> {
-  if (err instanceof K8sCredentialError) return { status: "no-permission", resource }
+  if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "no-permission", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }
   console.warn(`[oss-updates] K8s read failed (${resource}):`, err instanceof Error ? err.message : err)
   return { status: "error" }
@@ -3311,8 +3379,12 @@ export interface KisaRbacSnapshot {
   roles: KisaFetchResult<Array<{ metadata: { name: string; namespace: string }; rules?: K8sPolicyRule[] }>>
 }
 
+// D-382-3: a missing/empty/unreadable SA token maps to "forbidden" on purpose.
+// The KISA result type has no separate credential state, and K8sCredentialError
+// already maps to the same value here. Escape hatch: add a distinct state to
+// KisaFetchResult and map K8sTokenError to it.
 function mapKisaFetchError<T>(resource: string, err: unknown): KisaFetchResult<T> {
-  if (err instanceof K8sCredentialError) return { status: "forbidden", resource }
+  if (err instanceof K8sCredentialError || err instanceof K8sTokenError) return { status: "forbidden", resource }
   if (err instanceof K8sHttpError && err.status === 404) return { status: "not-found" }
   return { status: "error", resource, message: err instanceof Error ? err.message : String(err) }
 }

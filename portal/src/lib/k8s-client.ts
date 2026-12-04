@@ -6,7 +6,7 @@ import { getK8sApiServer } from "./config"
 import { getCluster, resolveClusterCredentials } from "./cluster-registry"
 import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
 import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
-import { fetchWithPolicy, readJsonWithPolicy, type RetryOptions } from "./http-client"
+import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, type RetryOptions } from "./http-client"
 import { clusterFetch } from "./cluster-transport"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
 
@@ -231,7 +231,7 @@ async function k8sFetch<T>(path: string, init?: RequestInit, retry?: RetryOption
   }
   if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, path)
   // 404 only: keep the body so emptyIfNotInstalled can tell a Kubernetes NotFound Status from a proxy 404.
-  if (res.status === 404) throw new K8sHttpError(404, path, await res.text().catch(() => undefined))
+  if (res.status === 404) throw new K8sHttpError(404, path, await readTextWithPolicy(res).catch(() => undefined))
   if (!res.ok) throw new K8sHttpError(res.status, path)
   return readJsonWithPolicy<T>(res)
 }

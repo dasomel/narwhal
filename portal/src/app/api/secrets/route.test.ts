@@ -65,6 +65,19 @@ describe("GET /api/secrets", () => {
     infoSpy.mockRestore()
   })
 
+  it("replaces a malformed correlation id with a generated one in the audit record", async () => {
+    vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
+    vi.mocked(listSecrets).mockResolvedValue([])
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {})
+
+    await GET(request({ "x-correlation-id": "corr 1" }))
+
+    const record = JSON.parse(infoSpy.mock.calls[0][0] as string)
+    expect(record.correlationId).not.toBe("corr 1")
+    expect(record.correlationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+    infoSpy.mockRestore()
+  })
+
   it("fails explicitly degraded (502, degraded:true) instead of silently returning an empty list", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
     vi.mocked(listSecrets).mockRejectedValue(new SecretMetadataError("Failed to list secret metadata (HTTP 403)"))

@@ -46,7 +46,6 @@ export const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
 const RETRYABLE_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504])
 
 const CORRELATION_HEADER = "X-Correlation-Id"
-const INBOUND_CORRELATION_HEADERS = ["x-correlation-id", "x-request-id"]
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_ATTEMPTS = 3
@@ -76,8 +75,8 @@ export interface FetchWithPolicyOptions {
    */
   retry?: RetryOptions | false
   /**
-   * Correlation id to propagate as `X-Correlation-Id`, normally read from the
-   * inbound request via {@link correlationIdFrom}. Omitted entirely (no header
+   * Correlation id to propagate as `X-Correlation-Id`, normally the id
+   * resolved from the inbound request by `resolveCorrelationId` (operation-context.ts). Omitted entirely (no header
    * added) when absent — this client never mints one on its own.
    */
   correlationId?: string | null
@@ -176,23 +175,6 @@ function retryAfterMs(res: Response, maxDelayMs: number): number | null {
   const dateMs = Date.parse(header)
   if (!Number.isNaN(dateMs)) return Math.min(maxDelayMs, Math.max(0, dateMs - Date.now()))
   return null
-}
-
-/**
- * Reads a caller-supplied correlation/request id off an inbound Request or
- * Headers, for propagation into an outbound {@link fetchWithPolicy} call.
- * Mirrors operation-context.ts's beginOperation header precedence
- * (x-correlation-id, then x-request-id) so a single inbound id chains the
- * same way through both the event-envelope audit trail and outbound calls.
- */
-export function correlationIdFrom(source: Request | Headers | null | undefined): string | undefined {
-  if (!source) return undefined
-  const headers = source instanceof Headers ? source : source.headers
-  for (const name of INBOUND_CORRELATION_HEADERS) {
-    const value = headers.get(name)
-    if (value && value.trim().length > 0) return value.trim()
-  }
-  return undefined
 }
 
 function buildHeaders(initHeaders: HeadersInit | undefined, correlationId: string | null | undefined): HeadersInit {

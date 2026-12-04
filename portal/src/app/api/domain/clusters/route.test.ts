@@ -126,3 +126,20 @@ describe("GET /api/domain/clusters — cross-cluster cache isolation", () => {
     expect(getCluster).not.toHaveBeenCalled()
   })
 })
+
+describe("GET /api/domain/clusters — correlation id", () => {
+  it("echoes a well-formed X-Correlation-Id", async () => {
+    const res = await GET(new NextRequest("http://localhost/api/domain/clusters", { headers: { "x-correlation-id": "corr-7" } }))
+    expect((await res.json()).correlationId).toBe("corr-7")
+  })
+
+  it.each([
+    ["over-long", "a".repeat(129)],
+    ["inner whitespace", "corr 1"],
+  ])("replaces a %s X-Correlation-Id with a generated one", async (_label, value) => {
+    const res = await GET(new NextRequest("http://localhost/api/domain/clusters", { headers: { "x-correlation-id": value } }))
+    const { correlationId } = await res.json()
+    expect(correlationId).not.toBe(value)
+    expect(correlationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  })
+})

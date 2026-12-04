@@ -205,6 +205,8 @@ export const cacheKeys = {
     `pods:logs:${namespace}:${pod}:${container}:${tailLines}:${previous}`,
 
   governanceRbacV2: () => "governance:rbac:v2",
+  // 360-S4: same D-CLUSTER-READ-KEYS shape as the S3 builders above; the default stays unprefixed.
+  governanceRbacV2ForCluster: (clusterId: string) => clusterKey(clusterId, "governance:rbac:v2"),
   // #147: scoped per caller now — non-admins reach this route too, and the
   // response is filtered to their effective scope (see the route comment).
   governanceResourcesV3: (scopeFingerprint: string) => join("governance", "resources", "v3", scopeFingerprint),
@@ -332,9 +334,12 @@ export const cacheKeys = {
     return clusterKey(clusterId, "k8s:namespaces")
   },
   k8sRbac: () => "k8s:rbac",
+  k8sRbacForCluster: (clusterId: string) => clusterKey(clusterId, "k8s:rbac"),
   k8sEventsAll: (namespace: string | undefined) => join("k8s", "events", namespace ?? "all"),
   k8sCerts: () => "k8s:certs",
+  k8sCertsForCluster: (clusterId: string) => clusterKey(clusterId, "k8s:certs"),
   k8sKyverno: () => "k8s:kyverno",
+  k8sKyvernoForCluster: (clusterId: string) => clusterKey(clusterId, "k8s:kyverno"),
   k8sApiserverPods: () => "k8s:apiserver-pods",
   k8sNodeReadiness: () => "k8s:node-readiness",
   k8sControlPlaneHealth: () => "k8s:control-plane-health",
@@ -583,6 +588,19 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     cachesPartial: false,
     securitySensitive: false,
     unscopedReason: { code: "admin-only-route", detail: "requireRole('cluster-admin') gate; identical value for every cluster-admin." },
+  },
+  "cluster:{id}:governance:rbac:v2": {
+    example: "cluster:{clusterId}:governance:rbac:v2",
+    dimensions: ["cluster"],
+    ttlSeconds: 60,
+    owner: "src/app/api/governance/rbac/route.ts",
+    invalidation: "prefix purge on cluster changes",
+    invalidationTriggers: ["cluster.changed"],
+    invalidationPatterns: ["cluster:*:governance:rbac:v2"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S4: non-default clusters only; the default cluster keeps the unprefixed entry. The cluster is resolved against the registry BEFORE the cache read, so a de-registered or unconfigured cluster never serves a stale entry.",
   },
   "governance:resources:v3": {
     example: "governance:resources:v3:{scopeFingerprint}",
@@ -1174,6 +1192,19 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     securitySensitive: false,
     unscopedReason: { code: "cluster-wide-state", detail: "Cluster infrastructure state; this is a cluster-admin surface gated at the route level, not in this cache." },
   },
+  "cluster:{id}:k8s:rbac": {
+    example: "cluster:{clusterId}:k8s:rbac",
+    dimensions: ["cluster"],
+    ttlSeconds: 30,
+    owner: "src/lib/k8s-client.ts",
+    invalidation: "prefix purge on IAM or cluster changes",
+    invalidationTriggers: ["iam.changed", "cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:rbac"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S4: non-default clusters only; the default cluster keeps the unprefixed entry. The cluster is resolved against the registry BEFORE the cache read, so a de-registered or unconfigured cluster never serves a stale entry.",
+  },
   "k8s:events (namespace-list)": {
     example: "k8s:events:{namespace|all}",
     dimensions: ["query"],
@@ -1197,6 +1228,19 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     securitySensitive: false,
     unscopedReason: { code: "cluster-wide-state", detail: "Cluster infrastructure state, not per-caller." },
   },
+  "cluster:{id}:k8s:certs": {
+    example: "cluster:{clusterId}:k8s:certs",
+    dimensions: ["cluster"],
+    ttlSeconds: 60,
+    owner: "src/lib/k8s-client.ts",
+    invalidation: "prefix purge on cluster changes",
+    invalidationTriggers: ["cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:certs"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S4: non-default clusters only; the default cluster keeps the unprefixed entry. The cluster is resolved against the registry BEFORE the cache read, so a de-registered or unconfigured cluster never serves a stale entry.",
+  },
   "k8s:kyverno": {
     example: "k8s:kyverno",
     dimensions: [],
@@ -1206,6 +1250,19 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     cachesPartial: false,
     securitySensitive: false,
     unscopedReason: { code: "cluster-wide-state", detail: "Cluster infrastructure state, not per-caller." },
+  },
+  "cluster:{id}:k8s:kyverno": {
+    example: "cluster:{clusterId}:k8s:kyverno",
+    dimensions: ["cluster"],
+    ttlSeconds: 30,
+    owner: "src/lib/k8s-client.ts",
+    invalidation: "prefix purge on cluster changes",
+    invalidationTriggers: ["cluster.changed"],
+    invalidationPatterns: ["cluster:*:k8s:kyverno"],
+    cachesPartial: false,
+    securitySensitive: true,
+    note:
+      "360-S4: non-default clusters only; the default cluster keeps the unprefixed entry. The cluster is resolved against the registry BEFORE the cache read, so a de-registered or unconfigured cluster never serves a stale entry.",
   },
   "k8s:apiserver-pods": {
     example: "k8s:apiserver-pods",
@@ -1409,6 +1466,7 @@ export const BUILDER_CHECKS: Record<keyof typeof cacheKeys, BuilderCheck> = {
   },
 
   governanceRbacV2: { registryKey: "governance:rbac:v2", ttlSeconds: 60, args: [], dimensionArgIndex: {} },
+  governanceRbacV2ForCluster: { registryKey: "cluster:{id}:governance:rbac:v2", ttlSeconds: 60, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   governanceResourcesV3: { registryKey: "governance:resources:v3", ttlSeconds: 30, args: ["fp-1"], dimensionArgIndex: { scope: 0 } },
   governanceDistributionV2: { registryKey: "governance:distribution:v2", ttlSeconds: 15, args: [], dimensionArgIndex: {} },
   governanceOperationalEventsV2: { registryKey: "governance:operational-events:v2", ttlSeconds: 15, args: [], dimensionArgIndex: {} },
@@ -1510,9 +1568,12 @@ export const BUILDER_CHECKS: Record<keyof typeof cacheKeys, BuilderCheck> = {
   k8sNamespaces: { registryKey: "k8s:namespaces", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
   k8sNamespacesForCluster: { registryKey: "cluster:{id}:k8s:namespaces", ttlSeconds: 30, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   k8sRbac: { registryKey: "k8s:rbac", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
+  k8sRbacForCluster: { registryKey: "cluster:{id}:k8s:rbac", ttlSeconds: 30, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   k8sEventsAll: { registryKey: "k8s:events (namespace-list)", ttlSeconds: 15, args: ["ns-1"], dimensionArgIndex: { query: 0 } },
   k8sCerts: { registryKey: "k8s:certs", ttlSeconds: 60, args: [], dimensionArgIndex: {} },
+  k8sCertsForCluster: { registryKey: "cluster:{id}:k8s:certs", ttlSeconds: 60, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   k8sKyverno: { registryKey: "k8s:kyverno", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
+  k8sKyvernoForCluster: { registryKey: "cluster:{id}:k8s:kyverno", ttlSeconds: 30, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   k8sApiserverPods: { registryKey: "k8s:apiserver-pods", ttlSeconds: 60, args: [], dimensionArgIndex: {} },
   k8sNodeReadiness: { registryKey: "k8s:node-readiness", ttlSeconds: 30, args: [], dimensionArgIndex: {} },
   k8sControlPlaneHealth: { registryKey: "k8s:control-plane-health", ttlSeconds: 30, args: [], dimensionArgIndex: {} },

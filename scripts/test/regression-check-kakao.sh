@@ -3717,6 +3717,9 @@ PYEOF'
   # R450 (#376-S3): root JSON Schema for the Cluster/Fleet domain pilot is pinned (id/version), validates the golden example and equals the Portal TS types' required fields, field types and enums.
   check R450 "Cluster/Fleet domain contract schema pinned to portal TS types and golden example, array element types; 35 mutations rejected (#376-S3)" \
     python3 scripts/test/lib/check-domain-cluster-contract.py --mutation-verify
+  # R455 (#376): root JSON Schema for GET /api/domain/services is pinned (id/version), validates its golden examples (supported, partial, unavailable) and equals the Portal TS types' required fields, field types/nullability, array element refs, $ref targets and enums.
+  check R455 "Service domain contract schema pinned to portal TS types and golden examples, array element refs, JSON-ref targets, nullable lastDeploy and exact pinned constraints; 102 mutations rejected (#376)" \
+    python3 scripts/test/lib/check-domain-services-contract.py --mutation-verify
   # R454 (#376): root JSON Schemas for GET /api/domain/policies and /api/domain/permissions are pinned (id/version), validate their golden examples (supported, partial, unavailable) and equal the Portal TS types' required fields, field types/nullability and enums.
   check R454 "Policy/Permissions domain contract schemas pinned to portal TS types and golden examples, array element types and pinned constraints; 78 mutations rejected (#376)" \
     python3 scripts/test/lib/check-domain-policy-permissions-contract.py --mutation-verify

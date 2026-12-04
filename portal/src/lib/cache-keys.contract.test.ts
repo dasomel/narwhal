@@ -333,6 +333,46 @@ describe("cross-user/team/cluster cache leakage", () => {
     }
   })
 
+  // 360-S4: certificates, Kyverno policies, RBAC bindings and the governance RBAC view.
+  it("360-S4 read caches are cluster-scoped: cluster:{id}: prefix, distinct per cluster, never equal to the default's key", () => {
+    expect(cacheKeys.k8sCertsForCluster("cluster-a")).toBe("cluster:cluster-a:k8s:certs")
+    expect(cacheKeys.k8sKyvernoForCluster("cluster-a")).toBe("cluster:cluster-a:k8s:kyverno")
+    expect(cacheKeys.k8sRbacForCluster("cluster-a")).toBe("cluster:cluster-a:k8s:rbac")
+    expect(cacheKeys.governanceRbacV2ForCluster("cluster-a")).toBe("cluster:cluster-a:governance:rbac:v2")
+    expect(cacheKeys.k8sCertsForCluster("cluster-a")).not.toBe(cacheKeys.k8sCertsForCluster("cluster-b"))
+    expect(cacheKeys.k8sCertsForCluster("cluster-a")).not.toBe(cacheKeys.k8sCerts())
+    expect(cacheKeys.k8sKyvernoForCluster("cluster-a")).not.toBe(cacheKeys.k8sKyverno())
+    expect(cacheKeys.k8sRbacForCluster("cluster-a")).not.toBe(cacheKeys.k8sRbac())
+    expect(cacheKeys.governanceRbacV2ForCluster("cluster-a")).not.toBe(cacheKeys.governanceRbacV2())
+    // The default builders are unchanged.
+    expect(cacheKeys.k8sCerts()).toBe("k8s:certs")
+    expect(cacheKeys.k8sKyverno()).toBe("k8s:kyverno")
+    expect(cacheKeys.k8sRbac()).toBe("k8s:rbac")
+    expect(cacheKeys.governanceRbacV2()).toBe("governance:rbac:v2")
+  })
+
+  it("360-S4 cluster builders reject separator-shaped or malformed ids", () => {
+    for (const id of ["a:b", "", "Cluster-A", "../x", "a b"]) {
+      expect(() => cacheKeys.k8sCertsForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.k8sKyvernoForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.k8sRbacForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+      expect(() => cacheKeys.governanceRbacV2ForCluster(id), id).toThrow(/invalid cluster id for cache key/)
+    }
+  })
+
+  it("cluster.changed purges every cluster's certs/kyverno/rbac/governance-rbac entry via a pattern matching the real key (360-S4)", () => {
+    const keys = [
+      cacheKeys.k8sCertsForCluster("cluster-a"),
+      cacheKeys.k8sKyvernoForCluster("cluster-b"),
+      cacheKeys.k8sRbacForCluster("cluster-a"),
+      cacheKeys.governanceRbacV2ForCluster("cluster-b"),
+    ]
+    const regexes = invalidationPatternsFor("cluster.changed").map((glob) =>
+      new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`),
+    )
+    for (const key of keys) expect(regexes.some((re) => re.test(key)), `cluster.changed has no pattern matching ${key}`).toBe(true)
+  })
+
   it("namespace.changed / cluster.changed purge every cluster's pods/events/resource entry via a pattern matching the real key (360-S3)", () => {
     const keys = [
       cacheKeys.k8sPodsForCluster("cluster-a", "ns", "app"),
@@ -432,6 +472,10 @@ describe("cacheKeys builders reproduce the pre-existing key strings byte-for-byt
     expect(cacheKeys.architectureTopologyForCluster("cluster-1")).toBe("cluster:cluster-1:architecture:topology")
     expect(cacheKeys.k8sPodsForCluster("cluster-1", "ns", "app")).toBe("cluster:cluster-1:k8s:pods:ns:app")
     expect(cacheKeys.k8sRbac()).toBe("k8s:rbac")
+    expect(cacheKeys.k8sRbacForCluster("cluster-1")).toBe("cluster:cluster-1:k8s:rbac")
+    expect(cacheKeys.k8sCertsForCluster("cluster-1")).toBe("cluster:cluster-1:k8s:certs")
+    expect(cacheKeys.k8sKyvernoForCluster("cluster-1")).toBe("cluster:cluster-1:k8s:kyverno")
+    expect(cacheKeys.governanceRbacV2ForCluster("cluster-1")).toBe("cluster:cluster-1:governance:rbac:v2")
     expect(cacheKeys.k8sEventsAll("ns")).toBe("k8s:events:ns")
     expect(cacheKeys.k8sEventsAll(undefined)).toBe("k8s:events:all")
     expect(cacheKeys.k8sCerts()).toBe("k8s:certs")

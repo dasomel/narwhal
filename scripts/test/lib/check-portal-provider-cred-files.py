@@ -72,6 +72,8 @@ def check(docs):
         errors.append(f"volume {VOLUME} defaultMode must be set explicitly (restrictive, e.g. 0440)")
     elif mode & 0o007 or mode & 0o222 or mode > 0o440:
         errors.append(f"volume {VOLUME} defaultMode {oct(mode)} too permissive (no world access, no write, at most 0440)")
+    elif not mode & 0o040:
+        errors.append(f"volume {VOLUME} defaultMode {oct(mode)} lacks the group-read bit (files are root-owned; fsGroup is the only way the portal user 1001 reads them)")
     items = sec.get("items") or []
     paths = {i.get("key"): i.get("path") for i in items}
     if sorted(paths) != sorted(KEYS) or len(items) != len(KEYS):
@@ -102,9 +104,10 @@ def check(docs):
             errors.append(f"env {k}_FILE missing")
         elif e.get("value") != f"{MOUNT}/{paths.get(k, k)}":
             errors.append(f"env {k}_FILE must be {MOUNT}/{paths.get(k, k)}, got {e.get('value')}")
-    for name in env:
-        if name.endswith("_FILE") and name[:-5] in KEYS and name[:-5] + "_FILE" != name:
-            errors.append(f"unexpected env {name}")
+    expected = {f"{k}_FILE" for k in KEYS}
+    for name, e in env.items():
+        if name not in expected and str(e.get("value", "")).startswith(MOUNT):
+            errors.append(f"unexpected env {name} points into {MOUNT} (only the six provider *_FILE vars may)")
 
     if pod.get("securityContext", {}).get("fsGroup") != pod.get("securityContext", {}).get("runAsGroup"):
         errors.append("pod fsGroup must equal runAsGroup so the 0440 files are readable by the portal user")
@@ -144,6 +147,10 @@ def mutate(name):
         next(e for e in env if e["name"] == "GITEA_TOKEN_FILE")["value"] = "/tmp/GITEA_TOKEN"
     elif name == "file env missing":
         c["env"] = [e for e in env if e["name"] != "APISIX_API_KEY_READONLY_FILE"]
+    elif name == "defaultMode owner only":
+        vol["secret"]["defaultMode"] = 0o400
+    elif name == "unexpected file env":
+        env.append({"name": "OIDC_CLIENT_SECRET_FILE", "value": f"{MOUNT}/OIDC_CLIENT_SECRET"})
     elif name == "mount path moved":
         mount["mountPath"] = "/etc/narwhal-portal/providers"
     elif name == "volume removed":
@@ -159,6 +166,8 @@ MUTATIONS = {
     "mount not readOnly": "must be readOnly",
     "defaultMode world readable": "too permissive",
     "defaultMode group writable": "too permissive",
+    "defaultMode owner only": "lacks the group-read bit",
+    "unexpected file env": "unexpected env OIDC_CLIENT_SECRET_FILE",
     "defaultMode missing": "defaultMode must be set",
     "not optional": "must be optional",
     "wrong secret": "must be the secret",

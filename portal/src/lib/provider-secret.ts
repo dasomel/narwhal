@@ -58,10 +58,14 @@ function readFileCached(path: string): FileRead {
 /** Read per call (never captured at module load): `<name>_FILE` first, else env `<name>`. */
 export function readProviderSecret(name: string): ProviderSecret {
   const path = process.env[`${name}_FILE`]
-  if (!path) return { value: process.env[name] }
+  // D-382-9: file and env values are both trimmed, so a trailing newline in either
+  // source never reaches a header or a client_secret form field. Cost: a credential
+  // with meaningful edge whitespace is not representable; none of the six has one.
+  const env = process.env[name]?.trim()
+  if (!path) return { value: env }
   const file = readFileCached(path)
   if (file.ok) return { value: file.value }
-  if (!isProduction()) return { value: process.env[name] }
+  if (!isProduction()) return { value: env }
   return { fault: file.reason, message: `${name}_FILE ${path} is ${file.reason}; ${name} env is not used as a fallback` }
 }
 

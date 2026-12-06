@@ -113,9 +113,30 @@ describe("provider-secret", () => {
   })
 
   it("never puts the file content in a fault message", () => {
-    process.env.GITEA_TOKEN_FILE = dir
+    process.env.GITEA_TOKEN_FILE = file
+    writeFileSync(file, CANARY)
+    expect(readProviderSecret("GITEA_TOKEN")).toEqual({ value: CANARY }) // read once, now cached
+    // Force a fault on a file that really held the canary. Root ignores modes, so truncate instead.
+    if (process.getuid?.() === 0) writeFileSync(file, "")
+    else chmodSync(file, 0o000)
+    const future = new Date(Date.now() + 5000)
+    try {
+      utimesSync(file, future, future) // new stamp: the cache cannot answer for the faulted file
+    } catch {
+      /* mode 000 still allows utimes for the owner; nothing to do otherwise */
+    }
     const r = readProviderSecret("GITEA_TOKEN")
+    expect("fault" in r).toBe(true)
+    expect("fault" in r && r.message).toContain("GITEA_TOKEN_FILE")
     expect("fault" in r && r.message).not.toContain(CANARY)
+  })
+
+  it("trims env and file values alike", () => {
+    process.env.GITEA_TOKEN = "  env-token\n"
+    expect(readProviderSecret("GITEA_TOKEN")).toEqual({ value: "env-token" })
+    process.env.GITEA_TOKEN_FILE = file
+    writeFileSync(file, "file-token\n")
+    expect(readProviderSecret("GITEA_TOKEN")).toEqual({ value: "file-token" })
   })
 
   it("isGiteaConfigured follows the file, not just env", () => {

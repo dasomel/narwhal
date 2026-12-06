@@ -36,18 +36,18 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Rotation is picked up through a stat stamp (inode:size:mtime) so kubelet's atomic ..data swap is seen on the next call; a 401 calls invalidateProviderSecret so a same-stamp rewrite is still re-read; a configured but missing, empty or unreadable file throws the provider's typed credential error in production and never falls back to env (outside production it does); messages carry the variable and path only. Tests include a canary secret that must not appear in any fault message."
+      "summary": "Rotation is picked up through a stat stamp (inode:size:mtime) so kubelet's atomic ..data swap is seen on the next call; a 401 calls invalidateProviderSecret so a same-stamp rewrite is still re-read; a configured but missing, empty or unreadable file throws the provider's typed credential error in production and never falls back to env (outside production it does); messages carry the variable and path only. Tests include a canary secret that is read from a real file and then faulted; it must not appear in the fault message. File and env values are both trimmed."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "portal tsc, full vitest, eslint, R456 with 16 mutations, every static check that pins narwhal-portal-k8s.yaml with --mutation-verify, bash -n and shellcheck on regression-check-kakao.sh, git diff --check, markdownlint-changed. Test-revert proof: removing the APISIX 401 invalidation fails the 401 rotation test; making the fault branch fall back to env fails 5 tests. Full make test left to the orchestrator; no live cluster, kubelet sync timing or real provider 401 was exercised.",
+      "scope": "portal tsc, full vitest, eslint, R456 with 18 mutations, every static check that pins narwhal-portal-k8s.yaml with --mutation-verify, bash -n and shellcheck on regression-check-kakao.sh, git diff --check, markdownlint-changed. Test-revert proof: removing the APISIX 401 invalidation fails the 401 rotation test; making the fault branch fall back to env fails 5 tests. Full make test left to the orchestrator; no live cluster, kubelet sync timing or real provider 401 was exercised.",
       "evidence": [
-        "test:cd portal && pnpm exec vitest run -> Test Files 231 passed (231); Tests 3815 passed | 1 todo (3816)",
+        "test:cd portal && pnpm exec vitest run -> Test Files 231 passed (231); Tests 3816 passed | 1 todo (3817)",
         "test:cd portal && pnpm exec tsc --noEmit -> rc 0, no output",
         "lint:cd portal && pnpm lint -> 84 problems (0 errors, 84 warnings), all pre-existing files",
-        "test:python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify -> PASS: R456 portal provider credential files (16 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify -> PASS: R456 portal provider credential files (18 mutations rejected)",
         "test:python3 scripts/test/lib/check-platform-manifest-hardening.py --mutation-verify -> PASS: self-authored manifest hardening verified (14 mutations rejected)",
         "test:python3 scripts/test/lib/check-portal-dev-from-chart.py --mutation-verify -> PASS: portal dev manifest = chart Deployment + image/resources/startupProbe; 10 mutations caught",
         "lint:bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> rc 0",

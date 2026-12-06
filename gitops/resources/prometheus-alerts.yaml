@@ -571,6 +571,14 @@ spec:
     # metrics), so non-JSON audit lines are not alerted. Cost: Alloy pod restarts reset the counters
     # and the stalled rule can briefly fire right after an alloy-logs rollout (for: 5m). Escape hatch:
     # drop this group; PodMonitor removal stops the scrape.
+    # Rollout order: this rule group and the PodMonitor are synced by different ArgoCD apps, so until
+    # Prometheus scrapes alloy-logs for the first time absent() makes AuditLogIngestStalled fire briefly.
+    # Sync k8s-monitoring first, or expect a short alert.
+    # OPEN (not covered): AuditLogIngestStalled watches lines READ from the audit file by alloy-logs, not
+    # Loki ingestion, so loki.write push failures (Loki down, 429s, auth) are not alerted; and on a
+    # multi-control-plane topology absent() only fires when ALL series are gone, so a single node whose
+    # audit file reading stopped is caught only through the `rate() == 0` branch while its series still
+    # exists, not when that node's series disappears.
     - name: audit-evidence
       rules:
         - alert: AuditLogBodyDropped
@@ -601,9 +609,10 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "apiserver 감사 로그 수집이 15분 이상 중단됨"
+            summary: "apiserver 감사 로그 파일 읽기가 15분 이상 중단됨"
             description: >-
               alloy-logs가 /var/log/kubernetes/audit/audit.log에서 15분 이상 한 줄도 읽지 못했거나
-              (absent) 해당 메트릭이 수집되지 않습니다. 감사 증거가 Loki로 들어오지 않고 있습니다.
+              (absent) 해당 메트릭이 수집되지 않습니다. 파일에서 읽은 줄만 확인하며 Loki push 성공은
+              확인하지 않습니다(loki.write 실패는 별도로 확인하세요).
               alloy-logs 파드/PodMonitor(monitoring/alloy-logs)와 apiserver 감사 로그 파일을 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md

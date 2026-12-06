@@ -51,7 +51,12 @@ spec:
           # /ssd/object_store with -max 0 and no quota, so the bound is the host SSD (watch it). Cost: logs
           # older than 30d are gone. Escape hatch: raise the periods (retention_period applies to deletion
           # only, a longer value never re-creates deleted data) or set compactor.retention_enabled: false.
-          # Pinned by R458.
+          # D-357-LOKI-MARKERS: the compactor keeps its delete markers on local disk (/var/loki/compactor,
+          # an emptyDir in this release), so a restart inside retention_delete_delay would forget which
+          # chunks were marked and orphan them in S3. deletion_marker_object_store_prefix (valid in Loki
+          # 3.7.3, must end with "/") stores the markers in the bucket instead. Cost: a few small marker
+          # objects under __markers__/ in the loki bucket. Escape hatch: remove the key (markers return to
+          # local disk). Pinned by R458.
           limits_config:
             retention_period: 720h
             retention_stream:
@@ -61,6 +66,7 @@ spec:
           compactor:
             retention_enabled: true
             delete_request_store: s3
+            deletion_marker_object_store_prefix: __markers__/
           schemaConfig:
             configs:
               - from: "2024-01-01"

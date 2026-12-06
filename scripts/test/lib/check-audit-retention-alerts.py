@@ -6,6 +6,8 @@ Usage: check-audit-retention-alerts.py [--mutation-verify]
 Pins, in both the GitOps loki Application and the 08-2-monitoring.sh bootstrap values:
   - compactor retention is on with a delete_request_store matching the storage backend (s3 in GitOps,
     filesystem in bootstrap) and the 24h TSDB index period retention needs;
+  - the GitOps compactor stores delete markers in the bucket (deletion_marker_object_store_prefix __markers__/,
+    its working directory is an emptyDir; the bootstrap PVC keeps them on disk and needs no prefix);
   - the global retention_period is 720h (30d) and exactly one retention_stream keeps
     {job="kube-apiserver-audit"} for 2160h (90d), longer than the global period, in both files;
 and the alert path:
@@ -35,6 +37,7 @@ FILES = {"loki": LOKI, "k8smon": K8SMON, "sh": MON_SH, "alerts": ALERTS, "reg": 
 AUDIT_SELECTOR = '{job="kube-apiserver-audit"}'
 GLOBAL_PERIOD = "720h"
 AUDIT_PERIOD = "2160h"
+MARKER_PREFIX = "__markers__/"  # D-357-LOKI-MARKERS: GitOps only; bootstrap markers sit on the persistent PVC
 PROC = 'component_id="loki.process.kube_apiserver_audit"'
 SRC = 'component_id="loki.source.file.kube_apiserver_audit"'
 BODY_EXPR = (
@@ -66,7 +69,7 @@ def boot_values(text: str, tag: str) -> dict:
     return yaml.safe_load(m.group(1)) if m else {}
 
 
-def check_loki(vals: dict, label: str, store: str, errors: list[str]) -> tuple:
+def check_loki(vals: dict, label: str, store: str, markers: str | None, errors: list[str]) -> tuple:
     loki = vals.get("loki") or {}
     lim = loki.get("limits_config") or {}
     comp = loki.get("compactor") or {}
@@ -74,6 +77,8 @@ def check_loki(vals: dict, label: str, store: str, errors: list[str]) -> tuple:
         errors.append(f"{label}: loki.compactor.retention_enabled must be true")
     if comp.get("delete_request_store") != store:
         errors.append(f"{label}: loki.compactor.delete_request_store must be {store}")
+    if markers is not None and comp.get("deletion_marker_object_store_prefix") != markers:
+        errors.append(f"{label}: loki.compactor.deletion_marker_object_store_prefix must be {markers} (delete markers must survive an emptyDir restart)")
     if lim.get("retention_period") != GLOBAL_PERIOD:
         errors.append(f"{label}: loki.limits_config.retention_period must be {GLOBAL_PERIOD}")
     streams = lim.get("retention_stream")
@@ -134,8 +139,8 @@ def check_alerts(text: str, errors: list[str]) -> dict:
 def check(t: dict[str, str]) -> list[str]:
     errors: list[str] = []
     try:
-        check_loki(gitops_loki(t["loki"]), "gitops loki", "s3", errors)
-        check_loki(boot_values(t["sh"], "LOKIVALUES"), "bootstrap loki", "filesystem", errors)
+        check_loki(gitops_loki(t["loki"]), "gitops loki", "s3", MARKER_PREFIX, errors)
+        check_loki(boot_values(t["sh"], "LOKIVALUES"), "bootstrap loki", "filesystem", None, errors)
         g = gitops_loki(t["loki"])["loki"]["limits_config"]
         b = boot_values(t["sh"], "LOKIVALUES")["loki"]["limits_config"]
         if g != b:
@@ -204,6 +209,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("gitops retention disabled", "loki", "retention_enabled: true", "retention_enabled: false"),
     ("gitops delete_request_store removed", "loki", "            delete_request_store: s3\n", ""),
     ("gitops delete_request_store wrong backend", "loki", "delete_request_store: s3", "delete_request_store: filesystem"),
+    ("gitops delete markers back on emptyDir", "loki", "            deletion_marker_object_store_prefix: __markers__/\n", ""),
+    ("gitops marker prefix without trailing slash", "loki", "deletion_marker_object_store_prefix: __markers__/", "deletion_marker_object_store_prefix: __markers__"),
     ("gitops global period unlimited", "loki", "retention_period: 720h", "retention_period: 0s"),
     ("gitops global period raised", "loki", "retention_period: 720h", "retention_period: 8760h"),
     ("gitops audit period shortened", "loki", "period: 2160h", "period: 24h"),

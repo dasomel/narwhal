@@ -154,8 +154,8 @@ describe("live outage / recovery durability (portal#13)", () => {
     stopInformer = stopLiveK8sInformerForTesting
 
     startLiveK8sInformer()
-    await vi.waitFor(() => expect(watchCalls).toBeGreaterThanOrEqual(5), { timeout: 3000 })
-    await vi.waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(4), { timeout: 3000 })
+    await vi.waitFor(() => expect(watchCalls).toBeGreaterThanOrEqual(5), { timeout: 8000 }) // D-379-MIN-CYCLE pads each short cycle to 1s
+    await vi.waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(4), { timeout: 8000 })
 
     const [a, b, c, d] = await Promise.all(pushSpy.mock.results.map((r) => r.value as Promise<LiveEvent>))
     expect([a, b, c, d].map((e) => e.title)).toEqual([
@@ -248,7 +248,7 @@ describe("live outage / recovery durability (portal#13)", () => {
 
     startLiveK8sInformer()
     await vi.waitFor(() => expect(getLiveK8sInformerStatus().resyncs410).toBe(1), { timeout: 3000 })
-    await vi.waitFor(() => expect(watchCalls).toBeGreaterThanOrEqual(3), { timeout: 3000 })
+    await vi.waitFor(() => expect(watchCalls).toBeGreaterThanOrEqual(3), { timeout: 8000 })
 
     // Correct: the event the post-410 relist already knows about (uid-missed,
     // resourceVersion "5") should be ingested, not silently dropped between

@@ -78,8 +78,10 @@ export async function getK8sAuditEvidence(sinceMinutes: number, limit: number): 
 
   // Loki returns each stream newest-first; merge them so the line order is one timeline.
   const entries: { ts: bigint; line: string }[] = []
+  let returnedLines = 0
   for (const stream of body.data?.result ?? []) {
     for (const [ts, line] of stream.values ?? []) {
+      returnedLines++
       if (typeof ts !== "string" || typeof line !== "string" || !/^\d{1,19}$/.test(ts)) continue
       entries.push({ ts: BigInt(ts), line })
     }
@@ -92,6 +94,8 @@ export async function getK8sAuditEvidence(sinceMinutes: number, limit: number): 
   const truncated = entries.length >= limit
   const rejectedCount = parsed.rejected.length
 
+  // Lines came back but none had a parseable timestamp: the response is malformed, not an ingest gap.
+  if (entries.length === 0 && returnedLines > 0) return unavailable("bad_response")
   if (entries.length === 0) {
     if (sinceMinutes >= AUDIT_EMPTY_MAX_MINUTES) return unavailable("no_audit_lines")
     return { records: [], rejectedCount: 0, truncated: false, state: "empty" }

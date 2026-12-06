@@ -69,6 +69,7 @@ describe("getK8sAuditEvidence", () => {
     ["network", () => vi.mocked(fetchWithPolicy).mockRejectedValue(new HttpClientError("network", "http://loki:3100/x")), "network"],
     ["oversized body", () => { vi.mocked(fetchWithPolicy).mockResolvedValue({ ok: true, status: 200 } as Response); vi.mocked(readJsonWithPolicy).mockRejectedValue(new HttpClientError("response-too-large", "http://loki:3100/x")) }, "response_too_large"],
     ["non-success body", () => mockLoki({ status: "error" }), "bad_response"],
+    ["lines without a parseable timestamp", () => mockLoki({ status: "success", data: { result: [{ stream: {}, values: [["not-a-ts", JSON.stringify(event("a1"))], [123, "x"]] }] } }), "bad_response"],
     ["unparseable body", () => { vi.mocked(fetchWithPolicy).mockResolvedValue({ ok: true, status: 200 } as Response); vi.mocked(readJsonWithPolicy).mockRejectedValue(new SyntaxError("x")) }, "error"],
   ])("returns unavailable (never an empty list) on %s", async (_n, arrange, reason) => {
     arrange()

@@ -10,13 +10,16 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     preset, daemonset controller, no writable override), and the audit directory is created only by
     the control-plane scripts, so non-control-plane nodes ship nothing;
   - the Loki label set is fixed and low-cardinality: only __path__ + job="kube-apiserver-audit" at the
-    source, one constant node label from the NODE_NAME env (spec.nodeName), no other labels/structured-
-    metadata/regex stage in the audit process, one loki.write receiver;
+    source, one constant node label from sys.env("HOSTNAME") (the node name: the k8s-monitoring chart's own
+    pod-log discovery uses it as spec.nodeName; no extraEnv needed), no other labels/structured-metadata/
+    regex stage in the audit process, one loki.write receiver;
   - bodies cannot reach Loki: both audit-policy heredocs (init + join) use only None/Metadata levels,
     and the pipeline drops a line whose TOP-LEVEL requestObject/responseObject key is present
     (stage.json extract + stage.drop on the extracted value, never a whole-line regex that a nested key
-    such as an impersonation user-extra could trigger); objectRef.resource "leases" lines are dropped as
-    audit_lease_noise;
+    such as an impersonation user-extra could trigger); stage.json drop_malformed = true so a non-JSON line
+    cannot skip those drops (Alloy v1.17.0, k8s-monitoring 4.2.0); only lease writes by the system heartbeat
+    identities (joined source objectRef.resource;user.username, anchored regex) are dropped as
+    audit_lease_noise, so a human or any other identity patching a lease is still recorded;
   - the portal reader queries exactly {job="kube-apiserver-audit"} and reports zero lines over a window
     of 5 minutes or more as unavailable/no_audit_lines, never empty.
 """
@@ -36,13 +39,16 @@ REG = "scripts/test/regression-check-kakao.sh"
 FILES = {"gitops": K8SMON, "boot": MON_SH, "init": INIT, "join": JOIN, "reader": READER, "reg": REG}
 
 JOB = "kube-apiserver-audit"
-EXPECTED_JSON = {"audit_request_object": "requestObject", "audit_response_object": "responseObject", "audit_resource": "objectRef.resource"}
+# D-357-AUDIT-INGEST: drop a lease write only when the writer is a system heartbeat identity (kubelets,
+# kube-controller-manager, kube-scheduler, kube-system service accounts, the apiserver). Anchored both ends;
+# the joined source is "<resource>;<username>" (stage.drop separator default ";").
+LEASE_EXPR = "^leases;system:(node:.+|kube-controller-manager|kube-scheduler|serviceaccount:kube-system:.+|apiserver)$"
+EXPECTED_JSON = {"audit_request_object": "requestObject", "audit_response_object": "responseObject", "audit_resource": "objectRef.resource", "audit_user": "user.username"}
 EXPECTED_DROPS = [
     ("audit_request_object", ".+", "audit_body"),
     ("audit_response_object", ".+", "audit_body"),
-    ("audit_resource", "^leases$", "audit_lease_noise"),
+    ("audit_resource,audit_user", LEASE_EXPR, "audit_lease_noise"),
 ]
-NODE_ENV = {"name": "NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}}}
 AUDIT_DIR = "/var/log/kubernetes/audit"
 CONTROL_PLANE_SCRIPTS = [INIT, JOIN]
 SAFE_LEVELS = {"None", "Metadata"}
@@ -129,6 +135,8 @@ def check(t: dict[str, str]) -> list[str]:
             errors.append(f"{label}: audit loki.process must have exactly one stage.json (top-level key extract from the log line)")
         else:
             exp = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', json_blocks[0]))
+            if not re.search(r"^\s*drop_malformed\s*=\s*true\s*$", json_blocks[0], flags=re.M):
+                errors.append(f"{label}: stage.json must set drop_malformed = true (a non-JSON line must not skip the body drops)")
             if exp != EXPECTED_JSON or re.search(r"\bsource\s*=", json_blocks[0]):
                 errors.append(f"{label}: stage.json must extract exactly {EXPECTED_JSON} from the log line itself (no source), got {exp}")
         drops = []
@@ -139,10 +147,8 @@ def check(t: dict[str, str]) -> list[str]:
             errors.append(f"{label}: audit loki.process drops must be exactly {EXPECTED_DROPS} (top-level body keys via extracted value, then lease noise; never a whole-line regex), got {drops}")
         if "stage.json" in proc and "stage.drop" in proc and proc.index("stage.json") > proc.index("stage.drop"):
             errors.append(f"{label}: stage.json must run before the stage.drop stages that read its extracted values")
-        if len(re.findall(r"stage\.static_labels \{", proc)) != 1 or not re.search(r'values\s*=\s*\{\s*node\s*=\s*sys\.env\("NODE_NAME"\)\s*\}', proc):
-            errors.append(f"{label}: audit loki.process must add exactly one constant label, node = sys.env(\"NODE_NAME\") (one value per control-plane node)")
-        if NODE_ENV not in (alloy.get("extraEnv") or []):
-            errors.append(f"{label}: collectors.alloy-logs.alloy.extraEnv must set NODE_NAME from fieldRef spec.nodeName (HOSTNAME is the pod name)")
+        if len(re.findall(r"stage\.static_labels \{", proc)) != 1 or not re.search(r'values\s*=\s*\{\s*node\s*=\s*sys\.env\("HOSTNAME"\)\s*\}', proc):
+            errors.append(f"{label}: audit loki.process must add exactly one constant label, node = sys.env(\"HOSTNAME\") (the node name, as the chart's pod-log discovery uses it; one value per control-plane node)")
         for bad in ("stage.labels", "stage.label_keep", "stage.structured_metadata", "stage.regex", "stage.replace", "stage.template", "stage.match", "stage.output"):
             if bad in proc:
                 errors.append(f"{label}: audit loki.process must not use {bad} (fixed label set, whole-line drop only)")
@@ -178,12 +184,18 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("response body json path wrong", "boot", 'audit_response_object = "responseObject"', 'audit_response_object = "response"'),
     ("json stage reads an extracted value", "gitops", 'stage.json {\n', 'stage.json {\n@  source = "x"\n'),
     ("lease drop reads another field", "boot", 'audit_resource        = "objectRef.resource"', 'audit_resource        = "verb"'),
+    ("lease drop drops all leases", "gitops", 'expression          = "^leases;system:', 'expression          = "^leases;.*:'),
+    ("lease drop ignores the user", "boot", 'source              = "audit_resource,audit_user"', 'source              = "audit_resource"'),
+    ("lease drop unanchored at the end", "gitops", '|apiserver)$"', '|apiserver)"'),
+    ("lease drop widened to every system user", "boot", '^leases;system:(node:.+|', '^leases;system:(.+|'),
+    ("user extract path wrong", "boot", 'audit_user            = "user.username"', 'audit_user            = "user"'),
+    ("malformed lines kept", "gitops", "drop_malformed = true", "drop_malformed = false"),
+    ("drop_malformed removed", "boot", "drop_malformed = true", ""),
     ("lease drop reason changed", "gitops", 'drop_counter_reason = "audit_lease_noise"', 'drop_counter_reason = "audit_body"'),
-    ("lease drop widened", "boot", 'expression          = "^leases$"', 'expression          = ".+"'),
-    ("node label removed", "gitops", 'values = { node = sys.env("NODE_NAME") }', 'values = {}'),
-    ("node label from pod hostname", "boot", 'sys.env("NODE_NAME")', 'sys.env("HOSTNAME")'),
-    ("NODE_NAME env removed", "gitops", "- name: NODE_NAME", "- name: NODE_NAME_UNUSED"),
-    ("NODE_NAME env not the node", "boot", "fieldPath: spec.nodeName", "fieldPath: metadata.name"),
+    ("lease drop widened to every line", "boot", 'expression          = "^leases;system:(node:.+|kube-controller-manager|kube-scheduler|serviceaccount:kube-system:.+|apiserver)$"', 'expression          = ".+"'),
+    ("node label removed", "gitops", 'values = { node = sys.env("HOSTNAME") }', 'values = {}'),
+    ("node label from a different env", "boot", 'values = { node = sys.env("HOSTNAME") }', 'values = { node = sys.env("NODE_NAME") }'),
+    ("node label from the pod name", "gitops", 'values = { node = sys.env("HOSTNAME") }', 'values = { node = sys.env("POD_NAME") }'),
     ("user promoted to label", "gitops", 'stage.drop {', 'stage.labels { values = { user = "" } }\n@  stage.drop {'),
     ("structured metadata added", "boot", 'stage.drop {', 'stage.structured_metadata { values = { verb = "" } }\n@  stage.drop {'),
     ("forward bypasses process", "gitops", "forward_to    = [loki.process.kube_apiserver_audit.receiver]", "forward_to    = [loki.write.loki.receiver]"),

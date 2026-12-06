@@ -9,9 +9,14 @@ import { parseK8sAuditLog, type K8sAuditRecord } from "./k8s-audit-event"
 // This is the caller side of the D-357-AUDIT-PARSER contract: it checks `rejected`, caps the whole
 // response in bytes, and parses every line itself (the webhook EventList form never arrives here:
 // the file backend writes one Event per line). Loki unavailable is a typed state, never an empty list.
-// Cost: a query reads at most MAX_RESPONSE_BYTES, so a window with more evidence is `partial`, not
-// complete. Escape hatch: raise the caps here; a bigger window needs a paged route, not a bigger cap.
+// Cost: a response over AUDIT_SOURCE_LIMITS.maxResponseBytes is `unavailable` (response_too_large), never
+// a silent cut; a window with more lines than `limit` is `partial` (truncated). Zero lines over a window of
+// AUDIT_EMPTY_MAX_MINUTES or more is `unavailable` (no_audit_lines), not `empty`: with this audit policy
+// non-lease writes (endpointslices, events) land constantly, so a silent window means the ingest is broken
+// (alloy-logs pod recreated, file rotated, pipeline dropped). `empty` is kept for shorter windows only.
+// Escape hatch: raise the caps here; a bigger window needs a paged route, not a bigger cap.
 export const AUDIT_LOKI_SELECTOR = '{job="kube-apiserver-audit"}'
+export const AUDIT_EMPTY_MAX_MINUTES = 5
 export const AUDIT_SOURCE_LIMITS = {
   maxSinceMinutes: 24 * 60,
   maxLimit: 1000,
@@ -87,7 +92,8 @@ export async function getK8sAuditEvidence(sinceMinutes: number, limit: number): 
   const truncated = entries.length >= limit
   const rejectedCount = parsed.rejected.length
 
-  if (parsed.records.length === 0 && rejectedCount === 0 && !truncated) {
+  if (entries.length === 0) {
+    if (sinceMinutes >= AUDIT_EMPTY_MAX_MINUTES) return unavailable("no_audit_lines")
     return { records: [], rejectedCount: 0, truncated: false, state: "empty" }
   }
   const partial = truncated || rejectedCount > 0

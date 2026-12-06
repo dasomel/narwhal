@@ -51,9 +51,16 @@ describe("getK8sAuditEvidence", () => {
     expect(url.searchParams.get("limit")).toBe("100")
   })
 
-  it("reports empty only when Loki answered with no lines", async () => {
+  it("reports empty only for a window shorter than 5 minutes when Loki answered with no lines", async () => {
     mockLoki(lokiBody([]))
-    expect(await getK8sAuditEvidence(60, 100)).toMatchObject({ state: "empty", records: [], truncated: false })
+    expect(await getK8sAuditEvidence(4, 100)).toMatchObject({ state: "empty", records: [], truncated: false })
+  })
+
+  it.each([5, 60])("treats zero audit lines over a %d minute window as an ingest gap, not empty", async (minutes) => {
+    mockLoki(lokiBody([]))
+    expect(await getK8sAuditEvidence(minutes, 100)).toMatchObject({ state: "unavailable", reason: "no_audit_lines", records: [] })
+    mockLoki({ status: "success", data: { result: [] } })
+    expect(await getK8sAuditEvidence(minutes, 100)).toMatchObject({ state: "unavailable", reason: "no_audit_lines", records: [] })
   })
 
   it.each([

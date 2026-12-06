@@ -10,10 +10,15 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     preset, daemonset controller, no writable override), and the audit directory is created only by
     the control-plane scripts, so non-control-plane nodes ship nothing;
   - the Loki label set is fixed and low-cardinality: only __path__ + job="kube-apiserver-audit" at the
-    source, no labels/structured-metadata/json stage in the audit process, one loki.write receiver;
+    source, one constant node label from the NODE_NAME env (spec.nodeName), no other labels/structured-
+    metadata/regex stage in the audit process, one loki.write receiver;
   - bodies cannot reach Loki: both audit-policy heredocs (init + join) use only None/Metadata levels,
-    and the pipeline drops any line carrying requestObject/responseObject;
-  - the portal reader queries exactly {job="kube-apiserver-audit"}.
+    and the pipeline drops a line whose TOP-LEVEL requestObject/responseObject key is present
+    (stage.json extract + stage.drop on the extracted value, never a whole-line regex that a nested key
+    such as an impersonation user-extra could trigger); objectRef.resource "leases" lines are dropped as
+    audit_lease_noise;
+  - the portal reader queries exactly {job="kube-apiserver-audit"} and reports zero lines over a window
+    of 5 minutes or more as unavailable/no_audit_lines, never empty.
 """
 import copy
 import re
@@ -31,7 +36,15 @@ REG = "scripts/test/regression-check-kakao.sh"
 FILES = {"gitops": K8SMON, "boot": MON_SH, "init": INIT, "join": JOIN, "reader": READER, "reg": REG}
 
 JOB = "kube-apiserver-audit"
-EXPECTED_DROP = '"\\"(request|response)Object\\":"'
+EXPECTED_JSON = {"audit_request_object": "requestObject", "audit_response_object": "responseObject", "audit_resource": "objectRef.resource"}
+EXPECTED_DROPS = [
+    ("audit_request_object", ".+", "audit_body"),
+    ("audit_response_object", ".+", "audit_body"),
+    ("audit_resource", "^leases$", "audit_lease_noise"),
+]
+NODE_ENV = {"name": "NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}}}
+AUDIT_DIR = "/var/log/kubernetes/audit"
+CONTROL_PLANE_SCRIPTS = [INIT, JOIN]
 SAFE_LEVELS = {"None", "Metadata"}
 
 
@@ -111,9 +124,26 @@ def check(t: dict[str, str]) -> list[str]:
         if not re.search(r"tail_from_end\s*=\s*true", src):
             errors.append(f"{label}: loki.source.file must keep tail_from_end = true (no historical replay on restart)")
         proc = blocks["loki.process"]
-        if f"expression          = {EXPECTED_DROP}" not in proc or "stage.drop" not in proc:
-            errors.append(f"{label}: loki.process must drop lines containing the requestObject/responseObject keys ({EXPECTED_DROP})")
-        for bad in ("stage.labels", "stage.label_keep", "stage.structured_metadata", "stage.json", "stage.static_labels", "stage.regex", "stage.replace"):
+        json_blocks = re.findall(r"stage\.json \{(.*?)\n\s*\}\n\s*\}", proc, flags=re.S)
+        if len(re.findall(r"stage\.json \{", proc)) != 1 or len(json_blocks) != 1:
+            errors.append(f"{label}: audit loki.process must have exactly one stage.json (top-level key extract from the log line)")
+        else:
+            exp = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', json_blocks[0]))
+            if exp != EXPECTED_JSON or re.search(r"\bsource\s*=", json_blocks[0]):
+                errors.append(f"{label}: stage.json must extract exactly {EXPECTED_JSON} from the log line itself (no source), got {exp}")
+        drops = []
+        for body in re.findall(r"stage\.drop \{(.*?)\n\s*\}", proc, flags=re.S):
+            kv = dict(re.findall(r'(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"', body))
+            drops.append((kv.get("source", ""), kv.get("expression", ""), kv.get("drop_counter_reason", "")) if set(kv) <= {"source", "expression", "drop_counter_reason"} else ("?", str(sorted(kv)), ""))
+        if drops != EXPECTED_DROPS:
+            errors.append(f"{label}: audit loki.process drops must be exactly {EXPECTED_DROPS} (top-level body keys via extracted value, then lease noise; never a whole-line regex), got {drops}")
+        if "stage.json" in proc and "stage.drop" in proc and proc.index("stage.json") > proc.index("stage.drop"):
+            errors.append(f"{label}: stage.json must run before the stage.drop stages that read its extracted values")
+        if len(re.findall(r"stage\.static_labels \{", proc)) != 1 or not re.search(r'values\s*=\s*\{\s*node\s*=\s*sys\.env\("NODE_NAME"\)\s*\}', proc):
+            errors.append(f"{label}: audit loki.process must add exactly one constant label, node = sys.env(\"NODE_NAME\") (one value per control-plane node)")
+        if NODE_ENV not in (alloy.get("extraEnv") or []):
+            errors.append(f"{label}: collectors.alloy-logs.alloy.extraEnv must set NODE_NAME from fieldRef spec.nodeName (HOSTNAME is the pod name)")
+        for bad in ("stage.labels", "stage.label_keep", "stage.structured_metadata", "stage.regex", "stage.replace", "stage.template", "stage.match", "stage.output"):
             if bad in proc:
                 errors.append(f"{label}: audit loki.process must not use {bad} (fixed label set, whole-line drop only)")
         if re.findall(r"forward_to\s*=\s*(\[[^\]]*\])", proc) != ["[loki.write.loki.receiver]"]:
@@ -121,6 +151,10 @@ def check(t: dict[str, str]) -> list[str]:
     if blocks_by_label.get(K8SMON) and blocks_by_label.get(MON_SH) and blocks_by_label[K8SMON] != blocks_by_label[MON_SH]:
         errors.append(f"{K8SMON} and {MON_SH} audit blocks differ (GitOps and bootstrap must be identical)")
 
+    if sorted(t["scan"].split()) != sorted(CONTROL_PLANE_SCRIPTS):
+        errors.append(f"{AUDIT_DIR} must be created (mkdir) only by {CONTROL_PLANE_SCRIPTS} so non-control-plane nodes ship nothing, got {t['scan'].split()}")
+    if not re.search(r"AUDIT_EMPTY_MAX_MINUTES\s*=\s*5\b", t["reader"]) or 'unavailable("no_audit_lines")' not in t["reader"]:
+        errors.append(f"{READER}: zero audit lines over a window of AUDIT_EMPTY_MAX_MINUTES = 5 or more must be unavailable(no_audit_lines), not empty")
     if f"""AUDIT_LOKI_SELECTOR = '{{job="{JOB}"}}'""" not in t["reader"]:
         errors.append(f"{READER}: AUDIT_LOKI_SELECTOR must be exactly {{job=\"{JOB}\"}}")
     if "check R457 " not in t["reg"] or "check-audit-log-pipeline.py --mutation-verify" not in t["reg"]:
@@ -135,8 +169,21 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("apiserver path outside /var/log", "init", "value: /var/log/kubernetes/audit/audit.log", "value: /srv/audit.log"),
     ("extra label job", "gitops", '"job" = "kube-apiserver-audit" }]', '"job" = "kube-apiserver-audit", "user" = "x" }]'),
     ("job renamed", "boot", '"job" = "kube-apiserver-audit"', '"job" = "audit"'),
-    ("drop stage removed", "gitops", 'stage.drop {', 'stage.keep_unused {'),
-    ("drop expression weakened", "boot", '"\\"(request|response)Object\\":"', '"\\"requestObject\\":"'),
+    ("body drop stage removed", "gitops", 'stage.drop {', 'stage.keep_unused {'),
+    ("whole-line regex drop reintroduced", "gitops", 'stage.json {', 'stage.drop {\n@  expression = "\\"(request|response)Object\\":"\n@}\n@stage.json {'),
+    ("request body drop source removed", "gitops", 'source              = "audit_request_object"', 'source              = ""'),
+    ("response body drop reads the wrong field", "boot", 'source              = "audit_response_object"', 'source              = "audit_request_object"'),
+    ("body drop expression narrowed", "boot", 'expression          = ".+"', 'expression          = "^$"'),
+    ("request body json path nested", "gitops", 'audit_request_object  = "requestObject"', 'audit_request_object  = "objectRef.requestObject"'),
+    ("response body json path wrong", "boot", 'audit_response_object = "responseObject"', 'audit_response_object = "response"'),
+    ("json stage reads an extracted value", "gitops", 'stage.json {\n', 'stage.json {\n@  source = "x"\n'),
+    ("lease drop reads another field", "boot", 'audit_resource        = "objectRef.resource"', 'audit_resource        = "verb"'),
+    ("lease drop reason changed", "gitops", 'drop_counter_reason = "audit_lease_noise"', 'drop_counter_reason = "audit_body"'),
+    ("lease drop widened", "boot", 'expression          = "^leases$"', 'expression          = ".+"'),
+    ("node label removed", "gitops", 'values = { node = sys.env("NODE_NAME") }', 'values = {}'),
+    ("node label from pod hostname", "boot", 'sys.env("NODE_NAME")', 'sys.env("HOSTNAME")'),
+    ("NODE_NAME env removed", "gitops", "- name: NODE_NAME", "- name: NODE_NAME_UNUSED"),
+    ("NODE_NAME env not the node", "boot", "fieldPath: spec.nodeName", "fieldPath: metadata.name"),
     ("user promoted to label", "gitops", 'stage.drop {', 'stage.labels { values = { user = "" } }\n@  stage.drop {'),
     ("structured metadata added", "boot", 'stage.drop {', 'stage.structured_metadata { values = { verb = "" } }\n@  stage.drop {'),
     ("forward bypasses process", "gitops", "forward_to    = [loki.process.kube_apiserver_audit.receiver]", "forward_to    = [loki.write.loki.receiver]"),
@@ -146,14 +193,34 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("daemonset preset dropped", "boot", "presets: [small, daemonset, filesystem-log-reader]", "presets: [small, filesystem-log-reader]"),
     ("init policy raised", "init", "  - level: Metadata\nAUDEOF", "  - level: RequestResponse\nAUDEOF"),
     ("join policy raised", "join", "  - level: Metadata\nAUDEOF", "  - level: Request\nAUDEOF"),
+    ("audit dir created by a worker script", "scan", INIT, "scripts/cluster/03-join-worker.sh"),
+    ("audit dir created by an extra script", "scan", JOIN, JOIN + " scripts/cluster/04-worker.sh"),
     ("reader selector widened", "reader", '\'{job="kube-apiserver-audit"}\'', '\'{job=~".+"}\''),
+    ("reader empty window widened", "reader", "AUDIT_EMPTY_MAX_MINUTES = 5", "AUDIT_EMPTY_MAX_MINUTES = 1440"),
+    ("reader ingest gap reported empty", "reader", 'return unavailable("no_audit_lines")', 'return unavailable("empty")'),
     ("not registered", "reg", "check-audit-log-pipeline.py --mutation-verify", "check-audit-log-pipeline.py"),
+    # Caught ONLY by the GitOps/bootstrap parity check: sync_period is not pinned by any per-block rule.
+    ("parity-only: bootstrap block drifts from GitOps", "boot", 'sync_period  = "30s"', 'sync_period  = "31s"'),
 ]
+PARITY_ONLY = {"parity-only: bootstrap block drifts from GitOps"}
+
+
+def control_plane_scan(root: Path) -> str:
+    """Files outside scripts/test and the monitoring installer that mkdir the audit directory."""
+    hits = set()
+    for p in list((root / "scripts").rglob("*.sh")) + [root / "Vagrantfile"]:
+        rel = p.relative_to(root).as_posix()
+        if rel.startswith("scripts/test/") or not p.is_file():
+            continue
+        if any("mkdir" in l and AUDIT_DIR in l for l in p.read_text(encoding="utf-8", errors="replace").splitlines()):
+            hits.add(rel)
+    return " ".join(sorted(hits))
 
 
 def main() -> int:
     root = Path(__file__).resolve().parents[3]
     texts = {k: (root / p).read_text(encoding="utf-8") for k, p in FILES.items()}
+    texts["scan"] = control_plane_scan(root)
     errors = check(texts)
     if errors:
         print("\n".join(errors), file=sys.stderr)
@@ -169,8 +236,12 @@ def main() -> int:
             ls = mutated[key].rfind("\n", 0, i) + 1
             indent = re.match(r" *", mutated[key][ls:]).group(0)
             mutated[key] = mutated[key].replace(old, new.replace("\n@", "\n" + indent), 1)
-            if not check(mutated):
+            errs = check(mutated)
+            if not errs:
                 print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
+                return 1
+            if name in PARITY_ONLY and not all(" differ " in e for e in errs):
+                print(f"FAIL: {name} must be caught only by the parity check, got {errs}", file=sys.stderr)
                 return 1
         print(f"PASS: R457 audit log pipeline pinned ({len(MUTATIONS)} mutations rejected)")
         return 0

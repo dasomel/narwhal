@@ -48,7 +48,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The lease allowlist, R457 and docs are complete and verified offline. Not exercised: a k8s-monitoring sync, the Alloy runtime evaluating the alternation against live lines (stage.drop joins multiple sources with the default ';' separator and skips an extracted key that is absent, so a line missing objectRef fields cannot match the anchored expression; this is from the Alloy reference and the existing audit_resource,audit_user rule, not run here), and the measured drop in lease lines per hour after rollout."
+      "summary": "The lease allowlist, R457 and docs are complete and verified offline. Not exercised: a k8s-monitoring sync, the Alloy runtime evaluating the alternation against live lines (stage.drop joins multiple sources with the default ';' separator and does not drop when an extracted key is absent (v1.17.0 json.go stores nil and drop.go getString(nil) errors, so the stage returns false), so a line missing objectRef fields is never dropped; confirmed by the reviewer in the v1.17.0 source, not run here), and the measured drop in lease lines per hour after rollout."
     },
     {
       "id": "e6",

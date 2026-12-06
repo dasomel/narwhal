@@ -120,6 +120,18 @@ loki:
   auth_enabled: false
   commonConfig:
     replication_factor: 1
+  # D-357-LOKI-RETENTION: same periods as gitops/charts/narwhal-apps/templates/loki.yaml (30d global,
+  # 90d for {job="kube-apiserver-audit"}); this bootstrap release uses filesystem storage (10Gi PVC),
+  # so delete_request_store is filesystem here and s3 in GitOps. Pinned by R458.
+  limits_config:
+    retention_period: 720h
+    retention_stream:
+      - selector: '{job="kube-apiserver-audit"}'
+        priority: 1
+        period: 2160h
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
   schemaConfig:
     configs:
       - from: "2024-01-01"
@@ -516,6 +528,37 @@ alloy-operator:
     limits:
       cpu: 200m
       memory: 256Mi
+extraObjects:
+  # D-357-AUDIT-ALERTS: Prometheus did not scrape alloy-logs, so the audit pipeline counters
+  # (loki_process_dropped_lines_total, loki_source_file_read_lines_total) were invisible.
+  # alloy-logs-ingress-policy already allows Prometheus -> :12345 (+ HBONE 15008). Same object in
+  # gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml and scripts/cluster/08-2-monitoring.sh;
+  # pinned by R458. metricRelabelings keep only the two audit-component series (the per-file pod-log
+  # series would add hundreds of per-path series for no alert). Cost: a 30s scrape of one pod per node.
+  # Escape hatch: remove this object (the audit-evidence alerts then report absent).
+  - apiVersion: monitoring.coreos.com/v1
+    kind: PodMonitor
+    metadata:
+      name: alloy-logs
+      namespace: monitoring
+      labels:
+        release: prometheus-stack
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: alloy-logs
+          app.kubernetes.io/instance: k8s-monitoring-alloy-logs
+      namespaceSelector:
+        matchNames:
+          - monitoring
+      podMetricsEndpoints:
+        - port: http-metrics
+          path: /metrics
+          interval: 30s
+          metricRelabelings:
+            - action: keep
+              sourceLabels: [__name__, component_id]
+              regex: "loki_source_file_read_lines_total;loki\\.source\\.file\\.kube_apiserver_audit|loki_process_dropped_lines_total;loki\\.process\\.kube_apiserver_audit"
 K8SMONVALUES
 
 # D-ALLOY-OTLP-INGRESS (#735): enforce alloy-logs-ingress-policy before k8s-monitoring

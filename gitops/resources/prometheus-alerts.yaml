@@ -556,3 +556,54 @@ spec:
               storage/openbao-snapshot CronJob의 마지막 성공이 26시간을 초과했거나 생성 26시간 뒤에도 한 번도 성공하지 못했습니다.
               ConfigMap storage/openbao-backup-recipient(공개 인증서 및 RECIPIENT_FPR 일치), OpenBao auth 롤, PVC 권한을 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/openbao-snapshot-backup.md#4-정기-점검
+
+    # -------------------------------------------------------------------------
+    # audit-evidence (#357, D-357-AUDIT-ALERTS): apiserver audit evidence loss in the
+    # alloy-logs -> Loki pipeline (R457 pins the pipeline, R458 these rules).
+    # Metric names were read from a live alloy-logs /metrics on 2026-12-06 (Alloy v1.17.0):
+    # loki_process_dropped_lines_total{reason} (stage.drop drop_counter_reason) and
+    # loki_source_file_read_lines_total{component_id,path}. Prometheus did NOT scrape alloy-logs
+    # before this change; the PodMonitor `alloy-logs` (k8s-monitoring extraObjects) adds it, the
+    # NetworkPolicy already allowed Prometheus -> :12345. A counter that first appears at its first
+    # drop has no earlier sample, so increase() alone would miss that first burst: the `unless ...
+    # offset 15m` branch also fires for a series younger than 15m.
+    # No counter exists for stage.json drop_malformed (verified: no such series in the live
+    # metrics), so non-JSON audit lines are not alerted. Cost: Alloy pod restarts reset the counters
+    # and the stalled rule can briefly fire right after an alloy-logs rollout (for: 5m). Escape hatch:
+    # drop this group; PodMonitor removal stops the scrape.
+    - name: audit-evidence
+      rules:
+        - alert: AuditLogBodyDropped
+          expr: |
+            sum by (pod) (increase(loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}[15m])) > 0
+            or
+            sum by (pod) (
+              loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}
+              unless
+              loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"} offset 15m
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "감사 로그 본문(requestObject/responseObject) 줄이 삭제됨: {{ $labels.pod }}"
+            description: >-
+              alloy-logs가 requestObject/responseObject 키가 있는 감사 줄을 삭제했습니다(reason=audit_body).
+              apiserver 감사 정책이 Metadata보다 높게 올라가 증거가 Loki에 도달하지 못하고 있다는 뜻입니다.
+              02-init-cluster.sh/02-join-control-plane.sh의 audit-policy 레벨을 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md
+
+        - alert: AuditLogIngestStalled
+          expr: |
+            sum by (pod) (rate(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[15m])) == 0
+            or
+            absent(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"})
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "apiserver 감사 로그 수집이 15분 이상 중단됨"
+            description: >-
+              alloy-logs가 /var/log/kubernetes/audit/audit.log에서 15분 이상 한 줄도 읽지 못했거나
+              (absent) 해당 메트릭이 수집되지 않습니다. 감사 증거가 Loki로 들어오지 않고 있습니다.
+              alloy-logs 파드/PodMonitor(monitoring/alloy-logs)와 apiserver 감사 로그 파일을 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md

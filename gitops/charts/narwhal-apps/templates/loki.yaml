@@ -37,6 +37,30 @@ spec:
               secretAccessKey: ${S3_SECRET_ACCESS_KEY}
               s3ForcePathStyle: true
               insecure: true
+          # D-357-LOKI-RETENTION: Loki had no retention at all (nothing was ever deleted; the contract doc
+          # listed it as a known gap). The repo states no log retention policy (the observability contract
+          # leaves logs/traces undecided), so the global period is 30d (720h) for every stream, and audit
+          # evidence ({job="kube-apiserver-audit"}, #357) is kept 90d (2160h). Retention is enforced by the
+          # compactor (needs the 24h TSDB index period above; delete_request_store is mandatory with
+          # retention_enabled). BEHAVIOUR CHANGE on first sync: the compactor deletes every chunk older
+          # than 30d (older than 90d for audit) after retention_delete_delay (default 2h), so existing
+          # data past those ages is removed. Budget (estimate, not measured): audit is ~5000 lines per
+          # 15m per control-plane node after the lease/body drops, 0.5-1KB each = 240-480MB/day raw per
+          # node, ~5x smaller after Loki snappy chunks = ~50-100MB/day, so 90d is ~5-9GB per control-plane
+          # node (~15-27GB for 3). The SeaweedFS volume server stores on the host hostPath
+          # /ssd/object_store with -max 0 and no quota, so the bound is the host SSD (watch it). Cost: logs
+          # older than 30d are gone. Escape hatch: raise the periods (retention_period applies to deletion
+          # only, a longer value never re-creates deleted data) or set compactor.retention_enabled: false.
+          # Pinned by R458.
+          limits_config:
+            retention_period: 720h
+            retention_stream:
+              - selector: '{job="kube-apiserver-audit"}'
+                priority: 1
+                period: 2160h
+          compactor:
+            retention_enabled: true
+            delete_request_store: s3
           schemaConfig:
             configs:
               - from: "2024-01-01"

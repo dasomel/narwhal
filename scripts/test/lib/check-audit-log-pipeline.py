@@ -49,6 +49,7 @@ JOB = "kube-apiserver-audit"
 LEASE_WRITERS = [
     "kube-node-lease;system:node:[a-z0-9.-]+",
     "kube-system;system:(?:kube-controller-manager|kube-scheduler|apiserver)",
+    "kube-system;system:serviceaccount:kube-system:(?:csi-nfs-controller-sa|cilium-operator)",
     "kube-system;system:serviceaccount:platform-system:(?:cert-manager|cert-manager-cainjector)",
     "platform-system;system:serviceaccount:platform-system:(?:kyverno-admission-controller|kyverno-reports-controller|kyverno-cleanup-controller|kyverno-background-controller|cnpg-cloudnative-pg|kubelet-csr-approver|apisix-ingress-controller)",
     "monitoring;system:serviceaccount:monitoring:k8s-monitoring-alloy-operator",
@@ -211,6 +212,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("lease drop unanchored at the end", "gitops", 'istio-system:istiod)$"', 'istio-system:istiod)"'),
     ("lease drop widened to every system user", "boot", '^update;leases;(?:kube-node-lease;system:node:[a-z0-9.-]+|', '^update;leases;(?:kube-node-lease;system:.+|'),
     ("lease drop wildcard service account", "gitops", 'kube-system;system:serviceaccount:platform-system:(?:cert-manager|cert-manager-cainjector)', 'kube-system;system:serviceaccount:kube-system:.+'),
+    ("lease drop kube-system wildcard service account (cilium-operator)", "boot", 'kube-system;system:serviceaccount:kube-system:(?:csi-nfs-controller-sa|cilium-operator)', 'kube-system;system:serviceaccount:kube-system:.*'),
     ("lease drop wildcard service account (bootstrap)", "boot", 'monitoring;system:serviceaccount:monitoring:k8s-monitoring-alloy-operator', 'monitoring;system:serviceaccount:monitoring:.*'),
     ("lease drop verb condition removed", "gitops", '"^update;leases;(?:', '"^[a-z]+;leases;(?:'),
     ("lease drop verb source removed", "boot", 'source              = "audit_verb,audit_resource,audit_ns,audit_user"', 'source              = "audit_resource,audit_ns,audit_user"'),

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-lease-kube-system-357-20261206",
+  "task": "Add the two kube-system service accounts measured after the #949 rollout (csi-nfs-controller-sa, cilium-operator) as exact (namespace, user) pairs to the update-only audit lease allowlist (#357, D-357-AUDIT-INGEST); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-lease-kube-system-357.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/unified-observability-contract.md",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-audit-log-pipeline.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added one alternative to the lease allowlist in k8s-monitoring.yaml and the identical block in 08-2-monitoring.sh, R457 (entries, one mutation) and its registration count, root CHANGELOGs and the observability contract. Left untouched: the portal, the apiserver audit policy, the live cluster, push-to-gitea."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only Loki measurement over the first 15 minutes after the #949 rollout (live 2026-12-06 09:27Z): lease lines fell from 2069 to 567 per 5000-line sample; all 567 remaining lines came from two kube-system service accounts the old wildcard used to hide: system:serviceaccount:kube-system:csi-nfs-controller-sa (309 lines, update, namespace kube-system; leases nfs-csi-k8s-io, external-resizer-nfs-csi-k8s-io, external-snapshotter-leader-nfs-csi-k8s-io) and system:serviceaccount:kube-system:cilium-operator (258 lines, update, namespace kube-system; lease cilium-operator-resource-lock). #949 predicted these would appear."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added kube-system;system:serviceaccount:kube-system:(?:csi-nfs-controller-sa|cilium-operator) to the anchored update-only alternation in both blocks (byte-identical, parity check). Exact names only, no wildcard; other kube-system service accounts, non-update verbs and the same names in another namespace stay recorded."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R457 mutation check and its seam neighbours, offline helm render of the bootstrap values with the bundled chart, shell and whitespace checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-audit-log-pipeline.py --mutation-verify -> PASS: R457 audit log pipeline pinned (55 mutations rejected), including the new kube-system wildcard (cilium-operator) mutation",
+        "test:temporarily reverting k8s-monitoring.yaml to origin/main made check-audit-log-pipeline.py fail (GitOps/bootstrap block mismatch and drops differ from the expected allowlist); restored -> PASS: R457 audit log pipeline pinned",
+        "test:seam checks --mutation-verify -> R377 (19), R376 (18), R428 (18), R429 (22), R432 (20), R334 (65), R373 (34), cnpg alerts (26) PASS; check-monitoring-hardening OK; check-loki-canary-disabled ok",
+        "test:helm template k8s-monitoring k8s-monitoring-4.2.0.tgz (bundled) -f <08-2 bootstrap values> -> rc 0; rendered config carries the csi-nfs-controller-sa|cilium-operator alternation",
+        "lint:bash -n scripts/test/regression-check-kakao.sh scripts/cluster/08-2-monitoring.sh -> ok; shellcheck --severity=warning on both -> rc 0; git diff --check -> rc 0; markdownlint-changed.py -> No markdownlint violations"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The two allowlist entries, R457 and docs are complete and verified offline. Not exercised: a k8s-monitoring sync and the measured drop in lease lines after rollout."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; rollout proof (lease lines per hour after sync) and Loki retention stay open in #357."
+    }
+  ]
+}

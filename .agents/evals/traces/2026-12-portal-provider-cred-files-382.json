@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-provider-cred-files-382-20261206",
+  "task": "#382 third slice (owner-approved Deployment change): mount the Keycloak admin, Gitea, ArgoCD and APISIX credentials from narwhal-portal-secrets as kubelet-refreshed files and re-read them in the portal, so a rotated Secret needs no pod restart.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-portal-provider-cred-files-382.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "portal/CHANGELOG-ko.md",
+      "portal/CHANGELOG.md",
+      "portal/docs/security-clean-install.md",
+      "portal/src/lib/apisix-client.ts",
+      "portal/src/lib/argocd.ts",
+      "portal/src/lib/gitea.ts",
+      "portal/src/lib/keycloak-client.ts",
+      "portal/src/lib/provider-secret.test.ts",
+      "portal/src/lib/provider-secret.ts",
+      "scripts/test/lib/check-portal-provider-cred-files.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Chart: narwhal-portal-k8s.yaml gains a provider-credentials Secret volume (narwhal-portal-secrets, six keys only, optional, defaultMode 0440, no subPath) mounted read-only at /var/run/secrets/narwhal-portal/providers plus six <VAR>_FILE env vars; envFrom is kept as the rollout-order guard (an older image ignores *_FILE). Code: new portal/src/lib/provider-secret.ts (mtime/size/inode cache, typed fault in production with no env fallback, invalidate on 401) used by keycloak-client, gitea, argocd and apisix-client; reason unions gain unreadable. Check R456 registered after R452. Not touched: live cluster, push-to-gitea, GNUmakefile, other Secret keys, the APISIX swallow-401 open item, the envFrom keys (dropping them is a later release)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the change the four providers read process.env only (D-382-4), so the Secret rotation reached the pod only with a restart; helm template of the chart renders the new volume with defaultMode 288 (0440), optional true and 6 items, confirming the octal literal survives Helm."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Rotation is picked up through a stat stamp (inode:size:mtime) so kubelet's atomic ..data swap is seen on the next call; a 401 calls invalidateProviderSecret so a same-stamp rewrite is still re-read; a configured but missing, empty or unreadable file throws the provider's typed credential error in production and never falls back to env (outside production it does); messages carry the variable and path only. Tests include a canary secret that must not appear in any fault message."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "portal tsc, full vitest, eslint, R456 with 16 mutations, every static check that pins narwhal-portal-k8s.yaml with --mutation-verify, bash -n and shellcheck on regression-check-kakao.sh, git diff --check, markdownlint-changed. Test-revert proof: removing the APISIX 401 invalidation fails the 401 rotation test; making the fault branch fall back to env fails 5 tests. Full make test left to the orchestrator; no live cluster, kubelet sync timing or real provider 401 was exercised.",
+      "evidence": [
+        "test:cd portal && pnpm exec vitest run -> Test Files 231 passed (231); Tests 3815 passed | 1 todo (3816)",
+        "test:cd portal && pnpm exec tsc --noEmit -> rc 0, no output",
+        "lint:cd portal && pnpm lint -> 84 problems (0 errors, 84 warnings), all pre-existing files",
+        "test:python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify -> PASS: R456 portal provider credential files (16 mutations rejected)",
+        "test:python3 scripts/test/lib/check-platform-manifest-hardening.py --mutation-verify -> PASS: self-authored manifest hardening verified (14 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-dev-from-chart.py --mutation-verify -> PASS: portal dev manifest = chart Deployment + image/resources/startupProbe; 10 mutations caught",
+        "lint:bash -n scripts/test/regression-check-kakao.sh && shellcheck --severity=warning scripts/test/regression-check-kakao.sh -> rc 0",
+        "test:git diff --check -> rc 0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> No markdownlint violations on added/modified active-documentation lines."
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The chart wiring, the shared reader, the four provider integrations, R456 and the docs are complete and verified offline. Rollout order: merge, portal image release (pin bump), ArgoCD sync; the live rotation, kubelet refresh latency and dropping the envFrom keys remain unverified or open for #382."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the approved scope; open for #382: live rotation proof after rollout, the envFrom key removal in a later release, APISIX rejected-read swallow, Keycloak admin-API 403 mapping."
+    }
+  ]
+}

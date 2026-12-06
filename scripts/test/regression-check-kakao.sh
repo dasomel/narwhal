@@ -3726,6 +3726,9 @@ PYEOF'
   # R452 (#128, D-AMBIENT-CILIUM-COMPAT): Cilium kubeProxyReplacement/socketLB.hostNamespaceOnly/cni.exclusive/routing explicit with installer-overlay parity, ambient profile + istio-cni, HBONE 15008 allow per ambient default-deny namespace (NetworkPolicy and Cilium policy), namespace universe derived from gitops/ and scripts/ with exactly one inventory row each, and a counted row for every workload-level istio.io/dataplane-mode=none opt-out in docs/common/ambient-cilium-baseline.md.
   check R452 "Ambient/Cilium coexistence baseline pinned (socketLB, cni.exclusive, KPR, routing and tunnel parity, routing-guard flag, ambient profile + label, HBONE 15008 per default-deny ns incl. Cilium policies, repo-derived namespace inventory with one row each, workload opt-out rows); 37 mutations rejected (#128)" \
     python3 scripts/test/lib/check-ambient-cilium-baseline.py --mutation-verify
+  # R456 (#382, D-382-9): the portal Deployment mounts the Keycloak admin, Gitea, ArgoCD and APISIX credentials from narwhal-portal-secrets as files (no subPath, so kubelet refreshes them), points each <VAR>_FILE at the mount, keeps envFrom for older images and keeps the files non-world-readable.
+  check R456 "Portal provider credential files: Secret volume without subPath, six projected keys only, optional, restrictive defaultMode, *_FILE env under the mount, envFrom kept; 16 mutations rejected (#382)" \
+    python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify
 }
 
 #=========================================

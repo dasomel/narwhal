@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-evidence-ingest-357-20261206",
+  "task": "Ship the kube-apiserver audit log to Loki through the existing alloy-logs pipeline and serve it as k8s-audit evidence through a cluster-admin portal route (#357, D-357-AUDIT-INGEST), with no apiserver change and nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-evidence-ingest-357.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/unified-observability-contract.md",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "portal/CHANGELOG-ko.md",
+      "portal/CHANGELOG.md",
+      "portal/docs/governance-events-api.md",
+      "portal/src/app/api/governance/audit-evidence/route.test.ts",
+      "portal/src/app/api/governance/audit-evidence/route.ts",
+      "portal/src/lib/k8s-audit-source.test.ts",
+      "portal/src/lib/k8s-audit-source.ts",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-audit-log-pipeline.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the alloy-logs extraConfig in gitops k8s-monitoring.yaml and the identical block in 08-2-monitoring.sh, added portal/src/lib/k8s-audit-source.ts and GET /api/governance/audit-evidence with tests, the R457 check and its registration, docs and CHANGELOGs. Left untouched: the apiserver audit flags and policy, the operational-events routes, Kyverno policies, live cluster state, and push-to-gitea."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On origin/main nothing read the audit log: 02-init-cluster.sh writes /var/log/kubernetes/audit/audit.log but alloy-logs tails only /var/log/pods, and the portal only had Kubernetes Events (no actor). A read-only kubectl on the live alloy-logs DaemonSet showed /var/log already mounted readOnly, toleration NoSchedule Exists, container securityContext without runAsUser; the audit policy in 02-init and 02-join has only None/Metadata levels."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "alloy-logs extraConfig gets local.file_match (path = audit-log-path, job=kube-apiserver-audit only), loki.source.file and loki.process with a stage.drop on the requestObject/responseObject keys forwarding to loki.write.loki. The portal reader queries {job=\"kube-apiserver-audit\"} with a 24h/1000-line/4MiB bound, parses every line with parseK8sAuditLog and returns a typed state (unavailable is never empty); the route is cluster-admin only, validates since/limit strictly, returns 503 {error, reason} uncached."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Portal type check and full Vitest suite, R457 mutation check and its seam neighbours, shell and whitespace checks.",
+      "evidence": [
+        "test:cd portal && pnpm exec tsc --noEmit -> exit 0",
+        "test:cd portal && pnpm exec vitest run -> Test Files 232 passed (232), Tests 3832 passed | 1 todo (3833)",
+        "test:reverting the rejected-line partial state in k8s-audit-source.ts made 'counts rejected lines and never hides them behind state ok' fail (1 failed | 12 passed); restored -> 13 passed",
+        "test:python3 scripts/test/lib/check-audit-log-pipeline.py --mutation-verify -> PASS: R457 audit log pipeline pinned (19 mutations rejected)",
+        "test:check-rbac-istio-reader-alloy-logs.py alloy-logs --mutation-verify -> PASS: R408 alloy-logs Secret access removed (15 mutations rejected); check-alloy-otlp-ingress-optin.py -> R377 PASS (19 mutations rejected); check-bootstrap-helm-drift.py -> R376 PASS (18 mutations rejected); check-rbac-monitoring-secrets.py -> R418 PASS; check-grafana-tempo-datasource.py -> R432 PASS; check-portal-capability-matrix.py -> PASS (12 mutations rejected)",
+        "lint:bash -n scripts/test/regression-check-kakao.sh scripts/cluster/08-2-monitoring.sh and shellcheck --severity=warning on both -> rc 0; git diff --check -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The ingest source, reader, route, tests, R457 and docs are complete and verified offline. Not exercised: a k8s-monitoring sync, the Alloy config compiling in the live collector, the control-plane alloy-logs pod reading the audit file as root with all capabilities dropped, Loki ingesting the stream, and Loki retention covering the evidence window."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; #357 stays open for the live rollout proof, Loki retention for audit evidence, and a UI consumer of the route."
+    }
+  ]
+}

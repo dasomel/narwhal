@@ -160,6 +160,33 @@ spec:
                   traces = [otelcol.processor.attributes.tempo.input]
                 }
               }
+
+              // D-357-AUDIT-INGEST (#357): ship the kube-apiserver audit log to Loki as {job="kube-apiserver-audit"}.
+              // Path = apiserver --audit-log-path (scripts/cluster/02-init-cluster.sh); /var/log is the already
+              // read-only hostPath of this DaemonSet (filesystem-log-reader). The file exists on control-plane
+              // nodes only, so worker pods match nothing and ship nothing. Labels stay fixed and low-cardinality
+              // (job + filename); user, verb and object are never labels. The audit policy is Metadata-only; the
+              // drop stage keeps Secret bodies out of Loki even if the policy is later raised (the whole line is
+              // dropped, fail closed, not partially rewritten). Pinned by R457.
+              // Escape hatch: delete these three components to stop shipping; Loki retention bounds stored evidence.
+              local.file_match "kube_apiserver_audit" {
+                path_targets = [{ "__path__" = "/var/log/kubernetes/audit/audit.log", "job" = "kube-apiserver-audit" }]
+                sync_period  = "30s"
+              }
+
+              loki.source.file "kube_apiserver_audit" {
+                targets       = local.file_match.kube_apiserver_audit.targets
+                tail_from_end = true
+                forward_to    = [loki.process.kube_apiserver_audit.receiver]
+              }
+
+              loki.process "kube_apiserver_audit" {
+                stage.drop {
+                  expression          = "\"(request|response)Object\":"
+                  drop_counter_reason = "audit_body"
+                }
+                forward_to = [loki.write.loki.receiver]
+              }
             # Trivy KSV014/022/119 on alloy container: readOnlyRootFilesystem requires
             # /tmp emptyDir for storagePath (/tmp/alloy); drop NET_RAW from default caps
             # as a log tailer has no raw packet socket requirements.

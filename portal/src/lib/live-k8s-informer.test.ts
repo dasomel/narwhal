@@ -26,17 +26,21 @@ const mockGetK8sBearerToken = vi.fn(() => "initial-token")
 const mockInvalidateK8sBearerToken = vi.fn()
 const mockPushEvent = vi.fn(async (ingest: LiveEventIngest): Promise<void> => { void ingest })
 const valkeyState = vi.hoisted(() => ({ value: null as string | null, expiresAt: 0, down: false, rejectRelease: false }))
+const LEGACY_LEASE_KEY = "live:k8s-informer:lease"
 const mockLeaseValkey = {
-  set: vi.fn(async (_key: string, value: string, ...options: unknown[]) => {
+  set: vi.fn(async (key: string, value: string, ...options: unknown[]) => {
     if (valkeyState.down) throw new Error("Valkey down")
+    // Each non-primary cluster has its own lease, so it is always free here; the legacy key keeps the shared single-holder state.
+    if (key !== LEGACY_LEASE_KEY) return "OK"
     if (valkeyState.value && valkeyState.expiresAt <= Date.now()) valkeyState.value = null
     if (valkeyState.value) return null
     valkeyState.value = value
     valkeyState.expiresAt = Date.now() + Number(options[1] ?? 15000)
     return "OK"
   }),
-  eval: vi.fn(async (script: string, _keys: number, _key: string, ...args: unknown[]) => {
+  eval: vi.fn(async (script: string, _keys: number, key: string, ...args: unknown[]) => {
     if (valkeyState.down) throw new Error("Valkey down")
+    if (key !== LEGACY_LEASE_KEY) return 1
     const token = String(args[0])
     if (valkeyState.expiresAt <= Date.now()) return 0
     if (valkeyState.value !== token) return 0
@@ -65,6 +69,15 @@ vi.mock("./live-stream", () => ({
 
 vi.mock("./valkey", () => ({ getValkey: () => mockLeaseValkey }))
 
+const mockGetCluster = vi.fn<(id: string) => Promise<unknown>>()
+const mockResolveCredentials = vi.fn<(cluster: unknown) => { apiServer: string; token: string; ca?: string } | null>()
+vi.mock("./cluster-registry", () => ({
+  getCluster: (id: string) => mockGetCluster(id),
+  resolveClusterCredentials: (cluster: unknown) => mockResolveCredentials(cluster),
+}))
+const mockClusterFetch = vi.fn()
+vi.mock("./cluster-transport", () => ({ clusterFetch: (...args: unknown[]) => mockClusterFetch(...args) }))
+
 function makeStream(lines: string[]) {
   const encoder = new TextEncoder()
   return new ReadableStream({
@@ -91,6 +104,9 @@ describe("live-k8s-informer", () => {
     process.env = { ...originalEnv }
     delete process.env.NEXT_RUNTIME // ensure nodejs runtime check passes
     vi.clearAllMocks()
+    mockGetCluster.mockReset()
+    mockResolveCredentials.mockReset()
+    mockClusterFetch.mockReset()
     valkeyState.value = null
     valkeyState.expiresAt = 0
     valkeyState.down = false
@@ -608,5 +624,159 @@ describe("live-k8s-informer", () => {
   it("keeps the primary-cluster lease key byte-identical so a rolling update never runs two leaders (D-379-CLUSTER-STAMP)", async () => {
     const { cacheKeys } = await import("./cache-keys")
     expect(cacheKeys.liveK8sInformerLease()).toBe("live:k8s-informer:lease")
+  })
+
+  describe("per-cluster informers (D-379-PER-CLUSTER)", () => {
+    const k8sEvent = (uid: string, rv: string) => JSON.stringify({
+      type: "ADDED",
+      object: { metadata: { uid, resourceVersion: rv }, reason: "FailedMount", type: "Warning", message: "m", involvedObject: { kind: "Pod", name: "p", namespace: "default" } },
+    })
+    const clusterB = { id: "cluster-b" }
+    const clusterC = { id: "cluster-c" }
+    const creds: Record<string, { apiServer: string; token: string; ca?: string }> = {
+      "cluster-b": { apiServer: "https://b.example:6443", token: "token-b", ca: "ca-b" },
+      "cluster-c": { apiServer: "https://c.example:6443", token: "token-c", ca: "ca-c" },
+    }
+
+    // Earlier tests call vi.resetModules(); bind a fresh spy store to the module instance the informer will import.
+    async function freshIdempotency() {
+      const spy = new SpyIdempotencyStore()
+      const idem = await import("./idempotency")
+      idem.setIdempotencyStoreForTesting(spy)
+      return { spy, idem }
+    }
+
+    function stubPrimaryFetch(uid = "uid-p", rv = "5") {
+      let watches = 0
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (url.includes("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
+        watches++
+        return { ok: true, status: 200, body: watches === 1 ? makeStream([k8sEvent(uid, rv)]) : makePendingStream() } as unknown as Response
+      }))
+    }
+
+    function stubClusterFetch() {
+      const watched = new Set<string>()
+      mockClusterFetch.mockImplementation(async (url: string, init: RequestInit) => {
+        if (url.includes("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
+        const host = new URL(url).host
+        if (!watched.has(host)) {
+          watched.add(host)
+          return new Response(k8sEvent("uid-x", "7") + "\n")
+        }
+        return new Promise<Response>((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))))
+      })
+      mockGetCluster.mockImplementation(async (id: string) => (id === "cluster-b" ? clusterB : id === "cluster-c" ? clusterC : null))
+      mockResolveCredentials.mockImplementation((cluster) => creds[(cluster as { id: string }).id] ?? null)
+    }
+
+    it("keeps the primary lease key and idempotency key byte-identical to the legacy strings", async () => {
+      const { spy, idem } = await freshIdempotency()
+      stubPrimaryFetch("uid-p", "5")
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(mockPushEvent).toHaveBeenCalledTimes(1))
+      expect(spy.claimedKeys).toEqual([idem.idempotencyStoreKey("source-event:kubernetes:uid-p:5")])
+      expect(mockPushEvent.mock.calls[0][0]).toMatchObject({ cluster_id: "primary", source_event_id: "uid-p:5" })
+      expect([...new Set(mockLeaseValkey.set.mock.calls.map((c) => c[0]))]).toEqual(["live:k8s-informer:lease"])
+    })
+
+    it("puts the cluster id in a non-primary lease key and keeps the primary key unsuffixed", async () => {
+      const { cacheKeys } = await import("./cache-keys")
+      expect(cacheKeys.liveK8sInformerLeaseForCluster("primary")).toBe("live:k8s-informer:lease")
+      expect(cacheKeys.liveK8sInformerLeaseForCluster("cluster-b")).toBe("live:k8s-informer:lease:cluster-b")
+      expect(() => cacheKeys.liveK8sInformerLeaseForCluster("a:b")).toThrow(/invalid cluster id/)
+    })
+
+    it("starts only the primary when LIVE_INFORMER_CLUSTERS is unset", async () => {
+      delete process.env.LIVE_INFORMER_CLUSTERS
+      await freshIdempotency()
+      stubPrimaryFetch()
+      stubClusterFetch()
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(mockPushEvent).toHaveBeenCalledTimes(1))
+      expect(Object.keys(getLiveK8sInformerStatus().clusters)).toEqual(["primary"])
+      expect(mockGetCluster).not.toHaveBeenCalled()
+      expect(mockClusterFetch).not.toHaveBeenCalled()
+    })
+
+    it("starts each listed non-primary cluster with its own transport, lease key and idempotency key when opted in", async () => {
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b, cluster-c ,primary,Bad_ID,unregistered"
+      const { spy, idem } = await freshIdempotency()
+      stubPrimaryFetch("uid-p", "5")
+      stubClusterFetch()
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(mockPushEvent).toHaveBeenCalledTimes(3))
+
+      expect(spy.claimedKeys.sort()).toEqual([
+        "source-event:kubernetes:cluster-b:uid-x:7",
+        "source-event:kubernetes:cluster-c:uid-x:7",
+        "source-event:kubernetes:uid-p:5",
+      ].map(idem.idempotencyStoreKey).sort())
+      const stamped = mockPushEvent.mock.calls.map(([e]) => e.cluster_id).sort()
+      expect(stamped).toEqual(["cluster-b", "cluster-c", "primary"])
+      expect([...new Set(mockLeaseValkey.set.mock.calls.map((c) => c[0]))].sort()).toEqual([
+        "live:k8s-informer:lease",
+        "live:k8s-informer:lease:cluster-b",
+        "live:k8s-informer:lease:cluster-c",
+      ])
+      // Each non-primary cluster reached ITS api server with ITS token and CA; the primary token never left the primary.
+      const calls = mockClusterFetch.mock.calls as [string, RequestInit, { ca?: string }][]
+      for (const [id, c] of Object.entries(creds)) {
+        const own = calls.filter(([url]) => url.startsWith(c.apiServer))
+        expect(own.length, id).toBeGreaterThan(0)
+        for (const [, init, opts] of own) {
+          expect((init.headers as Record<string, string>).Authorization, id).toBe(`Bearer ${c.token}`)
+          expect(opts.ca, id).toBe(c.ca)
+        }
+      }
+      expect(calls.every(([url]) => !url.startsWith("https://kubernetes.default.svc"))).toBe(true)
+      const globalCalls = vi.mocked(fetch).mock.calls.map(([url]) => String(url))
+      expect(globalCalls.every((url) => url.startsWith("https://kubernetes.default.svc"))).toBe(true)
+      expect(mockGetCluster).not.toHaveBeenCalledWith("primary")
+      expect(mockGetCluster).toHaveBeenCalledWith("unregistered")
+      expect(Object.keys(getLiveK8sInformerStatus().clusters).sort()).toEqual(["cluster-b", "cluster-c", "primary"])
+    })
+
+    it("reports status per cluster alongside the flat primary fields", async () => {
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b"
+      await freshIdempotency()
+      stubPrimaryFetch()
+      stubClusterFetch()
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      expect(getLiveK8sInformerStatus()).toMatchObject({ ownerState: "stopped", clusters: {} })
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(getLiveK8sInformerStatus().clusters["cluster-b"]?.ownerState).toBe("owner"))
+      const status = getLiveK8sInformerStatus()
+      expect(status.ownerState).toBe(status.clusters.primary.ownerState)
+      expect(status.clusters["cluster-b"]).toMatchObject({ ownerState: "owner", leaderlessFallback: false })
+      expect(status.clusters["cluster-b"].leaseAcquisitions).toBeGreaterThanOrEqual(1)
+    })
+
+    it("flags leaderless-fallback per cluster when Valkey is down and logs it", async () => {
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b"
+      valkeyState.down = true
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+      stubPrimaryFetch()
+      stubClusterFetch()
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => {
+        const { clusters } = getLiveK8sInformerStatus()
+        expect(clusters.primary?.leaderlessFallback).toBe(true)
+        expect(clusters["cluster-b"]?.leaderlessFallback).toBe(true)
+      })
+      expect(getLiveK8sInformerStatus().leaderlessFallback).toBe(true)
+      const messages = warn.mock.calls.map((c) => String(c[0]))
+      expect(messages.some((m) => m.includes("leaderless-fallback cluster=primary"))).toBe(true)
+      expect(messages.some((m) => m.includes("leaderless-fallback cluster=cluster-b"))).toBe(true)
+    })
   })
 })

@@ -3,21 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SCOPE_FINGERPRINT_HEADER } from "@/lib/scope-constants"
 
 const metrics = { connectedClients: 0, disconnectCleanups: 0 }
-const streamState = { failSetup: false, fingerprint: "" }
+const streamState = { failSetup: false, fingerprint: "", replayEvents: [] as unknown[], liveEvents: [] as unknown[] }
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => ({ user: { role: "admin" }, groups: [], teams: [] })) }))
 vi.mock("@/lib/scope", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/scope")>()
   return {
     ...actual,
-    requireEffectiveScope: vi.fn(async (session) => {
+    requireEffectiveScope: vi.fn(async (session, clusterId?: string) => {
       if (session?.error) return actual.requireEffectiveScope(session)
+      if (clusterId === "unknown-cluster") throw new K8sClusterContextError("unknown", clusterId, "not registered")
       return {
         scope: streamState.fingerprint ? { fingerprint: streamState.fingerprint } : {},
       }
     }),
   }
 })
+const { K8sClusterContextError } = await import("@/lib/k8s-client")
 vi.mock("@/lib/event-visibility", () => ({ isEventFiltered: vi.fn(() => false) }))
 vi.mock("@/lib/live-stream", () => ({
   compareLiveEventIds: vi.fn(() => 1),
@@ -26,14 +28,14 @@ vi.mock("@/lib/live-stream", () => ({
   getLiveStreamMetrics: vi.fn(() => ({ ...metrics })),
   subscribeLiveWithReplay: vi.fn(async () => {
     if (streamState.failSetup) throw new Error("replay unavailable")
-    return { replay: { events: [], gap: false, unknown: false }, live: { async *[Symbol.asyncIterator]() {} }, status: { dependency: "valkey", state: "ok", observedAt: new Date().toISOString() } }
+    return { replay: { events: streamState.replayEvents, gap: false, unknown: false }, live: { async *[Symbol.asyncIterator]() { for (const e of streamState.liveEvents) yield e } }, status: { dependency: "valkey", state: "ok", observedAt: new Date().toISOString() } }
   }),
 }))
 
 const { GET } = await import("./route")
 const { auth } = await import("@/lib/auth")
 const { getLiveStreamMetrics, subscribeLiveWithReplay } = await import("@/lib/live-stream")
-const { signScopeFingerprint } = await import("@/lib/scope")
+const { signScopeFingerprint, requireEffectiveScope } = await import("@/lib/scope")
 
 describe("/api/events/stream client metrics", () => {
   beforeEach(() => {
@@ -168,5 +170,81 @@ describe("/api/events/stream access-token lifetime bounding (narwhal#734)", () =
     await vi.advanceTimersByTimeAsync(1_000)
     expect(getLiveStreamMetrics().connectedClients).toBe(0)
     await expect(drainUntilDone(reader)).resolves.toBe(true)
+  })
+})
+
+describe("/api/events/stream cluster_id filter (D-379-SSE-FILTER)", () => {
+  const ev = (id: string, cluster_id: string | null | undefined, resourceCluster = "primary") =>
+    ({ id, cluster_id, type: "alert", severity: "warning", source: "kubernetes", title: id, resource: { cluster: resourceCluster } })
+
+  async function collect(url: string): Promise<string> {
+    const abort = new AbortController()
+    const response = await GET(new Request(url, { signal: abort.signal }))
+    const reader = response.body!.getReader()
+    let text = ""
+    const decoder = new TextDecoder()
+    // A trailing `end` event (matching every filter used here) marks the end; the stream itself stays open.
+    for (let i = 0; i < 20; i++) {
+      const { value, done } = await reader.read()
+      if (done) break
+      text += decoder.decode(value)
+      if (text.includes("id: end")) break
+    }
+    abort.abort()
+    return text
+  }
+
+  beforeEach(() => {
+    metrics.connectedClients = 0
+    streamState.failSetup = false
+    streamState.fingerprint = ""
+    streamState.replayEvents = [ev("replay-1", "cluster-b"), ev("replay-2", "primary")]
+    streamState.liveEvents = [ev("live-1", "cluster-b", "primary"), ev("live-2", "primary", "cluster-b"), ev("end", "cluster-b")]
+    vi.mocked(requireEffectiveScope).mockClear()
+    vi.mocked(subscribeLiveWithReplay).mockClear()
+  })
+
+  afterEach(() => {
+    streamState.replayEvents = []
+    streamState.liveEvents = []
+  })
+
+  it("delivers every cluster's events when cluster_id is absent (unchanged behaviour)", async () => {
+    const text = await collect("http://localhost/api/events/stream")
+    for (const id of ["replay-1", "replay-2", "live-1", "live-2"]) expect(text).toContain(`id: ${id}`)
+    expect(vi.mocked(requireEffectiveScope).mock.calls[0]?.[1]).toBeUndefined()
+  })
+
+  it("delivers only events whose cluster_id matches, keyed on cluster_id and never resource.cluster", async () => {
+    const text = await collect("http://localhost/api/events/stream?cluster_id=cluster-b")
+    expect(text).toContain("id: replay-1")
+    expect(text).toContain("id: live-1") // cluster_id=cluster-b although resource.cluster says primary
+    expect(text).not.toContain("id: replay-2")
+    expect(text).not.toContain("id: live-2") // resource.cluster=cluster-b but cluster_id=primary
+    expect(vi.mocked(requireEffectiveScope).mock.calls[0]?.[1]).toBe("cluster-b")
+  })
+
+  it("never matches an event with no cluster_id on a filtered stream", async () => {
+    streamState.replayEvents = [ev("replay-1", undefined), ev("replay-2", null)]
+    streamState.liveEvents = [ev("live-1", undefined), ev("live-2", "cluster-b"), ev("end", "cluster-b")]
+    const text = await collect("http://localhost/api/events/stream?cluster_id=cluster-b")
+    expect(text).not.toContain("id: replay-1")
+    expect(text).not.toContain("id: replay-2")
+    expect(text).not.toContain("id: live-1")
+    expect(text).toContain("id: live-2")
+  })
+
+  it.each(["Bad_ID", "a:b", "", "-x"])("rejects an invalid cluster_id %j with 400 before subscribing", async (bad) => {
+    const response = await GET(new Request(`http://localhost/api/events/stream?cluster_id=${encodeURIComponent(bad)}`))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ field: "cluster_id" })
+    expect(vi.mocked(subscribeLiveWithReplay)).not.toHaveBeenCalled()
+  })
+
+  it("maps an unregistered cluster to 400 through the same scope authorization as the neighbouring routes", async () => {
+    vi.mocked(subscribeLiveWithReplay).mockClear()
+    const response = await GET(new Request("http://localhost/api/events/stream?cluster_id=unknown-cluster"))
+    expect(response.status).toBe(400)
+    expect(vi.mocked(subscribeLiveWithReplay)).not.toHaveBeenCalled()
   })
 })

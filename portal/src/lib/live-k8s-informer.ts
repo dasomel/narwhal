@@ -6,9 +6,17 @@
  * Previously this was a TODO stub that was never invoked, so `/live` had no event
  * source at all — the page could only ever show what the /api/events/ingest webhook
  * received (nothing was posting to it).
+ *
+ * D-379-PER-CLUSTER: one informer instance per cluster, in a Map keyed by clusterId, each
+ * with its own lease, resourceVersion, backoff and status. Only the primary cluster
+ * starts by default; registered non-primary clusters start only when LIVE_INFORMER_CLUSTERS
+ * (comma-separated ids) names them. Cost: one watch loop per opted-in cluster per replica
+ * lease holder. Escape hatch: leave LIVE_INFORMER_CLUSTERS unset for the pre-#379 behaviour.
  */
 import { listEventsForResync } from "./k8s-event-resync"
 import { getK8sApiServer } from "./config"
+import { getCluster, resolveClusterCredentials } from "./cluster-registry"
+import { clusterFetch } from "./cluster-transport"
 import { getK8sBearerToken, invalidateK8sBearerToken } from "./k8s-token"
 import { pushEvent } from "./live-stream"
 import { claimIdempotencyKey, getIdempotencyStore } from "./idempotency"
@@ -18,7 +26,7 @@ import { K8sCredentialError, K8S_POLICY } from "./k8s-client"
 import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import type { LiveEventIngest, LiveEventType, LiveSeverity } from "@/types/live"
 import type { EventResource } from "@/types/event-envelope"
-import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
+import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
 
 function needsBearerToken(apiServer: string): boolean {
   return apiServer.startsWith("https://")
@@ -34,19 +42,60 @@ function hasBearerToken(apiServer: string): boolean {
   }
 }
 
-let started = false
-let informerAbortController: AbortController | null = null
 const LEASE_TTL_MS = 15_000
 const LEASE_RENEW_MS = LEASE_TTL_MS / 3
 // Keep partial watch lines bounded; an oversized line is discarded whole.
 const WATCH_BUFFER_LIMIT = 1024 * 1024
+// D-379-NONPRIMARY-WATCH-BATCH: clusterFetch buffers a whole response (it has no streaming
+// body), so a non-primary watch is a bounded long-poll: the API server closes it after this
+// many seconds and the buffered events are parsed then. Cost: up to this much extra latency
+// for a non-primary cluster's events. Escape hatch: a streaming variant of cluster-transport.
+const NON_PRIMARY_WATCH_SECONDS = 30
+const NON_PRIMARY_WATCH_IDLE_MS = 45_000
+const NON_PRIMARY_WATCH_DEADLINE_MS = 60_000
+const NON_PRIMARY_LIST_TIMEOUT_MS = 10_000
 type InformerOwnerState = "owner" | "standby" | "local-fallback" | "stopped"
-const informerMetrics = { ownerState: "stopped" as InformerOwnerState, leaseAcquisitions: 0, leaseLosses: 0, reconnects: 0, resyncs410: 0, droppedByBackpressure: 0 }
+interface InformerMetrics {
+  ownerState: InformerOwnerState
+  leaseAcquisitions: number
+  leaseLosses: number
+  reconnects: number
+  resyncs410: number
+  droppedByBackpressure: number
+  /** D-379-LEADERLESS-FALLBACK: true while Valkey is unreachable and this replica watches without a lease. */
+  leaderlessFallback: boolean
+}
+const newMetrics = (): InformerMetrics => ({ ownerState: "stopped", leaseAcquisitions: 0, leaseLosses: 0, reconnects: 0, resyncs410: 0, droppedByBackpressure: 0, leaderlessFallback: false })
 const RENEW_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
 const RELEASE_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
+interface Informer {
+  clusterId: string
+  abort: AbortController
+  metrics: InformerMetrics
+}
+const informers = new Map<string, Informer>()
+
+/** How one cluster's API server is reached; resolved per watch cycle so rotated credentials are picked up. */
+interface InformerTarget {
+  apiServer: string
+  headers: () => Record<string, string>
+  /** One-shot list / resync request. */
+  request: (url: string, init: RequestInit, signal?: AbortSignal) => Promise<Response>
+  /** Set only for non-primary clusters: the primary's resync keeps listEventsForResync's own bounded policy. */
+  resyncRequest?: InformerTarget["request"]
+  /** Long-lived watch request. */
+  watch: (url: string, signal?: AbortSignal) => Promise<Response>
+  watchTimeoutSeconds: number
+  onUnauthorized: () => void
+}
+
+// Flat fields stay the PRIMARY cluster's (the pre-#379 shape health consumers read);
+// `clusters` adds every running informer's own status keyed by clusterId.
 export function getLiveK8sInformerStatus() {
-  return { ...informerMetrics }
+  const clusters: Record<string, InformerMetrics> = {}
+  for (const [id, informer] of informers) clusters[id] = { ...informer.metrics }
+  return { ...(informers.get(DEFAULT_CLUSTER_ID)?.metrics ?? newMetrics()), clusters }
 }
 
 function newOwnerToken(): string {
@@ -54,12 +103,8 @@ function newOwnerToken(): string {
 }
 
 export function stopLiveK8sInformerForTesting(): void {
-  started = false
-  if (informerAbortController) {
-    informerAbortController.abort()
-    informerAbortController = null
-  }
-  Object.assign(informerMetrics, { ownerState: "stopped", leaseAcquisitions: 0, leaseLosses: 0, reconnects: 0, resyncs410: 0, droppedByBackpressure: 0 })
+  for (const informer of informers.values()) informer.abort.abort()
+  informers.clear()
 }
 
 // Warning events are always surfaced. Normal events are mostly noise (probes,
@@ -78,7 +123,7 @@ interface K8sEvent {
   involvedObject?: { kind?: string; name?: string; namespace?: string }
 }
 
-function headers(apiServer: string): Record<string, string> {
+function primaryHeaders(apiServer: string): Record<string, string> {
   const h: Record<string, string> = { Accept: "application/json" }
   if (needsBearerToken(apiServer)) {
     const token = getK8sBearerToken()
@@ -87,15 +132,18 @@ function headers(apiServer: string): Record<string, string> {
   return h
 }
 
-// D-379-CLUSTER-STAMP: clusterId is a parameter, not a module global, so a future
-// per-cluster informer passes its own. Today the singleton stamps DEFAULT_CLUSTER_ID.
+// D-379-CLUSTER-STAMP: clusterId is a parameter, not a module global, so each
+// per-cluster informer passes its own.
 // Two fields, one authority: top-level `cluster_id` is authoritative, set only by
 // trusted in-process producers (this informer, operation-context); the ingest route
 // never copies it from a body. `resource.cluster` is descriptive (a webhook producer
 // may supply it), so any cluster scoping must key on `cluster_id`, never on
 // `resource.cluster`. Both are set to the same value here so they cannot disagree.
-// Open: the idempotency key `source-event:kubernetes:<uid>:<rv>` carries no cluster;
-// per-cluster watches must add one or two clusters' events could collide.
+// D-379-IDEMPOTENCY-MIGRATION: the primary keeps `source-event:kubernetes:<uid>:<rv>`
+// unchanged (no dedup reset on upgrade); a non-primary cluster's id is `<clusterId>:<uid>:<rv>`
+// so two clusters' events with the same uid/resourceVersion cannot collide. Cost: the id
+// stored on the event differs in shape between primary and non-primary. Escape hatch: prefix
+// the primary too once a one-time dedup reset is acceptable.
 function toIngest(ev: K8sEvent, clusterId: string): LiveEventIngest | null {
   const reason = ev.reason ?? ""
   const isWarning = ev.type === "Warning"
@@ -141,18 +189,53 @@ function toIngest(ev: K8sEvent, clusterId: string): LiveEventIngest | null {
     visibility: io.namespace ? "namespace" : "cluster",
     cluster_id: clusterId,
     source_event_id: ev.metadata?.uid && ev.metadata?.resourceVersion
-      ? `${ev.metadata.uid}:${ev.metadata.resourceVersion}`
+      ? `${clusterId === DEFAULT_CLUSTER_ID ? "" : `${clusterId}:`}${ev.metadata.uid}:${ev.metadata.resourceVersion}`
       : undefined,
   }
 }
 
-async function listLatestEvent(apiServer: string, signal?: AbortSignal): Promise<{ resourceVersion: string; items: K8sEvent[] }> {
-  // D-OUTBOUND-378: the one-shot list is a plain request; watchOnce below stays a raw fetch (long-lived stream).
-  const res = await fetchWithPolicy(`${apiServer}/api/v1/events?limit=1`, { headers: headers(apiServer) }, { ...K8S_POLICY, signal })
+function primaryTarget(apiServer: string): InformerTarget {
+  return {
+    apiServer,
+    headers: () => primaryHeaders(apiServer),
+    // D-OUTBOUND-378: the one-shot list is a plain request; the watch stays a raw fetch (long-lived stream).
+    request: (url, init, signal) => fetchWithPolicy(url, init, { ...K8S_POLICY, signal }),
+    watch: (url, signal) => fetch(url, { headers: primaryHeaders(apiServer), signal }),
+    watchTimeoutSeconds: 300,
+    onUnauthorized: invalidateK8sBearerToken,
+  }
+}
+
+// D-379-NONPRIMARY-TRANSPORT: a non-primary cluster uses its registry credentials and its
+// own CA through clusterFetch, never the primary SA token (that would send cluster A's
+// credential to cluster B). Resolution fails closed — unknown or unconfigured throws, and
+// the cycle retries with backoff; it never falls back to the primary target.
+async function resolveNonPrimaryTarget(clusterId: string): Promise<InformerTarget> {
+  const cluster = await getCluster(clusterId)
+  if (!cluster) throw new Error(`cluster '${clusterId}' is not registered`)
+  const credentials = resolveClusterCredentials(cluster)
+  if (!credentials || credentials.token.length === 0) throw new Error(`cluster '${clusterId}' credentials are not configured`)
+  const secure = credentials.apiServer.startsWith("https://")
+  if (process.env.NODE_ENV === "production" && !secure) throw new Error(`cluster '${clusterId}' API server must use https:// in production`)
+  const headers = (): Record<string, string> => ({ Accept: "application/json", ...(secure ? { Authorization: `Bearer ${credentials.token}` } : {}) })
+  const { apiServer, ca } = credentials
+  return {
+    apiServer,
+    headers,
+    request: (url, init, signal) => clusterFetch(url, { ...init, signal }, { ca, timeoutMs: NON_PRIMARY_LIST_TIMEOUT_MS }),
+    watch: (url, signal) => clusterFetch(url, { headers: headers(), signal }, { ca, timeoutMs: NON_PRIMARY_WATCH_IDLE_MS, deadlineMs: NON_PRIMARY_WATCH_DEADLINE_MS }),
+    resyncRequest: (url, init, signal) => clusterFetch(url, { ...init, signal }, { ca, timeoutMs: NON_PRIMARY_LIST_TIMEOUT_MS }),
+    watchTimeoutSeconds: NON_PRIMARY_WATCH_SECONDS,
+    onUnauthorized: () => undefined,
+  }
+}
+
+async function listLatestEvent(target: InformerTarget, signal?: AbortSignal): Promise<{ resourceVersion: string; items: K8sEvent[] }> {
+  const res = await target.request(`${target.apiServer}/api/v1/events?limit=1`, { headers: target.headers() }, signal)
   if (!res.ok) {
     // Rotated/expired token — drop the cache so the next retry (outer loop's
-    // backoff in startLiveK8sInformer) re-reads the projected token file.
-    if (res.status === 401) invalidateK8sBearerToken()
+    // backoff in runInformer) re-reads the projected token file.
+    if (res.status === 401) target.onUnauthorized()
     if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, "/api/v1/events?limit=1")
     throw new Error(`list events ${res.status}`)
   }
@@ -163,8 +246,8 @@ async function listLatestEvent(apiServer: string, signal?: AbortSignal): Promise
 /** Cold start / lease failover: resourceVersion is process-local, so there is
  * nothing to catch up on — start watching from now and deliberately skip
  * existing history. */
-async function getLatestResourceVersion(apiServer: string, signal?: AbortSignal): Promise<string> {
-  return (await listLatestEvent(apiServer, signal)).resourceVersion
+async function getLatestResourceVersion(target: InformerTarget, signal?: AbortSignal): Promise<string> {
+  return (await listLatestEvent(target, signal)).resourceVersion
 }
 
 async function ingestK8sEvent(ev: K8sEvent, clusterId: string): Promise<void> {
@@ -187,12 +270,12 @@ async function ingestK8sEvent(ev: K8sEvent, clusterId: string): Promise<void> {
 
 /** Resync a complete bounded paginated snapshot before advancing the watch.
  * Partial snapshots fail/retry visibly rather than silently skipping events. */
-async function resyncAfterGone(apiServer: string, clusterId: string, signal?: AbortSignal): Promise<string> {
+async function resyncAfterGone(target: InformerTarget, clusterId: string, signal?: AbortSignal): Promise<string> {
   let snapshot
   try {
-    snapshot = await listEventsForResync(apiServer, headers(apiServer), signal)
+    snapshot = await listEventsForResync(target.apiServer, target.headers(), signal, target.resyncRequest)
   } catch (error) {
-    if (error instanceof Error && error.message === "resync events 401") invalidateK8sBearerToken()
+    if (error instanceof Error && error.message === "resync events 401") target.onUnauthorized()
     throw error
   }
   const { resourceVersion, items } = snapshot
@@ -203,13 +286,13 @@ async function resyncAfterGone(apiServer: string, clusterId: string, signal?: Ab
 }
 
 /** Runs one watch connection; returns the last-seen resourceVersion when it ends. */
-async function watchOnce(apiServer: string, resourceVersion: string, clusterId: string, signal?: AbortSignal): Promise<string> {
+async function watchOnce(target: InformerTarget, resourceVersion: string, clusterId: string, metrics: InformerMetrics, signal?: AbortSignal): Promise<string> {
   const url =
-    `${apiServer}/api/v1/events` +
-    `?watch=1&resourceVersion=${encodeURIComponent(resourceVersion)}&timeoutSeconds=300`
-  const res = await fetch(url, { headers: headers(apiServer), signal })
+    `${target.apiServer}/api/v1/events` +
+    `?watch=1&resourceVersion=${encodeURIComponent(resourceVersion)}&timeoutSeconds=${target.watchTimeoutSeconds}`
+  const res = await target.watch(url, signal)
   if (!res.ok || !res.body) {
-    if (res.status === 401) invalidateK8sBearerToken()
+    if (res.status === 401) target.onUnauthorized()
     if (res.status === 401 || res.status === 403) throw new K8sCredentialError(res.status, "/api/v1/events?watch=1")
     throw new Error(`watch events ${res.status}`)
   }
@@ -261,7 +344,7 @@ async function watchOnce(apiServer: string, resourceVersion: string, clusterId: 
       if (buf.length > WATCH_BUFFER_LIMIT) {
         buf = ""
         skippingOversizedLine = true
-        informerMetrics.droppedByBackpressure++
+        metrics.droppedByBackpressure++
       }
     }
   } finally {
@@ -275,19 +358,61 @@ async function watchOnce(apiServer: string, resourceVersion: string, clusterId: 
   return rv
 }
 
-export function startLiveK8sInformer(): void {
-  if (started) return
-  if (process.env.NEXT_RUNTIME && process.env.NEXT_RUNTIME !== "nodejs") return
-  const apiServer = getK8sApiServer()
-  if (!hasBearerToken(apiServer)) {
-    console.warn("[live-k8s-informer] no K8s bearer token available — live event informer disabled")
-    return
+/** D-379-OPT-IN: LIVE_INFORMER_CLUSTERS="id1,id2" starts watches for those registered non-primary clusters; unset/empty (the default) starts only the primary. Invalid ids and the primary id are ignored with a warning. */
+function parseOptInClusters(): string[] {
+  const ids = new Set<string>()
+  for (const raw of (process.env.LIVE_INFORMER_CLUSTERS ?? "").split(",")) {
+    const id = raw.trim()
+    if (!id) continue
+    if (id === DEFAULT_CLUSTER_ID) continue // the primary always starts; listing it is harmless
+    if (!isValidClusterId(id)) {
+      console.warn("[live-k8s-informer] LIVE_INFORMER_CLUSTERS entry is not a valid cluster id; ignored")
+      continue
+    }
+    ids.add(id)
   }
-  started = true
+  return [...ids]
+}
+
+async function startNonPrimaryInformers(ids: string[]): Promise<void> {
+  for (const clusterId of ids) {
+    if (informers.has(clusterId)) continue
+    let registered = null
+    try {
+      registered = await getCluster(clusterId)
+    } catch (err) {
+      console.warn(`[live-k8s-informer] cluster '${clusterId}' registry lookup failed; informer not started:`, err instanceof Error ? err.message : String(err))
+      continue
+    }
+    if (!registered) {
+      console.warn(`[live-k8s-informer] cluster '${clusterId}' is not registered; informer not started`)
+      continue
+    }
+    if (informers.has(clusterId)) continue
+    runInformer(clusterId, () => resolveNonPrimaryTarget(clusterId))
+  }
+}
+
+export function startLiveK8sInformer(): void {
+  if (process.env.NEXT_RUNTIME && process.env.NEXT_RUNTIME !== "nodejs") return
+  if (!informers.has(DEFAULT_CLUSTER_ID)) {
+    const apiServer = getK8sApiServer()
+    if (!hasBearerToken(apiServer)) {
+      console.warn("[live-k8s-informer] no K8s bearer token available — live event informer disabled")
+    } else {
+      runInformer(DEFAULT_CLUSTER_ID, async () => primaryTarget(apiServer))
+    }
+  }
+  const optIn = parseOptInClusters()
+  if (optIn.length > 0) void startNonPrimaryInformers(optIn)
+}
+
+function runInformer(clusterId: string, resolveTarget: () => Promise<InformerTarget>): void {
   const controller = new AbortController()
-  informerAbortController = controller
+  const metrics = newMetrics()
+  informers.set(clusterId, { clusterId, abort: controller, metrics })
   const { signal } = controller
-  console.log("[live-k8s-informer] starting lease-coordinated core/v1 Events watch")
+  console.log(`[live-k8s-informer] starting lease-coordinated core/v1 Events watch cluster=${clusterId}`)
 
   void (async () => {
     let rv = "0"
@@ -298,6 +423,9 @@ export function startLiveK8sInformer(): void {
     // skipping events" from a plain cold start/failover, which has nothing to
     // catch up on (portal#178 gap 3).
     let resyncDueTo410 = false
+    // D-379-LEASE-MIGRATION: primary = the legacy key byte-for-byte; see cacheKeys.
+    const clusterLabel = clusterId === DEFAULT_CLUSTER_ID ? "" : ` cluster=${clusterId}`
+    const leaseKey = cacheKeys.liveK8sInformerLeaseForCluster(clusterId)
     for (;;) {
       if (signal.aborted) break
       const token = newOwnerToken()
@@ -306,24 +434,32 @@ export function startLiveK8sInformer(): void {
       let leaseUnavailable = false
       try {
         valkey = getValkey()
-        leaseHeld = (await valkey.set(cacheKeys.liveK8sInformerLease(), token, "PX", LEASE_TTL_MS, "NX")) === "OK"
+        leaseHeld = (await valkey.set(leaseKey, token, "PX", LEASE_TTL_MS, "NX")) === "OK"
       } catch {
         leaseUnavailable = true
-        informerMetrics.ownerState = "local-fallback"
-        console.warn("[live-k8s-informer] Valkey lease unavailable; watching locally on this replica")
+        metrics.ownerState = "local-fallback"
+        // D-379-LEADERLESS-FALLBACK: documented behaviour kept — every replica watches locally
+        // while Valkey is down (duplicates are bounded by the idempotency claim, which also
+        // needs Valkey, so the live store may briefly see repeats). Cost: N replicas = N
+        // watches per cluster. Surfaced as a flag and one log line per outage, not per cycle.
+        if (!metrics.leaderlessFallback) {
+          console.warn(`[live-k8s-informer] leaderless-fallback cluster=${clusterId}: Valkey lease unavailable; watching locally on this replica`)
+        }
+        metrics.leaderlessFallback = true
       }
+      if (!leaseUnavailable) metrics.leaderlessFallback = false
       if (valkey && !leaseHeld && !leaseUnavailable) {
         wasOwner = false
         resyncDueTo410 = false // losing the lease invalidates any in-flight resync intent
-        informerMetrics.ownerState = "standby"
+        metrics.ownerState = "standby"
         await new Promise((resolve) => setTimeout(resolve, LEASE_RENEW_MS))
         continue
       }
       if (leaseHeld) {
-        informerMetrics.leaseAcquisitions++
-        informerMetrics.ownerState = "owner"
-      } else if (informerMetrics.ownerState !== "local-fallback") {
-        informerMetrics.ownerState = "local-fallback"
+        metrics.leaseAcquisitions++
+        metrics.ownerState = "owner"
+      } else if (metrics.ownerState !== "local-fallback") {
+        metrics.ownerState = "local-fallback"
       }
       if (leaseHeld) {
         if (!wasOwner) rv = "0" // resourceVersion is process-local; relist after failover.
@@ -335,43 +471,44 @@ export function startLiveK8sInformer(): void {
       const abortWatch = () => watchController.abort()
       signal.addEventListener("abort", abortWatch, { once: true })
       const renewTimer = leaseHeld ? setInterval(() => {
-        void valkey!.eval(RENEW_SCRIPT, 1, cacheKeys.liveK8sInformerLease(), token, LEASE_TTL_MS).then((renewed) => {
+        void valkey!.eval(RENEW_SCRIPT, 1, leaseKey, token, LEASE_TTL_MS).then((renewed) => {
           if (Number(renewed) !== 1) {
-            informerMetrics.leaseLosses++
-            informerMetrics.ownerState = "standby"
+            metrics.leaseLosses++
+            metrics.ownerState = "standby"
             watchController.abort()
           }
         }).catch(() => {
-          informerMetrics.leaseLosses++
-          informerMetrics.ownerState = "local-fallback"
+          metrics.leaseLosses++
+          metrics.ownerState = "local-fallback"
           watchController.abort()
         })
       }, LEASE_RENEW_MS) : null
       try {
+        const target = await resolveTarget()
         if (rv === "0") {
           rv = resyncDueTo410
-            ? await resyncAfterGone(apiServer, DEFAULT_CLUSTER_ID, watchController.signal)
-            : await getLatestResourceVersion(apiServer, watchController.signal)
+            ? await resyncAfterGone(target, clusterId, watchController.signal)
+            : await getLatestResourceVersion(target, watchController.signal)
           resyncDueTo410 = false
         }
         if (signal.aborted || watchController.signal.aborted) break
-        rv = await watchOnce(apiServer, rv, DEFAULT_CLUSTER_ID, watchController.signal)
-        if (!signal.aborted) informerMetrics.reconnects++
+        rv = await watchOnce(target, rv, clusterId, metrics, watchController.signal)
+        if (!signal.aborted) metrics.reconnects++
         backoff = 1000 // clean cycle — reset backoff
       } catch (e) {
         if (signal.aborted) break
         const msg = e instanceof Error ? e.message : String(e)
         if (watchController.signal.aborted) continue
-        informerMetrics.reconnects++
+        metrics.reconnects++
         // 410 Gone: resourceVersion too old — relist (not a plain cold start)
         // so events since the expired watch aren't silently skipped.
         if (msg.includes("410")) {
-          informerMetrics.resyncs410++
+          metrics.resyncs410++
           rv = "0"
           resyncDueTo410 = true
           continue
         }
-        console.warn("[live-k8s-informer] watch error, retrying:", msg)
+        console.warn(`[live-k8s-informer]${clusterLabel} watch error, retrying:`, msg)
         await new Promise((r) => setTimeout(r, backoff))
         if (signal.aborted) break
         backoff = Math.min(backoff * 2, 30_000)
@@ -379,10 +516,10 @@ export function startLiveK8sInformer(): void {
         signal.removeEventListener("abort", abortWatch)
         if (renewTimer) clearInterval(renewTimer)
         if (leaseHeld && valkey) {
-          try { await valkey.eval(RELEASE_SCRIPT, 1, cacheKeys.liveK8sInformerLease(), token) } catch { /* TTL expires if release is unavailable. */ }
+          try { await valkey.eval(RELEASE_SCRIPT, 1, leaseKey, token) } catch { /* TTL expires if release is unavailable. */ }
         }
       }
     }
-    informerMetrics.ownerState = "stopped"
+    metrics.ownerState = "stopped"
   })()
 }

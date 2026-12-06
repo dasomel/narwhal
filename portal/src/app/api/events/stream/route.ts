@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth"
 import { compareLiveEventIds, connectLiveClient, disconnectLiveClient, subscribeLiveWithReplay } from "@/lib/live-stream"
 import { requireEffectiveScope, SCOPE_FINGERPRINT_HEADER, signScopeFingerprint } from "@/lib/scope"
 import { isEventFiltered } from "@/lib/event-visibility"
+import { clusterContextErrorResponse, parseClusterId } from "@/lib/cluster-request"
 import type { LiveEvent } from "@/types/live"
 import type { UserRole } from "@/lib/auth"
 
@@ -39,9 +40,31 @@ export async function GET(request: Request) {
   const role: UserRole = session.user.role ?? "guest"
   const groups: string[] = session.groups ?? []
   const teams: string[] = session.teams ?? []
-  const scoped = await requireEffectiveScope({ groups, teams, user: { role }, error: session.error })
+  // D-379-SSE-FILTER: an optional `?cluster_id=` narrows the stream to events stamped with
+  // that cluster (top-level `cluster_id`, never the descriptive `resource.cluster`). Absent =
+  // unchanged behaviour, every cluster's events. The id is validated, then authorized the way
+  // the neighbouring cluster-aware routes do: scope is computed FOR that cluster, so an
+  // unknown id is a 400, an unconfigured one a 503, and a caller with no access to it a 403.
+  // Cost: events with no cluster_id (webhook producers that do not stamp one) never match a
+  // filtered stream. Escape hatch: omit the parameter.
+  const requestedCluster = new URL(request.url).searchParams.get("cluster_id")
+  let clusterFilter: string | null = null
+  if (requestedCluster !== null) {
+    const parsed = parseClusterId(new URLSearchParams({ cluster_id: requestedCluster }))
+    if ("error" in parsed) return parsed.error
+    clusterFilter = parsed.clusterId
+  }
+  let scoped: Awaited<ReturnType<typeof requireEffectiveScope>>
+  try {
+    scoped = await requireEffectiveScope({ groups, teams, user: { role }, error: session.error }, clusterFilter ?? undefined)
+  } catch (err) {
+    const mapped = clusterFilter ? clusterContextErrorResponse(err, clusterFilter) : null
+    if (mapped) return mapped
+    throw err
+  }
   if ("denied" in scoped) return scoped.denied
   const { scope } = scoped
+  const hidden = (event: LiveEvent) => (clusterFilter !== null && event.cluster_id !== clusterFilter) || isEventFiltered(event, role, scope)
   const streamLifetimeMs = resolveStreamLifetimeMs(session.expiresAt)
   const lastEventId = request.headers.get("Last-Event-ID") ?? null
 
@@ -112,7 +135,7 @@ export async function GET(request: Request) {
         const replayHighWaterId = replaySlice.map((event) => event.id).filter((id) => /^\d+$/.test(id)).at(-1)
 
         for (const event of replaySlice) {
-          if (!isEventFiltered(event, role, scope)) {
+          if (!hidden(event)) {
             enqueue(formatSSE(event))
           }
         }
@@ -133,7 +156,7 @@ export async function GET(request: Request) {
               } else {
                 if (replayedIds.has(event.id)) continue
               }
-              if (!isEventFiltered(event, role, scope)) {
+              if (!hidden(event)) {
                 enqueue(formatSSE(event))
               }
             }

@@ -18,6 +18,8 @@ export async function listEventsForResync(
   apiServer: string,
   headers: Record<string, string>,
   signal?: AbortSignal,
+  // D-379-PER-CLUSTER: a non-primary cluster lists through its own transport (CA, credentials).
+  request?: (url: string, init: RequestInit, signal?: AbortSignal) => Promise<Response>,
 ): Promise<{ resourceVersion: string; items: ResyncEvent[] }> {
   const items: ResyncEvent[] = []
   const cursors = new Set<string>()
@@ -26,9 +28,10 @@ export async function listEventsForResync(
   for (let page = 0; page < MAX_PAGES; page++) {
     const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
     if (cursor) query.set("continue", cursor)
-    const response = await fetchWithPolicy(`${apiServer}/api/v1/events?${query}`, { headers }, {
-      signal, retry: false, timeoutMs: 10_000, maxResponseBytes: 2 * 1024 * 1024,
-    })
+    const url = `${apiServer}/api/v1/events?${query}`
+    const response = request
+      ? await request(url, { headers }, signal)
+      : await fetchWithPolicy(url, { headers }, { signal, retry: false, timeoutMs: 10_000, maxResponseBytes: 2 * 1024 * 1024 })
     if (!response.ok) throw new Error(`resync events ${response.status}`)
     const body = await readJsonWithPolicy<{ metadata?: { resourceVersion?: string; continue?: string }; items?: ResyncEvent[] }>(response)
     if (!body || !Array.isArray(body.items) || body.items.length > PAGE_SIZE

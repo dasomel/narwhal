@@ -50,7 +50,7 @@
  *   the registry-driven invalidation contract below.
  */
 
-import { isValidClusterId } from "@/types/cluster"
+import { DEFAULT_CLUSTER_ID, isValidClusterId } from "@/types/cluster"
 import { ValidationError } from "./validation"
 
 /** Named dimensions a cache key may legitimately depend on. */
@@ -353,6 +353,18 @@ export const cacheKeys = {
   healthDependencies: () => "health:dependencies",
   healthSummary: () => "health:summary",
   liveK8sInformerLease: () => "live:k8s-informer:lease",
+  // D-379-LEASE-MIGRATION: the primary cluster keeps EXACTLY the legacy key, so during a
+  // rolling update an old (singleton) and a new (per-cluster) replica contend for the same
+  // key and there are never two primary leaders. Only non-primary clusters get the
+  // `:<clusterId>` suffix. Cost: the primary stays unsuffixed forever. Escape hatch: once no
+  // pre-#379 replica can exist, fold the primary into the suffixed form. The id is
+  // re-validated so a separator-shaped id cannot forge another cluster's lease.
+  liveK8sInformerLeaseForCluster: (clusterId: string) => {
+    if (!isValidClusterId(clusterId)) {
+      throw new ValidationError(`invalid cluster id for cache key: '${clusterId}'`, "clusterId")
+    }
+    return clusterId === DEFAULT_CLUSTER_ID ? "live:k8s-informer:lease" : `live:k8s-informer:lease:${clusterId}`
+  },
 
   // OSS updates view: upstream release list per GitHub repo (public, unauthenticated lookup).
   ossUpstreamReleases: (repo: string) => join("oss-updates", "upstream", repo),
@@ -1372,7 +1384,17 @@ export const CACHE_NAMESPACES: Record<string, CacheNamespaceSpec> = {
     invalidation: "Lease expiry or owner-token compare-and-delete",
     cachesPartial: false,
     securitySensitive: false,
-    unscopedReason: { code: "cluster-wide-state", detail: "One process-wide informer lease for the configured Kubernetes Events watch." },
+    unscopedReason: { code: "cluster-wide-state", detail: "The primary cluster's informer lease; byte-identical to the pre-#379 singleton key (D-379-LEASE-MIGRATION)." },
+  },
+  "live:k8s-informer:lease:{id}": {
+    example: "live:k8s-informer:lease:{clusterId}",
+    dimensions: ["cluster"],
+    ttlSeconds: 15,
+    owner: "src/lib/live-k8s-informer.ts",
+    invalidation: "Lease expiry or owner-token compare-and-delete",
+    cachesPartial: false,
+    securitySensitive: false,
+    note: "D-379-LEASE-MIGRATION: non-primary clusters only; the primary cluster keeps the unsuffixed live:k8s-informer:lease so a rolling update never runs two primary leaders.",
   },
   "keycloak:* / api:groups-enriched": {
     example: "keycloak:users | keycloak:groups | keycloak:groups-detailed | api:groups-enriched",
@@ -1584,6 +1606,7 @@ export const BUILDER_CHECKS: Record<keyof typeof cacheKeys, BuilderCheck> = {
   healthDependencies: { registryKey: "health:dependencies", ttlSeconds: 10, args: [], dimensionArgIndex: {} },
   healthSummary: { registryKey: "health:summary", ttlSeconds: 20, args: [], dimensionArgIndex: {} },
   liveK8sInformerLease: { registryKey: "live:k8s-informer:lease", ttlSeconds: 15, args: [], dimensionArgIndex: {} },
+  liveK8sInformerLeaseForCluster: { registryKey: "live:k8s-informer:lease:{id}", ttlSeconds: 15, args: ["cluster-1"], dimensionArgIndex: { cluster: 0 } },
   ossUpstreamReleases: { registryKey: "oss-updates:upstream", ttlSeconds: 21600, args: ["owner/repo-1"], dimensionArgIndex: { query: 0 } },
 }
 

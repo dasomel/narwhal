@@ -510,6 +510,25 @@ spec:
             # Escape hatch: unset OSS_UPDATES_UPSTREAM (or set provider=kakao).
             - name: OSS_UPDATES_UPSTREAM
               value: '{{ if eq .Values.provider "kakao" }}false{{ else }}true{{ end }}'
+            # D-382-9 (#382): the Keycloak admin, Gitea, ArgoCD and APISIX credentials are also
+            # mounted as files (provider-credentials volume below) so a rotated narwhal-portal-secrets
+            # reaches the pod via kubelet sync with no restart. *_FILE wins over the envFrom value in
+            # an image that reads it; an older image ignores *_FILE and keeps using envFrom, which is
+            # why envFrom stays (rollout-order guard). Cost: the same Secret value is reachable as env
+            # and as a file until the envFrom keys are dropped in a later release. Escape hatch: remove
+            # these *_FILE vars and the volume; the image falls back to env.
+            - name: KEYCLOAK_ADMIN_CLIENT_ID_FILE
+              value: /var/run/secrets/narwhal-portal/providers/KEYCLOAK_ADMIN_CLIENT_ID
+            - name: KEYCLOAK_ADMIN_CLIENT_SECRET_FILE
+              value: /var/run/secrets/narwhal-portal/providers/KEYCLOAK_ADMIN_CLIENT_SECRET
+            - name: GITEA_TOKEN_FILE
+              value: /var/run/secrets/narwhal-portal/providers/GITEA_TOKEN
+            - name: ARGOCD_TOKEN_FILE
+              value: /var/run/secrets/narwhal-portal/providers/ARGOCD_TOKEN
+            - name: APISIX_API_KEY_FILE
+              value: /var/run/secrets/narwhal-portal/providers/APISIX_API_KEY
+            - name: APISIX_API_KEY_READONLY_FILE
+              value: /var/run/secrets/narwhal-portal/providers/APISIX_API_KEY_READONLY
           # D04: mount the cluster CA bundle so Node trusts in-cluster TLS
           # (Keycloak / ArgoCD / K8s API / OpenBao) via NODE_EXTRA_CA_CERTS instead of
           # NODE_TLS_REJECT_UNAUTHORIZED=0. NODE_EXTRA_CA_CERTS=/etc/ssl/narwhal/ca.crt is
@@ -523,6 +542,10 @@ spec:
               readOnly: true
             - name: k8s-api-token
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount-k8s-api
+              readOnly: true
+            # No subPath: kubelet does not refresh subPath mounts (D-382-9).
+            - name: provider-credentials
+              mountPath: /var/run/secrets/narwhal-portal/providers
               readOnly: true
             - name: tmp
               mountPath: /tmp
@@ -586,6 +609,29 @@ spec:
                   path: token
                   expirationSeconds: 3600
                   audience: https://kubernetes.default.svc.cluster.local
+        # D-382-9 (#382): only the six provider keys, not the whole Secret (it also holds
+        # OIDC/session/Valkey material the file path does not need). optional: a key that
+        # 13-2 omits on purpose (ARGOCD_TOKEN when issuance failed) must not block pod start;
+        # the portal then reports it as missing. defaultMode 0440 + fsGroup 1001 makes the
+        # files readable by the portal user only (group), never world-readable.
+        - name: provider-credentials
+          secret:
+            secretName: narwhal-portal-secrets
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: KEYCLOAK_ADMIN_CLIENT_ID
+                path: KEYCLOAK_ADMIN_CLIENT_ID
+              - key: KEYCLOAK_ADMIN_CLIENT_SECRET
+                path: KEYCLOAK_ADMIN_CLIENT_SECRET
+              - key: GITEA_TOKEN
+                path: GITEA_TOKEN
+              - key: ARGOCD_TOKEN
+                path: ARGOCD_TOKEN
+              - key: APISIX_API_KEY
+                path: APISIX_API_KEY
+              - key: APISIX_API_KEY_READONLY
+                path: APISIX_API_KEY_READONLY
         - name: tmp
           emptyDir: {}
         - name: next-cache

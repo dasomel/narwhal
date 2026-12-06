@@ -368,12 +368,18 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 |---|---|---|---|---|---|
 | Kubernetes | projected SA 토큰 파일 | API 서버 issuer | 1h | 파일 재읽기(60초), 재시작 불필요 | `K8sTokenError` (`missing`/`empty`/`unreadable`) |
 | OpenBao | projected SA JWT로 Kubernetes auth 로그인 | `vault` | 1h JWT, 로그인 토큰 캐시 | 파일 재읽기, 재시작 불필요 | `OpenBaoCredentialError` |
-| Keycloak admin | `KEYCLOAK_ADMIN_CLIENT_ID/SECRET` env(`narwhal-portal-secrets`)로 client_credentials | `narwhal` realm | 액세스 토큰 단기(80%에 재발급), 클라이언트 시크릿은 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `KeycloakCredentialError` (`missing`/`empty`/`rejected`(400·401만)/`malformed`/`unexpected_status`(그 밖의 비5xx, D-382-8)), 설정 API는 503 + `reason`(D-382-6) |
-| Gitea | `GITEA_TOKEN` env(`narwhal-portal-secrets`) | 포털 서비스 계정 | 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `GiteaCredentialError` (`missing`/`empty`/`rejected`), 네임스페이스 요청은 503 + `reason`(D-382-6) |
-| ArgoCD | `ARGOCD_TOKEN` env(`narwhal-portal-secrets`) | `narwhal-portal` 계정 | 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `ArgoCDCredentialError` (`missing`/`empty`/`rejected`), 쓰기 API 503, 서비스 도메인은 503 + `ArgoCD credential <reason>`(D-382-7) |
-| APISIX | `APISIX_API_KEY`(쓰기), `APISIX_API_KEY_READONLY`(읽기) env(`narwhal-portal-secrets`) | APISIX admin | 장기 정적 | 시크릿 변경은 파드 재시작 필요(D-382-4) | `ApisixCredentialError` (`missing`/`empty`), 설정 라우트 API는 503 + `reason` |
+| Keycloak admin | `KEYCLOAK_ADMIN_CLIENT_ID_FILE`/`KEYCLOAK_ADMIN_CLIENT_SECRET_FILE` 파일 마운트(`narwhal-portal-secrets`)로 client_credentials | `narwhal` realm | 액세스 토큰 단기(80%에 재발급), 클라이언트 시크릿은 장기 정적 | kubelet 동기화(통상 1~2분) 후 다음 호출에 반영, 재시작 불필요(D-382-9) | `KeycloakCredentialError` (`missing`/`empty`/`unreadable`/`rejected`(400·401만)/`malformed`/`unexpected_status`(그 밖의 비5xx, D-382-8)), 설정 API는 503 + `reason`(D-382-6) |
+| Gitea | `GITEA_TOKEN_FILE` 파일 마운트(`narwhal-portal-secrets`) | 포털 서비스 계정 | 장기 정적 | kubelet 동기화(통상 1~2분) 후 다음 호출에 반영, 재시작 불필요(D-382-9) | `GiteaCredentialError` (`missing`/`empty`/`unreadable`/`rejected`), 네임스페이스 요청은 503 + `reason`(D-382-6) |
+| ArgoCD | `ARGOCD_TOKEN_FILE` 파일 마운트(`narwhal-portal-secrets`) | `narwhal-portal` 계정 | 장기 정적 | kubelet 동기화(통상 1~2분) 후 다음 호출에 반영, 재시작 불필요(D-382-9) | `ArgoCDCredentialError` (`missing`/`empty`/`unreadable`/`rejected`), 쓰기 API 503, 서비스 도메인은 503 + `ArgoCD credential <reason>`(D-382-7) |
+| APISIX | `APISIX_API_KEY_FILE`(쓰기), `APISIX_API_KEY_READONLY_FILE`(읽기) 파일 마운트(`narwhal-portal-secrets`) | APISIX admin | 장기 정적 | kubelet 동기화(통상 1~2분) 후 다음 호출에 반영, 재시작 불필요(D-382-9) | `ApisixCredentialError` (`missing`/`empty`/`unreadable`), 설정 라우트 API는 503 + `reason` |
 
-Keycloak·Gitea·ArgoCD·APISIX는 라이브 Deployment가 `envFrom`으로 정적 값을 주입한다. 파일 주입으로 바꾸려면 매니페스트(볼륨)가 필요해 이 조각에서 하지 않았다(D-382-4, #382에 열린 항목으로 남김). 값은 호출 시점에 env에서 읽으므로 새 프로덕션 출처는 추가되지 않았고, 오류 메시지는 변수 이름만 담고 값은 담지 않는다.
+Keycloak·Gitea·ArgoCD·APISIX 자격 증명은 Deployment가 `narwhal-portal-secrets`를 `/var/run/secrets/narwhal-portal/providers`에 읽기 전용 볼륨으로 마운트하고(subPath 없음: kubelet은 subPath 마운트를 갱신하지 않는다) 각 파일 경로를 `<VAR>_FILE` env로 알려 준다. 필요한 키 여섯 개만 투영하고(`optional: true`: 13-2가 의도적으로 생략하는 `ARGOCD_TOKEN`이 파드 기동을 막지 않는다), `defaultMode`는 `0440`(fsGroup 1001만 읽는다)이다. 코드(`src/lib/provider-secret.ts`)는 파일의 inode·크기·mtime이 바뀔 때만 다시 읽어 회전을 재시작 없이 반영하고, 프로바이더가 401을 돌려주면 캐시를 버려 다음 호출이 파일을 다시 읽는다. 파일 값과 env 값은 모두 앞뒤 공백을 잘라 쓴다(D-382-9).
+
+- `<VAR>_FILE`이 없으면 기존처럼 env 값을 쓴다(구형 이미지, 로컬 개발).
+- 프로덕션에서 `<VAR>_FILE`이 설정됐는데 파일이 없거나(`missing`), 비었거나(`empty`), 읽을 수 없으면(`unreadable`) 해당 프로바이더의 `*CredentialError`를 던지며 env로 대체하지 않는다. 설정된 파일이 실패한 것은 장애이고, env 값은 오래됐거나 의도적으로 없을 수 있다. 비프로덕션에서는 env로 대체한다.
+- `envFrom`은 그대로 남겨 둔다(롤아웃 순서 보호: `*_FILE`을 읽지 않는 구형 포털 이미지가 계속 동작한다). 비용: 같은 값이 env와 파일 두 경로로 노출된다. `envFrom`의 해당 키를 없애는 것은 모든 환경이 새 이미지로 옮겨 간 뒤의 후속 릴리스 몫이다.
+- 롤아웃 순서: 병합, 포털 이미지 릴리스(핀 범프), ArgoCD 동기화. 매니페스트가 먼저 적용돼도 구형 이미지는 `*_FILE`을 무시하고 env를 쓰므로 안전하다.
+- 오류 메시지는 변수 이름과 경로만 담고 값은 담지 않는다.
 
 아직 열려 있는 항목(고치지 않음, #382):
 

@@ -171,11 +171,14 @@ spec:
               // body drops key off the TOP-LEVEL requestObject/responseObject JSON keys (stage.json + stage.drop on the
               // extracted value), so a nested key such as an impersonation user-extra named requestObject cannot hide a
               // line; a body-carrying line is dropped whole, fail closed, never partially rewritten. A non-JSON line is dropped
-              // too (stage.json drop_malformed, Alloy v1.17.0), so it cannot skip the body drops. Only lease writes by the system
-              // heartbeat identities (kubelets, kube-controller-manager, kube-scheduler, kube-system service accounts, the
-              // apiserver itself) are dropped as audit_lease_noise (joined source objectRef.resource;user.username, anchored);
-              // a human or any other identity patching a lease is still recorded. Cost: kube-vip renews plndr-cp-lock as
-              // kubernetes-admin (admin.conf), which cannot be told from a human, so those writes stay in Loki.
+              // too (stage.json drop_malformed, Alloy v1.17.0), so it cannot skip the body drops. A lease line is dropped
+              // (audit_lease_noise) ONLY when verb = update AND resource = leases AND the exact (namespace, username) pair is an
+              // allowlisted heartbeat writer (joined source verb;resource;namespace;username, anchored RE2, every service
+              // account named in full, no wildcard); kube-vip's plndr-cp-lock (kubernetes-admin) is a second stage that also pins
+              // the lease name. Everything else stays recorded: create/delete/patch, humans, unknown or wildcard-matching
+              // service accounts, and a known account writing in another namespace. Cost: a new controller's lease updates stay in
+              // Loki until its pair is added here (and in the bootstrap copy); kube-vip's kubernetes-admin is dropped only on that
+              // one lease, so an admin.conf update of plndr-cp-lock by a human is indistinguishable and is dropped too.
               // Known gaps: lines written while an alloy-logs pod is recreated are lost (positions live in an emptyDir
               // and the file source tails from the end); Loki retention for audit evidence is not configured; the drop counters
               // (loki_process_dropped_lines_total, reasons audit_body/audit_lease_noise) are not alerted on. Pinned by R457.
@@ -197,7 +200,10 @@ spec:
                   expressions = {
                     audit_request_object  = "requestObject",
                     audit_response_object = "responseObject",
+                    audit_verb            = "verb",
                     audit_resource        = "objectRef.resource",
+                    audit_ns              = "objectRef.namespace",
+                    audit_name            = "objectRef.name",
                     audit_user            = "user.username",
                   }
                 }
@@ -212,8 +218,13 @@ spec:
                   drop_counter_reason = "audit_body"
                 }
                 stage.drop {
-                  source              = "audit_resource,audit_user"
-                  expression          = "^leases;system:(node:.+|kube-controller-manager|kube-scheduler|serviceaccount:kube-system:.+|apiserver)$"
+                  source              = "audit_verb,audit_resource,audit_ns,audit_user"
+                  expression          = "^update;leases;(?:kube-node-lease;system:node:[a-z0-9.-]+|kube-system;system:(?:kube-controller-manager|kube-scheduler|apiserver)|kube-system;system:serviceaccount:platform-system:(?:cert-manager|cert-manager-cainjector)|platform-system;system:serviceaccount:platform-system:(?:kyverno-admission-controller|kyverno-reports-controller|kyverno-cleanup-controller|kyverno-background-controller|cnpg-cloudnative-pg|kubelet-csr-approver|apisix-ingress-controller)|monitoring;system:serviceaccount:monitoring:k8s-monitoring-alloy-operator|chaos-testing;system:serviceaccount:chaos-testing:chaos-controller-manager|istio-system;system:serviceaccount:istio-system:istiod)$"
+                  drop_counter_reason = "audit_lease_noise"
+                }
+                stage.drop {
+                  source              = "audit_verb,audit_resource,audit_ns,audit_name,audit_user"
+                  expression          = "^update;leases;kube-system;plndr-cp-lock;kubernetes-admin$"
                   drop_counter_reason = "audit_lease_noise"
                 }
                 stage.static_labels {

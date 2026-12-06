@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""R458: audit evidence retention in Loki and audit pipeline alerts (narwhal#357, D-357-LOKI-RETENTION, D-357-AUDIT-ALERTS).
+
+Usage: check-audit-retention-alerts.py [--mutation-verify]
+
+Pins, in both the GitOps loki Application and the 08-2-monitoring.sh bootstrap values:
+  - compactor retention is on with a delete_request_store matching the storage backend (s3 in GitOps,
+    filesystem in bootstrap) and the 24h TSDB index period retention needs;
+  - the GitOps compactor stores delete markers in the bucket (deletion_marker_object_store_prefix __markers__/,
+    its working directory is an emptyDir; the bootstrap PVC keeps them on disk and needs no prefix);
+  - the global retention_period is 720h (30d) and exactly one retention_stream keeps
+    {job="kube-apiserver-audit"} for 2160h (90d), longer than the global period, in both files;
+and the alert path:
+  - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
+    (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
+  - the PodMonitor alloy-logs (k8s-monitoring extraObjects) is identical in GitOps and bootstrap, selects
+    the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series;
+  - promtool behaviour cases run when promtool is installed (CI has none, the pins above cover it).
+"""
+import copy
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+LOKI = "gitops/charts/narwhal-apps/templates/loki.yaml"
+K8SMON = "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml"
+MON_SH = "scripts/cluster/08-2-monitoring.sh"
+ALERTS = "gitops/resources/prometheus-alerts.yaml"
+REG = "scripts/test/regression-check-kakao.sh"
+FILES = {"loki": LOKI, "k8smon": K8SMON, "sh": MON_SH, "alerts": ALERTS, "reg": REG}
+
+AUDIT_SELECTOR = '{job="kube-apiserver-audit"}'
+GLOBAL_PERIOD = "720h"
+AUDIT_PERIOD = "2160h"
+MARKER_PREFIX = "__markers__/"  # D-357-LOKI-MARKERS: GitOps only; bootstrap markers sit on the persistent PVC
+PROC = 'component_id="loki.process.kube_apiserver_audit"'
+SRC = 'component_id="loki.source.file.kube_apiserver_audit"'
+BODY_EXPR = (
+    f'sum by (pod) (increase(loki_process_dropped_lines_total{{{PROC},reason="audit_body"}}[15m])) > 0 '
+    f'or sum by (pod) ( loki_process_dropped_lines_total{{{PROC},reason="audit_body"}} '
+    f'unless loki_process_dropped_lines_total{{{PROC},reason="audit_body"}} offset 15m ) > 0'
+)
+STALL_EXPR = (
+    f'sum by (pod) (rate(loki_source_file_read_lines_total{{{SRC}}}[15m])) == 0 '
+    f'or absent(loki_source_file_read_lines_total{{{SRC}}})'
+)
+RELABEL_REGEX = (
+    r"loki_source_file_read_lines_total;loki\.source\.file\.kube_apiserver_audit"
+    r"|loki_process_dropped_lines_total;loki\.process\.kube_apiserver_audit"
+)
+
+
+def hours(v) -> int:
+    m = re.fullmatch(r"(\d+)h", str(v))
+    return int(m.group(1)) if m else -1
+
+
+def gitops_loki(text: str) -> dict:
+    return yaml.safe_load(text)["spec"]["source"]["helm"]["valuesObject"]
+
+
+def boot_values(text: str, tag: str) -> dict:
+    m = re.search(rf"cat <<'{tag}' > /tmp/[a-z0-9-]+-values\.yaml\n(.*?)\n{tag}\n", text, re.S)
+    return yaml.safe_load(m.group(1)) if m else {}
+
+
+def check_loki(vals: dict, label: str, store: str, markers: str | None, errors: list[str]) -> tuple:
+    loki = vals.get("loki") or {}
+    lim = loki.get("limits_config") or {}
+    comp = loki.get("compactor") or {}
+    if comp.get("retention_enabled") is not True:
+        errors.append(f"{label}: loki.compactor.retention_enabled must be true")
+    if comp.get("delete_request_store") != store:
+        errors.append(f"{label}: loki.compactor.delete_request_store must be {store}")
+    if markers is not None and comp.get("deletion_marker_object_store_prefix") != markers:
+        errors.append(f"{label}: loki.compactor.deletion_marker_object_store_prefix must be {markers} (delete markers must survive an emptyDir restart)")
+    if lim.get("retention_period") != GLOBAL_PERIOD:
+        errors.append(f"{label}: loki.limits_config.retention_period must be {GLOBAL_PERIOD}")
+    streams = lim.get("retention_stream")
+    if streams != [{"selector": AUDIT_SELECTOR, "priority": 1, "period": AUDIT_PERIOD}]:
+        errors.append(f"{label}: retention_stream must be exactly one {AUDIT_SELECTOR} entry of {AUDIT_PERIOD} (priority 1), got {streams!r}")
+    if not (0 < hours(lim.get("retention_period")) < hours(AUDIT_PERIOD)):
+        errors.append(f"{label}: audit retention must be longer than the global retention_period")
+    cfgs = (loki.get("schemaConfig") or {}).get("configs") or [{}]
+    if not all((c.get("index") or {}).get("period") == "24h" for c in cfgs):
+        errors.append(f"{label}: compactor retention needs a 24h TSDB index period in every schema config")
+    return comp, lim
+
+
+def check_podmonitor(objs: list, label: str, errors: list[str]) -> dict:
+    mons = [o for o in objs or [] if isinstance(o, dict) and o.get("kind") == "PodMonitor" and (o.get("metadata") or {}).get("name") == "alloy-logs"]
+    if len(mons) != 1:
+        errors.append(f"{label}: extraObjects must hold exactly one PodMonitor alloy-logs")
+        return {}
+    pm = mons[0]
+    if pm["metadata"].get("namespace") != "monitoring" or (pm["metadata"].get("labels") or {}).get("release") != "prometheus-stack":
+        errors.append(f"{label}: PodMonitor alloy-logs must be in monitoring with label release=prometheus-stack (Prometheus podMonitorSelector)")
+    spec = pm.get("spec") or {}
+    if (spec.get("selector") or {}).get("matchLabels") != {"app.kubernetes.io/name": "alloy-logs", "app.kubernetes.io/instance": "k8s-monitoring-alloy-logs"}:
+        errors.append(f"{label}: PodMonitor selector must match exactly the alloy-logs pod")
+    if (spec.get("namespaceSelector") or {}).get("matchNames") != ["monitoring"]:
+        errors.append(f"{label}: PodMonitor namespaceSelector must be monitoring only")
+    eps = spec.get("podMetricsEndpoints") or []
+    if len(eps) != 1 or eps[0].get("port") != "http-metrics" or eps[0].get("path") != "/metrics":
+        errors.append(f"{label}: PodMonitor must scrape exactly http-metrics /metrics")
+    else:
+        rel = eps[0].get("metricRelabelings")
+        if rel != [{"action": "keep", "sourceLabels": ["__name__", "component_id"], "regex": RELABEL_REGEX}]:
+            errors.append(f"{label}: PodMonitor must keep only the two audit-component series, got {rel!r}")
+    return pm
+
+
+def check_alerts(text: str, errors: list[str]) -> dict:
+    doc = yaml.safe_load(text)
+    groups = [g for g in doc["spec"]["groups"] if g["name"] == "audit-evidence"]
+    if len(groups) != 1:
+        errors.append("prometheus-alerts.yaml: exactly one audit-evidence group required")
+        return doc["spec"]
+    rules = {r["alert"]: r for r in groups[0]["rules"]}
+    if set(rules) != {"AuditLogBodyDropped", "AuditLogIngestStalled"}:
+        errors.append(f"audit-evidence must hold exactly AuditLogBodyDropped and AuditLogIngestStalled, got {sorted(rules)}")
+        return doc["spec"]
+    for name, expr, sev, for_ in (("AuditLogBodyDropped", BODY_EXPR, "warning", None), ("AuditLogIngestStalled", STALL_EXPR, "critical", "5m")):
+        r = rules[name]
+        if " ".join(r["expr"].split()) != expr:
+            errors.append(f"{name}: expr drifted from the pinned predicate: {' '.join(r['expr'].split())}")
+        if r["labels"].get("severity") != sev:
+            errors.append(f"{name}: severity must be {sev}")
+        if r.get("for") != for_:
+            errors.append(f"{name}: for must be {for_}")
+    return doc["spec"]
+
+
+def check(t: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    try:
+        check_loki(gitops_loki(t["loki"]), "gitops loki", "s3", MARKER_PREFIX, errors)
+        check_loki(boot_values(t["sh"], "LOKIVALUES"), "bootstrap loki", "filesystem", None, errors)
+        g = gitops_loki(t["loki"])["loki"]["limits_config"]
+        b = boot_values(t["sh"], "LOKIVALUES")["loki"]["limits_config"]
+        if g != b:
+            errors.append("GitOps and bootstrap limits_config must be identical")
+    except (KeyError, TypeError, AttributeError) as e:
+        errors.append(f"loki values unreadable: {e!r}")
+    try:
+        gm = check_podmonitor(gitops_loki(t["k8smon"]).get("extraObjects"), "gitops k8s-monitoring", errors)
+        bm = check_podmonitor(boot_values(t["sh"], "K8SMONVALUES").get("extraObjects"), "bootstrap k8s-monitoring", errors)
+        if gm != bm:
+            errors.append("PodMonitor alloy-logs differs between GitOps and bootstrap")
+    except (KeyError, TypeError, AttributeError) as e:
+        errors.append(f"k8s-monitoring values unreadable: {e!r}")
+    try:
+        check_alerts(t["alerts"], errors)
+    except (KeyError, TypeError, AttributeError, yaml.YAMLError) as e:
+        errors.append(f"prometheus-alerts.yaml unreadable: {e!r}")
+    if "check R458 " not in t["reg"] or "check-audit-retention-alerts.py --mutation-verify" not in t["reg"]:
+        errors.append("regression-check-kakao.sh must register R458 with check-audit-retention-alerts.py --mutation-verify")
+    return errors
+
+
+def behavior(text: str) -> None:
+    """promtool cases: body drop (incl. first-appearing series), stall, absent, other reasons/components ignored."""
+    if not shutil.which("promtool"):
+        print("SKIP: promtool unavailable; R458 behaviour cases not run")
+        return
+    spec = yaml.safe_load(text)["spec"]
+    rules = [{"name": "audit-evidence", "rules": [{k: v for k, v in r.items() if k != "annotations"}
+             for g in spec["groups"] if g["name"] == "audit-evidence" for r in g["rules"]]}]
+    drop = 'loki_process_dropped_lines_total{pod="a",component_id="loki.process.kube_apiserver_audit",reason="%s"}'
+    read = 'loki_source_file_read_lines_total{pod="a",component_id="%s",path="/var/log/kubernetes/audit/audit.log"}'
+    sev = lambda s, **kw: {"exp_labels": {"severity": s, **kw}}
+    cases = [
+        ("steady lease noise only", [(drop % "audit_lease_noise", "0+10x40"), (read % "loki.source.file.kube_apiserver_audit", "0+100x40")],
+         [("30m", "AuditLogBodyDropped", []), ("30m", "AuditLogIngestStalled", [])]),
+        ("body drop grows", [(drop % "audit_body", "0+1x40"), (read % "loki.source.file.kube_apiserver_audit", "0+100x40")],
+         [("30m", "AuditLogBodyDropped", [sev("warning", pod="a")])]),
+        ("body drop series appears mid-run (first burst)", [(drop % "audit_body", "_x20 5+0x20"), (read % "loki.source.file.kube_apiserver_audit", "0+100x40")],
+         [("25m", "AuditLogBodyDropped", [sev("warning", pod="a")]), ("38m", "AuditLogBodyDropped", [])]),
+        ("stale body counter does not keep firing", [(drop % "audit_body", "5+0x60"), (read % "loki.source.file.kube_apiserver_audit", "0+100x60")],
+         [("50m", "AuditLogBodyDropped", [])]),
+        ("audit file stops growing", [(read % "loki.source.file.kube_apiserver_audit", "0+100x10 1000+0x50")],
+         [("19m", "AuditLogIngestStalled", []), ("40m", "AuditLogIngestStalled", [sev("critical", pod="a")])]),
+        ("only pod logs read, audit series absent", [(read % "loki.source.file.pod_logs", "0+100x60")],
+         [("25m", "AuditLogIngestStalled", [sev("critical", component_id="loki.source.file.kube_apiserver_audit")])]),
+    ]
+    tests = []
+    for name, series, checks in cases:
+        tests.append({
+            "interval": "1m",
+            "input_series": [{"series": s, "values": v} for s, v in series],
+            "alert_rule_test": [{"eval_time": et, "alertname": an, "exp_alerts": exp} for et, an, exp in checks],
+        })
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "rules.yaml").write_text(yaml.safe_dump({"groups": rules}))
+        (Path(d) / "tests.yaml").write_text(yaml.safe_dump({"rule_files": ["rules.yaml"], "evaluation_interval": "1m", "tests": tests}))
+        r = subprocess.run(["promtool", "test", "rules", "tests.yaml"], cwd=d, capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stdout + r.stderr, file=sys.stderr)
+        raise SystemExit("FAIL: R458 promtool behaviour cases")
+    print(f"promtool: {len(cases)} R458 behaviour cases passed")
+
+
+MUTATIONS: list[tuple[str, str, str, str]] = [
+    ("gitops retention disabled", "loki", "retention_enabled: true", "retention_enabled: false"),
+    ("gitops delete_request_store removed", "loki", "            delete_request_store: s3\n", ""),
+    ("gitops delete_request_store wrong backend", "loki", "delete_request_store: s3", "delete_request_store: filesystem"),
+    ("gitops delete markers back on emptyDir", "loki", "            deletion_marker_object_store_prefix: __markers__/\n", ""),
+    ("gitops marker prefix without trailing slash", "loki", "deletion_marker_object_store_prefix: __markers__/", "deletion_marker_object_store_prefix: __markers__"),
+    ("gitops global period unlimited", "loki", "retention_period: 720h", "retention_period: 0s"),
+    ("gitops global period raised", "loki", "retention_period: 720h", "retention_period: 8760h"),
+    ("gitops audit period shortened", "loki", "period: 2160h", "period: 24h"),
+    ("gitops audit period equals global", "loki", "period: 2160h", "period: 720h"),
+    ("gitops audit selector widened", "loki", """selector: '{job="kube-apiserver-audit"}'""", """selector: '{job=~".+"}'"""),
+    ("gitops audit selector narrowed to another job", "loki", """selector: '{job="kube-apiserver-audit"}'""", """selector: '{job="kube-apiserver-audit-x"}'"""),
+    ("gitops stream rule removed", "loki", "            retention_stream:\n              - selector: '{job=\"kube-apiserver-audit\"}'\n                priority: 1\n                period: 2160h\n", ""),
+    ("gitops index period raised", "loki", "period: 24h", "period: 168h"),
+    ("bootstrap retention disabled", "sh", "retention_enabled: true", "retention_enabled: false"),
+    ("bootstrap delete_request_store removed", "sh", "    delete_request_store: filesystem\n", ""),
+    ("bootstrap delete_request_store wrong backend", "sh", "delete_request_store: filesystem", "delete_request_store: s3"),
+    ("bootstrap global period drifts", "sh", "retention_period: 720h", "retention_period: 360h"),
+    ("bootstrap audit period drifts", "sh", "period: 2160h", "period: 1440h"),
+    ("bootstrap audit selector drifts", "sh", """selector: '{job="kube-apiserver-audit"}'""", """selector: '{job="audit"}'"""),
+    ("body alert threshold raised", "alerts", "reason=\"audit_body\"}[15m])) > 0", "reason=\"audit_body\"}[15m])) > 5"),
+    ("body alert reason changed", "alerts", "increase(loki_process_dropped_lines_total{component_id=\"loki.process.kube_apiserver_audit\",reason=\"audit_body\"}", "increase(loki_process_dropped_lines_total{component_id=\"loki.process.kube_apiserver_audit\",reason=\"audit_lease_noise\"}"),
+    ("body alert first-burst branch removed", "alerts", "            or\n            sum by (pod) (\n              loki_process_dropped_lines_total", "            and\n            sum by (pod) (\n              loki_process_dropped_lines_total"),
+    ("body alert severity raised", "alerts", "          labels:\n            severity: warning\n          annotations:\n            summary: \"감사 로그 본문", "          labels:\n            severity: critical\n          annotations:\n            summary: \"감사 로그 본문"),
+    ("stall alert absent branch removed", "alerts", "            or\n            absent(loki_source_file_read_lines_total", "            and\n            absent(loki_source_file_read_lines_total"),
+    ("stall alert reads the pod log component", "alerts", "rate(loki_source_file_read_lines_total{component_id=\"loki.source.file.kube_apiserver_audit\"}", "rate(loki_source_file_read_lines_total{component_id=\"loki.source.file.pod_logs\"}"),
+    ("stall alert threshold loosened", "alerts", "[15m])) == 0", "[15m])) < 5"),
+    ("stall alert for removed", "alerts", "          for: 5m\n          labels:\n            severity: critical\n          annotations:\n            summary: \"apiserver", "          labels:\n            severity: critical\n          annotations:\n            summary: \"apiserver"),
+    ("stall alert downgraded", "alerts", "            severity: critical\n          annotations:\n            summary: \"apiserver", "            severity: warning\n          annotations:\n            summary: \"apiserver"),
+    ("audit-evidence group renamed", "alerts", "- name: audit-evidence", "- name: audit-evidence-x"),
+    ("gitops podmonitor release label removed", "k8smon", "                release: prometheus-stack\n", ""),
+    ("gitops podmonitor selects every pod", "k8smon", "                  app.kubernetes.io/name: alloy-logs\n", "                  app.kubernetes.io/name: grafana\n"),
+    ("gitops podmonitor wrong port", "k8smon", "                - port: http-metrics", "                - port: otlp-grpc"),
+    ("gitops podmonitor keeps every series", "k8smon", "                  metricRelabelings:", "                  metricRelabelingsOff:"),
+    ("gitops podmonitor relabel regex widened", "k8smon", "loki_source_file_read_lines_total;loki\\\\.source\\\\.file\\\\.kube_apiserver_audit", "loki_source_file_read_lines_total;.*"),
+    ("bootstrap podmonitor removed", "sh", "  - apiVersion: monitoring.coreos.com/v1\n    kind: PodMonitor", "  - apiVersion: monitoring.coreos.com/v1\n    kind: ServiceMonitor"),
+    ("parity-only: bootstrap podmonitor interval drifts", "sh", "          interval: 30s\n          metricRelabelings", "          interval: 60s\n          metricRelabelings"),
+    ("not registered", "reg", "check-audit-retention-alerts.py --mutation-verify", "check-audit-retention-alerts.py"),
+]
+PARITY_ONLY = {"parity-only: bootstrap podmonitor interval drifts"}
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parents[3]
+    texts = {k: (root / p).read_text(encoding="utf-8") for k, p in FILES.items()}
+    errors = check(texts)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    if "--mutation-verify" in sys.argv:
+        for name, key, old, new in MUTATIONS:
+            mutated = copy.deepcopy(texts)
+            if mutated[key].count(old) < 1:
+                print(f"FAIL: mutation target not found for {name}", file=sys.stderr)
+                return 1
+            mutated[key] = mutated[key].replace(old, new, 1)
+            errs = check(mutated)
+            if not errs:
+                print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
+                return 1
+            if name in PARITY_ONLY and not all(" differs " in e for e in errs):
+                print(f"FAIL: {name} must be caught only by the parity check, got {errs}", file=sys.stderr)
+                return 1
+        behavior(texts["alerts"])
+        print(f"PASS: R458 audit retention and alerts pinned ({len(MUTATIONS)} mutations rejected)")
+        return 0
+    print("PASS: R458 audit retention and alerts pinned")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

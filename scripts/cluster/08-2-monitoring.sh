@@ -120,6 +120,21 @@ loki:
   auth_enabled: false
   commonConfig:
     replication_factor: 1
+  # D-357-LOKI-RETENTION: same periods as gitops/charts/narwhal-apps/templates/loki.yaml (30d global,
+  # 90d for {job="kube-apiserver-audit"}); this bootstrap release uses filesystem storage (10Gi PVC),
+  # so delete_request_store is filesystem here and s3 in GitOps. D-357-LOKI-MARKERS: no
+  # deletion_marker_object_store_prefix here on purpose: the compactor working directory
+  # (/var/loki/compactor) sits on the same persistent 10Gi PVC as the data, so delete markers
+  # survive a restart; the key only matters for the emptyDir/S3 GitOps release. Pinned by R458.
+  limits_config:
+    retention_period: 720h
+    retention_stream:
+      - selector: '{job="kube-apiserver-audit"}'
+        priority: 1
+        period: 2160h
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
   schemaConfig:
     configs:
       - from: "2024-01-01"
@@ -368,8 +383,8 @@ collectors:
       // Loki until its pair is added here (and in the bootstrap copy); kube-vip's kubernetes-admin is dropped only on that
       // one lease, so an admin.conf update of plndr-cp-lock by a human is indistinguishable and is dropped too.
       // Known gaps: lines written while an alloy-logs pod is recreated are lost (positions live in an emptyDir
-      // and the file source tails from the end); Loki retention for audit evidence is not configured; the drop counters
-      // (loki_process_dropped_lines_total, reasons audit_body/audit_lease_noise) are not alerted on. Pinned by R457.
+      // and the file source tails from the end); Loki retention for audit evidence is set (D-357-LOKI-RETENTION, R458); the
+      // audit_body drop counter and file-read stall are alerted (D-357-AUDIT-ALERTS, R458). Pinned by R457.
       // Escape hatch: delete these three components to stop shipping; Loki retention bounds stored evidence.
       local.file_match "kube_apiserver_audit" {
         path_targets = [{ "__path__" = "/var/log/kubernetes/audit/audit.log", "job" = "kube-apiserver-audit" }]
@@ -516,6 +531,37 @@ alloy-operator:
     limits:
       cpu: 200m
       memory: 256Mi
+extraObjects:
+  # D-357-AUDIT-ALERTS: Prometheus did not scrape alloy-logs, so the audit pipeline counters
+  # (loki_process_dropped_lines_total, loki_source_file_read_lines_total) were invisible.
+  # alloy-logs-ingress-policy already allows Prometheus -> :12345 (+ HBONE 15008). Same object in
+  # gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml and scripts/cluster/08-2-monitoring.sh;
+  # pinned by R458. metricRelabelings keep only the two audit-component series (the per-file pod-log
+  # series would add hundreds of per-path series for no alert). Cost: a 30s scrape of one pod per node.
+  # Escape hatch: remove this object (the audit-evidence alerts then report absent).
+  - apiVersion: monitoring.coreos.com/v1
+    kind: PodMonitor
+    metadata:
+      name: alloy-logs
+      namespace: monitoring
+      labels:
+        release: prometheus-stack
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: alloy-logs
+          app.kubernetes.io/instance: k8s-monitoring-alloy-logs
+      namespaceSelector:
+        matchNames:
+          - monitoring
+      podMetricsEndpoints:
+        - port: http-metrics
+          path: /metrics
+          interval: 30s
+          metricRelabelings:
+            - action: keep
+              sourceLabels: [__name__, component_id]
+              regex: "loki_source_file_read_lines_total;loki\\.source\\.file\\.kube_apiserver_audit|loki_process_dropped_lines_total;loki\\.process\\.kube_apiserver_audit"
 K8SMONVALUES
 
 # D-ALLOY-OTLP-INGRESS (#735): enforce alloy-logs-ingress-policy before k8s-monitoring

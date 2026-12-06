@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-retention-alerts-357-20261206",
+  "task": "Add Loki compactor retention (30d global, 90d for the audit stream) and audit-evidence alerts with the missing alloy-logs scrape (#357, D-357-LOKI-RETENTION, D-357-AUDIT-ALERTS); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-retention-alerts-357.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/unified-observability-contract.md",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "gitops/charts/narwhal-apps/templates/loki.yaml",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-audit-retention-alerts.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed Loki values in the GitOps Application and the bootstrap script (retention), the k8s-monitoring values in both (PodMonitor extraObjects), prometheus-alerts.yaml (group audit-evidence), a new R458 check and its registration, the contract doc, root CHANGELOGs and the lessons log. Left untouched: the audit pipeline (R457), the portal, the alloy-logs NetworkPolicy, SeaweedFS, the live cluster, push-to-gitea."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only live probes (2026-12-06): Prometheus holds no loki_process_* or loki_source_file_* series (only loki_experimental_features_in_use_total), so nothing scrapes alloy-logs. A read of the alloy-logs pod /metrics through the apiserver pod proxy shows loki_process_dropped_lines_total{component_id=loki.process.kube_apiserver_audit,reason=audit_lease_noise} and loki_source_file_read_lines_total{component_id=loki.source.file.kube_apiserver_audit,path=/var/log/kubernetes/audit/audit.log}; no counter exists for drop_malformed. The rendered Loki config had no compactor or retention keys. alloy-logs-ingress-policy already allows Prometheus to :12345."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Retention: compactor.retention_enabled with delete_request_store (s3 GitOps, filesystem bootstrap), limits_config.retention_period 720h and one retention_stream for {job=kube-apiserver-audit} at 2160h, same periods in both files. Alerts: PodMonitor alloy-logs through k8s-monitoring extraObjects keeping only the two audit-component series; AuditLogBodyDropped (warning, also covers a series first appearing at its first drop) and AuditLogIngestStalled (critical, for 5m, rate == 0 or absent). The first sync deletes existing data older than 30d (audit 90d); the volume estimate is not measured. Review follow-up (D-357-LOKI-MARKERS): GitOps compactor.deletion_marker_object_store_prefix __markers__/ (valid in Loki 3.7.3 pkg/compactor/config.go, must end with /) so delete markers survive an emptyDir restart, left out of the bootstrap PVC release on purpose; AuditLogIngestStalled text no longer claims Loki ingestion is checked; open items (loki.write push failures, per-node absence on multi-control-plane) and the rollout order plus post-rollout retention query are documented; stale known-gap comments in both k8s-monitoring blocks updated."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R458 mutation and promtool cases, R457 and the seam checks, offline helm renders of Loki and k8s-monitoring from both GitOps and bootstrap values with the bundled charts, lint and whitespace checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-audit-retention-alerts.py --mutation-verify -> promtool: 6 R458 behaviour cases passed; PASS: R458 audit retention and alerts pinned (37 mutations rejected)",
+        "test:running the promtool cases against prometheus-alerts.yaml with the first-burst branch removed -> FAILED AuditLogBodyDropped exp pod=a got [] (behaviour test fails when the rule breaks)",
+        "test:helm template loki loki-18.4.0.tgz with the GitOps and the bootstrap values -> rc 0 (re-run after the follow-up); rendered config carries compactor retention_enabled, delete_request_store (s3 / filesystem), deletion_marker_object_store_prefix __markers__/ (GitOps only), retention_period 720h and the 2160h stream",
+        "test:helm template k8s-monitoring k8s-monitoring-4.2.0.tgz with GitOps and bootstrap values -> rc 0; both render PodMonitor alloy-logs with the keep relabeling",
+        "test:seam checks --mutation-verify R457 (55), R377 (19), R376 (18), R428 (18), R429 (22), cnpg alerts (26), down alerts (20 promtool), R432, R315, monitoring hardening (21), R418 (23), R398 (29) PASS",
+        "lint:bash -n and shellcheck -S warning scripts/cluster/08-2-monitoring.sh -> rc 0; git diff --check -> rc 0; markdownlint-changed.py -> No markdownlint violations"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Retention, alerts, the scrape, R458 and docs are complete and verified offline. Not exercised: loki -verify-config for the marker key (no loki binary or docker here; the key was read from the v3.7.3 source and the reviewer ran it), a Loki or k8s-monitoring sync, the compactor actually deleting data, Prometheus scraping the PodMonitor, a firing alert, and whether the Loki binary accepts the config (only helm renders ran)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; live rollout proof and an owner decision on the 30d global period stay open in #357."
+    }
+  ]
+}

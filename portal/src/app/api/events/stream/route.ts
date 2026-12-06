@@ -5,6 +5,7 @@ import { isEventFiltered } from "@/lib/event-visibility"
 import { clusterContextErrorResponse, parseClusterId } from "@/lib/cluster-request"
 import type { LiveEvent } from "@/types/live"
 import type { UserRole } from "@/lib/auth"
+import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
   const teams: string[] = session.teams ?? []
   // D-379-SSE-FILTER: an optional `?cluster_id=` narrows the stream to events stamped with
   // that cluster (top-level `cluster_id`, never the descriptive `resource.cluster`). Absent =
-  // unchanged behaviour, every cluster's events. The id is validated, then authorized the way
+  // primary-only (D-379-UNFILTERED-PRIMARY-ONLY below). The id is validated, then authorized the way
   // the neighbouring cluster-aware routes do: scope is computed FOR that cluster, so an
   // unknown id is a 400, an unconfigured one a 503, and a caller with no access to it a 403.
   // Cost: events with no cluster_id (webhook producers that do not stamp one) never match a
@@ -64,7 +65,20 @@ export async function GET(request: Request) {
   }
   if ("denied" in scoped) return scoped.denied
   const { scope } = scoped
-  const hidden = (event: LiveEvent) => (clusterFilter !== null && event.cluster_id !== clusterFilter) || isEventFiltered(event, role, scope)
+  // D-379-UNFILTERED-PRIMARY-ONLY: `scope` is computed for ONE cluster (the primary when no
+  // filter), and isEventFiltered evaluates only namespace/visibility, never cluster_id. So an
+  // unfiltered stream delivers only events stamped primary or unstamped (exactly the pre-#379
+  // behaviour); a non-primary cluster's events are reachable only through `?cluster_id=`, which
+  // authorizes via requireEffectiveScope for that cluster. Without this, a team-a user would see
+  // cluster-b's team-a events under the primary's mapping. This route is the only reader of the
+  // live ring (replay + pub/sub both go through `hidden`). Cost: no all-clusters firehose.
+  // Escape hatch: authorize per event cluster before widening this.
+  const hidden = (event: LiveEvent) => {
+    const clusterHidden = clusterFilter !== null
+      ? event.cluster_id !== clusterFilter
+      : event.cluster_id != null && event.cluster_id !== DEFAULT_CLUSTER_ID
+    return clusterHidden || isEventFiltered(event, role, scope)
+  }
   const streamLifetimeMs = resolveStreamLifetimeMs(session.expiresAt)
   const lastEventId = request.headers.get("Last-Event-ID") ?? null
 

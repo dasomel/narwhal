@@ -54,6 +54,17 @@ const NON_PRIMARY_WATCH_SECONDS = 30
 const NON_PRIMARY_WATCH_IDLE_MS = 45_000
 const NON_PRIMARY_WATCH_DEADLINE_MS = 60_000
 const NON_PRIMARY_LIST_TIMEOUT_MS = 10_000
+// Same per-page cap as the primary's listEventsForResync (architecture.md: 2 MiB decoded body/page).
+const NON_PRIMARY_RESYNC_MAX_BYTES = 2 * 1024 * 1024
+// D-379-MIN-CYCLE: a watch cycle that returns (cleanly, empty, or via 410) in under this long
+// is padded to it, so an apiserver that closes watches at once (or keeps answering 410) is
+// polled at most ~1/s per cluster instead of spinning. Cost: up to 1s extra latency after a
+// very short cycle. Escape hatch: lower the constant; real long-polls (30-300s) are unaffected.
+const MIN_WATCH_CYCLE_MS = 1_000
+// D-379-STARTUP-RETRY: an opted-in cluster that is not registered yet (or whose registry lookup
+// failed) is retried with doubling backoff instead of being skipped for the process lifetime.
+const NON_PRIMARY_STARTUP_RETRY_MS = 5_000
+const NON_PRIMARY_STARTUP_RETRY_MAX_MS = 60_000
 type InformerOwnerState = "owner" | "standby" | "local-fallback" | "stopped"
 interface InformerMetrics {
   ownerState: InformerOwnerState
@@ -102,7 +113,32 @@ function newOwnerToken(): string {
   return `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
+let startupAbort = new AbortController()
+const startingClusters = new Set<string>()
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const timer = setTimeout(done, ms)
+    function done() {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", done)
+      resolve()
+    }
+    signal.addEventListener("abort", done, { once: true })
+  })
+}
+
+/** Pads a watch cycle that started at `startedAt` to MIN_WATCH_CYCLE_MS (D-379-MIN-CYCLE). */
+async function padCycle(startedAt: number, signal: AbortSignal): Promise<void> {
+  const remaining = MIN_WATCH_CYCLE_MS - (Date.now() - startedAt)
+  if (remaining > 0) await sleep(remaining, signal)
+}
+
 export function stopLiveK8sInformerForTesting(): void {
+  startupAbort.abort()
+  startupAbort = new AbortController()
+  startingClusters.clear()
   for (const informer of informers.values()) informer.abort.abort()
   informers.clear()
 }
@@ -224,7 +260,7 @@ async function resolveNonPrimaryTarget(clusterId: string): Promise<InformerTarge
     headers,
     request: (url, init, signal) => clusterFetch(url, { ...init, signal }, { ca, timeoutMs: NON_PRIMARY_LIST_TIMEOUT_MS }),
     watch: (url, signal) => clusterFetch(url, { headers: headers(), signal }, { ca, timeoutMs: NON_PRIMARY_WATCH_IDLE_MS, deadlineMs: NON_PRIMARY_WATCH_DEADLINE_MS }),
-    resyncRequest: (url, init, signal) => clusterFetch(url, { ...init, signal }, { ca, timeoutMs: NON_PRIMARY_LIST_TIMEOUT_MS }),
+    resyncRequest: (url, init, signal) => clusterFetch(url, { ...init, signal }, { ca, timeoutMs: NON_PRIMARY_LIST_TIMEOUT_MS, maxResponseBytes: NON_PRIMARY_RESYNC_MAX_BYTES }),
     watchTimeoutSeconds: NON_PRIMARY_WATCH_SECONDS,
     onUnauthorized: () => undefined,
   }
@@ -304,6 +340,9 @@ async function watchOnce(target: InformerTarget, resourceVersion: string, cluste
   let buf = ""
   let skippingOversizedLine = false
   let rv = resourceVersion
+  // D-379-STREAM-410: an expired resourceVersion can also arrive INSIDE a 200 stream as
+  // {"type":"ERROR","object":{"kind":"Status","code":410}}; treat it as Gone like the HTTP status.
+  let gone = false
   try {
     for (;;) {
       if (signal?.aborted) break
@@ -327,18 +366,24 @@ async function watchOnce(target: InformerTarget, resourceVersion: string, cluste
         try {
           const evt = JSON.parse(line) as { type: string; object: K8sEvent }
           const obj = evt.object
+          if (evt.type === "ERROR" && (obj as { code?: number } | undefined)?.code === 410) {
+            gone = true
+            break
+          }
           if (obj?.metadata?.resourceVersion) rv = obj.metadata.resourceVersion
           // Only surface newly-created events (skip MODIFIED/DELETED/BOOKMARK/ERROR).
           // Idempotency-keyed the same way resyncAfterGone's relisted items are,
           // via the same `source-event:${source}:${source_event_id}` shape
-          // /api/events/ingest dedups on — so an event delivered both via this
-          // informer and via the ingest webhook (or via both watch and a 410
-          // relist) is deduped against the other, not just against itself.
+          // /api/events/ingest dedups on. Webhook<->informer dedup therefore holds
+          // for the PRIMARY cluster only (its id is `<uid>:<rv>`, as a webhook sends);
+          // a non-primary id is `<clusterId>:<uid>:<rv>`, which a webhook would have
+          // to send verbatim to collide. Watch<->410-relist dedup holds for every cluster.
           if (evt.type === "ADDED") await ingestK8sEvent(obj, clusterId)
         } catch {
           // malformed line — skip
         }
       }
+      if (gone) break
       // Drain complete events before bounding the remaining partial tail. This
       // preserves bursts whose total size exceeds the limit but whose lines do not.
       if (buf.length > WATCH_BUFFER_LIMIT) {
@@ -355,6 +400,7 @@ async function watchOnce(target: InformerTarget, resourceVersion: string, cluste
       // ignore
     }
   }
+  if (gone) throw new Error("watch events 410")
   return rv
 }
 
@@ -374,22 +420,22 @@ function parseOptInClusters(): string[] {
   return [...ids]
 }
 
-async function startNonPrimaryInformers(ids: string[]): Promise<void> {
-  for (const clusterId of ids) {
-    if (informers.has(clusterId)) continue
-    let registered = null
+async function startNonPrimaryInformer(clusterId: string, signal: AbortSignal): Promise<void> {
+  let delay = NON_PRIMARY_STARTUP_RETRY_MS
+  let warned = false
+  while (!signal.aborted && !informers.has(clusterId)) {
     try {
-      registered = await getCluster(clusterId)
+      if (await getCluster(clusterId)) {
+        if (!signal.aborted && !informers.has(clusterId)) runInformer(clusterId, () => resolveNonPrimaryTarget(clusterId))
+        return
+      }
+      if (!warned) console.warn(`[live-k8s-informer] cluster '${clusterId}' is not registered; retrying with backoff`)
     } catch (err) {
-      console.warn(`[live-k8s-informer] cluster '${clusterId}' registry lookup failed; informer not started:`, err instanceof Error ? err.message : String(err))
-      continue
+      if (!warned) console.warn(`[live-k8s-informer] cluster '${clusterId}' registry lookup failed; retrying with backoff:`, err instanceof Error ? err.message : String(err))
     }
-    if (!registered) {
-      console.warn(`[live-k8s-informer] cluster '${clusterId}' is not registered; informer not started`)
-      continue
-    }
-    if (informers.has(clusterId)) continue
-    runInformer(clusterId, () => resolveNonPrimaryTarget(clusterId))
+    warned = true
+    await sleep(delay, signal)
+    delay = Math.min(delay * 2, NON_PRIMARY_STARTUP_RETRY_MAX_MS)
   }
 }
 
@@ -404,7 +450,11 @@ export function startLiveK8sInformer(): void {
     }
   }
   const optIn = parseOptInClusters()
-  if (optIn.length > 0) void startNonPrimaryInformers(optIn)
+  for (const clusterId of optIn) {
+    if (startingClusters.has(clusterId)) continue
+    startingClusters.add(clusterId)
+    void startNonPrimaryInformer(clusterId, startupAbort.signal)
+  }
 }
 
 function runInformer(clusterId: string, resolveTarget: () => Promise<InformerTarget>): void {
@@ -483,6 +533,7 @@ function runInformer(clusterId: string, resolveTarget: () => Promise<InformerTar
           watchController.abort()
         })
       }, LEASE_RENEW_MS) : null
+      const cycleStartedAt = Date.now()
       try {
         const target = await resolveTarget()
         if (rv === "0") {
@@ -495,6 +546,7 @@ function runInformer(clusterId: string, resolveTarget: () => Promise<InformerTar
         rv = await watchOnce(target, rv, clusterId, metrics, watchController.signal)
         if (!signal.aborted) metrics.reconnects++
         backoff = 1000 // clean cycle — reset backoff
+        await padCycle(cycleStartedAt, signal)
       } catch (e) {
         if (signal.aborted) break
         const msg = e instanceof Error ? e.message : String(e)
@@ -506,6 +558,7 @@ function runInformer(clusterId: string, resolveTarget: () => Promise<InformerTar
           metrics.resyncs410++
           rv = "0"
           resyncDueTo410 = true
+          await padCycle(cycleStartedAt, signal)
           continue
         }
         console.warn(`[live-k8s-informer]${clusterLabel} watch error, retrying:`, msg)

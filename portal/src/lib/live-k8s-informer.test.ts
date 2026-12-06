@@ -27,11 +27,12 @@ const mockInvalidateK8sBearerToken = vi.fn()
 const mockPushEvent = vi.fn(async (ingest: LiveEventIngest): Promise<void> => { void ingest })
 const valkeyState = vi.hoisted(() => ({ value: null as string | null, expiresAt: 0, down: false, rejectRelease: false }))
 const LEGACY_LEASE_KEY = "live:k8s-informer:lease"
+const heldNonPrimary = new Set<string>()
 const mockLeaseValkey = {
   set: vi.fn(async (key: string, value: string, ...options: unknown[]) => {
     if (valkeyState.down) throw new Error("Valkey down")
-    // Each non-primary cluster has its own lease, so it is always free here; the legacy key keeps the shared single-holder state.
-    if (key !== LEGACY_LEASE_KEY) return "OK"
+    // Each non-primary cluster has its own lease, so it is free here unless a test pre-holds it; the legacy key keeps the shared single-holder state.
+    if (key !== LEGACY_LEASE_KEY) return heldNonPrimary.has(key) ? null : "OK"
     if (valkeyState.value && valkeyState.expiresAt <= Date.now()) valkeyState.value = null
     if (valkeyState.value) return null
     valkeyState.value = value
@@ -111,6 +112,7 @@ describe("live-k8s-informer", () => {
     valkeyState.expiresAt = 0
     valkeyState.down = false
     valkeyState.rejectRelease = false
+    heldNonPrimary.clear()
     setIdempotencyStoreForTesting(new InMemoryIdempotencyStore())
     mockGetK8sApiServer.mockReturnValue("https://kubernetes.default.svc")
     mockGetK8sBearerToken.mockReturnValue("valid-bearer-token")
@@ -316,7 +318,7 @@ describe("live-k8s-informer", () => {
     // replayed duplicate arrives and the assertion would prove nothing.
     await vi.waitFor(() => {
       expect(watchCalls).toBeGreaterThanOrEqual(3)
-    })
+    }, { timeout: 5_000 }) // D-379-MIN-CYCLE pads each short cycle to 1s
     expect(mockPushEvent).toHaveBeenCalledTimes(2)
 
     const app1Calls = mockPushEvent.mock.calls.filter(([c]) => c.title.includes("app-1"))
@@ -529,6 +531,7 @@ describe("live-k8s-informer", () => {
     stopInformer = stopLiveK8sInformerForTesting
     startLiveK8sInformer()
     await vi.waitFor(() => expect(getLiveK8sInformerStatus().resyncs410).toBe(1))
+    await vi.waitFor(() => expect(watches).toBe(2), { timeout: 5_000 }) // D-379-MIN-CYCLE pads the 410 cycle
     expect(lists).toBe(2)
     expect(watches).toBe(2)
     expect(mockPushEvent.mock.calls.map(([ingest]) => ingest.source_event_id)).toEqual(["gap-a:a", "gap-b:b"])
@@ -576,7 +579,7 @@ describe("live-k8s-informer", () => {
     const { startLiveK8sInformer, stopLiveK8sInformerForTesting } = await import("./live-k8s-informer")
     stopInformer = stopLiveK8sInformerForTesting
     startLiveK8sInformer()
-    await vi.waitFor(() => expect(watches).toBe(3))
+    await vi.waitFor(() => expect(watches).toBe(3), { timeout: 5_000 }) // D-379-MIN-CYCLE pads each short cycle to 1s
     expect(lists).toBe(1)
     expect(watchVersions).toEqual(["1", "2", "3"])
   })
@@ -777,6 +780,144 @@ describe("live-k8s-informer", () => {
       const messages = warn.mock.calls.map((c) => String(c[0]))
       expect(messages.some((m) => m.includes("leaderless-fallback cluster=primary"))).toBe(true)
       expect(messages.some((m) => m.includes("leaderless-fallback cluster=cluster-b"))).toBe(true)
+    })
+
+    it("keeps a non-primary standby while another holder owns its lease key (single-holder exclusivity)", async () => {
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b"
+      heldNonPrimary.add("live:k8s-informer:lease:cluster-b")
+      await freshIdempotency()
+      stubPrimaryFetch()
+      stubClusterFetch()
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(getLiveK8sInformerStatus().clusters["cluster-b"]?.ownerState).toBe("standby"))
+      expect(getLiveK8sInformerStatus().clusters["cluster-b"].leaseAcquisitions).toBe(0)
+      expect(mockClusterFetch).not.toHaveBeenCalled() // no list or watch without the lease
+      const bCalls = mockLeaseValkey.set.mock.calls.filter((c) => c[0] === "live:k8s-informer:lease:cluster-b")
+      expect(bCalls.length).toBeGreaterThan(0)
+      expect(bCalls.every((c) => c[4] === "NX")).toBe(true)
+    })
+
+    it("retries an opted-in cluster that is not registered yet, with backoff, instead of skipping it permanently", async () => {
+      vi.useFakeTimers()
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b"
+      vi.spyOn(console, "warn").mockImplementation(() => undefined)
+      await freshIdempotency()
+      stubPrimaryFetch()
+      stubClusterFetch()
+      let registered = false
+      let lookups = 0
+      mockGetCluster.mockImplementation(async (id: string) => {
+        lookups++
+        if (lookups === 2) throw new Error("registry down")
+        return registered && id === "cluster-b" ? clusterB : null
+      })
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lookups).toBe(1)
+      expect(getLiveK8sInformerStatus().clusters["cluster-b"]).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(5_000) // second lookup throws
+      expect(lookups).toBe(2)
+      expect(getLiveK8sInformerStatus().clusters["cluster-b"]).toBeUndefined()
+      registered = true
+      await vi.advanceTimersByTimeAsync(10_000) // backoff doubled to 10s
+      expect(lookups).toBeGreaterThanOrEqual(3) // the informer's own target resolution looks the cluster up again
+      expect(getLiveK8sInformerStatus().clusters["cluster-b"]).toBeDefined()
+    })
+
+    it("pads a non-primary watch cycle that ends at once so it cannot spin (D-379-MIN-CYCLE)", async () => {
+      vi.useFakeTimers()
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b"
+      await freshIdempotency()
+      stubPrimaryFetch()
+      let watches = 0
+      mockClusterFetch.mockImplementation(async (url: string) => {
+        if (url.includes("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
+        watches++
+        return new Response("") // empty watch, ends at once
+      })
+      mockGetCluster.mockResolvedValue(clusterB)
+      mockResolveCredentials.mockImplementation(() => creds["cluster-b"])
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(watches).toBe(1)
+      await vi.advanceTimersByTimeAsync(900)
+      expect(watches).toBe(1)
+      await vi.advanceTimersByTimeAsync(2_100)
+      expect(watches).toBeGreaterThanOrEqual(2)
+      expect(watches).toBeLessThanOrEqual(4)
+    })
+
+    it("treats an in-stream ERROR 410 as Gone for a non-primary cluster and resyncs with a 2 MiB page cap", async () => {
+      process.env.LIVE_INFORMER_CLUSTERS = "cluster-b"
+      await freshIdempotency()
+      stubPrimaryFetch()
+      let watches = 0
+      mockClusterFetch.mockImplementation(async (url: string, init: RequestInit) => {
+        if (url.endsWith("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
+        if (!url.includes("watch=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "9" }, items: [] }))
+        if (++watches === 1) return new Response(JSON.stringify({ type: "ERROR", object: { kind: "Status", code: 410 } }) + "\n")
+        return new Promise<Response>((_r, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))))
+      })
+      mockGetCluster.mockResolvedValue(clusterB)
+      mockResolveCredentials.mockImplementation(() => creds["cluster-b"])
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(getLiveK8sInformerStatus().clusters["cluster-b"]?.resyncs410).toBe(1), { timeout: 5_000 })
+      await vi.waitFor(() => expect(watches).toBe(2), { timeout: 5_000 })
+      const resync = (mockClusterFetch.mock.calls as [string, RequestInit, { maxResponseBytes?: number }][])
+        .find(([url]) => url.includes("limit=100"))
+      expect(resync?.[2].maxResponseBytes).toBe(2 * 1024 * 1024)
+    })
+  })
+
+  describe("watch loop hardening", () => {
+    it("treats an in-stream ERROR code 410 as Gone and resyncs on the primary", async () => {
+      let lists = 0
+      let watches = 0
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (!url.includes("watch=1")) {
+          lists++
+          return new Response(JSON.stringify({ metadata: { resourceVersion: String(lists) }, items: lists === 1 ? [] : [
+            { type: "Warning", reason: "Failed", metadata: { uid: "gap-a", resourceVersion: "a" } },
+          ] }))
+        }
+        watches++
+        if (watches === 1) return { ok: true, status: 200, body: makeStream([JSON.stringify({ type: "ERROR", object: { kind: "Status", code: 410, reason: "Expired" } })]) } as unknown as Response
+        return { ok: true, status: 200, body: makePendingStream() } as unknown as Response
+      }))
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting, getLiveK8sInformerStatus } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.waitFor(() => expect(getLiveK8sInformerStatus().resyncs410).toBe(1), { timeout: 5_000 })
+      await vi.waitFor(() => expect(mockPushEvent).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+      expect(mockPushEvent.mock.calls[0][0].source_event_id).toBe("gap-a:a")
+    })
+
+    it("pads a primary watch that ends at once so the loop cannot spin (D-379-MIN-CYCLE)", async () => {
+      vi.useFakeTimers()
+      let watches = 0
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (url.includes("limit=1")) return new Response(JSON.stringify({ metadata: { resourceVersion: "1" } }))
+        watches++
+        return { ok: true, status: 200, body: makeStream([]) } as unknown as Response
+      }))
+      const { startLiveK8sInformer, stopLiveK8sInformerForTesting } = await import("./live-k8s-informer")
+      stopInformer = stopLiveK8sInformerForTesting
+      startLiveK8sInformer()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(watches).toBe(1)
+      await vi.advanceTimersByTimeAsync(900)
+      expect(watches).toBe(1)
+      await vi.advanceTimersByTimeAsync(2_100)
+      expect(watches).toBeGreaterThanOrEqual(2)
+      expect(watches).toBeLessThanOrEqual(4)
     })
   })
 })

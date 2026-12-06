@@ -209,9 +209,12 @@ describe("/api/events/stream cluster_id filter (D-379-SSE-FILTER)", () => {
     streamState.liveEvents = []
   })
 
-  it("delivers every cluster's events when cluster_id is absent (unchanged behaviour)", async () => {
+  it("delivers only primary or unstamped events when cluster_id is absent (D-379-UNFILTERED-PRIMARY-ONLY)", async () => {
+    streamState.replayEvents = [ev("replay-1", "cluster-b"), ev("replay-2", "primary"), ev("replay-3", undefined)]
+    streamState.liveEvents = [ev("live-1", "cluster-b", "primary"), ev("live-2", "primary", "cluster-b"), ev("end", "primary")]
     const text = await collect("http://localhost/api/events/stream")
-    for (const id of ["replay-1", "replay-2", "live-1", "live-2"]) expect(text).toContain(`id: ${id}`)
+    for (const id of ["replay-2", "replay-3", "live-2"]) expect(text).toContain(`id: ${id}`)
+    for (const id of ["replay-1", "live-1"]) expect(text).not.toContain(`id: ${id}`)
     expect(vi.mocked(requireEffectiveScope).mock.calls[0]?.[1]).toBeUndefined()
   })
 

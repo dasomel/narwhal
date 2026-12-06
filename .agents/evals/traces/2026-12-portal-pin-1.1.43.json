@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.1.43",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.1.43",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/README.md",
+      "gitops/README-ko.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "VERSIONS.md",
+      "SECURITY.md",
+      "docs/common/compatibility-matrix.md",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "portal/src/data/oss-versions.generated.json",
+      ".agents/evals/traces/2026-12-portal-pin-1.1.43.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: every place the previous pin commit dbb65603 (#899) bumped now moves 1.1.42 -> 1.1.43; no portal application code changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The GitOps chart still pinned 1.1.42 after tag portal/v1.1.43 was published on 3f660c37 (#947 release preparation; the release adds #944 provider credential files and #946 apiserver audit evidence ingest that the owner approved for live rollout).",
+      "evidence": [
+        "test:git grep -n narwhal-portal:1.1.42 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> line 474 matched before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Mirrored the 14-file set of dbb65603; image-digests.tsv row 1.1.43 sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8 recorded from crane digest; oss-versions.generated.json regenerated from VERSIONS.md with portal/scripts/gen-oss-versions.mjs. The changelogs describe 1.1.43 as adding the Loki audit evidence reader (#946), file-mounted provider credentials (#944) and per-cluster informers (#945), label the GHCR run and cosign checks as worker-measured, and state that the live rollout has NOT happened yet."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks (every scripts/test/lib check-*.py that references the changed files, 83 invocations including --mutation-verify), portal unit test, tsc, markdownlint and registry reads on the worker host; full make test deferred to orchestrator, nothing applied to a cluster and nothing pushed.",
+      "summary": "All 83 lib check invocations returned rc=0, R210 single-pin check, generated OSS versions sync, kisa-live-controls unit tests, tsc, markdownlint, diff check, crane digest and cosign verification passed.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-compliance-scan-coverage.py --mutation-verify -> PASS: R388 compliance scan coverage (37 mutations rejected)",
+        "test:for every scripts/test/lib/check-*.py referencing narwhal-portal, image-digests.tsv, images.txt, VERSIONS.md or oss-versions.generated (plus --mutation-verify where supported) -> 83 invocations, all rc=0",
+        "test:R210 active portal pin check (scripts/test/regression-check-kakao.sh body, run directly) -> rc=0; bash -n scripts/test/regression-check-kakao.sh -> rc=0; bash scripts/ci/check-version-consistency.sh -> All checked versions are consistent.",
+        "test:cd portal && pnpm vitest run src/lib/kisa-live-controls.test.ts -> Test Files 1 passed (1), Tests 93 passed (93); node scripts/gen-oss-versions.mjs --check -> oss-versions.generated.json is in sync with VERSIONS.md; pnpm exec tsc --noEmit -> rc=0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> No markdownlint violations on added/modified active-documentation lines.; git diff --check -> rc=0",
+        "test:crane digest ghcr.io/dasomel/narwhal-portal:1.1.43 -> sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8 (worker, 2026-12-06); git rev-parse portal/v1.1.43^{} -> 3f660c379cd6174da98d3d0fff11f153aaaa74fd (worker); gh run 47610767489 Portal Build & Publish Container (GHCR) on portal/v1.1.43 -> success (worker)",
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub on the digest -> rc=0 (worker, 2026-12-06)",
+        "test:cosign verify-attestation --type cyclonedx --key scripts/airgap/keys/cosign.pub on the digest -> rc=0 (worker, 2026-12-06)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The 1.1.43 portal pin is prepared in a local commit and is consistent across manifests, docs, generated data and air-gap lists. It is not pushed, and the full make test suite has not been run by this worker (left to the orchestrator). The live rollout (bastion mirror sync, Gitea push, ArgoCD sync), in-cluster image verification and live compliance/SSO checks have NOT happened yet; none of that is claimed here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin commit prepared; full make test and live rollout pending)."
+    }
+  ]
+}

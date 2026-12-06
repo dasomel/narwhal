@@ -348,6 +348,67 @@ collectors:
           traces = [otelcol.processor.attributes.tempo.input]
         }
       }
+
+      // D-357-AUDIT-INGEST (#357): ship the kube-apiserver audit log to Loki as {job="kube-apiserver-audit"}.
+      // Path = apiserver --audit-log-path (scripts/cluster/02-init-cluster.sh); /var/log is the already
+      // read-only hostPath of this DaemonSet (filesystem-log-reader). The file exists on control-plane
+      // nodes only, so worker pods match nothing and ship nothing. Labels stay fixed and low-cardinality:
+      // job + filename + node (sys.env("HOSTNAME") = the node name; the chart's own pod-log discovery uses it as
+      // spec.nodeName, one value per control-plane node) + the constant
+      // cluster external labels; user, verb and object are never labels. The audit policy is Metadata-only; the
+      // body drops key off the TOP-LEVEL requestObject/responseObject JSON keys (stage.json + stage.drop on the
+      // extracted value), so a nested key such as an impersonation user-extra named requestObject cannot hide a
+      // line; a body-carrying line is dropped whole, fail closed, never partially rewritten. A non-JSON line is dropped
+      // too (stage.json drop_malformed, Alloy v1.17.0), so it cannot skip the body drops. Only lease writes by the system
+      // heartbeat identities (kubelets, kube-controller-manager, kube-scheduler, kube-system service accounts, the
+      // apiserver itself) are dropped as audit_lease_noise (joined source objectRef.resource;user.username, anchored);
+      // a human or any other identity patching a lease is still recorded. Cost: kube-vip renews plndr-cp-lock as
+      // kubernetes-admin (admin.conf), which cannot be told from a human, so those writes stay in Loki.
+      // Known gaps: lines written while an alloy-logs pod is recreated are lost (positions live in an emptyDir
+      // and the file source tails from the end); Loki retention for audit evidence is not configured; the drop counters
+      // (loki_process_dropped_lines_total, reasons audit_body/audit_lease_noise) are not alerted on. Pinned by R457.
+      // Escape hatch: delete these three components to stop shipping; Loki retention bounds stored evidence.
+      local.file_match "kube_apiserver_audit" {
+        path_targets = [{ "__path__" = "/var/log/kubernetes/audit/audit.log", "job" = "kube-apiserver-audit" }]
+        sync_period  = "30s"
+      }
+
+      loki.source.file "kube_apiserver_audit" {
+        targets       = local.file_match.kube_apiserver_audit.targets
+        tail_from_end = true
+        forward_to    = [loki.process.kube_apiserver_audit.receiver]
+      }
+
+      loki.process "kube_apiserver_audit" {
+        stage.json {
+          drop_malformed = true
+          expressions = {
+            audit_request_object  = "requestObject",
+            audit_response_object = "responseObject",
+            audit_resource        = "objectRef.resource",
+            audit_user            = "user.username",
+          }
+        }
+        stage.drop {
+          source              = "audit_request_object"
+          expression          = ".+"
+          drop_counter_reason = "audit_body"
+        }
+        stage.drop {
+          source              = "audit_response_object"
+          expression          = ".+"
+          drop_counter_reason = "audit_body"
+        }
+        stage.drop {
+          source              = "audit_resource,audit_user"
+          expression          = "^leases;system:(node:.+|kube-controller-manager|kube-scheduler|serviceaccount:kube-system:.+|apiserver)$"
+          drop_counter_reason = "audit_lease_noise"
+        }
+        stage.static_labels {
+          values = { node = sys.env("HOSTNAME") }
+        }
+        forward_to = [loki.write.loki.receiver]
+      }
     alloy:
       extraPorts:
         - name: otlp-grpc

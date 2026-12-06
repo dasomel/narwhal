@@ -17,9 +17,12 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     and the pipeline drops a line whose TOP-LEVEL requestObject/responseObject key is present
     (stage.json extract + stage.drop on the extracted value, never a whole-line regex that a nested key
     such as an impersonation user-extra could trigger); stage.json drop_malformed = true so a non-JSON line
-    cannot skip those drops (Alloy v1.17.0, k8s-monitoring 4.2.0); only lease writes by the system heartbeat
-    identities (joined source objectRef.resource;user.username, anchored regex) are dropped as
-    audit_lease_noise, so a human or any other identity patching a lease is still recorded;
+    cannot skip those drops (Alloy v1.17.0, k8s-monitoring 4.2.0); a lease line is dropped as
+    audit_lease_noise only for verb = update on resource leases by an exact allowlisted
+    (namespace, username) heartbeat writer (joined source verb;resource;namespace;username, anchored RE2,
+    every service account named in full, never a `.+`/`.*` wildcard in a service-account part), plus kube-vip's
+    kubernetes-admin on exactly kube-system/plndr-cp-lock (second stage pinning objectRef.name); create/delete/
+    patch, humans, unknown SAs and a known SA in another namespace stay recorded;
   - the portal reader queries exactly {job="kube-apiserver-audit"} and reports zero lines over a window
     of 5 minutes or more as unavailable/no_audit_lines, never empty.
 """
@@ -39,15 +42,28 @@ REG = "scripts/test/regression-check-kakao.sh"
 FILES = {"gitops": K8SMON, "boot": MON_SH, "init": INIT, "join": JOIN, "reader": READER, "reg": REG}
 
 JOB = "kube-apiserver-audit"
-# D-357-AUDIT-INGEST: drop a lease write only when the writer is a system heartbeat identity (kubelets,
-# kube-controller-manager, kube-scheduler, kube-system service accounts, the apiserver). Anchored both ends;
-# the joined source is "<resource>;<username>" (stage.drop separator default ";").
-LEASE_EXPR = "^leases;system:(node:.+|kube-controller-manager|kube-scheduler|serviceaccount:kube-system:.+|apiserver)$"
-EXPECTED_JSON = {"audit_request_object": "requestObject", "audit_response_object": "responseObject", "audit_resource": "objectRef.resource", "audit_user": "user.username"}
+# D-357-AUDIT-INGEST: drop a lease line only for verb = update on leases by an exact allowlisted
+# (namespace, username) heartbeat writer. Anchored both ends; the joined source is
+# "<verb>;<resource>;<namespace>;<username>" (stage.drop separator default ";"). Adding a writer = one new
+# alternative here and in both blocks (owner doc: docs/common/unified-observability-contract.md).
+LEASE_WRITERS = [
+    "kube-node-lease;system:node:[a-z0-9.-]+",
+    "kube-system;system:(?:kube-controller-manager|kube-scheduler|apiserver)",
+    "kube-system;system:serviceaccount:platform-system:(?:cert-manager|cert-manager-cainjector)",
+    "platform-system;system:serviceaccount:platform-system:(?:kyverno-admission-controller|kyverno-reports-controller|kyverno-cleanup-controller|kyverno-background-controller|cnpg-cloudnative-pg|kubelet-csr-approver|apisix-ingress-controller)",
+    "monitoring;system:serviceaccount:monitoring:k8s-monitoring-alloy-operator",
+    "chaos-testing;system:serviceaccount:chaos-testing:chaos-controller-manager",
+    "istio-system;system:serviceaccount:istio-system:istiod",
+]
+LEASE_EXPR = "^update;leases;(?:" + "|".join(LEASE_WRITERS) + ")$"
+# kube-vip renews kube-system/plndr-cp-lock as kubernetes-admin (admin.conf); pin the lease name too.
+LEASE_VIP_EXPR = "^update;leases;kube-system;plndr-cp-lock;kubernetes-admin$"
+EXPECTED_JSON = {"audit_request_object": "requestObject", "audit_response_object": "responseObject", "audit_verb": "verb", "audit_resource": "objectRef.resource", "audit_ns": "objectRef.namespace", "audit_name": "objectRef.name", "audit_user": "user.username"}
 EXPECTED_DROPS = [
     ("audit_request_object", ".+", "audit_body"),
     ("audit_response_object", ".+", "audit_body"),
-    ("audit_resource,audit_user", LEASE_EXPR, "audit_lease_noise"),
+    ("audit_verb,audit_resource,audit_ns,audit_user", LEASE_EXPR, "audit_lease_noise"),
+    ("audit_verb,audit_resource,audit_ns,audit_name,audit_user", LEASE_VIP_EXPR, "audit_lease_noise"),
 ]
 AUDIT_DIR = "/var/log/kubernetes/audit"
 CONTROL_PLANE_SCRIPTS = [INIT, JOIN]
@@ -145,6 +161,12 @@ def check(t: dict[str, str]) -> list[str]:
             drops.append((kv.get("source", ""), kv.get("expression", ""), kv.get("drop_counter_reason", "")) if set(kv) <= {"source", "expression", "drop_counter_reason"} else ("?", str(sorted(kv)), ""))
         if drops != EXPECTED_DROPS:
             errors.append(f"{label}: audit loki.process drops must be exactly {EXPECTED_DROPS} (top-level body keys via extracted value, then lease noise; never a whole-line regex), got {drops}")
+        lease = [d for d in drops if d[2] == "audit_lease_noise"]
+        for _src, expr, _reason in lease:
+            if not expr.startswith("^update;leases;") or not expr.endswith("$"):
+                errors.append(f"{label}: every lease drop must be anchored and update-only (^update;leases;...$), got {expr!r}")
+            if re.search(r"serviceaccount:[^;|)]*\.[+*]", expr) or re.search(r"serviceaccount:[^;]*[+*]", expr):
+                errors.append(f"{label}: a service-account part of a lease drop must name accounts in full, never a wildcard, got {expr!r}")
         if "stage.json" in proc and "stage.drop" in proc and proc.index("stage.json") > proc.index("stage.drop"):
             errors.append(f"{label}: stage.json must run before the stage.drop stages that read its extracted values")
         if len(re.findall(r"stage\.static_labels \{", proc)) != 1 or not re.search(r'values\s*=\s*\{\s*node\s*=\s*sys\.env\("HOSTNAME"\)\s*\}', proc):
@@ -184,15 +206,26 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("response body json path wrong", "boot", 'audit_response_object = "responseObject"', 'audit_response_object = "response"'),
     ("json stage reads an extracted value", "gitops", 'stage.json {\n', 'stage.json {\n@  source = "x"\n'),
     ("lease drop reads another field", "boot", 'audit_resource        = "objectRef.resource"', 'audit_resource        = "verb"'),
-    ("lease drop drops all leases", "gitops", 'expression          = "^leases;system:', 'expression          = "^leases;.*:'),
-    ("lease drop ignores the user", "boot", 'source              = "audit_resource,audit_user"', 'source              = "audit_resource"'),
-    ("lease drop unanchored at the end", "gitops", '|apiserver)$"', '|apiserver)"'),
-    ("lease drop widened to every system user", "boot", '^leases;system:(node:.+|', '^leases;system:(.+|'),
+    ("lease drop drops all leases", "gitops", 'expression          = "^update;leases;(?:', 'expression          = "^.*;leases;(?:'),
+    ("lease drop ignores the user", "boot", 'source              = "audit_verb,audit_resource,audit_ns,audit_user"', 'source              = "audit_verb,audit_resource,audit_ns"'),
+    ("lease drop unanchored at the end", "gitops", 'istio-system:istiod)$"', 'istio-system:istiod)"'),
+    ("lease drop widened to every system user", "boot", '^update;leases;(?:kube-node-lease;system:node:[a-z0-9.-]+|', '^update;leases;(?:kube-node-lease;system:.+|'),
+    ("lease drop wildcard service account", "gitops", 'kube-system;system:serviceaccount:platform-system:(?:cert-manager|cert-manager-cainjector)', 'kube-system;system:serviceaccount:kube-system:.+'),
+    ("lease drop wildcard service account (bootstrap)", "boot", 'monitoring;system:serviceaccount:monitoring:k8s-monitoring-alloy-operator', 'monitoring;system:serviceaccount:monitoring:.*'),
+    ("lease drop verb condition removed", "gitops", '"^update;leases;(?:', '"^[a-z]+;leases;(?:'),
+    ("lease drop verb source removed", "boot", 'source              = "audit_verb,audit_resource,audit_ns,audit_user"', 'source              = "audit_resource,audit_ns,audit_user"'),
+    ("lease drop namespace pin removed", "gitops", 'platform-system;system:serviceaccount:platform-system:(?:kyverno', '[a-z-]+;system:serviceaccount:platform-system:(?:kyverno'),
+    ("lease drop namespace source removed", "boot", 'source              = "audit_verb,audit_resource,audit_ns,audit_user"', 'source              = "audit_verb,audit_resource,audit_user"'),
+    ("lease drop allowlist entry added", "gitops", 'istio-system;system:serviceaccount:istio-system:istiod)$"', 'istio-system;system:serviceaccount:istio-system:istiod|default;system:serviceaccount:default:x)$"'),
+    ("kube-vip lease name pin removed", "boot", 'kube-system;plndr-cp-lock;kubernetes-admin$', 'kube-system;[a-z-]+;kubernetes-admin$'),
+    ("kube-vip name source removed", "gitops", 'source              = "audit_verb,audit_resource,audit_ns,audit_name,audit_user"', 'source              = "audit_verb,audit_resource,audit_ns,audit_user"'),
+    ("namespace extract path wrong", "gitops", 'audit_ns              = "objectRef.namespace"', 'audit_ns              = "namespace"'),
+    ("verb extract path wrong", "boot", 'audit_verb            = "verb"', 'audit_verb            = "requestURI"'),
     ("user extract path wrong", "boot", 'audit_user            = "user.username"', 'audit_user            = "user"'),
     ("malformed lines kept", "gitops", "drop_malformed = true", "drop_malformed = false"),
     ("drop_malformed removed", "boot", "drop_malformed = true", ""),
     ("lease drop reason changed", "gitops", 'drop_counter_reason = "audit_lease_noise"', 'drop_counter_reason = "audit_body"'),
-    ("lease drop widened to every line", "boot", 'expression          = "^leases;system:(node:.+|kube-controller-manager|kube-scheduler|serviceaccount:kube-system:.+|apiserver)$"', 'expression          = ".+"'),
+    ("lease drop widened to every line", "boot", 'expression          = "' + LEASE_EXPR + '"', 'expression          = ".+"'),
     ("node label removed", "gitops", 'values = { node = sys.env("HOSTNAME") }', 'values = {}'),
     ("node label from a different env", "boot", 'values = { node = sys.env("HOSTNAME") }', 'values = { node = sys.env("NODE_NAME") }'),
     ("node label from the pod name", "gitops", 'values = { node = sys.env("HOSTNAME") }', 'values = { node = sys.env("POD_NAME") }'),

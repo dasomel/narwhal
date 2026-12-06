@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-lease-writers-357-20261206",
+  "task": "Replace the broad audit lease-noise drop (kube-system service-account wildcard, any verb, namespace-blind) with a drop limited to verb update on leases by an exact allowlisted (namespace, username) writer, so every other lease write stays recorded (#357, D-357-AUDIT-INGEST); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-lease-writers-357.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/unified-observability-contract.md",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-audit-log-pipeline.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the audit loki.process lease drop in k8s-monitoring.yaml and the identical block in 08-2-monitoring.sh, R457 and its registration, root CHANGELOGs and the observability contract. Left untouched: the portal (reader and CHANGELOGs do not describe the lease drop), the apiserver audit policy, the live cluster, push-to-gitea."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The previous drop matched ^leases;system:(...|serviceaccount:kube-system:.+|...)$ on resource and username only: any verb, any namespace, any kube-system service account (a compromised one could tamper with leases unrecorded). The owner measured over 5000 lease update lines per hour still reaching Loki because the real writers (Kyverno, cnpg, cert-manager, istiod, alloy-operator, chaos-mesh, apisix, kubelet-csr-approver, kube-vip as kubernetes-admin) were not matched. Read-only kubectl get leases -A confirmed the lease names and holders, including kube-system/plndr-cp-lock held by narwhal-master-1; the vip lease name also appears in 02-init-cluster.sh and 02-join-control-plane.sh (plndr-cp-lock)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "stage.json also extracts verb, objectRef.namespace and objectRef.name; one stage.drop over audit_verb,audit_resource,audit_ns,audit_user with an anchored RE2 alternation (^update;leases;(?:...)$) pins namespace and the full service-account name per entry (system:node:* only in kube-node-lease; kcm, scheduler, system:apiserver only in kube-system; cert-manager and cert-manager-cainjector writing in kube-system; Kyverno x4, cnpg, kubelet-csr-approver, apisix-ingress-controller in platform-system; alloy-operator in monitoring; chaos-controller-manager in chaos-testing; istiod in istio-system), and a second stage also pins audit_name for kubernetes-admin on kube-system/plndr-cp-lock. No kube-system service account is listed because none was shown writing leases. Create, delete, patch, humans, unknown service accounts and a known account in another namespace are not matched and stay recorded. Both blocks are byte-identical (parity check)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R457 mutation check and its seam neighbours, offline helm render of the bootstrap values with the bundled chart, behavioral regex cases, shell and whitespace checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-audit-log-pipeline.py --mutation-verify -> PASS: R457 audit log pipeline pinned (54 mutations rejected), including wildcard service account, removed verb condition, removed namespace pin, removed vip name pin",
+        "test:temporarily reverting k8s-monitoring.yaml to origin/main made check-audit-log-pipeline.py fail (stage.json extract, drops and update-only anchored lease drop errors); restored -> PASS: R457 audit log pipeline pinned",
+        "test:python regex cases on the pinned expressions: update by kyverno-admission-controller in platform-system matched; patch by the same, update by a kube-system service account, update by a platform-system account in default, update by kubernetes-admin on another lease, and kubernetes-admin without the lease name all not matched",
+        "test:seam checks --mutation-verify -> R428 (18), R373 (34), R334 (65), R377 (19), R408 (15), R429 (22), R432 (20), R430 (6), R366 (16), R418 (23), R376 (18), R386 and cnpg alerts (26) PASS",
+        "test:helm template k8s-monitoring k8s-monitoring-4.2.0.tgz (bundled) -f <08-2 bootstrap values> -> rc 0; rendered alloy-logs config carries audit_verb, the update-only alternation and the plndr-cp-lock stage",
+        "lint:bash -n scripts/test/regression-check-kakao.sh scripts/cluster/08-2-monitoring.sh -> ok; shellcheck --severity=warning on both -> rc 0; git diff --check -> rc 0; markdownlint-changed.py -> No markdownlint violations"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The lease allowlist, R457 and docs are complete and verified offline. Not exercised: a k8s-monitoring sync, the Alloy runtime evaluating the alternation against live lines (stage.drop joins multiple sources with the default ';' separator and skips an extracted key that is absent, so a line missing objectRef fields cannot match the anchored expression; this is from the Alloy reference and the existing audit_resource,audit_user rule, not run here), and the measured drop in lease lines per hour after rollout."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; rollout proof (lease lines per hour after sync, no loss of non-heartbeat lease writes) and Loki retention stay open in #357."
+    }
+  ]
+}

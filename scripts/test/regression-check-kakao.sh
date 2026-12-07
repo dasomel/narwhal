@@ -3705,6 +3705,9 @@ PYEOF'
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
   check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
+  # R460 (#164): CI installs shellcheck as a pinned release binary verified by sha256 (no apt, no unverified download).
+  check R460 "CI shellcheck is a pinned release binary with sha256 verified before extraction, installed version asserted, no apt/aptitude/dpkg/snap install in workflows; 19 mutations rejected (#164)" \
+    python3 scripts/test/lib/check-ci-shellcheck-pin.py --mutation-verify
   # R453 (#164): every workflow job starts with step-security/harden-runner (audit mode in phase 1); the portal block jobs stay block.
   check R453 "Every workflow job starts with SHA-pinned harden-runner (audit or block), portal block jobs stay block with pinned allowed-endpoints, no if/continue-on-error/timeout 0 on the step, one pin SHA, exemptions are uses-only callers plus the R379-restricted portal sign job (named guarding check, no harden-runner step); 20 mutations rejected (#164)" \
     python3 scripts/test/lib/check-runner-egress.py --mutation-verify
@@ -3739,6 +3742,10 @@ PYEOF'
   # R461 (#955, D-955-PIN): kong and valkey were floating tags whose digest moved on every upstream rebuild, failing the weekly image-digest-drift gate three weeks running; they are now patch-tag@digest pinned everywhere deployed, frozen as manifest-pin rows, and images.txt may not gain a floating tag outside the reasoned allowlist.
   check R461 "Image pins: no floating tag in images.txt outside the reasoned allowlist, kong 3.9.5 and valkey 8.1.12-alpine pinned tag@digest in images.txt, image-digests.tsv (manifest-pin) and every deployed reference (dashboard values, portal valkey, argocd-redis, OpenBao snapshot job), refresh script freezes manifest-pin rows; 24 mutations rejected (#955)" \
     python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify
+
+  # R459 (#53): canonical configs/license-policy.json, deterministic CycloneDX 1.5 + SPDX 2.3 SBOMs + evidence, and fail-closed release.yml / 09 / promote-upgrade-bundle.sh gates.
+  check R459 "Canonical license-policy.json shared across CI, release.yml, 09-verify-bundle-completeness.sh, and promote-upgrade-bundle.sh; compound forbidden SPDX and unapproved UNKNOWN/NOASSERTION rejected; 12 mutations rejected (#53)" \
+    python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify
 }
 
 #=========================================

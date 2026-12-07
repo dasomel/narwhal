@@ -48,19 +48,25 @@ set -euo pipefail
 # attest whatever is there). 05-load-images.sh does not read it, so loading is unaffected.
 #
 # Usage:
-#   scripts/airgap/09-verify-bundle-completeness.sh [--list images.txt] [--bundle DIR] [--digests image-digests.tsv] [--report FILE]
+#   scripts/airgap/09-verify-bundle-completeness.sh [--list images.txt] [--bundle DIR] [--digests image-digests.tsv] [--report FILE] [--policy FILE] [--sbom-cdx FILE] [--sbom-spdx FILE] [--evidence FILE] [--vuln-report FILE]
 #
 # Defaults: --list scripts/airgap/images.txt, --bundle "${AIRGAP_BUNDLE_DIR}" (arch-suffixed),
-#           --digests scripts/airgap/lib/image-digests.tsv.
+#           --digests scripts/airgap/lib/image-digests.tsv, --policy configs/license-policy.json.
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck source=00-config.sh
 source "${SCRIPT_DIR}/00-config.sh"
 
 LIST_FILE="${SCRIPT_DIR}/images.txt"
 BUNDLE_DIR="${AIRGAP_BUNDLE_DIR}"
 DIGESTS_FILE="${SCRIPT_DIR}/lib/image-digests.tsv"
+POLICY_FILE="${REPO_ROOT}/configs/license-policy.json"
+SBOM_CDX=""
+SBOM_SPDX=""
+SBOM_EVIDENCE=""
+VULN_REPORT=""
 REPORT_FILE=""
 
 # shellcheck source=lib/image-classes.sh
@@ -68,13 +74,23 @@ source "${SCRIPT_DIR}/lib/image-classes.sh"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --list)     LIST_FILE="$2"; shift 2 ;;
-    --bundle)   BUNDLE_DIR="$2"; shift 2 ;;
-    --digests)  DIGESTS_FILE="$2"; shift 2 ;;
-    --report)   REPORT_FILE="$2"; shift 2 ;;
-    *)          echo "Unknown arg: $1" >&2; exit 1 ;;
+    --list)       LIST_FILE="$2"; shift 2 ;;
+    --bundle)     BUNDLE_DIR="$2"; shift 2 ;;
+    --digests)    DIGESTS_FILE="$2"; shift 2 ;;
+    --policy)     POLICY_FILE="$2"; shift 2 ;;
+    --sbom-cdx)   SBOM_CDX="$2"; shift 2 ;;
+    --sbom-spdx)  SBOM_SPDX="$2"; shift 2 ;;
+    --evidence)   SBOM_EVIDENCE="$2"; shift 2 ;;
+    --vuln-report) VULN_REPORT="$2"; shift 2 ;;
+    --report)     REPORT_FILE="$2"; shift 2 ;;
+    *)            echo "Unknown arg: $1" >&2; exit 1 ;;
   esac
 done
+
+SBOM_CDX="${SBOM_CDX:-${BUNDLE_DIR}/sbom.cdx.json}"
+SBOM_SPDX="${SBOM_SPDX:-${BUNDLE_DIR}/sbom.spdx.json}"
+SBOM_EVIDENCE="${SBOM_EVIDENCE:-${BUNDLE_DIR}/sbom-evidence.json}"
+VULN_REPORT="${VULN_REPORT:-${BUNDLE_DIR}/trivy-report.json}"
 
 if [[ ! -f "${LIST_FILE}" ]]; then
   echo "ERROR: image list not found: ${LIST_FILE}" >&2
@@ -159,6 +175,32 @@ if [[ -z "${missing_oci_layout}" ]]; then
   python3 -I "${SCRIPT_DIR}/lib/verify-oci-layout.py" --bundle "${BUNDLE_DIR}" \
     --images "${wanted_sorted}" --manifest "${BUNDLE_DIR}/manifest.txt" \
     --inventory "${BUNDLE_DIR}/images.digests.json" ${report_args[@]+"${report_args[@]}"} || fail=1
+fi
+
+# SBOM, checksum, provenance evidence, and canonical license policy gate (narwhal#53).
+# Fails closed when CycloneDX/SPDX SBOMs or evidence are absent, tampered, incomplete,
+# or violate configs/license-policy.json.
+if ! python3 -I "${SCRIPT_DIR}/lib/verify-sbom-evidence.py" \
+    --bundle "${BUNDLE_DIR}" \
+    --sbom-cdx "${SBOM_CDX}" \
+    --sbom-spdx "${SBOM_SPDX}" \
+    --evidence "${SBOM_EVIDENCE}" \
+    --policy "${POLICY_FILE}"; then
+  fail=1
+fi
+
+# D3 (narwhal#53): vulnerability correlation. No bundle step produces a vulnerability
+# report today (07/08 emit none; security-db.txt is the scanner DB, not findings), so
+# requiring one would invent an input. The gate is therefore conditional: when an
+# offline Trivy JSON report ships as <bundle>/trivy-report.json (or --vuln-report), it
+# MUST parse and every finding MUST join an SBOM component — an orphan finding or an
+# unreadable report fails closed. Escape hatch: delete the report to opt out of the join.
+if [[ -f "${VULN_REPORT}" ]]; then
+  if ! python3 -I "${SCRIPT_DIR}/lib/correlate-sbom-vulnerabilities.py" \
+      --sbom "${SBOM_CDX}" --trivy-report "${VULN_REPORT}" --fail-on-orphans --json > /dev/null; then
+    echo "ERROR: vulnerability report ${VULN_REPORT} failed SBOM correlation (orphan finding or unreadable report)." >&2
+    fail=1
+  fi
 fi
 
 if [[ -n "${missing_from_manifest}" ]]; then

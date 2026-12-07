@@ -48,6 +48,38 @@ jobs:
           echo "--- release_notes.md ---"
           cat release_notes.md
 
+      - name: Run SBOM, license compliance, and supply-chain release gates
+        run: |
+          set -euo pipefail
+          python3 scripts/test/lib/check-sbom-inventory-completeness.py --mutation-verify
+          python3 scripts/airgap/lib/check-license-policy.py --policy configs/license-policy.json
+          python3 scripts/airgap/lib/verify-upgrade-bundle.py \
+            --manifest scripts/airgap/lib/upgrade-bundle-v1.1.0.json \
+            --policy configs/license-policy.json
+          python3 -m unittest discover -s scripts/airgap/tests -v
+          mkdir -p release-artifacts
+          python3 scripts/airgap/lib/build_sbom.py \
+            --from-repo . \
+            --arch amd64 \
+            --commit "${GITHUB_SHA}" \
+            --workflow-run-id "${GITHUB_RUN_ID}" \
+            --policy configs/license-policy.json \
+            --output release-artifacts/sbom.cdx.json \
+            --spdx-output release-artifacts/sbom.spdx.json \
+            --evidence-output release-artifacts/release-evidence.json \
+            --write-checksums
+          python3 scripts/airgap/lib/check-license-policy.py \
+            --policy configs/license-policy.json \
+            --sbom release-artifacts/sbom.cdx.json \
+            --scope repo \
+            --strict
+          python3 scripts/airgap/lib/verify-sbom-evidence.py \
+            --repo-root . \
+            --sbom-cdx release-artifacts/sbom.cdx.json \
+            --sbom-spdx release-artifacts/sbom.spdx.json \
+            --evidence release-artifacts/release-evidence.json \
+            --policy configs/license-policy.json
+
       - name: Reject existing release for this tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,3 +97,31 @@ jobs:
         with:
           body_path: release_notes.md
           generate_release_notes: true
+
+      - name: Attach SBOM and provenance evidence to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "${GITHUB_REF_NAME}" \
+            release-artifacts/sbom.cdx.json \
+            release-artifacts/sbom.cdx.json.sha256 \
+            release-artifacts/sbom.spdx.json \
+            release-artifacts/sbom.spdx.json.sha256 \
+            release-artifacts/release-evidence.json \
+            release-artifacts/release-evidence.json.sha256 \
+            --clobber
+
+      - name: Upload SBOM and provenance evidence artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sbom-evidence
+          path: |
+            release-artifacts/sbom.cdx.json
+            release-artifacts/sbom.cdx.json.sha256
+            release-artifacts/sbom.spdx.json
+            release-artifacts/sbom.spdx.json.sha256
+            release-artifacts/release-evidence.json
+            release-artifacts/release-evidence.json.sha256
+          if-no-files-found: error
+          retention-days: 90

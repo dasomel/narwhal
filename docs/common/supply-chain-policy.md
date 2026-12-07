@@ -12,7 +12,7 @@
 
 | 검증 대상 / 영역 | 정책 내용 | 강제화 수단 (`Enforced by`) |
 | --- | --- | --- |
-| narwhal 린트 도구 버전 및 무결성 | `yq` `v4.53.3`, `kubeconform` `v0.8.0` 해시 검증 및 `markdownlint-cli@0.50.0` 잠금 설치 | `.github/workflows/lint.yml` (`sha256sum -c`로 `yq`, `kubeconform` 무결성 검증), `.github/tools/markdownlint/package-lock.json` (`npm ci --ignore-scripts`로 전이 의존성까지 무결성 해시 검증, Dependabot 추적) |
+| narwhal 린트 도구 버전 및 무결성 | `shellcheck` `v0.11.0`, `yq` `v4.53.3`, `kubeconform` `v0.8.0` 해시 검증 및 `markdownlint-cli@0.50.0` 잠금 설치 | `.github/workflows/lint.yml` (`sha256sum -c`로 `shellcheck`, `yq`, `kubeconform` 무결성 검증. R460은 설치 직후 `shellcheck --version`이 고정 버전인지, 다운로드 파일과 검증 파일이 같은지, 실패 무시(`\|\| true`)와 러너 이미지 `/usr/bin/shellcheck` 사용이 없는지 검사하고, 모든 워크플로의 `apt`/`apt-get`/`aptitude`/`dpkg -i`/`snap install`을 금지한다. 정당한 필요는 `check-ci-shellcheck-pin.py`의 `APT_ALLOWLIST`(`"<워크플로>:<job>": "<사유>"`, 사유 필수, 현재 비어 있음)에 추가하고 이 문서를 함께 갱신해야 한다), `.github/tools/markdownlint/package-lock.json` (`npm ci --ignore-scripts`로 전이 의존성까지 무결성 해시 검증, Dependabot 추적) |
 | narwhal CI 도구 잠금 파일 쿨링 기간 | `.github/tools/markdownlint/package-lock.json` 및 `.github/requirements/research-evidence.txt`의 신규 추가·변경 버전 배포 후 7일 미만 경과 시 CI 실패. pip은 `--hash=sha256:...` 및 `--hash sha256:...` 토큰화를 모두 지원하며(다이제스트 소문자 정규화, sha256 외 해시 알고리즘 거부) 동일 버전의 pinned SHA-256 집합 변경도 델타로 검사하고, pinned 해시에 해당하는 모든 PyPI 파일의 `upload_time_iso_8601` 존재·매칭을 fail-closed로 검증해 가장 늦은 업로드를 검사한다. requirements의 include/index 옵션은 거부한다. npm은 lock entry의 `name`이 문자열임을 강제하고 실제 패키지명·버전의 `registry.npmjs.org` `resolved` 타르볼 URL 일치 여부를 검증한다. | `scripts/ci/check-ci-tool-cooling.py` (`.github/workflows/lint.yml`의 `ci-deps-cooling` 작업에서 베이스 커밋 대비 델타만 검사, npm/PyPI API 조회, `COOLING_EXCEPTIONS` 사유 필수, `R445` 정적·변이 검사) |
 | narwhal GitHub Actions Action 고정 | `.github/workflows/` 내 모든 `uses:` 지시자 커밋 SHA 고정 | `.github/workflows/` 내 모든 워크플로우 (40자리 hex commit SHA + `# vX.Y.Z` 주석) |
 | narwhal 에어갭 바이너리 무결성 | 에어갭 번들에 포함된 19개 아티팩트의 SHA-256 검증 | `scripts/airgap/lib/binary-checksums.tsv` 및 `scripts/airgap/07-save-binaries.sh` (`fetch()` 시 검증, 누락 시 즉시 실패), `scripts/airgap/lib/refresh-binary-checksums.sh`로 갱신 |
@@ -77,7 +77,7 @@ Dependabot의 `cooldown:` 설정은 pnpm 적용 시 내부적으로 `--config.mi
   - 예외 결과: 서명 권한(`id-token`/attestation)을 가진 `portal-docker-publish.yml:sign` job은 R379의 최소 action 허용 목록을 지키기 위해 harden-runner를 넣지 않으므로 egress audit 기록 없이 실행된다(D-RUNNER-EGRESS-SIGN-EXEMPT).
 - 여러 저장소 간 카나리/점진적 채택(Canary/progressive adoption) 메커니즘 부재.
 - 이슈 #165에서 언급된 다른 저장소들(`Beluga`, `OpenForge`, `KubeMetal`, `kube-ready-box`, `ldapium`, `nfs-quota-agent`)은 본 문서의 통제 대상에 포함되지 않음.
-- `Go`, `Rust`, `Java` 의존성 그래프의 통제 수단은 없음. Python `research-evidence.yml`·`portal-research-evidence.yml`은 `.github/requirements/research-evidence.txt`로 전이 의존성 hash-lock이 적용됐으나, OpenForge 템플릿 복사본인 `.github/workflows/research-evidence-backfill.yml`은 `jsonschema==4.25.1` 단독 핀만 사용하며 hash-lock 미적용. 이 파일 상단은 OpenForge 템플릿 소유와 저장소별 복사 방식을 명시하므로 로컬 수정 대상이 아니다. `lint.yml`의 `shellcheck` APT 설치 버전 미고정 및 수동 바이너리(`helm`, `yq`, `kubeconform`, `crane`)의 자동 쿨링 게이트도 미적용.
+- `Go`, `Rust`, `Java` 의존성 그래프의 통제 수단은 없음. Python `research-evidence.yml`·`portal-research-evidence.yml`은 `.github/requirements/research-evidence.txt`로 전이 의존성 hash-lock이 적용됐으나, OpenForge 템플릿 복사본인 `.github/workflows/research-evidence-backfill.yml`은 `jsonschema==4.25.1` 단독 핀만 사용하며 hash-lock 미적용. 이 파일 상단은 OpenForge 템플릿 소유와 저장소별 복사 방식을 명시하므로 로컬 수정 대상이 아니다. `lint.yml`의 수동 바이너리(`shellcheck`, `helm`, `yq`, `kubeconform`, `crane`)의 자동 쿨링 게이트는 미적용이다. `shellcheck`는 APT 설치(버전 미고정, APT 서명만 신뢰)에서 고정 릴리스 바이너리 + sha256 검증으로 바꿨고(D-SHELLCHECK-PIN, R460; 예외 절차는 위 도구 표의 `APT_ALLOWLIST` 설명 참조), 쿨링 7일은 사람이 지킨다(v0.11.0 선택: v0.12.0은 2026-12-03 게시로 당시 5일차). 비용: 버전을 올릴 때 `lint.yml`의 `SHELLCHECK_VERSION`과 `SHELLCHECK_SHA256`을 함께 바꿔야 한다. 탈출구: 쿨링 게이트를 자동화하면 이 목록에서 제거한다.
 
 ## 5. 고정 도구 버전 변경 절차 (How to Bump a Pinned Tool)
 
@@ -158,13 +158,85 @@ checks the latest PyPI upload time among files matching the pinned hashes.
 
 ## Upgrade bundle license review gate (#53)
 
-`verify-upgrade-bundle.py` loads the same reviewed `ALLOWED`/`FORBIDDEN` policy
-from `scripts/airgap/lib/check-license-policy.py` as the inventory CI check.
-Blank, malformed, UNKNOWN, NOASSERTION and unreviewed identifiers fail promotion
-verification. Compound SPDX expressions are also unreviewed until the canonical
-policy explicitly accepts them; no new waiver or expression parser is introduced.
-Distribute both scripts together for offline validation. This metadata gate does
-not prove transitive/source dependency inventory coverage or license provenance.
+`verify-upgrade-bundle.py`, `promote-upgrade-bundle.sh`, `check-license-policy.py`,
+`08-generate-sbom.sh`, `09-verify-bundle-completeness.sh`, `diff-upgrade-bundle.py`,
+and `.github/workflows/release.yml` all enforce the single canonical policy file
+`configs/license-policy.json` (validated against `schemas/license-policy-1.0.schema.json`).
+Blank, malformed, UNKNOWN, NOASSERTION (without an explicit `approved` entry in
+`review_exceptions`), forbidden identifiers (including inside compound SPDX expressions
+such as `MIT OR SSPLv1`), and unreviewed compound SPDX expressions fail verification
+closed. Distribute `configs/license-policy.json` together with `scripts/airgap/lib/`
+for offline validation. `build_sbom.py` emits byte-deterministic CycloneDX 1.5 and
+SPDX 2.3 SBOMs plus `.sha256` checksums and `sbom-evidence.json`
+(`schemas/sbom-evidence-1.0.schema.json`) linking digests, source commit, workflow run
+ID, and policy hash; `verify-sbom-evidence.py` gates completeness and policy compliance.
+This bundle/repo-inventory gate does not prove per-image OS filesystem package coverage
+without an optional offline Trivy/Syft report join.
+
+### Exceptions are license approvals, not inventory acknowledgements (#53)
+
+Before #53 `scripts/test/lib/check-sbom-inventory-completeness.py` kept a private table
+of artifacts that were merely *acknowledged* as "no mapped license" (an inventory
+acknowledgement: the artifact is known to the inventory, nothing is claimed about its
+license). Those 37 entries now live in `configs/license-policy.json` `review_exceptions`
+and the same entry means something stronger: the artifact is **approved** to ship with
+exactly that `license` value (today `NOASSERTION`). The entry matches on
+`(kind, artifact, license)`; it never approves a different license the artifact later
+acquires, never approves a forbidden one, and an entry that no evaluated artifact uses is
+stale (the completeness check fails, and `check-license-policy.py --sbom ... --strict` —
+used by `release.yml` — fails on it). New charts must get a real license row in
+`component-licenses.tsv` (source cited in the note), not an exception; the six charts
+added by #53 review (apisix-ingress-controller, cilium, cloudnative-pg, csi-driver-nfs,
+gitea, nfs-quota-agent) were resolved that way from their upstream `LICENSE` files (Apache-2.0 for five, MIT for gitea). The `chart common@2.x.x` entry was removed in D14: `common` is a real vendored, deployed subchart (see D14), so it is covered by a license row (`helm/common@2.0.4`) instead of an exception.
+
+### Decisions D6-D13 (#53 round 2)
+
+| Id | Decision | Cost | Escape hatch |
+|----|----------|------|--------------|
+| D6 | `promote-upgrade-bundle.sh` verifies staged SBOM/evidence by default; missing files block | every promotion needs staged SBOMs | `--allow-missing-sbom`, logged as `sbom_verification=skipped` |
+| D7 | a flat `A AND B` of individually allowed licenses is allowed; `OR`, `WITH`, parentheses still need an `allowed_compound_expressions` entry | none for AND (a conjunction adds no choice) | list the expression |
+| D8 | `.deb` licenses come from each package's own DEP-5 copyright, saved by `07-save-apt-packages.sh` (`apt/copyright/`) and parsed offline by `deb_copyright.py`; unmapped names become `LicenseRef-deb-*`, free-form files yield `NOASSERTION`; a missing evidence file fails the SBOM build. No package-class blanket approval exists | free-form copyright files (libc6, nfs-common, quota ...) need a reviewed `package@version` exception per version | add the exception after reading the file, or fix the DEP-5 mapping |
+| D9 | exceptions match `(kind, artifact, license)`; stale exceptions are reported and fatal under `--strict`; the checker no longer loads the policy at import | relicensing needs re-review | update the exception after review |
+| D10 | bundle-mode SBOMs record `unknown` instead of the tool repository HEAD when no `--commit` is given | evidence without a commit is visibly incomplete | pass `--commit` to `08-generate-sbom.sh` |
+| D11 | repo-mode build and verify require every canonical inventory (`images.txt`, `discover-charts.py`, `chart-upstream-sources.tsv`, `binary-checksums.tsv`) and compare images, charts and binaries (with digests) with the SBOM; an empty inventory is an error | partial checkouts cannot build the release SBOM | use the full repository |
+| D12 | bundle verification recomputes sha256 of charts, bin, manifests and `.deb` files and requires `images.digests.json` plus a digest per image | old bundles must be re-saved with 02/07 | regenerate the bundle |
+| D13 | SBOM upgrade diff keeps artifact kind (from the purl) and keys by `(kind, name)`, adding the version when a name repeats | a component going from one to several instances reads as removed+added once | none needed |
+
+### Decisions D14-D18 (#53 round 3)
+
+| Id | Decision | Cost | Escape hatch |
+|----|----------|------|--------------|
+| D14 | Stale-exception judgement is scoped to the SBOM that evaluates the kind: `check-license-policy.py --strict` needs `--scope repo` (image/chart/binary; `release.yml`, completeness gate) or `--scope bundle` (deb `package`; `verify-sbom-evidence.py --bundle`, i.e. `09`). A `package@version` exception, the only pass path for a free-form deb (D8), is therefore never stale in the repo gates. A bundle without any deb component did not evaluate the kind and flags nothing; an exception of an unknown kind is rejected by the completeness gate. Separately, charts vendored under `gitops/` (kubernetes-dashboard 7.14.0 and its kong, postgresql, common, ingress-nginx, cert-manager and metrics-server subcharts) are discovered by `vendored_charts.py`, one stdlib parser shared by `build_sbom.py` and the completeness gate. The old gate regex missed the 0-column `- name:` list `helm dependency update` writes, which made the live `common` subchart look stale; it was not stale (kong is enabled, postgresql and common are vendored in the deployed chart). A declared dependency that is not vendored fails the build | `--strict` callers must name a scope; a Chart.yaml shape the parser does not understand fails the build | extend the parser with a test |
+| D15 | DEP-5 comma groups keep their precedence: `A or B, and C` is `(A or B) AND C`; mixed and/or between comma groups yields no license (`NOASSERTION`, needs a reviewed exception) | extra parentheses in the SBOM expression | none needed |
+| D16 | a deb `copyright-link` resolves by `(name, version)` of the linking package; several candidate versions with none matching fails the build | a bundle with two versions of a linked package needs matching versions | bundle one version |
+| D17 | SPDX output defines every `LicenseRef-*` it uses in `hasExtractedLicensingInfos` (sorted; text states only the unmapped DEP-5 name, never a guessed license); the policy keeps rejecting these ids | none | none needed |
+| D18 | `allowed` lists `LGPL-2.0-or-later`, `LGPL-2.1-or-later` and `Zlib` (real Ubuntu debs declare them, e.g. libacl1, zlib1g; D8) next to the existing GPL-2.0 entries; D7 (flat `AND`) is what lets `GPL-2.0-or-later AND LGPL-2.0-or-later` pass. `LGPL-2.1-only` and `LGPL-3.0-only` stay off the list on purpose: a deliberate conservative policy judgement, not an oversight. They are copyleft with additional redistribution obligations (LGPL-3.0 adds anti-tivoization terms) that a reviewer should accept per artifact, so they need a reviewed exception, and the list is not widened symmetrically | an `-only` LGPL deb needs a reviewed exception | add an exception, or change `allowed` in a reviewed policy change |
+
+### Decisions D19-D21 (#53 round 4)
+
+| Id | Decision | Cost | Escape hatch |
+|----|----------|------|--------------|
+| D19 | Bundle-scope stale `package` exceptions are a warning, not a failure (`verify-sbom-evidence.py --bundle`, `check-license-policy.py --scope bundle --strict`). A `package` exception is an exact `name@version` key, so amd64/arm64 bundles or an older bundle that share one `configs/license-policy.json` each carry exceptions the others do not use; failing on them (D14's defect again) left no pass path. An unused exact key cannot approve another artifact. The sorted list is recorded in `sbom-evidence.json` `provenance.unused_package_exceptions` and warned on stderr. A version mismatch is still `needs_review` and fails. Repo scope (image/chart/binary) stays fatal under `--strict` | dead `package` keys linger until pruned | delete the key from `configs/license-policy.json` |
+| D20 | First-party charts are an explicit list (`FIRST_PARTY_CHARTS` in `vendored_charts.py`: narwhal-apps, narwhal-platform, the only roots authored under `gitops/charts/`); every other root chart and every subchart is third-party and needs a license row. Flow-style `dependencies:`, a `requirements.yaml`, and a `charts/*.tgz` that is not a declared dependency raise `ValueError` (the old home/sources heuristic silently dropped such charts from the SBOM) | adding a first-party chart needs one list edit | edit the list in the PR that adds the chart |
+| D21 | `verify-sbom-evidence.py --repo-root` compares vendored charts (`vendored_charts()`, same module as the builder) with the SBOM by (name, version); `discover-charts.py` only sees ArgoCD helm pins, so a release SBOM missing the dashboard chain used to pass D11. Mutation: `VerifierMutationTests.test_repo_completeness_checks_are_load_bearing`. The airgap bundle does not carry vendored charts, so `build_sbom.py` bundle mode does not list them: `03-save-helm-charts.sh` saves only charts from `discover-charts.py` (Application templates with a literal `chart:` plus bootstrap `helm` pins; local-path apps are skipped, header lines 9-14), and `kubernetes-dashboard` is a `path: charts/kubernetes-dashboard` app (`gitops/charts/narwhal-apps/templates/kubernetes-dashboard.yaml:20`) served from the Gitea repo, not from the bundle | none | none needed |
+
+Vendored subchart licenses (checked 2026-12-07 with `gh api repos/<repo>/license`, LICENSE read directly where the API said NOASSERTION): kubernetes-dashboard (kubernetes/dashboard), kong (Kong/charts), ingress-nginx, cert-manager, metrics-server are Apache-2.0; postgresql and common come from bitnami/charts, whose `LICENSE.md` states `SPDX-License-Identifier: APACHE-2.0` (the API returns NOASSERTION; the vendored postgresql README also carries the Apache-2.0 header). Rows with these notes are in `component-licenses.tsv`.
+
+Not done in #53 (follow-ups): signing/attestation of the SBOMs and evidence, and strict
+schema validation when `jsonschema` is not installed (the offline verifier falls back to a
+required-field check there).
+
+### #53 acceptance criteria to gate map
+
+| Criterion | Gate (fail-closed) |
+|-----------|--------------------|
+| OSS inventory and deterministic CycloneDX 1.5 / SPDX 2.3 | `build_sbom.py`, `check-sbom-inventory-completeness.py`, `test_sbom_determinism_and_evidence.py` |
+| License compliance, compound SPDX expressions | `configs/license-policy.json` via `check-license-policy.py` (CI, `09`, `promote`) |
+| Checksums, provenance, offline evidence | `verify-sbom-evidence.py` (`09`, `release.yml`, `promote`) |
+| SBOM bound to upgrade manifest | `verify-upgrade-bundle.py --sbom-dir` (`sbom_attestation.checksums`, D5) |
+| Upgrade license diff | `promote-upgrade-bundle.sh` runs `diff-upgrade-bundle.py --fail-on-forbidden` against `promoted/`, logs `license_diff` (D4) |
+| Vulnerability to SBOM correlation | `09` runs `correlate-sbom-vulnerabilities.py --fail-on-orphans` when `<bundle>/trivy-report.json` exists (D3); no bundle step produces that report yet |
+| Gate wiring cannot be dropped | `check-sbom-release-gate.py --mutation-verify` (R459) |
 
 ### Attached pip file options (#164)
 

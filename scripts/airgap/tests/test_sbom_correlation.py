@@ -99,6 +99,77 @@ class CorrelationCliTests(unittest.TestCase):
             self.assertEqual(clean.returncode, 0, clean.stderr)
             self.assertEqual(json.loads(clean.stdout)['components'][0]['vulnerabilities'], [])
 
+    def test_orphan_findings_reported_and_fail_closed_with_flag(self):
+        lib = MODULE_PATH.parent
+        sbom = json.loads((lib / 'sample-sbom.cdx.json').read_text())
+        report = json.loads((lib / 'sample-trivy-report.json').read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            (d / 'sbom.json').write_text(json.dumps(sbom))
+            (d / 'report.json').write_text(json.dumps(report))
+            cmd = [sys.executable, str(MODULE_PATH), '--sbom', str(d / 'sbom.json'),
+                   '--trivy-report', str(d / 'report.json'), '--json', '--fail-on-orphans']
+            ok = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(json.loads(ok.stdout)['orphan_findings'], [])
+            # A scan of an artifact the SBOM does not inventory is an orphan, never silently dropped.
+            report_orphan = copy.deepcopy(report)
+            report_orphan['ArtifactName'] = 'docker.io/library/not-in-sbom:9.9'
+            report_orphan['Metadata'] = {'RepoDigests': ['docker.io/library/not-in-sbom@sha256:' + 'c' * 64]}
+            (d / 'report.json').write_text(json.dumps(report_orphan))
+            bad = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 1, bad.stderr)
+            self.assertIn('match no SBOM component', bad.stderr)
+            lenient = subprocess.run(cmd[:-1], capture_output=True, text=True)
+            self.assertEqual(lenient.returncode, 0, lenient.stderr)
+            self.assertTrue(json.loads(lenient.stdout)['orphan_findings'])
+            # An unreadable report is a hard failure too.
+            (d / 'report.json').write_text('{not json')
+            broken = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(broken.returncode, 0)
+
+    def test_spdx_correlation_and_sbom_sha256_recorded(self):
+        lib = MODULE_PATH.parent
+        report = json.loads((lib / 'sample-trivy-report.json').read_text())
+        spdx = {
+            'spdxVersion': 'SPDX-2.3',
+            'name': 'narwhal-airgap-bundle-amd64',
+            'documentNamespace': 'https://dasomel.github.io/narwhal/spdx/test-' + 'a' * 40,
+            'packages': [{
+                'SPDXID': 'SPDXRef-Pkg-1-nginx',
+                'name': 'docker.io/library/nginx',
+                'versionInfo': '1.25.3',
+                'licenseConcluded': 'Apache-2.0',
+                'licenseDeclared': 'Apache-2.0',
+                'checksums': [{
+                    'algorithm': 'SHA256',
+                    'checksumValue': '7f8d6262ad0086c07a3c3e80004d8058223ec7b25bf35b7e28b8a531d0fa4476',
+                }],
+                'externalRefs': [{
+                    'referenceCategory': 'PACKAGE-MANAGER',
+                    'referenceType': 'purl',
+                    'referenceLocator': 'pkg:oci/nginx?repository_url=docker.io/library/nginx&tag=1.25.3',
+                }],
+                'comment': 'commit_sha=' + 'a' * 40 + '; workflow_run_id=12345',
+            }],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            spdx_path = d / 'sbom.spdx.json'
+            report_path = d / 'report.json'
+            spdx_path.write_text(json.dumps(spdx))
+            report_path.write_text(json.dumps(report))
+            res = subprocess.run([
+                sys.executable, str(MODULE_PATH),
+                '--sbom', str(spdx_path),
+                '--trivy-report', str(report_path),
+                '--json',
+            ], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            doc = json.loads(res.stdout)
+            self.assertTrue(doc['sbom_sha256'].startswith('sha256:'))
+            self.assertEqual(len(doc['components'][0]['vulnerabilities']), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

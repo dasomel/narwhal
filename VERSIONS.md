@@ -123,7 +123,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | IDP Portal | 1.1.43 | Custom Next.js developer portal (Next.js 16.4.5). Deployed from `ghcr.io/dasomel/narwhal-portal:1.1.43` (pinned, public GHCR — was in-cluster Kaniko→Harbor `:latest`). Upgrade = bump the tag in `gitops/.../narwhal-portal-k8s.yaml`. In-cluster Kaniko build kept as optional dev tool (`docs/common/developer-kaniko-builds.md`) |
 | Next.js | 16.4.5 | React framework (App Router, standalone output) |
 | NextAuth.js | 5.0.0-beta.30 | OIDC authentication (Keycloak provider) |
-| Valkey (portal) | 8-alpine | Portal-dedicated cache (docker.io/valkey/valkey:8-alpine) |
+| Valkey (portal) | 8.1.12-alpine | Portal-dedicated cache, argocd-redis and the OpenBao snapshot job (docker.io/valkey/valkey:8.1.12-alpine@sha256:c3b7a10e..., pinned tag@digest, R461) |
 | TanStack Query | 5.x | Server state management / polling |
 
 ## Dashboard

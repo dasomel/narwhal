@@ -382,11 +382,11 @@ def check():
         problems.append("openbao-backup.yaml must not ship a ConfigMap/Secret (the operator applies the certificate)")
     # Image: encrypt container is digest-pinned to an image already in the airgap list.
     img = pod["containers"][0]["image"]
-    m_img = re.fullmatch(r"(docker\.io/valkey/valkey:8-alpine)@(sha256:[0-9a-f]{64})", img)
+    m_img = re.fullmatch(r"(docker\.io/valkey/valkey:8\.1\.12-alpine)@(sha256:[0-9a-f]{64})", img)
     images_txt = (ROOT / "scripts/airgap/images.txt").read_text()
     digests = (ROOT / "scripts/airgap/lib/image-digests.tsv").read_text()
     if not m_img:
-        problems.append("encrypt container image must be docker.io/valkey/valkey:8-alpine@sha256:<digest>")
+        problems.append("encrypt container image must be docker.io/valkey/valkey:8.1.12-alpine@sha256:<digest>")
     else:
         if not re.search(rf"^{re.escape(m_img.group(1))}(@sha256:[0-9a-f]{{64}})?$", images_txt, re.M):
             problems.append("encrypt image must already be listed in scripts/airgap/images.txt (no new airgap image)")
@@ -529,9 +529,9 @@ MUTATIONS = (
     (BACKUP, 'optional: false\n', "optional: true\n"),
     (BACKUP, 'command -v openssl >/dev/null 2>&1 || fail "openssl not found in image"', "true"),
     (BACKUP, 'mv "${TMP}" "${DIR}/openbao-${STAMP}.snap.cms"', 'mv "${TMP}" "${DIR}/openbao-${STAMP}.snap"'),
-    (BACKUP, "@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc", ""),
-    (BACKUP, "@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc", "@sha256:1602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a"),
-    (BACKUP, "docker.io/valkey/valkey:8-alpine@", "docker.io/library/redis:8-alpine@"),
+    (BACKUP, "@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7", ""),
+    (BACKUP, "@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7", "@sha256:1602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a"),
+    (BACKUP, "docker.io/valkey/valkey:8.1.12-alpine@", "docker.io/library/redis:8-alpine@"),
     (KEYGEN, "refusing to overwrite", "overwriting"),
     (KEYGEN, 'echo "!!! PRIVATE KEY: ${KEY_OUT}"', 'cat "${KEY_OUT}"'),
     (KEYGEN, '--from-file=recipient.pem="${CERT_OUT}"', '--from-file=recipient.pem="${KEY_OUT}"'),

@@ -10,7 +10,7 @@
 #   - harbor.local.narwhal.internal/library/narwhal-portal:latest — built IN-CLUSTER
 #     by Kaniko; produced, not pulled, so it must not be in a pull-based bundle.
 #   - public.ecr.aws/docker/library/redis:8.2.3-alpine — ArgoCD's upstream install.yaml
-#     pins it, but 13-argocd.sh repoints argocd-redis at docker.io/valkey/valkey:8-alpine.
+#     pins it, but 13-argocd.sh repoints argocd-redis at docker.io/valkey/valkey:8.1.12-alpine.
 #     Redis 8 is tri-licensed RSALv2/SSPLv1/AGPLv3 — source-available, NOT OSI open
 #     source — and this bundle redistributes what it contains (see NOTICE). A --live
 #     regeneration against a cluster built before that change will put it back; drop it.
@@ -51,7 +51,7 @@ docker.io/library/busybox:1.36
 docker.io/library/busybox:1.38.0
 docker.io/library/registry:2
 docker.io/otwld/velero-ui:0.10.1
-docker.io/valkey/valkey:8-alpine
+docker.io/valkey/valkey:8.1.12-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
 docker.io/velero/velero:v1.18.1
 gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
 ghcr.io/aquasecurity/node-collector:0.3.1
@@ -73,7 +73,7 @@ ghcr.io/dexidp/dex:v2.45.0
 ghcr.io/grafana/alloy-operator:1.10.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
 ghcr.io/kube-vip/kube-vip:v1.1.2
-kong:3.9
+kong:3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e
 mirror.gcr.io/aquasec/trivy-operator:0.36.1
 mirror.gcr.io/aquasec/trivy:0.76.1
 mirror.gcr.io/chrislusf/seaweedfs:4.40

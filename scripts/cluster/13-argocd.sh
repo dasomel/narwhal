@@ -96,7 +96,7 @@ done
 #     added further down therefore resolves the binary at runtime instead of
 #     hardcoding either name.
 echo "Repointing argocd-redis at Valkey (BSD-3-Clause) instead of Redis 8..."
-kubectl set image deployment/argocd-redis redis=docker.io/valkey/valkey:8-alpine -n devtools
+kubectl set image deployment/argocd-redis redis=docker.io/valkey/valkey:8.1.12-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7 -n devtools
 
 
 # AppProjects — the deployment boundary, created BEFORE any Application exists.

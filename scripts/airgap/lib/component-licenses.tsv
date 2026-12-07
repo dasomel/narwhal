@@ -77,6 +77,12 @@ ghcr.io/jkroepke/kube-webhook-certgen	jkroepke/kube-webhook-certgen	Apache-2.0
 ghcr.io/kube-vip/kube-vip	kube-vip/kube-vip	Apache-2.0	
 ghcr.io/kyverno/readiness-checker	kyverno/kyverno	Apache-2.0	
 ghcr.io/postfinance/kubelet-csr-approver	postfinance/kubelet-csr-approver	MIT	gh api repos/postfinance/kubelet-csr-approver/license -> MIT (LICENSE, 2026-11-26); some source files carry Apache-2.0 headers
+helm/apisix-ingress-controller@0.14.1	apache/apisix-helm-chart	Apache-2.0	Chart source apache/apisix-helm-chart; gh api repos/apache/apisix-helm-chart/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/cilium@1.19.4	cilium/cilium	Apache-2.0	Chart lives in cilium/cilium install/kubernetes/cilium; gh api repos/cilium/cilium/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/cloudnative-pg@0.28.3	cloudnative-pg/charts	Apache-2.0	gh api repos/cloudnative-pg/charts/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/csi-driver-nfs@4.13.2	kubernetes-csi/csi-driver-nfs	Apache-2.0	Chart lives in kubernetes-csi/csi-driver-nfs charts/; gh api repos/kubernetes-csi/csi-driver-nfs/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/gitea@12.6.0	gitea/helm-gitea	MIT	Chart source gitea.com/gitea/helm-gitea (not on GitHub, so no gh API); upstream LICENSE read directly: MIT License, Copyright The Gitea Authors (2026-12-07)
+helm/nfs-quota-agent@0.0.0-main	dasomel/nfs-quota-agent	Apache-2.0	Chart packaged from dasomel/nfs-quota-agent source tarball (07-save-binaries.sh); gh api repos/dasomel/nfs-quota-agent/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/kubelet-csr-approver@1.2.16	postfinance/kubelet-csr-approver	MIT	Upstream source declared in Chart.yaml; gh api repos/postfinance/kubelet-csr-approver/license -> MIT (LICENSE, 2026-11-26); some source files carry Apache-2.0 headers
 kong	Kong/kong	Apache-2.0	
 mirror.gcr.io/aquasec/trivy	aquasecurity/trivy	Apache-2.0	
@@ -134,3 +140,10 @@ registry.k8s.io/sig-storage/csi-snapshotter	kubernetes-csi/external-snapshotter	
 registry.k8s.io/sig-storage/livenessprobe	kubernetes-csi/livenessprobe	Apache-2.0	
 registry.k8s.io/sig-storage/nfsplugin	kubernetes-csi/csi-driver-nfs	Apache-2.0	
 velero/velero-plugin-for-aws	vmware-tanzu/velero-plugin-for-aws	Apache-2.0	
+helm/kubernetes-dashboard@7.14.0	kubernetes/dashboard	Apache-2.0	Vendored under gitops/charts/kubernetes-dashboard (D14); gh api repos/kubernetes/dashboard/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/kong@2.52.0	Kong/charts	Apache-2.0	Vendored subchart of kubernetes-dashboard, enabled (D14); gh api repos/Kong/charts/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/postgresql@11.9.13	bitnami/charts	Apache-2.0	Vendored subchart of kong, Chart.yaml sources bitnami (D14); gh api repos/bitnami/charts/license -> NOASSERTION, so LICENSE.md read directly: SPDX-License-Identifier: APACHE-2.0, and the vendored README carries the Apache-2.0 header (2026-12-07)
+helm/common@2.0.4	bitnami/charts	Apache-2.0	Vendored library subchart of bitnami postgresql (D14); same bitnami/charts LICENSE.md as postgresql@11.9.13: SPDX-License-Identifier: APACHE-2.0 (2026-12-07)
+helm/ingress-nginx@4.13.3	kubernetes/ingress-nginx	Apache-2.0	Vendored subchart of kubernetes-dashboard, disabled by default (D14); gh api repos/kubernetes/ingress-nginx/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/cert-manager@v1.19.1	cert-manager/cert-manager	Apache-2.0	Vendored subchart of kubernetes-dashboard, disabled by default (D14); gh api repos/cert-manager/cert-manager/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/metrics-server@3.13.0	kubernetes-sigs/metrics-server	Apache-2.0	Vendored subchart of kubernetes-dashboard, disabled by default (D14); gh api repos/kubernetes-sigs/metrics-server/license -> Apache-2.0 (LICENSE, 2026-12-07)

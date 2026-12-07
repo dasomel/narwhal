@@ -40,6 +40,16 @@
       "type": ["string", "null"],
       "description": "Reference path or URI to the underlying CycloneDX SBOM document"
     },
+    "sbom_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the evaluated SBOM document"
+    },
+    "orphan_findings": {
+      "type": "array",
+      "description": "Vulnerability findings that matched no SBOM component (D3); a gate fails on any with --fail-on-orphans",
+      "items": {"type": "object"}
+    },
     "components": {
       "type": "array",
       "minItems": 1,

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Verify upgrade bundle manifest schema and metadata policy compliance (narwhal#45).
+"""Verify upgrade bundle manifest schema and metadata policy compliance (narwhal#45, narwhal#53).
 
 Validates an offline upgrade bundle manifest against:
 1. JSON Schema (schemas/upgrade-bundle-1.0.schema.json)
-2. License policy (bans source-available licenses like RSALv2/SSPLv1)
+2. Canonical license policy (configs/license-policy.json via check-license-policy.py)
 3. Integrity rules (digest syntax, version pinning, dependency references)
 """
 import argparse
 import datetime
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -18,13 +19,14 @@ from typing import Any
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SCHEMA = REPOSITORY_ROOT / "schemas" / "upgrade-bundle-1.0.schema.json"
 DEFAULT_MANIFEST = REPOSITORY_ROOT / "scripts" / "airgap" / "lib" / "upgrade-bundle-v1.1.0.json"
+DEFAULT_POLICY = REPOSITORY_ROOT / "configs" / "license-policy.json"
 
 # D1: Promotion and inventory share the reviewed license policy. Cost: the
 # checker travels with this verifier; escape hatch: distribute the lib directory
-# together instead of copying this entrypoint and inventing another allowlist.
+# and configs/license-policy.json together instead of inventing another allowlist.
 LICENSE_POLICY = run_path(str(Path(__file__).with_name("check-license-policy.py")))
-ALLOWED_LICENSES = LICENSE_POLICY["ALLOWED"]
-FORBIDDEN_LICENSES = LICENSE_POLICY["FORBIDDEN"]
+LOAD_POLICY = LICENSE_POLICY["load_policy"]
+EVALUATE_LICENSE = LICENSE_POLICY["evaluate_license"]
 
 
 def read_json(path: Path, label: str) -> Any:
@@ -58,7 +60,17 @@ def validate_schema(manifest: dict, schema: dict) -> list[str]:
     return errors
 
 
-def validate_metadata(manifest: dict) -> list[str]:
+def _artifact_policy_kind(artifact_type: Any) -> str:
+    if artifact_type == "container_image":
+        return "image"
+    if artifact_type == "helm_chart":
+        return "chart"
+    if artifact_type in ("operator_package", "k8s_manifest"):
+        return "binary"
+    return "package"
+
+
+def validate_metadata(manifest: dict, policy: dict | None = None) -> list[str]:
     errors: list[str] = []
     artifacts = manifest.get("artifacts", [])
     if not isinstance(artifacts, list):
@@ -97,17 +109,15 @@ def validate_metadata(manifest: dict) -> list[str]:
             errors.append(f"Artifact '{name}' requires an exact SHA-256 or SHA-512 digest")
 
         raw_license = art.get("license", "")
-        if not isinstance(raw_license, str):
-            errors.append(f"Artifact '{name}' license must be a string")
-            continue
-        lic = raw_license.strip()
-
-        if not lic:
-            errors.append(f"Artifact '{name}' has a blank license")
-        elif lic in FORBIDDEN_LICENSES:
-            errors.append(f"Artifact '{name}' uses forbidden license '{lic}'")
-        elif lic not in ALLOWED_LICENSES:
-            errors.append(f"Artifact '{name}' license '{lic}' needs review in check-license-policy.py")
+        kind = _artifact_policy_kind(art.get("artifact_type"))
+        status, msg = EVALUATE_LICENSE(
+            raw_license,
+            artifact_kind=kind,
+            artifact_name=name,
+            policy=policy,
+        )
+        if status not in ("allowed", "approved_exception"):
+            errors.append(f"Artifact '{name}' {msg}")
 
         # Dependency check: all declared dependencies must exist in the bundle
         for dep in art.get("dependencies", []):
@@ -156,15 +166,59 @@ def validate_freshness(manifest: dict, now: datetime.datetime, max_age_days: flo
     return errors
 
 
-def verify_bundle(manifest_path: Path, schema_path: Path, now: datetime.datetime, max_age_days: float | None) -> int:
+SBOM_FILES = ("sbom.cdx.json", "sbom.spdx.json")
+
+
+def validate_sbom_binding(manifest: dict[str, Any], sbom_dir: Path) -> list[str]:
+    """Bind the manifest's sbom_attestation artifact to the staged SBOM bytes.
+
+    D5 (narwhal#53): the manifest only carried an unverifiable sbom digest, so a swapped
+    SBOM passed with a valid manifest. With --sbom-dir, an sbom_attestation artifact must
+    list `checksums` {file: sha256 hex} for BOTH SBOMs and each must equal the bytes on
+    disk. Opt-in so manifests without SBOMs stay valid (backward compatible); promote
+    passes it whenever SBOMs are staged or --require-sbom. Escape hatch: regenerate the
+    manifest checksums from the SBOMs that actually ship.
+    """
+    attestations = [a for a in manifest.get("artifacts", []) if isinstance(a, dict) and a.get("artifact_type") == "sbom_attestation"]
+    if not attestations:
+        return ["no sbom_attestation artifact in manifest to bind the staged SBOMs to"]
+    errors: list[str] = []
+    for name in SBOM_FILES:
+        path = sbom_dir / name
+        expected = {str((a.get("checksums") or {}).get(name)).removeprefix("sha256:") for a in attestations if (a.get("checksums") or {}).get(name)}
+        if not expected:
+            errors.append(f"sbom_attestation.checksums lacks an entry for {name}")
+        elif not path.is_file():
+            errors.append(f"{name} is listed in the manifest but missing from {sbom_dir}")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() not in expected:
+            errors.append(f"{name} sha256 does not match the sbom_attestation checksum in the manifest")
+    return errors
+
+
+def verify_bundle(
+    manifest_path: Path,
+    schema_path: Path,
+    now: datetime.datetime,
+    max_age_days: float | None,
+    policy_path: Path = DEFAULT_POLICY,
+    sbom_dir: Path | None = None,
+) -> int:
+    try:
+        policy = LOAD_POLICY(policy_path)
+    except Exception as exc:
+        print(f"ERROR: failed to load license policy: {exc}", file=sys.stderr)
+        return 1
+
     schema_doc = read_json(schema_path, "schema")
     manifest_doc = read_json(manifest_path, "manifest")
 
     schema_errs = validate_schema(manifest_doc, schema_doc)
-    meta_errs = validate_metadata(manifest_doc)
+    meta_errs = validate_metadata(manifest_doc, policy=policy)
     fresh_errs = validate_freshness(manifest_doc, now, max_age_days)
 
-    all_errs = schema_errs + meta_errs + fresh_errs
+    sbom_errs = validate_sbom_binding(manifest_doc, sbom_dir) if sbom_dir is not None else []
+
+    all_errs = schema_errs + meta_errs + fresh_errs + sbom_errs
     if all_errs:
         for err in all_errs:
             print(f"ERROR: {err}", file=sys.stderr)
@@ -174,7 +228,7 @@ def verify_bundle(manifest_path: Path, schema_path: Path, now: datetime.datetime
     print(
         f"OK: {manifest_path.name} conforms to schema {schema_path.name} "
         f"(bundle_id: {manifest_doc.get('bundle_id')}, stage: {manifest_doc.get('promotion_stage')}, "
-        f"artifacts: {len(manifest_doc.get('artifacts', []))})"
+        f"artifacts: {len(manifest_doc.get('artifacts', []))}, policy: v{policy['policy_version']})"
     )
     return 0
 
@@ -183,7 +237,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Verify upgrade bundle manifest compliance")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST, help="Path to upgrade bundle manifest JSON")
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA, help="Path to JSON Schema file")
+    parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY, help="Path to configs/license-policy.json")
     parser.add_argument("--max-age-days", type=float, default=None, help="Reject bundles whose created_at is older than this")
+    parser.add_argument("--sbom-dir", type=Path, default=None, help="Directory holding sbom.cdx.json/sbom.spdx.json to bind to the manifest's sbom_attestation checksums")
     parser.add_argument("--now", default=None, help="RFC 3339 clock override for offline replay")
     args = parser.parse_args()
 
@@ -197,7 +253,7 @@ def main() -> int:
         # Also rejects nan/inf; huge values overflow timedelta (OverflowError traceback).
         print(f"ERROR: --max-age-days must be a finite number in (0, {MAX_AGE_CEILING_DAYS}]", file=sys.stderr)
         return 2
-    return verify_bundle(args.manifest, args.schema, now, args.max_age_days)
+    return verify_bundle(args.manifest, args.schema, now, args.max_age_days, policy_path=args.policy, sbom_dir=args.sbom_dir)
 
 
 if __name__ == "__main__":

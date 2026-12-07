@@ -28,8 +28,24 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # `apt-get install shellcheck` took whatever the runner image's mirror served: no
+      # version pin, and trust rested on the APT signature alone (#164). Same shape as the
+      # yq/kubeconform installs: pinned release, digest verified before extraction.
+      # v0.11.0 rather than the newest (v0.12.0, published 2026-12-03): the cooling
+      # window in docs/common/supply-chain-policy.md is seven days. R460 guards this step.
       - name: Install shellcheck
-        run: sudo apt-get install -y shellcheck
+        env:
+          SHELLCHECK_VERSION: v0.11.0
+          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  /tmp/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/shellcheck.tar.xz -C /tmp "shellcheck-${SHELLCHECK_VERSION}/shellcheck"
+          sudo install -m 0755 "/tmp/shellcheck-${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck
+          # The runner image ships /usr/bin/shellcheck; fail unless PATH resolves to the pin.
+          shellcheck --version | grep -Fx "version: ${SHELLCHECK_VERSION#v}"
 
       - name: Run shellcheck on all scripts
         run: |

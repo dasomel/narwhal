@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""R461 (#955, D-955-PIN): floating image tags must not drive the weekly digest-drift gate.
+
+kong:3.9 and docker.io/valkey/valkey:8-alpine are floating tags: every upstream rebuild moved
+their digest, image-digest-drift failed three weeks running, and ArgoCD saw no manifest diff
+when it happened. Even patch tags are rebuilt upstream (kong 3.9.5, valkey 8.1.12 both got a
+new digest after being accepted), so the fix is a patch tag plus an index digest in every
+deployed reference, with a frozen `manifest-pin` row in image-digests.tsv.
+
+Checks: images.txt has no floating tag outside a reasoned allowlist; kong and valkey are
+patch-tag@digest pinned and agree with image-digests.tsv (source manifest-pin); every deployed
+reference (dashboard values, portal valkey, argocd-redis, OpenBao snapshot job) carries the
+same pin; the refresh script treats manifest-pin as frozen. --mutation-verify proves each
+rule fires.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+F = {
+    "images": "scripts/airgap/images.txt",
+    "tsv": "scripts/airgap/lib/image-digests.tsv",
+    "refresh": "scripts/airgap/lib/refresh-image-digests.sh",
+    "dash": "gitops/charts/narwhal-apps/templates/kubernetes-dashboard.yaml",
+    "portal": "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+    "argocd": "scripts/cluster/13-argocd.sh",
+    "backup": "gitops/resources/openbao-backup.yaml",
+}
+# Release-line tags that existed before #955. Each stays gated by its `crane digest` tsv row;
+# tightening them to patch tags + digests is a separate change (one image family per PR).
+LEGACY_LINE_TAGS = {
+    "busybox:1.28": "pre-#955 release-line tag, drift still gated by its crane-digest row",
+    "chrislusf/seaweedfs:4.34": "SeaweedFS releases are major.minor only, so this is the full version",
+    "mirror.gcr.io/chrislusf/seaweedfs:4.40": "SeaweedFS releases are major.minor only, so this is the full version",
+    "docker.io/library/busybox:1.36": "pre-#955 release-line tag, drift still gated by its crane-digest row",
+    "docker.io/library/registry:2": "pre-#955 major-line tag, drift still gated by its crane-digest row",
+    "ghcr.io/cloudnative-pg/postgresql:18": "pre-#955 major-line tag, drift still gated by its crane-digest row",
+}
+# A tag is pinned-enough only when it is a full x.y.z release (optionally v-prefixed, with a
+# suffix such as -alpine); anything else (`3.9`, `8`, `stable`, `alpine`, `lts`, `edge`,
+# `latest`, no tag) is floating and needs a digest or an allowlist reason.
+FULL_VERSION = re.compile(r"^v?\d+\.\d+\.\d+([-.][A-Za-z0-9.]+)*$")
+DIGEST = r"sha256:[0-9a-f]{64}"
+PINS = {  # images.txt ref -> (tsv ref, pinned-in text)
+    "kong": ("kong", "3.9.5"),
+    "valkey": ("docker.io/valkey/valkey", "8.1.12-alpine"),
+}
+
+
+def load():
+    return {k: (ROOT / v).read_text() for k, v in F.items()}
+
+
+def check(t):
+    p = []
+    refs = [l.strip() for l in t["images"].splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    for r in refs:
+        bare = re.sub(rf"@{DIGEST}$", "", r)
+        tag = bare.rsplit(":", 1)[1] if ":" in bare.rsplit("/", 1)[-1] else ""
+        if not FULL_VERSION.match(tag) and bare not in LEGACY_LINE_TAGS \
+                and not re.search(rf"@{DIGEST}$", r):
+            p.append(f"[A] images.txt floating tag without digest or allowlist reason: {r}")
+    bare_refs = {re.sub(rf"@{DIGEST}$", "", r) for r in refs}
+    for stale in sorted(set(LEGACY_LINE_TAGS) - bare_refs):
+        p.append(f"[G] LEGACY_LINE_TAGS entry no longer in images.txt, remove it: {stale}")
+    tsv = {}
+    for l in t["tsv"].splitlines():
+        if l and not l.startswith("#"):
+            c = l.split("\t")
+            tsv[c[0]] = c
+    digests = {}
+    for name, (repo, tag) in PINS.items():
+        want = [r for r in refs if r.startswith(f"{repo}:")]
+        if len(want) != 1 or not re.fullmatch(rf"{re.escape(repo)}:{re.escape(tag)}@({DIGEST})", want[0]):
+            p.append(f"[B] images.txt must list exactly {repo}:{tag}@sha256:<digest> for {name}, found {want}")
+            continue
+        digest = want[0].split("@", 1)[1]
+        digests[name] = digest
+        row = tsv.get(f"{repo}:{tag}")
+        if not row or len(row) != 4 or row[1] != digest or row[3] != "manifest-pin":
+            p.append(f"[C] image-digests.tsv row {repo}:{tag} must carry {digest} with source manifest-pin, found {row}")
+        if any(k.startswith(f"{repo}:") and k != f"{repo}:{tag}" for k in tsv):
+            p.append(f"[C] image-digests.tsv still has a stale {repo} row")
+    d = digests.get("kong")
+    if not re.search(r'^\s*repository: kong$', t["dash"], re.M):
+        p.append("[D] kubernetes-dashboard.yaml kong.image.repository must be the Docker Hub-resolved `kong` (matches images.txt kong:3.9.5)")
+    if d and not re.search(rf'tag: "3\.9\.5@{d}"', t["dash"]):
+        p.append("[D] kubernetes-dashboard.yaml kong.image.tag must be 3.9.5@<images.txt digest>")
+    if 'effectiveSemver: "3.9.5"' not in t["dash"]:
+        p.append("[D] kubernetes-dashboard.yaml kong.image.effectiveSemver must be 3.9.5 (the digest suffix breaks the chart's semver gate)")
+    d = digests.get("valkey")
+    for key in ("portal", "argocd", "backup"):
+        code = "\n".join(l for l in t[key].splitlines() if not l.lstrip().startswith("#"))
+        used = re.findall(r"docker\.io/valkey/valkey:[^\s\"'`]+", code)
+        if not used or (d and any(r != f"docker.io/valkey/valkey:8.1.12-alpine@{d}" for r in used)):
+            p.append(f"[E] {F[key]} valkey reference must be docker.io/valkey/valkey:8.1.12-alpine@<images.txt digest>, found {used}")
+    p += frozen_behavior(t["refresh"])
+    return p
+
+
+FAKE_CRANE = """#!/bin/sh
+# offline stand-in: `digest` always reports a moved tag, `manifest` honours FAKE_MANIFEST_RC
+case "$1" in
+  digest) echo sha256:%s ;;
+  manifest) exit "${FAKE_MANIFEST_RC:-0}" ;;
+esac
+"""
+
+
+def frozen_behavior(refresh_text):
+    """[F] Run the refresh script offline against a fake crane: a manifest-pin/portal-pin row must
+    survive a moved tag (rc 0, row kept, ::warning:: only under GITHUB_ACTIONS) and a vanished
+    frozen manifest must fail."""
+    problems = []
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        lib = td / "airgap" / "lib"
+        lib.mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/airgap/lib/image-classes.sh", lib / "image-classes.sh")
+        (lib / "refresh-image-digests.sh").write_text(refresh_text)
+        old, new = "a" * 64, "b" * 64
+        (td / "airgap" / "images.txt").write_text(f"kong:3.9.5@sha256:{old}\nfoo/bar:1.0.0\n")
+        tsv = f"kong:3.9.5\tsha256:{old}\t2026-01-01T00:00:00Z\tmanifest-pin\n"
+        tsv += f"foo/bar:1.0.0\tsha256:{old}\t2026-01-01T00:00:00Z\tportal-pin\n"
+        (lib / "image-digests.tsv").write_text(tsv)
+        bindir = td / "bin"
+        bindir.mkdir()
+        (bindir / "crane").write_text(FAKE_CRANE % new)
+        (bindir / "crane").chmod(0o755)
+
+        def run(extra_env, args=()):
+            env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", **extra_env}
+            if "GITHUB_ACTIONS" not in extra_env:
+                env.pop("GITHUB_ACTIONS", None)
+            return subprocess.run(["bash", str(lib / "refresh-image-digests.sh"), *args],
+                                  capture_output=True, text=True, env=env, timeout=60)
+
+        r = run({})  # regenerate: frozen rows must keep the old digest although the tag moved
+        out = (lib / "image-digests.tsv").read_text()
+        if r.returncode != 0 or out.count(f"sha256:{old}") != 2 or new in out:
+            problems.append(f"[F] refresh must keep frozen pin rows when the tag moved (rc {r.returncode}): {r.stderr[-200:]}")
+        if "::warning" in r.stderr:
+            problems.append("[F] refresh script must emit ::warning:: only under GITHUB_ACTIONS")
+        r = run({"GITHUB_ACTIONS": "true"}, ("--check",))
+        if r.returncode != 0 or r.stderr.count("::warning") != 2:
+            problems.append(f"[F] under GITHUB_ACTIONS a moved frozen tag must give rc 0 and one ::warning:: per frozen row (rc {r.returncode}, warnings {r.stderr.count('::warning')})")
+        r = run({"FAKE_MANIFEST_RC": "1"})
+        if r.returncode == 0:
+            problems.append("[F] refresh script must fail when a frozen manifest no longer exists upstream")
+    return problems
+
+
+MUTATIONS = (
+    ("images", "kong:3.9.5@", "kong:3.9@"),
+    ("images", "\nkong:3.9.5@sha256:", "\nkong:3.9\n#"),
+    ("images", "docker.io/valkey/valkey:8.1.12-alpine@", "docker.io/valkey/valkey:8-alpine\n#"),
+    ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nredis:7\n"),
+    ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nexample/app:latest\n"),
+    ("tsv", "kong:3.9.5\t", "kong:3.9\t"),
+    ("tsv", "\tmanifest-pin\n", "\tcrane digest\n"),
+    ("tsv", "sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e\t", "sha256:" + "0" * 64 + "\t"),
+    ("tsv", "docker.io/valkey/valkey:8.1.12-alpine\t", "docker.io/valkey/valkey:8-alpine\t"),
+    ("dash", 'tag: "3.9.5@', 'tag: "3.9@'),
+    ("dash", 'effectiveSemver: "3.9.5"', 'effectiveSemver: ""'),
+    ("portal", "valkey:8.1.12-alpine@sha256:", "valkey:8-alpine#"),
+    ("portal", "valkey:8.1.12-alpine@sha256:c3b7", "valkey:8.1.12-alpine@sha256:d3b7"),
+    ("argocd", "valkey:8.1.12-alpine@sha256:", "valkey:8-alpine#"),
+    ("backup", "image: docker.io/valkey/valkey:8.1.12-alpine@sha256:", "image: docker.io/valkey/valkey:8-alpine@sha256:"),
+    ("refresh", "(portal|manifest)-pin$/ {print $4}", "portal-pin$/ {print $4}"),
+    ("refresh", "(portal|manifest)-pin$/ {print $2}", "portal-pin$/ {print $2}"),
+    ("refresh", '[ "${GITHUB_ACTIONS:-}" = "true" ]', "false"),
+    ("refresh", "fail=1\n      continue\n    fi\n    if current_digest", "continue\n    fi\n    if current_digest"),
+    ("images", "\nbusybox:1.28\n", "\n"),  # [G] stale allowlist entry
+    ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nnginx:stable\n"),
+    ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nexample/app:alpine\n"),
+    ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nexample/app:1.2\n"),
+    ("dash", "repository: kong\n", "repository: kong-gateway\n"),
+)
+
+
+def mutation_verify():
+    survivors = []
+    base = load()
+    for key, old, new in MUTATIONS:
+        if old not in base[key]:
+            survivors.append(f"mutation target not found in {F[key]}: {old!r}")
+            continue
+        t = dict(base)
+        t[key] = base[key].replace(old, new)
+        if not check(t):
+            survivors.append(f"mutation survived in {F[key]}: {old!r} -> {new!r}")
+    return survivors
+
+
+if __name__ == "__main__":
+    found = check(load())
+    if "--mutation-verify" in sys.argv:
+        found += mutation_verify()
+    for line in found:
+        print(line, file=sys.stderr)
+    if not found:
+        print(f"R461 ok ({len(MUTATIONS)} mutations rejected)" if "--mutation-verify" in sys.argv else "R461 ok")
+    sys.exit(1 if found else 0)

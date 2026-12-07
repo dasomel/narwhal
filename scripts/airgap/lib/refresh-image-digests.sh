@@ -69,19 +69,27 @@ while IFS= read -r img; do
   case "${img}" in \#*) continue ;; esac
 
   image_ref="${img%@sha256:*}"
-  frozen_row=$(awk -F '\t' -v ref="${image_ref}" '$1 == ref && $4 ~ /^portal-pin$/ {print $2}' "${MAP}")
+  # D-955-PIN: `manifest-pin` rows (kong, valkey) are frozen like portal pins: a deployed
+  # manifest pins `tag@digest`, so a registry re-push of the patch tag does not change what
+  # runs and must not fail the weekly gate. Bumping the pin is a deliberate edit.
+  frozen_src=$(awk -F '\t' -v ref="${image_ref}" '$1 == ref && $4 ~ /^(portal|manifest)-pin$/ {print $4}' "${MAP}")
+  frozen_row=$(awk -F '\t' -v ref="${image_ref}" '$1 == ref && $4 ~ /^(portal|manifest)-pin$/ {print $2}' "${MAP}")
   if [ -n "${frozen_row}" ]; then
-    # D1: keep the reviewed portal pin, but prove it still exists upstream. A moved
-    # tag is informational; a missing frozen manifest is a broken portal contract.
+    # D1: keep the reviewed pin, but prove it still exists upstream. A moved
+    # tag is informational; a missing frozen manifest is a broken pin contract.
     if ! crane manifest "${image_ref}@${frozen_row}" >/dev/null 2>&1; then
-      echo "ERROR: frozen portal pin no longer exists upstream: ${image_ref}@${frozen_row}" >&2
+      echo "ERROR: frozen ${frozen_src} no longer exists upstream: ${image_ref}@${frozen_row}" >&2
       fail=1
       continue
     fi
     if current_digest="$(resolve_digest "${image_ref}")" && [ "${current_digest}" != "${frozen_row}" ]; then
-      echo "INFO: ${image_ref} tag now points to ${current_digest}; retaining portal pin ${frozen_row}" >&2
+      echo "INFO: ${image_ref} tag now points to ${current_digest}; retaining ${frozen_src} ${frozen_row}" >&2
+      # Visible on the Actions run summary; rc stays 0 (a rebuilt tag is a signal, not a failure).
+      if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+        echo "::warning title=frozen image tag moved::${image_ref} now points to ${current_digest}; ${frozen_src} still pins ${frozen_row}. Review the upstream rebuild and bump the pin deliberately." >&2
+      fi
     fi
-    printf '%s\t%s\t%s\tportal-pin\n' "${image_ref}" "${frozen_row}" "${resolved_at}" >> "${TMP_ROWS}"
+    printf '%s\t%s\t%s\t%s\n' "${image_ref}" "${frozen_row}" "${resolved_at}" "${frozen_src}" >> "${TMP_ROWS}"
     continue
   fi
 
@@ -108,14 +116,22 @@ if [ "${fail}" -eq 1 ]; then
 fi
 
 cat << 'EOF' > "${TMP_OUT}"
-# image_ref -> upstream index digest -> resolution timestamp -> source (crane digest or portal-pin).
+# image_ref -> upstream index digest -> resolution timestamp -> source (crane digest, portal-pin or manifest-pin).
 #
 # WHY THIS FILE EXISTS: a container tag is a mutable pointer — the registry lets
 # `v1.2.3` be re-pushed to point at different bytes with no visible change in
 # images.txt. This table pins each tag digest. Ordinary rows track upstream drift;
 # portal-pin rows are deliberately frozen to the digest consumed by narwhal-portal
 # and are skipped by the drift check, so upstream re-publishing the same tag does
-# not move the bundle.
+# not move the bundle. manifest-pin rows (D-955-PIN) are frozen the same way for
+# images whose deployed manifest pins `<patch tag>@<digest>` (kong, valkey): even
+# patch tags are rebuilt upstream, so a floating or tag-only ref made the weekly
+# gate fail repeatedly (#955). Bump a manifest-pin by editing every deployed
+# manifest, images.txt, this row, the R461 PINS and MUTATIONS literals in
+# scripts/test/lib/check-image-pin-policy.py and, for valkey, the regex and MUTATIONS in
+# check-openbao-snapshot-backup.py together (R461 enforces the agreement). A frozen row does
+# NOT pick up an upstream security rebuild of the same tag: the refresh script warns when
+# the tag moved, and the bump is a deliberate edit.
 #
 # index_digest is what the registry returns for `<image_ref>` with NO arch override
 # (`crane digest <ref>`, equivalently `skopeo inspect --raw docker://<ref> | sha256sum`)

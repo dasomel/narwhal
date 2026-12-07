@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-pin-shellcheck-164-20261208",
+  "task": "Replace the unpinned `apt-get install shellcheck` in lint.yml with a pinned release binary verified by sha256 (same shape as yq/kubeconform), and pin the invariant as R460.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-pin-shellcheck-164.json",
+      ".github/workflows/lint.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/test/lib/check-ci-shellcheck-pin.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "lint.yml shellcheck job now downloads shellcheck v0.11.0 linux.x86_64 tarball to a file, runs sha256sum -c against SHELLCHECK_SHA256, then extracts and installs; added R460 (scripts/test/lib/check-ci-shellcheck-pin.py) registered in regression-check-kakao.sh; updated supply-chain-policy.md (open-gap text, tool table), lessons-log and both changelogs. Not touched: other workflows, scripts/**/*.sh, helm/yq/kubeconform/crane pins, automated cooling gate for manual binaries."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured on origin/main 14b6790b: the only apt install in .github/workflows is lint.yml:32 `sudo apt-get install -y shellcheck` (grep over all workflows). Latest upstream release v0.12.0 was published 2026-12-03T04:47:02Z (5 days before 2026-12-08), so the 7-day cooling window selects v0.11.0 (2025-08-04)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "sha256 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 for shellcheck-v0.11.0.linux.x86_64.tar.xz was computed locally with shasum -a 256 on a fresh download and equals the digest the GitHub releases API reports for that asset. R460 requires an exact vX.Y.Z pin, a 64-hex digest, set -euo pipefail, a file download (no curl pipe) from the versioned koalaman/shellcheck release URL, and download then sha256sum -c then extract order; it also requires the installed `shellcheck --version` to report the pin, the sha256sum -c target to equal the downloaded file, no `|| true`/set +e in the step, no /usr/bin/shellcheck, and fails on apt/apt-get/aptitude/dpkg -i/snap install in any workflow (comment lines ignored, line continuations joined; empty APT_ALLOWLIST with mandatory reasons)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R460 standalone with 19 mutations, 2 negatives and an empty-reason allowlist check, actionlint on lint.yml, mutable-input guard, markdownlint on changed docs, shellcheck v0.11.0 (macOS aarch64 build) over scripts/**/*.sh at --severity=warning, make validate. make lint reports the same 8 pre-existing yamllint line-length errors with and without this change. Full make test left to orchestrator; a run on a real GitHub runner is not verified here.",
+      "evidence": [
+        "test:python3 -I scripts/test/lib/check-ci-shellcheck-pin.py --mutation-verify -> PASS: R460 shellcheck pinned release + sha256 verified before extract + 19 mutations rejected + 2 negatives accepted + empty-reason allowlist rejected",
+        "lint:find scripts/ -name '*.sh' -print0 | xargs -0 shellcheck --severity=warning (v0.11.0) -> rc 0, no output",
+        "lint:actionlint .github/workflows/lint.yml -> rc 0, no output",
+        "ci:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> Mutable-input guard passed for 20 file(s)",
+        "lint:python3 scripts/ci/markdownlint-changed.py --base origin/main -> No markdownlint violations on added/modified active-documentation lines",
+        "lint:make lint yamllint line-length errors -> 8 with the change, 8 without (pre-existing)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "CI shellcheck is a pinned, sha256-verified release binary and R460 guards it; the automated cooling gate for manually installed binaries and a real-runner run remain open in #164."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within PR scope; other #164 items remain open."
+    }
+  ]
+}

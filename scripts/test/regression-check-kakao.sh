@@ -3705,6 +3705,9 @@ PYEOF'
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
   check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
+  # R460 (#164): CI installs shellcheck as a pinned release binary verified by sha256 (no apt, no unverified download).
+  check R460 "CI shellcheck is a pinned release binary with sha256 verified before extraction, installed version asserted, no apt/aptitude/dpkg/snap install in workflows; 19 mutations rejected (#164)" \
+    python3 scripts/test/lib/check-ci-shellcheck-pin.py --mutation-verify
   # R453 (#164): every workflow job starts with step-security/harden-runner (audit mode in phase 1); the portal block jobs stay block.
   check R453 "Every workflow job starts with SHA-pinned harden-runner (audit or block), portal block jobs stay block with pinned allowed-endpoints, no if/continue-on-error/timeout 0 on the step, one pin SHA, exemptions are uses-only callers plus the R379-restricted portal sign job (named guarding check, no harden-runner step); 20 mutations rejected (#164)" \
     python3 scripts/test/lib/check-runner-egress.py --mutation-verify

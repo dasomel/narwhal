@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-sbom-gate-followups-953-20261208",
+  "task": "Close the five #953 follow-ups to the #53 SBOM/license gate: first-party charts validated and located by path, tgz rejection, recorded unused exceptions verified, package exceptions require name@version.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-sbom-gate-followups-953.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "schemas/sbom-evidence-1.0.schema.json",
+      "scripts/airgap/lib/check-license-policy.py",
+      "scripts/airgap/lib/vendored_charts.py",
+      "scripts/airgap/lib/verify-sbom-evidence.py",
+      "scripts/airgap/tests/test_license_policy.py",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py",
+      "scripts/airgap/tests/test_vendored_charts.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed vendored_charts.py, verify-sbom-evidence.py, check-license-policy.py, the evidence schema, their unit tests, supply-chain-policy.md (D22), lessons-log and CHANGELOGs. Left untouched: bundle reverse check (N6 reverse), promote-time verification (N7), offline policy schema validation (N9), SBOM signing, any real Linux bundle run, and the #957 files."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On origin/main vendored_charts() skipped first-party charts by Chart.yaml name before the requirements/dependency/tgz checks, matched tgz files by declared-name prefix, verify-sbom-evidence.py --bundle never compared provenance.unused_package_exceptions, and load_policy accepted a package exception without name@version. gitops contains no .tgz file."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "First-party is decided by path and still validated (only its own name/version is excluded), any charts/*.tgz is rejected, --bundle requires the recorded unused list to equal the recomputed one (missing field fails), the schema declares the field as an array of strings, and load_policy rejects non name@version package exceptions (D22)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "airgap unit suite, release-gate and inventory mutation checks, and the release.yml SBOM chain on the worktree.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/airgap/tests -p 'test_*.py' -> Ran 161 tests, OK",
+        "test:reverting each of the three source files individually -> 3, 1 and 1 new tests fail",
+        "test:python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify -> PASS (12 mutations rejected)",
+        "test:python3 scripts/test/lib/check-sbom-inventory-completeness.py --mutation-verify -> PASS",
+        "test:build_sbom --from-repo, check-license-policy --scope repo --strict, verify-sbom-evidence --repo-root -> PASS"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The five #953 items are fixed and verified offline; full make test and an independent review are pending."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the five-item scope; the out-of-scope items listed in #953 remain open."
+    }
+  ]
+}

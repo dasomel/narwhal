@@ -234,6 +234,23 @@ class DebDependencyAndSpdxTests(unittest.TestCase):
         ev = json.loads((bundle / "sbom-evidence.json").read_text())
         self.assertEqual(ev["provenance"]["unused_package_exceptions"], ["ghost@1.0"])
 
+    def test_recorded_unused_exceptions_must_match_the_recomputed_list(self):
+        # D22 (#953 M5): the record is verified, not just written
+        bundle = make_bundle(self.root)
+        self.assertEqual(build(bundle).returncode, 0)
+        ev_path = bundle / "sbom-evidence.json"
+        ev = json.loads(ev_path.read_text())
+        for tampered in (["ghost@1.0"], None):
+            doc = json.loads(json.dumps(ev))
+            if tampered is None:
+                del doc["provenance"]["unused_package_exceptions"]
+            else:
+                doc["provenance"]["unused_package_exceptions"] = tampered
+            ev_path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+            res = verify(bundle)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("provenance.unused_package_exceptions", res.stderr)
+
     def test_two_bundles_sharing_one_policy_each_pass_with_the_other_ones_exception_unused(self):
         exceptions = {
             "quota": {"kind": "package", "artifact": "quota@4.06-1build6", "license": "NOASSERTION",

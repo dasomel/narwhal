@@ -104,6 +104,37 @@ class VendoredDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mystery-1.2.3.tgz"):
             vc.vendored_charts(self.root)
 
+    def test_first_party_chart_is_validated_but_excluded_from_the_result(self):
+        # D22 (#953 M1/M2): a remote dependency on a first-party chart must not vanish silently
+        self.write("charts/narwhal-platform/Chart.yaml",
+                   "apiVersion: v2\nname: narwhal-platform\nversion: 0.1.0\ndependencies:\n- name: redis\n  version: 20.1.0\n")
+        with self.assertRaisesRegex(ValueError, "redis"):
+            vc.vendored_charts(self.root)
+        self.write("charts/narwhal-platform/Chart.yaml", "apiVersion: v1\nname: narwhal-platform\nversion: 0.1.0\n")
+        self.write("charts/narwhal-platform/requirements.yaml", "dependencies: []\n")
+        with self.assertRaisesRegex(ValueError, "requirements.yaml"):
+            vc.vendored_charts(self.root)
+        (self.root / "gitops/charts/narwhal-platform/requirements.yaml").unlink()
+        self.write("charts/narwhal-platform/charts/redis-20.1.0.tgz", "x")
+        with self.assertRaisesRegex(ValueError, "redis-20.1.0.tgz"):
+            vc.vendored_charts(self.root)
+
+    def test_first_party_is_decided_by_path_not_name(self):
+        # D22 (#953 M3): an upstream chart that merely reuses a first-party name is inventoried
+        self.write("vendor/x/Chart.yaml", "apiVersion: v2\nname: narwhal-platform\nversion: 9.9.9\n")
+        self.assertEqual(vc.vendored_charts(self.root), [("narwhal-platform", "9.9.9")])
+        # directory name must match too
+        self.write("charts/other-dir/Chart.yaml", "apiVersion: v2\nname: narwhal-apps\nversion: 1.0.0\n")
+        self.assertIn(("narwhal-apps", "1.0.0"), vc.vendored_charts(self.root))
+
+    def test_tgz_with_declared_prefix_is_rejected(self):
+        # D22 (#953 M4): `kong-extra-9.9.9.tgz` used to pass as a prefix match of declared `kong`
+        self.write("charts/umbrella/Chart.yaml", "apiVersion: v2\nname: umbrella\nversion: 1.0.0\ndependencies:\n- name: kong\n  version: 2.52.0\n")
+        self.write("charts/umbrella/charts/kong/Chart.yaml", "name: kong\nversion: 2.52.0\n")
+        self.write("charts/umbrella/charts/kong-extra-9.9.9.tgz", "x")
+        with self.assertRaisesRegex(ValueError, "kong-extra-9.9.9.tgz"):
+            vc.vendored_charts(self.root)
+
     def test_declared_but_not_vendored_dependency_fails_closed(self):
         self.write("charts/umbrella/Chart.yaml", ZERO_COLUMN)
         self.write("charts/umbrella/charts/kong/Chart.yaml", "name: kong\nversion: 2.52.0\n")

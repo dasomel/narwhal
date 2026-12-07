@@ -417,8 +417,16 @@ def verify_sbom_evidence(
         errors.extend(_verify_bundle_inventory(bundle_dir, cdx_comps))
         # D14/D19: only a bundle SBOM evaluates deb `package` exceptions. An unused one is
         # a warning (the evidence records it), not an error: one policy serves several bundles.
-        for k, a in _POLICY_MOD.unused_exceptions(policy, "bundle"):
+        unused = _POLICY_MOD.unused_exceptions(policy, "bundle")
+        for k, a in unused:
             print(f"WARN: review exception not used by this bundle SBOM: {k} {a}", file=sys.stderr)
+        # D22: the recorded list must equal the recomputed one; a missing field fails too (the
+        # builder always writes it), so a tampered or hand-edited record cannot pass unnoticed.
+        recorded = prov.get("unused_package_exceptions")
+        if recorded != [a for _k, a in unused]:
+            errors.append(
+                f"Evidence provenance.unused_package_exceptions {recorded!r} != recomputed {[a for _k, a in unused]!r}"
+            )
 
     # 7. Repo inventory completeness (when --repo-root is passed)
     if repo_root is not None:

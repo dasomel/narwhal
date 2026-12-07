@@ -132,6 +132,19 @@ class LicensePolicyTests(unittest.TestCase):
             )
             self.assertEqual(status, "needs_review")
 
+    def test_package_exception_without_version_is_rejected(self):
+        # D22 (#953 M6): a versionless package exception would approve any version of the deb
+        doc = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        for bad in ("libc6", "libc6@", "@1.0", "a@b@c"):
+            doc["review_exceptions"].append({"kind": "package", "artifact": bad, "license": "NOASSERTION",
+                                            "reason": "r", "reviewer": "t", "status": "approved"})
+            with tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "p.json"
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                with self.assertRaisesRegex(Exception, "name@version"):
+                    policy_mod.load_policy(path)
+            doc["review_exceptions"].pop()
+
     def test_missing_or_malformed_policy_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = pathlib.Path(tmp) / "absent.json"

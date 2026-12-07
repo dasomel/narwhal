@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-image-digest-pin-955-20261208",
+  "task": "Stop the weekly image-digest-drift gate from failing on upstream rebuilds (#955): pin kong and valkey to patch tag plus index digest in every deployed reference, freeze their digest rows as manifest-pin, and add R461.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-image-digest-pin-955.json",
+      ".github/workflows/image-digest-drift.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "VERSIONS.md",
+      "docs/common/lessons-log.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/runbooks/openbao-snapshot-backup.md",
+      "gitops/charts/narwhal-apps/templates/kubernetes-dashboard.yaml",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/resources/openbao-backup.yaml",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/refresh-image-digests.sh",
+      "scripts/cluster/13-argocd.sh",
+      "scripts/test/lib/check-image-pin-policy.py",
+      "scripts/test/lib/check-openbao-snapshot-backup.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: image pins for kong (kubernetes-dashboard subchart) and docker.io/valkey/valkey in images.txt, image-digests.tsv, the manifests that deploy them, the refresh script's frozen-row handling, a new static check R461, and docs. Untouched: live cluster, bastion mirror, other floating-tag images, portal-pin rows."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "image-digest-drift scheduled runs failed 2026-11-23, 2026-11-30 and 2026-12-07 (gh run list). On 2026-12-08 crane digest kong:3.9 was sha256:68befe56... and valkey/valkey:8-alpine was sha256:c3b7a10e..., both different from the committed rows. crane digest kong:3.9.5 also equals 68befe56... while #775 recorded e9b87ddd... as kong:3.9.5, and crane config shows KONG_VERSION=3.9.5 created 2026-12-02 versus 2026-11-20 for e9b87ddd...; valkey 9971099a... (VALKEY_VERSION=8.1.12, created 2026-11-18) versus c3b7a10e... (8.1.12, created 2026-12-04). Patch tags are therefore rebuilt upstream too.",
+      "evidence": [
+        "test:gh run list -R dasomel/narwhal --workflow image-digest-drift.yml -> three consecutive failures",
+        "test:crane digest/config on kong:3.9, kong:3.9.5, valkey/valkey:8-alpine, valkey/valkey:8.1.12-alpine and the previous digests -> measured values above"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "D-955-PIN: kong.image.tag 3.9.5@sha256:68befe56... with effectiveSemver 3.9.5 in the dashboard values (helm template renders image kong:3.9.5@sha256:68befe56...), valkey 8.1.12-alpine@sha256:c3b7a10e... in the portal Deployment, 13-argocd.sh and openbao-backup.yaml, both in images.txt; tsv rows are frozen manifest-pin and refresh-image-digests.sh treats them like portal-pin (existence verified, a moved tag is INFO locally and a ::warning:: under GITHUB_ACTIONS, rc 0; frozen pins do not pick up upstream security rebuilds automatically). R461 also rejects any tag that is not a full x.y.z (stable/alpine/latest included) outside a reasoned allowlist, flags stale allowlist entries, checks the dashboard kong repository, and runs the refresh script offline against a fake crane."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "digest drift gate, new R461 pin policy, OpenBao snapshot static contract; live cluster rollout and bastion mirror excluded by design.",
+      "evidence": [
+        "test:bash scripts/airgap/lib/refresh-image-digests.sh --check -> rc=0 (image-digests.tsv is current)",
+        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> R461 ok (24 mutations rejected)",
+        "test:python3 scripts/test/lib/check-openbao-snapshot-backup.py --mutation-verify -> rc=0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "kong and valkey are pinned by patch tag and digest wherever deployed and the drift gate passes; before rollout both digests must be mirrored on the bastion (#468) because nodes cannot pull docker.io."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within repository scope; live rollout and mirror seeding are post-merge operator steps."
+    }
+  ]
+}

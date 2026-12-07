@@ -56,6 +56,9 @@ jobs:
           set +e
           scripts/airgap/lib/refresh-image-digests.sh --check > /tmp/digest-check.log 2>&1
           echo "exit_code=$?" >> "${GITHUB_OUTPUT}"
+          # Re-emit the frozen-pin rebuild warnings: the redirect above hides them from the
+          # runner, so without this they never become annotations (#955 review R2-1).
+          grep '^::warning' /tmp/digest-check.log || true
 
       - name: Write summary
         if: always()

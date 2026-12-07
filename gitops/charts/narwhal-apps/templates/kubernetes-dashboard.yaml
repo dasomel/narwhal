@@ -37,6 +37,15 @@ spec:
           labels:
             istio.io/dataplane-mode: "none"
         kong:
+          # D-955-PIN: the chart default `kong:3.9` is a floating tag that moves on every
+          # patch rebuild (image-digest-drift failed 11-23/11-30/12-07), and ArgoCD sees no
+          # manifest diff when it moves. Pin patch tag + index digest; effectiveSemver keeps
+          # the chart's version gates working because the tag carries `@sha256:`. Upgrade =
+          # change this, images.txt and the manifest-pin row in image-digests.tsv together.
+          image:
+            repository: kong
+            tag: "3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e"
+            effectiveSemver: "3.9.5"
           podLabels:
             istio.io/dataplane-mode: "none"
           resources:

@@ -1,11 +1,19 @@
-# image_ref -> upstream index digest -> resolution timestamp -> source (crane digest or portal-pin).
+# image_ref -> upstream index digest -> resolution timestamp -> source (crane digest, portal-pin or manifest-pin).
 #
 # WHY THIS FILE EXISTS: a container tag is a mutable pointer — the registry lets
 # `v1.2.3` be re-pushed to point at different bytes with no visible change in
 # images.txt. This table pins each tag digest. Ordinary rows track upstream drift;
 # portal-pin rows are deliberately frozen to the digest consumed by narwhal-portal
 # and are skipped by the drift check, so upstream re-publishing the same tag does
-# not move the bundle.
+# not move the bundle. manifest-pin rows (D-955-PIN) are frozen the same way for
+# images whose deployed manifest pins `<patch tag>@<digest>` (kong, valkey): even
+# patch tags are rebuilt upstream, so a floating or tag-only ref made the weekly
+# gate fail repeatedly (#955). Bump a manifest-pin by editing every deployed
+# manifest, images.txt, this row, the R461 PINS and MUTATIONS literals in
+# scripts/test/lib/check-image-pin-policy.py and, for valkey, the regex and MUTATIONS in
+# check-openbao-snapshot-backup.py together (R461 enforces the agreement). A frozen row does
+# NOT pick up an upstream security rebuild of the same tag: the refresh script warns when
+# the tag moved, and the bump is a deliberate edit.
 #
 # index_digest is what the registry returns for `<image_ref>` with NO arch override
 # (`crane digest <ref>`, equivalently `skopeo inspect --raw docker://<ref> | sha256sum`)
@@ -55,7 +63,7 @@ docker.io/library/busybox:1.36	sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ff
 docker.io/library/busybox:1.38.0	sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4	2026-11-09T14:23:27Z	crane digest
 docker.io/library/registry:2	sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373	2026-09-28T12:06:18Z	crane digest
 docker.io/otwld/velero-ui:0.10.1	sha256:d52893e4a4976ccc7e4c6830cf8b1d4e5125a1bdcac38f7c1f65f201479bffc3	2026-09-28T12:06:18Z	crane digest
-docker.io/valkey/valkey:8-alpine	sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc	2026-11-19T01:01:43Z	crane digest
+docker.io/valkey/valkey:8.1.12-alpine	sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7	2026-12-07T16:36:16Z	manifest-pin
 docker.io/velero/velero:v1.18.1	sha256:11459094b1b21ec7c817b08f8067d9e89380835547915cac9c4132ff05b55b90	2026-09-28T12:06:18Z	crane digest
 gcr.io/kaniko-project/executor:v1.24.0	sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698	2026-09-28T12:06:18Z	portal-pin
 ghcr.io/aquasecurity/node-collector:0.3.1	sha256:f4702ce4667388f0219d6248d623a7e816231c2d4561d6af01c3ae053e524025	2026-10-26T15:20:00Z	crane digest
@@ -80,7 +88,7 @@ ghcr.io/jkroepke/kube-webhook-certgen:1.8.3	sha256:8ce13c365c8e9ced0aad5ef350a53
 ghcr.io/kube-vip/kube-vip:v1.1.2	sha256:840305b94ef2a89abb3b7fd2b09edfbde690d90052020da4dff90679fe892da2	2026-09-28T12:06:18Z	crane digest
 ghcr.io/kyverno/readiness-checker:v1.18.1	sha256:455400758235cf448dd9be3374ecb9e8bf543ee0c39adc880d25ed28cc7eb69d	2026-09-28T12:06:18Z	crane digest
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16	sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6	2026-11-26T05:11:22Z	crane digest
-kong:3.9	sha256:e9b87ddd0e6087792586e2cbba5ce91eadcbdd3d3673249aa4606f7207408c0d	2026-12-02T00:25:09Z	crane digest
+kong:3.9.5	sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e	2026-12-07T16:36:16Z	manifest-pin
 mirror.gcr.io/aquasec/trivy-operator:0.36.1	sha256:05191a514247ae644dd5cc71306a94f44faff0a6a3fa817235911b911ecebcb9	2026-11-25T07:16:00Z	crane digest
 mirror.gcr.io/aquasec/trivy:0.76.1	sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c	2026-11-25T07:16:00Z	crane digest
 mirror.gcr.io/chrislusf/seaweedfs:4.40	sha256:52194fba4fecd0083c842158b3a902ba6e04a63619b2b0efcd08007bdb6a4602	2026-09-28T12:06:18Z	crane digest

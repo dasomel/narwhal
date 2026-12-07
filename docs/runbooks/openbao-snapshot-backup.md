@@ -229,7 +229,7 @@ kubectl -n storage get backups.velero.io | grep daily-openbao
 | 코드 | `recipient RSA key must be >= 3072 bits (got N)` | RSA 3072비트 미만 | 위와 같다. |
 | 코드 | `recipient certificate fingerprint <A> does not match RECIPIENT_FPR` | ConfigMap의 인증서가 고정된 지문과 다르다: 누군가 ConfigMap을 바꿨거나(침해 가능성), 키 교체 중 Git 반영이 어긋남 | 먼저 변경이 의도된 것인지 확인한다. 의도된 교체라면 `RECIPIENT_FPR`을 Git으로 갱신(5절). 의도하지 않았다면 보안 사고로 보고, ConfigMap을 원래 인증서로 되돌리기 전에 접근 기록을 확인한다. |
 | 코드 | `WARNING: RECIPIENT_FPR is empty; the recipient certificate (fingerprint ...) is not pinned` | 실패가 아님. 고정이 꺼져 있다 | 출력된 지문이 3.2의 것과 같은지 확인하고 3.3으로 고정한다. |
-| 코드 | `openssl not found in image`, `openssl has no cms support` | 암호화 컨테이너 이미지가 다른 것으로 바뀌었다(기대: 다이제스트 핀된 `docker.io/valkey/valkey:8-alpine`) | 이미지 참조를 원래 핀으로 되돌린다. 이미지 변경은 에어갭 목록과 R279를 함께 확인한다. |
+| 코드 | `openssl not found in image`, `openssl has no cms support` | 암호화 컨테이너 이미지가 다른 것으로 바뀌었다(기대: 다이제스트 핀된 `docker.io/valkey/valkey:8.1.12-alpine`) | 이미지 참조를 원래 핀으로 되돌린다. 이미지 변경은 에어갭 목록과 R279를 함께 확인한다. |
 | 코드 | `no snapshot in the work volume` (**`encrypt` 컨테이너**가 냄) | `work` 볼륨에 스냅샷이 없다. initContainer `snapshot`이 성공해야 `encrypt`가 시작되므로 보통은 일어나지 않는다 | `-c snapshot` 로그와 `kubectl describe pod`로 initContainer 종료 상태를 함께 확인한다. |
 | 코드 | `snapshot is empty` (**`snapshot` initContainer**가 냄) | `bao operator raft snapshot save` 뒤 파일 크기가 0 | `-c snapshot` 로그를 본다. |
 | 추정 | `-c snapshot` 로그에 `bao`의 로그인 오류(권한 거부, 롤 없음, audience 불일치 등; bao CLI가 내며 저장소가 정한 문자열이 아님) | 13-2의 `openbao-backup` 정책/롤이 없거나(3.1 건너뜀), 롤의 audience·SA·네임스페이스가 Job과 다르다(projected 토큰 audience는 `vault`, 롤은 `OPENBAO_K8S_AUTH_AUDIENCE`) | 13-2 로그에서 `... 설정 및 검증 완료`를 확인하고 필요하면 3.1을 다시 실행한다. audience를 바꿨다면 Job의 `audience: vault`와 일치시킨다(R279가 검사). |

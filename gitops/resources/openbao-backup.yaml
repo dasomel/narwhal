@@ -41,9 +41,9 @@
 #   RECIPIENT_FPR (below, changeable only through Git/Argo) pins the certificate's SHA-256
 #   fingerprint: when set the job fails closed on a mismatch; when empty it logs a WARNING.
 # D-oaep: the session key is wrapped with RSA-OAEP (`-keyopt rsa_padding_mode:oaep`).
-# D-image: the encrypting container reuses docker.io/valkey/valkey:8-alpine (already in
+# D-image: the encrypting container reuses docker.io/valkey/valkey:8.1.12-alpine (already in
 #   scripts/airgap/images.txt, digest-pinned in scripts/airgap/lib/image-digests.tsv; amd64+arm64,
-#   Alpine 3.24 with OpenSSL 3.5.8, `cms` included). No new image enters the airgap list.
+#   Alpine 3.24, whose `openssl` supports `cms`, enforced by the `openssl cms -help` guard below). No new image enters the airgap list.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -173,7 +173,7 @@ spec:
             # Step 2 (openssl): validate the recipient certificate, encrypt work/openbao.snap to a temp
             # file on the PVC, rename atomically, delete the plaintext, write the marker, prune.
             - name: encrypt
-              image: docker.io/valkey/valkey:8-alpine@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc
+              image: docker.io/valkey/valkey:8.1.12-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

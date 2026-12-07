@@ -1,4 +1,4 @@
-.PHONY: help fmt lint validate test security license sbom build package e2e clean release attest
+.PHONY: help fmt lint validate test security license license-offline sbom build package e2e clean release attest
 
 # Portfolio common vocabulary (narwhal#162/#161): help/fmt/lint/validate/test/security/
 # license/sbom/build/package/e2e/clean/release/attest. Every target below either wraps a
@@ -67,9 +67,12 @@ security:
 	if [ "$$bad" -eq 0 ]; then echo "no obvious hardcoded credentials found"; fi; \
 	exit "$$bad"
 
-license:
+license-offline:
+	python3 scripts/airgap/lib/check-license-policy.py --policy configs/license-policy.json
+	python3 scripts/test/lib/check-sbom-inventory-completeness.py
+
+license: license-offline
 	./scripts/airgap/lib/refresh-component-licenses.sh --check
-	python3 scripts/airgap/lib/check-license-policy.py
 
 # 08-generate-sbom.sh describes an already-assembled bundle directory — there is no
 # default bundle in a plain checkout, so this only works after 'make package' (or the

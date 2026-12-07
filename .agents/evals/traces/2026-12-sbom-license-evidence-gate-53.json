@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-sbom-license-evidence-gate-53-20261207",
+  "task": "Issue #53: make SBOM and license evidence a fail-closed gate for the air-gap bundle and release path: one license policy for CI and offline promotion, deterministic CycloneDX 1.5 + SPDX 2.3 + sbom-evidence.json, verification in 09 and release.yml, and promotion/upgrade gates that actually reach the vulnerability correlation, license diff and manifest SBOM digest.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-sbom-license-evidence-gate-53.json",
+      ".github/workflows/release.yml",
+      "Makefile",
+      "configs/license-policy.json",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "schemas/license-policy-1.0.schema.json",
+      "schemas/sbom-correlation-1.0.schema.json",
+      "schemas/sbom-evidence-1.0.schema.json",
+      "scripts/airgap/07-save-apt-packages.sh",
+      "scripts/airgap/08-generate-sbom.sh",
+      "scripts/airgap/09-verify-bundle-completeness.sh",
+      "scripts/airgap/README.md",
+      "scripts/airgap/lib/build_sbom.py",
+      "scripts/airgap/lib/check-license-policy.py",
+      "scripts/airgap/lib/collect-deb-copyright.sh",
+      "scripts/airgap/lib/component-licenses.tsv",
+      "scripts/airgap/lib/correlate-sbom-vulnerabilities.py",
+      "scripts/airgap/lib/deb_copyright.py",
+      "scripts/airgap/lib/diff-upgrade-bundle.py",
+      "scripts/airgap/lib/promote-upgrade-bundle.sh",
+      "scripts/airgap/lib/vendored_charts.py",
+      "scripts/airgap/lib/verify-sbom-evidence.py",
+      "scripts/airgap/lib/verify-upgrade-bundle.py",
+      "scripts/airgap/tests/fixtures/deb-copyright/chrony.copyright",
+      "scripts/airgap/tests/fixtures/deb-copyright/libacl1.copyright",
+      "scripts/airgap/tests/fixtures/deb-copyright/libonig5.copyright",
+      "scripts/airgap/tests/fixtures/deb-copyright/quota.copyright",
+      "scripts/airgap/tests/fixtures/deb-copyright/zlib1g.copyright",
+      "scripts/airgap/tests/test_license_policy.py",
+      "scripts/airgap/tests/test_oci_inventory.py",
+      "scripts/airgap/tests/test_oci_layout.py",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py",
+      "scripts/airgap/tests/test_sbom_correlation.py",
+      "scripts/airgap/tests/test_sbom_determinism_and_evidence.py",
+      "scripts/airgap/tests/test_upgrade_license_diff.py",
+      "scripts/airgap/tests/test_upgrade_license_gate.py",
+      "scripts/airgap/tests/test_vendored_charts.py",
+      "scripts/test/lib/check-sbom-inventory-completeness.py",
+      "scripts/test/lib/check-sbom-release-gate.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the air-gap SBOM generation and verification scripts (07, 08, 09, lib/*), added configs/license-policy.json and three schemas, wired verify-sbom-evidence.py into 09 and .github/workflows/release.yml, added unit tests, R-checks for inventory completeness and the release gate, plus README, lessons-log and supply-chain-policy docs. Not verified or touched: a real Linux 07->08->09 bundle run; the follow-up work is tracked in #953."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On origin/main the license rules lived in two Python dicts, 08 emitted CycloneDX only (no SPDX, checksums or provenance), 09 and release.yml did not gate on SBOM/license evidence, compound SPDX expressions such as 'MIT OR SSPLv1' bypassed literal matching, and the vulnerability correlation, upgrade license diff and manifest SBOM digest were not reached by any promotion or bundle gate."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "A single configs/license-policy.json now drives CI and offline promotion; 08 emits deterministic CycloneDX 1.5, SPDX 2.3 and sbom-evidence.json; verify-sbom-evidence.py runs in 09 and release.yml; promote-upgrade-bundle.sh runs the SBOM and license gates fail-closed. Four independent review rounds: tree eb6aae6c, c37b47c8 and 59914e70 returned CHANGES_REQUESTED and each finding was fixed; tree 1223acdc returned PASS."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static regression suite, airgap unit tests, mutation checks and SBOM output determinism on the reviewed tree. Not covered: execution of the real Linux 07->08->09 bundle pipeline.",
+      "evidence": [
+        "test:make test -> passed 565 failed 0 warnings 3",
+        "test:airgap unittest suite -> 156 tests OK",
+        "test:mutation verification of the SBOM/license gate checks -> 12 mutations rejected",
+        "artifact:two consecutive SBOM generations compared with cmp -> identical (deterministic)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The SBOM/license evidence gate is complete and verified offline on macOS; independent review passed on tree 1223acdc. A real Linux 07->08->09 bundle run was not performed; follow-up is #953."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within PR scope; real-bundle Linux verification remains open under #953."
+    }
+  ]
+}

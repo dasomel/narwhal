@@ -3736,6 +3736,10 @@ PYEOF'
   # R456 (#382, D-382-9): the portal Deployment mounts the Keycloak admin, Gitea, ArgoCD and APISIX credentials from narwhal-portal-secrets as files (no subPath, so kubelet refreshes them), points each <VAR>_FILE at the mount, keeps envFrom for older images and keeps the files non-world-readable.
   check R456 "Portal provider credential files: Secret volume without subPath, six projected keys only, optional, restrictive defaultMode, *_FILE env under the mount, envFrom kept; 18 mutations rejected (#382)" \
     python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify
+
+  # R459 (#53): canonical configs/license-policy.json, deterministic CycloneDX 1.5 + SPDX 2.3 SBOMs + evidence, and fail-closed release.yml / 09 / promote-upgrade-bundle.sh gates.
+  check R459 "Canonical license-policy.json shared across CI, release.yml, 09-verify-bundle-completeness.sh, and promote-upgrade-bundle.sh; compound forbidden SPDX and unapproved UNKNOWN/NOASSERTION rejected; 12 mutations rejected (#53)" \
+    python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify
 }
 
 #=========================================

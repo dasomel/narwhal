@@ -161,9 +161,25 @@ class OciLayoutTests(unittest.TestCase):
 
 
 class CompletenessGateTests(unittest.TestCase):
-    def run_gate(self, corrupt):
+    @staticmethod
+    def _write_test_policy(path: pathlib.Path, *, approve_test_image: bool = True) -> pathlib.Path:
+        policy = json.loads((AIRGAP.parents[1] / 'configs' / 'license-policy.json').read_text())
+        if approve_test_image:
+            policy['review_exceptions'].append({
+                'kind': 'image',
+                'artifact': 'docker.io/x/y',
+                'license': 'NOASSERTION',
+                'reason': 'synthetic OCI layout test fixture',
+                'reviewer': 'test',
+                'status': 'approved',
+            })
+        path.write_text(json.dumps(policy))
+        return path
+
+    def run_gate(self, corrupt, generate_sbom=True):
         with tempfile.TemporaryDirectory() as tmp:
-            b = pathlib.Path(tmp)
+            b = pathlib.Path(tmp) / 'bundle-arm64'
+            b.mkdir()
             lay = Layout(b)
             manifest, config, _ = lay.image()
             lay.index(manifest)
@@ -172,13 +188,22 @@ class CompletenessGateTests(unittest.TestCase):
             subprocess.run([sys.executable, '-I', str(VERIFIER), '--bundle', str(b), '--images', str(b / 'list.txt'),
                             '--inventory-out', str(b / 'images.digests.json'), '--platform', 'linux/arm64'],
                            check=True, capture_output=True)
+            policy_path = self._write_test_policy(pathlib.Path(tmp) / 'policy.json')
+            if generate_sbom:
+                subprocess.run([
+                    'bash', str(AIRGAP / '08-generate-sbom.sh'),
+                    '--bundle', str(b),
+                    '--policy', str(policy_path),
+                    '--commit', 'a' * 40,
+                ], check=True, capture_output=True)
             if corrupt:
                 cfg_blob = lay.blob(config)
                 cfg_blob.write_bytes(cfg_blob.read_bytes().replace(b'linux', b'darwi'))
             (b / 'digests.tsv').write_text(f'{IMG}\tsha256:{"b" * 64}\t2026-10-15T00:00:00Z\tcrane\n')
             return subprocess.run(
                 ['bash', str(GATE), '--list', str(b / 'list.txt'), '--bundle', str(b),
-                 '--digests', str(b / 'digests.tsv')], capture_output=True, text=True)
+                 '--digests', str(b / 'digests.tsv'), '--policy', str(policy_path)],
+                capture_output=True, text=True)
 
     def test_gate_accepts_intact_and_rejects_corrupted_layout(self):
         ok = self.run_gate(corrupt=False)
@@ -187,6 +212,9 @@ class CompletenessGateTests(unittest.TestCase):
         bad = self.run_gate(corrupt=True)
         self.assertEqual(bad.returncode, 1, bad.stderr)
         self.assertIn('INCOMPLETE', bad.stderr)
+        missing_sbom = self.run_gate(corrupt=False, generate_sbom=False)
+        self.assertEqual(missing_sbom.returncode, 1, missing_sbom.stderr)
+        self.assertIn('CycloneDX SBOM missing', missing_sbom.stderr)
 
 
 if __name__ == '__main__':

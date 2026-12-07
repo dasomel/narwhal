@@ -228,12 +228,41 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertFalse(self.inv.exists())
 
+    def _test_policy(self) -> pathlib.Path:
+        policy = json.loads((AIRGAP.parents[1] / 'configs' / 'license-policy.json').read_text())
+        policy['review_exceptions'].append({
+            'kind': 'image',
+            'artifact': 'docker.io/x/y',
+            'license': 'NOASSERTION',
+            'reason': 'synthetic OCI inventory test fixture',
+            'reviewer': 'test',
+            'status': 'approved',
+        })
+        p = self.b / 'policy.json'
+        p.write_text(json.dumps(policy))
+        return p
+
+    def _generate_sbom(self, policy_path: pathlib.Path) -> None:
+        subprocess.run([
+            sys.executable, str(AIRGAP / 'lib' / 'build_sbom.py'),
+            '--bundle', str(self.b),
+            '--arch', 'arm64',
+            '--output', str(self.b / 'sbom.cdx.json'),
+            '--spdx-output', str(self.b / 'sbom.spdx.json'),
+            '--evidence-output', str(self.b / 'sbom-evidence.json'),
+            '--policy', str(policy_path),
+            '--commit', 'a' * 40,
+            '--write-checksums',
+        ], check=True, capture_output=True)
+
     def test_gate_rejects_missing_inventory_and_accepts_saved_bundle(self):
         self.saved()
+        policy_path = self._test_policy()
+        self._generate_sbom(policy_path)
         (self.b / 'list.txt').write_text(IMG + '\n')
         (self.b / 'digests.tsv').write_text(f'{IMG}\tsha256:{"b" * 64}\t2026-10-15T00:00:00Z\tcrane\n')
         cmd = ['bash', str(GATE), '--list', str(self.b / 'list.txt'), '--bundle', str(self.b),
-               '--digests', str(self.b / 'digests.tsv')]
+               '--digests', str(self.b / 'digests.tsv'), '--policy', str(policy_path)]
         ok = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.inv.unlink()
@@ -350,6 +379,8 @@ class InventoryTests(unittest.TestCase):
 
     def test_gate_rejects_platform_mismatch_end_to_end(self):
         self.saved()
+        policy_path = self._test_policy()
+        self._generate_sbom(policy_path)
         (self.b / 'list.txt').write_text(IMG + '\n')
         (self.b / 'digests.tsv').write_text(f'{IMG}\tsha256:{"b" * 64}\t2026-10-15T00:00:00Z\tcrane\n')
 
@@ -358,7 +389,7 @@ class InventoryTests(unittest.TestCase):
         top = self.swap_in(build)
         self.rewrite(lambda d: d['images'][0].update(digest=top['digest']))
         cmd = ['bash', str(GATE), '--list', str(self.b / 'list.txt'), '--bundle', str(self.b),
-               '--digests', str(self.b / 'digests.tsv')]
+               '--digests', str(self.b / 'digests.tsv'), '--policy', str(policy_path)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('INCOMPLETE', r.stderr)

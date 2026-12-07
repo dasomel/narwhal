@@ -47,6 +47,77 @@ class UpgradeLicenseCliTests(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('license Apache-2.0 -> SSPLv1', result.stdout)
+            strict = subprocess.run(command + ['--fail-on-forbidden'], capture_output=True, text=True)
+            self.assertEqual(strict.returncode, 1, strict.stdout)
+            self.assertIn('POLICY VIOLATION', strict.stdout)
+
+    def test_diff_flags_new_copyleft_and_compound_forbidden_licenses(self):
+        current = {'artifacts': [
+            artifact('Apache-2.0'),
+            {'name': 'existing-copyleft', 'version': '1.0', 'digest': 'sha256:' + 'b' * 64,
+             'artifact_type': 'container_image', 'license': 'AGPL-3.0', 'source_ref': 'existing-copyleft'},
+        ]}
+        candidate = {'artifacts': [
+            artifact('AGPL-3.0'),
+            {'name': 'existing-copyleft', 'version': '1.0', 'digest': 'sha256:' + 'b' * 64,
+             'artifact_type': 'container_image', 'license': 'AGPL-3.0', 'source_ref': 'existing-copyleft'},
+            {'name': 'added-gpl', 'version': '1.0', 'digest': 'sha256:' + 'c' * 64,
+             'artifact_type': 'container_image', 'license': 'GPL-2.0-only', 'source_ref': 'added-gpl'},
+            {'name': 'added-compound-bad', 'version': '1.0', 'digest': 'sha256:' + 'd' * 64,
+             'artifact_type': 'container_image', 'license': 'MIT OR SSPLv1', 'source_ref': 'added-compound-bad'},
+        ]}
+        diff = upgrade_diff.generate_diff(current, candidate)
+        self.assertEqual(diff['counts']['new_forbidden_licenses'], 1)
+        self.assertEqual(diff['counts']['new_copyleft_licenses'], 2)
+        forbidden_names = [x['name'] for x in diff['license_impact']['new_forbidden_licenses']]
+        copyleft_names = [x['name'] for x in diff['license_impact']['new_copyleft_licenses']]
+        self.assertEqual(forbidden_names, ['added-compound-bad'])
+        self.assertEqual(sorted(copyleft_names), ['added-gpl', 'app'])
+
+    def test_diff_supports_cyclonedx_sboms(self):
+        sbom_old = {
+            'bomFormat': 'CycloneDX',
+            'specVersion': '1.5',
+            'components': [{'type': 'container', 'name': 'app', 'version': '1.0',
+                            'licenses': [{'license': {'id': 'MIT'}}]}],
+        }
+        sbom_new = {
+            'bomFormat': 'CycloneDX',
+            'specVersion': '1.5',
+            'components': [
+                {'type': 'container', 'name': 'app', 'version': '1.1',
+                 'licenses': [{'license': {'id': 'MPL-2.0'}}]},
+                {'type': 'container', 'name': 'bad', 'version': '1.0',
+                 'licenses': [{'expression': 'Apache-2.0 AND RSALv2'}]},
+            ],
+        }
+        diff = upgrade_diff.generate_diff(sbom_old, sbom_new)
+        self.assertEqual(diff['counts']['new_copyleft_licenses'], 1)
+        self.assertEqual(diff['counts']['new_forbidden_licenses'], 1)
+
+    def test_sbom_diff_keeps_kind_so_chart_and_binary_exceptions_match(self):
+        # D13: kind comes from the purl; a library component is a chart only if it is pkg:helm.
+        def bom(*components):
+            return {'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'components': list(components)}
+        chart = {'type': 'library', 'name': 'cert-manager', 'version': 'v1.20.2', 'purl': 'pkg:helm/cert-manager@v1.20.2'}
+        binary = {'type': 'application', 'name': 'helm', 'version': 'v3', 'purl': 'pkg:generic/narwhal-airgap/helm@v3'}
+        diff = upgrade_diff.generate_diff(bom(), bom(chart, binary))
+        # Both carry approved NOASSERTION exceptions in configs/license-policy.json.
+        self.assertEqual(diff['counts']['new_unreviewed_licenses'], 0, diff['license_impact'])
+        deb = {'type': 'library', 'name': 'cert-manager', 'version': 'v1.20.2', 'purl': 'pkg:deb/ubuntu/cert-manager@v1.20.2'}
+        diff = upgrade_diff.generate_diff(bom(), bom(deb))
+        self.assertEqual(diff['counts']['new_unreviewed_licenses'], 1)
+
+    def test_sbom_diff_does_not_collapse_two_versions_of_one_name(self):
+        def bom(*versions):
+            return {'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'components': [
+                {'type': 'container', 'name': 'app', 'version': v, 'licenses': [{'license': {'id': lic}}]}
+                for v, lic in versions]}
+        # The old document has two tags of one image; the hidden one must still be diffed.
+        diff = upgrade_diff.generate_diff(bom(('1.0', 'MIT'), ('2.0', 'MIT')), bom(('1.0', 'MIT'), ('2.0', 'SSPLv1')))
+        self.assertEqual(diff['counts']['new_forbidden_licenses'], 1)
+        self.assertEqual(diff['counts']['unchanged'], 1)
+        self.assertEqual(diff['counts']['updated'], 1)
 
 
 if __name__ == '__main__':

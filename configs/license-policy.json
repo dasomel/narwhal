@@ -1,0 +1,341 @@
+{
+  "$schema": "https://dasomel.github.io/narwhal/schemas/license-policy-1.0.schema.json",
+  "schema_version": "1.0",
+  "policy_version": "2026-12-07",
+  "allowed": [
+    "AGPL-3.0",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "ISC",
+    "LGPL-2.0-or-later",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "MPL-2.0",
+    "Zlib",
+    "curl"
+  ],
+  "forbidden": [
+    "BUSL-1.1",
+    "Elastic-2.0",
+    "RSALv2",
+    "SSPL-1.0",
+    "SSPLv1"
+  ],
+  "copyleft": [
+    "AGPL-3.0",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "EPL-2.0",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.0-or-later",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "MPL-2.0"
+  ],
+  "allowed_compound_expressions": [],
+  "review_exceptions": [
+    {
+      "kind": "image",
+      "artifact": "docker.io/aquasec/kube-bench",
+      "license": "NOASSERTION",
+      "reason": "Upstream repo license Apache-2.0 (GitHub license API, 2026-11-24); image license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "apisix@2.13.0",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "base@1.30.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "cert-manager@v1.20.2",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "chaos-mesh@2.8.3",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "cni@1.30.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "falco@9.2.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "harbor@1.19.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "headlamp@0.46.0",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "istiod@1.30.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "k8s-monitoring@4.2.0",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "kube-prometheus-stack@86.2.3",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "kyverno@3.8.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "loki@18.4.0",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "metallb@0.16.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "openbao@0.28.3",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "seaweedfs@4.34.0",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "tempo@2.2.3",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "trivy-operator@0.38.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "velero-ui@0.14.0",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "velero@12.0.3",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "chart",
+      "artifact": "ztunnel@1.30.1",
+      "license": "NOASSERTION",
+      "reason": "Helm chart license is not mapped by the bundle SBOM",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "argocd-install.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "cilium",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "gateway-api-gatewayclasses.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "gateway-api-gateways.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "gateway-api-grpcroutes.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "gateway-api-httproutes.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "gateway-api-referencegrants.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "helm",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "hubble",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "keycloak-keycloakrealmimports.k8s.keycloak.org-v1.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "keycloak-keycloaks.k8s.keycloak.org-v1.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "keycloak-kubernetes.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "metrics-server.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "nfs-quota-agent",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "yq",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    }
+  ]
+}

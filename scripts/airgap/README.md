@@ -67,8 +67,15 @@ Rancher airgap 방식을 Narwhal에 적용한 버전입니다. 외부 인터넷�
 ./scripts/airgap/07-save-binaries.sh
 ./scripts/airgap/07-save-apt-packages.sh
 
-# 5. SBOM 생성 — 번들 조립이 끝난 뒤 마지막에 실행 (내용물을 읽어 목록을 만든다)
-./scripts/airgap/08-generate-sbom.sh --bundle ./narwhal-airgap-bundle-amd64
+# 5. SBOM 생성 — 번들 조립이 끝난 뒤 마지막에 실행 (내용물을 읽어 목록을 만든다, #53)
+#    산출물: sbom.cdx.json (CycloneDX 1.5), sbom.spdx.json (SPDX 2.3), sbom-evidence.json (출처·체크섬 증적)
+#    + 각각의 .sha256. 라이선스 판정은 configs/license-policy.json 하나로 하며(--policy로 교체 가능),
+#    --commit <sha>를 주지 않으면 소스 커밋은 "unknown"으로 기록된다(도구 저장소 HEAD로 대체하지 않는다).
+./scripts/airgap/08-generate-sbom.sh --bundle ./narwhal-airgap-bundle-amd64 --commit "$(git rev-parse HEAD)"
+#    OS 패키지(.deb) 라이선스는 07-save-apt-packages.sh가 연결된 빌더에서 저장한 apt/copyright/ 에서
+#    읽는다(DEP-5 → SPDX). 이 디렉터리가 없는 옛 번들은 SBOM 생성이 실패하므로 07을 다시 실행한다.
+#    DEP-5가 아닌 자유 형식 copyright(libc6, nfs-common, quota 등)는 라이선스가 NOASSERTION이 되어
+#    configs/license-policy.json에 package@version 단위의 검토된 예외가 있어야 게이트를 통과한다.
 
 # 6. 완전성 게이트 — release 아티팩트로 취급하기 전 반드시 통과해야 한다 (narwhal#51, #52).
 #    images.txt의 이미지 전부가 manifest.txt에 기록되고 oci/ 아래 실제 layout(index.json)이
@@ -92,6 +99,10 @@ Rancher airgap 방식을 Narwhal에 적용한 버전입니다. 외부 인터넷�
 #    따라 달라 파일이 호스트 간에 바이트 단위로 같지 않다. OCI referrer는 여전히 보존되지 않는다.
 #    02는 layout 이름이 겹치는 두 ref(`docker.io/a/b:c`와 `docker.io/a_b:c`)나 이번 목록이 만들지 않는
 #    기존 oci/ 디렉터리가 있으면 저장 전에 exit 1 한다(아무것도 지우지 않음) — 지우거나 새 --out을 쓴다.
+#    (#53) 같은 게이트가 verify-sbom-evidence.py로 SBOM/증적을 검증한다: 체크섬, 출처 연결, 디스크의
+#    charts/bin/manifests/apt 파일 sha256 재계산, images.digests.json 대조, 라이선스 정책(--policy FILE,
+#    기본 configs/license-policy.json). 번들에 trivy-report.json이 있으면 SBOM 컴포넌트와의 상관관계도
+#    강제한다(고아 finding은 exit 1).
 ./scripts/airgap/09-verify-bundle-completeness.sh --bundle ./narwhal-airgap-bundle-amd64
 
 # 결과: narwhal-airgap-bundle-<arch>/ 폴더를 대상 클러스터로 전송
@@ -106,6 +117,12 @@ Rancher airgap 방식을 Narwhal에 적용한 버전입니다. 외부 인터넷�
 "apisix 안의 libc 버전" 같은 질문에 답하려면 `oci/` 아래 레이아웃을 대상으로 syft를 돌려
 중첩 BOM으로 붙여야 한다. 그리고 **타임스탬프를 넣지 않아 재현 가능하다** — 같은 번들이면
 몇 번을 생성해도 파일이 동일하므로, diff가 나면 번들이 바뀐 것이다.
+
+**업그레이드 번들 승격 (#53):** `lib/promote-upgrade-bundle.sh --approved-by <이름> [--policy FILE]`는
+staged 번들의 SBOM(`sbom.cdx.json`, `sbom.spdx.json`)과 `sbom-evidence.json`을 항상 검증한다 — 파일이
+없으면 승격이 막힌다. 의도적으로 건너뛰려면 `--allow-missing-sbom`을 명시해야 하고, 그 사실은
+`promotion-log.jsonl`에 `sbom_verification=skipped`로 남는다. 직전 `promoted/`와의 라이선스 diff에서
+새 금지·미검토 라이선스가 나오면 승격이 막힌다.
 
 **번들 전송 (Kakao Cloud):** amd64 번들을 `scp -r` 로 master-1 에 복사한 뒤 그 노드에서
 Phase B/C 를 실행한다. 노드는 프라이빗 서브넷이므로 bastion 을 ProxyJump 로 경유한다

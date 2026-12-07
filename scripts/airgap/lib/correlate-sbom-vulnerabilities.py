@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import pathlib
@@ -181,8 +182,65 @@ def format_summary_report(corr_doc: dict) -> str:
     else:
         lines.append("\nNo vulnerability findings linked to the evaluated SBOM components.")
 
+    orphans = corr_doc.get("orphan_findings") or []
+    if orphans:
+        lines.append(f"\n[ORPHAN FINDINGS: {len(orphans)} not linked to any SBOM component]")
+        for o in orphans:
+            lines.append(f"    - [{o['severity']}] {o['vulnerability_id']} in {o['pkg_name']} (artifact: {o['artifact_name'] or o['target']})")
+
     lines.append("\n=====================================================================")
     return "\n".join(lines)
+
+
+def _spdx_to_components(sbom_doc: dict) -> tuple[str, str | None, str | None, list[dict[str, Any]]]:
+    """Normalize SPDX 2.3 packages into the component shape used for correlation."""
+    name = str(sbom_doc.get("name") or "")
+    arch = name.rsplit("-", 1)[-1] if "-" in name else "amd64"
+    ns = str(sbom_doc.get("documentNamespace") or "")
+    commit_sha = ns.rsplit("-", 1)[-1] if "-" in ns and len(ns.rsplit("-", 1)[-1]) >= 7 else None
+    workflow_run_id = None
+    components: list[dict[str, Any]] = []
+    for pkg in sbom_doc.get("packages") or []:
+        if not isinstance(pkg, dict):
+            continue
+        purl = ""
+        for ref in pkg.get("externalRefs") or []:
+            if isinstance(ref, dict) and ref.get("referenceType") == "purl":
+                purl = str(ref.get("referenceLocator") or "")
+                break
+        ctype = "container" if purl.startswith("pkg:oci/") else "library"
+        hashes = [
+            {"alg": "SHA-256", "content": c["checksumValue"]}
+            for c in pkg.get("checksums") or []
+            if isinstance(c, dict) and c.get("algorithm") == "SHA256" and c.get("checksumValue")
+        ]
+        lic = pkg.get("licenseConcluded") or pkg.get("licenseDeclared")
+        licenses = [{"expression": lic}] if lic and lic != "NOASSERTION" else []
+        comment = str(pkg.get("comment") or "")
+        pkg_commit = commit_sha
+        pkg_run = None
+        for token in comment.split(";"):
+            k, _, v = token.strip().partition("=")
+            if k == "commit_sha" and v:
+                pkg_commit = v
+            elif k == "workflow_run_id" and v:
+                pkg_run = v
+                workflow_run_id = workflow_run_id or v
+        props = []
+        if pkg_commit:
+            props.append({"name": "narwhal:commit_sha", "value": pkg_commit})
+        if pkg_run:
+            props.append({"name": "narwhal:workflow_run_id", "value": pkg_run})
+        components.append({
+            "type": ctype,
+            "name": pkg.get("name", ""),
+            "version": pkg.get("versionInfo", ""),
+            "purl": purl,
+            "hashes": hashes,
+            "licenses": licenses,
+            "properties": props,
+        })
+    return arch, commit_sha, workflow_run_id, components
 
 
 def correlate(
@@ -192,33 +250,50 @@ def correlate(
     commit_flag: str | None = None,
     workflow_flag: str | None = None,
 ) -> dict[str, Any]:
-    sbom_doc = load_json(sbom_path, "CycloneDX SBOM")
+    sbom_doc = load_json(sbom_path, "SBOM")
+    sbom_sha256 = "sha256:" + hashlib.sha256(sbom_path.read_bytes()).hexdigest()
     trivy_doc = load_json(trivy_path, "Trivy report")
     schema_doc = load_json(schema_path, "Correlation schema")
 
-    meta = sbom_doc.get("metadata") or {}
-    meta_comp = meta.get("component") or {}
-    arch = get_property(meta, "narwhal:architecture") or "amd64"
-
-    commit_sha = (
-        commit_flag
-        or get_property(meta, "narwhal:commit_sha")
-        or os.environ.get("SOURCE_COMMIT")
-        or os.environ.get("GITHUB_SHA")
-        or "unknown"
-    )
-
-    workflow_run_id = (
-        workflow_flag
-        or get_property(meta, "narwhal:workflow_run_id")
-        or os.environ.get("WORKFLOW_RUN_ID")
-        or os.environ.get("GITHUB_RUN_ID")
-        or None
-    )
+    if str(sbom_doc.get("spdxVersion") or "").startswith("SPDX-2."):
+        spdx_arch, spdx_commit, spdx_run, components_in = _spdx_to_components(sbom_doc)
+        arch = spdx_arch
+        commit_sha = (
+            commit_flag
+            or spdx_commit
+            or os.environ.get("SOURCE_COMMIT")
+            or os.environ.get("GITHUB_SHA")
+            or "unknown"
+        )
+        workflow_run_id = (
+            workflow_flag
+            or spdx_run
+            or os.environ.get("WORKFLOW_RUN_ID")
+            or os.environ.get("GITHUB_RUN_ID")
+            or None
+        )
+    else:
+        meta = sbom_doc.get("metadata") or {}
+        arch = get_property(meta, "narwhal:architecture") or "amd64"
+        commit_sha = (
+            commit_flag
+            or get_property(meta, "narwhal:commit_sha")
+            or os.environ.get("SOURCE_COMMIT")
+            or os.environ.get("GITHUB_SHA")
+            or "unknown"
+        )
+        workflow_run_id = (
+            workflow_flag
+            or get_property(meta, "narwhal:workflow_run_id")
+            or os.environ.get("WORKFLOW_RUN_ID")
+            or os.environ.get("GITHUB_RUN_ID")
+            or None
+        )
+        components_in = sbom_doc.get("components") or []
 
     raw_findings = extract_trivy_vulnerabilities(trivy_doc)
-    components_in = sbom_doc.get("components") or []
     correlated_components = []
+    matched_finding_ids: set[int] = set()
 
     for comp in components_in:
         comp_name = comp.get("name", "")
@@ -234,7 +309,11 @@ def correlate(
             lic_entry = comp["licenses"][0]
             lic_str = lic_entry.get("expression") or lic_entry.get("license", {}).get("id")
 
-        matched_vulns = [v for v in raw_findings if match_vuln_to_component(v, comp)]
+        matched_vulns = []
+        for v in raw_findings:
+            if match_vuln_to_component(v, comp):
+                matched_vulns.append(v)
+                matched_finding_ids.add(id(v))
         formatted_vulns = []
         for v in matched_vulns:
             formatted_vulns.append({
@@ -259,6 +338,15 @@ def correlate(
             "vulnerabilities": formatted_vulns,
         })
 
+    # D3 (narwhal#53): a finding that joins to no SBOM component is reported, never
+    # dropped — the scan covered an artifact the SBOM does not inventory. Cost: a
+    # report for a wider scope than the SBOM needs trimming. Escape hatch: scan only
+    # the SBOM's artifacts; --fail-on-orphans is what makes it a gate.
+    orphans = [
+        {k: v[k] for k in ("artifact_name", "target", "vulnerability_id", "severity", "pkg_name", "installed_version")}
+        for v in raw_findings if id(v) not in matched_finding_ids
+    ]
+
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     corr_id = f"corr-{commit_sha[:8] if commit_sha != 'unknown' else 'local'}-{arch}"
 
@@ -270,7 +358,9 @@ def correlate(
         "workflow_run_id": workflow_run_id,
         "bundle_arch": arch,
         "sbom_ref": str(sbom_path),
+        "sbom_sha256": sbom_sha256,
         "components": correlated_components,
+        "orphan_findings": orphans,
     }
 
     schema_errs = validate_correlation_schema(correlation_doc, schema_doc)
@@ -294,6 +384,8 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="Print correlation result as JSON to stdout")
     ap.add_argument("--strict", action="store_true", help="Fail with exit 1 if CRITICAL/HIGH vulnerabilities exist")
 
+    ap.add_argument("--fail-on-orphans", action="store_true", help="Fail with exit 1 if any vulnerability finding matches no SBOM component")
+
     args = ap.parse_args()
 
     corr_doc = correlate(
@@ -315,6 +407,10 @@ def main() -> int:
         print(json.dumps(corr_doc, indent=2))
     else:
         print(format_summary_report(corr_doc))
+
+    if args.fail_on_orphans and corr_doc["orphan_findings"]:
+        print(f"FAIL: {len(corr_doc['orphan_findings'])} vulnerability finding(s) match no SBOM component (scan scope differs from the SBOM)", file=sys.stderr)
+        return 1
 
     if args.strict:
         crit_or_high = [

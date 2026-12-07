@@ -144,6 +144,11 @@ PREPEOF
 )
 fi
 
+# License evidence (narwhal#53, D8): the SBOM step runs offline, so the only place a .deb's
+# own copyright declaration can be read is here, on the connected builder where dpkg-deb
+# exists. The loop is kept in lib/collect-deb-copyright.sh so it can be tested on its own.
+COLLECT_COPYRIGHT="$(cat "${SCRIPT_DIR}/lib/collect-deb-copyright.sh")"
+
 # The build half. Downloads only — nothing is installed or removed on the node.
 #   --reinstall so already-installed packages are fetched again instead of skipped, which
 #     is the normal state on a node that has been provisioned.
@@ -182,6 +187,7 @@ done
 ${SUDO} cp /var/cache/apt/archives/*.deb /tmp/narwhal-apt/ 2>/dev/null || true
 cd /tmp/narwhal-apt
 dpkg-scanpackages . /dev/null 2>/dev/null | gzip -9c > Packages.gz
+${COLLECT_COPYRIGHT}
 echo "  packages: \$(ls -1 *.deb 2>/dev/null | wc -l | tr -d ' ')"
 tar czf /tmp/narwhal-apt.tgz -C /tmp narwhal-apt
 echo "  archive: \$(stat -c %s /tmp/narwhal-apt.tgz) bytes"

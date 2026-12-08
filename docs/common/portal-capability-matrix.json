@@ -486,7 +486,7 @@
       "id": "slo-finops-cost-attribution",
       "domain": "slo-finops",
       "narwhalCapability": "Prometheus workload metrics and platform resource attribution baseline",
-      "portalSurface": "/cost, /api/cost, /api/cost/[svc], /api/cost/trend, cost-attribution.ts, and pure portal/src/lib/domain/slo.ts",
+      "portalSurface": "/cost, /api/cost, /api/cost/[svc], /api/cost/trend, cost-attribution.ts, and pure portal/src/lib/domain/slo.ts and change-approval.ts",
       "status": "partial",
       "evidencePaths": [
         "portal/docs/adr-cost-basis.md",
@@ -494,13 +494,16 @@
         "portal/src/app/api/cost/route.ts",
         "portal/src/app/(dashboard)/cost/page.tsx",
         "portal/src/lib/domain/slo.ts",
-        "portal/src/lib/domain/slo.test.ts"
+        "portal/src/lib/domain/slo.test.ts",
+        "portal/src/lib/domain/change-approval.ts",
+        "portal/src/lib/domain/change-approval.test.ts"
       ],
       "relatedIssues": [
-        "#366"
+        "#366",
+        "#112"
       ],
       "seamChecks": [],
-      "gaps": "domain/slo.ts SLO/error-budget model is not wired to any API route or UI; cost attribution remains single-cluster without SLO evidence correlation."
+      "gaps": "domain/slo.ts SLO/error-budget model and domain/change-approval.ts change-approval gate (#112 first slice) are not wired to any API route or UI; cost attribution remains single-cluster without SLO evidence correlation."
     },
     {
       "id": "service-template-provisioning",

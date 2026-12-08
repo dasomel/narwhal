@@ -363,6 +363,7 @@
       "status": "partial",
       "evidencePaths": [
         "portal/src/lib/agent-execution-security.ts",
+        "portal/src/lib/approval-ledger.ts",
         "portal/src/lib/domain/agent-invocation.ts",
         "portal/src/lib/domain/agent-invocation.test.ts",
         "portal/src/app/api/nodes/[name]/tuning/approval/route.ts",
@@ -372,7 +373,7 @@
         "#372"
       ],
       "seamChecks": [],
-      "gaps": "Only node-tuning enforces the exact-invocation contract; domain/agent-invocation.ts is not wired to generalized MCP/agent tool routes or evidence UI."
+      "gaps": "Only node-tuning enforces the exact-invocation contract, with a fail-closed single-use approval ledger (`portal/src/lib/approval-ledger.ts`, Valkey; outage = 503, never in-memory) that holds only for the Valkey lifetime (cache-only Valkey: a restart clears consumption history, D-372-VOLATILE, #971); domain/agent-invocation.ts is not wired to generalized MCP/agent tool routes, grant issuance, evidence storage/replay or evidence UI."
     },
     {
       "id": "compliance-frameworks-live-controls",

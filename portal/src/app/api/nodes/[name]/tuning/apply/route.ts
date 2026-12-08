@@ -4,7 +4,9 @@ import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { runHostJob } from "@/lib/k8s-job-runner"
 import { getNodeDetail } from "@/lib/k8s-client"
 import { buildJobScript, parseVerification, type ApplyTarget } from "@/lib/tuning-commands"
+import { getApprovalLedger, recordOutcome, type ApprovalOutcome } from "@/lib/approval-ledger"
 import {
+  APPROVAL_STORE_UNAVAILABLE_REASON,
   consumeTuningApproval,
   validateTuningItems,
   type TuningApprovalEnvelope,
@@ -130,11 +132,25 @@ export async function POST(
     actor: getActorId(session),
   })
   if (!approvalCheck.ok) {
+    // #372 D-372-FAIL-CLOSED: a ledger outage is 503 (retry with a new approval once
+    // it is back), never a silent pass; runHostJob has not been called.
+    const unavailable = approvalCheck.reason === APPROVAL_STORE_UNAVAILABLE_REASON
     return NextResponse.json(
-      { error: "Approval rejected", reason: approvalCheck.reason },
-      { status: 409 },
+      { error: unavailable ? "Approval ledger unavailable" : "Approval rejected", reason: approvalCheck.reason },
+      { status: unavailable ? 503 : 409 },
     )
   }
+  // D-372-UNKNOWN: only definite results are recorded. A job timeout or an exception
+  // after the approval was consumed leaves the entry `reserved` (ADR 0002: consumed,
+  // outcome unknown): the host may be partially changed, so it is never marked failed.
+  // A failed write also leaves `reserved`; replays are rejected either way and the
+  // response follows the real result.
+  const settle = (outcome: ApprovalOutcome) =>
+    recordOutcome(getApprovalLedger(), {
+      approvalId: parsed.approval.approvalId,
+      invocationDigest: approvalCheck.artifact.invocationDigest,
+      outcome,
+    })
 
   const kinds = parsed.items.map((i) => (i as { kind?: string }).kind ?? "?")
   const evidence = {
@@ -164,6 +180,7 @@ export async function POST(
     })
     const verification = parseVerification(result.logs, parsed.items)
     const verifiedOk = result.ok && verification.every((v) => v.ok)
+    if (result.finished) await settle(verifiedOk ? "ok" : "failed")
     if (verifiedOk) {
       await invalidateFor("node.tuning.changed", { nodeName })
       await completeOperation(

@@ -8,13 +8,15 @@ import {
   type ResolutionArtifact,
 } from "@/lib/agent-execution-security"
 import { buildJobScript, type ApplyTarget } from "@/lib/tuning-commands"
-import { getIdempotencyStore } from "@/lib/idempotency"
+import { consumeApproval, getApprovalLedger } from "@/lib/approval-ledger"
 
 export const TUNING_TOOL = "node.tuning.apply" as const
 export const TUNING_TOOL_CONTRACT_VERSION = "v1" as const
 export const TUNING_POLICY_VERSION = "portal-agent-security/v1" as const
 export const APPROVAL_TTL_MS = 2 * 60_000
-export const APPROVAL_REPLAY_TTL_SECONDS = 5 * 60
+// Replicas may disagree on the clock; the issuer's expiresAt can lead the consumer's now.
+export const APPROVAL_CLOCK_SKEW_MS = 30_000
+export const APPROVAL_STORE_UNAVAILABLE_REASON = "approval-store-unavailable" as const
 
 export interface TuningApprovalEnvelope {
   approvalId: string
@@ -99,12 +101,32 @@ export async function consumeTuningApproval(input: {
   const validation = revalidateApprovedInvocation(record, artifact, input.now)
   if (!validation.ok) return validation
 
-  const replay = await getIdempotencyStore().claim(
-    `agent-approval:${input.envelope.approvalId}`,
-    artifact.invocationDigest,
-    APPROVAL_REPLAY_TTL_SECONDS,
-  )
-  if (replay !== null) return { ok: false, reason: "approval-replayed" }
+  // #372: approvedAt/expiresAt are client-supplied and unsigned, so the lifetime cap
+  // is enforced here rather than trusting the envelope. This bounds how long a
+  // legitimate approval stays usable; it does NOT prevent reuse (a client can resend
+  // refreshed timestamps). Reuse is prevented by the TTL-less ledger key, within one Valkey lifetime
+  // (D-372-NO-TTL, D-372-VOLATILE: a Valkey restart clears it; #971).
+  const approvedAtMs = Date.parse(input.envelope.approvedAt)
+  const expiresAtMs = Date.parse(input.envelope.expiresAt)
+  const nowMs = (input.now ?? new Date()).getTime()
+  if (
+    Number.isNaN(approvedAtMs) ||
+    Number.isNaN(expiresAtMs) ||
+    expiresAtMs - approvedAtMs > APPROVAL_TTL_MS ||
+    expiresAtMs - nowMs > APPROVAL_TTL_MS + APPROVAL_CLOCK_SKEW_MS
+  ) {
+    return { ok: false, reason: "approval-expired" }
+  }
+
+  // #372 D-372-LEDGER: fail-closed single use for the Valkey lifetime (D-372-VOLATILE). The ledger never falls back
+  // to process memory, so a store outage rejects instead of allowing a second run.
+  const consumed = await consumeApproval(getApprovalLedger(), {
+    approvalId: input.envelope.approvalId,
+    invocationDigest: artifact.invocationDigest,
+  })
+  if (consumed.status === "replay") return { ok: false, reason: "approval-replayed" }
+  if (consumed.status === "mismatch") return { ok: false, reason: "approval-ledger-digest-mismatch" }
+  if (consumed.status === "store-unavailable") return { ok: false, reason: APPROVAL_STORE_UNAVAILABLE_REASON }
 
   return { ok: true, artifact }
 }

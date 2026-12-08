@@ -330,6 +330,10 @@ Istio ambient mesh가 쿠키를 손상시킴. 매니페스트 pod label `istio.i
 
 ---
 
+### 로컬에서 tuning apply가 503 `approval-store-unavailable`
+
+Valkey 없이 `POST /api/nodes/[name]/tuning/apply`를 호출하면 503이 나며 의도된 동작이다(D-372-STORE). 승인 원장은 프로세스 메모리로 fallback하지 않는다. 재연결 직후에는 ioredis autoResend로 재전송된 reserve가 자기 이전 쓰기를 보고 첫 시도가 409 `approval-replayed`로 보일 수 있는데, 이중 실행을 막는 방향이라 그대로 두고 새 승인을 발급한다. 원장 키(`agent-approval-ledger:*`)는 TTL이 없지만 포털 Valkey가 영속성 없는 cache-only라, Valkey 재시작·OOM·재부팅 시 소비 이력이 사라져 같은 approvalId를 다시 쓸 수 있다(D-372-NO-TTL, D-372-VOLATILE. 재시작 후 이력 유지는 #971). 이 경우 새 승인을 발급하고 재시작을 전체 정리로 취급한다. 보관 정책으로 정리할 수 있지만 정리된 approvalId는 envelope이 재전송되면 다시 소비될 수 있으므로 폐기가 확실한 항목만 지운다.
+
 ## ArgoCD 관련 주의사항
 
 - Skaffold는 `gitops/resources/idp-portal-k8s.yaml` (GitOps와 동일 파일)을 재사용합니다. image/env 외 다른 필드(리소스, 복제본 등)를 로컬에서 수정하면 **ArgoCD가 원복**합니다.
@@ -340,9 +344,9 @@ Istio ambient mesh가 쿠키를 손상시킴. 매니페스트 pod label `istio.i
 ## 참고
 
 - Skaffold Kaniko builder: https://skaffold.dev/docs/builders/builder-types/kaniko/
-- Kaniko 공식: https://github.com/GoogleContainerTools/kaniko
-- Cloud Code for IntelliJ: https://cloud.google.com/code/docs/intellij/
-- ArgoCD `ignoreDifferences`: https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/
+- Kaniko 공식: <https://github.com/GoogleContainerTools/kaniko>
+- Cloud Code for IntelliJ: <https://cloud.google.com/code/docs/intellij/>
+- ArgoCD `ignoreDifferences`: <https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/>
 
 ## Mandatory regression status (narwhal#359)
 

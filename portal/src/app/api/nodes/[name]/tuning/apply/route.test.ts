@@ -17,12 +17,17 @@ vi.mock("@/lib/tuning-approval", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tuning-approval")>()
   return { ...actual, consumeTuningApproval: vi.fn() }
 })
+vi.mock("@/lib/approval-ledger", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/approval-ledger")>()
+  return { ...actual, recordOutcome: vi.fn() }
+})
 vi.mock("@/lib/cache-invalidation", () => ({ invalidateFor: vi.fn().mockResolvedValue(undefined) }))
 
 const { requireRole } = await import("@/lib/auth")
 const { runHostJob } = await import("@/lib/k8s-job-runner")
 const { getNodeDetail } = await import("@/lib/k8s-client")
 const { consumeTuningApproval } = await import("@/lib/tuning-approval")
+const { recordOutcome } = await import("@/lib/approval-ledger")
 const { invalidateFor } = await import("@/lib/cache-invalidation")
 const { POST } = await import("./route")
 
@@ -73,7 +78,8 @@ function ctx(nodeName = "node-1") {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(getNodeDetail).mockResolvedValue(workerNode)
-  vi.mocked(runHostJob).mockResolvedValue({ ok: true, logs: "NARWHAL_VERIFY_0=0\n", jobName: "narwhal-tuning-1" })
+  vi.mocked(runHostJob).mockResolvedValue({ ok: true, finished: true, logs: "NARWHAL_VERIFY_0=0\n", jobName: "narwhal-tuning-1" })
+  vi.mocked(recordOutcome).mockResolvedValue({ recorded: true })
   vi.mocked(consumeTuningApproval).mockResolvedValue({
     ok: true,
     artifact: {
@@ -190,6 +196,77 @@ describe("POST /api/nodes/[name]/tuning/apply — exact approval boundary", () =
   })
 })
 
+describe("POST /api/nodes/[name]/tuning/apply — approval ledger (#372)", () => {
+  beforeEach(() => {
+    vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
+  })
+
+  it("503s without running the job when the ledger is unavailable", async () => {
+    vi.mocked(consumeTuningApproval).mockResolvedValue({ ok: false, reason: "approval-store-unavailable" })
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(503)
+    expect((await res.json()).reason).toBe("approval-store-unavailable")
+    expect(runHostJob).not.toHaveBeenCalled()
+    expect(recordOutcome).not.toHaveBeenCalled()
+  })
+
+  it("409s approval-replayed without running the job", async () => {
+    vi.mocked(consumeTuningApproval).mockResolvedValue({ ok: false, reason: "approval-replayed" })
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(409)
+    expect((await res.json()).reason).toBe("approval-replayed")
+    expect(runHostJob).not.toHaveBeenCalled()
+    expect(recordOutcome).not.toHaveBeenCalled()
+  })
+
+  it("records ok after a verified job", async () => {
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(200)
+    expect(recordOutcome).toHaveBeenCalledWith(
+      expect.anything(),
+      { approvalId: "approval-1", invocationDigest: "sha256:test", outcome: "ok" },
+    )
+  })
+
+  it("records failed when the job finished with a clear failure", async () => {
+    vi.mocked(runHostJob).mockResolvedValue({ ok: false, finished: true, logs: "boom", jobName: "j" })
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(500)
+    expect(recordOutcome).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ outcome: "failed" }))
+  })
+
+  it("records failed when the job succeeded but verification mismatched", async () => {
+    vi.mocked(runHostJob).mockResolvedValue({ ok: true, finished: true, logs: "NARWHAL_VERIFY_0=0\n", jobName: "j" })
+    const res = await POST(
+      req({ items: [{ kind: "kernel-param", param: "net.ipv4.ip_forward", value: "1" }] }),
+      ctx(),
+    )
+    expect(res.status).toBe(500)
+    expect(recordOutcome).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ outcome: "failed" }))
+  })
+
+  it("leaves the entry reserved (outcome unknown) when the job times out", async () => {
+    vi.mocked(runHostJob).mockResolvedValue({ ok: false, finished: false, logs: "(timeout after 300000ms)", jobName: "j" })
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(500)
+    expect(recordOutcome).not.toHaveBeenCalled()
+  })
+
+  it("leaves the entry reserved (outcome unknown) when the job throws", async () => {
+    vi.mocked(runHostJob).mockRejectedValue(new Error("poll failed"))
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(500)
+    expect(recordOutcome).not.toHaveBeenCalled()
+  })
+
+  it("still answers with the real result when the outcome cannot be recorded", async () => {
+    vi.mocked(recordOutcome).mockResolvedValue({ recorded: false })
+    const res = await POST(req({ items: [{ kind: "swap-off" }] }), ctx())
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+  })
+})
+
 describe("POST /api/nodes/[name]/tuning/apply — positive control", () => {
   it("200s and runs the job only after approval succeeds", async () => {
     vi.mocked(requireRole).mockResolvedValue({ session: adminSession } as never)
@@ -216,7 +293,7 @@ describe("POST /api/nodes/[name]/tuning/apply — post-apply verification", () =
   })
 
   it("500s when the re-read host state does not match", async () => {
-    vi.mocked(runHostJob).mockResolvedValue({ ok: true, logs: "NARWHAL_VERIFY_0=0\n", jobName: "narwhal-tuning-2" })
+    vi.mocked(runHostJob).mockResolvedValue({ ok: true, finished: true, logs: "NARWHAL_VERIFY_0=0\n", jobName: "narwhal-tuning-2" })
     const res = await POST(
       req({ items: [{ kind: "kernel-param", param: "net.ipv4.ip_forward", value: "1" }] }),
       ctx(),

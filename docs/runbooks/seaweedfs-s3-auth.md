@@ -71,7 +71,7 @@ kubectl get backups.velero.io,schedules.velero.io -n storage; kubectl -n databas
 ```
 
 Gate: no Backup `InProgress`, `narwhal-db` Ready, all four buckets listed. Pick a window with no
-scheduled backup (Velero 01:00-05:00, CNPG `narwhal-db-daily`).
+scheduled backup (Velero 01:00-05:00, CNPG `narwhal-db-backup`).
 
 ## 1. Create the Secrets (server still anonymous, no client changes yet)
 

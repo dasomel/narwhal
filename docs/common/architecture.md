@@ -452,8 +452,7 @@ AlertmanagerConfig로 severity별 라우팅:
 │      ├── harbor-db.yaml                                  │
 │      ├── gitea-db.yaml                                   │
 │      ├── grafana-datasources.yaml                        │
-│      ├── kyverno-policies.yaml                           │
-│      └── cnpg-backup.yaml                                │
+│      └── kyverno-policies.yaml                           │
 │                                                          │
 │  Backend: PostgreSQL HA (CNPG narwhal-db, shared)        │
 │  Cache: Valkey (in-cluster)                              │

@@ -282,51 +282,42 @@ class PolicyChecker:
           self.fail(f"{DOC_REL_PATH}:11", f"expected CNPG endpointURL to target SeaweedFS in same cluster, got {endpoint!r}")
         assertions_count += 1
 
-    gitops_yaml = sorted(
-      f for f in (root / "gitops").rglob("*")
-      if f.is_file() and f.suffix.lower() in (".yaml", ".yml")
-      and "templates" not in f.relative_to(root / "gitops").parts
-    )
-    scheduled_backups = []
-    for yaml_file in gitops_yaml:
-      yaml_rel = yaml_file.relative_to(root).as_posix()
-      yaml_text = ovr.get(yaml_rel) if ovr is not None and yaml_rel in ovr else yaml_file.read_text(encoding="utf-8", errors="ignore")
-      files_scanned += 1
-      try:
-        yaml_docs = yaml.safe_load_all(yaml_text)
-        scheduled_backups.extend(
-          (yaml_rel, d) for d in yaml_docs
-          if isinstance(d, dict) and d.get("kind") == "ScheduledBackup"
-          and d.get("spec", {}).get("cluster", {}).get("name") == "narwhal-db"
-        )
-      except yaml.YAMLError as exc:
-        self.fail(f"{DOC_REL_PATH}:13", f"failed to parse GitOps YAML {yaml_rel}: {exc}")
-    matching_schedules = [
-      (path, backup) for path, backup in scheduled_backups
-      if backup.get("metadata", {}).get("name") == "narwhal-db-daily"
-    ]
-    if len(matching_schedules) != 1:
-      self.fail(f"{DOC_REL_PATH}:13", f"expected one ScheduledBackup 'narwhal-db-daily' for cluster narwhal-db across GitOps YAML, found {len(matching_schedules)}")
-    else:
-      schedule_path, scheduled_backup = matching_schedules[0]
-      if scheduled_backup.get("spec", {}).get("schedule") != "0 0 2 * * *":
-        self.fail(f"{DOC_REL_PATH}:13", f"expected CNPG ScheduledBackup schedule='0 0 2 * * *' in {schedule_path}, got {scheduled_backup.get('spec', {}).get('schedule')!r}")
-      assertions_count += 1
-      if scheduled_backup.get("spec", {}).get("target") != "prefer-standby":
-        self.fail(f"{DOC_REL_PATH}:13", f"expected CNPG ScheduledBackup target='prefer-standby' in {schedule_path}, got {scheduled_backup.get('spec', {}).get('target')!r}")
-      assertions_count += 1
-
-    # The live ScheduledBackup (narwhal-db-backup) is created by 07-cnpg.sh, not GitOps; pin its 6-field schedule too.
+    # D-983-SCHEDULE-SOURCE: the only ScheduledBackup is narwhal-db-backup, created by 07-cnpg.sh (no GitOps manifest);
+    # pin its name, cluster and 6-field schedule. check-gitops-resource-ownership.py rejects an unapplied GitOps copy.
     cnpg_script_rel = "scripts/cluster/07-cnpg.sh"
     cnpg_script_text = read_file(cnpg_script_rel)
     if cnpg_script_text is None:
       self.fail(f"{DOC_REL_PATH}:13", f"CNPG bootstrap script missing: {cnpg_script_rel}")
     else:
       files_scanned += 1
-      script_match = re.search(r"kind: ScheduledBackup\b.*?^\s*schedule:\s*\"([^\"]*)\"", cnpg_script_text, re.S | re.M)
-      if script_match is None or script_match.group(1) != "0 0 2 * * *":
-        self.fail(f"{DOC_REL_PATH}:13", f"expected CNPG ScheduledBackup schedule='0 0 2 * * *' in {cnpg_script_rel}, got {script_match.group(1) if script_match else None!r}")
+      # Restrict to the ScheduledBackup heredoc body (start .. EOF terminator, applied by kubectl) so `.*?` cannot reach later text.
+      heredoc = re.search(r"^cat <<EOF[^\n]*kubectl apply[^\n]*\n(?=(?:(?!^EOF$).*\n)*?kind: ScheduledBackup\b)((?:(?!^EOF$).*\n)*)^EOF$",
+                          cnpg_script_text, re.M)
+      script_match = None
+      if heredoc is not None:
+        script_match = re.search(
+          r"kind: ScheduledBackup\b.*?^\s*name:\s*(\S+).*?^\s*schedule:\s*\"([^\"]*)\".*?^\s*cluster:\s*\n\s*name:\s*(\S+)",
+          heredoc.group(1), re.S | re.M)
+      if script_match is None or script_match.group(1) != "narwhal-db-backup" or script_match.group(3) != "narwhal-db":
+        self.fail(f"{DOC_REL_PATH}:13", f"expected ScheduledBackup 'narwhal-db-backup' for cluster narwhal-db in {cnpg_script_rel}")
       assertions_count += 1
+      if script_match is None or script_match.group(2) != "0 0 2 * * *":
+        self.fail(f"{DOC_REL_PATH}:13", f"expected CNPG ScheduledBackup schedule='0 0 2 * * *' in {cnpg_script_rel}, got {script_match.group(2) if script_match else None!r}")
+      assertions_count += 1
+
+    # D-983-BACKUP-OWNER: a second schedule for narwhal-db would double the 02:00 backup next to 07-cnpg.sh.
+    # Escape hatch: move the schedule under Argo ownership (follow-up) and remove it from 07-cnpg.sh first.
+    if ovr is not None:
+      gitops_texts = {k: v for k, v in ovr.items() if k.startswith("gitops/") and k.endswith((".yaml", ".yml"))}
+    else:
+      gitops_texts = {str(f.relative_to(root)): f.read_text(encoding="utf-8", errors="ignore")
+                      for f in sorted((root / "gitops").rglob("*.y*ml")) if f.is_file()}
+    for rel, text in gitops_texts.items():
+      if (re.search(r"^\s*(?:-\s+)?kind:\s*[\"']?ScheduledBackup[\"']?\s*(?:#.*)?$", text, re.M)
+          and re.search(r"^\s*name:\s*[\"']?narwhal-db[\"']?\s*(?:#.*)?$", text, re.M)):
+        self.fail(f"{DOC_REL_PATH}:13", f"{rel} declares a ScheduledBackup for cluster narwhal-db; 07-cnpg.sh already "
+                  "schedules it (a second one doubles the 02:00 backup); moving it under Argo ownership needs 07-cnpg.sh removal first")
+    assertions_count += 1
 
     # 6. Check SeaweedFS NFS-backed storageClass in gitops/charts/narwhal-apps/templates/seaweedfs.yaml (Doc Line 11)
     seaweed_rel = "gitops/charts/narwhal-apps/templates/seaweedfs.yaml"
@@ -459,7 +450,6 @@ def mutation_check(root: Path = ROOT) -> None:
     "scripts/cluster/01-nfs-server.sh",
     "Vagrantfile",
     "gitops/resources/narwhal-db.yaml",
-    "gitops/resources/cnpg-backup.yaml",
     "scripts/cluster/07-cnpg.sh",
     "gitops/charts/narwhal-apps/templates/seaweedfs.yaml",
     "gitops/charts/narwhal-apps/templates/velero.yaml",
@@ -632,12 +622,12 @@ def mutation_check(root: Path = ROOT) -> None:
     "retentionPolicy='7d'",
   )
 
-  # 15. CNPG ScheduledBackup schedule drifted
+  # 15. 07-cnpg.sh ScheduledBackup renamed away from the documented live name
   test_text_mutation(
-    "gitops/resources/cnpg-backup.yaml",
-    lambda s: s.replace('schedule: "0 0 2 * * *"', 'schedule: "0 0 3 * * *"'),
-    "CNPG ScheduledBackup schedule=0 3 * * *",
-    "expected CNPG ScheduledBackup schedule='0 0 2 * * *'",
+    "scripts/cluster/07-cnpg.sh",
+    lambda s: s.replace("name: narwhal-db-backup", "name: narwhal-db-daily"),
+    "07-cnpg.sh ScheduledBackup renamed",
+    "expected ScheduledBackup 'narwhal-db-backup'",
   )
 
   # 15b. 07-cnpg.sh ScheduledBackup reverted to a 5-field cron (fires hourly in CNPG)
@@ -647,6 +637,37 @@ def mutation_check(root: Path = ROOT) -> None:
     "07-cnpg.sh ScheduledBackup schedule reverted to 5 fields",
     "schedule='0 0 2 * * *' in scripts/cluster/07-cnpg.sh",
   )
+
+  # 15c. 07-cnpg.sh ScheduledBackup targets another cluster
+  test_text_mutation(
+    "scripts/cluster/07-cnpg.sh",
+    lambda s: s.replace("  cluster:\n    name: narwhal-db\nEOF", "  cluster:\n    name: other-db\nEOF"),
+    "07-cnpg.sh ScheduledBackup cluster changed",
+    "expected ScheduledBackup 'narwhal-db-backup' for cluster narwhal-db",
+  )
+
+  # 15d. 07-cnpg.sh ScheduledBackup kind renamed (ScheduledBackupX): the heredoc no longer declares a ScheduledBackup
+  test_text_mutation(
+    "scripts/cluster/07-cnpg.sh",
+    lambda s: s.replace("kind: ScheduledBackup", "kind: ScheduledBackupX"),
+    "07-cnpg.sh ScheduledBackup kind renamed",
+    "expected ScheduledBackup 'narwhal-db-backup' for cluster narwhal-db",
+  )
+
+  # 15d2. the ScheduledBackup heredoc is no longer piped to kubectl apply
+  test_text_mutation(
+    "scripts/cluster/07-cnpg.sh",
+    lambda s: s.replace('cat <<EOF | kubectl apply -f - || echo "WARN: ScheduledBackup', 'cat <<EOF > /dev/null || echo "WARN: ScheduledBackup'),
+    "07-cnpg.sh ScheduledBackup heredoc not applied",
+    "expected ScheduledBackup 'narwhal-db-backup' for cluster narwhal-db",
+  )
+
+  # 15e. a GitOps manifest declares a second ScheduledBackup for narwhal-db
+  ovr15e = dict(baseline)
+  ovr15e["gitops/resources/rogue-backup.yaml"] = (
+    "apiVersion: postgresql.cnpg.io/v1\nkind: ScheduledBackup  # second schedule\nmetadata:\n  name: narwhal-db-daily\n"
+    "spec:\n  schedule: \"0 0 3 * * *\"\n  cluster:\n    name: narwhal-db\n")
+  assert_mutation_rejected(ovr15e, "GitOps ScheduledBackup for narwhal-db added", "declares a ScheduledBackup for cluster narwhal-db")
 
   # 16. SeaweedFS storageClass mutated
   test_text_mutation(

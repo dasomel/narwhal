@@ -10,7 +10,7 @@
 | `declared-compatible` | `VERSIONS.md`가 호환 범위를 선언했으나 이 문서에서 조합별 시험 증거를 확인하지 못했다. |
 | `tested-static` | 저장소 정적 검사에서 해당 pin 및 manifest 조건이 통과했다. 런타임 호환 증거는 아니다. |
 | `tested-runtime` | 지정된 Narwhal release, 아키텍처, 클러스터에서 시나리오를 실제 실행하고 결과를 기록했다. 현재 이 문서 작성 근거에서는 해당 조합 기록을 확인하지 못했다. |
-| `deprecated` / `unsupported` | 각각 제거 계획이 승인된 상태 / 정책상 배포를 거부하는 상태. 판정 근거와 유효일이 필요하다. 현재 machine-readable 상태 기록은 없다. |
+| `deprecated` / `unsupported` | 각각 제거 계획이 승인된 상태 / 정책상 배포를 거부하는 상태. 판정 근거와 유효일이 필요하다. 컴포넌트별 선언 상태는 [compatibility-matrix.json](compatibility-matrix.json)의 `supportPolicy`에 기록하며 아래 "지원 등급 기록" 절을 따른다. |
 
 현재 버전 표의 `pinned`는 지원 상태 `supported`와 동의어가 아니다. EOL/EOS 날짜는 upstream 및 제품별 수명주기 근거로 확인해야 한다. 확인하지 못한 날짜는 `unknown`으로 둔다.
 
@@ -60,7 +60,7 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 4. 먼저 `declared-compatible`과 skew gate를 통과하고, 다음 static manifest/chart 및 offline artifact 검사, 이후 target architecture의 runtime health 및 smoke evidence를 기록한다. 미통과/미실행 상태는 지원 조합으로 표시하지 않는다.
 5. 한 wave가 실패하거나 증거가 불완전하면 다음 wave 진입을 차단한다. Kubernetes upgrade는 provider/node drain 계획과 별도 승인된 작업이 필요하다. `docs/common/upgrade-orchestration.md`의 cert-manager pilot은 정적 GitOps pilot이며 live upgrade 실행이나 자동 rollback을 증명하지 않는다.
 
-**PROPOSED 지원 등급:** `supported`는 해당 release/아키텍처 조합의 필수 static+runtime acceptance가 통과하고 유효한 upstream support 기간 내일 때만 부여한다. `deprecated`는 종료일과 후속 버전/기한을 기록하고 신규 배포 금지 여부를 명시한다. `unsupported`는 호환 gate 실패, EOL 정책 만료 또는 필수 artifact/evidence 부재 중 하나가 있으면 부여한다. `unknown`은 데이터 부재이지 지원 승인이 아니다.
+**지원 등급 기록 (D-26-SUPPORT-POLICY, D-26-DECLARED-STATUS):** `supported` / `maintenance` / `deprecated` / `unsupported` / `unknown`은 `compatibility-matrix.json`의 `supportPolicy`에 컴포넌트별 minor 단위로 *선언*한다. 상태는 날짜로 자동 계산하지 않는다. 이 등급은 upstream 수명주기 선언이며 Narwhal의 조합별 runtime 시험 통과를 뜻하지 않는다(`tested-runtime` 증거와 별개). `unknown`은 데이터 부재이지 지원 승인이 아니다. 검증기(R238)는 `supportPolicy.asOf`를 기준으로 모순만 잡아 CI가 날짜에 따라 깨지지 않게 한다.
 
 ## 오프라인 검증 경로
 
@@ -76,41 +76,67 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 
 **PROPOSED offline matrix gate:** release manifest와 air-gap bundle을 입력으로 받아 모든 component의 기대 chart/image/binary pin을 실제 local artifact metadata/digest와 비교한다. 외부 접속 금지를 만족하는 격리 실행에서 `PASS`를 내고, 누락/중복/미정 pin, 지원 범위 미기재, digest 불일치, 필수 정적 회귀 실패에는 0이 아닌 종료 코드를 반환해야 한다. 출력에는 release id, git commit, architecture, 각 component의 expected/resolved version 및 digest, 검사 이름/결과, 실패 사유를 기록한다. 현재 저장소에는 이 통합 checker나 release별 evidence schema가 없다.
 
-## PROPOSED machine-readable record
+## 지원 등급 기록 형식
 
-다음은 구현 완료 스키마가 아니라 향후 checker 및 #45/#46/#47 연결을 위한 최소 제안이다. 새 endpoint, env var, Kubernetes namespace를 정의하지 않는다.
+`compatibility-matrix.json`(`schemaVersion` 2)의 최상위 `supportPolicy`가 구현된 기록이다. `supportedRows`와 `pinned`의 의미는 그대로이며, #47 분석기와 업그레이드 번들 검사가 읽는 필드는 바뀌지 않았다. 두 소비자는 `schemaVersion`을 읽지 않으므로 값을 1에서 2로 올렸고, 형식 고정은 R238 검증기만 한다.
 
-```yaml
-apiVersion: narwhal.io/compatibility/v1alpha1
-kind: CompatibilityRecord
-release:
-  id: "<PROPOSED release identifier>"
-  gitCommit: "<40-hex commit>"
-  architecture: [arm64, amd64]
-components:
-  - name: kubernetes
-    version: "1.35.7"
-    status: pinned
-    support: unknown
-    constraints: []
-    artifacts: []
-    evidence: []
-    eol: null
-    upgrade: {from: [], recommendation: unknown}
+```json
+"supportPolicy": {
+  "asOf": "YYYY-MM-DD",
+  "components": {
+    "<component>": {
+      "source": "https://...", "checkedAt": "YYYY-MM-DD", "policy": "<근거 요약>",
+      "releases": { "<minor>": {"status": "supported", "eol": "YYYY-MM-DD|null", "recommendation": "stay"} }
+    }
+  }
+}
 ```
 
-필수 field 의미: `name/version`은 실제 구성 식별, `status`는 위 판정 상태, `support`는 `supported|deprecated|unsupported|unknown`, `constraints`는 적용 대상/의존성/skew, `artifacts`는 bundle의 로컬 경로와 sha256, `evidence`는 검사 id·결과·환경·시각·commit, `eol`은 출처 URL 대신 오프라인에 보존한 source id와 날짜, `upgrade`는 허용 source 버전과 권고 target/주의사항이다. 값 미상은 생략하지 말고 `unknown`/`null`로 기록해야 누락이 통과로 처리되지 않는다. 실 schema validation, JSON Schema 형식, #45 bundle metadata 상호 참조, #46 prerequisite gate, #47 dependency graph 연동은 모두 **PROPOSED / 미구현**이다.
+- 대상 컴포넌트는 `kubernetes`, `cilium`, `csi-driver-nfs`, `istio`이고, 각 pin의 minor와 `supportedRows`가 가리키는 minor를 포함한다.
+- `eol`은 출처가 날짜를 게시한 경우만 채운다. 미게시는 `null`(표에서는 `unknown`)이다. 선택 필드 `maintenanceFrom`은 upstream의 maintenance 시작일, `reason`은 EOL 전에 `unsupported`로 둔 사유다.
+- `recommendation`은 `stay`, `upgrade-to:<minor>`(같은 컴포넌트에서 자기보다 높은 minor이고 supported/maintenance여야 함), `no-upstream-policy` 중 하나다. `deprecated`는 네 upstream 모두 해당 개념을 게시하지 않아 현재 데이터에서 쓰지 않지만 enum에는 남겨 둔다. Kubernetes 1.36은 pin이 아니라 upstream이 게시한 최신 minor로, 1.35의 `stay`/업그레이드 후보 근거로 넣었다.
+- 1.33/1.34는 이미 EOL이지만 #47 분석기(R467)의 입력이 바뀌지 않도록 `supportedRows`에서 빼지 않고 `unsupported`로만 표기한다. 선언 행 표는 호환 범위이고 지원 상태는 아래 표가 담당한다.
+- 검증기 FAIL: pin의 minor가 정책에 없거나 `unsupported`, `source`/`checkedAt` 누락, `eol`이 `asOf` 이하인데 `supported`/`maintenance`/`deprecated`, `asOf` 이후 EOL인데 사유 없는 `unsupported`, `supportedRows`의 Kubernetes minor와 각 컴포넌트의 min/max 경계 minor가 정책에 없음(범위 안쪽 minor는 upstream minor 목록이 없어 강제하지 않는다), 컴포넌트 pin이 해당 Kubernetes 행의 범위 밖, 아래 표와 JSON 불일치, 정책에 없거나 supported/maintenance가 아니거나 자기보다 높지 않은(같은 minor 포함) `upgrade-to` 대상. WARN(rc 0): pin의 EOL이 `--now`(기본 `asOf`)로부터 30일 이내(EOL 이후 포함), `checkedAt`이 `asOf`보다 90일 넘게 오래됨, 지원 상태인데 `eol`이 null, pin의 status가 `unknown`, `maintenanceFrom` 이후인데 status가 `supported`, pin의 `upgrade-to` 대상이 현재 Kubernetes 행의 `supportedRows` 범위 밖. EOL이 이미 지난 pin은 "passed EOL"로 구분해 표시한다.
 
 ## EOL/EOS 데이터와 미해결 범위
 
-현재 확인한 저장소 기록 중 Kubernetes `v1.35` 지원 종료일 `2027-02-28` 선언은 [VERSIONS.md](../../VERSIONS.md)에 있다. 이 날짜는 문서에 기록된 값이며, 본 작업에서는 offline upstream 근거로 재검증하지 않았다. 나머지 OSS, Ubuntu, containerd, Portal/Next.js 및 add-on의 EOL/EOS 일괄 inventory는 없다. 따라서 이 문서에서 나머지 날짜는 모두 `unknown`이며 신규 날짜를 추정하지 않는다.
+아래 표는 `supportPolicy`와 같은 값이며 R238이 JSON과 일치를 검사한다. 출처는 2026-12-08에 원문을 확인한 공식 페이지다. 확인하지 못한 값은 `unknown`이고 날짜를 추정하지 않는다.
+
+| 컴포넌트 | minor | 상태 | EOL | 권고 | 확인일 | 출처 |
+|---|---|---|---|---|---|---|
+| `kubernetes` | `1.33` | `unsupported` | 2026-06-28 | `upgrade-to:1.35` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
+| `kubernetes` | `1.34` | `unsupported` | 2026-10-27 | `upgrade-to:1.35` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
+| `kubernetes` | `1.35` | `supported` | 2027-02-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
+| `kubernetes` | `1.36` | `supported` | 2027-06-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
+| `istio` | `1.27` | `unsupported` | 2026-04-07 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.28` | `unsupported` | 2026-07-01 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.29` | `unsupported` | 2026-10-15 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.30` | `supported` | 2026-12-16 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.31` | `supported` | unknown | `stay` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `cilium` | `1.16` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.17` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.19` | `supported` | unknown | `stay` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `csi-driver-nfs` | `4.10` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
+| `csi-driver-nfs` | `4.11` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
+| `csi-driver-nfs` | `4.13` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
+
+출처별 주의점:
+
+- Kubernetes: 1.35 maintenance 시작 2026-12-28, EOL 2027-02-28(출처 표). `VERSIONS.md`의 1.35 종료일과 일치한다.
+- Istio: 정책은 N+2 minor 릴리스 후 6주 지원이며, 1.30의 EOL 2026-12-16은 upstream이 "Expected"로 표기한 값이다. 1.31은 `~Mar 2027 (Expected)`만 게시되어 날짜가 아니므로 `unknown`이다.
+- Cilium: 최근 3개 minor(1.18/1.19/1.20)를 유지하고 그 이전은 EOL로 간주한다. README 표의 날짜 열은 릴리스 날짜이지 EOL이 아니다. 1.16/1.17은 정책상 `unsupported`이나 EOL 날짜는 게시되지 않았다.
+- csi-driver-nfs: README에 지원 정책이나 EOL이 없다(호환 표는 Kubernetes `1.21+`과 GA 상태만 적는다). 그래서 `unknown` / `no-upstream-policy`다.
+
+**경고: Istio 1.30(현재 pin `1.30.1`)은 2026-12-16에 EOL이 예상된다.** 기록된 권고는 `upgrade-to:1.31`이며 기록만 한다. 실제 업그레이드는 별도 작업이고 air-gap 미러에 1.31 이미지/차트가 먼저 있어야 한다. Kubernetes 1.35는 2026-12-28에 maintenance로 들어가며, 그 날짜 이후(`--now`) status가 여전히 `supported`면 검증기가 `WARN`을 낸다(rc 0). 위 경고들은 모두 `WARN`만 낸다. **권고 `upgrade-to:1.31`을 실행하려면 `supportedRows`의 Kubernetes 1.35 행(Istio `max` 1.30)을 근거와 함께 먼저 갱신해야 하며, 그렇지 않으면 R238이 범위 밖 권고로 WARN을 낸다.**
+
+나머지 OSS, Ubuntu, containerd, Portal/Next.js 및 add-on의 EOL/EOS는 이 표에 없으며 `unknown`이다.
 
 **PROPOSED:** 매 release마다 component별 EOL/EOS 날짜, upstream 근거 수집일, 교체/업그레이드 권고와 마지막 허용 release를 저장한다. 날짜가 지나거나 근거가 stale한 경우 release support를 재평가하고, 권고는 data migration/API/CRD 변경 및 frozen component 조건을 검토한 뒤 정한다. 특히 APISIX Ingress Controller 2.x, Velero UI, Tempo 2.10.x 전환 조건 등 `VERSIONS.md`의 freeze/hold 사유는 해제 증거가 나오기 전 유지한다.
 
 ## 현재 충족되지 않은 issue 항목
 
-- Release별 `tested` 조합 및 component별 지원 상태를 생성/보존하는 source of truth.
-- 전체 대상(OS/runtime/CNI/CSI/ingress/GitOps/identity/registry/observability/backup/Portal/add-ons)의 자동 호환 checker.
-- 전체 구성요소 EOL/EOS inventory와 정기 갱신 근거.
-- air-gap bundle, upgrade prerequisite gate, impact analyzer 및 compatibility 회귀 결과 간 자동 연결.
+- Release별 `tested` 조합을 생성/보존하는 source of truth. `supportPolicy`는 upstream 수명주기 선언이며 조합 시험 증거가 아니다.
+- 전체 대상(OS/runtime/ingress/GitOps/identity/registry/observability/backup/Portal/add-ons)의 자동 호환 checker와 지원 상태. 현재 `supportPolicy`는 Kubernetes, Cilium, csi-driver-nfs, Istio만 담는다.
+- 위 네 컴포넌트 밖의 EOL/EOS inventory와 정기 갱신 근거. `checkedAt`이 90일을 넘기면 WARN만 낸다.
+- air-gap bundle, upgrade prerequisite gate, impact analyzer 및 compatibility 회귀 결과 간 자동 연결. 분석기는 아직 `supportPolicy`를 읽지 않는다.
 - 멀티 아키텍처 조합별 live integration 증거. 기존 문서의 bundle completeness 및 static check 결과는 이를 대신하지 않는다.

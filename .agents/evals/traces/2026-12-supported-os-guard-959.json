@@ -23,6 +23,7 @@
       "scripts/common/02-containerd.sh",
       "scripts/common/03-k8s-install.sh",
       "scripts/common/lib.sh",
+      "scripts/test/lib/check-kubelet-serving-tls.py",
       "scripts/test/lib/check-supported-os-guard.py",
       "scripts/test/regression-check-kakao.sh"
     ]
@@ -49,8 +50,8 @@
       "status": "passed",
       "scope": "R462 mutation run, neighbouring seam checks that read the edited scripts, shellcheck and yamllint, markdownlint, compatibility matrix.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-supported-os-guard.py --mutation-verify -> PASS: R462 supported-OS guard pinned (48 mutations rejected)",
-        "test:check-apiserver-oidc-all-masters.py, check-kisa-node-trust-psa-rbac.py, check-kubelet-serving-tls.py, check-openbao-backup-activation.py, check-rpc-statd-boot.py (readers of the edited cloud scripts) -> PASS",
+        "test:python3 scripts/test/lib/check-supported-os-guard.py --mutation-verify -> PASS: R462 supported-OS guard pinned (50 mutations rejected)",
+        "test:check-apiserver-oidc-all-masters.py, check-kisa-node-trust-psa-rbac.py, check-kubelet-serving-tls.py (R412 fixture now copies scripts/common/lib.sh and its ssh stub drains the preflight stdin; CI failure reproduced: preflight read a cwd-relative lib.sh and, under pipefail, a stub that exits without reading stdin gives rc 141 SIGPIPE, timing-dependent so macOS passed), check-openbao-backup-activation.py, check-rpc-statd-boot.py (readers of the edited cloud scripts) -> PASS",
         "lint:make lint -> shellcheck --severity=warning clean; yamllint 8 line-length errors, the same 8 as on main without this change",
         "lint:make validate -> OK; ruby -c Vagrantfile -> Syntax OK; markdownlint-changed.py --base origin/main -> No markdownlint violations; bash -n and shellcheck -x on the five edited cloud/lib scripts -> rc 0",
         "test:real /bin/bash with fake os-release and a stub ssh_node: rocky 9.4 fails (preflight reports the failing node and aborts), override value 1 warns and continues, ubuntu 24.04 passes"

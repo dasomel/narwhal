@@ -82,6 +82,9 @@ def kakao_nodes(provision, state, error=None, wrong_hostname_ip=""):
         script.parent.mkdir(parents=True)
         script.write_text(provision)
         shutil.copyfile(ROOT / "scripts/cloud/lib-ssh.sh", script.parent / "lib-ssh.sh")
+        # provision-kakao.sh -> lib-ssh.sh preflight_supported_os reads ../common/lib.sh (R462)
+        (root / "scripts/common").mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts/common/lib.sh", root / "scripts/common/lib.sh")
         tofu = root / "tofu"
         tofu.write_text("#!/bin/bash\ncase \"$3\" in\n" + "".join(
             f"{key}) printf '%s\\n' {shlex.quote(value)} ;;\n" for key, value in state.items()
@@ -89,6 +92,7 @@ def kakao_nodes(provision, state, error=None, wrong_hostname_ip=""):
         ssh = root / "ssh"
         ssh.write_text(r'''#!/bin/bash
 printf "%s\\n" "$*" >> "$TF_DIR/ssh.log"
+[[ "$*" == *"bash -s"* ]] && cat >/dev/null  # drain the OS preflight stdin: no SIGPIPE under pipefail
 if [[ "${@: -1}" == hostname ]]; then
   target="${@: -2:1}"
   ip="${target#*@}"

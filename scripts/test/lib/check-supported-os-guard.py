@@ -101,7 +101,11 @@ def check_cloud(texts):
         errs.append(f"{CLOUD_LIB}: preflight_supported_os is missing")
     else:
         body = m.group(0)
-        if "scripts/common/lib.sh" not in body or "require_supported_os" not in body or "ssh_node" not in body or "bash -s" not in body:
+        if "BASH_SOURCE" not in body or "../common/lib.sh" not in body:
+            errs.append(f"{CLOUD_LIB}: preflight_supported_os must resolve lib.sh by BASH_SOURCE (../common/lib.sh), not the caller's cwd")
+        elif body.find("missing scripts/common/lib.sh") < 0 or body.find("missing scripts/common/lib.sh") > body.find("ssh_node"):
+            errs.append(f"{CLOUD_LIB}: preflight_supported_os must fail on a missing lib.sh before any ssh")
+        if 'cat "${osdef}"' not in body or "require_supported_os" not in body or "ssh_node" not in body or "bash -s" not in body:
             errs.append(f"{CLOUD_LIB}: preflight_supported_os must pipe scripts/common/lib.sh + require_supported_os to the node over ssh_node")
         if "return \"${rc}\"" not in body:
             errs.append(f"{CLOUD_LIB}: preflight_supported_os must fail when any node fails")
@@ -271,7 +275,9 @@ MUTATIONS = [
     ("lib os-release hook warning removed", "lib", 'echo "WARNING: NARWHAL_OS_RELEASE_FILE=', ': "WARNING: NARWHAL_OS_RELEASE_FILE='),
     ("lib accepts a Debian derivative", "lib", 'if [ "${id}" = "${NARWHAL_SUPPORTED_OS_ID}" ]; then', 'NARWHAL_SUPPORTED_OS_VERSIONS="${NARWHAL_SUPPORTED_OS_VERSIONS} 12"; if [ "${id}" = "${NARWHAL_SUPPORTED_OS_ID}" ] || [ "${id}" = "debian" ]; then'),
     ("preflight function removed", "cloudlib", "preflight_supported_os() {", "preflight_supported_os_x() {"),
-    ("preflight does not reuse lib.sh", "cloudlib", "cat scripts/common/lib.sh;", "echo true;"),
+    ("preflight does not reuse lib.sh", "cloudlib", 'cat "${osdef}";', "echo true;"),
+    ("preflight resolves lib.sh from the caller cwd", "cloudlib", '$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../common/lib.sh', "scripts/common/lib.sh"),
+    ("preflight does not fail on a missing lib.sh", "cloudlib", '  if [ ! -r "${osdef}" ]; then\n    echo "ERROR: missing scripts/common/lib.sh (${osdef}); no node was changed." >&2\n    return 1\n  fi\n', ""),
     ("preflight never fails", "cloudlib", '\n  return "${rc}"\n}', '\n  return 0\n}'),
     ("preflight duplicates the OS definition", "cloudlib", 'echo require_supported_os', '. /etc/os-release; echo require_supported_os'),
     ("node_env drops the override", "cloud:" + CLOUD_ENV, "NARWHAL_ALLOW_UNSUPPORTED_OS=${NARWHAL_OS_OVERRIDE} \\\n", ""),

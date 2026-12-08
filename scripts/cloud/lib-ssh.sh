@@ -84,10 +84,17 @@ kakao_scp() { _kakao_run_with_recovery_hint scp "$@"; }
 # caller's ssh_node(). Only the exact value 1 is forwarded as the override, so an arbitrary
 # operator env value never reaches the remote command line.
 preflight_supported_os() {
-  local ip rc=0 allow=""
+  local ip rc=0 allow="" osdef
+  # Resolve by this file's own location, never the caller's cwd (R412 runs the orchestrator from a
+  # temp root); fail before any ssh when the definition is missing so it is not misread as an OS error.
+  osdef="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../common/lib.sh"
+  if [ ! -r "${osdef}" ]; then
+    echo "ERROR: missing scripts/common/lib.sh (${osdef}); no node was changed." >&2
+    return 1
+  fi
   [ "${NARWHAL_ALLOW_UNSUPPORTED_OS:-}" = "1" ] && allow="1"
   for ip in "$@"; do
-    if ! { cat scripts/common/lib.sh; echo require_supported_os; } \
+    if ! { cat "${osdef}"; echo require_supported_os; } \
       | ssh_node "${ip}" "sudo env NARWHAL_ALLOW_UNSUPPORTED_OS=${allow} bash -s"; then
       echo "ERROR: OS check failed on ${ip} (unsupported OS, or ssh/sudo/bash error - see output above); no node was changed." >&2
       rc=1

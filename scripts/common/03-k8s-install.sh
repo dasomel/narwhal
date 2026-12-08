@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+# D-959-OS-GUARD: refuse an unsupported OS before this script changes the node.
+# shellcheck source=scripts/common/lib.sh
+source /home/vagrant/scripts/common/lib.sh
+require_supported_os
+
 K8S_VERSION="${K8S_VERSION:-1.35}"
 # The exact patch release to install. This used to be decorative: it appeared only in
 # the banner below while apt installed whatever the v1.35 repo currently served, so on

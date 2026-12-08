@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+# D-959-OS-GUARD: refuse an unsupported OS before this script changes the node.
+# shellcheck source=scripts/common/lib.sh
+source /home/vagrant/scripts/common/lib.sh
+require_supported_os
+
 # Repo default, NOT a 1.7.* pin. containerd 1.7.12 ships an AppArmor profile that
 # predates runc 1.3, and on Ubuntu 24.04 (runc 1.3.4) the kernel then denies runc the
 # right to signal its own container init:

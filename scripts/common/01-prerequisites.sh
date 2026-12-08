@@ -5,6 +5,11 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source /home/vagrant/scripts/common/lib-charts.sh
 
+# D-959-OS-GUARD: refuse an unsupported OS before this script changes the node.
+# shellcheck source=scripts/common/lib.sh
+source /home/vagrant/scripts/common/lib.sh
+require_supported_os
+
 echo "=== Prerequisites Installation ==="
 
 # D-OWN-POD: SeaweedFS volume uses node-local /ssd/object_store and UID/GID 10100.

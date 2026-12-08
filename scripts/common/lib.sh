@@ -13,6 +13,47 @@ os_codename() {
   ( . /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-unknown}" )
 }
 
+# D-959-OS-GUARD: the one supported-OS definition. Provisioning is apt/.deb only (no dnf/yum/rpm
+# anywhere; the air-gap bundle carries .deb files) and the code is validated on exactly these
+# Ubuntu releases, so any other host is refused before the first node change instead of failing
+# halfway with an unrelated error. Multi-OS support is out of scope (#299). Cost of the guard: an
+# operator testing another Ubuntu point release must opt in. Escape hatch:
+# NARWHAL_ALLOW_UNSUPPORTED_OS=1 prints a loud warning and continues (never silent).
+# NARWHAL_OS_RELEASE_FILE swaps /etc/os-release for the regression test only.
+NARWHAL_SUPPORTED_OS_ID="ubuntu"
+NARWHAL_SUPPORTED_OS_VERSIONS="24.04 26.04"
+require_supported_os() {
+  local file="${NARWHAL_OS_RELEASE_FILE:-/etc/os-release}" id ver v ok=""
+  if [ -n "${NARWHAL_OS_RELEASE_FILE:-}" ]; then
+    echo "WARNING: NARWHAL_OS_RELEASE_FILE=${NARWHAL_OS_RELEASE_FILE} replaces /etc/os-release for the supported-OS check (test hook)." >&2
+  fi
+  # unset first: a caller-exported ID/VERSION_ID would survive a source of a file that lacks them
+  # (fail-open); an unreadable or incomplete file must read as unknown.
+  # shellcheck source=/dev/null
+  id="$( unset ID VERSION_ID; . "${file}" 2>/dev/null && echo "${ID:-unknown}" )" || id="unknown"
+  # shellcheck source=/dev/null
+  ver="$( unset ID VERSION_ID; . "${file}" 2>/dev/null && echo "${VERSION_ID:-unknown}" )" || ver="unknown"
+  if [ "${id}" = "${NARWHAL_SUPPORTED_OS_ID}" ]; then
+    for v in ${NARWHAL_SUPPORTED_OS_VERSIONS}; do
+      if [ "${ver}" = "${v}" ]; then ok=1; fi
+    done
+  fi
+  if [ -n "${ok}" ]; then
+    return 0
+  fi
+  if [ "${NARWHAL_ALLOW_UNSUPPORTED_OS:-}" = "1" ]; then
+    echo "WARNING: ############################################################" >&2
+    echo "WARNING: unsupported OS ID=${id} VERSION_ID=${ver}; continuing because NARWHAL_ALLOW_UNSUPPORTED_OS=1." >&2
+    echo "WARNING: supported: ${NARWHAL_SUPPORTED_OS_ID} ${NARWHAL_SUPPORTED_OS_VERSIONS}. Provisioning may fail or leave the node half-configured." >&2
+    echo "WARNING: ############################################################" >&2
+    return 0
+  fi
+  echo "ERROR: unsupported OS: detected ID=${id} VERSION_ID=${ver}." >&2
+  echo "ERROR: Narwhal provisioning supports ${NARWHAL_SUPPORTED_OS_ID} ${NARWHAL_SUPPORTED_OS_VERSIONS} only; no node was changed." >&2
+  echo "ERROR: to knowingly test another Ubuntu release set NARWHAL_ALLOW_UNSUPPORTED_OS=1 (unsupported, loud warning)." >&2
+  return 1
+}
+
 # Generate a 24-char URL-safe random password
 generate_password() {
   openssl rand -base64 16 | tr -d '=/+' | head -c 24

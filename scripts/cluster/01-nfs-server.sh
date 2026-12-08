@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+# D-959-OS-GUARD: refuse an unsupported OS before this script changes the node.
+# shellcheck source=scripts/common/lib.sh
+source /home/vagrant/scripts/common/lib.sh
+require_supported_os
+
 NFS_SHARE_PATH="${NFS_SHARE_PATH:-/srv/nfs/k8s}"
 HOST_NETWORK_CIDR="${HOST_NETWORK_CIDR:-192.168.56.0/24}"
 POD_NETWORK_CIDR="${POD_NETWORK_CIDR:-10.244.0.0/16}"

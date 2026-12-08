@@ -3779,6 +3779,10 @@ PYEOF'
   # R463 (#46, D-46-HA-PREFLIGHT): generalises the R79/R80 cert-manager pilot (istiod is the first R463 enforced component); every rolling/ha-failover component in upgrade-waves.json is either enforced (replicas >= 2, a PDB that selects it, with percentages rounded up, and both allows a disruption and protects a pod, hostname spread/anti-affinity whose selector selects the workload, a RollingUpdate that can progress, a boolean HPA flag with a floor >= 2, istiod `pilot.*` merged over the top level) or allowlisted with a reason; cert-manager and istiod are pinned to enforced with their model declarations fixed in the checker.
   check R463 "Upgrade HA preflight: cert-manager (controller, webhook, cainjector) and istiod keep replicas >= 2, a selecting PDB that allows one disruption and protects one pod, a selecting hostname spread, a RollingUpdate that can progress and a boolean HPA flag with floor >= 2 (istiod pilot.* overlay applied); every other rolling/ha-failover component is allowlisted with a reason, no unclassified or stale entry; 130 mutations rejected and 12 valid variants accepted (#46)" \
     python3 scripts/test/lib/check-upgrade-ha-preflight.py --mutation-verify
+
+  # R467 (#47, D-47-LOCATION/D-47-NO-NEW-META/D-47-GRADE/D-47-VERSION-DELTA): static upgrade impact analysis; "upgradable" is separate from "safe_to_upgrade", and missing metadata is `unknown`, never safe.
+  check R467 "Upgrade impact analysis: graph, namespaces, compat, HA class, disruption grade (storage/breaking/API/allowlisted ha-failover/blast radius), prerequisites and rollback are derived deterministically; an unknown component, out-of-range target, removed API, downgrade, same version, unparseable version or missing metadata/compat bound is never judged safe, and a minor skip, major change or pre-release target grades at least medium (D-47-VERSION-DELTA); bad graph or candidate keys are rejected; istiod golden is low/safe and openbao golden is high (#47)" \
+    python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify
 }
 
 #=========================================

@@ -207,8 +207,75 @@ modelled; none of the current profiles touches replicas, rolling or `autoscaleMi
 - Actual automatic rollback execution, live health-gate execution, disruption or
   availability measurement, and post-upgrade smoke/regression automation, all of
   which require a live cluster.
+- Automatic Helm/CRD diff collection, live-state input, and consumption of the #45 bundle
+  diff for impact analysis; only the static first slice exists (see Upgrade impact analysis).
 - Direct integration with the air-gap bundle; an operator must separately confirm
   the proposed target chart/images are present and admissible before a live upgrade.
+
+## Upgrade impact analysis (#47)
+
+`scripts/airgap/lib/analyze-upgrade-impact.py` analyses one candidate (component, current to
+target) from desired state only and writes JSON and/or Markdown evidence. It keeps two verdicts
+apart: `upgradable` (nothing known blocks it) and `safe_to_upgrade` (every risk input was supplied
+and clean). A missing input is never "safe": it is listed in `unknown_inputs` and the verdict is
+`"unknown"`.
+
+```sh
+python3 scripts/airgap/lib/analyze-upgrade-impact.py --candidate candidate.json --format both --out-dir evidence/
+python3 scripts/airgap/lib/analyze-upgrade-impact.py --component istiod --current 1.30.0 --target 1.30.1 --k8s-minor 1.35
+```
+
+Options: `--candidate FILE` or `--component/--current/--target`, `--k8s-minor`, `--format json|md|both`,
+`--out-dir DIR` (default is stdout; there is no default evidence path), `--root`, `--timestamp`
+(RFC 3339, embedded only when given), `--mutation-verify`. Exit 0 on a verdict (including
+`upgradable: false`), 2 on invalid input or an inconsistent wave graph.
+
+Inputs: `docs/common/upgrade-waves.json` (read only), `docs/common/compatibility-matrix.json`, the
+Argo CD Application `spec.destination.namespace`, and a candidate file validated against
+`schemas/upgrade-candidate-1.0.schema.json` (`narwhal.upgrade-candidate/1`, unknown keys rejected;
+`breaking_changes`, `api_changes`, `storage_migration`, `rollback` and `k8s_minor` are optional
+and reported as unknown when absent). The matrix name `istio` is mapped to `istio-base`, `istiod`
+and `ztunnel`; other components report compat `not-covered`; kubernetes is in range when the
+target minor has a `supportedRows` entry. A covered row without `max` is `in-range-min-only` and an
+unparseable `max` is `no-row`; both list `compat upper bound` as unknown. A component the matrix does
+not cover is `not-covered` and lists `compat evidence` as unknown.
+
+Output (`narwhal.upgrade-impact/1`): `graph` (transitive upstream and downstream, topological
+order of the candidate plus dependents), `affected` (components and namespaces; bootstrap
+components without an Application show `unknown`), `compat`, `ha_preflight` (enforced,
+allowlisted or not-modelled), `storage`, `disruption`, `prerequisites` (dependency health gates,
+compat row, R463 when enforced, backup when storage migrates), `rollback`, `upgradable`,
+`safe_to_upgrade`, `unknown_inputs`, `limits`.
+
+Decisions:
+
+- D-47-LOCATION: next to `mini_jsonschema.py` and `diff-upgrade-bundle.py`; stdlib only, JSON input only.
+- D-47-NO-NEW-META: no new metadata file and `upgrade-waves.json` is not edited (conflict-free with #46);
+  breaking/CRD/storage/rollback facts come from the candidate file.
+- D-47-EVIDENCE: no timestamp unless injected, no default output path; equal inputs give equal bytes.
+- D-47-GRADE: `high` for a required storage migration, a high breaking change, a removed API without
+  conversion, an out-of-range target, `ha-failover` that is only allowlisted, or 10 or more
+  transitive dependents (about half of the 21 modelled components; kubernetes 20, cilium 19,
+  cert-manager 10, istiod 4); `medium` for allowlisted rolling components, deprecated/version-bump
+  APIs, removed APIs with a conversion webhook, medium breaking changes; `low` only for enforced
+  HA with every input known and clean. A `low` outcome (no known risk, or only low-severity
+  facts) with any missing input is `unknown`; a known `medium` or `high` is kept. `safe_to_upgrade`
+  is true only when upgradable, `low` (so `unknown_inputs` is empty) and rollback supported; an
+  irreversible storage migration overrides a declared rollback.
+- D-47-VERSION-DELTA: current and target must fully match `v?MAJOR.MINOR[.PATCH][-pre]`, else they are
+  unknown inputs (checked in the tool, not only by the schema pattern). Target older than current is a
+  downgrade and target equal to current is a no-op: both `upgradable: false` with the reason recorded.
+  A major change, a minor skip (more than one minor) or a pre-release target is at least `medium`;
+  for `kubernetes`, which does not allow skipping minors, a skip or major change is `upgradable: false`.
+- D-47-CONTRADICTION: a candidate whose facts contradict each other (rollback `supported` against
+  `method: none`, storage `required` against `kind: none`, or `required: false` with `reversible: false`)
+  is rejected with exit 2 rather than guessed, so an operator error never becomes a verdict.
+
+Out of scope: Helm values/schema diff, automatic CRD diff, image/chart bundle linkage, consuming
+the #45 bundle diff, live cluster state, VERSIONS.md parsing. The inputs are claims by the operator;
+the tool does not verify them. R467 (`--mutation-verify`) runs the real tool against mutated
+graphs and candidates plus the istiod (low, safe) and openbao (high) goldens; the harness lives in
+`analyze-upgrade-impact-mutations.py`.
 
 ## Candidate bundle dependency dry-run (#45/#47)
 

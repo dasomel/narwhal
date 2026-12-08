@@ -12,6 +12,7 @@
       "docs/common/lessons-log.md",
       "gitops/resources/prometheus-alerts.yaml",
       "scripts/test/lib/check-cnpg-monitoring-alerts.py",
+      "scripts/test/lib/check-openbao-backup-activation.py",
       "scripts/test/regression-check-kakao.sh"
     ]
   },
@@ -29,7 +30,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "CNPGBackupStale (critical, for 15m): last available backup > 93600s (26h = 24h schedule + 2h slack, as VeleroBackupStale and OpenBaoSnapshotBackupStale), or value 0 with the oldest narwhal-db pod older than 26h (fresh-cluster grace), or the backup metric absent while cnpg_collector_up exists (full collector absence stays with CNPGMetricsUnavailable). CNPGBackupFailed (warning, for 5m): last_failed newer than last_available, both max by (namespace). runbook_url points at the new database.md section. Decision D-10-CNPG-BACKUP-FRESHNESS."
+      "summary": "CNPGBackupStale (critical, for 15m): last available backup > 93600s (26h = 24h schedule + 2h slack, as VeleroBackupStale and OpenBaoSnapshotBackupStale), or value 0 with the oldest narwhal-db pod older than 26h (fresh-cluster grace), or the backup metric absent while cnpg_collector_up exists (full collector absence stays with CNPGMetricsUnavailable). CNPGBackupFailed (warning, for 5m): last_failed newer than last_available, both max by (namespace). runbook_url points at the new database.md section. Decision D-10-CNPG-BACKUP-FRESHNESS. The R384 mutation \"stale alert drops 26h threshold\" in check-openbao-backup-activation.py replaced the first bare \"> 93600\" in prometheus-alerts.yaml; CNPGBackupStale now holds that first occurrence, so the mutation edited the CNPG alert and survived (make test: passed 576 failed 1); it is anchored to the openbao-snapshot last_successful_time expression, which occurs once."
     },
     {
       "id": "e4",
@@ -44,7 +45,8 @@
         "test:make lint -> rc 2, pre-existing line-length errors repo-wide (29 findings); yamllint with the make-lint config on gitops/resources/prometheus-alerts.yaml reports 3 findings on base (git show HEAD) and 3 on the branch, none added (fix lane)",
         "test:make validate -> rc 0 (fix lane)",
         "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0, No markdownlint violations on added/modified active-documentation lines (fix lane)",
-        "test:bash -n scripts/test/regression-check-kakao.sh -> rc 0 (fix lane)"
+        "test:bash -n scripts/test/regression-check-kakao.sh -> rc 0 (fix lane)",
+        "test:make test on 05318623 (main d6586739 merged in) -> passed 577 failed 0 warnings 3; python3 scripts/test/lib/check-openbao-backup-activation.py --mutation-verify -> PASS R384 (17 mutations rejected) (orchestrator)"
       ],
       "summary": null
     },

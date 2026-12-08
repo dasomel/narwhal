@@ -3771,6 +3771,10 @@ PYEOF'
   # R462 (#959, D-959-OS-GUARD): one supported-OS definition (ubuntu 24.04/26.04) in lib.sh; every node-side apt script guards before its first host mutation; every other apt script is allowlisted with a reason; the guard is run with real bash against fake os-release files.
   check R462 "Unsupported-OS guard: lib.sh require_supported_os rejects rocky 9 / debian 12 / ubuntu 22.04 with ID, VERSION_ID and the supported list, accepts 24.04/26.04, NARWHAL_ALLOW_UNSUPPORTED_OS=1 only warns; guard precedes the first mutation in each node apt entry point; new apt scripts need a decision; Kakao ssh preflight runs before the first node change and the override reaches the node scripts; 48 mutations rejected (#959)" \
     python3 scripts/test/lib/check-supported-os-guard.py --mutation-verify
+
+  # R463 (#46, D-46-HA-PREFLIGHT): generalises the R79/R80 cert-manager pilot (istiod is the first R463 enforced component); every rolling/ha-failover component in upgrade-waves.json is either enforced (replicas >= 2, a PDB that selects it, with percentages rounded up, and both allows a disruption and protects a pod, hostname spread/anti-affinity whose selector selects the workload, a RollingUpdate that can progress, a boolean HPA flag with a floor >= 2, istiod `pilot.*` merged over the top level) or allowlisted with a reason; cert-manager and istiod are pinned to enforced with their model declarations fixed in the checker.
+  check R463 "Upgrade HA preflight: cert-manager (controller, webhook, cainjector) and istiod keep replicas >= 2, a selecting PDB that allows one disruption and protects one pod, a selecting hostname spread, a RollingUpdate that can progress and a boolean HPA flag with floor >= 2 (istiod pilot.* overlay applied); every other rolling/ha-failover component is allowlisted with a reason, no unclassified or stale entry; 130 mutations rejected and 12 valid variants accepted (#46)" \
+    python3 scripts/test/lib/check-upgrade-ha-preflight.py --mutation-verify
 }
 
 #=========================================

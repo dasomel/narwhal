@@ -24,6 +24,112 @@
     "headlamp": {"wave": 11, "depends_on": ["apisix", "istiod", "prometheus-stack"], "strategy": "rolling", "health_gate": "docs/common/upgrade-orchestration.md", "rollback_ref": "docs/common/upgrade-orchestration.md"},
     "velero-ui": {"wave": 11, "depends_on": ["apisix", "velero"], "strategy": "rolling", "health_gate": "docs/common/upgrade-orchestration.md", "rollback_ref": "docs/common/upgrade-orchestration.md"}
   },
+  "ha_preflight": {
+    "enforced": {
+      "cert-manager": {
+        "application": "gitops/charts/narwhal-apps/templates/cert-manager.yaml",
+        "workloads": [
+          {
+            "name": "controller",
+            "values": "spec.source.helm.valuesObject",
+            "pdb": {
+              "inline": "podDisruptionBudget"
+            },
+            "pod_labels": {
+              "app.kubernetes.io/instance": "cert-manager",
+              "app.kubernetes.io/component": "controller"
+            },
+            "rolling": {
+              "type": "strategy.type",
+              "max_surge": "strategy.rollingUpdate.maxSurge",
+              "max_unavailable": "strategy.rollingUpdate.maxUnavailable"
+            }
+          },
+          {
+            "name": "webhook",
+            "values": "spec.source.helm.valuesObject.webhook",
+            "pdb": {
+              "inline": "podDisruptionBudget"
+            },
+            "pod_labels": {
+              "app.kubernetes.io/instance": "cert-manager",
+              "app.kubernetes.io/component": "webhook"
+            },
+            "rolling": {
+              "type": "strategy.type",
+              "max_surge": "strategy.rollingUpdate.maxSurge",
+              "max_unavailable": "strategy.rollingUpdate.maxUnavailable"
+            }
+          },
+          {
+            "name": "cainjector",
+            "values": "spec.source.helm.valuesObject.cainjector",
+            "pdb": {
+              "inline": "podDisruptionBudget"
+            },
+            "pod_labels": {
+              "app.kubernetes.io/instance": "cert-manager",
+              "app.kubernetes.io/component": "cainjector"
+            },
+            "rolling": {
+              "type": "strategy.type",
+              "max_surge": "strategy.rollingUpdate.maxSurge",
+              "max_unavailable": "strategy.rollingUpdate.maxUnavailable"
+            }
+          }
+        ]
+      },
+      "istiod": {
+        "application": "gitops/charts/narwhal-apps/templates/istiod.yaml",
+        "workloads": [
+          {
+            "name": "istiod",
+            "values": "spec.source.helm.valuesObject",
+            "overlay": "pilot",
+            "pdb": {
+              "resource": "gitops/resources/istiod-pdb.yaml",
+              "name": "istiod"
+            },
+            "pod_labels": {
+              "app": "istiod"
+            },
+            "rolling": {
+              "max_surge": "rollingMaxSurge",
+              "max_unavailable": "rollingMaxUnavailable"
+            },
+            "autoscale": {
+              "enabled": "autoscaleEnabled",
+              "min": "autoscaleMin",
+              "max": "autoscaleMax",
+              "default_enabled": true,
+              "default_max": 5
+            }
+          }
+        ]
+      }
+    },
+    "allowlisted": {
+      "kubernetes": "Control plane (static pods, kubeadm), not a Helm workload; its HA is the 3-master topology and is upgraded by the node-drain plan, not GitOps values.",
+      "cilium": "Declares ha-failover but is installed by scripts/cluster/03-cni-install.sh, not a GitOps Application: the agent is a DaemonSet and the operator replica count is the chart default (set to 1 only on single, D-SINGLE-NODE). The gate cannot read bootstrap values, so the declared strategy is unverified. Follow-up (#46: bootstrap values reader).",
+      "metallb": "The Application declares no replicas, PDB or spread (chart defaults). Follow-up (#46): decide the controller HA contract before enforcing.",
+      "seaweedfs": "master, volume and filer each run replicas: 1 on NFS-backed storage by design (stateful single writer); HA would be a storage design change. Follow-up (#46).",
+      "csi-driver-nfs": "No GitOps Application; installed by bootstrap scripts whose values this gate does not read. scripts/cluster/04-addons.sh:159 passes --set controller.replicas=1 explicitly, so the controller is a single replica by design. Follow-up (#46: bootstrap values reader).",
+      "metrics-server": "No GitOps Application; installed by bootstrap scripts whose values this gate does not read. Follow-up (#46: bootstrap values reader).",
+      "nfs-quota-agent": "No GitOps Application; installed by bootstrap scripts whose values this gate does not read. Follow-up (#46: bootstrap values reader).",
+      "istio-base": "CRDs and cluster-scoped base resources only; no workload to protect.",
+      "istio-cni": "Node agent installed as a DaemonSet; the Application declares no replica or PDB contract, so none applies. Follow-up (#46): per-node disruption during the rollout is a live gate.",
+      "ztunnel": "Node proxy installed as a DaemonSet; the Application declares no replica or PDB contract, so none applies. Follow-up (#46): per-node traffic interruption during the rollout is a live gate.",
+      "apisix": "Application declares no replicas, PDB or spread (chart defaults, effectively single); declared strategy is rolling. Mismatch recorded, not fixed here. Follow-up (#46, docs/common/apisix-upgrade-sequence.md).",
+      "openbao": "Declares ha-failover but the Application sets ha.enabled: false and replicas: 1 (single raft node). Mismatch recorded, not fixed here: enabling raft HA is a storage/unseal design change. Follow-up (#46).",
+      "harbor": "Application declares no replicas, PDB or spread (chart defaults); declared strategy is rolling. Follow-up (#46).",
+      "prometheus-stack": "Prometheus and Alertmanager replica counts are chart defaults (1 each) with only a preferred anti-affinity (D-MON-SPREAD) and no PDB. Follow-up (#46).",
+      "loki": "singleBinary runs replicas: 1 on a PVC; the distributed components are 0. Single writer by design. Follow-up (#46).",
+      "tempo": "Single monolithic replica on a PVC with preferred anti-affinity only (D-MON-SPREAD); no PDB. Follow-up (#46).",
+      "velero": "Single server Deployment; backup scheduling, not request serving. Follow-up (#46).",
+      "headlamp": "Application declares no replicas, PDB or spread (chart defaults); declared strategy is rolling. Follow-up (#46).",
+      "velero-ui": "replicaCount: 1, no PDB or spread. Follow-up (#46)."
+    }
+  },
   "NOT_YET_MODELLED": {
     "falco": "Security sensor add-on; no component-specific upgrade contract.",
     "kubelet-csr-approver": "Serving certificate approval runs after CNI. Approver rollout and wire checks are gated by the serving TLS procedure in docs/common/compliance-hardening.md.",

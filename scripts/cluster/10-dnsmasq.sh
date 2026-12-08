@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+# D-959-OS-GUARD: refuse an unsupported OS before this script changes the node.
+# shellcheck source=scripts/common/lib.sh
+source /home/vagrant/scripts/common/lib.sh
+require_supported_os
+
 #=========================================
 # dnsmasq Installation for Local DNS
 #=========================================

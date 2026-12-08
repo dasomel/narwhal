@@ -125,6 +125,7 @@ the Kubernetes prerequisites pre-installed.
 - 48GB+ RAM: 3 masters x 6GB + 3 workers x 8GB = 42GB for the HA VMs. Single-node development profile: 10 vCPU / 24GB by default; see [Vagrant operations](docs/vagrant/operations.md#17-single-node-local-topology-d-single-node).
 - HA profile uses 18 vCPU (3 masters x 2 + 3 workers x 4); host CPU contention depends on concurrent workloads (#660). Override the worker size with `NARWHAL_WORKER_CPUS` (default 4; 2 runs out of CPU requests once the full platform is up).
 - 30GB+ Disk per VM (recommended for full IDP deployment)
+- Node OS: **Ubuntu 24.04 or 26.04 only** (apt/.deb provisioning and air-gap bundle). Any other OS (Rocky, RHEL, Debian, other Ubuntu releases) stops before the apt-based node scripts change a node (Vagrant provisioners), and the Kakao scripts (`stage-kakao-nodes.sh`, `configure-node-proxy.sh`, `provision-kakao.sh`) check every node over ssh before changing any, printing the detected `ID`/`VERSION_ID`. To knowingly test another Ubuntu release, export `NARWHAL_ALLOW_UNSUPPORTED_OS=1` on the operator host (forwarded to the nodes by the Vagrantfile and `provision-kakao.sh`; loud warning, unsupported). Node scripts that run no apt (`00-kube-vip.sh`, `06-boot-heal-install.sh`, `02-join-*`, `10-worker-dns.sh`, `scripts/airgap/06-configure-mirrors.sh`) are not guarded themselves: in the normal order `01-prerequisites.sh` runs first. The bastion (`setup-bastion-proxy.sh`, `provision-kakao.sh` `stage_registry`) is outside this guard.
 
 ### VirtualBox Disk Expansion
 

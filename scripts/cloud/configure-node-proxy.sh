@@ -95,6 +95,8 @@ ssh_node() {
     "${SSH_USER}@${ip}" "$@"
 }
 
+preflight_supported_os "${NODES[@]}" || exit 1
+
 for ip in "${NODES[@]}"; do
   echo ""
   echo "=== ${ip} ==="

@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-supported-os-guard-959-20261208",
+  "task": "Fail fast on an unsupported host OS: one supported-OS definition and require_supported_os guard in lib.sh, called before the first host change in the five node-side apt scripts, with an override and a mutation-tested regression check (#959, D-959-OS-GUARD); nothing run on a live node.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-supported-os-guard-959.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "README.md",
+      "VERSIONS.md",
+      "Vagrantfile",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/lessons-log.md",
+      "scripts/cloud/configure-node-proxy.sh",
+      "scripts/cloud/lib-ssh.sh",
+      "scripts/cloud/provision-kakao.sh",
+      "scripts/cloud/stage-kakao-nodes.sh",
+      "scripts/cluster/01-nfs-server.sh",
+      "scripts/cluster/10-dnsmasq.sh",
+      "scripts/common/01-prerequisites.sh",
+      "scripts/common/02-containerd.sh",
+      "scripts/common/03-k8s-install.sh",
+      "scripts/common/lib.sh",
+      "scripts/test/lib/check-kubelet-serving-tls.py",
+      "scripts/test/lib/check-supported-os-guard.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed lib.sh (supported-OS definition, require_supported_os, unset of caller ID/VERSION_ID, stderr warning for NARWHAL_OS_RELEASE_FILE), the five node-side scripts that run apt (01-prerequisites, 02-containerd, 03-k8s-install, 01-nfs-server, 10-dnsmasq), scripts/cloud/lib-ssh.sh (preflight_supported_os: runs the lib.sh definition on every node over ssh) called from stage-kakao-nodes.sh, configure-node-proxy.sh and provision-kakao.sh before their first node change, the override forwarded via the Vagrantfile (8 provisioners) and provision-kakao node_env, a new R462 check and its registration, README/VERSIONS/compatibility-matrix, both CHANGELOGs and the lessons log. Left untouched: up.sh, scripts/airgap/**, apt-less node scripts (00-kube-vip, 06-boot-heal-install, 02-join-*, 10-worker-dns, 06-configure-mirrors; 01-prerequisites runs first in the normal order), the live cluster, any multi-OS support (#299)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read of the repo: os_version_id/os_codename in lib.sh read /etc/os-release without checking ID; the only version-specific text in scripts is comments (24.04/26.04); apt/dpkg is used in 14 non-test scripts and no dnf/yum/rpm. Running the guard with real /bin/bash against fake os-release files (rocky 9.4, debian 12, ubuntu 22.04, missing file) fails with the detected ID/VERSION_ID and the supported list; ubuntu 24.04 and 26.04 pass."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "lib.sh: NARWHAL_SUPPORTED_OS_ID=ubuntu, NARWHAL_SUPPORTED_OS_VERSIONS=\"24.04 26.04\", require_supported_os (ID only, not ID_LIKE; subshell unsets ID/VERSION_ID before sourcing; NARWHAL_OS_RELEASE_FILE swaps the file for tests and warns on stderr; NARWHAL_ALLOW_UNSUPPORTED_OS=1 prints a WARNING block and continues; any other value does not bypass). Each node apt script sources lib.sh and calls the guard as its first statement after set/source. Review fixes: preflight_supported_os in lib-ssh.sh guards the Kakao ssh path before any node change, and NARWHAL_ALLOW_UNSUPPORTED_OS is forwarded by the Vagrantfile and node_env."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R462 mutation run, neighbouring seam checks that read the edited scripts, shellcheck and yamllint, markdownlint, compatibility matrix.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-supported-os-guard.py --mutation-verify -> PASS: R462 supported-OS guard pinned (50 mutations rejected)",
+        "test:check-apiserver-oidc-all-masters.py, check-kisa-node-trust-psa-rbac.py, check-kubelet-serving-tls.py (R412 fixture now copies scripts/common/lib.sh and its ssh stub drains the preflight stdin; CI failure reproduced: preflight read a cwd-relative lib.sh and, under pipefail, a stub that exits without reading stdin gives rc 141 SIGPIPE, timing-dependent so macOS passed), check-openbao-backup-activation.py, check-rpc-statd-boot.py (readers of the edited cloud scripts) -> PASS",
+        "lint:make lint -> shellcheck --severity=warning clean; yamllint 8 line-length errors, the same 8 as on main without this change",
+        "lint:make validate -> OK; ruby -c Vagrantfile -> Syntax OK; markdownlint-changed.py --base origin/main -> No markdownlint violations; bash -n and shellcheck -x on the five edited cloud/lib scripts -> rc 0",
+        "test:real /bin/bash with fake os-release and a stub ssh_node: rocky 9.4 fails (preflight reports the failing node and aborts), override value 1 warns and continues, ubuntu 24.04 passes"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The guard, its call sites, the Kakao ssh preflight, override forwarding, R462 and the docs are complete and verified offline. Not exercised: a live Vagrant or Kakao provision on Ubuntu 24.04/26.04 or on a non-Ubuntu host (the preflight ssh pipe was run against a local bash stub, not a real node), and the full make test."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; a live provision on a supported node remains to be observed."
+    }
+  ]
+}

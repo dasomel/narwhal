@@ -75,3 +75,30 @@ _kakao_run_with_recovery_hint() {
 
 kakao_ssh() { _kakao_run_with_recovery_hint ssh "$@"; }
 kakao_scp() { _kakao_run_with_recovery_hint scp "$@"; }
+
+# D-959-OS-GUARD: refuse an unsupported node OS before the FIRST node change. The Kakao path
+# mutates nodes from the operator host (apt timers, useradd, apt proxy, /etc/environment) before
+# any node-side script runs, so the node scripts' own guard comes too late. This runs the single
+# require_supported_os definition from scripts/common/lib.sh on every node (no copy of the
+# definition) and returns 1 if any node fails, so nothing is changed on any node. Needs the
+# caller's ssh_node(). Only the exact value 1 is forwarded as the override, so an arbitrary
+# operator env value never reaches the remote command line.
+preflight_supported_os() {
+  local ip rc=0 allow="" osdef
+  # Resolve by this file's own location, never the caller's cwd (R412 runs the orchestrator from a
+  # temp root); fail before any ssh when the definition is missing so it is not misread as an OS error.
+  osdef="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../common/lib.sh"
+  if [ ! -r "${osdef}" ]; then
+    echo "ERROR: missing scripts/common/lib.sh (${osdef}); no node was changed." >&2
+    return 1
+  fi
+  [ "${NARWHAL_ALLOW_UNSUPPORTED_OS:-}" = "1" ] && allow="1"
+  for ip in "$@"; do
+    if ! { cat "${osdef}"; echo require_supported_os; } \
+      | ssh_node "${ip}" "sudo env NARWHAL_ALLOW_UNSUPPORTED_OS=${allow} bash -s"; then
+      echo "ERROR: OS check failed on ${ip} (unsupported OS, or ssh/sudo/bash error - see output above); no node was changed." >&2
+      rc=1
+    fi
+  done
+  return "${rc}"
+}

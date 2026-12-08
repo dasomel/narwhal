@@ -39,6 +39,9 @@ SERVICE_CIDR = "10.96.0.0/12"
 # images from the mirror registry configured by scripts/airgap/06-configure-mirrors.sh.
 # Off by default — a plain `vagrant up` is still an ordinary online install.
 AIRGAP = ENV.fetch("AIRGAP", "0")
+# D-959-OS-GUARD: forwarded to the node scripts so the supported-OS override reaches the guard inside the VM.
+# Empty (unset) is harmless: the guard only honors the exact value 1.
+NARWHAL_ALLOW_UNSUPPORTED_OS = ENV.fetch("NARWHAL_ALLOW_UNSUPPORTED_OS", "")
 # Which bundle to mount. Apple Silicon hosts build arm64; override for an amd64 box.
 AIRGAP_ARCH_SUFFIX = ENV.fetch("AIRGAP_ARCH_SUFFIX", "arm64")
 # Where the guests reach the mirror registry. The host-only address is the host itself,
@@ -399,12 +402,13 @@ Vagrant.configure("2") do |config|
           "NODE_IP" => master_ip,
           "DOMAIN" => BASE_DOMAIN,
           "AIRGAP" => AIRGAP,
-          "AIRGAP_REGISTRY" => AIRGAP_REGISTRY
+          "AIRGAP_REGISTRY" => AIRGAP_REGISTRY,
+          "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS
         }
       master.vm.provision "shell", path: "scripts/common/02-containerd.sh",
-        env: { "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "AIRGAP_REGISTRY" => AIRGAP_REGISTRY }
+        env: { "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "AIRGAP_REGISTRY" => AIRGAP_REGISTRY, "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS }
       master.vm.provision "shell", path: "scripts/common/03-k8s-install.sh",
-        env: { "K8S_VERSION" => K8S_VERSION, "K8S_PATCH_VERSION" => K8S_PATCH_VERSION, "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "KUBELET_NODE_IP" => master_ip }
+        env: { "K8S_VERSION" => K8S_VERSION, "K8S_PATCH_VERSION" => K8S_PATCH_VERSION, "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "KUBELET_NODE_IP" => master_ip, "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS }
       master.vm.provision "boot-heal", type: "shell", path: "scripts/common/06-boot-heal-install.sh",
         env: { "NARWHAL_TOPOLOGY" => TOPOLOGY }
 
@@ -425,7 +429,8 @@ Vagrant.configure("2") do |config|
             "NFS_SHARE_PATH" => NFS_SHARE_PATH,
             "NFS_DATA_DEVICE" => NFS_DATA_DEVICE,
             "POD_NETWORK_CIDR" => POD_NETWORK_CIDR,
-            "DOMAIN" => BASE_DOMAIN
+            "DOMAIN" => BASE_DOMAIN,
+            "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS
           }
         master.vm.provision "shell", path: "scripts/cluster/02-init-cluster.sh",
           env: {
@@ -492,7 +497,8 @@ Vagrant.configure("2") do |config|
             "DOMAIN" => BASE_DOMAIN,
             "SKIP_COREDNS" => "true",
             "MASTER_IP_BASE" => MASTER_IP_BASE,
-            "MASTER_COUNT" => MASTER_COUNT
+            "MASTER_COUNT" => MASTER_COUNT,
+            "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS
           }
       end
     end
@@ -534,12 +540,13 @@ Vagrant.configure("2") do |config|
           "NODE_IP" => worker_ip,
           "DOMAIN" => BASE_DOMAIN,
           "AIRGAP" => AIRGAP,
-          "AIRGAP_REGISTRY" => AIRGAP_REGISTRY
+          "AIRGAP_REGISTRY" => AIRGAP_REGISTRY,
+          "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS
         }
       worker.vm.provision "shell", path: "scripts/common/02-containerd.sh",
-        env: { "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "AIRGAP_REGISTRY" => AIRGAP_REGISTRY }
+        env: { "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "AIRGAP_REGISTRY" => AIRGAP_REGISTRY, "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS }
       worker.vm.provision "shell", path: "scripts/common/03-k8s-install.sh",
-        env: { "K8S_VERSION" => K8S_VERSION, "K8S_PATCH_VERSION" => K8S_PATCH_VERSION, "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "KUBELET_NODE_IP" => worker_ip }
+        env: { "K8S_VERSION" => K8S_VERSION, "K8S_PATCH_VERSION" => K8S_PATCH_VERSION, "DOMAIN" => BASE_DOMAIN, "AIRGAP" => AIRGAP, "KUBELET_NODE_IP" => worker_ip, "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS }
       worker.vm.provision "boot-heal", type: "shell", path: "scripts/common/06-boot-heal-install.sh",
         env: { "NARWHAL_TOPOLOGY" => TOPOLOGY }
 

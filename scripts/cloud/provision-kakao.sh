@@ -160,6 +160,10 @@ ssh_node() {
 # `nodes "narwhal-master" not found` until this was passed through.
 MASTER_HOSTNAME="$(ssh_node "${MASTER1}" hostname | tr -d '\r')"
 
+# Only the exact value 1 is forwarded (empty otherwise), matching lib-ssh.sh preflight_supported_os.
+NARWHAL_OS_OVERRIDE=""
+[ "${NARWHAL_ALLOW_UNSUPPORTED_OS:-}" = "1" ] && NARWHAL_OS_OVERRIDE="1"
+
 # sudo -E is ignored on these images ("preserving the entire environment is not
 # supported"), so every variable is passed as an explicit `sudo env VAR=...`.
 #
@@ -186,6 +190,7 @@ HOST_NETWORK_CIDR=${SUBNET_CIDR} \
 KUBELET_CSR_NODES='${KUBELET_CSR_NODES}' \
 APISIX_ADMIN_CIDR=${APISIX_ADMIN_CIDR:-} \
 AIRGAP=${AIRGAP} \
+NARWHAL_ALLOW_UNSUPPORTED_OS=${NARWHAL_OS_OVERRIDE} \
 AIRGAP_REGISTRY=${AIRGAP_REGISTRY} \
 DNS_SERVER=${BASTION_PRIVATE_IP} \
 KUBECONFIG=${STAGE_DIR}/.kube/config-local"
@@ -519,6 +524,9 @@ run_stage() {
     exit 1
   fi
 }
+
+# D-959-OS-GUARD: refuse an unsupported node OS before any stage changes a node (proxy runs first).
+preflight_supported_os "${ALL_NODES[@]}" || exit 1
 
 for arg in "$@"; do
   case "${arg}" in

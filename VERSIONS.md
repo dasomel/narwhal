@@ -154,7 +154,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Vagrant | 2.4+      | VM management |
 | VirtualBox | 7.1+      | Not validated on box 0.3.x: the 0.3.1 catalog lists a `virtualbox` amd64 build, but this repo has only run the arm64 `vmware_desktop` box (0.3.0 had no VirtualBox build) |
 | VMware Fusion | 26H1      | Virtualization provider (validated local path: Apple Silicon arm64, box 0.3.1) |
-| Ubuntu | 26.04 LTS | Base OS (dasomel/ubuntu-26.04-xfs v0.3.1, Resolute, kernel 7.0.0-42; vmware_desktop arm64 from the kube-ready-box GitHub Pages catalog) |
+| Ubuntu | 26.04 LTS | Base OS (dasomel/ubuntu-26.04-xfs v0.3.1, Resolute, kernel 7.0.0-42; vmware_desktop arm64 from the kube-ready-box GitHub Pages catalog). Supported node OS: Ubuntu 24.04 and 26.04 only (`scripts/common/lib.sh` `require_supported_os`, D-959-OS-GUARD); any other OS fails before the apt-based node scripts (Vagrant) or the Kakao scripts (ssh preflight, `scripts/cloud/lib-ssh.sh`) change a node unless `NARWHAL_ALLOW_UNSUPPORTED_OS=1` is exported on the operator host (forwarded to the nodes; loud warning, unsupported) |
 
 ## Frozen this cycle (airgap refresh 2026-06-15)
 

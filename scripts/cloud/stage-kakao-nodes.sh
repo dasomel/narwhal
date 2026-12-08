@@ -133,6 +133,8 @@ ensure_vagrant_user() {
   "
 }
 
+preflight_supported_os "${NODES[@]}" || exit 1
+
 for ip in "${NODES[@]}"; do
   echo ""
   echo "=== Staging ${ip} ==="

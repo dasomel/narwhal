@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-pvc-preflight-limitrange-368-20261208",
+  "task": "Make the portal PVC expansion preflight read namespace LimitRange PersistentVolumeClaim max.storage/min.storage and block requests LimitRanger would reject (#368, D-368-LIMITRANGE); the only gitops change is a comment on the existing limitranges RBAC rule, nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-pvc-preflight-limitrange-368.json",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "portal/CHANGELOG-ko.md",
+      "portal/CHANGELOG.md",
+      "portal/docs/lessons-log.md",
+      "portal/src/app/api/storage/pvc-expansion-preflight/route.test.ts",
+      "portal/src/app/api/storage/pvc-expansion-preflight/route.ts",
+      "portal/src/lib/domain/storage.test.ts",
+      "portal/src/lib/domain/storage.ts",
+      "portal/src/lib/k8s-client.ts"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the preflight route, the storage domain evaluator, k8s-client getLimitRanges, their tests, portal CHANGELOGs and lessons log, and only the comment above the existing limitranges get/list rule in narwhal-portal-k8s.yaml. The RBAC rule itself (apiGroups \"\", resources limitranges, verbs get/list) is unchanged. Left untouched: PV backend limits (resize-stage constraint), the live cluster, the portal release pin."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the change the route read StorageClass and ResourceQuota only and always kept a limit-range evidence gap, so a request above a LimitRange max.storage (or below min.storage, which upstream LimitRanger re-validates on PVC update) could not be flagged as blocked. Upstream admission.go: minConstraint rejects when enforced.Cmp(req) > 0, maxRequestConstraint when req.Cmp(enforced) > 0, so min == requested is allowed."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "getLimitRanges(ns) with limit=100; the route takes the smallest PVC max.storage and the largest min.storage across items; requested > max is blocked (exceeds-limit-range-max), requested < min is blocked (below-limit-range-min). A 403, failed read, continue token, wrong kind or unreadable quantity keeps the limit-range gap (fail-closed); an unparseable value reaching the domain is limit-range-evidence-missing, never no-bound. Additive facts limit_range_max_bytes_text and limit_range_min_bytes_text; read failures log only the HTTP status. Independent Opus review round 1 found min.storage ignored (MAJOR), fixed in round 2 (PASS)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Portal storage suites, full portal vitest and typecheck, the RBAC-reading static checks and the platform chart render, the full static regression suite.",
+      "evidence": [
+        "test:pnpm vitest run src/app/api/storage src/lib/domain/storage -> 2 files, 281 tests passed (reviewer re-run)",
+        "test:portal full vitest -> 3912 passed; pnpm typecheck -> rc 0",
+        "test:check-portal-replicasets-rbac.py, check-portal-compliance-live-controls.py, check-portal-kisa-live-controls.py, check-portal-cis-test-records.py, check-portal-cert-renew-rbac.py, check-platform-manifest-hardening.py -> rc 0; helm template gitops/charts/narwhal-platform -> rc 0 with the limitranges rule rendered",
+        "test:make test on tree 78b832a1 -> passed 568 failed 0",
+        "lint:markdownlint-changed.py --base origin/main -> No markdownlint violations on added/modified active-documentation lines"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "LimitRange max/min handling is complete and verified offline. Not exercised: a live portal call against a namespace with a LimitRange, and PV backend limits (still unread)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; #368 stays open for PV backend limits and live verification after the next portal release."
+    }
+  ]
+}

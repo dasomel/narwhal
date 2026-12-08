@@ -173,16 +173,27 @@ cmd_retrieve() {
     kc get nodes -o wide
   } >"${RUN_DIR}/environment.txt" 2>&1
   log "environment manifest: ${RUN_DIR}/environment.txt"
-  sb results "${tarball}" || warn "sonobuoy results failed"
+  "${SONOBUOY}" results "${tarball}" || warn "sonobuoy results failed"
 }
 
 cmd_dry_run() {
   cmd_preflight
   new_run_dir
-  sb run --mode=certified-conformance --plugin-env=e2e.E2E_DRYRUN=true --wait
+  # D1: e2e plugin only. The default systemd-logs plugin needs a privileged DaemonSet that
+  # Kyverno disallow-privileged-containers denies (measured 2026-12-08), which stalls the
+  # aggregator forever. Certification artifacts (e2e.log, junit_01.xml) come from e2e only.
+  sb run --mode=certified-conformance --plugin=e2e --plugin-env=e2e.E2E_DRYRUN=true --wait
   cmd_retrieve
-  if [ -f "${RUN_DIR}/e2e.log" ]; then
-    grep -E '^\[sig-|^\[It\]|\[Conformance\]' "${RUN_DIR}/e2e.log" | sort -u >"${RUN_DIR}/tests-list.txt" || true
+  # A dry-run e2e.log holds only the suite summary; the test names live in junit_01.xml
+  # as the non-skipped testcases (441 on v1.35.7, measured 2026-12-08).
+  if [ -f "${RUN_DIR}/junit_01.xml" ]; then
+    python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+for c in ET.parse(sys.argv[1]).getroot().iter("testcase"):
+    n = c.get("name", "")
+    if c.find("skipped") is None and "[Conformance]" in n:
+        print(n)
+' "${RUN_DIR}/junit_01.xml" | sort -u >"${RUN_DIR}/tests-list.txt" || true
     log "test list ($(wc -l <"${RUN_DIR}/tests-list.txt" | tr -d ' ') lines): ${RUN_DIR}/tests-list.txt"
   fi
 }
@@ -194,7 +205,7 @@ cmd_run() {
   fi
   new_run_dir
   # No focus/skip overrides: certification requires E2E_FOCUS=\[Conformance\] and empty E2E_SKIP.
-  sb run --mode=certified-conformance --wait
+  sb run --mode=certified-conformance --plugin=e2e --wait # D1: see cmd_dry_run
   cmd_retrieve
 }
 

@@ -3744,7 +3744,7 @@ PYEOF'
     python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify
 
   # R459 (#53): canonical configs/license-policy.json, deterministic CycloneDX 1.5 + SPDX 2.3 SBOMs + evidence, and fail-closed release.yml / 09 / promote-upgrade-bundle.sh gates.
-  check R459 "Canonical license-policy.json shared across CI, release.yml, 09-verify-bundle-completeness.sh, and promote-upgrade-bundle.sh; compound forbidden SPDX and unapproved UNKNOWN/NOASSERTION rejected; 12 mutations rejected (#53)" \
+  check R459 "Canonical license-policy.json shared across CI, release.yml, 09-verify-bundle-completeness.sh, and promote-upgrade-bundle.sh; compound forbidden SPDX and unapproved UNKNOWN/NOASSERTION rejected; 14 mutations rejected (#53, #953)" \
     python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify
 
   # R462 (#959, D-959-OS-GUARD): one supported-OS definition (ubuntu 24.04/26.04) in lib.sh; every node-side apt script guards before its first host mutation; every other apt script is allowlisted with a reason; the guard is run with real bash against fake os-release files.

@@ -21,11 +21,20 @@ import json
 import pathlib
 import re
 import sys
+from importlib.machinery import SourceFileLoader
 from typing import Any
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[3]
 DEFAULT_PATH = str(REPOSITORY_ROOT / "scripts" / "airgap" / "lib" / "component-licenses.tsv")
 DEFAULT_POLICY_PATH = REPOSITORY_ROOT / "configs" / "license-policy.json"
+DEFAULT_POLICY_SCHEMA = REPOSITORY_ROOT / "schemas" / "license-policy-1.0.schema.json"
+
+# D25 (narwhal#953): the policy is validated against its schema by a stdlib validator, so the check
+# is identical with or without jsonschema installed. Cost: schema keywords outside the validator's
+# subset raise, which forces extending mini_jsonschema.py together with the schema.
+_SCHEMA_MOD = SourceFileLoader(
+    "mini_jsonschema", str(pathlib.Path(__file__).with_name("mini_jsonschema.py"))
+).load_module()
 
 SPDX_OPERATORS = {"AND", "OR", "WITH"}
 UNKNOWN_TOKENS = {"UNKNOWN", "NOASSERTION", "NONE"}
@@ -35,7 +44,10 @@ class PolicyError(Exception):
     pass
 
 
-def load_policy(policy_path: pathlib.Path | str = DEFAULT_POLICY_PATH) -> dict[str, Any]:
+def load_policy(
+    policy_path: pathlib.Path | str = DEFAULT_POLICY_PATH,
+    schema_path: pathlib.Path | str = DEFAULT_POLICY_SCHEMA,
+) -> dict[str, Any]:
     path = pathlib.Path(policy_path)
     if path.is_symlink() or not path.is_file():
         raise PolicyError(f"license policy file missing or not a regular file: {path}")
@@ -47,6 +59,16 @@ def load_policy(policy_path: pathlib.Path | str = DEFAULT_POLICY_PATH) -> dict[s
 
     if not isinstance(doc, dict):
         raise PolicyError(f"license policy must be a JSON object: {path}")
+    schema_file = pathlib.Path(schema_path)
+    if schema_file.is_symlink() or not schema_file.is_file():
+        raise PolicyError(f"license policy schema missing or not a regular file: {schema_file}")
+    try:
+        schema_doc = json.loads(schema_file.read_text(encoding="utf-8"))
+        schema_errors = _SCHEMA_MOD.validate(doc, schema_doc)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, _SCHEMA_MOD.SchemaError) as exc:
+        raise PolicyError(f"license policy schema {schema_file} is unusable: {exc}") from exc
+    if schema_errors:
+        raise PolicyError(f"license policy violates {schema_file.name}: " + "; ".join(schema_errors[:5]))
     for key in ("schema_version", "policy_version", "allowed", "forbidden", "copyleft", "allowed_compound_expressions", "review_exceptions"):
         if key not in doc:
             raise PolicyError(f"license policy missing required key '{key}': {path}")
@@ -58,6 +80,10 @@ def load_policy(policy_path: pathlib.Path | str = DEFAULT_POLICY_PATH) -> dict[s
             raise PolicyError(f"license policy '{list_key}' must be a list of non-empty strings")
     if not isinstance(doc["review_exceptions"], list):
         raise PolicyError("license policy 'review_exceptions' must be a list")
+    # D25: a license on both lists would be judged by evaluation order, not by the policy's intent.
+    overlap = sorted({x.lower() for x in doc["allowed"]} & {x.lower() for x in doc["forbidden"]})
+    if overlap:
+        raise PolicyError(f"license policy lists {overlap} as both allowed and forbidden")
 
     exceptions_by_key: dict[tuple[str, str], dict[str, str]] = {}
     for idx, entry in enumerate(doc["review_exceptions"]):

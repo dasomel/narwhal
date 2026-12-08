@@ -316,6 +316,89 @@ class BundleDigestRecomputationTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("manifests/late.yaml missing from SBOM", res.stderr)
 
+    def test_sbom_component_without_a_bundled_artifact_is_rejected(self):
+        """D23 (narwhal#953): the SBOM -> disk direction; a listed chart/deb/binary that is gone fails."""
+        for rel in ("charts/cert-manager-v1.20.2.tgz", "bin/helm", f"apt/{DEBS['zlib1g']}.deb"):
+            with self.subTest(file=rel):
+                path = self.bundle / rel
+                original = path.read_bytes()
+                path.unlink()
+                res = verify(self.bundle)
+                path.write_bytes(original)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("has no matching file in the bundle", res.stderr)
+        self.assertEqual(verify(self.bundle).returncode, 0)
+
+    def _with_extra_component(self, comp):
+        path = self.bundle / "sbom.cdx.json"
+        doc = json.loads(path.read_text())
+        doc["components"].append(comp)
+        path.write_text(json.dumps(doc))
+        return verify(self.bundle)
+
+    def test_sbom_manifest_file_deleted_from_the_bundle_is_rejected(self):
+        """D23: the SBOM -> disk direction also covers manifests/ (a pkg:generic file component)."""
+        # a manifests/ file the SBOM lists but the bundle no longer holds (no such file on disk)
+        comp = {"type": "file", "name": "extra.yaml", "version": "unversioned", "purl": "pkg:generic/extra.yaml"}
+        res = self._with_extra_component(comp)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("SBOM component extra.yaml@unversioned", res.stderr)
+        self.assertIn("has no matching file in the bundle", res.stderr)
+
+    def test_sbom_component_with_an_unknown_or_empty_purl_is_rejected(self):
+        """D23: a purl family a bundle SBOM never emits, or no purl at all, fails instead of being skipped."""
+        for purl in ("pkg:github/acme/ghost@1.0", None):
+            with self.subTest(purl=purl):
+                comp = {"type": "library", "name": "ghost", "version": "1.0"}
+                if purl:
+                    comp["purl"] = purl
+                res = self._with_extra_component(comp)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("which a bundle SBOM never lists", res.stderr)
+
+    def test_duplicate_sbom_component_key_is_rejected(self):
+        """D23: a repeated (type, name, version) would leave the earlier digest unchecked."""
+        path = self.bundle / "sbom.cdx.json"
+        comp = next(c for c in json.loads(path.read_text())["components"] if c.get("name") == "helm")
+        res = self._with_extra_component(dict(comp))
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("more than once", res.stderr)
+
+    def test_nested_evidence_schema_violations_are_rejected_without_jsonschema(self):
+        """D25 (narwhal#953): the stdlib validator checks nested keys, not only top-level required ones."""
+        ev_path = self.bundle / "sbom-evidence.json"
+        original = ev_path.read_bytes()
+        doc = json.loads(original)
+        doc["artifacts"][0]["license_status"] = "bogus"
+        raw = (json.dumps(doc, indent=2) + "\n").encode()
+        ev_path.write_bytes(raw)
+        (self.bundle / "sbom-evidence.json.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  sbom-evidence.json\n")
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("Evidence schema violation at $.artifacts[0].license_status", res.stderr)
+
+    def test_evidence_schema_with_an_unsupported_keyword_fails_closed(self):
+        schema = json.loads((REPO_ROOT / "schemas" / "sbom-evidence-1.0.schema.json").read_text())
+        schema["properties"]["bundle_name"]["format"] = "uri"
+        odd = self.bundle / "odd.schema.json"
+        odd.write_text(json.dumps(schema))
+        res = subprocess.run([
+            sys.executable, str(VERIFY_SBOM), "--bundle", str(self.bundle), "--policy", str(POLICY), "--schema", str(odd),
+            "--sbom-cdx", str(self.bundle / "sbom.cdx.json"), "--sbom-spdx", str(self.bundle / "sbom.spdx.json"),
+            "--evidence", str(self.bundle / "sbom-evidence.json"),
+        ], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("unsupported schema keyword 'format'", res.stderr)
+
+    def test_sbom_image_missing_from_the_bundle_manifest_is_rejected(self):
+        manifest = self.bundle / "manifest.txt"
+        original = manifest.read_text()
+        manifest.write_text("")
+        res = verify(self.bundle)
+        manifest.write_text(original)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("busybox@1.36 is not in the bundle manifest.txt", res.stderr)
+
     def test_missing_or_incomplete_digest_inventory_fails_closed(self):
         inv = self.bundle / "images.digests.json"
         original = inv.read_text()
@@ -356,6 +439,32 @@ class VerifierMutationTests(unittest.TestCase):
         bundle, args = self.bundle_case()
         (bundle / "charts" / "cert-manager-v1.20.2.tgz").write_bytes(b"tampered")
         self.run_pair("elif cdx_by_nv[key] != _sha256_file(path):", "elif False:", args, "does not match the file on disk")
+
+    def test_sbom_to_disk_check_is_load_bearing(self):
+        bundle, args = self.bundle_case()
+        (bundle / "bin" / "helm").unlink()
+        self.run_pair("if key not in on_disk[fam]:", "if False:", args, "has no matching file in the bundle")
+
+    def test_unknown_purl_family_check_is_load_bearing(self):
+        bundle, args = self.bundle_case()
+        path = bundle / "sbom.cdx.json"
+        doc = json.loads(path.read_text())
+        doc["components"].append({"type": "library", "name": "ghost", "version": "1.0", "purl": "pkg:github/acme/ghost@1.0"})
+        path.write_text(json.dumps(doc))
+        self.run_pair('errors.append(f"SBOM component {ref} has purl {purl!r}, which a bundle SBOM never lists")', "pass", args, "which a bundle SBOM never lists")
+
+    def test_duplicate_component_check_is_load_bearing(self):
+        bundle, args = self.bundle_case()
+        path = bundle / "sbom.cdx.json"
+        doc = json.loads(path.read_text())
+        doc["components"].append(dict(next(c for c in doc["components"] if c.get("name") == "helm")))
+        path.write_text(json.dumps(doc))
+        self.run_pair('errors.append(f"SBOM lists component {k[1]}@{k[2]} ({k[0]}) more than once")', "pass", args, "more than once")
+
+    def test_sbom_image_to_manifest_check_is_load_bearing(self):
+        bundle, args = self.bundle_case()
+        (bundle / "manifest.txt").write_text("")
+        self.run_pair("if key[1:] not in listed_images:", "if False:", args, "is not in the bundle manifest.txt")
 
     def test_missing_digest_inventory_check_is_load_bearing(self):
         bundle, args = self.bundle_case()

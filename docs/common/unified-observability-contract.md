@@ -115,6 +115,27 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 
 **ASSUMPTION:** `service.namespace` 및 `deployment.environment.name`은 OpenTelemetry resource attribute 이름을 적용할 수 있는 애플리케이션 계측 체계가 존재한다는 가정이다. 현재 repo에서 이를 채우는 공통 SDK/bootstrap을 확인하지 못했다. **ASSUMPTION:** namespace는 개발 tenant 귀속 최소 경계로 제안하지만, 현재 observability backend가 tenant 격리/namespace별 billing을 제공한다는 뜻은 아니다.
 
+## 감사 로그 경보 대응
+
+`prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 두 개의 대응 절차다(`D-357-AUDIT-ALERTS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.
+
+### AuditLogBodyDropped 대응
+
+의미: alloy-logs가 최상위 `requestObject`/`responseObject` 키가 있는 감사 줄을 삭제했다(`reason="audit_body"` 증가). 감사 정책이 Metadata보다 높은 수준으로 올라가 본문 증거가 Loki에 도달하지 못한다는 뜻이다.
+
+1. `/etc/kubernetes/audit/audit-policy.yaml`의 `level`이 Metadata인지 컨트롤 플레인 노드에서 확인한다. 정책은 `scripts/cluster/02-init-cluster.sh`와 `scripts/cluster/02-join-control-plane.sh`가 쓴다(R457이 두 파일의 Metadata 전용을 고정한다).
+2. 의도하지 않은 상승이면 두 스크립트의 정책과 노드의 정책 파일을 Metadata로 되돌리고 apiserver 감사 설정이 다시 적용되도록 한다.
+3. 본문 수집이 의도된 변경이라면 이 경보는 설계와 충돌한다. 본문에는 Secret 등 민감 값이 들어갈 수 있으므로 정책 변경은 설계 변경으로 다룬다.
+
+### AuditLogIngestStalled 대응
+
+의미: alloy-logs가 `/var/log/kubernetes/audit/audit.log`에서 15분 창 동안 한 줄도 읽지 못했거나(`rate == 0`) 해당 메트릭이 수집되지 않는다(`absent`). 경보는 `for: 5m` 뒤에 발화하므로 읽기 중단 후 약 20분 만에 울린다(15분 창 + 5분). 파일에서 읽은 줄만 보며 Loki push 성공은 확인하지 않는다(`loki.write` 실패는 이 경보로 알 수 없다).
+
+1. 컨트롤 플레인 노드에서 감사 로그 파일이 존재하고 줄이 늘어나는지 확인한다.
+2. `monitoring` 네임스페이스의 `alloy-logs` 파드가 Running인지, PodMonitor `alloy-logs`(k8s-monitoring `extraObjects`)가 존재하는지 확인한다. 메트릭 부재(`absent`)는 PodMonitor 누락이나 Prometheus 수집 실패에서도 발화한다.
+3. 알려진 공백: alloy-logs 파드를 재생성하는 동안의 줄은 유실된다(positions는 emptyDir, `tail_from_end`). 다중 컨트롤 플레인에서 `absent()`는 모든 시리즈가 사라질 때만 발화한다.
+4. 롤아웃 직후에는 PodMonitor가 동기화되기 전까지 `absent()`로 잠깐 발화할 수 있다.
+
 ## 범위 밖
 
 이 deliverable은 계약 문서다. Collector/SDK 설치와 endpoint, API/CRD 구현, dashboard 및 incident UI, SLO query/alert 배포, retention policy 수치 확정, 가격표 및 실제 비용 회계, profile backend, tenant isolation, vendor export 구현/회귀 실행은 범위 밖이다. 이를 완료 처리하려면 각각 GitOps/코드 변경과 cluster 또는 통합 환경 증거가 필요하다.

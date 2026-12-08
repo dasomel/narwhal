@@ -3783,6 +3783,10 @@ PYEOF'
   # R467 (#47, D-47-LOCATION/D-47-NO-NEW-META/D-47-GRADE/D-47-VERSION-DELTA): static upgrade impact analysis; "upgradable" is separate from "safe_to_upgrade", and missing metadata is `unknown`, never safe.
   check R467 "Upgrade impact analysis: graph, namespaces, compat, HA class, disruption grade (storage/breaking/API/allowlisted ha-failover/blast radius), prerequisites and rollback are derived deterministically; an unknown component, out-of-range target, removed API, downgrade, same version, unparseable version or missing metadata/compat bound is never judged safe, and a minor skip, major change or pre-release target grades at least medium (D-47-VERSION-DELTA); bad graph or candidate keys are rejected; istiod golden is low/safe and openbao golden is high (#47)" \
     python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify
+
+  # R469 (#70, D-70-RUNTIME-BASELINE/D-70-SECCOMP-RATCHET): static containerd baseline; the script's own sed/python patches run against 1.x/2.x fixtures, known gaps may only shrink.
+  check R469 "Containerd runtime baseline: 02-containerd.sh patches SystemdCgroup=true on the runc options table (1.x, 2.x) and kubelet cgroupDriver is systemd, join scripts set none; config_path ends as the single /etc/containerd/certs.d (colon form normalised, NRI plugin_config_path kept); sandbox_image pause matches the airgap bundle major.minor; CONTAINERD_VERSION default stays empty (no 1.7 pin); VERSIONS.md and compatibility-matrix.md describe the repo default 2.x; seccompDefault and sandbox_image-on-2.x gaps are pinned and must be removed when closed; 27 mutations rejected (#70)" \
+    python3 scripts/test/lib/check-containerd-runtime-baseline.py --mutation-verify
 }
 
 #=========================================

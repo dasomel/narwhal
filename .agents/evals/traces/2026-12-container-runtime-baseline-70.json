@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-container-runtime-baseline-70-20261209",
+  "task": "Add the R469 static containerd runtime baseline check (SystemdCgroup vs kubelet cgroupDriver, single config_path, pause tag vs air-gap pins, no 1.7 pin default, docs agree with the script) with a shrink-only known-gap list, and correct the stale containerd 1.7 pin wording in VERSIONS.md and the compatibility matrix (#70, D-70-RUNTIME-BASELINE, D-70-SECCOMP-RATCHET); no node configuration changed, nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-container-runtime-baseline-70.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "VERSIONS.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/container-runtime-baseline.md",
+      "docs/common/lessons-log.md",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/test/lib/check-containerd-runtime-baseline.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added a read-only static check and docs. scripts/common/02-containerd.sh, 02-init-cluster.sh and 02-join-control-plane.sh are only read; VERSIONS.md line 17 and the compatibility-matrix containerd row were reworded to match the script (distro containerd 2.x, no 1.7 pin). Left untouched: node configuration, kubelet seccompDefault, runc pinning, gVisor/Kata, live clusters."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "No check verified the containerd config.toml patch: SystemdCgroup, sandbox image and config_path were unguarded, and VERSIONS.md/compatibility-matrix.md still claimed a containerd 1.7.* pin that 02-containerd.sh dropped after the 2026-07-26 AppArmor incident. Reading containerd's docs/cri/config.md showed 2.x has no sandbox_image key (pinned_images.sandbox instead), so the script's pause sed is a no-op on the 2.x the repo installs; the sed pins pause:3.10 while images.txt and image-digests.tsv carry pause:3.10.1."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "check-containerd-runtime-baseline.py executes the script's sed and python patches against three containerd config fixtures (2.x with an empty config_path, 2.x with the upstream colon config_path, 1.x; all with NRI, 2.x with transfer.v1.local) laid out after the upstream docs and cross-checked against the v2.2.1 source by the independent review, and requires SystemdCgroup = true on the runc options table matching init cgroupDriver: systemd (join sets no driver), a single /etc/containerd/certs.d config_path with the NRI plugin_config_path untouched, a pause tag consistent with images.txt and image-digests.tsv to major.minor, an empty CONTAINERD_VERSION default, and docs that do not claim a 1.7 pin. KNOWN_GAPS pins two gaps (no kubelet seccompDefault; the sandbox_image sed is a no-op on 2.x, judged by running the script's patches on a sentinel-pause fixture) and fails when a gap is resolved or unknown so the list only shrinks."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "New check and its mutations, neighbouring kubelet and compatibility checks, lint and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-containerd-runtime-baseline.py -> PASS containerd runtime baseline holds on 3 fixtures; 2 known gap(s) pinned (author lane)",
+        "test:python3 scripts/test/lib/check-containerd-runtime-baseline.py --mutation-verify -> PASS rejected all 27 R469 mutations with the expected reason (author lane)",
+        "test:a tree copy with the SystemdCgroup sed changed to false -> FAIL SystemdCgroup must be true on runc options after the script patch, rc 1 (author lane)",
+        "test:check-kubelet-auth-baseline.py --mutation-verify (R451, 33 mutations) and check-compatibility-pins.py --mutation-verify (R229) rc 0 (author lane)",
+        "lint:bash -n regression-check-kakao.sh rc 0; make validate rc 0; markdownlint-changed.py rc 0 (author lane)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The static baseline and the doc corrections are complete and verified offline. The config fixtures follow the upstream docs layout and are not captured containerd config default output. Not covered: live node config drift, kubelet seccompDefault (pinned as a gap), the 2.x pinned_images.sandbox fix, runc pinning and CVE floor (policy decision needed), 2.x-only hardening keys, gVisor/Kata, CRA mapping."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; #70 stays open for the runtime configuration changes and the wider baseline."
+    }
+  ]
+}

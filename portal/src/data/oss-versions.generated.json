@@ -10,7 +10,7 @@
     {
       "component": "containerd",
       "section": "Core Components",
-      "version": "1.7",
+      "version": "24.04",
       "chartVersion": null
     },
     {

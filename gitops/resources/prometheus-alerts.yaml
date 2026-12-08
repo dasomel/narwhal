@@ -302,6 +302,70 @@ spec:
             summary: "CNPG WAL 아카이빙 지연: {{ $labels.pod }}"
             description: "CNPG 파드 {{ $labels.pod }}의 아카이빙 대기 WAL(.ready)이 30분 동안 해소되지 않았습니다. S3 백업 대상(SeaweedFS) 연결, 자격 증명 및 아카이빙 처리량을 확인하세요."
 
+        # D-10-CNPG-BACKUP-FRESHNESS (#10): the narwhal-db pgdata is excluded from Velero (#431), so the CNPG
+        # base backup is the only database recovery path and a stopped or failing ScheduledBackup was silent.
+        # Measured live 2026-12-09 on CNPG 1.29: cnpg_collector_last_available_backup_timestamp (unix s, per
+        # instance pod, no cluster label), cnpg_collector_last_failed_backup_timestamp (0 = never failed).
+        # CNPGBackupStale (critical, for 15m): last available base backup older than 26h (24h schedule + 2h
+        # slack, same threshold as VeleroBackupStale/OpenBaoSnapshotBackupStale), or never succeeded (value 0)
+        # once the oldest instance pod is >26h old (grace for a fresh cluster before its first 02:00 UTC run), or
+        # the collector is up but the backup metric is missing. Collector absent entirely stays with
+        # CNPGMetricsUnavailable. `max by (namespace)` keeps one series across failover and drops pod labels.
+        # Cost: the never-succeeded branch is suppressed while every instance pod is <26h old (e.g. after a
+        # full restart) and depends on kube-state-metrics; a failover leaves a stale pod series for the 5m
+        # staleness window only. DEPRECATED METRICS: the three cnpg_collector_*backup* / first_recoverability_point
+        # metrics carry "(Deprecated)" in their HELP text (verified via Prometheus /api/v1/metadata 2026-12-09).
+        # On a CNPG upgrade that drops them, or a move to the Barman Cloud Plugin, this alert fails loud (the
+        # metric-absent and never-succeeded branches fire critical) and the expr must be replaced. Escape hatch:
+        # delete the rule; recovery point is still visible in `kubectl get backup -n database`.
+        - alert: CNPGBackupStale
+          expr: |
+            (
+              (
+                (time() - max by (namespace) (cnpg_collector_last_available_backup_timestamp{namespace="database"}) > 93600)
+                and on (namespace) (max by (namespace) (cnpg_collector_last_available_backup_timestamp{namespace="database"}) > 0)
+              )
+              or
+              (
+                (max by (namespace) (cnpg_collector_last_available_backup_timestamp{namespace="database"}) == 0)
+                and on (namespace) (time() - min by (namespace) (kube_pod_start_time{namespace="database",pod=~"narwhal-db-[0-9]+"}) > 93600)
+              )
+              or
+              (
+                absent(cnpg_collector_last_available_backup_timestamp{namespace="database"})
+                unless on (namespace) absent(cnpg_collector_up{namespace="database"})
+              )
+            )
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "CNPG 베이스 백업이 26시간 넘게 성공하지 못함 (namespace: database)"
+            description: >-
+              narwhal-db의 마지막 성공 베이스 백업이 26시간을 초과했거나 한 번도 성공하지 못했습니다.
+              pgdata는 Velero가 보호하지 않으므로 DB 복구 지점이 늘어나지 않고 있습니다.
+              `kubectl get backup,scheduledbackup -n database`, SeaweedFS S3 연결, WAL 아카이빙을 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/database.md#cnpg-베이스-백업-경보-대응
+
+        # D-10-CNPG-BACKUP-FRESHNESS (#10): a failure newer than the last success. Fires 5m after the
+        # failed timestamp passes the available one and clears on the next successful backup. Fires when the
+        # last success is 0 and a failure is recorded; with no success series at all it stays quiet (a
+        # never-succeeded cluster is CNPGBackupStale's job). Severity warning: the freshness alert
+        # above is the critical one, this one names the cause earlier than 26h. Escape hatch: delete the rule.
+        - alert: CNPGBackupFailed
+          expr: |
+            max by (namespace) (cnpg_collector_last_failed_backup_timestamp{namespace="database"})
+            > max by (namespace) (cnpg_collector_last_available_backup_timestamp{namespace="database"})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "CNPG 베이스 백업 실패가 마지막 성공보다 최근 (namespace: database)"
+            description: >-
+              narwhal-db의 가장 최근 백업 시도가 실패했고 그 뒤로 성공한 백업이 없습니다.
+              `kubectl get backup -n database`의 ERROR 열과 `kubectl describe backup`을 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/database.md#cnpg-베이스-백업-경보-대응
+
         - alert: CNPGReplicationLag
           expr: |
             cnpg_pg_replication_lag{namespace="database"} > 30

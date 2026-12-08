@@ -35,6 +35,11 @@ assert_yq() {
   fi
 }
 
+# Script-level EXIT trap: assert helpers exit 1 directly, which a function-level RETURN trap would not cover.
+RENDERED=""
+KEYCLOAK_CR=""
+trap 'rm -f "${RENDERED}" "${KEYCLOAK_CR}"' EXIT
+
 render_contract() {
   require_command helm
   require_command yq
@@ -45,7 +50,8 @@ render_contract() {
   local rendered keycloak_cr chaos_file catalog_file catalog_target catalog_namespace catalog_pod catalog_component
   rendered="$(mktemp)"
   keycloak_cr="$(mktemp)"
-  trap 'rm -f "${rendered}" "${keycloak_cr}"' RETURN
+  RENDERED="${rendered}"
+  KEYCLOAK_CR="${keycloak_cr}"
   helm template narwhal-platform "${TEMPLATE}" --set baseDomain=t2.narwhal.test > "${rendered}"
   yq eval 'select(.apiVersion == "k8s.keycloak.org/v2alpha1" and .kind == "Keycloak" and .metadata.name == "keycloak")' \
     "${rendered}" > "${keycloak_cr}"
@@ -94,6 +100,8 @@ render_contract() {
   assert_yq '.spec.selector.labelSelectors.app' "${catalog_component}" "${chaos_file}"
   echo "PASS T2 Keycloak render: offline desired-state contract (Helm render + Keycloak CR + catalog-linked Chaos selector)"
   echo "LIMITATION: this does not apply CRDs, start an Operator, or execute Chaos Mesh; it is not a live-cluster integration result."
+  # The runtime mode (--mode all) replaces the EXIT trap, so release the render temp files here too.
+  rm -f "${rendered}" "${keycloak_cr}"
 }
 
 runtime_contract() {

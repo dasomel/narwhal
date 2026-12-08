@@ -40,6 +40,12 @@ Keycloak T2 파일럿(`scripts/test/t2-component.sh keycloak --mode render`)은 
 도출하고, malformed/duplicate/absent row는 실패한다. 표의 첫 두 data column 형식을 바꾸면
 adapter도 함께 바꿔야 한다.
 
+CNPG 어댑터(`scripts/test/t2-component.sh cnpg --mode render`, #50 D-50-T2-CNPG)도 같은 방식으로
+`` `cnpg-primary-kill` | database/narwhal-db(primary) `` 행 하나(형식 `namespace/name(primary)`)를
+파싱해 `gitops/resources/narwhal-db.yaml`의 `metadata.namespace`/`name`과 대조하고
+`cnpg-primary-kill.yaml`의 `database` namespace + `cnpg.io/instanceRole: primary` selector를
+확인한다. 실험은 실행하지 않으며 행의 누락·중복·형식 오류는 실패한다.
+
 ## 2. 이슈 "핵심 검증 시나리오" 5개와의 대응
 
 이슈 본문의 `핵심 검증 시나리오`는 실행 가능한 테스트 스크립트가 아니라 **설계

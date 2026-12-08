@@ -2039,6 +2039,27 @@ PYEOF
     scripts/test/t2-component.sh keycloak --mode render --template "${keycloak_t2_drift_tmp}/narwhal-platform"
   rm -rf "${keycloak_t2_drift_tmp}"
 
+  # narwhal#50 T2 second adapter (D-50-T2-CNPG): offline narwhal-db Cluster contract
+  # linked to the cnpg-primary-kill catalog row and Chaos selector; yq only, no Helm.
+  check R464 "T2 CNPG offline desired-state contract validates the real narwhal-db Cluster, catalog row and Chaos selector (#50, 2026-12-08)" \
+    scripts/test/t2-component.sh cnpg --mode render
+
+  # Each negative case mutates one field of a temp copy; the real manifest is untouched.
+  # Pass only when the adapter fails AND its error names the mutated field (not any unrelated failure).
+  local cnpg_t2_drift_tmp
+  cnpg_t2_drift_tmp="$(mktemp -d)"
+  cp gitops/resources/narwhal-db.yaml "${cnpg_t2_drift_tmp}/cpu.yaml"
+  yq -i 'select(.kind == "Cluster") |= del(.spec.resources.requests.cpu)' "${cnpg_t2_drift_tmp}/cpu.yaml"
+  check R465 "T2 CNPG contract catches a deleted CPU request (D-CNPG-RESOURCES, BestEffort victim, #50, 2026-12-08)" \
+    bash -c 'out=$("$@" 2>&1) && exit 1; printf "%s\n" "$out"; printf "%s" "$out" | grep -qF -- "requests.cpu"' _ \
+    scripts/test/t2-component.sh cnpg --mode render --template "${cnpg_t2_drift_tmp}/cpu.yaml"
+  cp gitops/resources/narwhal-db.yaml "${cnpg_t2_drift_tmp}/appdb.yaml"
+  yq -i '(select(.kind == "Cluster") | .spec.bootstrap.initdb.database) = "authentik"' "${cnpg_t2_drift_tmp}/appdb.yaml"
+  check R466 "T2 CNPG contract catches bootstrap.initdb.database reverting to authentik (D-CNPG-APPDB incident, SQLSTATE 3D000 monitoring failures, #50, 2026-12-08)" \
+    bash -c 'out=$("$@" 2>&1) && exit 1; printf "%s\n" "$out"; printf "%s" "$out" | grep -qF -- "initdb.database"' _ \
+    scripts/test/t2-component.sh cnpg --mode render --template "${cnpg_t2_drift_tmp}/appdb.yaml"
+  rm -rf "${cnpg_t2_drift_tmp}"
+
   # 2026-08-26: Application repoURLs deliberately name the in-cluster Gitea Helm
   # registry for runtime offline reconciliation, but 03-save-helm-charts.sh runs
   # before Gitea exists. Its source map must therefore cover every enabled GitOps

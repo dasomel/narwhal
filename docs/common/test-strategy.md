@@ -19,7 +19,7 @@
 | 계층 | 정의 | 이 저장소에서의 의미 |
 |------|------|----------------------|
 | **T1** Unit/Contract | parser, manifest, policy, API schema, version/compat rules, artifact metadata, webhook/event schema | 파일 하나(또는 두 파일의 정적 diff)를 라이브 컴포넌트 없이 검사 |
-| **T2** Component/Integration | K8s API, ArgoCD, Harbor/Registry, Storage, Observability, Keycloak/OpenBao/Kyverno/Cilium 등 개별 컴포넌트를 단독 기동해 검증 | Keycloak 파일럿 구현됨 — offline desired-state 계약 + 로컬 컨테이너 OIDC 계약, §3.2 참조 |
+| **T2** Component/Integration | K8s API, ArgoCD, Harbor/Registry, Storage, Observability, Keycloak/OpenBao/Kyverno/Cilium 등 개별 컴포넌트를 단독 기동해 검증 | Keycloak 파일럿 + CNPG 두 번째 어댑터(render만) 구현됨 — offline desired-state 계약 + 로컬 컨테이너 OIDC 계약, §3.2 참조 |
 | **T3** Platform E2E | cluster bootstrap → validation → GitOps → workload → monitoring → backup, 전체 스택 라이브 검증 | 라이브 클러스터 필수 |
 | **T4** Offline E2E | 외부 연결 차단 상태에서 artifact/DB 반입, image/Helm/OCI/package import, 모든 runtime egress 차단 검증 | 정적 절반(번들 완전성)은 커버, 라이브 절반(실제 격리)은 별도 도구 존재하나 실행 필요 |
 | **T5** Failure/Chaos | node/pod/control-plane/component 장애, network/DNS/LB/registry 아웃티지, storage 장애, backup/restore 실패, upgrade 실패/rollback, alert storm/notification 실패 | Chaos Mesh 실험 6+1종 존재(2026-07-17 실행), 다수 하위 시나리오 미구현 |
@@ -31,7 +31,7 @@
 | 계층 | 상태 | 근거 |
 |------|------|------|
 | T1 | **양호** — 62개 정적 체크 자동화, CI 게이트(`lint.yml` → `regression-static`) | §3.1 |
-| T2 | **파일럿 구현됨** — Keycloak render 계약은 정적 CI 게이트, 로컬 컨테이너 runtime은 이미지가 사전 적재된 호스트에서 실행 | §3.2 |
+| T2 | **파일럿 구현됨** — Keycloak render 계약과 CNPG render 계약(R464-R466)은 정적 CI 게이트, 로컬 컨테이너 runtime은 이미지가 사전 적재된 호스트에서 실행 | §3.2 |
 | T3 | **설계·구현됨, 실행 차단** — 클러스터 destroy 이후 미실행 | §3.3 |
 | T4 | **절반**: 정적/오프라인-반입 검증은 T1 체크로 이미 존재, 라이브 격리 검증(`verify-isolation.sh`)은 실행 차단 | §3.4 |
 | T5 | **부분** — 6~7개 chaos 실험 존재·과거 실행됨(재검증 차단), catalog 절반 이상은 미구현 시나리오 | `docs/common/failure-injection-catalog.md` |
@@ -48,7 +48,7 @@ T1의 정의("parser, manifest, policy, ... artifact metadata validation")와 �
 같은 이유로 `.github/workflows/lint.yml`의 `yaml-validate`(kubeconform), `markdown-lint`
 행 형식 검사, `version-check.yml`의 5개 버전 비교도 T1이다.
 
-R88/R89도 예외가 아니다. T2 adapter의 `--mode render`를 호출하지만 Helm output과
+R88/R89(및 CNPG R464-R466)도 예외가 아니다. T2 adapter의 `--mode render`를 호출하지만 Helm output(Keycloak) 또는 raw manifest(CNPG)와
 catalog/YAML 파일을 검사하는 **T1 static preflight**다. R88은 실제 chart, R89는 yq-mutated
 temp copy를 검증한다; 살아 있는 Keycloak process를 기동하는 `--mode runtime`만 T2 behavior다.
 
@@ -159,6 +159,22 @@ desired-state preflight**이며 CRD apply, Operator/PostgreSQL/Kubernetes/Istio 
 Mesh 실행을 증명하지 않는다. runtime이 Docker default bridge에서 Keycloak API/token을 실제로
 기동하는 T2 behavior이며, 네트워크 격리·Operator·CNPG·live cluster를 검증하지 않는다. 즉
 전체 플랫폼 T3와 동등하지 않고, 다른 컴포넌트와 live-cluster 통합은 여전히 남아 있다.
+
+두 번째 어댑터 `scripts/test/t2/cnpg.sh`(D-50-T2-CNPG)는 `--mode render`만 구현한다.
+`scripts/test/t2-component.sh cnpg --mode render`는 Helm 없이 `yq`만 사용해
+`gitops/resources/narwhal-db.yaml`(raw CNPG Cluster CR)을 검증한다. keycloak과 달리
+`--template`은 chart 디렉터리가 아니라 **매니페스트 파일 경로**다(기본값은 위 파일). 검증하는
+계약은 `postgresql.cnpg.io/v1` `Cluster` 1개, `database/narwhal-db`(카탈로그의
+`` `cnpg-primary-kill` `` 행과 일치), `instances: 2`, `bootstrap.initdb` database/owner `narwhal`
+(D-CNPG-APPDB), resources(requests cpu 250m / memory 512Mi, limits memory 1Gi), PodMonitor,
+Velero `pgdata` exclude annotation, 그리고 `tests/chaos/experiments/cnpg-primary-kill.yaml`의
+`database` namespace + `cnpg.io/instanceRole: primary` selector다. 이 라벨은 operator가 런타임에
+붙이므로 매니페스트가 아니라 Chaos YAML에서만 확인한다. 카탈로그 행은 누락·중복·형식 오류
+(`namespace/name(primary)`)가 모두 FAIL이다. `--mode runtime`과 `all`은 구현되지 않아 exit 2로
+명시적으로 실패하며 조용히 PASS하지 않는다. R464는 실제 매니페스트 PASS, R465는 temp copy에서
+CPU request를 `yq`로 제거, R466은 `bootstrap.initdb.database`를 `authentik`으로 되돌리는
+과거 사고(D-CNPG-APPDB) 재현이 각각 FAIL해야 통과한다. 이것도 **T1 static preflight**이며 CRD
+apply, CNPG operator/PostgreSQL 기동 또는 Chaos Mesh 실행을 증명하지 않는다.
 
 ### 3.3 T3 — 설계·구현됨, 실행 차단
 
@@ -413,8 +429,9 @@ $ echo $?
 우선순위 제안(다음 세션 또는 담당자용, 순서는 의존성 기준이지 중요도 기준이 아님):
 
 1. **T2 확장** — Keycloak 파일럿(`scripts/test/t2-component.sh`,
-   `scripts/test/t2/keycloak.sh`) 다음으로 다른 component adapter 및 live-cluster 연동을
-   추가한다. 현재 Keycloak render/runtime은 T3 대체가 아니다.
+   `scripts/test/t2/keycloak.sh`)과 CNPG render 어댑터(`scripts/test/t2/cnpg.sh`, R464-R466)
+   다음으로 CNPG `--mode runtime`(미구현, exit 2)과 다른 component adapter 및 live-cluster
+   연동을 추가한다. 현재 Keycloak render/runtime과 CNPG render는 T3 대체가 아니다.
 2. **trivy-db 오프라인 반입 경로 설계** — AC 7의 근본 원인. `scripts/airgap/`에
    DB 이미지/번들을 추가하고 `dbRepository`를 미러 경유로 바꿔야 한다.
 3. **클러스터 재기동 후**: T3/T4 런타임 절반, T5 chaos 재검증(6개 실험 재실행 +

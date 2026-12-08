@@ -41,7 +41,7 @@ ALERTS = "gitops/resources/prometheus-alerts.yaml"
 REG = "scripts/test/regression-check-kakao.sh"
 PREFIX = "https://github.com/dasomel/narwhal/blob/main/"
 URL_RE = re.compile(r"^" + re.escape(PREFIX) + r"([^#\s]+)#([^#\s]+)$")
-MAX_BASELINE = 22
+MAX_BASELINE = 21
 DOCS = "no runbook section yet; candidate: "
 TS = DOCS + "docs/common/troubleshooting.md"
 OPS_DOC = DOCS + "docs/vagrant/operations.md"
@@ -50,7 +50,7 @@ DB = DOCS + "docs/common/database.md"
 BASELINE = {
     "KubeNodeNotReady": DR, "KubeAPIServerDown": DR,
     "EtcdHighCommitDuration": DOCS + "docs/common/etcd-operations.md",
-    "CoreDNSDown": TS, "NodeDiskPressure": TS,
+    "NodeDiskPressure": TS,
     "NodeMemoryPressure": DOCS + "docs/common/master-memory-pressure.md",
     "NodeHighCPU": "no runbook section yet; no existing doc covers CPU saturation, needs a new topic",
     "NodeHighDiskUsage": TS, "KeycloakDown": OPS_DOC, "ArgoCDDown": TS, "HarborDown": OPS_DOC,
@@ -305,8 +305,8 @@ MUTATIONS = [
     ("new alert without runbook", ALERTS, ADD_NEW),
     ("duplicate alert name", ALERTS,
      edit_alert("CNPGInstanceNotReady", lambda b: b.replace("alert: CNPGInstanceNotReady", "alert: VeleroBackupFailed", 1))),
-    ("stale baseline", ALERTS, sub_url_add("CoreDNSDown", VELERO)),
-    ("baseline entry without alert", ALERTS, edit_alert("CoreDNSDown", lambda b: "")),
+    ("stale baseline", ALERTS, sub_url_add("NodeDiskPressure", VELERO)),
+    ("baseline entry without alert", ALERTS, edit_alert("NodeDiskPressure", lambda b: "")),
     ("baseline grows past MAX_BASELINE", ALERTS, ADD_NEW, {"ZzNewAlert": "x"}),
     ("not registered", REG, lambda t: t.replace("check-alert-runbook-links.py --mutation-verify", "check-alert-runbook-links.py", 1)),
     # Valid variants the check must keep accepting (guards against an over-strict or always-failing check).

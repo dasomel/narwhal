@@ -22,7 +22,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Replaced CertificateExpiringSoon in the certificates group with CertificateExpiry30d/14d/7d/1d, added CertManagerMetricsAbsent and a runbook_url on CertificateNotReady, added the control-plane-certs group (recording rule plus ControlPlaneCertExpiry30d/14d), enabled prometheus.servicemonitor in cert-manager.yaml, added docs/runbooks/cluster-pki-expiry.md, the R472 check, R468 baseline 24 -> 22, lessons row and CHANGELOGs. Left untouched: cert-manager Certificate durations, NetworkPolicy, kube-prometheus-stack default rules, kubeadm/CA rotation, the live cluster."
+      "summary": "Replaced CertificateExpiringSoon in the certificates group with CertificateExpiry30d/14d/7d/1d, added CertManagerMetricsAbsent and a runbook_url on CertificateNotReady, added the control-plane-certs group (recording rule plus ControlPlaneCertExpiry30d/14d), enabled prometheus.servicemonitor in cert-manager.yaml, added docs/runbooks/cluster-pki-expiry.md, the R472 check, R468 baseline minus 2: 23 -> 21 on top of #120, lessons row and CHANGELOGs. Left untouched: cert-manager Certificate durations, NetworkPolicy, kube-prometheus-stack default rules, kubeadm/CA rotation, the live cluster."
     },
     {
       "id": "e2",
@@ -41,7 +41,7 @@
       "scope": "New check, promtool cases and mutations, neighbouring alert checks, rule syntax, rendering, lint and docs checks.",
       "evidence": [
         "test:python3 scripts/test/lib/check-cert-expiry-alerts.py --mutation-verify -> promtool: 20 R472 behaviour cases passed; PASS (41 mutations rejected, each for its specific reason); two rule mutations checked to fail promtool (implementation lane)",
-        "test:python3 scripts/test/lib/check-alert-runbook-links.py -> PASS 23/45 alerts link a runbook, 22 in BASELINE (implementation lane)",
+        "test:python3 scripts/test/lib/check-alert-runbook-links.py -> PASS 23/45 alerts link a runbook, 22 in BASELINE before merging main (implementation lane); after merging main with #120: 27/48, 21 in BASELINE (orchestrator)",
         "test:helm template cert-manager v1.20.2 with the new values -> ServiceMonitor labelled release=prometheus-stack selecting the controller, webhook and cainjector services (implementation lane)",
         "test:promtool check rules on the narwhal-alerts groups -> SUCCESS (implementation lane)",
         "test:make lint -> yamllint 29 findings in gitops/apps+gitops/resources, identical to origin/main (29, none in changed hunks), shellcheck clean (fix lane measured 2026-12-09)",

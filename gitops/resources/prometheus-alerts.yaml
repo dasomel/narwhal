@@ -48,6 +48,60 @@ spec:
           annotations:
             summary: "CoreDNS 인스턴스 없음"
             description: "CoreDNS 스크레이프 타겟이 5분 이상 0개입니다. 클러스터 DNS가 작동하지 않을 수 있습니다."
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/troubleshooting.md#coredns-sli-alert-대응
+
+    # -------------------------------------------------------------------------
+    # coredns-slo: 클러스터 DNS 해석 오류율, 지연, upstream 상태 (D-120-COREDNS-SLI)
+    # 임계값(5%, 256ms)은 초기값이다. 정상 값(SERVFAIL 거의 0, p99 약 0.4ms) 대비 여유를 두었고
+    # 조정은 후속 작업이다. NXDOMAIN은 ndots 때문에 정상 트래픽의 절반 가까이라 제외한다.
+    # -------------------------------------------------------------------------
+    - name: coredns-slo
+      rules:
+        - alert: CoreDNSServFailRatioHigh
+          expr: |
+            sum(rate(coredns_dns_responses_total{rcode="SERVFAIL"}[5m]))
+              / sum(rate(coredns_dns_responses_total[5m])) > 0.05
+            and
+            sum(rate(coredns_dns_responses_total[5m])) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "CoreDNS SERVFAIL 비율 높음"
+            description: "CoreDNS 응답 중 SERVFAIL 비율이 10분 이상 5%를 초과합니다(요청률 0.1 req/s 초과일 때만 평가). 현재 비율: {{ $value | humanizePercentage }}"
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/troubleshooting.md#coredns-sli-alert-대응
+
+        - alert: CoreDNSRequestLatencyP99High
+          expr: |
+            histogram_quantile(0.99, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket[5m]))) > 0.256
+            and
+            sum(rate(coredns_dns_responses_total[5m])) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "CoreDNS 요청 지연 p99 높음"
+            description: "CoreDNS 요청 처리 시간의 99번째 백분위가 10분 이상 256ms를 초과합니다(replica 합산이라 pod 하나의 지연은 희석될 수 있음). 현재값: {{ $value | humanizeDuration }}"
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/troubleshooting.md#coredns-sli-alert-대응
+
+        # D-120-FORWARD-WARN: warning, not critical. coredns_forward_healthcheck_broken_total has no labels and is
+        # shared by every forward block in the process (hairpin zone local.narwhal.internal -> dnsmasq, and .:53 ->
+        # 8.8.8.8/8.8.4.4). Without failfast_all_unhealthy_upstreams forward keeps sending to a random upstream even when all are down, so
+        # the counter can rise while queries still succeed; 2026-12-07 23:21 UTC both pods went 0 -> 1 with zero
+        # SERVFAIL increase. expr stays: adding a SERVFAIL condition would duplicate CoreDNSServFailRatioHigh and
+        # drop the early warning where failfast_all_unhealthy_upstreams is off. User impact is judged together with that alert.
+        - alert: CoreDNSForwardUpstreamsDown
+          expr: increase(coredns_forward_healthcheck_broken_total[10m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "CoreDNS forward upstream 전체 down 판단: {{ $labels.pod }}"
+            description: >-
+              CoreDNS pod {{ $labels.pod }}의 forward 플러그인이 최근 10분 안에 한 forward 블록의 upstream 전체를 down으로 판단했습니다.
+              counter는 프로세스 안의 모든 forward 블록(hairpin 존 local.narwhal.internal의 dnsmasq, .:53의 8.8.8.8/8.8.4.4)이 공유하므로
+              어느 쪽인지는 coredns_proxy_healthcheck_failures_total의 to 라벨로 가리고, failfast_all_unhealthy_upstreams가 없으면
+              쿼리는 계속 전달되어 사용자 영향이 없을 수 있으니 CoreDNSServFailRatioHigh와 함께 판단하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/troubleshooting.md#coredns-sli-alert-대응
 
     # -------------------------------------------------------------------------
     # node-health: 노드 리소스 압력 및 사용률

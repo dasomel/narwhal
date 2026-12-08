@@ -178,7 +178,7 @@ class LicensePolicyTests(unittest.TestCase):
     def test_schema_with_an_unsupported_keyword_or_missing_schema_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-            schema["properties"]["policy_version"]["format"] = "date"
+            schema["properties"]["policy_version"]["maxLength"] = 3
             odd = pathlib.Path(tmp) / "schema.json"
             odd.write_text(json.dumps(schema), encoding="utf-8")
             with self.assertRaisesRegex(policy_mod.PolicyError, "unsupported schema keyword"):

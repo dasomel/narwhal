@@ -9,6 +9,7 @@ Validates an offline upgrade bundle manifest against:
 import argparse
 import datetime
 import hashlib
+from importlib.machinery import SourceFileLoader
 import json
 import re
 from pathlib import Path
@@ -24,6 +25,9 @@ DEFAULT_POLICY = REPOSITORY_ROOT / "configs" / "license-policy.json"
 # D1: Promotion and inventory share the reviewed license policy. Cost: the
 # checker travels with this verifier; escape hatch: distribute the lib directory
 # and configs/license-policy.json together instead of inventing another allowlist.
+_SCHEMA_MOD = SourceFileLoader(
+    "mini_jsonschema", str(Path(__file__).with_name("mini_jsonschema.py"))
+).load_module()
 LICENSE_POLICY = run_path(str(Path(__file__).with_name("check-license-policy.py")))
 LOAD_POLICY = LICENSE_POLICY["load_policy"]
 EVALUATE_LICENSE = LICENSE_POLICY["evaluate_license"]
@@ -42,22 +46,12 @@ def read_json(path: Path, label: str) -> Any:
 
 
 def validate_schema(manifest: dict, schema: dict) -> list[str]:
-    errors: list[str] = []
+    # D26: the stdlib subset validator runs whether or not jsonschema is installed; a schema keyword
+    # outside the subset raises SchemaError, which is reported as a violation (fail closed).
     try:
-        from jsonschema import Draft202012Validator, FormatChecker
-        Draft202012Validator.check_schema(schema)
-        validator = Draft202012Validator(schema, format_checker=FormatChecker())
-        for err in validator.iter_errors(manifest):
-            path_str = "$" + "".join(f"[{item}]" if isinstance(item, int) else f".{item}" for item in err.absolute_path)
-            errors.append(f"Schema violation at {path_str}: {err.message}")
-    except ImportError:
-        # Fallback structural checks if jsonschema is not installed
-        for req in schema.get("required", []):
-            if req not in manifest:
-                errors.append(f"Missing required top-level field: '{req}'")
-        if manifest.get("schema_version") != "1.0":
-            errors.append(f"Invalid schema_version '{manifest.get('schema_version')}', expected '1.0'")
-    return errors
+        return [f"Schema violation at {err}" for err in _SCHEMA_MOD.validate(manifest, schema)]
+    except _SCHEMA_MOD.SchemaError as exc:
+        return [f"Schema unusable: {exc}"]
 
 
 def _artifact_policy_kind(artifact_type: Any) -> str:

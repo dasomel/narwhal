@@ -170,6 +170,51 @@ class CorrelationCliTests(unittest.TestCase):
             self.assertTrue(doc['sbom_sha256'].startswith('sha256:'))
             self.assertEqual(len(doc['components'][0]['vulnerabilities']), 2)
 
+    def test_correlation_schema_is_enforced_without_jsonschema(self):
+        """narwhal#953 (D26): the stdlib validator checks nested keys and formats; -S hides site-packages."""
+        lib = MODULE_PATH.parent
+        schema_path = lib.parents[2] / 'schemas' / 'sbom-correlation-1.0.schema.json'
+        good = {
+            'schema_version': '1.0', 'correlation_id': 'c', 'generated_at': '2026-12-08T00:00:00Z',
+            'source_commit_sha': 'a' * 40,
+            'components': [{'name': 'n', 'version': '1', 'purl': 'pkg:x/n', 'artifact_digest': None,
+                            'vulnerabilities': [{'vulnerability_id': 'CVE-1', 'severity': 'HIGH', 'pkg_name': 'p'}]}],
+        }
+        mutations = {
+            'generated_at': lambda d: d.update(generated_at='not-a-time'),
+            'severity': lambda d: d['components'][0]['vulnerabilities'][0].update(severity='BAD'),
+            'digest': lambda d: d['components'][0].update(artifact_digest='md5:abc'),
+            'sbom_sha256': lambda d: d.update(sbom_sha256='sha256:xyz'),
+            'components': lambda d: d.update(components=[]),
+            'nested required': lambda d: d['components'][0].pop('purl'),
+        }
+        code = (
+            "import sys, json, importlib.util as u\n"
+            "s = u.spec_from_file_location('c', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)\n"
+            "doc = json.load(open(sys.argv[2])); schema = json.load(open(sys.argv[3]))\n"
+            "print(json.dumps(m.validate_correlation_schema(doc, schema)))\n"
+        )
+        def errors(doc, schema=schema_path):
+            with tempfile.TemporaryDirectory() as tmp:
+                doc_path = pathlib.Path(tmp) / 'doc.json'
+                doc_path.write_text(json.dumps(doc))
+                run = subprocess.run([sys.executable, '-S', '-c', code, str(MODULE_PATH), str(doc_path), str(schema)],
+                                     capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return json.loads(run.stdout)
+        self.assertEqual(errors(good), [])
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                doc = copy.deepcopy(good)
+                mutate(doc)
+                self.assertTrue(errors(doc), name)
+        with tempfile.TemporaryDirectory() as tmp:
+            odd = json.loads(schema_path.read_text())
+            odd['properties']['correlation_id']['maxLength'] = 3
+            odd_path = pathlib.Path(tmp) / 'schema.json'
+            odd_path.write_text(json.dumps(odd))
+            self.assertTrue(any('Schema unusable' in e for e in errors(good, odd_path)))
+
 
 if __name__ == '__main__':
     unittest.main()

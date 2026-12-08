@@ -13,17 +13,35 @@ SCHEMAS = REPO_ROOT / "schemas"
 
 class MiniJsonSchemaTests(unittest.TestCase):
     def test_repo_schemas_only_use_supported_keywords(self):
-        for name in ("license-policy-1.0.schema.json", "sbom-evidence-1.0.schema.json"):
+        for name in ("license-policy-1.0.schema.json", "sbom-evidence-1.0.schema.json",
+                     "upgrade-bundle-1.0.schema.json", "sbom-correlation-1.0.schema.json"):
             with self.subTest(schema=name):
                 mini.check_schema(json.loads((SCHEMAS / name).read_text(encoding="utf-8")))
 
     def test_unsupported_keyword_fails_closed_instead_of_being_ignored(self):
-        for kw in ({"format": "date-time"}, {"oneOf": []}, {"maxLength": 3}, {"patternProperties": {}}):
+        for kw in ({"format": "email"}, {"oneOf": []}, {"maxLength": 3}, {"patternProperties": {}}):
             with self.subTest(keyword=kw):
                 with self.assertRaises(mini.SchemaError):
                     mini.validate("x", {"type": "string", **kw})
         with self.assertRaises(mini.SchemaError):  # nested too
             mini.validate({"a": 1}, {"type": "object", "properties": {"a": {"type": "integer", "multipleOf": 2}}})
+
+    def test_non_string_format_value_is_a_schema_error(self):
+        for fmt in (["date-time"], {"a": 1}):
+            with self.subTest(fmt=fmt):
+                with self.assertRaises(mini.SchemaError):
+                    mini.validate("x", {"type": "string", "format": fmt})
+
+    def test_date_time_format_is_strict_rfc3339(self):
+        schema = {"type": "string", "format": "date-time"}
+        for ok in ("2026-12-08T01:02:03Z", "2026-12-08T01:02:03.5+09:00", "2026-12-08t01:02:03z", "2024-02-29T23:59:60Z"):
+            with self.subTest(ok=ok):
+                self.assertEqual(mini.validate(ok, schema), [])
+        for bad in ("2026-12-08", "2026-12-08T01:02:03", "2026-13-08T01:02:03Z", "2026-02-30T01:02:03Z",
+                    "2026-12-08T24:00:00Z", "2026-12-08 01:02:03Z", "2026-12-08T01:02:03+25:00", "x\n",
+                    "2026-12-08T01:02:03Z\n"):
+            with self.subTest(bad=bad):
+                self.assertEqual(len(mini.validate(bad, schema)), 1)
 
     def test_keywords(self):
         schema = {

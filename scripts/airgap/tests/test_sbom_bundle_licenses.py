@@ -379,7 +379,7 @@ class BundleDigestRecomputationTests(unittest.TestCase):
 
     def test_evidence_schema_with_an_unsupported_keyword_fails_closed(self):
         schema = json.loads((REPO_ROOT / "schemas" / "sbom-evidence-1.0.schema.json").read_text())
-        schema["properties"]["bundle_name"]["format"] = "uri"
+        schema["properties"]["bundle_name"]["maxLength"] = 3
         odd = self.bundle / "odd.schema.json"
         odd.write_text(json.dumps(schema))
         res = subprocess.run([
@@ -388,7 +388,7 @@ class BundleDigestRecomputationTests(unittest.TestCase):
             "--evidence", str(self.bundle / "sbom-evidence.json"),
         ], capture_output=True, text=True)
         self.assertEqual(res.returncode, 1)
-        self.assertIn("unsupported schema keyword 'format'", res.stderr)
+        self.assertIn("unsupported schema keyword 'maxLength'", res.stderr)
 
     def test_sbom_image_missing_from_the_bundle_manifest_is_rejected(self):
         manifest = self.bundle / "manifest.txt"

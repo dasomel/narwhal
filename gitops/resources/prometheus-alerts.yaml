@@ -343,20 +343,82 @@ spec:
     # -------------------------------------------------------------------------
     # certificates: cert-manager 인증서 만료 및 상태
     # -------------------------------------------------------------------------
+    # D-107-TIERS (#107): 30d info / 14d warning / 7d warning / 1d critical, one alert per tier, each a bounded range
+    # so a certificate fires only its current tier (no stacked pages; the 1d tier has no lower bound, an already
+    # expired certificate reports a negative value and stays in it). 7d warning / 1d critical mirror the upstream
+    # kube-prometheus-stack KubeClientCertificateExpiration / KubeletClientCertificateExpiration severities so
+    # cert-manager and control-plane certificates escalate on the same days. Cost: four alerts instead of one.
+    # Escape hatch: delete the tiers you do not want, R472 pins the set so the check changes with it.
+    # Leaf Certificates use duration 8760h / renewBefore 720h (30d), so a healthy leaf never drops under 30d: the
+    # 30d tier is itself a "renewal is failing" signal, not a routine reminder. The root CA narwhal-root-ca is
+    # 87600h / renewBefore 8760h (isCA, rotation is a separate planned procedure), so for it the 30d tier means
+    # renewal failed long ago.
+    # D-107-SCRAPE (#107): before this change cert-manager exported certmanager_* but nothing scraped it (chart
+    # servicemonitor.enabled defaults to false; live 2026-12-09 `up{job=~".*cert-manager.*"}` and
+    # `count(certmanager_certificate_expiration_timestamp_seconds)` were empty), so these alerts could never fire.
+    # The ServiceMonitor is enabled in cert-manager.yaml; CertManagerMetricsAbsent catches the same silence again.
     - name: certificates
       rules:
-        - alert: CertificateExpiringSoon
+        - alert: CertificateExpiry30d
           expr: |
-            (
-              certmanager_certificate_expiration_timestamp_seconds
-              - time()
-            ) < (7 * 24 * 3600)
+            (certmanager_certificate_expiration_timestamp_seconds - time()) < (30 * 24 * 3600)
+            and
+            (certmanager_certificate_expiration_timestamp_seconds - time()) >= (14 * 24 * 3600)
           for: 0m
           labels:
             severity: info
           annotations:
-            summary: "인증서 만료 임박: {{ $labels.name }} ({{ $labels.namespace }})"
-            description: "namespace={{ $labels.namespace }}의 인증서 {{ $labels.name }}가 7일 이내에 만료됩니다. 만료까지 남은 시간: {{ $value | humanizeDuration }}"
+            summary: "인증서 만료 30일 이내: {{ $labels.name }} ({{ $labels.namespace }})"
+            description: >-
+              namespace={{ $labels.namespace }}의 인증서 {{ $labels.name }}가 만료 30일 이내(14일 초과)입니다.
+              leaf 인증서는 만료 30일 전(renewBefore 720h)에 갱신되므로 이 구간에 들어왔다면 갱신이
+              실패하고 있다는 신호입니다(루트 CA narwhal-root-ca는 renewBefore 8760h라 이 구간이면 갱신이 오래전에
+              실패한 것이며, CA 인증서는 런북의 CA 제외 절을 따르세요). 남은 시간: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#cert-manager-인증서-만료-대응
+
+        - alert: CertificateExpiry14d
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds - time()) < (14 * 24 * 3600)
+            and
+            (certmanager_certificate_expiration_timestamp_seconds - time()) >= (7 * 24 * 3600)
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "인증서 만료 14일 이내: {{ $labels.name }} ({{ $labels.namespace }})"
+            description: >-
+              namespace={{ $labels.namespace }}의 인증서 {{ $labels.name }}가 만료 14일 이내(7일 초과)입니다.
+              갱신이 2주 넘게 실패한 상태입니다. 남은 시간: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#cert-manager-인증서-만료-대응
+
+        - alert: CertificateExpiry7d
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds - time()) < (7 * 24 * 3600)
+            and
+            (certmanager_certificate_expiration_timestamp_seconds - time()) >= (1 * 24 * 3600)
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "인증서 만료 7일 이내: {{ $labels.name }} ({{ $labels.namespace }})"
+            description: >-
+              namespace={{ $labels.namespace }}의 인증서 {{ $labels.name }}가 만료 7일 이내(1일 초과)입니다.
+              만료 전에 수동 갱신이 필요합니다. 남은 시간: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#cert-manager-인증서-만료-대응
+
+        - alert: CertificateExpiry1d
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds - time()) < (1 * 24 * 3600)
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "인증서 만료 1일 이내 또는 만료됨: {{ $labels.name }} ({{ $labels.namespace }})"
+            description: >-
+              namespace={{ $labels.namespace }}의 인증서 {{ $labels.name }}가 만료 1일 이내이거나 이미
+              만료됐습니다(만료 후에는 값이 음수). 이 인증서를 쓰는 TLS 연결이 곧 또는 이미 실패합니다.
+              남은 시간: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#cert-manager-인증서-만료-대응
 
         - alert: CertificateNotReady
           expr: |
@@ -367,6 +429,83 @@ spec:
           annotations:
             summary: "인증서 Ready 아님: {{ $labels.name }} ({{ $labels.namespace }})"
             description: "namespace={{ $labels.namespace }}의 인증서 {{ $labels.name }}가 15분 이상 Ready=False 상태입니다. cert-manager 로그를 확인하세요."
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#cert-manager-인증서-만료-대응
+
+        # D-107-ABSENT (#107): without this, a broken scrape silently disables every tier above (the pre-#107 state).
+        # The cluster always owns at least narwhal-root-ca, so an empty series means the scrape is gone.
+        - alert: CertManagerMetricsAbsent
+          expr: |
+            absent(certmanager_certificate_expiration_timestamp_seconds)
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "cert-manager 인증서 메트릭 없음"
+            description: >-
+              certmanager_certificate_expiration_timestamp_seconds 시계열이 30분 이상 없습니다. 이 동안
+              CertificateExpiry30d/14d/7d/1d와 CertificateNotReady는 발화할 수 없습니다. cert-manager
+              ServiceMonitor와 Prometheus target을 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#인증서-메트릭-수집-중단-대응
+
+    # -------------------------------------------------------------------------
+    # control-plane-certs: kubelet 클라이언트/서버 인증서 조기 만료 (#107)
+    # -------------------------------------------------------------------------
+    # D-107-CP-EARLY (#107): kube-prometheus-stack already alerts on kubelet client/server certs and on the client
+    # certs presented to the API server at 7d (warning) and 1d (critical) (KubeletClientCertificateExpiration,
+    # KubeletServerCertificateExpiration, KubeClientCertificateExpiration; live 2026-12-09, state inactive). This
+    # group only adds the 30d (info) and 14d (warning) tiers the issue asks for, bounded at 7d so the two layers
+    # never fire together. Cost: if kube-prometheus-stack drops those rules the 7d/1d tiers are gone and R472 does
+    # not notice. Escape hatch: delete the group.
+    # Source (live 2026-12-09): kubelet_certificate_manager_client_ttl_seconds and _server_ttl_seconds (job kubelet,
+    # gauge of remaining seconds, ~341d on a healthy node). kubelet rotates at 70-90% of the lifetime, so < 30d
+    # means rotation is failing.
+    # D-107-CP-GAP (#107): deliberately NOT alerted early (recorded as gaps, not hidden):
+    #   - apiserver_client_certificate_expiration_seconds_bucket: its buckets jump 7d -> 30d -> 90d -> 180d -> 360d,
+    #     so the 1st-percentile estimate is >= 30d until observations sit in (7d, 30d] and then reads ~7.2d; an
+    #     early 30d/14d tier on it would not be earlier than upstream's 7d in practice. It also only sees client
+    #     certs that authenticate in the window (an unused admin.conf is invisible).
+    #   - API server serving cert, etcd, front-proxy, the CAs: no metric exists. Use `kubeadm certs check-expiration`
+    #     (runbook).
+    # The recording rule keeps both sources in one series so both tiers share one definition.
+    - name: control-plane-certs
+      rules:
+        - record: narwhal:control_plane_cert_ttl_seconds
+          expr: |
+            label_replace(kubelet_certificate_manager_client_ttl_seconds, "source", "kubelet-client", "", "")
+            or
+            label_replace(kubelet_certificate_manager_server_ttl_seconds, "source", "kubelet-server", "", "")
+
+        - alert: ControlPlaneCertExpiry30d
+          expr: |
+            narwhal:control_plane_cert_ttl_seconds < (30 * 24 * 3600)
+            and
+            narwhal:control_plane_cert_ttl_seconds >= (14 * 24 * 3600)
+          for: 0m
+          labels:
+            severity: info
+          annotations:
+            summary: "컨트롤 플레인 인증서 만료 30일 이내: {{ $labels.source }}"
+            description: >-
+              {{ $labels.source }} 인증서(instance={{ $labels.instance }})가 만료 30일 이내(14일 초과)입니다.
+              kubelet 인증서는 수명의 70~90% 지점에서 자동 갱신되므로 이 구간이면 갱신이 실패하고 있습니다.
+              남은 시간: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#컨트롤-플레인-인증서-만료-대응
+
+        - alert: ControlPlaneCertExpiry14d
+          expr: |
+            narwhal:control_plane_cert_ttl_seconds < (14 * 24 * 3600)
+            and
+            narwhal:control_plane_cert_ttl_seconds >= (7 * 24 * 3600)
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "컨트롤 플레인 인증서 만료 14일 이내: {{ $labels.source }}"
+            description: >-
+              {{ $labels.source }} 인증서(instance={{ $labels.instance }})가 만료 14일 이내(7일 초과)입니다.
+              7일 아래부터는 kube-prometheus-stack 기본 규칙이 이어받습니다.
+              남은 시간: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/cluster-pki-expiry.md#컨트롤-플레인-인증서-만료-대응
 
     # -------------------------------------------------------------------------
     # mesh-certs: Istio ambient workload 인증서 만료 (호스트 슬립, #600)

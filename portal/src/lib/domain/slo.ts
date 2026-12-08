@@ -54,7 +54,7 @@ function snapshot(input: unknown, fields: readonly string[]): Record<string, unk
   return result
 }
 
-function strictTimestamp(value: unknown): number | null {
+export function strictTimestamp(value: unknown): number | null {
   if (typeof value !== "string") return null
   const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d+))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
   if (!match || match[0] !== value) return null

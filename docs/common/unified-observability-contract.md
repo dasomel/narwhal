@@ -68,6 +68,24 @@
 
 상태는 **PROPOSED** 다음 enum을 쓴다: `pending` (필드/owner 미승인), `active` (유효 쿼리 및 데이터 존재), `breached` (window 내 budget 초과), `exhausted` (남은 budget 0 이하), `unknown` (데이터·쿼리 신뢰 불가), `disabled` (owner가 승인된 기간 동안 비활성). `unknown`은 `active`로 오인하거나 budget 소진 판단을 숨기지 않는다.
 
+## 변경 승인 게이트 (error budget, `#112` 첫 조각)
+
+`portal/src/lib/domain/change-approval.ts`의 `evaluateChangeApproval(input, now, policy = DEFAULT_CHANGE_APPROVAL_POLICY)`은 SLO 계산(`slo.ts`)과 분리된 순수 거버넌스 결정 함수다. `evaluateSlo` 결과, multi-window burn rate, 서비스 tier(`critical`/`standard`/`low`), 변경 위험도(`low`/`medium`/`high`)를 받아 `allow`/`require-approval`/`freeze`와 `ruleId`, reasons, 결정적 evidence(sha256 digest, 정책 버전과 정책 digest, 입력 스냅샷, `correlationId` 통과)를 돌려준다. 시계를 읽지 않고(`now` 인자), 어떤 입력에도 throw하지 않는다(getter/Proxy 포함). 정책은 평가 대상(신뢰하지 않는) `input`의 필드가 아니라 별도 신뢰 인자이며 `input.policy`는 무시한다(`D-112-TRUSTED-POLICY`). 정책 인자도 검증하고(page급 window 1개 이상, 유한한 양의 임계, 예외 상한은 유한하고 0 초과 24시간 이하) 한 번만 읽어 고정 스냅샷으로 쓰므로 check와 use 사이에 값이 바뀔 수 없다. 모든 입력 필드는 own property만 정확히 한 번 읽는다. 잘못된 정책은 R1이다.
+
+| 순서 | 조건 | 결정 |
+|---|---|---|
+| R1 | 입력 오류(알 수 없는 enum, NaN/음수 burn, 누락·중복·불일치 window, 일관되지 않은 `healthy` 주장, throw하는 getter/Proxy, 잘못된 정책/시계) | `require-approval` (`invalid-input`) |
+| R2 | `breached` 또는 page급 burn | `freeze` |
+| R3 | `no-data`, `stale`, `invalid` | `require-approval` (fail-closed) |
+| R4 | `at-risk` 또는 ticket급 burn | critical tier + high risk면 `freeze`, 그 외 `require-approval` |
+| R5 | `healthy`(attainment·burnRate 존재, 0 <= attainment <= 1, 0 <= 남은 예산 <= 1, burnRate + 남은 예산 = 1: `slo.ts:125-126` 항등식) | high risk `require-approval`, medium risk는 critical tier만 `require-approval`, low risk `allow` |
+
+- 예외: `approvalId`, `actor`, `reason`, `expiresAt`(`now`보다 엄격히 뒤, 정책 상한 이내, 기본 24시간)가 유효하면 `freeze`를 `require-approval`로 **낮추기만** 한다. `allow`로 올리지 못하며, 만료·형식 오류·상한 초과 예외는 무시하고 evidence에 사유를 남긴다.
+- burn 판정: 긴 창과 짧은 창이 **모두** 임계 이상(`>=`)일 때 발화한다. `>=`는 이 게이트의 보수적 선택이다. burn 1.0은 예산을 창 끝에서 정확히 소진하는 값이며, `slo.ts`는 `atRiskBudgetRemaining > 0`일 때만 이를 at-risk로 보고 그 burn은 multi-window가 아니라 전체 window 기준이라 여기서 상속되는 것이 없다. Workbook의 alert 식은 `>`이므로 경계값 하나는 더 엄격하다.
+- 기본 정책 수치(출처: Google SRE Workbook "Alerting on SLOs" Table 5-8, 99.9% SLO 예시): 14.4x 1h/5m(page), 6x 6h/30m(page), 1x 3d/6h(ticket). 예산 초과 시 동결은 "Error Budget Policy"를 따른다. 이 수치가 다른 SLO 수준에 맞는지는 확인되지 않았으므로 정책 상수(`DEFAULT_CHANGE_APPROVAL_POLICY`, 버전 문자열 포함)로 두고 배포별로 검토한다.
+- 한계(알려진 후속, 이번 조각 범위 밖): (a) `burnWindows`에는 관측 시각·신선도가 없어 오래된 burn 값도 그대로 쓰인다. (b) healthy + medium risk는 standard/low tier에서 R5c로 자동 `allow`된다. 이슈 본문은 low risk 자동 승인이므로 소유자 정책 결정이 필요하다. (c) 예외 상한은 남은 수명에만 적용되고(발급 시각 없음), 예외는 service/changeId/원장에 묶이지 않는다. (d) 어떤 route, UI, Prometheus 입력, 승인 원장(`approval-ledger.ts`)에도 아직 연결되지 않았다. ITSM/topology 연동, escalation, SLO hierarchy도 범위 밖이다. tier와 risk는 호출자가 주는 값이며 이 함수가 검증할 근거는 enum 소속뿐이다.
+- 후속: 위 `ServiceSLO` 상태 enum(`pending`/`active`/`breached`/`exhausted`/`unknown`/`disabled`)은 코드의 `slo.ts` enum(`healthy`/`at-risk`/`breached`/`no-data`/`stale`/`invalid`)과 다르다. 이번 작업은 코드 enum을 기준으로 했고 문서 정합화는 후속으로 남긴다.
+
 ## 보존 계약
 
 **현재 확인:** Prometheus 7일. Loki는 30일(감사 `{job="kube-apiserver-audit"}` 90일, `D-357-LOKI-RETENTION`). Tempo의 저장 backend는 SeaweedFS S3(`tempo`)이나 retention 기간은 GitOps values에서 확인되지 않는다. `docs/common/architecture.md`의 10Gi 관측 PVC 표는 기존 설명이며, 현 Loki/Tempo manifest는 S3를 설정한다. 이 문서는 해당 표를 현재 Loki/Tempo 보존 증거로 사용하지 않는다.

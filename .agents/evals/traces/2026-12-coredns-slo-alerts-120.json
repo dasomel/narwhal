@@ -42,7 +42,7 @@
         "test:check-alert-runbook-links.py -> PASS R468 19/42 alerts link an existing runbook heading, 23 in BASELINE; --mutation-verify 36 mutations (author lane)",
         "test:R458 (37), R326 (26) --mutation-verify; promtool check rules SUCCESS 42 rules (author lane)",
         "test:live read-only Prometheus queries of all three expr -> status success, empty result; SERVFAIL ratio 0, 3.43 req/s, p99 0.000426 s, broken_total increase 0, coredns_proxy_healthcheck_failures_total series only for 8.8.4.4:53 and 8.8.8.8:53 (author lane)",
-        "lint:make lint identical to main (8 pre-existing line-length findings); make validate rc 0; bash -n regression rc 0 (author lane)"
+        "lint:make lint 8 line-length errors, same count as main (all pre-existing: ghost-pod-reaper.yaml:117, prometheus-alerts.yaml:340 and :391, velero-server-rbac.yaml:3/25/69/125/173); the CoreDNSForwardUpstreamsDown description was folded to >- so the branch adds none; make validate rc 0; bash -n regression rc 0 (author lane)"
       ]
     },
     {

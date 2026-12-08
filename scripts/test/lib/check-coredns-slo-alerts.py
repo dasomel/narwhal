@@ -202,7 +202,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("upstreams-down raw counter instead of increase", "alerts", "increase(coredns_forward_healthcheck_broken_total[10m]) > 0", "coredns_forward_healthcheck_broken_total > 0"),
     ("upstreams-down per-upstream metric", "alerts", "increase(coredns_forward_healthcheck_broken_total", "increase(coredns_proxy_healthcheck_failures_total"),
     ("upstreams-down for added", "alerts", "          expr: increase(coredns_forward_healthcheck_broken_total[10m]) > 0\n", "          expr: increase(coredns_forward_healthcheck_broken_total[10m]) > 0\n          for: 5m\n"),
-    ("upstreams-down runbook removed", "alerts", "함께 판단하세요.\"\n            runbook_url: " + RUNBOOK + "\n", "함께 판단하세요.\"\n"),
+    ("upstreams-down runbook removed", "alerts", "함께 판단하세요.\n            runbook_url: " + RUNBOOK + "\n", "함께 판단하세요.\n"),
     ("runbook anchor drifts", "alerts", "troubleshooting.md#coredns-sli-alert-대응\n\n        - alert: CoreDNSRequestLatencyP99High", "troubleshooting.md#coredns-sli\n\n        - alert: CoreDNSRequestLatencyP99High"),
     ("CoreDNSDown loses runbook", "alerts", "클러스터 DNS가 작동하지 않을 수 있습니다.\"\n            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/troubleshooting.md#coredns-sli-alert-대응\n", "클러스터 DNS가 작동하지 않을 수 있습니다.\"\n"),
     ("group renamed", "alerts", "- name: coredns-slo", "- name: coredns-slo-x"),

@@ -96,7 +96,11 @@ spec:
             severity: warning
           annotations:
             summary: "CoreDNS forward upstream 전체 down 판단: {{ $labels.pod }}"
-            description: "CoreDNS pod {{ $labels.pod }}의 forward 플러그인이 최근 10분 안에 한 forward 블록의 upstream 전체를 down으로 판단했습니다. counter는 프로세스 안의 모든 forward 블록(hairpin 존 local.narwhal.internal의 dnsmasq, .:53의 8.8.8.8/8.8.4.4)이 공유하므로 어느 쪽인지는 coredns_proxy_healthcheck_failures_total의 to 라벨로 가리고, failfast_all_unhealthy_upstreams가 없으면 쿼리는 계속 전달되어 사용자 영향이 없을 수 있으니 CoreDNSServFailRatioHigh와 함께 판단하세요."
+            description: >-
+              CoreDNS pod {{ $labels.pod }}의 forward 플러그인이 최근 10분 안에 한 forward 블록의 upstream 전체를 down으로 판단했습니다.
+              counter는 프로세스 안의 모든 forward 블록(hairpin 존 local.narwhal.internal의 dnsmasq, .:53의 8.8.8.8/8.8.4.4)이 공유하므로
+              어느 쪽인지는 coredns_proxy_healthcheck_failures_total의 to 라벨로 가리고, failfast_all_unhealthy_upstreams가 없으면
+              쿼리는 계속 전달되어 사용자 영향이 없을 수 있으니 CoreDNSServFailRatioHigh와 함께 판단하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/troubleshooting.md#coredns-sli-alert-대응
 
     # -------------------------------------------------------------------------

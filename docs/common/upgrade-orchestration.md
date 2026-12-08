@@ -132,6 +132,71 @@ Application `Synced` and `Healthy`:
    declared Ready replicas; no availability alert for certificate expiry or webhook
    failure is firing.
 
+## Static HA preflight for every component (R463)
+
+`ha_preflight` in [`upgrade-waves.json`](upgrade-waves.json) classifies every
+component whose strategy is `rolling` or `ha-failover`. `scripts/test/lib/check-upgrade-ha-preflight.py`
+(R463) reads only the GitOps source and fails when:
+
+- a component has no entry, is both enforced and allowlisted, or an entry names a
+  component that is not modelled (new components must choose);
+- an **enforced** workload (cert-manager controller, webhook and cainjector; istiod)
+  has `replicaCount` below 2; no hostname `topologySpreadConstraints` (`maxSkew` an
+  integer >= 1) or `podAntiAffinity` term whose `labelSelector` selects the workload's
+  `pod_labels`; a `strategy.type` other than `RollingUpdate` (unset is the default and
+  passes); explicit `maxSurge` and `maxUnavailable` whose numeric parts are both zero (`0`,
+  `"0%"`; the apiserver rejects that strategy; key paths are declared per workload under
+  `rolling`, for example istiod `rollingMaxSurge` and `rollingMaxUnavailable`). A
+  percentage that only rounds to 0/0, such as `"0%"` with `"1%"`, is accepted because the
+  Deployment controller rounds `maxSurge` up and raises a zero `maxUnavailable` to 1; an
+  HPA (`autoscale` key paths, chart default declared) whose flag is not a boolean (Helm
+  treats the string `"false"` as true) or that is enabled with a minimum below 2; or
+  no PodDisruptionBudget that selects it (inline chart value, or a `resource` file whose
+  selector matches the declared `pod_labels`);
+- a PDB would block every voluntary disruption or protect nothing. Percentages are
+  converted to pod counts rounded up for both `minAvailable` and `maxUnavailable`
+  (as the disruption controller does, `intstr.GetScaledValueFromIntOrPercent`), so
+  `minAvailable: 99%` of 2 replicas requires 2 and blocks every disruption, while
+  `minAvailable: 0` and `maxUnavailable: 100%` protect nothing; setting both fields is
+  also rejected;
+- cert-manager (R79/R80 pilot) or istiod (first R463 enforced) is moved to the allowlist, or
+  its workload declaration in the model (workload set, values path, `rolling`/`autoscale`
+  key paths and `default_enabled`, `overlay`, `pdb`, `pod_labels`) differs from the
+  declaration pinned in the checker (`PINNED`), so the model cannot be edited to skip a
+  check; a component promoted to enforced later is pinned the same way;
+- istiod: the chart merges `pilot.*` over the top-level values
+  (`templates/zzy_descope_legacy.yaml`, `mustMergeOverwrite`), so the model declares
+  `overlay: "pilot"` and every istiod check runs on the merged values (a `pilot.replicaCount: 1`
+  or `pilot.autoscaleEnabled: true` is judged like the top-level key). Any `null` in the
+  overlay is rejected (D-46-NULL-OVERLAY): Helm deletes a direct null (`pilot.replicaCount: null`
+  drops replicas, `pilot.affinity: null` drops the anti-affinity) but keeps a nested one, and
+  rejecting all nulls is simpler than modelling that. With the HPA on, `autoscaleMax` (chart
+  default 5, declared as `default_max`) must be an integer >= `autoscaleMin` and >= 2: the chart
+  renders the HPA only when enabled, min and max are all set, and drops `replicas` when enabled,
+  so max 0 or null leaves one pod and max below min is rejected by the apiserver;
+- an **allowlisted** component has no reason (at least 30 characters).
+
+The allowlist records the gap between declared strategy and source and is the
+follow-up list for #46: `openbao` declares `ha-failover` with `ha.enabled: false` and
+one replica, `cilium` declares `ha-failover` but is bootstrap-installed, and apisix,
+harbor, headlamp, prometheus-stack, loki, tempo, velero, velero-ui, seaweedfs and
+metallb declare no HA contract (chart-default or single replicas, no PDB). Moving one to `enforced` requires
+making the source satisfy the contract first; the gate was added without changing any
+deployed value.
+
+`pod_labels` and the key paths are declarations in `upgrade-waves.json`, not read
+from the chart; a chart upgrade that renames labels or keys must update the model and
+`PINNED` together. To demote a pinned component, edit `PINNED` in the checker (the diff is
+visible in review); editing the model alone fails the gate. (An absent key means the chart default and is not judged, except an HPA whose
+default is declared). `NARWHAL_TOPOLOGY=single` is not modelled: `scripts/gitops/apply-topology.sh` lowers
+cert-manager and istiod replicas to one only in the published copy, so the repository
+source keeps the HA contract this gate reads. It proves declared desired state, not
+Ready replicas, `disruptionsAllowed` or node placement (live gates above). Limit: the
+cert-manager chart renders `minAvailable: 1` for an enabled PDB with neither field set; the
+gate requires one explicit field and rejects that, it does not read chart defaults. Limit: the
+istiod `profile`/`compatibilityVersion` path (`zzz_profile.yaml`) that injects `pilot.*` is not
+modelled; none of the current profiles touches replicas, rolling or `autoscaleMin`.
+
 ## Explicitly not implemented in this pilot
 
 - Component-specific upgrade execution for Kubernetes, Cilium, CSI/storage, APISIX,

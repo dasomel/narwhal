@@ -280,6 +280,37 @@ kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pid, now() 
 kubectl logs narwhal-db-1 -n database | grep "duration:"
 ```
 
+### CNPG 베이스 백업 경보 대응
+
+`CNPGBackupStale`(critical)은 마지막 성공 베이스 백업이 26시간(24시간 일정 + 2시간 여유)을 넘었거나 한 번도 성공하지 못했다는 뜻이고, `CNPGBackupFailed`(warning)는 가장 최근 시도가 실패했고 그 뒤 성공이 없다는 뜻이다 (D-10-CNPG-BACKUP-FRESHNESS, #10). `narwhal-db`의 `pgdata`는 Velero가 보호하지 않으므로 이 백업이 DB의 유일한 복구 경로다. 아래는 모두 읽기 전용이다.
+
+```bash
+# 1) 백업 CR의 단계와 오류, 예약 백업의 마지막 실행
+kubectl get backup,scheduledbackup -n database
+kubectl describe backup -n database <실패한 backup 이름>
+
+# 2) 인스턴스가 보고하는 값 (유닉스 초; last_failed가 last_available보다 크면 실패가 더 최근)
+#    Prometheus 쿼리로 확인한다 (Grafana Explore 또는 Prometheus UI):
+#    cnpg_collector_last_available_backup_timestamp{namespace="database"}
+#    cnpg_collector_last_failed_backup_timestamp{namespace="database"}
+
+# 3) WAL 아카이빙 대기열 (CNPGWALArchivingFailing과 같은 원인인지), 같은 방식으로 쿼리한다:
+#    cnpg_collector_pg_wal_archive_status{namespace="database"}
+
+# 4) 백업 대상(SeaweedFS S3) 연결: 시크릿 값은 출력하지 말고 파드 상태와 로그만 본다.
+#    barman 로그는 prefer-standby 설정 때문에 primary가 아니라 standby 파드에 있을 수 있으므로 두 파드를 모두 본다.
+PRIMARY=$(kubectl get cluster narwhal-db -n database -o jsonpath='{.status.currentPrimary}')
+kubectl get pods -n storage | grep -i seaweed
+kubectl logs -n database "$PRIMARY" -c postgres --tail=50 | grep -i -E 'barman|backup|archive'
+kubectl get pods -n database -l cnpg.io/cluster=narwhal-db,cnpg.io/podRole=instance -o name   # 나머지 인스턴스 로그도 같은 방식으로 확인
+```
+
+- `Backup`의 `ERROR` 열이 S3 연결/인증이면 SeaweedFS S3 파드와 `cnpg-s3-credentials` 시크릿 존재 여부를 먼저 본다(`docs/runbooks/seaweedfs-s3-auth.md`).
+- 라이브 일정은 `scripts/cluster/07-cnpg.sh`가 만드는 ScheduledBackup `narwhal-db-backup`이다. `gitops/resources/cnpg-backup.yaml`(`narwhal-db-daily`)은 어떤 ArgoCD Application도 적용하지 않으므로 라이브에 없다(별도로 추적 중). `ScheduledBackup`이 없거나 `LAST BACKUP`이 갱신되지 않으면 `narwhal-db-backup`의 일정(6필드 cron `0 0 2 * * *`)을 확인한다.
+- 원인을 해소한 뒤의 복구 조치는 수동 백업이다. 공유 클러스터에서는 승인 후 실행한다: `kubectl cnpg backup narwhal-db -n database --backup-name manual-backup-$(date +%Y%m%d)`. 성공하면 두 경보가 다음 수집 주기에 해소된다.
+- 지원 중단 메트릭: 이 경보가 쓰는 `cnpg_collector_last_available_backup_timestamp`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_first_recoverability_point`는 HELP에 `(Deprecated)`가 붙어 있다(2026-12-09 Prometheus metadata로 확인). CNPG 업그레이드로 사라지거나 Barman Cloud Plugin으로 옮기면 메트릭 부재/한 번도 성공하지 않음 분기가 critical로 발화하므로(조용히 멈추지 않는다) `CNPGBackupStale`/`CNPGBackupFailed` 식을 대체 메트릭이나 `Backup` CR 기반으로 교체해야 한다. CNPG를 올릴 때는 이 메트릭이 남아 있는지 먼저 확인한다.
+- 복구 지점 확인: `cnpg_collector_first_recoverability_point`(가장 오래된 복구 가능 시각)와 `cnpg_collector_last_available_backup_timestamp`(가장 최근 백업)로 현재 RPO를 계산한다.
+
 ## 설치 방법
 
 이 클러스터는 `scripts/cluster/07-cnpg.sh` 스크립트로 자동 설치됩니다.

@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cnpg-backup-freshness-10-20261209",
+  "task": "Add CNPG base-backup freshness alerts (CNPGBackupStale, CNPGBackupFailed) with an in-repo runbook section, pinned by the R326 check with promtool cases and mutations, so a stopped or failing ScheduledBackup no longer leaves the database recovery path silent (#10 first slice, D-10-CNPG-BACKUP-FRESHNESS); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cnpg-backup-freshness-10.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/database.md",
+      "docs/common/lessons-log.md",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/test/lib/check-cnpg-monitoring-alerts.py",
+      "scripts/test/lib/check-openbao-backup-activation.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added two alerts to the database group of prometheus-alerts.yaml, a response section in docs/common/database.md, R326 pins and cases, lessons row and CHANGELOGs. Left untouched: existing CNPG alerts, the R468 baseline, ScheduledBackup definitions and the 07-cnpg.sh vs cnpg-backup.yaml name drift, Velero and OpenBao alerts, restore testing and the other #10 acceptance criteria, the live PrometheusRule."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only live queries on vagrant-narwhal (executor lane, 2026-12-09): cnpg_collector_last_available_backup_timestamp = 1796695207 against time() 1796763900 (19.1h old), cnpg_collector_last_failed_backup_timestamp = 0, cnpg_collector_first_recoverability_point = 1796090407, each as one series from pod narwhal-db-1 with job/namespace/pod labels and no cluster label; kube_pod_start_time exists for narwhal-db-1; kubectl get backup shows 8 completed barmanObjectStore backups, ScheduledBackup narwhal-db-backup LAST BACKUP 19h. No alert covered base-backup age."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "CNPGBackupStale (critical, for 15m): last available backup > 93600s (26h = 24h schedule + 2h slack, as VeleroBackupStale and OpenBaoSnapshotBackupStale), or value 0 with the oldest narwhal-db pod older than 26h (fresh-cluster grace), or the backup metric absent while cnpg_collector_up exists (full collector absence stays with CNPGMetricsUnavailable). CNPGBackupFailed (warning, for 5m): last_failed newer than last_available, both max by (namespace). runbook_url points at the new database.md section. Decision D-10-CNPG-BACKUP-FRESHNESS. The R384 mutation \"stale alert drops 26h threshold\" in check-openbao-backup-activation.py replaced the first bare \"> 93600\" in prometheus-alerts.yaml; CNPGBackupStale now holds that first occurrence, so the mutation edited the CNPG alert and survived (make test: passed 576 failed 1); it is anchored to the openbao-snapshot last_successful_time expression, which occurs once."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R326 normal and mutation run, runbook link check, neighbouring alert checks, rule syntax, lint and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-cnpg-monitoring-alerts.py --mutation-verify -> rc 0, PASS 34 promtool behavior cases, 40 mutations rejected, each new mutation checked for its expected failure reason (fix lane, re-run after review fixes)",
+        "test:one-off run with the static expr pin bypassed: threshold >= 93600 mutation caught by the promtool boundary case (fix lane)",
+        "test:python3 scripts/test/lib/check-alert-runbook-links.py --mutation-verify -> rc 0, PASS R468 (fix lane)",
+        "test:promtool check rules on the groups extracted from gitops/resources/prometheus-alerts.yaml -> rc 0, SUCCESS: 44 rules found (fix lane)",
+        "test:make lint -> rc 2, pre-existing line-length errors repo-wide (29 findings); yamllint with the make-lint config on gitops/resources/prometheus-alerts.yaml reports 3 findings on base (git show HEAD) and 3 on the branch, none added (fix lane)",
+        "test:make validate -> rc 0 (fix lane)",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0, No markdownlint violations on added/modified active-documentation lines (fix lane)",
+        "test:bash -n scripts/test/regression-check-kakao.sh -> rc 0 (fix lane)",
+        "test:make test on 05318623 (main d6586739 merged in) -> passed 577 failed 0 warnings 3; python3 scripts/test/lib/check-openbao-backup-activation.py --mutation-verify -> PASS R384 (17 mutations rejected) (orchestrator)"
+      ],
+      "summary": null
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Alerts, runbook and pins are complete; rule syntax and the live metric names and values were checked read-only. Not covered: firing on the live cluster (needs an induced backup failure), applying the rule to the live PrometheusRule, restore testing, RPO/RTO policy and the remaining #10 acceptance criteria."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "First slice complete within lane scope; #10 stays open."
+    }
+  ]
+}

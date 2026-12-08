@@ -248,6 +248,46 @@ resolvectl status | grep -A3 "DNS Servers"
 - worker/master-2에서 public DNS로 해석 → systemd-resolved에 `Domains=~local.narwhal.internal` 설정 필요
 - dnsmasq HA: 3개 master 모두 dnsmasq 실행, CoreDNS forward에 3개 모두 등록
 
+### CoreDNS SLI alert 대응
+
+`coredns-slo` 그룹(D-120-COREDNS-SLI)의 alert 대응 순서다. 아래 절차는 Corefile 구조(`local.narwhal.internal` hairpin 존, `.:53`의 `forward . 8.8.8.8 8.8.4.4`, `cache 30`, `loop`)와 lessons-log 사례(2026-02-19 forward 루프, 2026-07-29 AAAA SERVFAIL)에서 도출한 것이며, **장애를 주입해 라이브에서 확인한 절차는 아니다**. 라이브에서는 세 expr이 구문상 유효하고 현재 미발화(정상 값: SERVFAIL 비율 0, p99 약 0.4ms, 요청률 약 3.4 req/s)임만 읽기 전용 query로 확인했다.
+
+임계값(SERVFAIL 5%, p99 256ms)은 레포 안에 근거가 없는 초기값이며 정상 값 대비 여유를 크게 두었다. 256ms는 `coredns_dns_request_duration_seconds` 히스토그램의 le 경계값이다. NXDOMAIN은 ndots 탓에 정상 트래픽의 절반 가까이(약 45%, 2026-12-08 측정)라 SERVFAIL 비율에서 의도적으로 제외한다. 임계값 조정은 후속 작업이다.
+
+```bash
+# CoreDNS pod 상태와 최근 로그
+kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide
+kubectl -n kube-system logs -l k8s-app=kube-dns --tail=50
+# 현재 Corefile
+kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}'
+```
+
+**CoreDNSServFailRatioHigh** (warning): 요청률이 0.1 req/s를 넘을 때 SERVFAIL 응답이 5%를 넘는 상태가 10분 이상이다.
+
+1. 어떤 이름이 실패하는지 확인한다: Pod에서 `nslookup <이름>`을 실행하고 종료 코드가 아니라 응답을 본다(AAAA만 SERVFAIL인 사례가 있었다, lessons-log 2026-07-29).
+2. `*.local.narwhal.internal`이면 hairpin 존과 dnsmasq 응답을 확인한다(위 9절). 외부 도메인이면 아래 `CoreDNSForwardUpstreamsDown` 절차로 upstream 8.8.8.8/8.8.4.4 도달성을 확인한다.
+3. Corefile이 `forward . /etc/resolv.conf`로 바뀌어 루프가 생겼는지 본다(lessons-log 2026-02-19). `loop` 플러그인이 CoreDNS를 종료시키면 CrashLoopBackOff로 보인다.
+
+**CoreDNSRequestLatencyP99High** (warning): 전체 replica 합산 p99가 256ms를 넘는 상태가 10분 이상이다. replica 합산이라 pod 하나만 느리면 희석되어 놓칠 수 있다. 의심되면 pod별 `coredns_dns_request_duration_seconds_bucket`을 직접 본다.
+
+1. upstream 지연이면 `coredns_proxy_request_duration_seconds`(`proxy_name="forward"`)의 `to`별 지연이 같이 오른다.
+2. 노드 CPU/메모리 압박과 CoreDNS pod 재시작 여부를 확인한다.
+3. `tests/chaos/experiments/coredns-latency.yaml`(500ms 지연 주입, 60s)이 이 alert의 발화 경로를 재현하는 후보다. 이 실험으로 alert가 실제로 발화하는지는 아직 검증하지 않았다.
+
+**CoreDNSForwardUpstreamsDown** (warning): `coredns_forward_healthcheck_broken_total`이 최근 10분 안에 증가했다. forward 플러그인이 한 forward 블록의 upstream 전체를 down으로 판단했다는 뜻이다. 이 counter는 label이 없고 프로세스 안의 모든 forward 블록이 공유한다. Vagrant 라이브 Corefile(single 토폴로지)에는 `.:53`의 `forward . 8.8.8.8 8.8.4.4`와 hairpin 존 `local.narwhal.internal`의 `forward . 192.168.56.10`(dnsmasq. 다중 master면 `HAIRPIN_DNS_LIST`의 여러 IP)이 함께 있어 어느 쪽 장애로도 오른다. Kakao 경로는 `10-dnsmasq.sh`가 dnsmasq 설치 전에 종료하고 forward 없는 `template` hairpin 존만 쓰므로(`scripts/cluster/10-dnsmasq.sh:33-102`) hairpin 쪽 forward가 없고, `.:53` upstream은 측정하지 않았다. `failfast_all_unhealthy_upstreams`가 꺼져 있으면 모든 upstream이 Down이어도 forward는 무작위 upstream으로 쿼리를 계속 보내므로 counter가 올라도 쿼리는 성공할 수 있다. 그래서 critical이 아니라 warning이다(D-120-FORWARD-WARN). 사용자 영향은 `CoreDNSServFailRatioHigh`와 함께 판단한다. 이벤트성 counter라 `for`를 두지 않고, 증가가 10분 윈도우에 남는 동안 활성이다. pod 재시작으로 counter가 0으로 돌아가는 것은 `increase()`가 reset으로 처리하므로 발화하지 않는다(promtool 케이스로 확인).
+
+사례: 2026-12-07 23:21 UTC에 두 CoreDNS pod의 counter가 모두 0에서 1로 올랐다. 같은 시점 SERVFAIL 증가는 0이었고 사용자 영향은 없었다.
+
+1. 어느 upstream이 실패했는지 `to` label로 가린다(`to`는 포트를 포함한다. `8.8.8.8:53`/`8.8.4.4:53`이면 `.:53` 외부 upstream, `192.168.56.10:53`(single 토폴로지. 다중 master면 `HAIRPIN_DNS_LIST`의 IP)이면 hairpin 존의 dnsmasq. 한 번도 실패하지 않은 upstream은 series가 없으며, 2026-12-09 라이브에는 8.8.x 두 개만 있었다):
+
+   ```promql
+   sum by (pod, to) (increase(coredns_proxy_healthcheck_failures_total[10m])) > 0
+   ```
+
+2. 사용자 영향이 있는지 `CoreDNSServFailRatioHigh`가 발화 중인지, SERVFAIL 증가가 있는지로 확인한다. 없으면 upstream 도달성만 점검한다.
+3. 노드에서 upstream 도달성을 확인한다: `dig @8.8.8.8 example.com`, `dig @8.8.4.4 example.com`, hairpin 존이면 `dig @192.168.56.10 <이름>.local.narwhal.internal`. 외부 egress(방화벽, 프록시, airgap 환경이면 외부 DNS 차단 여부)도 본다.
+4. upstream별 `coredns_proxy_healthcheck_failures_total`은 플래핑 노이즈가 있어 이번 범위에 alert로 넣지 않았다. 원인 조사용 지표로만 쓴다.
+
 ## 10. Istio Ambient Mesh
 
 **증상**: ztunnel/istio-cni Pod 실패, mTLS 미적용

@@ -41,7 +41,7 @@ ALERTS = "gitops/resources/prometheus-alerts.yaml"
 REG = "scripts/test/regression-check-kakao.sh"
 PREFIX = "https://github.com/dasomel/narwhal/blob/main/"
 URL_RE = re.compile(r"^" + re.escape(PREFIX) + r"([^#\s]+)#([^#\s]+)$")
-MAX_BASELINE = 24
+MAX_BASELINE = 22
 DOCS = "no runbook section yet; candidate: "
 TS = DOCS + "docs/common/troubleshooting.md"
 OPS_DOC = DOCS + "docs/vagrant/operations.md"
@@ -56,8 +56,7 @@ BASELINE = {
     "NodeHighDiskUsage": TS, "KeycloakDown": OPS_DOC, "ArgoCDDown": TS, "HarborDown": OPS_DOC,
     "GiteaDown": OPS_DOC, "ApisixDown": DOCS + "docs/common/apisix-etcd-recovery.md", "ArgoCDAppOutOfSync": TS,
     "CNPGClusterNotHealthy": DB, "CNPGMetricsUnavailable": DB, "CNPGWALArchivingFailing": DB,
-    "CNPGReplicationLag": DB, "CNPGHighConnections": DB, "CertificateExpiringSoon": TS,
-    "CertificateNotReady": TS, "CiliumAgentNotReady": TS, "ZtunnelNotReady": TS, "IstioCNINotReady": TS,
+    "CNPGReplicationLag": DB, "CNPGHighConnections": DB, "CiliumAgentNotReady": TS, "ZtunnelNotReady": TS, "IstioCNINotReady": TS,
 }
 
 

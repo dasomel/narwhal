@@ -284,6 +284,7 @@ spec:
           annotations:
             summary: "CNPG 인스턴스 NotReady: {{ $labels.pod }}"
             description: "namespace=database의 CNPG 인스턴스 {{ $labels.pod }}가 10분 이상 Ready가 아닙니다. 복제와 WAL 아카이빙이 멈췄을 수 있습니다. `kubectl -n database get cluster`와 인스턴스 로그를 확인하세요. 호스트 슬립 뒤라면 docs/vagrant/operations.md 14절(메시 인증서 만료)을 보세요."
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/vagrant/operations.md#14-호스트-슬립과-메시-인증서-d-mesh-cert-ttl
 
     # -------------------------------------------------------------------------
     # certificates: cert-manager 인증서 만료 및 상태
@@ -334,6 +335,7 @@ spec:
           annotations:
             summary: "waypoint 인증서 만료 임박/만료: {{ $labels.namespace }}/{{ $labels.pod }}"
             description: "waypoint {{ $labels.namespace }}/{{ $labels.pod }}의 workload 인증서가 24시간 이내에 만료되거나 이미 만료됐습니다(갱신 실패, 보통 호스트 슬립). ztunnel도 같은 이유로 만료됐을 수 있습니다. 복구: ztunnel DaemonSet과 waypoint Deployment를 재시작하세요(docs/vagrant/operations.md 14절). 남은 시간: {{ $value | humanizeDuration }}"
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/vagrant/operations.md#14-호스트-슬립과-메시-인증서-d-mesh-cert-ttl
 
     # -------------------------------------------------------------------------
     # reboot-recovery: VM 리부트 후 복구 감시
@@ -598,7 +600,7 @@ spec:
               alloy-logs가 requestObject/responseObject 키가 있는 감사 줄을 삭제했습니다(reason=audit_body).
               apiserver 감사 정책이 Metadata보다 높게 올라가 증거가 Loki에 도달하지 못하고 있다는 뜻입니다.
               02-init-cluster.sh/02-join-control-plane.sh의 audit-policy 레벨을 확인하세요.
-            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditlogbodydropped-대응
 
         - alert: AuditLogIngestStalled
           expr: |
@@ -615,4 +617,4 @@ spec:
               (absent) 해당 메트릭이 수집되지 않습니다. 파일에서 읽은 줄만 확인하며 Loki push 성공은
               확인하지 않습니다(loki.write 실패는 별도로 확인하세요).
               alloy-logs 파드/PodMonitor(monitoring/alloy-logs)와 apiserver 감사 로그 파일을 확인하세요.
-            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditlogingeststalled-대응

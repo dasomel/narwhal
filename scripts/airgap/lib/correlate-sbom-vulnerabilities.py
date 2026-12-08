@@ -14,10 +14,14 @@ import os
 import pathlib
 import re
 import sys
+from importlib.machinery import SourceFileLoader
 from typing import Any
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[3]
 DEFAULT_SCHEMA = REPOSITORY_ROOT / "schemas" / "sbom-correlation-1.0.schema.json"
+_SCHEMA_MOD = SourceFileLoader(
+    "mini_jsonschema", str(pathlib.Path(__file__).with_name("mini_jsonschema.py"))
+).load_module()
 
 
 def load_json(path: pathlib.Path, label: str) -> Any:
@@ -128,24 +132,11 @@ def match_vuln_to_component(vuln: dict, comp: dict) -> bool:
 
 
 def validate_correlation_schema(doc: dict, schema: dict) -> list[str]:
-    errors = []
+    # D26: stdlib subset validator, identical with or without jsonschema; unsupported keyword = failure.
     try:
-        from jsonschema import Draft202012Validator, FormatChecker
-        Draft202012Validator.check_schema(schema)
-        validator = Draft202012Validator(schema, format_checker=FormatChecker())
-        for err in validator.iter_errors(doc):
-            path_str = "$" + "".join(f"[{item}]" if isinstance(item, int) else f".{item}" for item in err.absolute_path)
-            errors.append(f"Schema violation at {path_str}: {err.message}")
-    except ImportError:
-        # Fallback structural validation
-        for req in schema.get("required", []):
-            if req not in doc:
-                errors.append(f"Missing required top-level field: '{req}'")
-        if doc.get("schema_version") != "1.0":
-            errors.append(f"Invalid schema_version '{doc.get('schema_version')}', expected '1.0'")
-        if not isinstance(doc.get("components"), list):
-            errors.append("Field 'components' must be a list")
-    return errors
+        return [f"Schema violation at {err}" for err in _SCHEMA_MOD.validate(doc, schema)]
+    except _SCHEMA_MOD.SchemaError as exc:
+        return [f"Schema unusable: {exc}"]
 
 
 def format_summary_report(corr_doc: dict) -> str:

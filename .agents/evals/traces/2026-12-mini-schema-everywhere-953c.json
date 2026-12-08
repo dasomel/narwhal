@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-mini-schema-everywhere-953c-20261208",
+  "task": "Close the last #953 tracked item: run verify-upgrade-bundle.py and correlate-sbom-vulnerabilities.py on the stdlib mini_jsonschema validator so their schema check no longer depends on whether jsonschema is installed.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-mini-schema-everywhere-953c.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/airgap/lib/correlate-sbom-vulnerabilities.py",
+      "scripts/airgap/lib/mini_jsonschema.py",
+      "scripts/airgap/lib/verify-upgrade-bundle.py",
+      "scripts/airgap/tests/test_license_policy.py",
+      "scripts/airgap/tests/test_mini_jsonschema.py",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py",
+      "scripts/airgap/tests/test_sbom_correlation.py",
+      "scripts/airgap/tests/test_upgrade_digest.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed mini_jsonschema.py (format: date-time only), verify-upgrade-bundle.py, correlate-sbom-vulnerabilities.py, tests, supply-chain-policy.md D26, lessons log and both CHANGELOGs. Left untouched: the schemas, configs, release.yml, the other validators."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read of the code: both scripts imported jsonschema in a try block and on ImportError checked only top-level required keys and schema_version. Both schemas use only D25 keywords plus format: date-time; jsonschema asserts date-time only when rfc3339-validator is installed (not installed here)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "D26: both scripts call mini_jsonschema.validate; unsupported keyword or format is reported as 'Schema unusable' and fails (exit 1). mini gained format with the single value date-time (strict RFC 3339), any other format raises SchemaError."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "airgap unit suite, revert check, R459 mutations, release.yml upgrade-bundle step and SBOM chain, differential comparison with local jsonschema, lint/validate/markdownlint.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/airgap/tests -p 'test_*.py' -> Ran 184 tests, OK",
+        "test:reverting verify-upgrade-bundle.py and correlate-sbom-vulnerabilities.py (tests kept) -> 16 failing subtests under python -S",
+        "test:python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify -> PASS (14 mutations rejected)",
+        "test:verify-upgrade-bundle.py on upgrade-bundle-v1.1.0.json, with and without -S -> OK; build_sbom --from-repo, check-license-policy --scope repo --strict, verify-sbom-evidence -> PASS",
+        "test:6000 mutated documents against jsonschema 4.25.1 (local only, not committed) -> 93 differences, all date-time values that jsonschema leaves unchecked without rfc3339-validator",
+        "lint:make lint -> 8 yamllint line-length errors, same as main; make validate -> OK; markdownlint-changed.py --base origin/main -> no violations; CHANGELOG-ko.md 28 findings, same as main"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The two scripts validate identically with or without jsonschema. Full make test and an independent review are pending."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope."
+    }
+  ]
+}

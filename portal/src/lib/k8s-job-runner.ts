@@ -93,6 +93,11 @@ interface PodList {
 
 export interface RunJobResult {
   ok: boolean
+  /**
+   * #372 D-372-UNKNOWN: true only when the Job reached a terminal state (succeeded or
+   * failed). false = timeout, so the host may be partially changed (outcome unknown).
+   */
+  finished: boolean
   logs: string
   jobName: string
 }
@@ -238,9 +243,9 @@ export async function runHostJob(opts: RunJobOptions): Promise<RunJobResult> {
       logs = "(no pod produced)"
     }
 
-    if (succeeded) return { ok: true, logs, jobName }
-    if (failed) return { ok: false, logs, jobName }
-    return { ok: false, logs: `${logs}\n(timeout after ${timeoutMs}ms)`, jobName }
+    if (succeeded) return { ok: true, finished: true, logs, jobName }
+    if (failed) return { ok: false, finished: true, logs, jobName }
+    return { ok: false, finished: false, logs: `${logs}\n(timeout after ${timeoutMs}ms)`, jobName }
   } finally {
     await deleteJob(TUNING_NAMESPACE, jobName)
   }

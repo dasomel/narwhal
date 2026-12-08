@@ -10,7 +10,7 @@ This snapshot records functionality present on the default branch and separates 
 - Keycloak OIDC/NextAuth authentication, Valkey integration, OpenBao-based secret handling, in-cluster deployment/build workflows, and Skaffold/Kaniko development paths.
 - API routes supporting the portal's operator/developer views and platform interactions.
 - Vitest-based unit/regression test suite and TypeScript/build validation used by repository CI/harness workflows.
-- Privileged node-tuning Auto-Fix exact-invocation security path: server-resolved target/arguments, canonical invocation digest, exact human approval, server-side recomputation, actor/expiry/replay validation before `runHostJob`, and approval/resolution/invocation lineage in execution evidence.
+- Privileged node-tuning Auto-Fix exact-invocation security path: server-resolved target/arguments, canonical invocation digest, exact human approval, server-side recomputation, actor/expiry/replay validation before `runHostJob`, and approval/resolution/invocation lineage in execution evidence. Single use is enforced by a Valkey approval ledger (`src/lib/approval-ledger.ts`) that fails closed (503, no execution) when the store is unavailable, but only for the Valkey lifetime: the portal Valkey is cache-only, so a Valkey restart clears the consumption history (D-372-VOLATILE; ADR D-EV-8 not yet met, #971); grant issuance, evidence storage/replay and a generalized agent/MCP route remain open (#372).
 
 ## Partial / planned
 

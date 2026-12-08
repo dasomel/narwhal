@@ -145,6 +145,47 @@ class LicensePolicyTests(unittest.TestCase):
                     policy_mod.load_policy(path)
             doc["review_exceptions"].pop()
 
+    def _write_policy(self, tmp, mutate):
+        doc = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        mutate(doc)
+        path = pathlib.Path(tmp) / "p.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path
+
+    def test_policy_is_validated_against_its_schema(self):
+        """D25 (narwhal#953): schema violations the hand-written checks never looked at are rejected."""
+        cases = {
+            "exception kind outside the enum": (lambda d: d["review_exceptions"].append(
+                {"kind": "bogus", "artifact": "a", "license": "MIT", "reason": "r", "reviewer": "t", "status": "approved"}), "kind"),
+            "unknown top-level key": (lambda d: d.update(extra=1), "extra"),
+            "unknown exception key": (lambda d: d["review_exceptions"].append(
+                {"kind": "image", "artifact": "a", "license": "MIT", "reason": "r", "reviewer": "t", "status": "approved", "x": 1}), "x"),
+            "empty forbidden list": (lambda d: d.update(forbidden=[]), "forbidden"),
+            "exception status outside the enum": (lambda d: d["review_exceptions"].append(
+                {"kind": "image", "artifact": "a", "license": "MIT", "reason": "r", "reviewer": "t", "status": "maybe"}), "status"),
+        }
+        for name, (mutate, needle) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaisesRegex(policy_mod.PolicyError, needle):
+                    policy_mod.load_policy(self._write_policy(tmp, mutate))
+
+    def test_license_on_both_allowed_and_forbidden_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_policy(tmp, lambda d: d["forbidden"].append(d["allowed"][0].swapcase()))
+            with self.assertRaisesRegex(policy_mod.PolicyError, "both allowed and forbidden"):
+                policy_mod.load_policy(path)
+
+    def test_schema_with_an_unsupported_keyword_or_missing_schema_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+            schema["properties"]["policy_version"]["format"] = "date"
+            odd = pathlib.Path(tmp) / "schema.json"
+            odd.write_text(json.dumps(schema), encoding="utf-8")
+            with self.assertRaisesRegex(policy_mod.PolicyError, "unsupported schema keyword"):
+                policy_mod.load_policy(POLICY_PATH, odd)
+            with self.assertRaisesRegex(policy_mod.PolicyError, "schema missing"):
+                policy_mod.load_policy(POLICY_PATH, pathlib.Path(tmp) / "absent.json")
+
     def test_missing_or_malformed_policy_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = pathlib.Path(tmp) / "absent.json"

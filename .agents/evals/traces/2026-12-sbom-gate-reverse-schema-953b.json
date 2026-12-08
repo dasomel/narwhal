@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-sbom-gate-reverse-schema-953b-20261208",
+  "task": "Close three carried #953 items of the #53 SBOM gate: bundle SBOM -> disk reverse check (N6), promote-time artifact comparison (N7, found structurally impossible, documented), offline stdlib schema validation of the license policy and SBOM evidence (N9).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-sbom-gate-reverse-schema-953b.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/airgap/lib/check-license-policy.py",
+      "scripts/airgap/lib/mini_jsonschema.py",
+      "scripts/airgap/lib/promote-upgrade-bundle.sh",
+      "scripts/airgap/lib/verify-sbom-evidence.py",
+      "scripts/airgap/tests/test_license_policy.py",
+      "scripts/airgap/tests/test_mini_jsonschema.py",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py",
+      "scripts/test/lib/check-sbom-release-gate.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed verify-sbom-evidence.py (SBOM -> disk check, stdlib schema validation), check-license-policy.py (schema validation, allowed/forbidden overlap), new mini_jsonschema.py, a comment in promote-upgrade-bundle.sh (no behaviour change), R459 (policy schema check, 2 mutations), tests, supply-chain-policy.md D23-D25, lessons log and both CHANGELOGs. Left untouched: SBOM signing, a real Linux bundle run, binding a staged SBOM to a bundle tree, the schemas, configs/license-policy.json."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read of the code: _verify_bundle_inventory walked charts/apt/bin/manifests and manifest.txt and compared each file to the SBOM, never the reverse, so an SBOM component with no file passed; load_policy hand-checked keys and never read license-policy-1.0.schema.json; _validate_evidence_schema without jsonschema checked only top-level required keys. promote-upgrade-bundle.sh reads staged/upgrade-bundle.json, sbom.cdx.json, sbom.spdx.json and sbom-evidence.json only, so --bundle has no artifacts to read there."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "D23: after the disk walk, every CycloneDX component is mapped by purl family (pkg:oci to manifest.txt, pkg:helm/pkg:deb/pkg:generic to the files seen on disk) and a component with no match or an unknown purl family fails. D24: promote keeps no --bundle, documented in the script and supply-chain-policy.md. D25: mini_jsonschema.py implements the keywords the two schemas use and raises SchemaError for any other; load_policy and the evidence verifier use it on every run, and allowed/forbidden overlap is rejected."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "airgap unit suite, release-gate and inventory mutation checks, revert checks, the release.yml SBOM chain, lint and validate on the worktree.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/airgap/tests -p 'test_*.py' -> Ran 179 tests, OK",
+        "test:reverting verify-sbom-evidence.py alone -> 13 failing tests; reverting check-license-policy.py alone -> 7 failing tests",
+        "test:python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify -> PASS (14 mutations rejected)",
+        "test:python3 scripts/test/lib/check-sbom-inventory-completeness.py --mutation-verify -> PASS",
+        "test:build_sbom --from-repo, check-license-policy --scope repo --strict, verify-sbom-evidence --repo-root -> PASS",
+        "lint:make lint -> 8 yamllint line-length errors, the same 8 as on main; shellcheck clean. make validate -> OK. markdownlint-changed.py --base origin/main -> No markdownlint violations"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "N6 and N9 are fixed and verified offline; N7 is documented as not possible from staged/. Full make test and an independent review are pending."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the three-item scope; N7 closes as documentation only (D24)."
+    }
+  ]
+}

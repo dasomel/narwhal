@@ -31,6 +31,10 @@ _POLICY_MOD = SourceFileLoader(
     "check_license_policy",
     str(pathlib.Path(__file__).with_name("check-license-policy.py")),
 ).load_module()
+_SCHEMA_MOD = SourceFileLoader(
+    "mini_jsonschema",
+    str(pathlib.Path(__file__).with_name("mini_jsonschema.py")),
+).load_module()
 _VENDORED_MOD = SourceFileLoader(
     "vendored_charts",
     str(pathlib.Path(__file__).with_name("vendored_charts.py")),
@@ -67,21 +71,12 @@ def _verify_sidecar(path: pathlib.Path, actual_hex: str, label: str) -> str | No
 
 
 def _validate_evidence_schema(doc: dict[str, Any], schema: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
+    # D25 (narwhal#953): the stdlib validator is the only path, so the result does not depend on
+    # whether jsonschema is installed (the fallback used to check top-level keys only).
     try:
-        from jsonschema import Draft202012Validator, FormatChecker
-        Draft202012Validator.check_schema(schema)
-        validator = Draft202012Validator(schema, format_checker=FormatChecker())
-        for err in validator.iter_errors(doc):
-            path_str = "$" + "".join(f"[{item}]" if isinstance(item, int) else f".{item}" for item in err.absolute_path)
-            errors.append(f"Evidence schema violation at {path_str}: {err.message}")
-    except ImportError:
-        for req in schema.get("required", []):
-            if req not in doc:
-                errors.append(f"Evidence missing required top-level field '{req}'")
-        if doc.get("schema_version") != "1.0":
-            errors.append(f"Invalid evidence schema_version {doc.get('schema_version')!r}")
-    return errors
+        return [f"Evidence schema violation at {e}" for e in _SCHEMA_MOD.validate(doc, schema)]
+    except _SCHEMA_MOD.SchemaError as exc:
+        return [f"Evidence schema is unusable: {exc}"]
 
 
 def _extract_cdx_digest(comp: dict[str, Any]) -> str | None:
@@ -168,9 +163,20 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
                 f"images.digests.json has {inv_digests[ref]}"
             )
 
+    # D23: a repeated (type, name, version) key would let the later component's digest overwrite
+    # the earlier one, so the earlier digest is never compared with the file. Reject duplicates.
+    seen_keys: set[tuple[Any, Any, Any]] = set()
+    for c in cdx_comps:
+        k = (c.get("type"), c.get("name"), c.get("version"))
+        if k in seen_keys:
+            errors.append(f"SBOM lists component {k[1]}@{k[2]} ({k[0]}) more than once")
+        seen_keys.add(k)
     cdx_by_nv = {(c.get("type"), c.get("name"), c.get("version")): _extract_cdx_digest(c) for c in cdx_comps}
+    # D23 (narwhal#953): what is actually on disk, by SBOM purl family, for the SBOM -> disk check below.
+    on_disk: dict[str, set[tuple[str, str, str]]] = {"pkg:helm/": set(), "pkg:deb/": set(), "pkg:generic/": set()}
 
-    def expect(key: tuple[str, str, str], path: pathlib.Path, label: str) -> None:
+    def expect(key: tuple[str, str, str], path: pathlib.Path, label: str, family: str) -> None:
+        on_disk[family].add(key)
         if key not in cdx_by_nv:
             errors.append(f"Bundle {label} missing from SBOM")
         elif cdx_by_nv[key] != _sha256_file(path):
@@ -181,7 +187,7 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
         for tgz in sorted(charts_dir.glob("*.tgz")):
             stem = tgz.name[: -len(".tgz")]
             m = re.match(r"^(?P<name>.+)-(?P<version>v?\d[^-]*)$", stem)
-            expect(("library", m.group("name") if m else stem, m.group("version") if m else "unknown"), tgz, f"chart {tgz.name}")
+            expect(("library", m.group("name") if m else stem, m.group("version") if m else "unknown"), tgz, f"chart {tgz.name}", "pkg:helm/")
     apt_dir = bundle_dir / "apt"
     if apt_dir.is_dir():
         for deb in sorted(apt_dir.glob("*.deb")):
@@ -192,13 +198,34 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
                 name, version = parts[0], parts[1]
             else:
                 name, version = deb.stem, "unknown"
-            expect(("library", name, version), deb, f"apt/{deb.name}")
+            expect(("library", name, version), deb, f"apt/{deb.name}", "pkg:deb/")
     for subdir, ctype in (("bin", "application"), ("manifests", "file")):
         d = bundle_dir / subdir
         if d.is_dir():
             for f in sorted(d.iterdir()):
                 if f.is_file():
-                    expect((ctype, f.name, "unversioned"), f, f"{subdir}/{f.name}")
+                    expect((ctype, f.name, "unversioned"), f, f"{subdir}/{f.name}", "pkg:generic/")
+
+    # D23: the reverse direction. Walking the disk only proves every file is listed; an SBOM that
+    # lists a chart/deb/binary/manifest/image the bundle does not hold (a deleted or never-bundled
+    # artifact) passed. Every SBOM component must map to a file or a manifest.txt line. A purl
+    # family a bundle SBOM never emits fails too, so nothing is skipped silently.
+    listed_images = {
+        _split_image_ref(ln.strip())[1:3] for ln in _inventory_lines(manifest_txt)
+    }
+    for comp in cdx_comps:
+        key = (comp.get("type"), comp.get("name"), comp.get("version"))
+        purl = str(comp.get("purl", ""))
+        ref = f"{comp.get('name')}@{comp.get('version')}"
+        if purl.startswith("pkg:oci/"):
+            if key[1:] not in listed_images:
+                errors.append(f"SBOM image {ref} is not in the bundle manifest.txt")
+        elif any(purl.startswith(fam) for fam in on_disk):
+            fam = next(f for f in on_disk if purl.startswith(f))
+            if key not in on_disk[fam]:
+                errors.append(f"SBOM component {ref} ({purl.split('?')[0]}) has no matching file in the bundle")
+        else:
+            errors.append(f"SBOM component {ref} has purl {purl!r}, which a bundle SBOM never lists")
     return errors
 
 

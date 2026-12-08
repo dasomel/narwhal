@@ -178,6 +178,11 @@ fi
 STAGED_CDX="${STAGED_DIR}/sbom.cdx.json"
 STAGED_SPDX="${STAGED_DIR}/sbom.spdx.json"
 STAGED_EVIDENCE="${STAGED_DIR}/sbom-evidence.json"
+# D24 (narwhal#953): this call has no --bundle on purpose. staged/ holds only upgrade-bundle.json
+# plus the SBOM files and evidence (checked above), never charts/apt/bin/manifests/manifest.txt,
+# so the artifact <-> SBOM comparison (--bundle, D12/D23) has nothing to read here; it runs where
+# the artifacts live, in 09-verify-bundle-completeness.sh. Do not point --bundle at ${BUNDLE}:
+# nothing proves the staged SBOM describes that tree, so it would compare the wrong bundle.
 if [[ "${REQUIRE_SBOM}" -eq 1 || -f "${STAGED_CDX}" || -f "${STAGED_SPDX}" || -f "${STAGED_EVIDENCE}" ]]; then
   if ! python3 "${SCRIPT_DIR}/verify-sbom-evidence.py" \
       --sbom-cdx "${STAGED_CDX}" \

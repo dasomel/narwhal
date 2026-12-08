@@ -31,6 +31,11 @@ _POLICY_MOD = SourceFileLoader(
     "check_license_policy",
     str(ROOT / "scripts/airgap/lib/check-license-policy.py"),
 ).load_module()
+_SCHEMA_MOD = SourceFileLoader(
+    "mini_jsonschema",
+    str(ROOT / "scripts/airgap/lib/mini_jsonschema.py"),
+).load_module()
+POLICY_SCHEMA_PATH = ROOT / "schemas/license-policy-1.0.schema.json"
 
 
 def check(
@@ -49,6 +54,18 @@ def check(
     for bad in ("SSPLv1", "RSALv2"):
         if bad not in (policy_doc.get("forbidden") or []):
             errors.append(f"configs/license-policy.json must forbid '{bad}'")
+
+    # D25 (#953): the canonical policy must satisfy its own schema (kind/status enums, no unknown keys)
+    # and no license may sit on both lists; load_policy enforces both at runtime, this pins the data.
+    try:
+        schema_errs = _SCHEMA_MOD.validate(policy_doc, json.loads(POLICY_SCHEMA_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        schema_errs = [f"policy schema unusable: {exc}"]
+    for err in schema_errs[:5]:
+        errors.append(f"configs/license-policy.json violates its schema: {err}")
+    both = {str(x).lower() for x in (policy_doc.get("allowed") or [])} & {str(x).lower() for x in (policy_doc.get("forbidden") or [])}
+    if both:
+        errors.append(f"configs/license-policy.json lists {sorted(both)} as both allowed and forbidden")
 
     # Behavioral check on canonical policy evaluator
     pol_loaded = _POLICY_MOD.load_policy(POLICY_PATH)
@@ -220,6 +237,17 @@ def run_mutations(policy_doc: dict, release_wf: dict, verify_bundle_text: str, p
         if "build_sbom.py" in str(s.get("run") or ""):
             s["run"] = s["run"].replace("--strict", "")
     mutations.append(("drop-strict-stale-exceptions-from-release", policy_doc, w, verify_bundle_text, promote_text))
+
+    # 13. An exception whose kind is outside the schema enum
+    p = copy.deepcopy(policy_doc)
+    p["review_exceptions"].append({"kind": "bogus", "artifact": "a", "license": "MIT", "reason": "r",
+                                   "reviewer": "t", "status": "approved"})
+    mutations.append(("policy-exception-kind-outside-enum", p, release_wf, verify_bundle_text, promote_text))
+
+    # 14. A license on both allowed and forbidden
+    p = copy.deepcopy(policy_doc)
+    p["forbidden"].append(p["allowed"][0])
+    mutations.append(("policy-license-both-allowed-and-forbidden", p, release_wf, verify_bundle_text, promote_text))
 
     uncaught: list[str] = []
     for name, mp, mw, mv, mpr in mutations:

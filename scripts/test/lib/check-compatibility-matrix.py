@@ -2,6 +2,9 @@
 """Validate the machine-readable compatibility support matrix."""
 
 import argparse
+import contextlib
+import datetime
+import io
 import importlib.util
 import json
 import re
@@ -17,6 +20,13 @@ DATA = Path("docs/common/compatibility-matrix.json")
 PIN_CHECK = Path("scripts/test/lib/check-compatibility-pins.py")
 COMPONENTS = ("cilium", "csi-driver-nfs", "istio")
 VERSION = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
+POLICY_COMPONENTS = ("kubernetes", *COMPONENTS)
+STATUSES = ("supported", "maintenance", "deprecated", "unsupported", "unknown")
+LIVE = ("supported", "maintenance", "deprecated")
+RECOMMENDATION = re.compile(r"^(stay|no-upstream-policy|upgrade-to:\d+\.\d+)$")
+EOL_MARKER = "| 컴포넌트 | minor | 상태 | EOL | 권고 | 확인일 | 출처 |"
+EOL_WARN_DAYS = 30
+STALE_DAYS = 90
 
 
 def load_pin_checker():
@@ -58,10 +68,10 @@ def parse_markdown(text):
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) != {"schemaVersion", "supportedRows", "pinned"}:
-        raise ValueError("top-level keys must be schemaVersion, supportedRows, pinned")
-    if data["schemaVersion"] != 1:
-        raise ValueError("schemaVersion must be 1")
+    if not isinstance(data, dict) or set(data) != {"schemaVersion", "supportedRows", "pinned", "supportPolicy"}:
+        raise ValueError("top-level keys must be schemaVersion, supportedRows, pinned, supportPolicy")
+    if data["schemaVersion"] != 2:
+        raise ValueError("schemaVersion must be 2")
     rows = data["supportedRows"]
     if not isinstance(rows, dict) or not rows:
         raise ValueError("supportedRows must be a non-empty object")
@@ -81,7 +91,139 @@ def validate(data):
         raise ValueError("pinned must contain Kubernetes and all three components")
     if any(not isinstance(value, str) or not VERSION.fullmatch(value) for value in pinned.values()):
         raise ValueError("pinned versions must be numeric version strings")
+    validate_policy(data["supportPolicy"])
     return len(rows)
+
+
+def parse_date(value, label):
+    try:
+        return datetime.date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label}: invalid ISO date {value!r}") from None
+
+
+def validate_policy(policy):
+    """Structure only; status/date contradictions are reported by policy_failures."""
+    if not isinstance(policy, dict) or set(policy) != {"asOf", "components"}:
+        raise ValueError("supportPolicy keys must be asOf, components")
+    parse_date(policy["asOf"], "supportPolicy.asOf")
+    components = policy["components"]
+    if not isinstance(components, dict) or set(components) != set(POLICY_COMPONENTS):
+        raise ValueError(f"supportPolicy.components must be exactly {', '.join(POLICY_COMPONENTS)}")
+    for name, entry in components.items():
+        if not isinstance(entry, dict) or set(entry) != {"source", "checkedAt", "policy", "releases"}:
+            raise ValueError(f"supportPolicy/{name}: keys must be source, checkedAt, policy, releases")
+        if not isinstance(entry["source"], str) or not entry["source"].startswith("https://"):
+            raise ValueError(f"supportPolicy/{name}: source must be an https URL")
+        parse_date(entry["checkedAt"], f"supportPolicy/{name}.checkedAt")
+        if not isinstance(entry["policy"], str) or not entry["policy"].strip():
+            raise ValueError(f"supportPolicy/{name}: policy text missing")
+        releases = entry["releases"]
+        if not isinstance(releases, dict) or not releases:
+            raise ValueError(f"supportPolicy/{name}: releases must be a non-empty object")
+        for minor, rel in releases.items():
+            label = f"supportPolicy/{name}/{minor}"
+            if not re.fullmatch(r"\d+\.\d+", minor) or not isinstance(rel, dict):
+                raise ValueError(f"{label}: invalid release entry")
+            if not {"status", "eol", "recommendation"} <= set(rel) or set(rel) - {"status", "eol", "recommendation", "reason", "maintenanceFrom"}:
+                raise ValueError(f"{label}: keys must be status, eol, recommendation (+ optional reason, maintenanceFrom)")
+            if rel["status"] not in STATUSES:
+                raise ValueError(f"{label}: status must be one of {', '.join(STATUSES)}")
+            if rel["eol"] is not None:
+                parse_date(rel["eol"], f"{label}.eol")
+            if rel.get("maintenanceFrom") is not None:
+                parse_date(rel["maintenanceFrom"], f"{label}.maintenanceFrom")
+            if not isinstance(rel["recommendation"], str) or not RECOMMENDATION.fullmatch(rel["recommendation"]):
+                raise ValueError(f"{label}: recommendation must be stay, no-upstream-policy or upgrade-to:<minor>")
+            if rel["recommendation"].startswith("upgrade-to:"):
+                to_minor = rel["recommendation"].split(":", 1)[1]
+                target = releases.get(to_minor)
+                if not isinstance(target, dict) or target.get("status") not in ("supported", "maintenance"):
+                    raise ValueError(f"{label}: upgrade target must be a supported release in the same component")
+                if tuple(map(int, to_minor.split("."))) <= tuple(map(int, minor.split("."))):
+                    raise ValueError(f"{label}: upgrade target must be a newer minor than {minor}")
+            if "reason" in rel and (not isinstance(rel["reason"], str) or not rel["reason"].strip()):
+                raise ValueError(f"{label}: reason must be non-empty text")
+
+
+def policy_failures(data, pins, now):
+    """Returns (failures, warnings). Status is declared; only contradictions with asOf fail (D-26-DECLARED-STATUS)."""
+    failures, warnings = [], []
+    policy = data["supportPolicy"]
+    as_of = parse_date(policy["asOf"], "supportPolicy.asOf")
+    now = parse_date(now, "--now") if now else as_of
+    for name, entry in policy["components"].items():
+        checked = parse_date(entry["checkedAt"], f"{name}.checkedAt")
+        if (as_of - checked).days > STALE_DAYS:
+            warnings.append(f"{name} checkedAt {entry['checkedAt']} is more than {STALE_DAYS} days before asOf {policy['asOf']}")
+        for minor, rel in entry["releases"].items():
+            eol = parse_date(rel["eol"], "eol") if rel["eol"] else None
+            if eol is not None and eol <= as_of and rel["status"] in LIVE:
+                failures.append(f"{name} {minor} is {rel['status']} but EOL {rel['eol']} is not after asOf {policy['asOf']}")
+            if eol is not None and eol > as_of and rel["status"] == "unsupported" and not rel.get("reason"):
+                failures.append(f"{name} {minor} is unsupported before its EOL {rel['eol']} without a reason")
+            if eol is None and rel["status"] in LIVE:
+                warnings.append(f"{name} {minor} is {rel['status']} but has no published EOL date (eol null)")
+            if rel.get("maintenanceFrom") and now >= parse_date(rel["maintenanceFrom"], "maintenanceFrom") and rel["status"] == "supported":
+                warnings.append(f"{name} {minor} reached maintenanceFrom {rel['maintenanceFrom']} as of {now} but status is still supported")
+    for kube, row in data["supportedRows"].items():
+        if kube not in policy["components"]["kubernetes"]["releases"]:
+            failures.append(f"supportedRows Kubernetes {kube} has no supportPolicy entry")
+    for name, minor in sorted({(name, value) for row in data["supportedRows"].values() for name in COMPONENTS for value in row[name].values()}):
+        if minor not in policy["components"][name]["releases"]:
+            failures.append(f"supportedRows {name} {minor} has no supportPolicy entry")
+    pinned_row = data["supportedRows"].get(pins["kubernetes"].rsplit(".", 1)[0])
+    for name in POLICY_COMPONENTS:
+        minor = pins[name].rsplit(".", 1)[0]
+        rel = policy["components"][name]["releases"].get(minor)
+        if rel is None:
+            failures.append(f"pinned {name} {pins[name]} has no supportPolicy entry for {minor}")
+            continue
+        if rel["status"] == "unsupported":
+            failures.append(f"pinned {name} {pins[name]} is unsupported")
+        else:
+            if rel["status"] == "unknown":
+                warnings.append(f"pinned {name} {pins[name]} has status unknown (no upstream support policy)")
+            if rel["eol"]:
+                days = (parse_date(rel["eol"], "eol") - now).days
+                if days < 0:
+                    warnings.append(f"pinned {name} {minor} passed EOL {rel['eol']} as of {now} (recommendation {rel['recommendation']})")
+                elif days <= EOL_WARN_DAYS:
+                    warnings.append(f"pinned {name} {minor} reaches EOL {rel['eol']} within {EOL_WARN_DAYS} days of {now} (recommendation {rel['recommendation']})")
+            if rel["recommendation"].startswith("upgrade-to:") and pinned_row is not None and name in COMPONENTS:
+                to_minor = rel["recommendation"].split(":", 1)[1]
+                target = tuple(map(int, to_minor.split(".")))
+                lower = tuple(map(int, pinned_row[name]["min"].split(".")))
+                upper = tuple(map(int, pinned_row[name].get("max", "999.999").split(".")))
+                if not lower <= target <= upper:
+                    warnings.append(f"pinned {name} {minor} recommends {rel['recommendation']}, outside the supportedRows Kubernetes {pins['kubernetes'].rsplit('.', 1)[0]} range; update that row (with evidence) before acting")
+    return failures, warnings
+
+
+def parse_eol_table(text):
+    if EOL_MARKER not in text:
+        raise ValueError("EOL/EOS table header missing")
+    section = text.split(EOL_MARKER, 1)[1].split("\n\n", 1)[0]
+    result = {}
+    for line in section.splitlines():
+        cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or len(cells) != 7 or set("".join(cells)) <= {"-", ":"}:
+            continue
+        key = (cells[0], cells[1])
+        if key in result:
+            raise ValueError(f"duplicate EOL/EOS row: {key}")
+        result[key] = {"status": cells[2], "eol": None if cells[3] == "unknown" else cells[3],
+                       "recommendation": cells[4], "checkedAt": cells[5], "source": cells[6]}
+    if not result:
+        raise ValueError("zero EOL/EOS rows evaluated")
+    return result
+
+
+def policy_table(data):
+    return {(name, minor): {"status": rel["status"], "eol": rel["eol"], "recommendation": rel["recommendation"],
+                            "checkedAt": entry["checkedAt"], "source": entry["source"]}
+            for name, entry in data["supportPolicy"]["components"].items()
+            for minor, rel in entry["releases"].items()}
 
 
 def resolve_pins(pin_checker):
@@ -110,12 +252,14 @@ def resolve_pins(pin_checker):
     return values
 
 
-def check(data_text=None, markdown_text=None, pin_override=None):
+def check(data_text=None, markdown_text=None, pin_override=None, now=None):
     failures = []
     try:
         data = json.loads(data_text if data_text is not None else (ROOT / DATA).read_text())
         row_count = validate(data)
-        markdown = parse_markdown(markdown_text if markdown_text is not None else (ROOT / DOC).read_text())
+        markdown_source = markdown_text if markdown_text is not None else (ROOT / DOC).read_text()
+        markdown = parse_markdown(markdown_source)
+        eol_table = parse_eol_table(markdown_source)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"FAIL: matrix input: {error}")
         return 1
@@ -124,6 +268,10 @@ def check(data_text=None, markdown_text=None, pin_override=None):
     actual_pins = pin_override if pin_override is not None else resolve_pins(load_pin_checker())
     if data["pinned"] != actual_pins:
         failures.append(f"JSON pinned combination differs from resolved sources: {actual_pins}")
+    policy_fail, policy_warn = policy_failures(data, actual_pins, now)
+    failures.extend(policy_fail)
+    if eol_table != policy_table(data):
+        failures.append("JSON supportPolicy differs from Markdown EOL/EOS table")
     kube_minor = actual_pins["kubernetes"].rsplit(".", 1)[0]
     row = data["supportedRows"].get(kube_minor)
     if row is None:
@@ -137,6 +285,8 @@ def check(data_text=None, markdown_text=None, pin_override=None):
             if not lower <= version[:2] <= upper:
                 failures.append(f"pinned {component} {actual_pins[component]} outside Kubernetes {kube_minor} support row")
     print(f"Evaluated: JSON rows={row_count}, Markdown rows={len(markdown)}, component cells={len(markdown) * len(COMPONENTS)}, pinned components={len(actual_pins) - 1}")
+    for warning in policy_warn:
+        print(f"WARN: {warning}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if not failures:
@@ -187,10 +337,148 @@ def mutation_verify():
         ("Markdown cell", data_text, markdown.replace("`v1.19+`", "`v1.18+`", 1), pins),
         ("pin outside row", json.dumps(outside_data), markdown, outside_pins),
     ]
+
+    def policy_mutation(change):
+        """Mutated JSON plus a Markdown table regenerated from it, so only the policy rule under test can reject it."""
+        changed = json.loads(data_text)
+        change(changed["supportPolicy"])
+        if changed == json.loads(data_text):
+            raise ValueError("policy mutation changed nothing")
+        try:
+            table = policy_table(changed)
+        except (KeyError, TypeError):
+            return json.dumps(changed), markdown, pins  # structurally broken: rejected before the table is compared
+        head, rest = markdown.split(EOL_MARKER, 1)
+        _, tail = rest.split("\n\n", 1)
+        lines = [EOL_MARKER, "|---|---|---|---|---|---|---|"]
+        for (name, minor), row in table.items():
+            lines.append(f"| `{name}` | `{minor}` | `{row['status']}` | {row['eol'] or 'unknown'} | `{row['recommendation']}` | {row['checkedAt']} | `{row['source']}` |")
+        return json.dumps(changed), head + "\n".join(lines) + "\n\n" + tail, pins
+
+    def drop(policy, *path):
+        node = policy
+        for key in path[:-1]:
+            node = node[key]
+        del node[path[-1]]
+
+    def set_value(policy, path, value):
+        node = policy
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+
+    kube = ("components", "kubernetes")
+    mutations += [
+        ("pin status unsupported", *policy_mutation(lambda p: set_value(p, ("components", "istio", "releases", "1.30", "status"), "unsupported"))),
+        ("source removed", *policy_mutation(lambda p: drop(p, *kube, "source"))),
+        ("checkedAt removed", *policy_mutation(lambda p: drop(p, "components", "istio", "checkedAt"))),
+        ("past EOL kept supported", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.35", "eol"), "2026-01-01"))),
+        ("early unsupported without reason", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.36", "status"), "unsupported"))),
+        ("supportedRows minor absent from policy", *policy_mutation(lambda p: drop(p, *kube, "releases", "1.33"))),
+        ("pinned minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "istio", "releases", "1.30"))),
+        ("invalid recommendation", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.35", "recommendation"), "maybe"))),
+        ("status outside enum", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.36", "status"), "ok"))),
+        ("EOL equals asOf kept supported", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.35", "eol"), p["asOf"]))),
+        ("upgrade target absent", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.33", "recommendation"), "upgrade-to:1.99"))),
+        ("upgrade target unsupported", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.34", "recommendation"), "upgrade-to:1.33"))),
+        ("upgrade target not newer", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.36", "recommendation"), "upgrade-to:1.35"))),
+        ("upgrade target same minor", *policy_mutation(lambda p: set_value(p, ("components", "istio", "releases", "1.30", "recommendation"), "upgrade-to:1.30"))),
+        ("upgrade target is not an object", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.33", "recommendation"), "upgrade-to:1.35") or set_value(p, (*kube, "releases", "1.35"), "x"))),
+        ("http source", *policy_mutation(lambda p: set_value(p, (*kube, "source"), "http://kubernetes.io/releases/patch-releases/"))),
+        ("supportedRows Istio minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "istio", "releases", "1.28"))),
+        ("supportedRows Istio max minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "istio", "releases", "1.30"))),
+        ("supportedRows Cilium minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "cilium", "releases", "1.17"))),
+        ("supportedRows csi minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "csi-driver-nfs", "releases", "4.11"))),
+        ("EOL/EOS table status", data_text, markdown.replace("| `supported` | 2027-02-28 |", "| `maintenance` | 2027-02-28 |", 1), pins),
+        ("EOL/EOS table date", data_text, markdown.replace("2026-12-16", "2026-12-17", 1), pins),
+    ]
+    whole = json.loads(data_text)
+    del whole["supportPolicy"]
+    mutations.append(("supportPolicy removed", json.dumps(whole), markdown, pins))
+    expected_reason = {
+        "pin status unsupported": "pinned istio 1.30.1 is unsupported",
+        "past EOL kept supported": "is supported but EOL 2026-01-01",
+        "early unsupported without reason": "unsupported before its EOL",
+        "supportedRows minor absent from policy": "supportedRows Kubernetes 1.33 has no supportPolicy entry",
+        "pinned minor absent from policy": "pinned istio 1.30.1 has no supportPolicy entry",
+        "source removed": "keys must be source",
+        "checkedAt removed": "keys must be source",
+        "invalid recommendation": "recommendation must be",
+        "status outside enum": "status must be one of",
+        "EOL equals asOf kept supported": "is supported but EOL 2026-12-08",
+        "upgrade target absent": "upgrade target must be a supported release",
+        "upgrade target unsupported": "upgrade target must be a supported release",
+        "upgrade target not newer": "upgrade target must be a newer minor",
+        "upgrade target same minor": "upgrade target must be a newer minor",
+        "supportedRows Istio max minor absent from policy": "supportedRows istio 1.30 has no supportPolicy entry",
+        "upgrade target is not an object": "upgrade target must be a supported release",
+        "http source": "source must be an https URL",
+        "supportedRows Istio minor absent from policy": "supportedRows istio 1.28 has no supportPolicy entry",
+        "supportedRows Cilium minor absent from policy": "supportedRows cilium 1.17 has no supportPolicy entry",
+        "supportedRows csi minor absent from policy": "supportedRows csi-driver-nfs 4.11 has no supportPolicy entry",
+        "supportPolicy removed": "top-level keys",
+        "EOL/EOS table status": "differs from Markdown EOL/EOS table",
+        "EOL/EOS table date": "differs from Markdown EOL/EOS table",
+    }
     for label, changed_json, changed_markdown, changed_pins in mutations:
-        if check(changed_json, changed_markdown, changed_pins) == 0:
+        if changed_markdown == markdown and changed_json == data_text:
+            raise ValueError(f"{label} mutation changed nothing")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            accepted = check(changed_json, changed_markdown, changed_pins) == 0
+        if accepted:
             raise ValueError(f"{label} mutation was accepted")
+        if label in expected_reason and expected_reason[label] not in buffer.getvalue():
+            raise ValueError(f"{label} mutation rejected for the wrong reason: {buffer.getvalue()!r}")
         print(f"PASS: {label} mutation rejected in memory")
+
+    # WARN path (D-26-WARN-ONLY): proximity and staleness warn but never fail; only asOf contradictions fail.
+    as_of = json.loads(data_text)["supportPolicy"]["asOf"]
+    stale = json.loads(data_text)
+    stale["supportPolicy"]["components"]["istio"]["checkedAt"] = "2026-01-01"
+    stale_markdown = markdown.replace("| 2026-12-08 | `https://istio.io", "| 2026-01-01 | `https://istio.io")
+    if stale_markdown == markdown or json.dumps(stale) == data_text:
+        raise ValueError("stale checkedAt mutation changed nothing")
+    for label, now, changed, changed_markdown, expected in (
+        ("EOL approaching (default asOf)", None, data_text, markdown, "WARN: pinned istio 1.30 reaches EOL"),
+        ("one day before Istio EOL", "2026-12-15", data_text, markdown, "WARN: pinned istio 1.30 reaches EOL"),
+        ("exactly 30 days before Istio EOL", "2026-11-16", data_text, markdown, "WARN: pinned istio 1.30 reaches EOL"),
+        ("on Istio EOL day", "2026-12-16", data_text, markdown, "WARN: pinned istio 1.30 reaches EOL 2026-12-16"),
+        ("after Istio EOL", "2026-12-17", data_text, markdown, "WARN: pinned istio 1.30 passed EOL 2026-12-16"),
+        ("supported release without EOL date", None, data_text, markdown, "WARN: istio 1.31 is supported but has no published EOL date"),
+        ("pinned status unknown", None, data_text, markdown, "WARN: pinned csi-driver-nfs 4.13.2 has status unknown"),
+        ("recommendation outside supportedRows range", None, data_text, markdown, "WARN: pinned istio 1.30 recommends upgrade-to:1.31, outside the supportedRows Kubernetes 1.35 range"),
+        ("maintenanceFrom reached while supported", "2026-12-28", data_text, markdown, "WARN: kubernetes 1.35 reached maintenanceFrom 2026-12-28"),
+        ("stale checkedAt", None, json.dumps(stale), stale_markdown, "WARN: istio checkedAt 2026-01-01"),
+    ):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            result = check(changed, changed_markdown, pins, now)
+        if result != 0 or expected not in buffer.getvalue():
+            raise ValueError(f"{label}: expected rc 0 with {expected!r}, got rc {result}")
+        print(f"PASS: {label} warns with rc 0")
+    for now, absent in (("2026-10-01", "pinned istio 1.30 reaches EOL"), ("2026-11-15", "pinned istio 1.30 reaches EOL"),
+                        ("2026-12-27", "reached maintenanceFrom"),
+                        ("2026-12-16", "pinned istio 1.30 passed EOL")):
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet):
+            check(data_text, markdown, pins, now)
+        if absent in quiet.getvalue():
+            raise ValueError(f"{absent!r} fired at --now {now}, outside its window")
+        print(f"PASS: no {absent!r} warning at --now {now}")
+
+    # Recommendation target equal to the row max is inside the range: no WARN (boundary is inclusive).
+    inside = json.loads(data_text)
+    inside["supportedRows"]["1.35"]["istio"]["max"] = "1.31"
+    inside_markdown = markdown.replace("`v1.29–v1.30`", "`v1.29–v1.31`", 1)
+    if inside_markdown == markdown or json.dumps(inside) == data_text:
+        raise ValueError("row max boundary mutation changed nothing")
+    quiet = io.StringIO()
+    with contextlib.redirect_stdout(quiet):
+        result = check(json.dumps(inside), inside_markdown, pins)
+    if result != 0 or "outside the supportedRows" in quiet.getvalue():
+        raise ValueError(f"recommendation at row max must pass without a range WARN: rc {result}, {quiet.getvalue()!r}")
+    print("PASS: no range warning when the recommendation equals the supportedRows max")
 
     source_script = Path("scripts/cluster/03-cni-install.sh")
     source_text = (ROOT / source_script).read_text()
@@ -203,25 +491,40 @@ def mutation_verify():
         raise ValueError("pin source mutation target not found")
 
     main_mutations = [
-        ("main JSON cell", lambda path: (path / DATA).write_text(data_text.replace('"min": "1.19"', '"min": "1.18"', 1))),
-        ("main Markdown row", lambda path: (path / DOC).write_text(markdown.replace("`v1.19+`", "`v1.18+`", 1))),
-        ("main R229 pin source", lambda path: (path / source_script).write_text(source_mutation)),
+        ("main JSON cell", lambda path: (path / DATA).write_text(data_text.replace('"min": "1.19"', '"min": "1.18"', 1)), "JSON supportedRows differ from Markdown table"),
+        ("main Markdown row", lambda path: (path / DOC).write_text(markdown.replace("`v1.19+`", "`v1.18+`", 1)), "JSON supportedRows differ from Markdown table"),
+        ("main supportPolicy status", lambda path: (path / DATA).write_text(data_text.replace('"status": "supported"', '"status": "unsupported"', 1)), "upgrade target must be a supported release"),
+        ("main EOL/EOS table", lambda path: (path / DOC).write_text(markdown.replace("2027-02-28", "2027-03-01", 1)), "differs from Markdown EOL/EOS table"),
+        ("main R229 pin source", lambda path: (path / source_script).write_text(source_mutation), "cannot resolve current cilium pin"),
     ]
-    for label, mutate in main_mutations:
+    for label, mutate, expected in main_mutations:
         with tempfile.TemporaryDirectory(prefix="compatibility-matrix-") as temporary:
             temp_root = Path(temporary)
             copy_inputs(temp_root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                clean = run_main_in(temp_root)
+            if clean != 0:
+                raise ValueError(f"{label}: unmutated temp copy is not clean")
+            before = {path: path.read_bytes() for path in temp_root.rglob("*") if path.is_file()}
             mutate(temp_root)
-            if run_main_in(temp_root) == 0:
+            if before == {path: path.read_bytes() for path in temp_root.rglob("*") if path.is_file()}:
+                raise ValueError(f"{label} mutation changed nothing")
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                accepted = run_main_in(temp_root) == 0
+            if accepted:
                 raise ValueError(f"{label} mutation was accepted by main")
+            if expected not in buffer.getvalue():
+                raise ValueError(f"{label} mutation rejected for the wrong reason: {buffer.getvalue()!r}")
         print(f"PASS: {label} mutation rejected through main inputs")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation-verify", action="store_true")
+    parser.add_argument("--now", help="YYYY-MM-DD used for EOL proximity warnings (default: supportPolicy.asOf)")
     args = parser.parse_args(argv)
-    result = check()
+    result = check(now=args.now)
     if result:
         return result
     if args.mutation_verify:

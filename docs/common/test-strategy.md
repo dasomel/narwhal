@@ -135,6 +135,31 @@ git blame/PR 이력을 확인하지 않았으므로 추측으로 채우지 않�
 **요약**: R01-R89 정적 체크는 전부 T1. 이 저장소의 정적 회귀 스위트는 이미 T1을 잘 하고 있다 —
 문제는 T1 다음이 통째로 비어 있다는 것.
 
+### 3.1.1 Alert → runbook 링크 (R468, `D-65-RUNBOOK-LINT`, `D-65-RATCHET`, #65)
+
+`check-alert-runbook-links.py`가 `gitops/resources/prometheus-alerts.yaml`의 모든 alert에 대해
+`annotations.runbook_url`이 `https://github.com/dasomel/narwhal/blob/main/<repo 상대경로>#<앵커>` 형식이고,
+대상 파일이 존재하며, 앵커가 그 파일 제목의 GitHub slug(소문자, 공백은 `-`, 문자/숫자/`_`/`-`만 유지, 중복 제목은
+`-1`/`-2`, 코드 펜스 안의 `#` 줄 제외)와 일치하는지 정적으로 검증한다. 다른 호스트, 앵커 없는 링크, 없는 파일/앵커는 실패다.
+
+**Ratchet.** 아직 runbook이 없는 alert는 체크 파일의 `BASELINE`(alert 이름과 사유)에 고정한다. `BASELINE`에 없는
+alert가 규칙을 어기면 실패하므로 새 alert는 반드시 runbook을 갖는다. `BASELINE` alert가 이미 규칙을 지키면
+"stale baseline"으로 실패하므로 목록은 줄어들기만 한다. `BASELINE`에 항목을 추가하려면 코드 diff와 리뷰가 필요하다.
+
+**한계(범위 밖).** kube-prometheus-stack 업스트림 기본 rule은 검사하지 않는다(외부 runbooks URL은 air-gap에서
+열리지 않는다). github.com 링크도 air-gap 클러스터 안에서는 열리지 않으므로, 이 체크는 링크가 저장소의 실제 제목을
+가리키는지만 증명하며 운영자가 그 문서를 열 수 있다는 것까지는 증명하지 않는다. 문서 내용이 실제 대응에 맞는지도 검증하지 않는다.
+
+이 체크는 `prometheus-alerts.yaml`의 PrometheusRule `narwhal-alerts`만 본다. vendored subchart에도 PrometheusRule 템플릿이 두 개
+있으나 현재 렌더되지 않는다. `gitops/charts/kubernetes-dashboard/charts/ingress-nginx/templates/controller-prometheusrule.yaml`은
+`nginx.enabled=false`(부모 `values.yaml`)와 `controller.metrics.prometheusRule.enabled=false`(subchart 기본값) 둘 다로 꺼져 있고,
+`gitops/charts/kubernetes-dashboard/charts/kong/charts/postgresql/templates/prometheusrule.yaml`도 `kong.postgresql.enabled=false`와
+`metrics.prometheusRule.enabled=false`(기본값, 둘 다 `values.yaml`)로 꺼져 있다(2026-12-08 values 기준, 렌더 출력은 확인하지 않았다).
+이 값이 켜지면 해당 rule은 R468 범위 밖이므로 체크 대상에 추가해야 한다.
+Ratchet은 `MAX_BASELINE`(현재 24) 상한도 갖는다. 상한을 올리려면 코드 diff와 리뷰가 필요하다.
+R326(`check-cnpg-monitoring-alerts.py`)은 `prometheus-alerts.yaml` 안의 cloudnative-pg 문서 URL이 정확히 3개라고 고정하므로,
+`runbook_url`이나 description에 그 URL을 추가하면 R326이 실패한다.
+
 ### 3.2 T2 — Keycloak 파일럿 구현됨 (라이브 클러스터 대체 아님)
 
 재사용 가능한 진입점은 `scripts/test/t2-component.sh <component> --mode render|runtime|all`이고,

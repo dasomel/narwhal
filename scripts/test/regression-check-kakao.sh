@@ -3757,6 +3757,10 @@ PYEOF'
   check R458 "Audit evidence retention (30d global, 90d audit stream, compactor + delete_request_store + GitOps marker prefix, 24h index, GitOps/bootstrap parity) and audit-evidence alerts (body drop, ingest stall) with the alloy-logs PodMonitor pinned; 37 mutations rejected (#357)" \
     python3 scripts/test/lib/check-audit-retention-alerts.py --mutation-verify
 
+  # R468 (#65, D-65-RUNBOOK-LINT, D-65-RATCHET): every narwhal Prometheus alert carries a runbook_url of the form https://github.com/dasomel/narwhal/blob/main/<path>#<anchor> whose file exists and whose anchor is a GitHub slug of one of its headings; alerts without a runbook sit in a shrinking BASELINE (new alerts need a runbook, a fixed alert must leave the list).
+  check R468 "Alert runbook links: every PrometheusRule alert points at an existing doc heading (GitHub slug, fences ignored) or is in the shrinking BASELINE; new alert, stale baseline, bad host/file/anchor rejected (#65)" \
+    python3 scripts/test/lib/check-alert-runbook-links.py --mutation-verify
+
   # R456 (#382, D-382-9): the portal Deployment mounts the Keycloak admin, Gitea, ArgoCD and APISIX credentials from narwhal-portal-secrets as files (no subPath, so kubelet refreshes them), points each <VAR>_FILE at the mount, keeps envFrom for older images and keeps the files non-world-readable.
   check R456 "Portal provider credential files: Secret volume without subPath, six projected keys only, optional, restrictive defaultMode, *_FILE env under the mount, envFrom kept; 18 mutations rejected (#382)" \
     python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify

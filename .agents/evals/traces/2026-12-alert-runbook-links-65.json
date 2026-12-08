@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-alert-runbook-links-65-20261208",
+  "task": "Add the R468 static lint that every Prometheus alert in gitops/resources/prometheus-alerts.yaml links to an existing in-repo runbook heading, with a shrink-only baseline for alerts that have no runbook yet, and link four alerts to existing or new runbook sections (#65, D-65-RUNBOOK-LINT, D-65-RATCHET); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-alert-runbook-links-65.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/test-strategy.md",
+      "docs/common/unified-observability-contract.md",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/test/lib/check-alert-runbook-links.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed only annotations in prometheus-alerts.yaml (two runbook_url added for CNPGInstanceNotReady and IstioWaypointCertExpiringSoon, two audit-log runbook_url anchors added); alert expr, for and labels are unchanged. Added the R468 check, a response section in unified-observability-contract.md, a test-strategy section, the lessons row and CHANGELOGs. Left untouched: kube-prometheus-stack upstream default rules, the live cluster, other alert checks."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the change 13 of 39 alerts carried runbook_url, two of them (AuditLogBodyDropped, AuditLogIngestStalled) without an anchor and without a response section; 26 had none, and two of those only named 'docs/vagrant/operations.md section 14' inside the description text. No check verified alert-to-runbook links across the file; R309 covered a single alert."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "check-alert-runbook-links.py parses the PrometheusRule, requires runbook_url of the form https://github.com/dasomel/narwhal/blob/main/<repo path>#<anchor>, resolves the file and computes GitHub heading slugs (lowercase, spaces to dashes, keep letters/digits/_/-, -N for duplicates, fenced code excluded), and fails on a missing or unknown anchor. A 24-name BASELINE with reasons holds the alerts without a runbook yet: a non-baseline violator fails, a baseline entry that already complies or no longer exists fails, so the list can only shrink. Operations.md section 14 was read and names both CNPG and waypoint alerts with the rollout-restart recovery, so those two were linked instead of baselined."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "New lint and its mutations, the existing alert checks, promtool, lint and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-alert-runbook-links.py -> PASS: R468 15/39 alerts link to an existing runbook heading, 24 in BASELINE (author lane)",
+        "test:python3 scripts/test/lib/check-alert-runbook-links.py --mutation-verify -> PASS (36 mutations: rejected or kept accepted as expected; also fails on a real tree with a new alert without runbook) (author lane)",
+        "test:R309 (10), R326 (26), R316 (7), R324 (16), R458 (37) --mutation-verify rc 0; R294 15 and R298 20 promtool cases PASS (author lane)",
+        "test:promtool check rules on the extracted groups -> SUCCESS: 39 rules found (author lane)",
+        "lint:make lint identical to base (8 existing line-length findings); make validate rc 0; markdownlint-changed.py --base origin/main rc 0 (author lane)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The lint and the four links are complete and verified offline. Not covered: runbook sections for the 24 baselined alerts, upstream kube-prometheus-stack runbook URLs (external, not reachable air-gapped), github.com links not opening inside the cluster, and whether a linked section's content is correct (the check proves the heading exists). The new audit-log response section was written from docs and alert definitions, not rehearsed live."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; #65 stays open for the remaining runbooks and the wider enablement scope."
+    }
+  ]
+}

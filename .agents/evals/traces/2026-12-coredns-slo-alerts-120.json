@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-coredns-slo-alerts-120-20261209",
+  "task": "Add CoreDNS SLI alerts (SERVFAIL ratio, p99 latency, all forward upstreams down) in a coredns-slo group with in-repo runbooks, pin them with the R470 static check and promtool cases, and link CoreDNSDown to the runbook so the R468 baseline shrinks to 23 (#120, D-120-COREDNS-SLI, D-120-RUNBOOK); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-coredns-slo-alerts-120.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/troubleshooting.md",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/test/lib/check-alert-runbook-links.py",
+      "scripts/test/lib/check-coredns-slo-alerts.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added the coredns-slo alert group and a runbook_url annotation on CoreDNSDown in prometheus-alerts.yaml (no other alert's expr, for or labels changed), a CoreDNS SLI response section in troubleshooting.md, the R470 check, R468 baseline and MAX_BASELINE 24 -> 23, lessons row and CHANGELOGs. Left untouched: CoreDNS deployment and Corefile, NodeLocal DNSCache, kube-prometheus-stack default rules, CNPG alerts (R326 URL count), the live PrometheusRule."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only live Prometheus queries on vagrant-narwhal: CoreDNS v1.13.1 is scraped (up{job=\"coredns\"} = 1 on two :9153 targets) but the only CoreDNS alert was CoreDNSDown, itself in the R468 no-runbook baseline. coredns_dns_responses_total carries rcode, about 45% of responses are NXDOMAIN (ndots search; reviewer measured 44.6% over 1h and 44.7% over 1d on 2026-12-08), SERVFAIL is near zero, traffic is about 3.4 req/s and p99 about 0.46 ms; coredns_forward_responses_total and coredns_forward_requests_total do not exist in this version, while coredns_forward_healthcheck_broken_total does."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "CoreDNSServFailRatioHigh (SERVFAIL share > 5% with a > 0.1 req/s traffic guard, for 10m, warning), CoreDNSRequestLatencyP99High (p99 > 0.256 s, an le bucket boundary, with the same guard, for 10m, warning) and CoreDNSForwardUpstreamsDown (increase(coredns_forward_healthcheck_broken_total[10m]) > 0, no for because the window already is the duration, warning per D-120-FORWARD-WARN: the counter is label-less and shared by the hairpin-zone dnsmasq and .:53 forward blocks, and without failfast queries keep flowing; on 2026-12-07 23:21 UTC both pods went 0 -> 1 with zero SERVFAIL increase, so the runbook narrows the upstream by the to label of coredns_proxy_healthcheck_failures_total and judges impact with CoreDNSServFailRatioHigh). NXDOMAIN is excluded on purpose. Thresholds are initial values recorded with the live baseline. R470 pins names, exact expr, for, severity, runbook links and bans the non-existent forward metrics."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "New check and promtool cases, neighbouring alert checks, promtool rule syntax, read-only live queries, lint and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-coredns-slo-alerts.py --mutation-verify -> promtool: 17 R470 behaviour cases passed; PASS (32 mutations rejected); reviewer mutation scripts: every checker mutation and every rule mutation incl. >= 0.256, quantile 0.5 and delta caught (author lane)",
+        "test:check-alert-runbook-links.py -> PASS R468 19/42 alerts link an existing runbook heading, 23 in BASELINE; --mutation-verify 36 mutations (author lane)",
+        "test:R458 (37), R326 (26) --mutation-verify; promtool check rules SUCCESS 42 rules (author lane)",
+        "test:live read-only Prometheus queries of all three expr -> status success, empty result; SERVFAIL ratio 0, 3.43 req/s, p99 0.000426 s, broken_total increase 0, coredns_proxy_healthcheck_failures_total series only for 8.8.4.4:53 and 8.8.8.8:53 (author lane)",
+        "lint:make lint 8 line-length errors, same count as main (all pre-existing: ghost-pod-reaper.yaml:117, prometheus-alerts.yaml:340 and :391, velero-server-rbac.yaml:3/25/69/125/173); the CoreDNSForwardUpstreamsDown description was folded to >- so the branch adds none; make validate rc 0; bash -n regression rc 0 (author lane)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Alerts, runbook and pins are complete; rule syntax and current non-firing were checked against the live Prometheus without applying anything. Not covered: firing on the live cluster (needs fault injection, e.g. the coredns-latency chaos experiment), threshold tuning, per-upstream coredns_proxy_healthcheck_failures_total, per-pod latency (p99 is summed across replicas), NodeLocal DNSCache and failover."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; #120 stays open for the wider DNS SLO lifecycle."
+    }
+  ]
+}

@@ -3761,6 +3761,10 @@ PYEOF'
   check R468 "Alert runbook links: every PrometheusRule alert points at an existing doc heading (GitHub slug, fences ignored) or is in the shrinking BASELINE; new alert, stale baseline, bad host/file/anchor rejected (#65)" \
     python3 scripts/test/lib/check-alert-runbook-links.py --mutation-verify
 
+  # R470 (#120, D-120-COREDNS-SLI, D-120-RUNBOOK): PrometheusRule group coredns-slo carries CoreDNSServFailRatioHigh (SERVFAIL ratio > 5% with a 0.1 req/s traffic guard, warning, for 10m), CoreDNSRequestLatencyP99High (p99 > 256ms with the same guard, warning, for 10m) and CoreDNSForwardUpstreamsDown (increase of coredns_forward_healthcheck_broken_total over 10m, warning per D-120-FORWARD-WARN, no for) with pinned expressions; the nonexistent coredns_forward_responses_total/requests_total are rejected; promtool cases when promtool exists.
+  check R470 "CoreDNS SLI alerts (SERVFAIL ratio with traffic guard, p99 latency on the 0.256 bucket, all-upstreams-down counter) pinned with exact expr, for, severity and runbook; nonexistent forward metrics rejected; 32 mutations rejected, 17 promtool cases (#120)" \
+    python3 scripts/test/lib/check-coredns-slo-alerts.py --mutation-verify
+
   # R456 (#382, D-382-9): the portal Deployment mounts the Keycloak admin, Gitea, ArgoCD and APISIX credentials from narwhal-portal-secrets as files (no subPath, so kubelet refreshes them), points each <VAR>_FILE at the mount, keeps envFrom for older images and keeps the files non-world-readable.
   check R456 "Portal provider credential files: Secret volume without subPath, six projected keys only, optional, restrictive defaultMode, *_FILE env under the mount, envFrom kept; 18 mutations rejected (#382)" \
     python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify

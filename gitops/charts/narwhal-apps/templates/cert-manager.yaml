@@ -15,8 +15,19 @@ spec:
       valuesObject:
         crds:
           enabled: true
+        # D-107-SCRAPE (#107): the chart default servicemonitor.enabled=false left certmanager_* unscraped (the
+        # cert expiry alerts could never fire). release=prometheus-stack is the only selector Prometheus uses for
+        # ServiceMonitors (serviceMonitorSelector.matchLabels). Escape hatch: remove the servicemonitor block.
         prometheus:
           enabled: true
+          servicemonitor:
+            enabled: true
+            # honorLabels keeps the certificate's own `namespace` label (chart default false would rename it to
+            # exported_namespace and set namespace=platform-system, pointing alerts/runbook at the wrong namespace).
+            # cert-manager series carry no job/instance labels (measured 2026-12-09), so honoring cannot clash.
+            honorLabels: true
+            labels:
+              release: prometheus-stack
         resources:
           requests:
             cpu: 25m

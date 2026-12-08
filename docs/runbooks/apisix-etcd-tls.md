@@ -76,7 +76,7 @@ Check renewal alignment (exits non-zero if either leaf's `status.notBefore` is n
 scripts/ops/apisix-etcd-tls-rollout.sh --kubeconfig "<explicit-kubeconfig-path>" verify-renewal
 ```
 
-**Monitoring note (measured live read-only 2026-11-24)**: Live Prometheus currently has zero `certmanager_*` series (`cert-manager.yaml` lacks a `ServiceMonitor`), so adding a `certmanager_*` `PrometheusRule` now would create a dead alert. `ApisixDown` (live today) and `verify-renewal` are the active signals until a follow-up enables cert-manager `ServiceMonitor` + NetworkPolicy + `PERMISSIVE` PeerAuthentication on `:9402`.
+**Monitoring note (updated 2026-12-09, #107)**: On 2026-11-24 live Prometheus had zero `certmanager_*` series because `cert-manager.yaml` had no `ServiceMonitor`. #107 enables the chart ServiceMonitor (`release=prometheus-stack`, `honorLabels: true`) and the tiered `CertificateExpiry30d/14d/7d/1d`, `CertificateNotReady` and `CertManagerMetricsAbsent` alerts ([`cluster-pki-expiry.md`](./cluster-pki-expiry.md)); live scraping is confirmed only after ArgoCD syncs. No cert-manager NetworkPolicy is needed: the only NetworkPolicies in `platform-system` select APISIX (`apisix-admin-ingress-policy`) and `apisix-etcd` (`apisix-etcd-ingress-policy`), and the namespace has a `PERMISSIVE` PeerAuthentication `platform-system-permissive` (measured live read-only 2026-12-09), so the mesh does not reject a plaintext scrape of `:9402` (the actual scrape is unverified until sync). `ApisixDown` and `verify-renewal` remain the APISIX-specific signals.
 
 ## Root CA rotation (`narwhal-root-ca`) — planned maintenance & trust-bundle gap
 

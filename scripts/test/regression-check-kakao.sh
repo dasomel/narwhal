@@ -3791,6 +3791,10 @@ PYEOF'
   # R469 (#70, D-70-RUNTIME-BASELINE/D-70-SECCOMP-RATCHET): static containerd baseline; the script's own sed/python patches run against 1.x/2.x fixtures, known gaps may only shrink.
   check R469 "Containerd runtime baseline: 02-containerd.sh patches SystemdCgroup=true on the runc options table (1.x, 2.x) and kubelet cgroupDriver is systemd, join scripts set none; config_path ends as the single /etc/containerd/certs.d (colon form normalised, NRI plugin_config_path kept); sandbox_image pause matches the airgap bundle major.minor; CONTAINERD_VERSION default stays empty (no 1.7 pin); VERSIONS.md and compatibility-matrix.md describe the repo default 2.x; seccompDefault and sandbox_image-on-2.x gaps are pinned and must be removed when closed; 27 mutations rejected (#70)" \
     python3 scripts/test/lib/check-containerd-runtime-baseline.py --mutation-verify
+
+  # R472 (#107, D-107-TIERS/D-107-SCRAPE/D-107-ABSENT/D-107-CP-EARLY/D-107-CP-GAP): cert-manager certificate expiry is tiered 30d info / 14d warning / 7d warning / 1d critical in bounded ranges (one tier per certificate, an expired certificate stays in the 1d tier), CertManagerMetricsAbsent guards the scrape, kubelet client/server TTL get 30d/14d early tiers that hand over to kube-prometheus-stack at 7d, and cert-manager enables its ServiceMonitor with release=prometheus-stack; every alert links docs/runbooks/cluster-pki-expiry.md.
+  check R472 "Certificate expiry alerts: CertificateExpiry30d/14d/7d/1d pinned with exact bounded expr, severity, for and runbook (an expired certificate stays in the 1d tier, CertificateExpiringSoon is gone), CertManagerMetricsAbsent and CertificateNotReady pinned, kubelet client/server TTL 30d/14d tiers bounded at 7d via narwhal:control_plane_cert_ttl_seconds, cert-manager ServiceMonitor enabled with release=prometheus-stack, runbook headings and kubeadm/re-hardening steps present; promtool behaviour cases and 41 mutations rejected for their specific reason (#107)" \
+    python3 scripts/test/lib/check-cert-expiry-alerts.py --mutation-verify
 }
 
 #=========================================

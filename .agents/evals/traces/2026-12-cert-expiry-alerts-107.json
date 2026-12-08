@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cert-expiry-alerts-107-20261209",
+  "task": "Replace the single CertificateExpiringSoon alert with 30d/14d/7d/1d tiers that can actually fire (enable the cert-manager ServiceMonitor, add CertManagerMetricsAbsent), add 30d/14d kubelet certificate tiers that hand over to kube-prometheus-stack at 7d, give them a runbook, and pin all of it with the R472 static check, promtool cases and mutations (#107 first slice, D-107-TIERS, D-107-SCRAPE, D-107-ABSENT, D-107-CP-EARLY, D-107-CP-GAP); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cert-expiry-alerts-107.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/runbooks/apisix-etcd-tls.md",
+      "docs/runbooks/cluster-pki-expiry.md",
+      "gitops/charts/narwhal-apps/templates/cert-manager.yaml",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/test/lib/check-alert-runbook-links.py",
+      "scripts/test/lib/check-cert-expiry-alerts.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Replaced CertificateExpiringSoon in the certificates group with CertificateExpiry30d/14d/7d/1d, added CertManagerMetricsAbsent and a runbook_url on CertificateNotReady, added the control-plane-certs group (recording rule plus ControlPlaneCertExpiry30d/14d), enabled prometheus.servicemonitor in cert-manager.yaml, added docs/runbooks/cluster-pki-expiry.md, the R472 check, R468 baseline minus 2: 23 -> 21 on top of #120, lessons row and CHANGELOGs. Left untouched: cert-manager Certificate durations, NetworkPolicy, kube-prometheus-stack default rules, kubeadm/CA rotation, the live cluster."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only live Prometheus queries on vagrant-narwhal (2026-12-09, implementation lane): up{job=~\".*cert-manager.*\"} and count(certmanager_certificate_expiration_timestamp_seconds) and count(certmanager_certificate_ready_status) were empty (cert-manager svc exposes 9402 but no ServiceMonitor existed), so CertificateExpiringSoon and CertificateNotReady could never fire; apiserver_client_certificate_expiration_seconds_bucket (60 series, buckets 7d/30d/90d/180d/360d, 1st percentile 15.7M s), kubelet_certificate_manager_client_ttl_seconds (29.5M s) and _server_ttl_seconds (30.5M s) exist; kube-prometheus-stack already ships KubeClientCertificateExpiration, KubeletClientCertificateExpiration and KubeletServerCertificateExpiration at 7d warning / 1d critical (all inactive, health ok). Prometheus serviceMonitorSelector is release=prometheus-stack; no default-deny NetworkPolicy covers platform-system."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Tiers are bounded ranges (30d info, 14d warning, 7d warning, 1d critical with no lower bound) so one certificate fires one tier; 7d/1d severities mirror upstream. The 30d tier is a renewal-failure signal for leaf Certificates (renewBefore 720h); the root CA narwhal-root-ca is isCA with duration 87600h / renewBefore 8760h (measured live), so for it the 30d tier means renewal failed long ago, and CA certificates are excluded from the runbook's renew/delete procedure. The control-plane tiers cover only kubelet client/server TTL at 30d/14d, bounded at 7d so upstream rules take over; the apiserver client-cert histogram is not used (coarse buckets) and the API server serving, etcd, front-proxy and CA certificates are recorded as gaps with kubeadm certs check-expiration in the runbook. The ServiceMonitor renders (helm template of cert-manager v1.20.2) with release=prometheus-stack and honorLabels: true (the chart default false would overwrite the certificate namespace label with platform-system)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "New check, promtool cases and mutations, neighbouring alert checks, rule syntax, rendering, lint and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-cert-expiry-alerts.py --mutation-verify -> promtool: 20 R472 behaviour cases passed; PASS (41 mutations rejected, each for its specific reason); two rule mutations checked to fail promtool (implementation lane)",
+        "test:python3 scripts/test/lib/check-alert-runbook-links.py -> PASS 23/45 alerts link a runbook, 22 in BASELINE before merging main (implementation lane); after merging main with #120: 27/48, 21 in BASELINE (orchestrator)",
+        "test:helm template cert-manager v1.20.2 with the new values -> ServiceMonitor labelled release=prometheus-stack selecting the controller, webhook and cainjector services (implementation lane)",
+        "test:promtool check rules on the narwhal-alerts groups -> SUCCESS (implementation lane)",
+        "test:make lint -> yamllint 29 findings in gitops/apps+gitops/resources, identical to origin/main (29, none in changed hunks), shellcheck clean (fix lane measured 2026-12-09)",
+        "test:helm template cert-manager v1.20.2 with prometheus.servicemonitor.honorLabels=true -> ServiceMonitor honorLabels: true; live controller :9402 /metrics read-only: certificate series carry namespace but no job/instance/exported_namespace labels (fix lane)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Alerts, scrape config, runbook and pins are complete for the first slice. Not covered: live scraping after ArgoCD sync (unverified), firing on the live cluster, the 7d/1d control-plane tiers (owned by kube-prometheus-stack, not pinned here), API server serving/etcd/front-proxy/CA expiry metrics, CA rotation, certificate inventory and evidence export (rest of #107)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the first-slice scope; #107 stays open for inventory, CA rotation and evidence export."
+    }
+  ]
+}

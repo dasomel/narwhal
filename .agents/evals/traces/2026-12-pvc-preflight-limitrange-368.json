@@ -40,10 +40,10 @@
       "scope": "Portal storage suites, full portal vitest and typecheck, the RBAC-reading static checks and the platform chart render, the full static regression suite.",
       "evidence": [
         "test:pnpm vitest run src/app/api/storage src/lib/domain/storage -> 2 files, 281 tests passed (reviewer re-run)",
-        "test:portal full vitest -> 3912 passed; pnpm typecheck -> rc 0",
-        "test:check-portal-replicasets-rbac.py, check-portal-compliance-live-controls.py, check-portal-kisa-live-controls.py, check-portal-cis-test-records.py, check-portal-cert-renew-rbac.py, check-platform-manifest-hardening.py -> rc 0; helm template gitops/charts/narwhal-platform -> rc 0 with the limitranges rule rendered",
-        "test:make test on tree 78b832a1 -> passed 568 failed 0",
-        "lint:markdownlint-changed.py --base origin/main -> No markdownlint violations on added/modified active-documentation lines"
+        "test:portal full vitest -> 3912 passed (author lane); pnpm typecheck -> rc 0 (author lane and reviewer re-run)",
+        "test:check-portal-replicasets-rbac.py, check-portal-compliance-live-controls.py, check-portal-kisa-live-controls.py, check-portal-cis-test-records.py, check-portal-cert-renew-rbac.py, check-platform-manifest-hardening.py -> rc 0; helm template gitops/charts/narwhal-platform -> rc 0 with the limitranges rule rendered (reviewer re-run)",
+        "test:make test on tree 78b832a1 -> passed 568 failed 0 (orchestrator)",
+        "lint:markdownlint-changed.py --base origin/main -> No markdownlint violations on added/modified active-documentation lines (orchestrator)"
       ]
     },
     {

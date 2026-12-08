@@ -581,7 +581,11 @@ MUTATIONS = (
      'pass "OpenBao snapshot lastSuccessfulTime: ${OPENBAO_BACKUP_LAST_SUCCESS}"'),
     ("stale alert drops by (namespace, cronjob) labels", ALERTS,
      "max by (namespace, cronjob) (", "max("),
-    ("stale alert drops 26h threshold", ALERTS, "> 93600", "> 9360000"),
+    # Anchored to the OpenBao expr: a bare "> 93600" also matches CNPGBackupStale (#10),
+    # which sits earlier in the file, so replace(..., 1) mutated the wrong alert.
+    ("stale alert drops 26h threshold", ALERTS,
+     'kube_cronjob_status_last_successful_time{namespace="storage",cronjob="openbao-snapshot"}) > 93600',
+     'kube_cronjob_status_last_successful_time{namespace="storage",cronjob="openbao-snapshot"}) > 9360000'),
     ("stale alert drops last_successful_time > 0 guard", ALERTS,
      'and on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="storage",cronjob="openbao-snapshot"}) > 0)',
      ""),

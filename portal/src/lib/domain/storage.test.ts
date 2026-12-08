@@ -92,6 +92,28 @@ describe("PVC expansion", () => {
     })).toEqual({ verdict: "blocked", reasons: ["exceeds-quota-headroom"] })
   })
 
+  it("blocks only a request strictly above the LimitRange max (D-368-LIMITRANGE-DOMAIN)", () => {
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMaxBytes: "2147483648" })).toEqual({ verdict: "allowed", reasons: [] })
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMaxBytes: "2147483647" })).toEqual({
+      verdict: "blocked", reasons: ["exceeds-limit-range-max"],
+    })
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMaxBytes: null })).toEqual({ verdict: "allowed", reasons: [] })
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMaxBytes: "1e3" })).toEqual({
+      verdict: "needs-evidence", reasons: ["limit-range-evidence-missing"],
+    })
+  })
+
+  it("blocks only a request strictly below the LimitRange min; unparseable min is missing evidence", () => {
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMinBytes: "2147483648" })).toEqual({ verdict: "allowed", reasons: [] })
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMinBytes: "2147483649" })).toEqual({
+      verdict: "blocked", reasons: ["below-limit-range-min"],
+    })
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMinBytes: null })).toEqual({ verdict: "allowed", reasons: [] })
+    expect(evaluatePvcExpansion({ ...complete, limitRangeMinBytes: "1e3" })).toEqual({
+      verdict: "needs-evidence", reasons: ["limit-range-evidence-missing"],
+    })
+  })
+
   it.each(["1Gi", "0"])("blocks equal or shrinking capacity %s", (requestedBytes) => {
     expect(evaluatePvcExpansion({ ...complete, requestedBytes })).toEqual({
       verdict: "blocked", reasons: ["requested-not-larger"],

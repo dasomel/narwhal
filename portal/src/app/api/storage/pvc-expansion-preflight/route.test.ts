@@ -6,6 +6,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => ({
   getPersistentVolumeClaim: vi.fn(),
   getStorageClass: vi.fn(),
   getResourceQuotas: vi.fn(),
+  getLimitRanges: vi.fn(),
 }))
 vi.mock("@/lib/scope", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/scope")>(),
@@ -13,7 +14,7 @@ vi.mock("@/lib/scope", async (importOriginal) => ({
 }))
 
 const { requireRole } = await import("@/lib/auth")
-const { getPersistentVolumeClaim, getResourceQuotas, getStorageClass, K8sHttpError } = await import("@/lib/k8s-client")
+const { getLimitRanges, getPersistentVolumeClaim, getResourceQuotas, getStorageClass, K8sHttpError } = await import("@/lib/k8s-client")
 const { getEffectiveScope } = await import("@/lib/scope")
 const { POST } = await import("./route")
 const { DEFAULT_CLUSTER_ID } = await import("@/types/cluster")
@@ -129,7 +130,7 @@ describe("POST /api/storage/pvc-expansion-preflight", () => {
     expect(await res.json()).toEqual({
       verdict: "needs-evidence", reasons: ["class-unknown", "quota-evidence-missing"],
       namespace: input.namespace, pvc_name: input.pvc_name,
-      facts: { quota_headroom_bytes_text: null, current_bytes_text: "10Gi", storage_class_name: "standard", expansion_supported: null, phase: "Bound", resize_in_progress: false },
+      facts: { quota_headroom_bytes_text: null, limit_range_max_bytes_text: null, limit_range_min_bytes_text: null, current_bytes_text: "10Gi", storage_class_name: "standard", expansion_supported: null, phase: "Bound", resize_in_progress: false },
       evidence_gaps: ["storage-class", "quota", "limit-range"],
     })
     expect(getPersistentVolumeClaim).toHaveBeenCalledExactlyOnceWith(input.namespace, input.pvc_name)
@@ -441,4 +442,124 @@ describe("POST /api/storage/pvc-expansion-preflight", () => {
     for (const text of [secret, '"hard"', '"used"', '"items"', '"metadata"']) expect(JSON.stringify(result)).not.toContain(text)
   })
 
+})
+
+describe("LimitRange max.storage (D-368-LIMITRANGE)", () => {
+  const GI = (n: number) => String(n * 1024 ** 3)
+  function lr(...limits: unknown[]) { return { spec: { limits } } }
+  function pvcMax(storage: string) { return { type: "PersistentVolumeClaim", max: { storage } } }
+  function lrList(items: unknown[]) { return { kind: "LimitRangeList", items } }
+  async function withLimitRanges(value: unknown, failure?: unknown) {
+    vi.mocked(getStorageClass).mockResolvedValue({
+      kind: "StorageClass", metadata: { name: "standard" }, allowVolumeExpansion: true,
+    })
+    vi.mocked(getResourceQuotas).mockResolvedValue({
+      kind: "ResourceQuotaList", items: [{ status: { hard: { "requests.storage": "40Gi" }, used: { "requests.storage": "10Gi" } } }],
+    })
+    if (failure !== undefined) vi.mocked(getLimitRanges).mockRejectedValue(failure)
+    else vi.mocked(getLimitRanges).mockResolvedValue(value)
+    const res = await POST(request())
+    expect(res.status).toBe(200)
+    return res.json()
+  }
+
+  it("a satisfied max resolves the gap and allows the expansion", async () => {
+    const result = await withLimitRanges(lrList([lr(pvcMax("50Gi"))]))
+    expect(result).toMatchObject({
+      verdict: "allowed", reasons: [], evidence_gaps: [], facts: { limit_range_max_bytes_text: GI(50) },
+    })
+    expect(getLimitRanges).toHaveBeenCalledExactlyOnceWith(input.namespace)
+  })
+
+  it("requested above max blocks", async () => {
+    const result = await withLimitRanges(lrList([lr(pvcMax("15Gi"))]))
+    expect(result).toMatchObject({ verdict: "blocked", reasons: ["exceeds-limit-range-max"], evidence_gaps: [] })
+  })
+
+  it("requested equal to max is allowed", async () => {
+    expect(await withLimitRanges(lrList([lr(pvcMax("20Gi"))]))).toMatchObject({ verdict: "allowed" })
+  })
+
+  it("uses the strictest max across LimitRanges and entries, ignoring other types", async () => {
+    const result = await withLimitRanges(lrList([
+      lr(pvcMax("100Gi"), { type: "Container", max: { cpu: "1" } }), lr(pvcMax("15Gi"), pvcMax("30Gi")),
+      lr({ type: "PersistentVolumeClaim", min: { storage: "1Gi" } }),
+    ]))
+    expect(result).toMatchObject({ verdict: "blocked", reasons: ["exceeds-limit-range-max"], facts: { limit_range_max_bytes_text: GI(15) } })
+  })
+
+  it.each([[[]], [[lr({ type: "Container", max: { cpu: "1" } })]], [[lr({ type: "PersistentVolumeClaim" })]]])(
+    "a complete list without a PVC max is no LimitRange cap %j", async (items) => {
+      expect(await withLimitRanges(lrList(items))).toMatchObject({
+        verdict: "allowed", evidence_gaps: [], facts: { limit_range_max_bytes_text: null },
+      })
+    })
+
+  it.each([
+    [null], [{}], [[]], [{ kind: "Status", items: [] }], [{ kind: "LimitRangeList", items: {} }],
+    [{ ...lrList([lr(pvcMax("50Gi"))]), metadata: { continue: "next-page" } }],
+    [{ ...lrList([]), metadata: { continue: "" } }],
+    [lrList([null])], [lrList([{}])], [lrList([{ spec: { limits: {} } }])], [lrList([lr(null)])],
+    [lrList([lr(pvcMax("1e3"))])], [lrList([lr(pvcMax("-1Gi"))])], [lrList([lr(pvcMax("1m"))])],
+    [lrList([lr({ type: "PersistentVolumeClaim", max: { storage: 5 } })])],
+    [lrList([lr({ type: "PersistentVolumeClaim", max: [] })])],
+    [lrList([lr(pvcMax("50Gi")), lr(pvcMax("bogus"))])],
+  ])("unreadable, truncated or malformed list keeps the gap %j", async (value) => {
+    const result = await withLimitRanges(value)
+    expect(result.verdict).toBe("needs-evidence")
+    expect(result.evidence_gaps).toEqual(["limit-range"])
+    expect(result.facts.limit_range_max_bytes_text).toBeNull()
+  })
+
+  it.each([403, 404, 500, "throw"])("read failure %s keeps the gap without leaking", async (failure) => {
+    const result = await withLimitRanges(undefined, typeof failure === "number" ? new K8sHttpError(failure, "SECRET-LR") : new Error("SECRET-LR"))
+    expect(result).toMatchObject({ verdict: "needs-evidence", evidence_gaps: ["limit-range"] })
+    expect(JSON.stringify(result)).not.toContain("SECRET-LR")
+  })
+
+  it("a complete list of exactly 100 items without continue is evidence", async () => {
+    const items = Array.from({ length: 100 }, (_, i) => lr(pvcMax(`${50 + i}Gi`)))
+    expect(await withLimitRanges(lrList(items))).toMatchObject({
+      verdict: "allowed", evidence_gaps: [], facts: { limit_range_max_bytes_text: GI(50) },
+    })
+  })
+
+  function pvcMin(storage: string) { return { type: "PersistentVolumeClaim", min: { storage } } }
+
+  it("a min below or equal to the request is allowed and echoed", async () => {
+    expect(await withLimitRanges(lrList([lr(pvcMin("20Gi"))]))).toMatchObject({
+      verdict: "allowed", evidence_gaps: [], facts: { limit_range_min_bytes_text: GI(20) },
+    })
+  })
+
+  it("a request below min blocks even though it exceeds the current size", async () => {
+    expect(await withLimitRanges(lrList([lr(pvcMin("30Gi"))]))).toMatchObject({
+      verdict: "blocked", reasons: ["below-limit-range-min"], evidence_gaps: [], facts: { limit_range_min_bytes_text: GI(30) },
+    })
+  })
+
+  it("uses the largest min across LimitRanges and entries", async () => {
+    const result = await withLimitRanges(lrList([lr(pvcMin("5Gi"), pvcMin("25Gi")), lr(pvcMin("10Gi"))]))
+    expect(result).toMatchObject({ verdict: "blocked", reasons: ["below-limit-range-min"], facts: { limit_range_min_bytes_text: GI(25) } })
+  })
+
+  it.each([
+    [{ type: "PersistentVolumeClaim", min: { storage: "1e3" } }], [{ type: "PersistentVolumeClaim", min: { storage: 5 } }],
+    [{ type: "PersistentVolumeClaim", min: [] }],
+  ])("unreadable min keeps the gap %j", async (entry) => {
+    const result = await withLimitRanges(lrList([lr(entry)]))
+    expect(result).toMatchObject({ verdict: "needs-evidence", evidence_gaps: ["limit-range"] })
+    expect(result.facts.limit_range_min_bytes_text).toBeNull()
+  })
+
+  it("an unreadable entry next to an over-max entry stays unknown, not blocked", async () => {
+    const result = await withLimitRanges(lrList([lr(pvcMax("15Gi")), null]))
+    expect(result).toMatchObject({ verdict: "needs-evidence", evidence_gaps: ["limit-range"] })
+  })
+
+  it("does not leak LimitRange names or unrelated entries", async () => {
+    const secret = "SECRET-LIMITRANGE-NAME-551"
+    const result = await withLimitRanges(lrList([{ metadata: { name: secret }, ...lr(pvcMax("50Gi"), { type: "Container", max: { [secret]: "1" } }) }]))
+    expect(JSON.stringify(result)).not.toContain(secret)
+  })
 })

@@ -30,7 +30,8 @@ rules:
     verbs: [get, list]
   # D-LIVE-LIMITRANGES (owner-approved 2026-12-01, NSA 4.1 live control): Compliance > Frameworks lists
   # LimitRange objects per namespace to test "every namespace with pods has a LimitRange". Read-only get/list;
-  # without it the control stays not evaluated (rbac_not_granted), never pass. Remove with the live control.
+  # without it the control stays not evaluated (rbac_not_granted), never pass. Also read by the #368 PVC expansion
+  # preflight (LimitRange min/max.storage); remove only when both consumers are retired.
   - apiGroups: [""]
     resources: [limitranges]
     verbs: [get, list]

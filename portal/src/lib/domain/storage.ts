@@ -37,6 +37,10 @@ export interface PvcExpansionRequest {
   requestedBytes: string
   storageClass: StorageClassFacts | null
   quotaHeadroomBytes: string | null
+  /** D-368-LIMITRANGE-DOMAIN: strictest LimitRange PVC max.storage; null/absent = no known maximum (the caller tracks the evidence gap). */
+  limitRangeMaxBytes?: string | null
+  /** D-368-LIMITRANGE-MIN: strictest (largest) LimitRange PVC min.storage; same null/absent rule as the max. */
+  limitRangeMinBytes?: string | null
   boundPhase: "Bound" | string | null
   resizeInProgress: boolean | null
 }
@@ -46,11 +50,14 @@ export const PVC_EXPANSION_REASONS = [
   "requested-not-larger",
   "class-expansion-unsupported",
   "exceeds-quota-headroom",
+  "exceeds-limit-range-max",
+  "below-limit-range-min",
   "resize-in-progress",
   "not-bound",
   "current-unknown",
   "class-unknown",
   "quota-evidence-missing",
+  "limit-range-evidence-missing",
   "phase-unknown",
   "resize-state-unknown",
 ] as const
@@ -71,6 +78,8 @@ export function evaluatePvcExpansion(input: unknown): {
         requestedBytes: source.requestedBytes,
         currentBytes: source.currentBytes,
         quotaHeadroomBytes: source.quotaHeadroomBytes,
+        limitRangeMaxBytes: source.limitRangeMaxBytes,
+        limitRangeMinBytes: source.limitRangeMinBytes,
         boundPhase: source.boundPhase,
         resizeInProgress: source.resizeInProgress,
         expansion: storageClass !== null && typeof storageClass === "object"
@@ -83,6 +92,11 @@ export function evaluatePvcExpansion(input: unknown): {
   const requested = parseStorageQuantity(req.requestedBytes)
   const current = parseStorageQuantity(req.currentBytes)
   const headroom = parseStorageQuantity(req.quotaHeadroomBytes)
+  const limitRangeMax = parseStorageQuantity(req.limitRangeMaxBytes)
+  const limitRangeMin = parseStorageQuantity(req.limitRangeMinBytes)
+  // null/undefined = no bound; a present but unparseable value is missing evidence, never "no bound".
+  const limitRangeUnreadable = [req.limitRangeMaxBytes, req.limitRangeMinBytes].some(
+    (value) => value !== null && value !== undefined && parseStorageQuantity(value) === null)
   const reasons: PvcExpansionReason[] = []
   if (requested === null) reasons.push("requested-unparseable")
   if (requested !== null && current !== null && requested <= current) reasons.push("requested-not-larger")
@@ -90,12 +104,15 @@ export function evaluatePvcExpansion(input: unknown): {
   if (requested !== null && current !== null && headroom !== null && requested - current > headroom) {
     reasons.push("exceeds-quota-headroom")
   }
+  if (requested !== null && limitRangeMax !== null && requested > limitRangeMax) reasons.push("exceeds-limit-range-max")
+  if (requested !== null && limitRangeMin !== null && requested < limitRangeMin) reasons.push("below-limit-range-min")
   if (req.resizeInProgress === true) reasons.push("resize-in-progress")
   if (typeof req.boundPhase === "string" && req.boundPhase !== "Bound") reasons.push("not-bound")
   const blocked = reasons.length > 0
   if (current === null) reasons.push("current-unknown")
   if (req.expansion !== true && req.expansion !== false) reasons.push("class-unknown")
   if (headroom === null) reasons.push("quota-evidence-missing")
+  if (limitRangeUnreadable) reasons.push("limit-range-evidence-missing")
   if (typeof req.boundPhase !== "string") reasons.push("phase-unknown")
   if (req.resizeInProgress !== true && req.resizeInProgress !== false) reasons.push("resize-state-unknown")
   // D2: Collect all reasons before applying precedence; incomplete evidence costs availability. Relax only with an evidence contract.

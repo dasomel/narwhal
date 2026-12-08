@@ -264,6 +264,16 @@ export async function getResourceQuotas(namespace: string): Promise<unknown> {
   )
 }
 
+// D-368-LIMITRANGE-READ: bounded LimitRange GET only, same shape as
+// getResourceQuotas; a truncated list (metadata.continue) costs evidence at the
+// caller. RBAC: narwhal-portal-k8s.yaml (D-LIVE-LIMITRANGES) grants get/list.
+export async function getLimitRanges(namespace: string): Promise<unknown> {
+  return k8sFetch<unknown>(
+    `/api/v1/namespaces/${encodeURIComponent(namespace)}/limitranges?limit=100`,
+    { method: "GET" },
+  )
+}
+
 // --- Bounded/paginated list helper (portal#52) ---
 //
 // A plain k8sFetch("/api/v1/pods") on a large cluster returns every pod in one

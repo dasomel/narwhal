@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-upgrade-impact-analysis-47-20261208",
+  "task": "Add a stdlib offline upgrade impact analyzer (scripts/airgap/lib/analyze-upgrade-impact.py) that turns an upgrade candidate into a dependency graph, affected components/namespaces, compat status, #46 HA preflight class, disruption grade and separate upgradable / safe_to_upgrade verdicts as JSON/MD evidence (#47, D-47-LOCATION, D-47-NO-NEW-META, D-47-EVIDENCE, D-47-GRADE); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-upgrade-impact-analysis-47.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/upgrade-orchestration.md",
+      "schemas/upgrade-candidate-1.0.schema.json",
+      "scripts/airgap/lib/analyze-upgrade-impact.py",
+      "scripts/airgap/lib/analyze-upgrade-impact-mutations.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added a read-only analyzer under scripts/airgap/lib (beside mini_jsonschema and diff-upgrade-bundle), the narwhal.upgrade-candidate/1 input schema, R467 registration and docs. upgrade-waves.json, compatibility-matrix.json and the narwhal-apps Application templates are only read. Left untouched: bundle build/verify scripts, deployed manifests, the live cluster, research/evidence."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before this change no tool combined the upgrade-waves dependency graph, the compatibility matrix and the #46 ha_preflight classes for a candidate; upgrade-orchestration.md listed bundle-integrated impact analysis as not implemented, and no machine-readable breaking-change, CRD or storage-migration metadata existed in the repository."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The analyzer validates the candidate with mini_jsonschema (additionalProperties false), builds transitive upstream/downstream sets and a topological order from upgrade-waves.json, reads namespaces from Application destination.namespace (bootstrap components are unknown), maps istio-base/istiod/ztunnel to the matrix istio row, grades disruption high/medium/low/unknown from storage migration, breaking/API changes, ha-failover-but-allowlisted and a downstream threshold of 10, and reports upgradable separately from safe_to_upgrade, which is true only for an upgradable low-grade candidate with supported rollback and no unknown inputs. Output is deterministic JSON/MD to stdout or --out-dir."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Analyzer mutation harness, golden runs, waves model check, lint and docs checks.",
+      "evidence": [
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> PASS: 52 mutations rejected, 11 valid variants accepted (author lane, round 2)",
+        "test:golden istiod 1.30.0->1.30.1 k8s 1.35 with full metadata -> grade low, upgradable true, safe_to_upgrade true, compat in-range, ha enforced; openbao 2.2.0->2.2.1 -> grade high (ha-failover but allowlisted), safe_to_upgrade false (author lane)",
+        "test:python3 scripts/test/lib/check-upgrade-waves.py --mutation-verify -> PASS (author lane)",
+        "lint:make lint -> identical to origin/main baseline (8 existing yamllint findings); make validate OK; markdownlint-changed.py --base origin/main rc 0 (author lane)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "First slice of #47 is complete and verified offline. Not covered: Helm values/schema diff and CRD diff (need chart tgz), image/chart bundle linkage, automatic consumption of #45 results, live cluster state, VERSIONS.md parsing; candidate breaking/API/storage/rollback facts are operator claims the tool does not verify."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope; #47 stays open for the deferred analyses."
+    }
+  ]
+}

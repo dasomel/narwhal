@@ -68,6 +68,9 @@ def load_policy(policy_path: pathlib.Path | str = DEFAULT_POLICY_PATH) -> dict[s
             if not isinstance(v, str) or not v.strip():
                 raise PolicyError(f"review_exceptions[{idx}].{field} must be a non-empty string")
         key = (entry["kind"].strip(), entry["artifact"].strip())
+        # D22: a package exception is an exact name@version key; a versionless one would approve any version.
+        if key[0] == "package" and not re.fullmatch(r"[^@\s]+@[^@\s]+", key[1]):
+            raise PolicyError(f"review_exceptions[{idx}].artifact must be name@version for kind 'package': {key[1]!r}")
         if key in exceptions_by_key:
             raise PolicyError(f"duplicate review_exceptions entry for {key}")
         exceptions_by_key[key] = {k: str(v).strip() for k, v in entry.items()}

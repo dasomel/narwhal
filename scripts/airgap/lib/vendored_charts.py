@@ -80,10 +80,11 @@ def parse_chart_yaml(text: str) -> dict:
 def vendored_charts(repo_root: pathlib.Path) -> list[tuple[str, str]]:
     """Sorted (name, version) of every third-party chart vendored under gitops/.
 
-    Only the charts named in FIRST_PARTY_CHARTS are skipped (as roots); every nested subchart
-    and every other root chart is third-party. Raises ValueError when a chart is unreadable,
-    declares a dependency that is not vendored, ships a requirements.yaml (apiVersion v1
-    dependencies are not parsed) or holds a charts/*.tgz that is not a declared dependency.
+    Only gitops/charts/<name> with name in FIRST_PARTY_CHARTS is left out of the result (D22);
+    every chart, first-party included, is checked. Every nested subchart and every other chart
+    is third-party. Raises ValueError when a chart is unreadable, declares a dependency that
+    is not vendored, ships a requirements.yaml (apiVersion v1 dependencies are not parsed) or
+    holds any charts/*.tgz (vendored dependencies are directories).
     """
     found: set[tuple[str, str]] = set()
     for path in sorted((repo_root / "gitops").rglob("Chart.yaml")):
@@ -93,18 +94,17 @@ def vendored_charts(repo_root: pathlib.Path) -> list[tuple[str, str]]:
             raise ValueError(f"{path}: {exc}") from exc
         if not info["name"] or not info["version"]:
             raise ValueError(f"{path}: Chart.yaml without name/version")
-        parent = path.parent.parent
-        nested = parent.name == "charts" and (parent.parent / "Chart.yaml").is_file()
-        if not nested and info["name"] in FIRST_PARTY_CHARTS:
-            continue
+        # D22: first-party is decided by location (gitops/charts/<name>, directory name == chart
+        # name), not by the Chart.yaml name, and still passes every check below; only its own
+        # (name, version) stays out of the result.
+        first_party = path.parent == repo_root / "gitops" / "charts" / info["name"] and info["name"] in FIRST_PARTY_CHARTS
         if (path.parent / "requirements.yaml").exists():
             raise ValueError(f"{path.parent}: requirements.yaml dependencies are not supported (use Chart.yaml v2)")
-        declared = {dep.get("name") for dep in info["dependencies"]}
         for dep in info["dependencies"]:
             if not dep.get("name") or not (path.parent / "charts" / dep["name"] / "Chart.yaml").is_file():
                 raise ValueError(f"{path}: dependency {dep.get('name')!r} is not vendored under charts/")
         for tgz in sorted((path.parent / "charts").glob("*.tgz")):
-            if not any(tgz.name.startswith(f"{name}-") for name in declared):
-                raise ValueError(f"{tgz}: packaged subchart is not a declared dependency of {info['name']}")
-        found.add((info["name"], info["version"]))
+            raise ValueError(f"{tgz}: packaged subchart is not allowed (vendor dependencies as directories under charts/)")
+        if not first_party:
+            found.add((info["name"], info["version"]))
     return sorted(found)

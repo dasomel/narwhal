@@ -290,6 +290,12 @@
       "chartVersion": null
     },
     {
+      "component": "Valkey (portal)",
+      "section": "IDP Portal",
+      "version": "8.1.12",
+      "chartVersion": null
+    },
+    {
       "component": "Headlamp",
       "section": "Dashboard",
       "version": "0.46.0",

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-sbom-copyright-manifest-links-953-20261209",
+  "task": "Fail the SBOM gate closed on a symlinked or non-directory apt/copyright (builder and verifier) and on a symlinked or non-regular manifest.txt (verifier), and correct the D27 and lessons-log text about what the verifier already rejected (Refs #953, D-953-FLAT-INVENTORY). Nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-sbom-copyright-manifest-links-953.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/airgap/lib/build_sbom.py",
+      "scripts/airgap/lib/verify-sbom-evidence.py",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed deb_components and image_components in build_sbom.py (apt/copyright goes through _bundle_dir, manifest.txt through _require_regular) and _verify_bundle_inventory in verify-sbom-evidence.py (bundle_subdir on apt/copyright; manifest.txt checked with is_symlink() before is_file()); added CopyrightAndManifestLinkTests, corrected D27 and the #998 lessons-log row, added a lessons row and both changelogs. Left untouched: collect-deb-copyright.sh (it writes .copyright-link text files, not symlinks), license-evidence re-verification in the verifier (the builder's license results are recorded in the SBOM, sbom-evidence.json pins its checksum, the copyright text is not hashed: follow-up candidate), 08-generate-sbom.sh (existence check only, the builder is the guard), recursive inventory, live clusters."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "is_dir() follows symlinks, so a linked apt/copyright was read from outside the bundle by the builder; the verifier never looked at it, and manifest.txt used is_file() only. Reproduced by the new tests with each guard removed."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Builder raises SbomInputError for a symlinked or non-directory apt/copyright (a missing one keeps its existing error when debs are present); verifier appends an error for the same and for a symlinked or non-regular manifest.txt. Clean bundles (including a .copyright-link text file) produce byte-identical SBOM, SPDX, evidence and checksums versus an origin/main git archive build of the same fixture, and the same verifier result."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "CopyrightAndManifestLinkTests (5), scripts/airgap/tests suite (206), make validate.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/airgap/tests -> 206 passed",
+        "test:each of the three new guards replaced by `if False:` or the old is_dir() check fails its own tests (builder 2, verifier copyright 1, verifier manifest 1); files restored, cmp identical to the pre-experiment copies"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Fix and tests within scope. Not covered: full make test (run by the orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope pending independent review."
+    }
+  ]
+}

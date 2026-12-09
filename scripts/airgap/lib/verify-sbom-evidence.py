@@ -125,8 +125,9 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
     """
     errors: list[str] = []
     manifest_txt = bundle_dir / "manifest.txt"
-    if not manifest_txt.is_file():
-        return [f"Bundle manifest.txt missing: {manifest_txt}"]
+    # D-953-FLAT-INVENTORY: is_symlink() first; is_file() follows a link to a manifest outside the bundle.
+    if manifest_txt.is_symlink() or not manifest_txt.is_file():
+        return [f"Bundle manifest.txt missing or not a regular file: {manifest_txt}"]
 
     inv_digests: dict[str, str] = {}
     inv_path = bundle_dir / "images.digests.json"
@@ -212,6 +213,11 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
             expect(("library", m.group("name") if m else stem, m.group("version") if m else "unknown"), tgz, f"chart {tgz.name}", "pkg:helm/")
     apt_dir = bundle_subdir("apt")
     if apt_dir is not None:
+        # The verifier does not re-read license evidence: the builder's license results are recorded in the
+        # SBOM and sbom-evidence.json pins that SBOM's checksum; the copyright text itself is not hashed
+        # (follow-up candidate). The builder rejects a linked apt/copyright only when debs exist; the
+        # verifier always checks, so a bundle without debs is rejected here too.
+        bundle_subdir("apt/copyright")
         for deb in sorted(apt_dir.glob("*.deb")):
             if not regular(deb, f"apt/{deb.name}"):
                 continue

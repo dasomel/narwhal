@@ -3724,7 +3724,7 @@ PYEOF'
   check R439 "Control-plane static Pods read-only root filesystem (4 kubeadm patches, ops helper render/ctr/crictl health, kube-vip init/join generators with only the read-only kubeconfig mount)" \
     python3 scripts/test/lib/check-control-plane-readonly-rootfs.py --mutation-verify
   # R445 (#164): CI tool lockfiles (.github/tools/markdownlint/package-lock.json and .github/requirements/research-evidence.txt) enforce 7-day cooling window in lint.yml.
-  check R445 "CI tool lockfiles enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 10 mutations rejected (#164)" \
+  check R445 "CI tool lockfiles and pinned CI binaries (GitHub releases) enforce 7-day cooling window on delta updates via lint.yml ci-deps-cooling; 43 mutations rejected (#164)" \
     python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify
   # R460 (#164): CI installs shellcheck as a pinned release binary verified by sha256 (no apt, no unverified download).
   check R460 "CI shellcheck is a pinned release binary with sha256 verified before extraction, installed version asserted, no apt/aptitude/dpkg/snap install in workflows; 19 mutations rejected (#164)" \

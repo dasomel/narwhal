@@ -100,6 +100,26 @@ keycloak_admin_secret() {
   esac
 }
 
+# kc_exec_pw <password> <kcadm args...>: D-KC-ADMIN-ARGV (#1005). Run kcadm in the Keycloak pod without
+# the password on any argv (host `ps`, container /proc/<pid>/cmdline). The password goes over
+# `kubectl exec -i` stdin, the container shell reads it into KC_CLI_PASSWORD and exec's kcadm, which
+# (26.x `config credentials`) logs in with it when --password is omitted (a bare stdin pipe fails with
+# "Console is not active"; `set-password` takes KC_CLI_PASSWORD as the new password). Cost: the kcadm
+# process environment (/proc/<pid>/environ, same uid only) holds it. Needs KUBECONFIG set by the caller.
+kc_exec_pw() {
+  local pw="$1"
+  shift
+  # With an empty password kcadm would still run, receive KC_CLI_PASSWORD="" and fail to authenticate;
+  # refuse it here so the failure is explicit and no kubectl exec is spent (callers' retry loops treat
+  # rc 1 like any failed login).
+  if [ -z "${pw}" ]; then
+    echo "kc_exec_pw: empty password" >&2
+    return 1
+  fi
+  printf '%s\n' "${pw}" | kubectl exec -i -n iam keycloak-0 -c keycloak -- \
+    sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"
+}
+
 # --- SeaweedFS S3 identities (D-s3auth, 2026-10-16) ---------------------------------------
 # One identity per client (loki, tempo, velero, cnpg), each scoped to its own bucket. The four
 # client Secrets are the single source of truth; storage/seaweedfs-s3-config (the server JSON,

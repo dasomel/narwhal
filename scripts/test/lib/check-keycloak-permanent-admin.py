@@ -8,7 +8,7 @@ Static contract for scripts/cluster/11-1-keycloak-admin.sh and its consumers:
     never when the two usernames are equal;
   - 11-1 is in the Phase 2 critical list AND in the execution loop (the loop is what runs scripts), after
     11-keycloak.sh and before 11-2;
-  - the password never reaches argv in 11-1 (stdin manifest for the Secret, KC_CLI_PASSWORD via stdin for kcadm);
+  - the password never reaches argv in 11-1 (stdin manifest for the Secret, KC_CLI_PASSWORD via stdin for kcadm through lib.sh kc_exec_pw, R477);
   - kc_login (D-1000-KCADM-HOME, #1000) keeps kcadm's last error line on failure, never the password, and
     keeps kcadm's exit code (run against a stub kc_exec_pw);
   - every kcadm consumer picks the Secret through keycloak_admin_secret / the keycloak-admin check
@@ -128,8 +128,9 @@ def check(src):
         errs.append("11-1 passes a password flag on the command line")
     if "--from-literal" in code:
         errs.append("11-1 builds a Secret with --from-literal (password on kubectl argv)")
-    if "KC_CLI_PASSWORD" not in code or "kubectl exec -i" not in code:
-        errs.append("11-1 must pass the kcadm password via stdin into KC_CLI_PASSWORD")
+    # kc_exec_pw lives in lib.sh since #1005 (shared with 11-2/11-3/13-2; R477 pins its body and stub-runs it).
+    if "kc_exec_pw" not in code or "KC_CLI_PASSWORD" not in src[LIB] or "kubectl exec -i" not in src[LIB]:
+        errs.append("11-1 must pass the kcadm password via stdin into KC_CLI_PASSWORD (lib.sh kc_exec_pw)")
     if "keycloak_admin_secret()" not in src[LIB] or "keycloak-initial-admin" not in src[LIB] or "keycloak-admin" not in src[LIB]:
         errs.append("lib.sh keycloak_admin_secret missing")
     for f in LIB_CONSUMERS:

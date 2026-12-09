@@ -80,6 +80,39 @@ Evidence record 최소 필드 (**PROPOSED**): `timestamp`, `cluster`, `git commi
 - selector 및 dashboard 하위 chart 비활성 상태: `gitops/charts/kubernetes-dashboard/values.yaml`; ingress-nginx 기본값/템플릿은 현재 배포 설정 근거가 아니다.
 - 이 문서는 #107 인증서 수명주기, #117 waiver, #42/#125 evidence와 연결하는 운영 계약을 제안하지만 해당 issue의 구현/승인 워크플로를 검증하지 않았다. API server latency SLO, automated selector drift gate, admission evidence pipeline, offline deterministic replay는 모두 현재 구현으로 확인되지 않은 제안이다.
 
+## 7. Admission webhook 알림 대응
+
+PrometheusRule 그룹 `admission-webhooks`(`gitops/resources/prometheus-alerts.yaml`, R473)가 kube-apiserver 쪽 `apiserver_admission_webhook_*` 지표로 호출 실패, fail-open, 지연을 알린다. 백엔드 메트릭이 아니라 apiserver가 본 결과라 webhook Pod가 완전히 죽어도 보인다. 정책 위반 거부는 정상 동작이므로 세지 않는다(`error_type="no_error"`, 예: Kyverno `validate.kyverno.svc-fail` CREATE 400). webhook 호출 실패는 `error_type="calling_webhook_error"`(예: `mutate.kyverno.svc-fail` UPDATE 503)이다. 임계값 근거는 `prometheus-alerts.yaml`의 D-143-* 주석에 있다. 임계는 초기값이며 fault injection으로 검증하지 않았다.
+
+공통 첫 단계:
+
+1. 알림 라벨 `name`이 가리키는 webhook 항목을 찾는다: `kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o yaml`에서 `webhooks[].name`이 일치하는 항목의 `clientConfig.service`, `failurePolicy`, `timeoutSeconds`, `namespaceSelector`를 확인한다.
+2. 그 Service의 백엔드를 확인한다: `kubectl -n <namespace> get endpointslices -l kubernetes.io/service-name=<service>`로 Ready 주소가 있는지, 해당 Pod의 `Ready`/재시작/로그, 호스트 부하(단일 토폴로지는 replica가 1개라 재시작 동안 전부 불가)를 본다.
+3. TLS면 `caBundle`과 serving 인증서(발급자, SAN, 만료)가 이 문서 3절 기준과 맞는지 본다.
+
+### AdmissionWebhookCallFailing (warning), AdmissionWebhookUnavailable (critical)
+
+`calling_webhook_error`로 `failurePolicy: Fail` webhook을 호출하지 못해 요청이 거부되는 상태다(`apiserver_internal_error`는 Ignore webhook에서도 거부로 집계될 수 있으니 `name`의 `failurePolicy`를 먼저 확인한다; 10분에 3건 이상이 5분 지속이면 warning, 호출의 절반 넘게가 10분 지속이면 critical). 매칭되는 리소스의 생성/수정이 막힌다. Kyverno이면 파드 생성이 막히고, 막힌 대상에는 Kyverno 자체 복구도 포함될 수 있다.
+
+- 위 공통 단계로 백엔드 endpoint와 Pod를 복구하는 것이 1순위다. 복구 후 알림이 5-10분 안에 해소되는지 본다.
+- 자기 잠금(R235 계열): webhook 백엔드의 Pod 생성/재시작이 그 webhook 자체의 `namespaceSelector` 범위 안에 있으면 백엔드를 되살리는 요청도 같은 webhook이 막는다. Kyverno의 `config.webhooks.namespaceSelector`가 `kube-system`/`istio-system`/`platform-system`을 제외하는 것이 이 잠금을 피하는 장치이므로, selector를 넓히거나 이 네임스페이스에 NetworkPolicy/Ambient 정책을 추가하는 변경은 먼저 이 알림 시나리오로 영향을 평가한다(`docs/common/lessons-log.md`의 2026-09-28 Ambient allow-hbone Kyverno webhook 장애 행 참고).
+- 응급 수단으로 `failurePolicy`를 `Ignore`로 바꾸거나 webhook configuration을 삭제하는 것은 정책 강제를 끄는 보안 경계 변경이다. 루틴 대응이 아니며 소유자 승인(2절의 예외 기록, #117)을 받은 응급 조치로만 한다. 적용했다면 기간을 기록하고 복구 뒤 원래 값으로 되돌려 재검증(4절 `RECOVERING`)한다. 이 알림을 끄기 위해 바꾸지 않는다.
+
+### AdmissionWebhookFailOpen (warning)
+
+`failurePolicy: Ignore` webhook을 호출하지 못해 apiserver가 결과 없이 요청을 통과시켰다(`apiserver_admission_webhook_fail_open_count` 증가). 쓰기는 막히지 않지만 그 시간 동안 해당 webhook의 정책/주입이 적용되지 않은 리소스가 저장됐을 수 있다. 이 카운터는 Ignore 항목에서만 오르므로 `name`이 Fail 항목(예: `*.kyverno.svc-fail`)이면 라벨이 아니라 설정을 의심해 `failurePolicy`가 의도와 달라졌는지 본다.
+
+- 공통 단계로 백엔드를 복구한다. 이후 무엇이 우회됐는지 평가한다. 라이브(2026-12-09 vagrant-narwhal)의 Ignore webhook은 `kyverno-cleanup-controller.platform-system.svc`(TTL 정리), `monitor-webhooks.kyverno.svc`(Kyverno 헬스 heartbeat), `vault.hashicorp.com`(OpenBao 주입), `prometheusrulemutate`/`prometheusrulevalidate`/`alertmanagerconfigsvalidate.monitoring.coreos.com`(Prometheus Operator)이다. OpenBao 주입이나 Prometheus 규칙 검증처럼 우회가 의미 있는 항목이면 알림 시간대에 생성된 대상 리소스를 재검토(주입이 빠진 Pod 재시작, PrometheusRule 재적용)한다.
+- `monitor-webhooks.kyverno.svc`는 Kyverno가 자기 webhook 상태를 보려고 계속 호출하는 Ignore heartbeat(약 0.1 req/s)라, Kyverno 재시작/롤아웃 동안 fail-open이 한 번 울리는 것은 예상되는 노이즈다(재시작을 일으켜 측정하지는 않았다). 이 이름 하나만 울리고 Kyverno 재시작이 알려진 때라면 정책 우회로 보지 않고 Kyverno Ready 복귀로 확인한다. 반복되면 제외(`name!=`)할지 측정으로 정한다.
+- 이 알림은 한 번만 울리고 10분 뒤 사라지므로 해소는 복구 증거가 아니다. 백엔드 Ready와 합성 admission 요청으로 확인한다.
+
+### AdmissionWebhookLatencyHigh (warning)
+
+webhook의 p99 지연이 10분 이상 2.5초를 넘었다. 가장 짧은 timeout이 5초(Kyverno 5-10초, Chaos Mesh 5초)이므로 timeout 직전이며, 계속되면 위 호출 실패 알림으로 이어진다. 이 값은 `admission_duration_seconds` 버킷 경계(2.5초)에 맞춘 것이지 timeout의 정확한 80%가 아니다(버킷에 4초가 없다).
+
+- 공통 단계에 더해 백엔드 CPU/메모리 압력, 단일 replica 재시작, 호스트 IO(etcd 지연 등), 정책 수와 대상 리소스 규모(Kyverno 정책 평가, background scan)를 본다.
+- 트래픽이 0.02 req/s 이하인 webhook(cert-manager, Istio, CNPG 등)은 평가되지 않는다. 실측 Kyverno Fail webhook은 mutate 약 0.04-0.05, validate 약 0.06-0.08 req/s라 평가된다. 평가되지 않는 webhook의 장애는 호출 실패/fail-open 알림이 커버한다.
+
 ## YAML resource identity inventory (#143)
 
 The offline webhook settings guard includes quoted webhook `kind` scalars and

@@ -176,7 +176,7 @@ def behavior(text: str) -> None:
 
 SF = "            summary: \"CoreDNS SERVFAIL"
 MUTATIONS: list[tuple[str, str, str, str]] = [
-    ("servfail threshold loosened", "alerts", "[5m])) > 0.05", "[5m])) > 0.5"),
+    ("servfail threshold loosened", "alerts", "total[5m])) > 0.05", "total[5m])) > 0.5"),
     ("servfail rcode changed", "alerts", 'rcode="SERVFAIL"}[5m])', 'rcode="NXDOMAIN"}[5m])'),
     ("servfail rcode matcher removed", "alerts", '{rcode="SERVFAIL"}', ""),
     ("servfail traffic guard removed", "alerts", "> 0.05\n            and\n            sum(rate(coredns_dns_responses_total[5m])) > 0.1\n", "> 0.05\n"),

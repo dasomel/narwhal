@@ -875,3 +875,107 @@ spec:
               확인하지 않습니다(loki.write 실패는 별도로 확인하세요).
               alloy-logs 파드/PodMonitor(monitoring/alloy-logs)와 apiserver 감사 로그 파일을 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditlogingeststalled-대응
+
+    # -------------------------------------------------------------------------
+    # admission-webhooks (#143, D-143-WEBHOOK-ALERTS, D-143-ERROR-TYPE, D-143-FIRST-SAMPLE, D-143-LATENCY-BOUND):
+    # kube-apiserver 쪽에서 본 admission webhook 호출 실패/fail-open/지연. 백엔드(Kyverno 등) 메트릭이 아니라
+    # apiserver_admission_webhook_* 이므로 webhook이 아예 죽어도 보인다. 지표: Kubernetes metrics reference
+    # https://kubernetes.io/docs/reference/instrumentation/metrics/ (rejection_count/fail_open_count/request_total
+    # 은 ALPHA, admission_duration_seconds는 STABLE; 라벨은 vagrant-narwhal v1.35.7 Prometheus에서 확인, 2026-12-09).
+    #
+    # D-143-ERROR-TYPE: 정책 거부와 webhook 장애를 error_type으로 가른다. 라이브 실측: Kyverno 정책 거부는
+    # error_type="no_error" rejection_code=400 (validate.kyverno.svc-fail CREATE), webhook 호출 실패는
+    # error_type="calling_webhook_error" rejection_code=503 (mutate.kyverno.svc-fail UPDATE). 그래서 장애 알림은
+    # calling_webhook_error|apiserver_internal_error만 센다(정책 거부는 제외; 거부는 정상 동작이다).
+    # failurePolicy=Ignore webhook의 호출 실패는 거부가 아니므로 rejection_count에 들어가지 않고
+    # fail_open_count로만 보인다. 따라서 CallFailing/Unavailable은 "Fail webhook이 쓰기를 막는 중"을 뜻한다.
+    # D-143-FIRST-SAMPLE: counter 시계열은 첫 증가 때 생기므로 increase()/rate()는 그 첫 이벤트를 놓친다. 장애 알림은
+    # 지속(여러 건)을 요구하므로 영향이 없고, 단발 이벤트인 FailOpen만 "10분 전 이전 값과 비교" 분기를 더한다. 비교 기준은
+    # 10분 창 직전의 마지막 값(last_over_time([1h] offset 10m))이며 apiserver 인스턴스별 시계열 단위(sum 이전)로 비교해
+    # HA에서 한 apiserver의 기존 시계열이 다른 apiserver의 첫 fail-open을 가리지 않는다. 10분 전 이전 값이 없으면(새 시계열)
+    # 알리고, 그 값보다 작아졌으면(카운터 reset = apiserver 재시작 뒤 새 fail-open) 알린다. up 가드는 쓰지 않는다: 30초 scrape에서
+    # 14샘플은 7분이라 8분 scrape 공백이나 2분 apiserver scrape 실패(stale marker)에도 오탐했다(리뷰 실측 P1/P1b/P5).
+    # 비용: 1시간보다 긴 공백(약 70분 초과) 뒤 재등장한 기존 시계열과, apiserver instance 라벨 변경(IP 교체) 뒤의 기존
+    # name은 한 번 오탐한다. apiserver 재시작 후 약 70분 동안은 재시작 전 값 이하인 첫 fail-open을 놓친다(예: 1 -> 재시작 ->
+    # 30분 뒤 1; 그 뒤의 증가는 increase 분기가 잡는다; 개선은 process_start_time_seconds 결합, 후속). 첫 fail-open이 Prometheus 시작
+    # 직후여도 알린다. 라이브 확인: up{job="apiserver"}와 apiserver_*의 instance 라벨이 같다(192.168.56.10:6443).
+    # D-143-LATENCY-BOUND: 가장 짧은 webhook timeout은 5초(Kyverno 5-10s, Chaos Mesh 5s). admission_duration_seconds
+    # 버킷은 ...,0.5,1,2.5,10,25 라 4초(80%)는 해상도가 없고 histogram_quantile이 2.5-10 사이를 선형 보간해 틀린다.
+    # 그래서 임계는 버킷 경계 2.5초(5초 timeout의 50%)로 두고, 이 값 초과가 지속되면 timeout 직전이라고 본다.
+    # 비용/탈출구: 임계(3건, 50%, 2.5초, 트래픽 0.02 req/s)는 실측 기준선(오류 0, p99 5-25ms; Fail webhook인 Kyverno mutate
+    # 약 0.04-0.05, validate 약 0.06-0.08 req/s; monitor-webhooks 0.1은 Ignore heartbeat)에 대한 초기값이다. 지연 트래픽 가드는
+    # 주요 Kyverno Fail webhook(약 0.04 req/s 이상)이 평가되도록 0.02로 두었다. 이보다 한가한 webhook(cert-manager, Istio,
+    # CNPG 약 0 req/s, vault 약 0.015-0.024)은 지연 알림이 평가되지 않고 호출 실패/fail-open 알림이 커버한다.
+    # 기준선 이후 오탐/미탐이 있으면 임계만 조정하고 failurePolicy는 알림 때문에 바꾸지 않는다(D-143 긴급 변경은 소유자 승인).
+    # -------------------------------------------------------------------------
+    - name: admission-webhooks
+      rules:
+        - alert: AdmissionWebhookCallFailing
+          expr: |
+            sum by (name, type) (increase(apiserver_admission_webhook_rejection_count{error_type=~"calling_webhook_error|apiserver_internal_error"}[10m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Admission webhook 호출 실패: {{ $labels.name }}"
+            description: >-
+              kube-apiserver가 admission webhook {{ $labels.name }}({{ $labels.type }})를 호출하지 못해(타임아웃/연결/TLS)
+              10분 동안 3건 이상 요청이 거부됐고 5분 이상 지속됩니다. calling_webhook_error는 failurePolicy=Fail webhook이라는 뜻이라
+              매칭되는 리소스의 쓰기가 막힙니다(apiserver_internal_error는 Ignore webhook에서도 거부될 수 있어 설정을 확인하세요).
+              정책 위반 거부(error_type=no_error)는 세지 않습니다. 최근 10분 실패 건수: {{ $value }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/admission-webhook-continuity.md#7-admission-webhook-알림-대응
+
+        - alert: AdmissionWebhookUnavailable
+          expr: |
+            sum by (name, type) (rate(apiserver_admission_webhook_rejection_count{error_type=~"calling_webhook_error|apiserver_internal_error"}[5m]))
+              / sum by (name, type) (rate(apiserver_admission_webhook_request_total[5m])) > 0.5
+            and
+            sum by (name, type) (increase(apiserver_admission_webhook_rejection_count{error_type=~"calling_webhook_error|apiserver_internal_error"}[5m])) >= 3
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Admission webhook 사실상 중단: {{ $labels.name }}"
+            description: >-
+              admission webhook {{ $labels.name }}({{ $labels.type }}) 호출의 절반 넘게가 10분 이상 호출 실패(error_type
+              calling_webhook_error/apiserver_internal_error)로 끝나고 있습니다. failurePolicy=Fail이면 해당 리소스를 만들거나 바꾸는
+              요청이 계속 거부되며(calling_webhook_error는 Fail webhook, apiserver_internal_error는 Ignore webhook에서도 나므로 설정 확인),
+              백엔드가 Kyverno이면 파드 생성이 막힙니다. 최근 5분 실패 비율: {{ $value | humanizePercentage }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/admission-webhook-continuity.md#7-admission-webhook-알림-대응
+
+        # 단발 이벤트라 for 없음. 첫 증가로 막 생긴 시계열(increase 불가)과 reset 뒤 값은 instance별로 10분 전
+        # 마지막 값과 비교해 잡는다(D-143-FIRST-SAMPLE).
+        - alert: AdmissionWebhookFailOpen
+          expr: |
+            sum by (name, type) (increase(apiserver_admission_webhook_fail_open_count[10m])) > 0
+            or
+            sum by (name, type) (
+              (apiserver_admission_webhook_fail_open_count unless last_over_time(apiserver_admission_webhook_fail_open_count[1h] offset 10m))
+              or
+              (apiserver_admission_webhook_fail_open_count < last_over_time(apiserver_admission_webhook_fail_open_count[1h] offset 10m))
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "Admission webhook fail-open: {{ $labels.name }}"
+            description: >-
+              failurePolicy=Ignore인 admission webhook {{ $labels.name }}({{ $labels.type }})를 호출하지 못해 kube-apiserver가
+              결과 없이 요청을 통과시켰습니다(최근 10분). 그 시간 동안 해당 webhook의 정책/주입(예: Kyverno 정책, OpenBao 주입)이
+              적용되지 않은 리소스가 저장됐을 수 있습니다.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/admission-webhook-continuity.md#7-admission-webhook-알림-대응
+
+        - alert: AdmissionWebhookLatencyHigh
+          expr: |
+            histogram_quantile(0.99, sum by (le, name, type) (rate(apiserver_admission_webhook_admission_duration_seconds_bucket[5m]))) > 2.5
+            and on (name, type)
+            sum by (name, type) (rate(apiserver_admission_webhook_admission_duration_seconds_count[5m])) > 0.02
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Admission webhook 지연 p99 높음: {{ $labels.name }}"
+            description: >-
+              admission webhook {{ $labels.name }}({{ $labels.type }})의 p99 지연이 10분 이상 2.5초를 초과합니다(0.02 req/s 초과일
+              때만 평가). 가장 짧은 webhook timeout은 5초이므로 timeout 직전이며, 이대로면 호출 실패 알림으로 이어집니다.
+              현재값: {{ $value | humanizeDuration }}
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/admission-webhook-continuity.md#7-admission-webhook-알림-대응

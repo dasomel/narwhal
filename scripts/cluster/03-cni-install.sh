@@ -220,8 +220,11 @@ case "${CNI_PLUGIN}" in
     kubectl rollout status deployment/cilium-operator -n kube-system --timeout=120s \
       || echo "WARN: cilium-operator rollout status timed out; Phase-2 gate will retry"
 
-    # Wait for core Cilium components (not hubble - it needs worker nodes)
-    cilium status --wait --wait-duration 120s
+    # Wait for core Cilium components (not hubble - it needs worker nodes).
+    # D-1001-CILIUM-WAIT: one 120 s wait is shorter than a cold image pull on a slow link (measured:
+    # Cilium became Running minutes after the timeout), and the failure stopped every later Phase 1
+    # provisioner. retry() bounds it at 5 x 120 s + 4 x 15 s (~11 min) and still fails closed.
+    retry cilium status --wait --wait-duration 120s
     if [ "${cilium_preexisting}" = true ]; then
       # Existing clusters only get the WARN from install_cilium; failing here would make
       # every re-run of this script fatal on a pool that cannot be changed in place.

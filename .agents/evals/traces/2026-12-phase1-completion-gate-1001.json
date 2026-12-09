@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-phase1-completion-gate-1001-20261210",
+  "task": "Gate Phase 2 in scripts/up.sh on a Phase 1 completion marker written by the last Phase 1 provisioner of every node role, re-provision Ready nodes that lack it within the existing MAX_ATTEMPTS loop, fail closed naming the nodes and marker, and bound the cilium status wait in 03-cni-install.sh (Refs #1001, D-1001-PHASE1-MARKER, D-1001-CILIUM-WAIT). Nothing applied live; no VM touched.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-phase1-completion-gate-1001.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "Vagrantfile",
+      "docs/common/lessons-log.md",
+      "docs/vagrant/operations.md",
+      "scripts/cluster/03-cni-install.sh",
+      "scripts/common/07-phase1-marker.sh",
+      "scripts/test/lib/check-phase1-completion-gate.py",
+      "scripts/test/regression-check-kakao.sh",
+      "scripts/up.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed Vagrantfile (07-phase1-marker.sh clear first and set last in the master and worker provisioner chains), new scripts/common/07-phase1-marker.sh, scripts/up.sh (PHASE1_MARKER, node_phase1_complete, phase1_missing_nodes, reprovision_running_vm extracted from the running branch, Ready-without-marker re-provision, Phase 2 gated on an empty missing list, fail-closed final error), 03-cni-install.sh (retry around cilium status --wait), R476 check, operations.md section 18, lessons row, both changelogs. Left untouched: 06-phase2-start.sh and phase2-complete handling, the Kakao path (no Vagrant), Phase 2 retry loop, kubelet/Cilium install logic, any live VM or the 192.168.56.10 rehearsal."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Issue #1001 measured case read from the code: up.sh skipped any Ready node and started Phase 2 when ready_count == EXPECTED_NODES, with no record that 04-addons.sh/05-nfs-quota-agent.sh had run; 03-cni-install.sh used a single 120 s cilium status --wait. R476 reproduces the gate against a fake vagrant: master-1 without the marker is reported missing, an unreachable guest counts as missing."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Marker chain per role (master-1 ends 05-nfs-quota-agent.sh, master-2+ ends 10-dnsmasq.sh, worker ends 10-worker-dns.sh, then set; every chain starts with clear). up.sh reads a three-state marker (present/absent/unreachable): only a Ready node whose SSH answered with the marker absent is re-provisioned (bounded by MAX_ATTEMPTS and SETTLE_DELAY); an unreachable node counts as missing for the Phase 2 gate but is never provisioned or reloaded. Phase 2 starts only when no node lacks the marker, otherwise exit 1 with separate absent (provisioner failed) and unreachable (SSH did not answer, not re-provisioned) node lists and the marker path. cilium wait uses retry (5 x 120 s). Escape hatch: delete the marker file to force a re-provision. That re-provisioning existing clusters is safe is inferred from the provisioners' guards, not verified live."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R476 normal and --mutation-verify; existing checks referencing up.sh, Vagrantfile, 03-cni-install.sh or phase2-complete; bash -n, shellcheck --severity=warning, ruby -c Vagrantfile, make validate, markdownlint on changed lines.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-phase1-completion-gate.py --mutation-verify -> PASS, 42 mutations rejected; each mutation declares the expected AssertionError reason and a different reason aborts the run",
+        "test:fake-vagrant behavior covers present/absent/unreachable, provision/reload calls of heal_ready_node_phase1 and reprovision_running_vm, and the split absent/unreachable summary",
+        "test:reviewer probe scripts (probe1001.py, probe1001b.py) re-run after the up.sh change -> all caught; related up.sh/Vagrantfile/03-cni checks re-run after the change (the reviewer independently re-ran 32 related checks, all passed)",
+        "test:ruby -c Vagrantfile -> Syntax OK; make validate -> OK"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Fix and static/behavioral tests within scope. Not covered: live VM bring-up (forbidden here; another session owns the rehearsal host) and the full make test (run by the orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope pending independent review."
+    }
+  ]
+}

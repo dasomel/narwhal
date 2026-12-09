@@ -426,15 +426,13 @@ trap - EXIT
 # the moment the repository stops being public. The URL must match app-of-apps.yaml
 # exactly — ArgoCD matches credentials to repositories by URL prefix, and a trailing
 # `.git` mismatch silently yields no credentials rather than an error.
-kubectl create secret generic narwhal-gitops-repo -n devtools \
-  --from-literal=name=narwhal-gitops \
-  --from-literal=type=git \
-  --from-literal=url="${GITEA_URL}/${GITEA_ADMIN_USER}/${REPO_NAME}.git" \
-  --from-literal=username="${ARGOCD_GIT_USER}" \
-  --from-literal=password="${ARGOCD_GIT_TOKEN}" \
-  --dry-run=client -o yaml \
-  | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml \
-  | kubectl apply -f -
+# D-1006-SECRET-STDIN (#1006): the token goes over kubectl stdin (lib.sh secret_apply), not argv.
+secret_apply --label argocd.argoproj.io/secret-type=repository devtools narwhal-gitops-repo \
+  name=narwhal-gitops \
+  type=git \
+  url="${GITEA_URL}/${GITEA_ADMIN_USER}/${REPO_NAME}.git" \
+  username="${ARGOCD_GIT_USER}" \
+  password="${ARGOCD_GIT_TOKEN}"
 echo "  ArgoCD repository credentials registered for ${REPO_NAME}"
 
 # The portal refuses a non-https GITEA_URL in production (readiness 503 "GITEA_URL
@@ -444,16 +442,13 @@ PORTAL_GITEA_URL="https://gitea.${DOMAIN}"
 # by 13-2-narwhal-portal-bindings.sh, which runs first, so this adds keys to it rather
 # than creating it — a `create --dry-run | apply` here would drop every other key.
 if kubectl get secret narwhal-portal-secrets -n devtools >/dev/null 2>&1; then
-  kubectl patch secret narwhal-portal-secrets -n devtools --type merge -p "$(cat <<PATCHEOF
-{"stringData":{
-  "GITEA_URL": "${PORTAL_GITEA_URL}",
-  "GITEA_OWNER": "${GITEA_ADMIN_USER}",
-  "GITEA_REPO": "${REPO_NAME}",
-  "GITEA_TOKEN": "${PORTAL_GIT_TOKEN}",
-  "GITEA_BASE_BRANCH": "main"
-}}
-PATCHEOF
-)" >/dev/null
+  # D-1006-SECRET-STDIN (#1006): merge patch over kubectl stdin (lib.sh secret_patch), not -p argv.
+  secret_patch devtools narwhal-portal-secrets \
+    GITEA_URL="${PORTAL_GITEA_URL}" \
+    GITEA_OWNER="${GITEA_ADMIN_USER}" \
+    GITEA_REPO="${REPO_NAME}" \
+    GITEA_TOKEN="${PORTAL_GIT_TOKEN}" \
+    GITEA_BASE_BRANCH=main >/dev/null
   echo "  portal self-service credentials added to narwhal-portal-secrets"
 else
   echo "WARN: narwhal-portal-secrets not found — run 13-2-narwhal-portal-bindings.sh," >&2

@@ -591,14 +591,14 @@ echo "=== [4/4] narwhal-portal-secrets 생성 ==="
 # and nothing in the secret pretends to be a credential.
 ARGOCD_TOKEN_ARG=()
 if [ "${ARGOCD_TOKEN_OK}" = "true" ]; then
-  ARGOCD_TOKEN_ARG=(--from-literal=ARGOCD_TOKEN="${ARGOCD_TOKEN}")
+  ARGOCD_TOKEN_ARG=(ARGOCD_TOKEN="${ARGOCD_TOKEN}")
 fi
 
 # Narwhal #156: OPENBAO_TOKEN is passed ONLY when legacy token generation was explicitly enabled.
 # Workload identity uses OPENBAO_AUTH_METHOD=kubernetes and rotated k8s SA tokens.
 OPENBAO_TOKEN_ARG=()
 if [ -n "${OPENBAO_PORTAL_TOKEN:-}" ]; then
-  OPENBAO_TOKEN_ARG=(--from-literal=OPENBAO_TOKEN="${OPENBAO_PORTAL_TOKEN}")
+  OPENBAO_TOKEN_ARG=(OPENBAO_TOKEN="${OPENBAO_PORTAL_TOKEN}")
 fi
 
 # Narwhal-portal#20: K8S_SA_TOKEN is passed ONLY when ENABLE_LEGACY_K8S_SA_TOKEN=true
@@ -607,7 +607,7 @@ fi
 # in the secret at all.
 K8S_SA_TOKEN_ARG=()
 if [ -n "${K8S_SA_TOKEN:-}" ]; then
-  K8S_SA_TOKEN_ARG=(--from-literal=K8S_SA_TOKEN="${K8S_SA_TOKEN}")
+  K8S_SA_TOKEN_ARG=(K8S_SA_TOKEN="${K8S_SA_TOKEN}")
 fi
 
 # Narwhal #156 (review fix): OPENBAO_AUTH_METHOD must track which credential was actually
@@ -748,70 +748,71 @@ case "${DOMAIN}" in
     ;;
 esac
 
-kubectl create secret generic narwhal-portal-secrets \
-  --namespace devtools \
+# D-1006-SECRET-STDIN (#1006): the desired Secret is rendered by lib.sh secret_manifest (values base64 in
+# data:, same shape the merge below reads), never as --from-literal kubectl argv words.
+secret_manifest devtools narwhal-portal-secrets \
   "${ARGOCD_TOKEN_ARG[@]}" \
   "${OPENBAO_TOKEN_ARG[@]}" \
-  --from-literal=AUTH_SECRET="${AUTH_SECRET}" \
-  --from-literal=AUTH_URL="https://portal.${DOMAIN}" \
-  --from-literal=AUTH_TRUST_HOST="true" \
-  --from-literal=AUTH_MOCK="false" \
-  --from-literal=NEXT_PUBLIC_AUTH_MOCK="false" \
-  --from-literal=KEYCLOAK_ISSUER="https://keycloak.${DOMAIN}/realms/${REALM}" \
-  --from-literal=KEYCLOAK_CLIENT_ID="narwhal-portal" \
-  --from-literal=KEYCLOAK_CLIENT_SECRET="${PORTAL_CLIENT_SECRET}" \
-  --from-literal=KEYCLOAK_URL="https://keycloak.${DOMAIN}" \
-  --from-literal=KEYCLOAK_REALM="${REALM}" \
-  --from-literal=KEYCLOAK_ADMIN_REALM="${REALM}" \
-  --from-literal=KEYCLOAK_ADMIN_CLIENT_ID="narwhal-portal-admin" \
-  --from-literal=KEYCLOAK_ADMIN_CLIENT_SECRET="${ADMIN_CLIENT_SECRET}" \
-  --from-literal=KEYCLOAK_INTERNAL_URL="http://keycloak-service.iam.svc.cluster.local:8080" \
-  --from-literal=SLO_CHAIN_START="https://gitea.${DOMAIN}/apisix/logout" \
-  --from-literal=K8S_API_SERVER="https://${VIP_ADDRESS:-192.168.56.100}:6443" \
+  AUTH_SECRET="${AUTH_SECRET}" \
+  AUTH_URL="https://portal.${DOMAIN}" \
+  AUTH_TRUST_HOST="true" \
+  AUTH_MOCK="false" \
+  NEXT_PUBLIC_AUTH_MOCK="false" \
+  KEYCLOAK_ISSUER="https://keycloak.${DOMAIN}/realms/${REALM}" \
+  KEYCLOAK_CLIENT_ID="narwhal-portal" \
+  KEYCLOAK_CLIENT_SECRET="${PORTAL_CLIENT_SECRET}" \
+  KEYCLOAK_URL="https://keycloak.${DOMAIN}" \
+  KEYCLOAK_REALM="${REALM}" \
+  KEYCLOAK_ADMIN_REALM="${REALM}" \
+  KEYCLOAK_ADMIN_CLIENT_ID="narwhal-portal-admin" \
+  KEYCLOAK_ADMIN_CLIENT_SECRET="${ADMIN_CLIENT_SECRET}" \
+  KEYCLOAK_INTERNAL_URL="http://keycloak-service.iam.svc.cluster.local:8080" \
+  SLO_CHAIN_START="https://gitea.${DOMAIN}/apisix/logout" \
+  K8S_API_SERVER="https://${VIP_ADDRESS:-192.168.56.100}:6443" \
   "${K8S_SA_TOKEN_ARG[@]}" \
-  --from-literal=CLUSTER_NAME="narwhal" \
-  --from-literal=CLUSTER_BASE_DOMAIN="${DOMAIN}" \
-  --from-literal=ARGOCD_URL="http://argocd-server.devtools.svc.cluster.local" \
-  --from-literal=ARGOCD_DEVELOPER_PROJECTS="" \
-  --from-literal=APISIX_ADMIN_URL="http://apisix-admin.platform-system.svc.cluster.local:9180" \
-  --from-literal=APISIX_API_KEY="${APISIX_API_KEY}" \
-  --from-literal=APISIX_API_KEY_READONLY="${APISIX_API_KEY_READONLY}" \
-  --from-literal=PROMETHEUS_URL="http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090" \
-  --from-literal=ALERTMANAGER_URL="http://prometheus-stack-kube-prom-alertmanager.monitoring.svc.cluster.local:9093" \
-  --from-literal=ALERT_SILENCE_MAX_HOURS="24" \
-  --from-literal=LOKI_URL="http://loki.monitoring.svc.cluster.local:3100" \
-  --from-literal=TEMPO_URL="http://tempo.monitoring.svc.cluster.local:3200" \
-  --from-literal=HUBBLE_RELAY_ADDR="hubble-relay.kube-system.svc.cluster.local:80" \
-  --from-literal=VALKEY_URL="rediss://narwhal-portal-valkey.devtools.svc.cluster.local:6379" \
-  --from-literal=VALKEY_TLS="true" \
-  --from-literal=OPENBAO_ADDR="https://openbao.storage.svc.cluster.local:8200" \
-  --from-literal=OPENBAO_AUTH_METHOD="${OPENBAO_AUTH_METHOD_VALUE}" \
-  --from-literal=OPENBAO_K8S_ROLE="${OPENBAO_K8S_ROLE}" \
-  --from-literal=OPENBAO_K8S_AUTH_MOUNT="${OPENBAO_K8S_AUTH_MOUNT}" \
-  --from-literal=OPENBAO_K8S_TOKEN_PATH="${OPENBAO_K8S_TOKEN_PATH}" \
-  --from-literal=OPENBAO_K8S_AUTH_AUDIENCE="${OPENBAO_K8S_AUTH_AUDIENCE}" \
-  --from-literal=TUNING_JOB_IMAGE="harbor.${DOMAIN}/library/tuning-job:latest" \
-  --from-literal=TUNING_JOB_NAMESPACE="devtools" \
-  --from-literal=TUNING_JOB_SERVICE_ACCOUNT="narwhal-tuning-job" \
-  --from-literal=TRIVY_DB_REGISTRY="harbor.devtools.svc.cluster.local/trivy-db/aquasecurity/trivy-db" \
-  --from-literal=LIVE_INGEST_SECRET="${LIVE_INGEST_SECRET}" \
-  --from-literal=LIVE_INGEST_LINK_HOSTS="" \
-  --from-literal=LIVE_STREAM_DEGRADED="false" \
-  --from-literal=OTEL_ENABLED="false" \
-  --from-literal=OTEL_SERVICE_NAME="narwhal-portal" \
-  --from-literal=NODE_EXTRA_CA_CERTS="/etc/ssl/narwhal/ca.crt" \
-  --from-literal=SCORECARD_CONFIGMAP_NAME="narwhal-scorecard-rules" \
-  --from-literal=SCORECARD_CONFIGMAP_NAMESPACE="devtools" \
-  --from-literal=SERVICE_GRAPH_SOURCE="istio" \
-  --from-literal=COST_CPU_HOURLY="${COST_CPU_HOURLY}" \
-  --from-literal=COST_MEM_GB_HOURLY="${COST_MEM_GB_HOURLY}" \
-  --from-literal=COST_STORAGE_GB_HOURLY="${COST_STORAGE_GB_HOURLY}" \
-  --from-literal=COST_CURRENCY="${COST_CURRENCY}" \
-  --from-literal=COST_PRICING_VERSION="${COST_PRICING_VERSION}" \
-  --from-literal=COST_PRICING_EFFECTIVE_DATE="${COST_PRICING_EFFECTIVE_DATE}" \
-  --from-literal=COST_PRICING_SOURCE="${COST_PRICING_SOURCE}" \
-  --from-literal=COST_PRICING_SCOPE="${COST_PRICING_SCOPE}" \
-  --dry-run=client -o json > "${portal_secret_tmp}/desired.json"
+  CLUSTER_NAME="narwhal" \
+  CLUSTER_BASE_DOMAIN="${DOMAIN}" \
+  ARGOCD_URL="http://argocd-server.devtools.svc.cluster.local" \
+  ARGOCD_DEVELOPER_PROJECTS="" \
+  APISIX_ADMIN_URL="http://apisix-admin.platform-system.svc.cluster.local:9180" \
+  APISIX_API_KEY="${APISIX_API_KEY}" \
+  APISIX_API_KEY_READONLY="${APISIX_API_KEY_READONLY}" \
+  PROMETHEUS_URL="http://prometheus-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090" \
+  ALERTMANAGER_URL="http://prometheus-stack-kube-prom-alertmanager.monitoring.svc.cluster.local:9093" \
+  ALERT_SILENCE_MAX_HOURS="24" \
+  LOKI_URL="http://loki.monitoring.svc.cluster.local:3100" \
+  TEMPO_URL="http://tempo.monitoring.svc.cluster.local:3200" \
+  HUBBLE_RELAY_ADDR="hubble-relay.kube-system.svc.cluster.local:80" \
+  VALKEY_URL="rediss://narwhal-portal-valkey.devtools.svc.cluster.local:6379" \
+  VALKEY_TLS="true" \
+  OPENBAO_ADDR="https://openbao.storage.svc.cluster.local:8200" \
+  OPENBAO_AUTH_METHOD="${OPENBAO_AUTH_METHOD_VALUE}" \
+  OPENBAO_K8S_ROLE="${OPENBAO_K8S_ROLE}" \
+  OPENBAO_K8S_AUTH_MOUNT="${OPENBAO_K8S_AUTH_MOUNT}" \
+  OPENBAO_K8S_TOKEN_PATH="${OPENBAO_K8S_TOKEN_PATH}" \
+  OPENBAO_K8S_AUTH_AUDIENCE="${OPENBAO_K8S_AUTH_AUDIENCE}" \
+  TUNING_JOB_IMAGE="harbor.${DOMAIN}/library/tuning-job:latest" \
+  TUNING_JOB_NAMESPACE="devtools" \
+  TUNING_JOB_SERVICE_ACCOUNT="narwhal-tuning-job" \
+  TRIVY_DB_REGISTRY="harbor.devtools.svc.cluster.local/trivy-db/aquasecurity/trivy-db" \
+  LIVE_INGEST_SECRET="${LIVE_INGEST_SECRET}" \
+  LIVE_INGEST_LINK_HOSTS="" \
+  LIVE_STREAM_DEGRADED="false" \
+  OTEL_ENABLED="false" \
+  OTEL_SERVICE_NAME="narwhal-portal" \
+  NODE_EXTRA_CA_CERTS="/etc/ssl/narwhal/ca.crt" \
+  SCORECARD_CONFIGMAP_NAME="narwhal-scorecard-rules" \
+  SCORECARD_CONFIGMAP_NAMESPACE="devtools" \
+  SERVICE_GRAPH_SOURCE="istio" \
+  COST_CPU_HOURLY="${COST_CPU_HOURLY}" \
+  COST_MEM_GB_HOURLY="${COST_MEM_GB_HOURLY}" \
+  COST_STORAGE_GB_HOURLY="${COST_STORAGE_GB_HOURLY}" \
+  COST_CURRENCY="${COST_CURRENCY}" \
+  COST_PRICING_VERSION="${COST_PRICING_VERSION}" \
+  COST_PRICING_EFFECTIVE_DATE="${COST_PRICING_EFFECTIVE_DATE}" \
+  COST_PRICING_SOURCE="${COST_PRICING_SOURCE}" \
+  COST_PRICING_SCOPE="${COST_PRICING_SCOPE}" \
+  > "${portal_secret_tmp}/desired.json"
 
 if kubectl get secret narwhal-portal-secrets -n devtools --ignore-not-found -o json \
   > "${portal_secret_tmp}/existing.json"; then

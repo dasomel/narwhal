@@ -26,9 +26,9 @@ kubectl create namespace devtools --dry-run=client -o yaml | kubectl apply -f -
 # Key: HARBOR_ADMIN_PASSWORD (required by harbor chart existingSecretAdminPasswordKey)
 HARBOR_ADMIN_PASS=$(generate_password)
 if ! kubectl get secret harbor-secrets -n devtools &>/dev/null; then
-  kubectl create secret generic harbor-secrets \
-    --from-literal=HARBOR_ADMIN_PASSWORD="${HARBOR_ADMIN_PASS}" \
-    -n devtools
+  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
+  secret_create devtools harbor-secrets \
+    HARBOR_ADMIN_PASSWORD="${HARBOR_ADMIN_PASS}"
   echo "Harbor admin secret created (harbor-secrets)"
 else
   HARBOR_ADMIN_PASS=$(kubectl get secret harbor-secrets -n devtools \
@@ -39,11 +39,10 @@ fi
 # Harbor internal shared secrets (secretKey/core/jobservice) — externalized (no plaintext in git)
 # Keys read by harbor chart: secretKey (existingSecretSecretKey), secret (core.existingSecret), JOBSERVICE_SECRET (jobservice.existingSecret)
 if ! kubectl get secret harbor-shared-secrets -n devtools &>/dev/null; then
-  kubectl create secret generic harbor-shared-secrets \
-    --from-literal=secretKey="$(openssl rand -hex 8)" \
-    --from-literal=secret="$(openssl rand -hex 8)" \
-    --from-literal=JOBSERVICE_SECRET="$(openssl rand -hex 8)" \
-    -n devtools
+  secret_create devtools harbor-shared-secrets \
+    secretKey="$(openssl rand -hex 8)" \
+    secret="$(openssl rand -hex 8)" \
+    JOBSERVICE_SECRET="$(openssl rand -hex 8)"
   echo "Harbor shared secrets created (harbor-shared-secrets)"
 else
   echo "Harbor shared secrets already exist, reusing"
@@ -56,9 +55,8 @@ HARBOR_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
 # harbor-db-credentials: cross-namespace copy for harbor chart (devtools ns)
 # Harbor chart external DB existingSecret requires key 'password' in same namespace
 if ! kubectl get secret harbor-db-credentials -n devtools &>/dev/null; then
-  kubectl create secret generic harbor-db-credentials \
-    --from-literal=password="${HARBOR_DB_PASS}" \
-    -n devtools
+  secret_create devtools harbor-db-credentials \
+    password="${HARBOR_DB_PASS}"
   echo "Harbor DB credentials secret created (harbor-db-credentials in devtools)"
 else
   echo "Harbor DB credentials secret already exists"

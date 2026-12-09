@@ -89,14 +89,19 @@ Mac 터미널(zsh)에 그대로 붙여 넣어도 되도록 썼다. kcadm은 변�
 대화형 zsh는 `interactivecomments`가 꺼져 있으면 `#` 줄도 명령으로 실행한다. 그래서 블록 안에
 주석을 두지 않았다.
 
+`kc_pw`는 `kc_exec_pw`(`scripts/common/lib.sh`)와 같은 형태다: 비밀번호를 `kubectl exec -i` stdin 으로 넣고 컨테이너
+셸이 `KC_CLI_PASSWORD`로 읽어 kcadm 이 `--password`/`--new-password` 없이 쓰게 하므로 호스트 `ps` 와 컨테이너
+`/proc/*/cmdline` 에 비밀번호가 남지 않는다.
+
 순서: kcadm 함수 정의 → 관리자 자격증명 읽기 → 관리 CLI 로그인(realm `master`) → realm 목록
 (`narwhal`, `master` 두 개여야 한다) → 사용자 목록과 상태 → 사용자별 그룹.
 
 ```bash
 kc() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@"; }
+kc_pw() { local pw="$1"; shift; printf '%s\n' "$pw" | kubectl exec -i -n iam keycloak-0 -c keycloak -- sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"; }
 U=$(kubectl get secret keycloak-admin -n iam -o jsonpath='{.data.username}' | base64 -d)
 P=$(kubectl get secret keycloak-admin -n iam -o jsonpath='{.data.password}' | base64 -d)
-kc config credentials --server http://localhost:8080 --realm master --user "$U" --password "$P"
+kc_pw "$P" config credentials --server http://localhost:8080 --realm master --user "$U"
 kc get realms --fields realm
 kc get users -r narwhal --fields username,enabled,emailVerified
 for u in admin dev view guest; do
@@ -163,16 +168,19 @@ kubectl oidc-login get-token \
 
 ## 5. 비밀번호 변경·초기화
 
-§3의 `kc` 함수와 관리 CLI 로그인을 먼저 실행한 뒤:
+§3의 `kc_pw` 함수와 관리 CLI 로그인을 먼저 실행한 뒤:
 
 ```bash
-kc set-password -r narwhal --username dev --new-password '<새 비밀번호>'
-kubectl create secret generic keycloak-user-passwords -n iam \
-  --from-literal=admin="$(kubectl get secret keycloak-user-passwords -n iam -o jsonpath='{.data.admin}' | base64 -d)" \
-  --from-literal=dev='<새 비밀번호>' \
-  --from-literal=view="$(kubectl get secret keycloak-user-passwords -n iam -o jsonpath='{.data.view}' | base64 -d)" \
-  --from-literal=guest="$(kubectl get secret keycloak-user-passwords -n iam -o jsonpath='{.data.guest}' | base64 -d)" \
-  --dry-run=client -o yaml | kubectl apply -f -
+printf '새 비밀번호: '; read -rs NEW_PW; echo
+if [ -n "${NEW_PW}" ]; then
+  # Keycloak 변경이 성공했을 때만 Secret 을 맞춘다 (실패하면 Secret 은 그대로).
+  kc_pw "${NEW_PW}" set-password -r narwhal --username dev &&
+  printf '{"data":{"dev":"%s"}}' "$(printf '%s' "${NEW_PW}" | base64 | tr -d '\n')" \
+    | kubectl patch secret keycloak-user-passwords -n iam --type merge --patch-file /dev/stdin
+else
+  echo '빈 비밀번호는 쓰지 않는다 (아무것도 바꾸지 않았다)'
+fi
+unset NEW_PW
 ```
 
 **Secret도 함께 바꿔야 한다.** `11-2-keycloak-config.sh`는 실행될 때마다 Secret 값으로

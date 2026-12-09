@@ -56,20 +56,17 @@ fi
 
 # Sync keycloak-db-secret to match the DB role password (idempotent: create or overwrite).
 if ! kubectl get secret keycloak-db-secret -n iam &>/dev/null; then
-  kubectl create secret generic keycloak-db-secret -n iam \
-    --from-literal=username=keycloak \
-    --from-literal=password="${KEYCLOAK_DB_PASS}"
+  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
+  secret_create iam keycloak-db-secret \
+    username=keycloak \
+    password="${KEYCLOAK_DB_PASS}"
   echo "keycloak-db-secret created in iam namespace"
 else
   # Overwrite password field unconditionally so it always matches the DB role.
-  KEYCLOAK_DB_PASS_B64="$(printf '%s' "${KEYCLOAK_DB_PASS}" | base64 -w0)"
-  kubectl patch secret keycloak-db-secret -n iam \
-    --type='json' \
-    -p="[{\"op\":\"replace\",\"path\":\"/data/password\",\"value\":\"${KEYCLOAK_DB_PASS_B64}\"}]" \
+  # D-1006-SECRET-STDIN (#1006): replace, else add, as JSON patches over kubectl stdin (lib.sh secret_patch).
+  secret_patch --type json --op replace iam keycloak-db-secret "password=${KEYCLOAK_DB_PASS}" \
     2>/dev/null || \
-  kubectl patch secret keycloak-db-secret -n iam \
-    --type='json' \
-    -p="[{\"op\":\"add\",\"path\":\"/data/password\",\"value\":\"${KEYCLOAK_DB_PASS_B64}\"}]"
+  secret_patch --type json --op add iam keycloak-db-secret "password=${KEYCLOAK_DB_PASS}"
   echo "keycloak-db-secret synced to narwhal-db-credentials/keycloak-password"
 fi
 

@@ -95,13 +95,13 @@ if ! kubectl get secret narwhal-db-credentials -n database &>/dev/null; then
   HARBOR_DB_PASS=$(generate_password)
   GITEA_DB_PASS=$(generate_password)
   KEYCLOAK_DB_PASS=$(generate_password)
-  kubectl create secret generic narwhal-db-credentials \
-    --from-literal=username=narwhal \
-    --from-literal=password="${NARWHAL_DB_PASS}" \
-    --from-literal=harbor-password="${HARBOR_DB_PASS}" \
-    --from-literal=gitea-password="${GITEA_DB_PASS}" \
-    --from-literal=keycloak-password="${KEYCLOAK_DB_PASS}" \
-    -n database
+  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
+  secret_create database narwhal-db-credentials \
+    username=narwhal \
+    password="${NARWHAL_DB_PASS}" \
+    harbor-password="${HARBOR_DB_PASS}" \
+    gitea-password="${GITEA_DB_PASS}" \
+    keycloak-password="${KEYCLOAK_DB_PASS}"
   echo "DB credentials secret created with generated passwords"
 else
   HARBOR_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
@@ -116,9 +116,8 @@ else
       -o jsonpath='{.data.keycloak-password}' | base64 -d)
   else
     KEYCLOAK_DB_PASS=$(generate_password)
-    kubectl patch secret narwhal-db-credentials -n database \
-      --type='json' \
-      -p="[{\"op\":\"add\",\"path\":\"/data/keycloak-password\",\"value\":\"$(echo -n "${KEYCLOAK_DB_PASS}" | base64 -w0)\"}]"
+    # D-1006-SECRET-STDIN (#1006): the JSON patch goes over kubectl stdin (lib.sh secret_patch), not -p argv.
+    secret_patch --type json --op add database narwhal-db-credentials "keycloak-password=${KEYCLOAK_DB_PASS}"
     echo "Added missing keycloak-password to existing narwhal-db-credentials secret"
   fi
   echo "DB credentials secret already exists, reusing existing passwords"

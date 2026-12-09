@@ -42,10 +42,8 @@ ensure_namespace "${NAMESPACE}"
 # Use generate_password for secure 24-char password generation
 # Use ensure_secret_key to ensure a key exists in an existing secret
 COMPONENT_PASSWORD=$(generate_password)
-kubectl create secret generic "component-secrets" \
-  --namespace "${NAMESPACE}" \
-  --from-literal=password="${COMPONENT_PASSWORD}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+# D-1006-SECRET-STDIN: lib.sh secret_apply sends the manifest over stdin; never --from-literal (value on argv/ps)
+secret_apply "${NAMESPACE}" "component-secrets" password="${COMPONENT_PASSWORD}"
 
 # --- Add Helm repo ---
 helm repo add component-repo https://charts.example.com/ || true

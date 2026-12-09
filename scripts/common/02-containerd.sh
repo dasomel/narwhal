@@ -48,8 +48,58 @@ containerd config default | sudo tee /etc/containerd/config.toml > /dev/null
 # Enable SystemdCgroup (required for K8s)
 sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
 
-# Update sandbox_image
-sudo sed -i 's|sandbox_image = ".*"|sandbox_image = "registry.k8s.io/pause:3.10"|' /etc/containerd/config.toml
+# D-976-PAUSE-SOURCE: the sandbox (pause) image is pinned from ONE variable. R469 requires it to equal
+# the registry.k8s.io/pause pin in scripts/airgap/images.txt (= kubeadm PauseVersion, which also feeds
+# the airgap bundle and the digest table), so a kubeadm bump that moves one place and not the other
+# fails CI. Not read from images.txt at run time: Phase 1 must not depend on the airgap tree being
+# present or well-formed on the node. Cost: bump this line together with images.txt. Escape: none.
+# Airgap keeps the original registry.k8s.io ref; certs.d hosts.toml redirects it to the mirror.
+PAUSE_IMAGE="registry.k8s.io/pause:3.10.1"
+
+# D-976-SANDBOX-PATCH: containerd 2.x has no `sandbox_image`; the key is `sandbox` under
+# [plugins.'io.containerd.cri.v1.images'.pinned_images] (1.x: `sandbox_image` under grpc.v1.cri).
+# The old global sed on `sandbox_image` matched nothing on 2.x and passed silently, so the pin was
+# never applied (#976). Patch each key only inside its own table, then re-parse the result and
+# require the pin; exit 1 when neither table is found or the value does not stick.
+sudo python3 - /etc/containerd/config.toml "${PAUSE_IMAGE}" <<'PYSANDBOX'
+import re, sys
+path, want = sys.argv[1], sys.argv[2]
+IMAGES = "[plugins.'io.containerd.cri.v1.images'.pinned_images]"
+CRI1X = "[plugins.'io.containerd.grpc.v1.cri']"
+KEYS = {IMAGES: ("2x", "sandbox", "'"), CRI1X: ("1x", "sandbox_image", '"')}
+
+
+def scan(lines, pin=None):
+    """Walk the config; with pin, rewrite the key in its own table. Returns (lines, {shape: value})."""
+    out, section, seen = [], "", {}
+    for line in lines:
+        head = line.strip()
+        if head.startswith("["):
+            section = head.replace('"', "'")
+        elif section in KEYS:
+            shape, key, q = KEYS[section]
+            m = re.match(rf"(\s*){key}\s*=\s*(['\"])(.*?)\2\s*$", line)
+            if m:
+                if pin:
+                    line = f"{m.group(1)}{key} = {q}{pin}{q}\n"
+                    m = re.match(rf"(\s*){key}\s*=\s*(['\"])(.*?)\2\s*$", line)
+                seen[shape] = m.group(3)
+        out.append(line)
+    return out, seen
+
+
+lines = open(path).read().splitlines(keepends=True)
+if not scan(lines)[1]:
+    print("containerd: ERROR - no pinned_images.sandbox (2.x) or sandbox_image (1.x) key found", file=sys.stderr)
+    sys.exit(1)
+new_lines, _ = scan(lines, want)
+bad = {k: v for k, v in scan(new_lines)[1].items() if v != want}
+if bad:
+    print(f"containerd: ERROR - sandbox pin is not {want}: {bad}", file=sys.stderr)
+    sys.exit(1)
+open(path, "w").write("".join(new_lines))
+print(f"containerd: sandbox image pinned to {want}")
+PYSANDBOX
 
 # D3: Enable registry config_path so containerd reads per-registry certs.d entries.
 # Required for harbor.${DOMAIN} (behind APISIX, private CA) without global insecure_registries.

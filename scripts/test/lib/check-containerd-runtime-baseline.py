@@ -29,6 +29,11 @@ Static-check limits (not modelled, say so rather than imply coverage):
 - The stale-doc regex only recognises `1.7` next to a pin/install verb or "on 24.04"; other
   phrasings of a 1.7 pin can slip through, and a legitimate sentence matching it needs rewording.
 
+D-976-PAUSE-SOURCE / D-976-SANDBOX-PATCH: the pause pin is one variable (PAUSE_IMAGE) in the script;
+it must equal the images.txt pin as a FULL tag (3.10 vs 3.10.1 slipped through a major.minor compare),
+and the script's own sandbox patch is run on the 2.x and 1.x fixtures. A config without either key
+must make the script fail instead of continuing with containerd's default.
+
 D-70-SECCOMP-RATCHET: KNOWN_GAPS lists open runtime-hardening gaps. A gap that gets fixed makes this
 check fail until its entry is deleted, so the list can only shrink. Cost: closing a gap needs this
 file edited in the same PR. Escape: none, by design.
@@ -47,19 +52,17 @@ SCRIPT = "scripts/common/02-containerd.sh"
 INIT = "scripts/cluster/02-init-cluster.sh"
 JOINS = ("scripts/cluster/02-join-control-plane.sh", "scripts/cluster/02-join-worker.sh")
 IMAGES = "scripts/airgap/images.txt"
+GENERATOR = "scripts/airgap/01-generate-image-list.sh"
 DIGESTS = "scripts/airgap/lib/image-digests.tsv"
 VERSIONS = "VERSIONS.md"
 MATRIX = "docs/common/compatibility-matrix.md"
-FILES = (SCRIPT, INIT, *JOINS, IMAGES, DIGESTS, VERSIONS, MATRIX)
+FILES = (SCRIPT, INIT, *JOINS, IMAGES, GENERATOR, DIGESTS, VERSIONS, MATRIX)
 CERTS_DIR = "/etc/containerd/certs.d"
 
 # gap id -> (human reason, predicate on files that is True once the gap is CLOSED)
 KNOWN_GAPS = {
     "kubelet-seccompDefault-unset": "kubelet KubeletConfiguration has no seccompDefault: true "
                                     "(admission layer only: Kyverno add-default-seccomp + PSA)",
-    "sandbox-image-sed-1x-only": "02-containerd.sh patches `sandbox_image`, a containerd 1.x key; 2.x "
-                                 "uses pinned_images.sandbox, so the effective pause image is "
-                                 "containerd's own default",
 }
 
 FIXTURE_2X = """version = 3
@@ -93,9 +96,12 @@ FIXTURE_1X = """version = 2
   [plugins."io.containerd.nri.v1.nri"]
     plugin_config_path = "/etc/nri/conf.d"
 """
+# 2.x config without the pinned_images table: the sandbox patch has nothing to set and must fail.
+FIXTURE_2X_NO_TABLE = re.sub(r"    \[plugins\.'io\.containerd\.cri\.v1\.images'\.pinned_images\]\n      sandbox = '[^']*'\n",
+                             "", FIXTURE_2X)
 FIXTURES = (("2.x", FIXTURE_2X), ("2.x colon config_path", FIXTURE_2X_COLON), ("1.x", FIXTURE_1X))
 EXPECTED_FIXTURES = ["2.x", "2.x colon config_path", "1.x"]
-# Sentinel pause so the sandbox gap is judged on what the script writes, not on upstream's default.
+# Sentinel pause replaces the fixture's own value so the check sees what the script writes, not upstream's default.
 SENTINEL_PAUSE = "registry.k8s.io/pause:0.0.0-sentinel"
 
 _spec = importlib.util.spec_from_file_location(
@@ -111,17 +117,17 @@ def apply_sed(script, text):
     return text
 
 
-def apply_python_patch(script, text):
-    m = re.search(r"^sudo python3 - /etc/containerd/config\.toml <<'PYEOF'\n(.*?)^PYEOF$", script, re.M | re.S)
+def apply_python_patch(script, text, tag="PYEOF", args=()):
+    m = re.search(rf"^sudo python3 - /etc/containerd/config\.toml[^\n]*<<'{tag}'\n(.*?)^{tag}$", script, re.M | re.S)
     if not m:
-        raise ValueError(f"{SCRIPT}: config_path python patch heredoc is missing")
+        raise ValueError(f"{SCRIPT}: {tag} python patch heredoc is missing")
     with tempfile.TemporaryDirectory() as tmp:
         cfg = Path(tmp) / "config.toml"
         cfg.write_text(text)
-        proc = subprocess.run([sys.executable, "-I", "-c", m.group(1), str(cfg)],
+        proc = subprocess.run([sys.executable, "-I", "-c", m.group(1), str(cfg), *args],
                               capture_output=True, text=True, timeout=30)
         if proc.returncode != 0:
-            raise ValueError(f"config_path patch exited {proc.returncode}: {proc.stderr.strip()}")
+            raise ValueError(f"{tag} patch exited {proc.returncode}: {proc.stderr.strip()}")
         return cfg.read_text()
 
 
@@ -150,15 +156,26 @@ def pause_ref(text):
     return sorted(set(refs))
 
 
-def sandbox_pin_effective(script, files):
-    """True when the script's own patches set pinned_images.sandbox to the images.txt pause pin."""
-    img = pause_ref(files[IMAGES])
-    try:
-        patched = apply_python_patch(script, apply_sed(script, FIXTURE_2X.replace("registry.k8s.io/pause:3.10.1", SENTINEL_PAUSE)))
-    except ValueError:
-        return False
-    vals = [v for s, k, v in toml_keys(patched) if k == "sandbox" and "pinned_images" in s]
-    return len(img) == 1 and vals == [f"registry.k8s.io/pause:{img[0]}"]
+def script_pause_image(script):
+    """The single PAUSE_IMAGE assignment; None unless there is exactly one."""
+    code = re.sub(r"(?m)^\s*#.*$", "", script)
+    vals = re.findall(r'(?m)^PAUSE_IMAGE="(registry\.k8s\.io/pause:[^"]+)"$', code)
+    return vals[0] if len(vals) == 1 and len(re.findall(r"(?m)^\s*(?:export\s+|readonly\s+)?PAUSE_IMAGE=", code)) == 1 else None
+
+
+def sandbox_call(script):
+    """(argument, line index) of the PYSANDBOX invocation as written in the script; (None, -1) when absent."""
+    m = re.search(r"(?m)^sudo python3 - /etc/containerd/config\.toml (\S+) <<'PYSANDBOX'", script)
+    return (m.group(1), script.count("\n", 0, m.start())) if m else (None, -1)
+
+
+def sandbox_patch(script, fixture, pause):
+    """Run the script's own sandbox patch on a fixture, with the argument the script passes (resolved from
+    PAUSE_IMAGE only when it is exactly "${PAUSE_IMAGE}"); the patched text, or ValueError on a non-zero exit."""
+    arg, _ = sandbox_call(script)
+    if arg != '"${PAUSE_IMAGE}"':
+        raise ValueError(f'PYSANDBOX must be invoked with exactly "${{PAUSE_IMAGE}}"; got {arg}')
+    return apply_python_patch(script, apply_sed(script, fixture), "PYSANDBOX", (pause,))
 
 
 def evaluate(files, gaps=None, fixtures=FIXTURES):
@@ -197,18 +214,50 @@ def evaluate(files, gaps=None, fixtures=FIXTURES):
         if re.search(r"cgroup-?[dD]river", files[join]):
             errors.append(f"{join} must not set a cgroup driver; it inherits kubelet-config from init (R469)")
 
-    # 2. pause: sandbox_image tag vs airgap bundle pin (major.minor), images.txt vs digest table.
-    sed_pause = pause_ref("\n".join(re.findall(r"^sudo sed -i 's\|sandbox_image.*$", script, re.M)))
+    # 2. pause: one PAUSE_IMAGE, full tag equal to the images.txt pin (= kubeadm PauseVersion), digest table in step.
+    pause = script_pause_image(script)
     img = pause_ref(files[IMAGES])
     dig = pause_ref(files[DIGESTS])
-    if not sed_pause:
-        errors.append("sandbox_image sed in 02-containerd.sh must pin registry.k8s.io/pause:<tag>")
-    elif not img:
-        errors.append(f"{IMAGES} has no registry.k8s.io/pause pin to compare with the sandbox_image sed")
-    elif {".".join(v.split(".")[:2]) for v in sed_pause} != {".".join(v.split(".")[:2]) for v in img}:
-        errors.append(f"sandbox_image pause {sed_pause} and {IMAGES} pause {img} differ in major.minor")
+    if not pause:
+        errors.append("02-containerd.sh must assign PAUSE_IMAGE=\"registry.k8s.io/pause:<tag>\" exactly once")
+    elif len(img) != 1:
+        errors.append(f"{IMAGES} must carry exactly one registry.k8s.io/pause pin to compare with PAUSE_IMAGE; got {img}")
+    elif pause != f"registry.k8s.io/pause:{img[0]}":
+        errors.append(f"PAUSE_IMAGE {pause} and {IMAGES} pause {img} differ (full tag)")
     if img != dig:
         errors.append(f"pause pins differ: {IMAGES} {img} vs {DIGESTS} {dig}")
+    gen = pause_ref(files[GENERATOR])
+    if gen != img:
+        errors.append(f"pause pins differ: {GENERATOR} {gen} vs {IMAGES} {img}")
+    arg, at = sandbox_call(script)
+    lines = script.splitlines()
+    gen_at = next((i for i, l in enumerate(lines) if re.match(r"\s*containerd config default\b", l)), -1)
+    rst_at = next((i for i, l in enumerate(lines) if re.match(r"\s*sudo systemctl restart containerd\b", l)), -1)
+    if arg != '"${PAUSE_IMAGE}"':
+        errors.append(f'PYSANDBOX must be invoked with exactly "${{PAUSE_IMAGE}}" as its argument; got {arg}')
+    if not (0 <= gen_at < at < rst_at):
+        errors.append("PYSANDBOX patch must come after `containerd config default` and before the containerd restart")
+    # The patch itself: run on each fixture with a sentinel so the result proves the script wrote the pin.
+    if pause:
+        for label, fixture in fixtures:
+            want = pause
+            try:
+                patched = sandbox_patch(script, re.sub(r"registry\.k8s\.io/pause:[\w.\-]+", SENTINEL_PAUSE, fixture), want)
+            except ValueError as exc:
+                errors.append(f"sandbox pin patch failed ({label}): {exc}")
+                continue
+            keys = toml_keys(patched)
+            if label.startswith("2.x"):
+                vals = [v for s_, k, v in keys if k == "sandbox" and s_.endswith("pinned_images")]
+            else:
+                vals = [v for s_, k, v in keys if k == "sandbox_image"]
+            if vals != [want]:
+                errors.append(f"sandbox pin must be {want} after the script patch ({label}); got {vals}")
+        try:
+            sandbox_patch(script, FIXTURE_2X_NO_TABLE, pause)
+            errors.append("sandbox patch must fail (exit 1) when the config has no pinned_images/sandbox_image key")
+        except ValueError:
+            pass
 
     # 4. default must stay empty (distro default), never a 1.7 pin again. Count every non-comment
     # assignment and `:=` default: a later reassignment or `: "${V:=1.7.*}"` would override the empty default.
@@ -238,7 +287,6 @@ def evaluate(files, gaps=None, fixtures=FIXTURES):
     # 6. ratchet: a closed gap must leave the gap list; only gaps with a predicate may be listed.
     closed = {
         "kubelet-seccompDefault-unset": _seccomp_default(files) is True,
-        "sandbox-image-sed-1x-only": sandbox_pin_effective(script, files),
     }
     for gap in gaps:
         if gap not in closed:
@@ -280,8 +328,19 @@ def mutation_verify(files):
     case("SystemdCgroup set to false", SCRIPT, "SystemdCgroup = true/'", "SystemdCgroup = false/'", "SystemdCgroup must be true")
     case("cgroupDriver cgroupfs", INIT, "cgroupDriver: systemd", "cgroupDriver: cgroupfs", "cgroupDriver in")
     case("join sets cgroup driver", JOINS[1], "kubeadm join", "kubeadm join --cgroup-driver=systemd", "must not set a cgroup driver")
-    case("sandbox_image tag mismatch", SCRIPT, "registry.k8s.io/pause:3.10\"", "registry.k8s.io/pause:3.9\"", "differ in major.minor")
-    case("images.txt pause dropped", IMAGES, "registry.k8s.io/pause:3.10.1\n", "", "no registry.k8s.io/pause pin")
+    case("PAUSE_IMAGE literal 3.10 (the #976 drift)", SCRIPT, 'PAUSE_IMAGE="registry.k8s.io/pause:3.10.1"', 'PAUSE_IMAGE="registry.k8s.io/pause:3.10"', "differ (full tag)")
+    case("PAUSE_IMAGE assigned twice", SCRIPT, "# D-976-SANDBOX-PATCH", 'PAUSE_IMAGE="registry.k8s.io/pause:3.9"\n# D-976-SANDBOX-PATCH', "exactly once")
+    case("sandbox patch 2.x table name wrong (scope)", SCRIPT, 'IMAGES = "[plugins.\'io.containerd.cri.v1.images\'.pinned_images]"',
+         'IMAGES = "[plugins.\'io.containerd.cri.v1.images\']"', "sandbox pin patch failed (2.x)")
+    case("sandbox patch no longer fails on missing key", SCRIPT, "if not scan(lines)[1]:", "if False:", "sandbox patch must fail")
+    case("sandbox patch writes wrong value", SCRIPT, "{q}{pin}{q}", "{q}registry.k8s.io/pause:3.10{q}", "sandbox pin patch failed")
+    case("sandbox patch verify skipped and value unchanged", SCRIPT, "line = f\"{m.group(1)}{key} = {q}{pin}{q}\\n\"", "pass", "sandbox pin patch failed")
+    case("sandbox patch passed a literal, not PAUSE_IMAGE", SCRIPT, 'config.toml "${PAUSE_IMAGE}" <<', 'config.toml "registry.k8s.io/pause:3.10" <<', 'PYSANDBOX must be invoked with exactly "${PAUSE_IMAGE}"')
+    case("sandbox patch moved above config default", SCRIPT, r"(?s)(containerd config default \| sudo tee [^\n]*\n)(.*?)(^PYSANDBOX\n)", r"\2\3\1",
+         "must come after `containerd config default`", regex=True)
+    case("sandbox patch heredoc deleted", SCRIPT, "<<'PYSANDBOX'", "<<'PYOTHER'", "PYSANDBOX must be invoked")
+    case("images.txt pause dropped", IMAGES, "registry.k8s.io/pause:3.10.1\n", "", "must carry exactly one registry.k8s.io/pause pin")
+    case("generator pause literal 3.10", GENERATOR, "registry.k8s.io/pause:3.10.1\n", "registry.k8s.io/pause:3.10\n", f"pause pins differ: {GENERATOR}")
     case("digest table pause differs", DIGESTS, "registry.k8s.io/pause:3.10.1", "registry.k8s.io/pause:3.10.0", "pause pins differ")
     case("config_path colon", SCRIPT, 'r\'\\1"/etc/containerd/certs.d"\'', 'r\'\\1"/etc/containerd/certs.d:/etc/docker/certs.d"\'', "config_path must be the single directory")
     case("config_path patch dropped", SCRIPT, "re.sub(\n    r'(?<![\\w])(config_path", "re.sub(\n    r'(?<![\\w])(never_config_path", "config_path must be the single directory")
@@ -293,15 +352,10 @@ def mutation_verify(files):
     case("NRI lookbehind removed", SCRIPT, "r'(?<![\\w])(config_path", "r'(config_path", "plugin_config_path (NRI)")
     case("CONTAINERD_VERSION reassigned later", SCRIPT, 'echo "=== containerd', 'CONTAINERD_VERSION="${CONTAINERD_VERSION:-1.7.*}"\necho "=== containerd', "assigned exactly once")
     case("CONTAINERD_VERSION := default before", SCRIPT, 'CONTAINERD_VERSION="${CONTAINERD_VERSION:-}"', ': "${CONTAINERD_VERSION:=1.7.*}"\nCONTAINERD_VERSION="${CONTAINERD_VERSION:-}"', "assigned exactly once")
-    case("pinned_images only echoed (gap stays open)", SCRIPT, "# Update sandbox_image\n", "# Update sandbox_image\necho pinned_images\n", None)
-    case("pinned_images really patched, double-quoted sed (stale gap)", SCRIPT, "# Update sandbox_image\n",
-         "# Update sandbox_image\nsudo sed -i \"s|sandbox = '.*'|sandbox = 'registry.k8s.io/pause:3.10.1'|\" /etc/containerd/config.toml\n",
-         "sandbox-image-sed-1x-only' is resolved")
     case("VERSIONS says 1.7.x on 24.04", VERSIONS, "repo default 2.x on both 24.04", "1.7.x on 24.04, repo default 2.x on 26.04; was 2.x on both 24.04", "containerd row must say")
     case("VERSIONS says 1.7 installed", VERSIONS, "Container runtime (", "Container runtime (1.7.12 installed first; ", "containerd row must say")
 
     checker_case("open gap removed from KNOWN_GAPS (seccomp)", "is open but missing", gaps={g: r for g, r in KNOWN_GAPS.items() if g != "kubelet-seccompDefault-unset"})
-    checker_case("open gap removed from KNOWN_GAPS (sandbox)", "is open but missing", gaps={g: r for g, r in KNOWN_GAPS.items() if g != "sandbox-image-sed-1x-only"})
     checker_case("unknown gap added to KNOWN_GAPS", "has no closed-predicate", gaps={**KNOWN_GAPS, "made-up-gap": "x"})
     checker_case("2.x fixture dropped", "fixture set must be", fixtures=FIXTURES[1:])
     checker_case("2.x colon fixture dropped", "fixture set must be", fixtures=FIXTURES[:1] + FIXTURES[2:])

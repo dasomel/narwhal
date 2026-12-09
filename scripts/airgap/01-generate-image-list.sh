@@ -291,7 +291,7 @@ registry.k8s.io/kube-apiserver:v${K8S_VER}
 registry.k8s.io/kube-controller-manager:v${K8S_VER}
 registry.k8s.io/kube-scheduler:v${K8S_VER}
 registry.k8s.io/kube-proxy:v${K8S_VER}
-registry.k8s.io/pause:3.10
+registry.k8s.io/pause:3.10.1
 registry.k8s.io/etcd:3.5.21-0
 registry.k8s.io/coredns/coredns:v1.12.0
 KUBE_IMAGES

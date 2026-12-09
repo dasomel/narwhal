@@ -390,6 +390,10 @@ Vagrant.configure("2") do |config|
         end
       end
 
+      # D-1001-PHASE1-MARKER: cleared first, written last (see below), so a Phase 1 that aborted midway
+      # never leaves a "complete" node for scripts/up.sh to start Phase 2 on.
+      master.vm.provision "shell", path: "scripts/common/07-phase1-marker.sh", args: ["clear"]
+
       # Common provisioning (all masters)
       master.vm.provision "shell", path: "scripts/common/01-prerequisites.sh",
         env: {
@@ -501,6 +505,10 @@ Vagrant.configure("2") do |config|
             "NARWHAL_ALLOW_UNSUPPORTED_OS" => NARWHAL_ALLOW_UNSUPPORTED_OS
           }
       end
+
+      # D-1001-PHASE1-MARKER: last Phase 1 provisioner on every master (05 on master-1, 10-dnsmasq on
+      # master-2+). Not reached when any provisioner above failed, so the marker stays absent.
+      master.vm.provision "shell", path: "scripts/common/07-phase1-marker.sh", args: ["set"]
     end
   end
 
@@ -527,6 +535,9 @@ Vagrant.configure("2") do |config|
         vmware.vmx["memsize"] = WORKER_MEMORY
         vmware.linked_clone = true
       end
+
+      # D-1001-PHASE1-MARKER: cleared first, written last (see below).
+      worker.vm.provision "shell", path: "scripts/common/07-phase1-marker.sh", args: ["clear"]
 
       # Common provisioning
       worker.vm.provision "shell", path: "scripts/common/01-prerequisites.sh",
@@ -561,6 +572,9 @@ Vagrant.configure("2") do |config|
           "MASTER_IP" => "#{MASTER_IP_BASE}0",
           "DOMAIN"    => BASE_DOMAIN
         }
+
+      # D-1001-PHASE1-MARKER: last Phase 1 provisioner on every worker.
+      worker.vm.provision "shell", path: "scripts/common/07-phase1-marker.sh", args: ["set"]
 
       # D7: Phase 2 auto-trigger removed.
       # Previously this fired `vagrant provision master-1 --provision-with phase2-platform`

@@ -160,7 +160,8 @@ def image_components(
     upstream_digests = load_image_digests_tsv(digests_tsv_path)
     saved_digests = load_saved_digest_inventory(bundle)
     unmapped: list[str] = []
-    manifest = bundle / "manifest.txt"
+    # D-953-FLAT-INVENTORY: read_text() follows a link to a manifest outside the bundle.
+    manifest = _require_regular(bundle / "manifest.txt", "manifest.txt")
     for line in manifest.read_text(encoding="utf-8").splitlines():
         ref = line.strip()
         if not ref or ref.startswith("#"):
@@ -301,10 +302,13 @@ def deb_components(bundle: pathlib.Path) -> list[dict[str, Any]]:
     debs = sorted(apt.glob("*.deb"))
     for deb in debs:
         _require_regular(deb, f"apt/{deb.name}")
-    if debs and not (apt / "copyright").is_dir():
-        raise SbomInputError(
-            f"{apt}/copyright/ missing: the bundle predates deb license evidence; re-run 07-save-apt-packages.sh"
-        )
+    if debs:
+        # D-953-FLAT-INVENTORY: a linked apt/copyright would read license evidence from outside the bundle.
+        # The .copyright-link entries inside it are text files, not symlinks, and stay valid.
+        if _bundle_dir(bundle, "apt/copyright") is None:
+            raise SbomInputError(
+                f"{apt}/copyright/ missing: the bundle predates deb license evidence; re-run 07-save-apt-packages.sh"
+            )
     # D16 (narwhal#53): index every deb by (name, version); keying on the name alone resolved a
     # copyright-link to whichever version sorted first. Cost: a link with several candidate
     # versions and none matching the linking deb fails the build; escape hatch: bundle one version.

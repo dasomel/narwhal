@@ -224,6 +224,26 @@ def image_components(
     return out
 
 
+def _bundle_dir(bundle: pathlib.Path, name: str) -> pathlib.Path | None:
+    """Bundle subdirectory, None when absent. D-953-FLAT-INVENTORY: a symlinked or non-directory
+    entry fails closed (is_dir() follows links, so a link would inventory content outside the bundle)."""
+    d = bundle / name
+    if d.is_symlink():
+        raise SbomInputError(f"{name}/: is a symlink; the bundle directory must be a real directory")
+    if not d.exists():
+        return None
+    if not d.is_dir():
+        raise SbomInputError(f"{name}: exists but is not a directory")
+    return d
+
+
+def _require_regular(path: pathlib.Path, label: str) -> pathlib.Path:
+    """D-953-FLAT-INVENTORY: is_symlink() first, because is_file() follows the link and hashes its target."""
+    if path.is_symlink() or not path.is_file():
+        raise SbomInputError(f"{label}: not a regular file (symlink, directory or special file)")
+    return path
+
+
 def chart_components(
     bundle: pathlib.Path,
     *,
@@ -231,11 +251,12 @@ def chart_components(
 ) -> list[dict[str, Any]]:
     """Helm charts: <name>-<semver>.tgz, so split on the last dash before a digit."""
     out: list[dict[str, Any]] = []
-    charts_dir = bundle / "charts"
-    if not charts_dir.is_dir():
+    charts_dir = _bundle_dir(bundle, "charts")
+    if charts_dir is None:
         return out
     license_map = load_license_map(license_map_path)
     for tgz in sorted(charts_dir.glob("*.tgz")):
+        _require_regular(tgz, f"charts/{tgz.name}")
         stem = tgz.name[: -len(".tgz")]
         m = re.match(r"^(?P<name>.+)-(?P<version>v?\d[^-]*)$", stem)
         name = m.group("name") if m else stem
@@ -274,10 +295,12 @@ def deb_components(bundle: pathlib.Path) -> list[dict[str, Any]]:
     package@version exception exists. Nothing is approved in bulk.
     """
     out: list[dict[str, Any]] = []
-    apt = bundle / "apt"
-    if not apt.is_dir():
+    apt = _bundle_dir(bundle, "apt")
+    if apt is None:
         return out
     debs = sorted(apt.glob("*.deb"))
+    for deb in debs:
+        _require_regular(deb, f"apt/{deb.name}")
     if debs and not (apt / "copyright").is_dir():
         raise SbomInputError(
             f"{apt}/copyright/ missing: the bundle predates deb license evidence; re-run 07-save-apt-packages.sh"
@@ -343,12 +366,17 @@ def deb_components(bundle: pathlib.Path) -> list[dict[str, Any]]:
 def file_components(bundle: pathlib.Path, subdir: str, ctype: str) -> list[dict[str, Any]]:
     """Binaries and remote manifests carry no version in the name — hash is the identity."""
     out: list[dict[str, Any]] = []
-    d = bundle / subdir
-    if not d.is_dir():
+    d = _bundle_dir(bundle, subdir)
+    if d is None:
         return out
     for f in sorted(d.iterdir()):
-        if not f.is_file():
-            continue
+        # D-953-FLAT-INVENTORY: bin/ and manifests/ are flat by contract (07-save-binaries.sh). An
+        # entry the flat walk cannot hash (subdirectory, symlink, fifo, socket) used to be skipped
+        # silently, so un-inventoried content passed the gate. Cost: a layout change must extend the
+        # inventory deliberately; escape hatch: none, recursive inventory is a design change.
+        # is_symlink() runs first because is_file() follows links and would hash the target.
+        if f.is_symlink() or not f.is_file():
+            raise SbomInputError(f"{subdir}/{f.name}: not a regular file (subdirectory, symlink or special file); {subdir}/ must be flat")
         digest = sha256_file(f)
         purl = f"pkg:generic/narwhal-airgap/{f.name}?subdir={subdir}&sha256={digest}"
         out.append({

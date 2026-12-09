@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -59,21 +60,21 @@ def make_bundle(root: pathlib.Path, packages=("libacl1", "zlib1g", "libonig5"), 
     return bundle
 
 
-def build(bundle: pathlib.Path, policy: pathlib.Path = POLICY):
+def build(bundle: pathlib.Path, policy: pathlib.Path = POLICY, timeout=None):
     return subprocess.run([
         sys.executable, str(BUILD_SBOM), "--bundle", str(bundle), "--arch", "amd64", "--commit", "d" * 40,
         "--policy", str(policy), "--output", str(bundle / "sbom.cdx.json"),
         "--spdx-output", str(bundle / "sbom.spdx.json"), "--evidence-output", str(bundle / "sbom-evidence.json"),
         "--write-checksums",
-    ], capture_output=True, text=True)
+    ], capture_output=True, text=True, timeout=timeout)
 
 
-def verify(bundle: pathlib.Path, policy: pathlib.Path = POLICY):
+def verify(bundle: pathlib.Path, policy: pathlib.Path = POLICY, timeout=None):
     return subprocess.run([
         sys.executable, str(VERIFY_SBOM), "--bundle", str(bundle), "--policy", str(policy),
         "--sbom-cdx", str(bundle / "sbom.cdx.json"), "--sbom-spdx", str(bundle / "sbom.spdx.json"),
         "--evidence", str(bundle / "sbom-evidence.json"),
-    ], capture_output=True, text=True)
+    ], capture_output=True, text=True, timeout=timeout)
 
 
 def mutated_verifier(tmp: pathlib.Path, old: str, new: str) -> pathlib.Path:
@@ -465,6 +466,179 @@ class ManifestsInventoryTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("has no matching file in the bundle", res.stderr)
         self.assertIn(self.NAME, res.stderr)
+
+
+class FlatInventoryLayoutTests(unittest.TestCase):
+    """narwhal#953 D-953-FLAT-INVENTORY: bin/ and manifests/ are flat; anything the walk cannot hash fails closed."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.bundle = make_bundle(pathlib.Path(self._tmp.name))
+        (self.bundle / "manifests").mkdir()
+        (self.bundle / "manifests" / "metrics-server.yaml").write_bytes(b"kind: ConfigMap\n")
+
+    def test_flat_bundle_still_builds_and_verifies(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    DIRS = ("bin", "manifests", "charts", "apt")
+
+    def _link_dir(self, sub):
+        real = self.bundle / (sub + "-real")
+        (self.bundle / sub).rename(real)
+        (self.bundle / sub).symlink_to(real)
+        return real
+
+    def _unlink_dir(self, sub, real):
+        (self.bundle / sub).unlink()
+        real.rename(self.bundle / sub)
+
+    def test_builder_rejects_a_symlinked_bundle_directory(self):
+        for sub in self.DIRS:
+            with self.subTest(subdir=sub):
+                real = self._link_dir(sub)
+                res = build(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}/: is a symlink", res.stderr)
+                self._unlink_dir(sub, real)
+
+    def test_verifier_rejects_a_symlinked_bundle_directory(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        for sub in self.DIRS:
+            with self.subTest(subdir=sub):
+                real = self._link_dir(sub)
+                res = verify(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"Bundle {sub}/ is a symlink", res.stderr)
+                self._unlink_dir(sub, real)
+
+    def test_builder_rejects_a_bundle_directory_that_is_a_regular_file(self):
+        for sub in self.DIRS:
+            with self.subTest(subdir=sub):
+                real = self.bundle / (sub + "-real")
+                (self.bundle / sub).rename(real)
+                (self.bundle / sub).write_bytes(b"not a directory")
+                res = build(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}: exists but is not a directory", res.stderr)
+                (self.bundle / sub).unlink()
+                real.rename(self.bundle / sub)
+
+    def test_verifier_rejects_a_bundle_directory_that_is_a_regular_file(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        for sub in self.DIRS:
+            with self.subTest(subdir=sub):
+                real = self.bundle / (sub + "-real")
+                (self.bundle / sub).rename(real)
+                (self.bundle / sub).write_bytes(b"not a directory")
+                res = verify(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"Bundle {sub} exists but is not a directory", res.stderr)
+                (self.bundle / sub).unlink()
+                real.rename(self.bundle / sub)
+
+    def test_builder_rejects_a_symlinked_chart_or_deb(self):
+        for sub in ("charts", "apt"):
+            with self.subTest(subdir=sub):
+                target = next(p for p in sorted((self.bundle / sub).glob("*.*")) if p.is_file() and p.suffix in (".tgz", ".deb"))
+                outside = self.bundle / "elsewhere"
+                outside.write_bytes(target.read_bytes())
+                target.unlink()
+                target.symlink_to(outside)
+                res = build(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}/{target.name}: not a regular file", res.stderr)
+                target.unlink()
+                outside.rename(target)
+
+    def test_verifier_rejects_a_symlinked_chart_or_deb(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        for sub in ("charts", "apt"):
+            with self.subTest(subdir=sub):
+                target = next(p for p in sorted((self.bundle / sub).glob("*.*")) if p.is_file() and p.suffix in (".tgz", ".deb"))
+                outside = self.bundle / "elsewhere"
+                outside.write_bytes(target.read_bytes())
+                target.unlink()
+                target.symlink_to(outside)
+                res = verify(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"Bundle {sub}/{target.name} is not a regular file", res.stderr)
+                target.unlink()
+                outside.rename(target)
+
+    def test_builder_rejects_a_subdirectory(self):
+        for sub in ("bin", "manifests"):
+            with self.subTest(subdir=sub):
+                nested = self.bundle / sub / "nested"
+                nested.mkdir()
+                (nested / "x.yaml").write_bytes(b"x")
+                res = build(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}/nested", res.stderr)
+                self.assertIn("must be flat", res.stderr)
+                shutil.rmtree(nested)
+                self.assertEqual(build(self.bundle).returncode, 0)
+
+    def test_builder_rejects_a_symlink(self):
+        for sub, flat in (("bin", "helm"), ("manifests", "metrics-server.yaml")):
+            with self.subTest(subdir=sub):
+                link = self.bundle / sub / "alias"
+                link.symlink_to(self.bundle / sub / flat)
+                res = build(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}/alias", res.stderr)
+                self.assertIn("must be flat", res.stderr)
+                link.unlink()
+
+    def test_builder_rejects_a_fifo(self):
+        fifo = self.bundle / "bin" / "pipe"
+        os.mkfifo(fifo)
+        # an unguarded walk would block reading the fifo; the timeout turns that hang into a failure
+        res = build(self.bundle, timeout=30)
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("bin/pipe", res.stderr)
+        self.assertIn("must be flat", res.stderr)
+
+    def test_verifier_rejects_a_subdirectory_added_after_the_sbom_was_written(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        for sub in ("bin", "manifests"):
+            with self.subTest(subdir=sub):
+                nested = self.bundle / sub / "nested"
+                nested.mkdir()
+                (nested / "x.yaml").write_bytes(b"x")
+                res = verify(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}/nested", res.stderr)
+                self.assertIn("must be flat", res.stderr)
+                shutil.rmtree(nested)
+                self.assertEqual(verify(self.bundle).returncode, 0)
+
+    def test_verifier_rejects_a_file_replaced_by_a_symlink_to_identical_bytes(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        for sub, flat in (("bin", "helm"), ("manifests", "metrics-server.yaml")):
+            with self.subTest(subdir=sub):
+                path = self.bundle / sub / flat
+                body = path.read_bytes()
+                outside = self.bundle / "elsewhere"
+                outside.write_bytes(body)
+                path.unlink()
+                path.symlink_to(outside)
+                res = verify(self.bundle)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(f"{sub}/{flat}", res.stderr)
+                self.assertIn("must be flat", res.stderr)
+                path.unlink()
+                outside.rename(path)
+
+    def test_verifier_rejects_a_fifo_added_after_the_sbom_was_written(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        os.mkfifo(self.bundle / "manifests" / "pipe")
+        res = verify(self.bundle, timeout=30)
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("manifests/pipe", res.stderr)
+        self.assertIn("must be flat", res.stderr)
 
 
 class VerifierMutationTests(unittest.TestCase):

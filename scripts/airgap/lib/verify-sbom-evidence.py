@@ -182,15 +182,39 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
         elif cdx_by_nv[key] != _sha256_file(path):
             errors.append(f"SBOM sha256 for bundle {label} does not match the file on disk")
 
-    charts_dir = bundle_dir / "charts"
-    if charts_dir.is_dir():
+    # D-953-FLAT-INVENTORY: mirror build_sbom._bundle_dir/_require_regular. is_dir() and is_file()
+    # follow symlinks, so a linked directory or file would be accepted as its target.
+    def bundle_subdir(name: str) -> pathlib.Path | None:
+        d = bundle_dir / name
+        if d.is_symlink():
+            errors.append(f"Bundle {name}/ is a symlink; the bundle directory must be a real directory")
+            return None
+        if not d.exists():
+            return None
+        if not d.is_dir():
+            errors.append(f"Bundle {name} exists but is not a directory")
+            return None
+        return d
+
+    def regular(path: pathlib.Path, label: str) -> bool:
+        if path.is_symlink() or not path.is_file():
+            errors.append(f"Bundle {label} is not a regular file (symlink, directory or special file)")
+            return False
+        return True
+
+    charts_dir = bundle_subdir("charts")
+    if charts_dir is not None:
         for tgz in sorted(charts_dir.glob("*.tgz")):
+            if not regular(tgz, f"charts/{tgz.name}"):
+                continue
             stem = tgz.name[: -len(".tgz")]
             m = re.match(r"^(?P<name>.+)-(?P<version>v?\d[^-]*)$", stem)
             expect(("library", m.group("name") if m else stem, m.group("version") if m else "unknown"), tgz, f"chart {tgz.name}", "pkg:helm/")
-    apt_dir = bundle_dir / "apt"
-    if apt_dir.is_dir():
+    apt_dir = bundle_subdir("apt")
+    if apt_dir is not None:
         for deb in sorted(apt_dir.glob("*.deb")):
+            if not regular(deb, f"apt/{deb.name}"):
+                continue
             parts = deb.name[: -len(".deb")].split("_")
             if len(parts) >= 3:
                 name, version = parts[0], parts[1]
@@ -200,11 +224,15 @@ def _verify_bundle_inventory(bundle_dir: pathlib.Path, cdx_comps: list[dict[str,
                 name, version = deb.stem, "unknown"
             expect(("library", name, version), deb, f"apt/{deb.name}", "pkg:deb/")
     for subdir, ctype in (("bin", "application"), ("manifests", "file")):
-        d = bundle_dir / subdir
-        if d.is_dir():
+        d = bundle_subdir(subdir)
+        if d is not None:
             for f in sorted(d.iterdir()):
-                if f.is_file():
-                    expect((ctype, f.name, "unversioned"), f, f"{subdir}/{f.name}", "pkg:generic/")
+                # D-953-FLAT-INVENTORY: mirror build_sbom.file_components. A subdirectory, symlink or
+                # special file is content this flat walk cannot inventory, so it fails closed.
+                if f.is_symlink() or not f.is_file():
+                    errors.append(f"Bundle {subdir}/{f.name} is not a regular file (subdirectory, symlink or special file); {subdir}/ must be flat")
+                    continue
+                expect((ctype, f.name, "unversioned"), f, f"{subdir}/{f.name}", "pkg:generic/")
 
     # D23: the reverse direction. Walking the disk only proves every file is listed; an SBOM that
     # lists a chart/deb/binary/manifest/image the bundle does not hold (a deleted or never-bundled

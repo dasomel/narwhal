@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-sbom-flat-inventory-953-20261209",
+  "task": "Fail the SBOM gate closed on subdirectories, symlinks and special files under bundle bin/ and manifests/, on symlinked or non-directory bin/manifests/charts/apt, and on symlinked charts/*.tgz and apt/*.deb, in build_sbom.py and verify-sbom-evidence.py (Refs #953, D-953-FLAT-INVENTORY). Nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-sbom-flat-inventory-953.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/airgap/lib/build_sbom.py",
+      "scripts/airgap/lib/verify-sbom-evidence.py",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed file_components, chart_components and deb_components in build_sbom.py (new _bundle_dir, _require_regular) and the charts/apt/bin/manifests walks in verify-sbom-evidence.py; added FlatInventoryLayoutTests, supply-chain-policy D27, lessons-log row and both changelogs. Left untouched: 07/08/09 and lib scripts (grep: nothing creates symlinks or subdirs under bin/, manifests/, charts/, apt//*.deb; only collect-deb-copyright.sh links inside apt/copyright), recursive inventory, repo-mode SBOM, live clusters."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Walks used is_dir()/is_file() and `continue`, which follow symlinks and skip what they cannot hash: a subdirectory under bin/ or manifests/ was never inventoried, and a symlinked dir or file (bin, manifests, charts, apt, *.tgz, *.deb) was accepted as its target. Reproduced by the new tests with the guards removed."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Builder raises SbomInputError (exit 1) and verifier appends an error naming the path for any symlink (checked before is_file()/is_dir()), subdirectory or special file in those places, and for a bin/manifests/charts/apt that exists but is not a directory. Flat regular-file bundles produce byte-identical SBOM, SPDX, evidence and checksums versus origin/main (same fixture), verifier rc 0 on both."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "FlatInventoryLayoutTests (13), scripts/airgap/tests suite (201), make validate.",
+      "evidence": [
+        "test:python3 -m unittest discover -s scripts/airgap/tests -> 201 passed",
+        "test:each of the six new guards replaced by `if False:` fails its own tests (4,4,2 builder; 4,4,2 verifier); files restored, cmp identical to the pre-experiment copies"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Fix and tests within scope. Not covered: full make test (run by the orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope pending independent review."
+    }
+  ]
+}

@@ -4,6 +4,8 @@
 The stock image re-augments into /opt/keycloak/lib/quarkus at start (start-optimized=false), so that
 dir is an emptyDir seeded by an initContainer from the same image; /opt/keycloak/data and /tmp are
 emptyDirs too. The init image must track KEYCLOAK_VERSION (the operator picks the server image).
+D-1000-KCADM-HOME: kcadm.sh writes its session to HOME/.keycloak (HOME=/opt/keycloak), so that dir needs a
+writable emptyDir as well, or every `kubectl exec ... kcadm.sh config credentials` fails (#1000).
 """
 
 import re
@@ -16,13 +18,15 @@ ROOT = Path(__file__).resolve().parents[3]
 BOOTSTRAP_SH = ROOT / "scripts/cluster/11-keycloak.sh"
 GITOPS_CR = ROOT / "gitops/charts/narwhal-platform/templates/keycloak-cr.yaml"
 
+KCADM_DIR = "/opt/keycloak/.keycloak"
 MOUNTS = {
     "keycloak-tmp": "/tmp",
     "keycloak-data": "/opt/keycloak/data",
     "keycloak-quarkus": "/opt/keycloak/lib/quarkus",
+    "keycloak-cli": KCADM_DIR,
 }
 # D-KC-ROFS sizeLimit: bounded emptyDirs (live du 2026-11-30: 32K, 196K, 2876K; >=4x headroom).
-SIZE_LIMITS = {"keycloak-tmp": "128Mi", "keycloak-data": "64Mi", "keycloak-quarkus": "64Mi"}
+SIZE_LIMITS = {"keycloak-tmp": "128Mi", "keycloak-data": "64Mi", "keycloak-quarkus": "64Mi", "keycloak-cli": "1Mi"}
 INIT_NAME = "keycloak-seed-quarkus"
 INIT_CMD = ["cp", "-r", "/opt/keycloak/lib/quarkus/.", "/seed/quarkus/"]
 
@@ -61,8 +65,16 @@ def _check_pod(spec: dict, version: str, where: str, errs: list[str]) -> None:
         if vols.get(name, {}).get("emptyDir") != {"sizeLimit": SIZE_LIMITS[name]}:
             errs.append(f"{where}: volume {name} must be an emptyDir with only sizeLimit {SIZE_LIMITS[name]}")
         m = mounts.get(name)
+        if path == KCADM_DIR:
+            continue  # the mount itself is judged by the path-based D-1000-KCADM-HOME guard below
         if not m or m.get("mountPath") != path or m.get("readOnly"):
             errs.append(f"{where}: keycloak must mount {name} writable at {path}")
+    # D-1000-KCADM-HOME: root cause guard, a read-only root needs a writable kcadm config dir.
+    # The mount must be the keycloak-cli volume and that volume must resolve to an emptyDir (a configMap or
+    # secret volume at that path is read-only at runtime).
+    if not any(m.get("mountPath") == KCADM_DIR and not m.get("readOnly") and m.get("name") == "keycloak-cli"
+               and "emptyDir" in vols.get(m.get("name"), {}) for m in kc.get("volumeMounts") or []):
+        errs.append(f"{where}: readOnlyRootFilesystem needs a writable emptyDir mount (keycloak-cli) at {KCADM_DIR} (kcadm.sh config credentials writes HOME/.keycloak/kcadm.config)")
     paths = [m.get("mountPath") for m in kc.get("volumeMounts") or []]
     if len(paths) != len(set(paths)):
         errs.append(f"{where}: duplicate mountPath in keycloak volumeMounts: {paths}")
@@ -143,6 +155,10 @@ def main() -> int:
         ("  mountPath: /opt/keycloak/lib/quarkus\n", "  mountPath: /opt/keycloak/lib/quarkus2\n", False),
         ("  mountPath: /opt/keycloak/data\n", "  mountPath: /opt/keycloak/data2\n", False),
         ("  mountPath: /tmp\n", "  mountPath: /var/tmp\n", False),
+        ("              - name: keycloak-cli\n                mountPath: /opt/keycloak/.keycloak\n", "", False),
+        ("  mountPath: /opt/keycloak/.keycloak\n", "  mountPath: /opt/keycloak/.keycloak2\n", False),
+        ("          - name: keycloak-cli\n            emptyDir:\n              sizeLimit: 1Mi\n", "", False),
+        ("          - name: keycloak-cli\n            emptyDir:\n              sizeLimit: 1Mi\n", "          - name: keycloak-cli\n            emptyDir: {}\n", False),
         ("          - name: keycloak-tmp\n            emptyDir:\n", "          - name: keycloak-tmp\n            emptyDir:\n              medium: Memory\n", False),
         ("          - name: keycloak-tmp\n            emptyDir:\n              sizeLimit: 128Mi\n", "          - name: keycloak-tmp\n            emptyDir: {}\n", False),
         ("          - name: keycloak-data\n            emptyDir:\n              sizeLimit: 64Mi\n", "          - name: keycloak-data\n            emptyDir: {}\n", False),
@@ -161,6 +177,26 @@ def main() -> int:
                 print(f"mutation survived ({target}): {old!r}", file=sys.stderr)
                 return 1
             caught += 1
+    # D-1000-KCADM-HOME guard proof: applied to BOTH copies so parity holds, the volume stays and only the
+    # path-based guard (writable mount at KCADM_DIR) can fail.
+    mount = "              - name: keycloak-cli\n                mountPath: /opt/keycloak/.keycloak\n"
+    for label, new in (("kcadm mount dropped", ""), ("kcadm mount readOnly", mount + "                readOnly: true\n")):
+        assert mount in sh_text and mount in cr_text, "kcadm mount anchor missing"
+        res = check(sh_text.replace(mount, new, 1), cr_text.replace(mount, new, 1))
+        if [e for e in res if "needs a writable emptyDir mount" not in e] or len(res) != 2:
+            print(f"mutation not caught only by the kcadm guard ({label}): {res}", file=sys.stderr)
+            return 1
+        caught += 1
+    # read-only volume type at the kcadm path: the mount points at a configMap volume, keycloak-cli stays unmounted.
+    vol = "          - name: keycloak-cli\n            emptyDir:\n              sizeLimit: 1Mi\n"
+    cm_mount = "              - name: keycloak-cli-cm\n                mountPath: /opt/keycloak/.keycloak\n"
+    cm_vol = vol + "          - name: keycloak-cli-cm\n            configMap:\n              name: kcadm-config\n"
+    assert vol in sh_text and vol in cr_text, "kcadm volume anchor missing"
+    res = check(sh_text.replace(mount, cm_mount, 1).replace(vol, cm_vol, 1), cr_text.replace(mount, cm_mount, 1).replace(vol, cm_vol, 1))
+    if [e for e in res if "needs a writable emptyDir mount" not in e] or len(res) != 2:
+        print(f"mutation not caught only by the kcadm guard (configMap at kcadm path): {res}", file=sys.stderr)
+        return 1
+    caught += 1
     # init image drift vs KEYCLOAK_VERSION (the operator-chosen image)
     drift = cr_text.replace("quay.io/keycloak/keycloak:26.5.7", "quay.io/keycloak/keycloak:26.5.6", 1)
     assert drift != cr_text, "init image literal not found in keycloak-cr.yaml"

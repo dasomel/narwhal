@@ -276,8 +276,16 @@ spec:
         # custom image makes the operator add --optimized); R438 pins it to KEYCLOAK_VERSION.
         # sizeLimit: measured live 2026-11-30 (du -sk) /tmp 32K, data 196K, lib/quarkus 2876K; limits are
         # >=4x headroom (128Mi/64Mi/64Mi) so a runaway writer is evicted instead of filling node disk.
-        # Cost: ~1s init + 3 emptyDirs lost on pod restart (all regenerated; state lives in CNPG).
-        # Escape hatch: delete readOnlyRootFilesystem, the 3 mounts/volumes and the init container.
+        # Cost: ~1s init + 4 emptyDirs lost on pod restart (all regenerated; state lives in CNPG).
+        # Escape hatch: delete readOnlyRootFilesystem, the 4 mounts/volumes and the init container.
+        # D-1000-KCADM-HOME: kcadm.sh (config credentials) writes its session to
+        # <HOME>/.keycloak/kcadm.config (HOME=/opt/keycloak), which the read-only root filesystem refuses
+        # ("Failed to create config file"); every kcadm caller (11-1, 11-2, 11-3, 13-2, validators) exec's
+        # into this container, so one emptyDir at /opt/keycloak/.keycloak covers all of them (1Mi: the
+        # file holds a token, a few KiB). Cost: the session is lost on pod restart (callers re-login).
+        # The keycloak-cli mount MUST be in keycloak-cr.yaml too: ArgoCD reverts a bootstrap-only mount to
+        # the GitOps template after Phase 2 (observed live), which brings the kcadm failure back (R438 parity).
+        # Escape hatch: delete the keycloak-cli volume and mount (kcadm then fails again).
         initContainers:
           - name: keycloak-seed-quarkus
             image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
@@ -314,6 +322,9 @@ spec:
           - name: keycloak-quarkus
             emptyDir:
               sizeLimit: 64Mi
+          - name: keycloak-cli
+            emptyDir:
+              sizeLimit: 1Mi
         containers:
           - name: keycloak
             # D-E2-KC-GID (CIS 5.7.3 KSV021): parity with keycloak-cr.yaml; drops image default GID 0
@@ -337,6 +348,8 @@ spec:
                 mountPath: /opt/keycloak/data
               - name: keycloak-quarkus
                 mountPath: /opt/keycloak/lib/quarkus
+              - name: keycloak-cli
+                mountPath: /opt/keycloak/.keycloak
             env:
               - name: KC_DB_URL
                 value: "jdbc:postgresql://narwhal-db-rw.database.svc.cluster.local:5432/keycloak?sslmode=disable"

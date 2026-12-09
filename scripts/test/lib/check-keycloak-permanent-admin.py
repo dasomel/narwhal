@@ -9,11 +9,14 @@ Static contract for scripts/cluster/11-1-keycloak-admin.sh and its consumers:
   - 11-1 is in the Phase 2 critical list AND in the execution loop (the loop is what runs scripts), after
     11-keycloak.sh and before 11-2;
   - the password never reaches argv in 11-1 (stdin manifest for the Secret, KC_CLI_PASSWORD via stdin for kcadm);
+  - kc_login (D-1000-KCADM-HOME, #1000) keeps kcadm's last error line on failure, never the password, and
+    keeps kcadm's exit code (run against a stub kc_exec_pw);
   - every kcadm consumer picks the Secret through keycloak_admin_secret / the keycloak-admin check
     and no consumer reads keycloak-initial-admin directly for the login.
 --mutation-verify re-runs the check on broken copies and requires each to fail.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,9 +33,44 @@ INLINE_CONSUMERS = [
 FILES = [NEW, PHASE2, LIB, *LIB_CONSUMERS, *INLINE_CONSUMERS]
 
 
+SECRET = "s3cr3t-PW-value"
+
+
+def _kc_login_behavior(s, errs):
+    """Run the real kc_login body against a stub kc_exec_pw that fails like kcadm on a read-only HOME."""
+    m = re.search(r"^kc_login\(\) \{\n.*?^\}\n", s, re.M | re.S)
+    if not m:
+        errs.append("kc_login function not found")
+        return
+    stub = (
+        "kc_exec_pw() {\n"
+        "  echo 'Defaulted container \"keycloak\" out of: keycloak, keycloak-seed-quarkus' >&2\n"
+        f"  echo 'Failed to create config file: /opt/keycloak/.keycloak/kcadm.config (pw {SECRET} again {SECRET})' >&2\n"
+        "  return 7\n}\n"
+    )
+    res = subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + m.group(0) + f'kc_login admin {SECRET} && echo LOGIN_OK; echo "rc=$?"'],
+                         capture_output=True, text=True, timeout=30)
+    out = res.stdout + res.stderr
+    if SECRET in out:
+        errs.append("kc_login output contains the password")
+    if "Failed to create config file" not in res.stderr:
+        errs.append("kc_login must print kcadm's last error line to stderr on failure")
+    if "Defaulted container" in res.stderr:
+        errs.append("kc_login must print only the last error line, not the earlier ones")
+    if "LOGIN_OK" in res.stdout or "rc=7\n" not in res.stdout:
+        errs.append("kc_login must return kcadm's exit code (7) unchanged")
+    if "kcadm login failed (rc=7)" not in res.stderr:
+        errs.append("kc_login must keep kcadm's exit code in the message and return it")
+    ok = subprocess.run(["bash", "-c", "set -euo pipefail\nkc_exec_pw() { return 0; }\n" + m.group(0) + "kc_login admin x"],
+                        capture_output=True, text=True, timeout=30)
+    if ok.returncode != 0 or ok.stdout or ok.stderr:
+        errs.append("kc_login must succeed silently when kcadm succeeds")
+
+
 def check(src):
     errs = []
     s = src[NEW]
+    _kc_login_behavior(s, errs)
     if "set -euo pipefail" not in s:
         errs.append("11-1 lacks set -euo pipefail")
     if re.search(r"^\s*set -[a-z]*x", s, re.M):
@@ -143,10 +181,17 @@ def mutations():
         "11-1 not critical": rep(PHASE2, '  "11-1-keycloak-admin.sh"\n', ""),
         "11-1 missing from the execution loop": rep(PHASE2, '"11-keycloak.sh" "11-1-keycloak-admin.sh" "11-2-keycloak-config.sh"', '"11-keycloak.sh" "11-2-keycloak-config.sh"'),
         "11-1 after 11-2 in the execution loop": rep(PHASE2, '"11-keycloak.sh" "11-1-keycloak-admin.sh" "11-2-keycloak-config.sh"', '"11-keycloak.sh" "11-2-keycloak-config.sh" "11-1-keycloak-admin.sh"'),
-        "kcadm login back on --password argv": rep(NEW, '--user "$1" >/dev/null 2>&1', '--user "$1" --password "$2" >/dev/null 2>&1'),
+        "kcadm login back on --password argv": rep(NEW, '--user "$1" 2>&1 >/dev/null)', '--user "$1" --password "$2" 2>&1 >/dev/null)'),
         "set-password back on --new-password argv": rep(NEW, 'set-password -r master --userid "${PERM_ID}" >/dev/null', 'set-password -r master --userid "${PERM_ID}" --new-password "${PERM_PASS}" >/dev/null'),
         "Secret back on --from-literal": rep(NEW, 'kubectl create -f - >/dev/null <<MANIFEST', 'kubectl create secret generic x --from-literal=password="${NEW_PASS}" >/dev/null <<MANIFEST'),
         "11-1 after 11-2": rep(PHASE2, '  "11-1-keycloak-admin.sh"\n  "11-2-keycloak-config.sh"\n', '  "11-2-keycloak-config.sh"\n  "11-1-keycloak-admin.sh"\n'),
+        "kc_login drops the error line": rep(NEW, 'echo "  kcadm login failed (rc=${rc}): ${line}" >&2', ":"),
+        "kc_login stops redacting the password": rep(NEW, '[ -z "$2" ] || line=${line//"$2"/***}', ":"),
+        "kc_login swallows the exit code": rep(NEW, '  return "${rc}"\n}\n\n# kc_can_administer', '  return 0\n}\n\n# kc_can_administer'),
+        "kc_login returns a different non-zero code": rep(NEW, '  return "${rc}"\n}\n\n# kc_can_administer', '  return 2\n}\n\n# kc_can_administer'),
+        "kc_login prints every stderr line": rep(NEW, 'line=$(printf \'%s\\n\' "${err}" | tail -n 1)', 'line=$(printf \'%s\\n\' "${err}")'),
+        "kc_login redacts only the first occurrence": rep(NEW, 'line=${line//"$2"/***}', 'line=${line/"$2"/***}'),
+        "kc_login prints the whole stderr unredacted": rep(NEW, 'line=$(printf \'%s\\n\' "${err}" | tail -n 1)', 'line=$(printf \'%s\\n\' "${err}") ; echo "$2" >&2'),
         "lib helper removed": rep(LIB, "keycloak_admin_secret()", "keycloak_admin_secret_x()"),
         "11-2 reads the bootstrap secret": rep(LIB_CONSUMERS[0], 'kubectl get secret "${KC_ADMIN_SECRET}" -n iam', "kubectl get secret keycloak-initial-admin -n iam"),
         "11-3 drops the helper": rep(LIB_CONSUMERS[1], "$(keycloak_admin_secret)", "keycloak-initial-admin"),

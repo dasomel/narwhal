@@ -22,10 +22,10 @@ kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f 
 # Keys: admin-user, admin-password
 GRAFANA_ADMIN_PASS=$(generate_password)
 if ! kubectl get secret grafana-secrets -n monitoring &>/dev/null; then
-  kubectl create secret generic grafana-secrets \
-    --from-literal=admin-user=admin \
-    --from-literal=admin-password="${GRAFANA_ADMIN_PASS}" \
-    -n monitoring
+  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
+  secret_create monitoring grafana-secrets \
+    admin-user=admin \
+    admin-password="${GRAFANA_ADMIN_PASS}"
   echo "Grafana admin secret created (grafana-secrets)"
 else
   GRAFANA_ADMIN_PASS=$(kubectl get secret grafana-secrets -n monitoring \

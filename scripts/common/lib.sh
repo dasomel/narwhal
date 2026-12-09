@@ -120,6 +120,122 @@ kc_exec_pw() {
     sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"
 }
 
+# secret_manifest [--type T] [--label k=v]... <namespace> <name> [KEY=VALUE]...: D-1006-SECRET-STDIN (#1006).
+# Print a Secret manifest (JSON, which kubectl reads as YAML) on stdout so secret values never reach a
+# kubectl argv (host `ps`), the way `kubectl create secret --from-literal=KEY=VALUE` puts them there.
+# Every value is base64-encoded into `data:` here: the manifest then holds only [A-Za-z0-9+/=], so quotes,
+# newlines, `$`, `:`, `#`, a leading `-` or any YAML/JSON special character in a value cannot break or
+# inject into it (raw stringData interpolation would need per-format escaping). Names, keys, types and
+# labels are script literals and are restricted to [A-Za-z0-9._/-] instead of escaped. The split is on the
+# first `=` only, so a value may contain `=`. This function runs in the caller's shell and its builtins
+# (printf, case) do not exec, so its arguments are not on any argv; nothing here echoes a value.
+# Cost: the encoded manifest sits in shell variables/pipes of this process (same uid), like kc_exec_pw.
+secret_manifest() {
+  local type=Opaque labels="" ns name kv key val enc data="" sep=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --type) type="${2-}"; shift 2 || return 1 ;;
+      --label)
+        case "${2-}" in *=*) ;; *) echo "secret_manifest: --label needs k=v" >&2; return 1 ;; esac
+        _secret_safe "${2%%=*}" && _secret_safe "${2#*=}" || return 1
+        labels="${labels:+${labels},}\"${2%%=*}\":\"${2#*=}\""
+        shift 2 || return 1 ;;
+      *) break ;;
+    esac
+  done
+  if [ "$#" -lt 2 ]; then
+    echo "secret_manifest: usage: [--type T] [--label k=v]... <namespace> <name> [KEY=VALUE]..." >&2
+    return 1
+  fi
+  ns="$1"; name="$2"; shift 2
+  _secret_safe "${type}" && _secret_safe "${ns}" && _secret_safe "${name}" || return 1
+  for kv in "$@"; do
+    case "${kv}" in
+      *=*) ;;
+      *) echo "secret_manifest: argument is not KEY=VALUE" >&2; return 1 ;;
+    esac
+    key="${kv%%=*}"
+    val="${kv#*=}"
+    _secret_safe "${key}" || return 1
+    enc="$(printf '%s' "${val}" | base64 | tr -d '\n')" || return 1
+    data="${data}${sep}\"${key}\":\"${enc}\""
+    sep=","
+  done
+  # labels only when given: an empty "labels":{} would be an apply-time no-op noise in last-applied
+  printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s"%s},"type":"%s","data":{%s}}\n' \
+    "${name}" "${ns}" "${labels:+,\"labels\":{${labels}\}}" "${type}" "${data}"
+}
+
+# _secret_safe <text>: refuse anything outside [A-Za-z0-9._/-] and the empty string.
+_secret_safe() {
+  case "${1:-}" in
+    ""|*[!A-Za-z0-9._/-]*) echo "secret_manifest: unsafe or empty name/key/label/type (value not shown)" >&2; return 1 ;;
+  esac
+}
+
+# secret_create / secret_apply take secret_manifest's arguments. create fails when the Secret exists (the
+# call sites guard it with `kubectl get secret`); apply creates or updates (replaces
+# `create secret --dry-run=client -o yaml | kubectl apply -f -`). The manifest goes over kubectl stdin.
+secret_create() {
+  local m
+  m="$(secret_manifest "$@")" || return 1
+  printf '%s\n' "${m}" | kubectl create -f -
+}
+
+secret_apply() {
+  local m
+  m="$(secret_manifest "$@")" || return 1
+  printf '%s\n' "${m}" | kubectl apply -f -
+}
+
+# secret_patch [--type merge|json] [--op add|replace] <namespace> <name> KEY=VALUE...: D-1006-SECRET-STDIN (#1006).
+# Set data keys of an existing Secret without a value on any argv (`kubectl patch secret -p '{...value...}'` puts
+# the base64 value on the host kubectl argv, and base64 is not protection). The patch is built here (builtins
+# only) from base64 values and goes to kubectl over stdin via `--patch-file /dev/stdin` (kubectl >= 1.24; the repo
+# pins v1.35.7, VERSIONS.md). --type merge (default) sends {"data":{K:b64}} (sets or adds); --type json sends one
+# add or replace op per key at /data/K (add fails when /data is absent, replace when K is absent: callers that
+# need both try replace, then add). Keys are [A-Za-z0-9._-] only (no `/`, so no JSON-pointer escaping); the
+# value is arbitrary bytes, safe because only base64 reaches the patch. kubectl prints its usual "patched" line.
+secret_patch() {
+  local ptype=merge op=add ns name kv key enc body="" sep=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --type) ptype="${2-}"; shift 2 || return 1 ;;
+      --op) op="${2-}"; shift 2 || return 1 ;;
+      *) break ;;
+    esac
+  done
+  case "${ptype}:${op}" in merge:add|json:add|json:replace) ;; *) echo "secret_patch: unsupported --type/--op" >&2; return 1 ;; esac
+  if [ "$#" -lt 3 ]; then
+    echo "secret_patch: usage: [--type merge|json] [--op add|replace] <namespace> <name> KEY=VALUE..." >&2
+    return 1
+  fi
+  ns="$1"; name="$2"; shift 2
+  _secret_safe "${ns}" && _secret_safe "${name}" || return 1
+  for kv in "$@"; do
+    case "${kv}" in
+      *=*) ;;
+      *) echo "secret_patch: argument is not KEY=VALUE" >&2; return 1 ;;
+    esac
+    key="${kv%%=*}"
+    _secret_safe "${key}" || return 1
+    case "${key}" in */*) echo "secret_patch: key must not contain /" >&2; return 1 ;; esac
+    enc="$(printf '%s' "${kv#*=}" | base64 | tr -d '\n')" || return 1
+    if [ "${ptype}" = json ]; then
+      body="${body}${sep}{\"op\":\"${op}\",\"path\":\"/data/${key}\",\"value\":\"${enc}\"}"
+    else
+      body="${body}${sep}\"${key}\":\"${enc}\""
+    fi
+    sep=","
+  done
+  if [ "${ptype}" = json ]; then
+    body="[${body}]"
+  else
+    body="{\"data\":{${body}}}"
+  fi
+  printf '%s\n' "${body}" | kubectl patch secret "${name}" -n "${ns}" --type "${ptype}" --patch-file /dev/stdin
+}
+
 # --- SeaweedFS S3 identities (D-s3auth, 2026-10-16) ---------------------------------------
 # One identity per client (loki, tempo, velero, cnpg), each scoped to its own bucket. The four
 # client Secrets are the single source of truth; storage/seaweedfs-s3-config (the server JSON,
@@ -433,9 +549,7 @@ ensure_secret_key() {
   if ! kubectl get secret "${secret}" -n "${ns}" -o jsonpath="{.data.${key}}" 2>/dev/null | grep -q .; then
     local value
     value=$(generate_password)
-    kubectl patch secret "${secret}" -n "${ns}" \
-      --type='json' \
-      -p="[{\"op\":\"add\",\"path\":\"/data/${key}\",\"value\":\"$(echo -n "${value}" | base64 -w0)\"}]"
+    secret_patch --type json --op add "${ns}" "${secret}" "${key}=${value}"
   fi
 }
 

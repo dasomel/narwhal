@@ -29,9 +29,9 @@ def problems(cost_ts: str, bindings: str) -> list[str]:
     if len(req) < 8:
         return [f"parsed only {len(req)} COST_* keys from cost.ts ({sorted(req)}); parser is stale"]
     out = []
-    literals = set(re.findall(r'--from-literal=(COST_[A-Z_]+)=', bindings))
+    literals = set(re.findall(r'(?m)^\s+(COST_[A-Z_]+)="', bindings))
     for key in sorted(req - literals):
-        out.append(f"{key}: required by cost.ts, not passed as --from-literal in 13-2")
+        out.append(f"{key}: required by cost.ts, not passed as a KEY= argument of secret_manifest in 13-2")
     for key in sorted(req):
         # one default per provider branch (kakao.* and the Vagrant fallback)
         n = len(re.findall(r':\s*"\$\{' + key + r':=', bindings))
@@ -55,7 +55,7 @@ def main(argv: list[str]) -> int:
 
     if mutation:
         mutants = {
-            "drop the COST_PRICING_SCOPE literal": bindings.replace("--from-literal=COST_PRICING_SCOPE=", "--from-literal=X_SCOPE=", 1),
+            "drop the COST_PRICING_SCOPE literal": bindings.replace('  COST_PRICING_SCOPE="', '  X_SCOPE="', 1),
             "drop the Vagrant COST_CURRENCY default": bindings.replace(': "${COST_CURRENCY:=USD}"', "", 1),
             "cost.ts requires a new key": cost_ts.replace('configuredString("COST_CURRENCY")', 'configuredString("COST_CURRENCY") || configuredString("COST_REGION")', 1),
         }

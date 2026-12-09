@@ -23,6 +23,12 @@ if [[ "${1:-}" == "--render-install" ]]; then
   exit
 fi
 
+# secret_patch (D-1006-SECRET-STDIN, #1006) lives in lib.sh. Sourced after the --render-install early exit, which
+# runs on a workstation without the guest path; lib.sh only defines functions (same `set -euo pipefail`), and
+# none of its names collide with the functions defined here.
+# shellcheck source=/dev/null
+source /home/vagrant/scripts/common/lib.sh
+
 # Manifests come from the airgap bundle.
 # shellcheck source=/dev/null
 source /home/vagrant/scripts/common/lib-charts.sh
@@ -468,12 +474,13 @@ ARGOCD_CLIENT_SECRET=$(kubectl get secret argocd-oidc-secret -n devtools \
   -o jsonpath='{.data.client-secret}' 2>/dev/null | base64 -d || echo "")
 if [ -n "${ARGOCD_CLIENT_SECRET}" ]; then
   if [ -n "${ARGOCD_OIDC_CA}" ]; then
-    kubectl patch secret argocd-secret -n devtools --type=merge \
-      -p "{\"stringData\":{\"oidc.keycloak.clientSecret\":\"${ARGOCD_CLIENT_SECRET}\",\"oidc.keycloak.rootCA\":\"${ARGOCD_OIDC_CA//$'\n'/\\n}\"}}"
+    # D-1006-SECRET-STDIN (#1006): merge patch over kubectl stdin (lib.sh secret_patch), not -p argv.
+    secret_patch devtools argocd-secret \
+      "oidc.keycloak.clientSecret=${ARGOCD_CLIENT_SECRET}" \
+      "oidc.keycloak.rootCA=${ARGOCD_OIDC_CA}"
     echo "argocd-secret patched with Keycloak OIDC client secret and CA"
   else
-    kubectl patch secret argocd-secret -n devtools --type=merge \
-      -p "{\"stringData\":{\"oidc.keycloak.clientSecret\":\"${ARGOCD_CLIENT_SECRET}\"}}"
+    secret_patch devtools argocd-secret "oidc.keycloak.clientSecret=${ARGOCD_CLIENT_SECRET}"
     echo "argocd-secret patched with Keycloak OIDC client secret; CA-dependent OIDC is deferred" >&2
   fi
 else

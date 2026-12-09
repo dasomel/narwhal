@@ -39,8 +39,8 @@ PORTAL_GITOPS_BOOTSTRAP="${PORTAL_GITOPS_BOOTSTRAP_FILE:-scripts/cluster/14-gito
 PORTAL_BINDINGS="${PORTAL_BINDINGS_FILE:-scripts/cluster/13-2-narwhal-portal-bindings.sh}"
 if [ -f "${PORTAL_CONFIG_FILE}" ] && [ -f "${PORTAL_GITEA_FILE}" ]; then
   for configured_var in GITEA_URL GITEA_OWNER GITEA_REPO GITEA_TOKEN GITEA_BASE_BRANCH; do
-    if ! grep -q "\"${configured_var}\":" "${PORTAL_GITOPS_BOOTSTRAP}" \
-      && ! grep -q -- "--from-literal=${configured_var}=" "${PORTAL_BINDINGS}" \
+    if ! grep -Eq "^[[:space:]]+${configured_var}=" "${PORTAL_GITOPS_BOOTSTRAP}" \
+      && ! grep -Eq "^[[:space:]]+${configured_var}=" "${PORTAL_BINDINGS}" \
       && ! grep -q "name: ${configured_var}" "${PORTAL_DEPLOYMENT}"; then
       echo "FAIL: ${configured_var} is not provided by bootstrap, secret creation, or Deployment env" >&2
       exit 1
@@ -61,7 +61,7 @@ if [ -f "${PORTAL_CONFIG_FILE}" ] && [ -f "${PORTAL_GITEA_FILE}" ]; then
         fi
         provided=0
         # 14 patches the portal's GITEA_URL from PORTAL_GITEA_URL (https; R220 checks the scheme).
-        grep -q '"GITEA_URL": "${PORTAL_GITEA_URL}"' "${PORTAL_GITOPS_BOOTSTRAP}" \
+        grep -Eq '^[[:space:]]+GITEA_URL="\$\{PORTAL_GITEA_URL\}"' "${PORTAL_GITOPS_BOOTSTRAP}" \
           && grep -A3 '          envFrom:' "${PORTAL_DEPLOYMENT}" \
             | grep -q 'name: narwhal-portal-secrets' && provided=1
         ;;
@@ -71,7 +71,7 @@ if [ -f "${PORTAL_CONFIG_FILE}" ] && [ -f "${PORTAL_GITEA_FILE}" ]; then
           exit 1
         fi
         provided=0
-        grep -q '"GITEA_TOKEN": "${PORTAL_GIT_TOKEN}"' "${PORTAL_GITOPS_BOOTSTRAP}" \
+        grep -Eq '^[[:space:]]+GITEA_TOKEN="\$\{PORTAL_GIT_TOKEN\}"' "${PORTAL_GITOPS_BOOTSTRAP}" \
           && grep -A3 '          envFrom:' "${PORTAL_DEPLOYMENT}" \
             | grep -q 'name: narwhal-portal-secrets' && provided=1
         ;;

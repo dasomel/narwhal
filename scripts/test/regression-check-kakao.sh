@@ -276,7 +276,7 @@ assert "kubectl get applications -A" in block and "exit 1" in block and "OutOfSy
     python3 scripts/test/lib/check-lib-sourced.py --mutation-verify
   # Narwhal#243: the portal readiness gate rejects a non-https GITEA_URL; 14 owns that key.
   check R220 "14-gitops-bootstrap gives the portal an https GITEA_URL (Narwhal#243)" \
-    python3 -c 'import re,pathlib; s=pathlib.Path("scripts/cluster/14-gitops-bootstrap.sh").read_text(); m=re.search(r"\"GITEA_URL\": \"\$\{(\w+)\}\"", s); assert m, "portal GITEA_URL patch not found"; v=re.search(r"^"+m.group(1)+r"=\"([^\"]*)\"", s, re.M); assert v and v.group(1).startswith("https://"), "portal GITEA_URL is not https"'
+    python3 -c 'import re,pathlib; s=pathlib.Path("scripts/cluster/14-gitops-bootstrap.sh").read_text(); m=re.search(r"^\s+GITEA_URL=\"\$\{(\w+)\}\"", s, re.M); assert m, "portal GITEA_URL patch not found"; v=re.search(r"^"+m.group(1)+r"=\"([^\"]*)\"", s, re.M); assert v and v.group(1).startswith("https://"), "portal GITEA_URL is not https"'
   # Narwhal#251: rendered server RBAC must exclude wildcard and kubelet subresources.
   check R221 "Argo CD server RBAC rendering excludes wildcard nodes/proxy access (Narwhal#251)" \
     python3 scripts/test/lib/check-nodes-proxy-narrow.py role
@@ -1306,7 +1306,7 @@ PYEOF
   local gitea_contract_ok=1 gitea_mutation_caught=0 gitea_tmp
   scripts/test/check-oidc-rbac-portal-contract.sh >/dev/null 2>&1 || gitea_contract_ok=0
   gitea_tmp="$(mktemp -d)"
-  sed '/"GITEA_TOKEN": "${PORTAL_GIT_TOKEN}"/d' scripts/cluster/14-gitops-bootstrap.sh \
+  sed '/GITEA_TOKEN="${PORTAL_GIT_TOKEN}"/d' scripts/cluster/14-gitops-bootstrap.sh \
     > "${gitea_tmp}/gitops-bootstrap.sh"
   PORTAL_GITOPS_BOOTSTRAP_FILE="${gitea_tmp}/gitops-bootstrap.sh" \
     scripts/test/check-oidc-rbac-portal-contract.sh >/dev/null 2>&1 \
@@ -2452,7 +2452,9 @@ PYEOF
     bash -c 'f="$1"
 grep -Fq "ERROR: no CA found in narwhal-wildcard-tls" "$f" &&
 grep -A6 -F "ERROR: no CA found in narwhal-wildcard-tls" "$f" | grep -Fq "exit 1" &&
-! grep -A1 -F "kubectl patch secret argocd-secret -n devtools --type=merge" "$f" | grep -q "|| true"' \
+grep -Fq "secret_patch devtools argocd-secret" "$f" &&
+grep -A3 -F "secret_patch devtools argocd-secret" "$f" | grep -Fq "oidc.keycloak.rootCA=" &&
+! grep -A3 -F "secret_patch devtools argocd-secret" "$f" | grep -q "|| true"' \
     _ scripts/cluster/11-3-keycloak-clients.sh
 
   local keycloak_ca_failclosed_drift_tmp
@@ -2482,9 +2484,9 @@ guard = """  # Fail closed: argocd-cm below always writes `rootCA: $oidc.keycloa
 """
 assert guard in text, "fail-closed guard not found — has it moved?"
 text = text.replace(guard, "", 1)
-old_patch = ('  kubectl patch secret argocd-secret -n devtools --type=merge \\\n'
-    '    -p "{\\"stringData\\":{\\"oidc.keycloak.clientSecret\\":\\"${ARGOCD_SECRET}\\",'
-    '\\"oidc.keycloak.rootCA\\":\\"${ARGOCD_OIDC_CA//$\'\\n\'/\\\\n}\\"}}"\n')
+old_patch = ('  secret_patch devtools argocd-secret \\\n'
+    '    "oidc.keycloak.clientSecret=${ARGOCD_SECRET}" \\\n'
+    '    "oidc.keycloak.rootCA=${ARGOCD_OIDC_CA}"\n')
 assert old_patch in text, "argocd-secret patch not found"
 new_patch = old_patch.rstrip("\n") + ' || true\n'
 text = text.replace(old_patch, new_patch, 1)
@@ -2495,9 +2497,29 @@ PYEOF
     bash -c 'f="$1"
 grep -Fq "ERROR: no CA found in narwhal-wildcard-tls" "$f" &&
 grep -A6 -F "ERROR: no CA found in narwhal-wildcard-tls" "$f" | grep -Fq "exit 1" &&
-! grep -A1 -F "kubectl patch secret argocd-secret -n devtools --type=merge" "$f" | grep -q "|| true"' \
+grep -Fq "secret_patch devtools argocd-secret" "$f" &&
+grep -A3 -F "secret_patch devtools argocd-secret" "$f" | grep -Fq "oidc.keycloak.rootCA=" &&
+! grep -A3 -F "secret_patch devtools argocd-secret" "$f" | grep -q "|| true"' \
     _ "${keycloak_ca_failclosed_drift_tmp}/11-3-keycloak-clients.sh"
   rm -rf "${keycloak_ca_failclosed_drift_tmp}"
+
+  # R142c: secret_patch alone followed by `|| true` (guard kept) must also fail R142 (11-3 swallowed patch).
+  local keycloak_ca_swallow_tmp
+  keycloak_ca_swallow_tmp="$(mktemp -d)"
+  python3 - scripts/cluster/11-3-keycloak-clients.sh "${keycloak_ca_swallow_tmp}/11-3-keycloak-clients.sh" <<'SWALLOWEOF'
+import sys
+text = open(sys.argv[1]).read()
+old = '    "oidc.keycloak.rootCA=${ARGOCD_OIDC_CA}"\n'
+assert text.count(old) == 1, "argocd-secret rootCA patch argument not found"
+open(sys.argv[2], "w").write(text.replace(old, old.rstrip("\n") + " || true\n", 1))
+SWALLOWEOF
+  check_not R142c "R142 catches a reintroduced || true on the argocd-secret secret_patch alone (11-3, guard kept)" \
+    bash -c 'f="$1"
+grep -Fq "secret_patch devtools argocd-secret" "$f" &&
+grep -A3 -F "secret_patch devtools argocd-secret" "$f" | grep -Fq "oidc.keycloak.rootCA=" &&
+! grep -A3 -F "secret_patch devtools argocd-secret" "$f" | grep -q "|| true"' \
+    _ "${keycloak_ca_swallow_tmp}/11-3-keycloak-clients.sh"
+  rm -rf "${keycloak_ca_swallow_tmp}"
 
   # 4) R125 / R125b: test-sso.sh enforces positive TLS verification and CA trust rather than expecting insecure skip-verify.
   check R125 "test-sso.sh enforces positive TLS verification and CA trust rather than expecting insecure skip-verify (2026-09-07)" \
@@ -2590,23 +2612,23 @@ assert 'audience=' in content
     python3 -c '
 content = open("scripts/cluster/13-2-narwhal-portal-bindings.sh").read()
 assert "OPENBAO_TOKEN_ARG=()" in content
-assert "--from-literal=OPENBAO_AUTH_METHOD=\"${OPENBAO_AUTH_METHOD_VALUE}\"" in content
-assert "--from-literal=OPENBAO_K8S_ROLE=" in content
-secret_call = content[content.find("kubectl create secret generic narwhal-portal-secrets"):content.find("kubectl apply -f -", content.find("kubectl create secret generic narwhal-portal-secrets"))]
-assert "--from-literal=OPENBAO_TOKEN=" not in secret_call, "unconditional OPENBAO_TOKEN in secret create"
+assert "  OPENBAO_AUTH_METHOD=\"${OPENBAO_AUTH_METHOD_VALUE}\"" in content
+assert "  OPENBAO_K8S_ROLE=" in content
+secret_call = content[content.find("secret_manifest devtools narwhal-portal-secrets"):content.find("desired.json", content.find("secret_manifest devtools narwhal-portal-secrets"))]
+assert "  OPENBAO_TOKEN=" not in secret_call, "unconditional OPENBAO_TOKEN in secret create"
 assert "\"${OPENBAO_TOKEN_ARG[@]}\"" in secret_call
 '
 
   local r136_drift_tmp
   r136_drift_tmp="$(mktemp -d)"
   cp scripts/cluster/13-2-narwhal-portal-bindings.sh "${r136_drift_tmp}/13-2-narwhal-portal-bindings.sh"
-  sed -i.bak 's/"${OPENBAO_TOKEN_ARG\[@\]}"/--from-literal=OPENBAO_TOKEN="REPLACE_ME__openbao_token"/' "${r136_drift_tmp}/13-2-narwhal-portal-bindings.sh"
+  sed -i.bak 's/"${OPENBAO_TOKEN_ARG\[@\]}"/OPENBAO_TOKEN="REPLACE_ME__openbao_token"/' "${r136_drift_tmp}/13-2-narwhal-portal-bindings.sh"
   rm -f "${r136_drift_tmp}/13-2-narwhal-portal-bindings.sh.bak"
   check_not R136b "R136 check catches an unconditional OPENBAO_TOKEN in narwhal-portal-secrets (2026-09-07)" \
     python3 -c "
 content = open('${r136_drift_tmp}/13-2-narwhal-portal-bindings.sh').read()
-secret_call = content[content.find('kubectl create secret generic narwhal-portal-secrets'):content.find('kubectl apply -f -', content.find('kubectl create secret generic narwhal-portal-secrets'))]
-assert '--from-literal=OPENBAO_TOKEN=' not in secret_call, 'unconditional OPENBAO_TOKEN in secret create'
+secret_call = content[content.find('secret_manifest devtools narwhal-portal-secrets'):content.find('desired.json', content.find('secret_manifest devtools narwhal-portal-secrets'))]
+assert '  OPENBAO_TOKEN=' not in secret_call, 'unconditional OPENBAO_TOKEN in secret create'
 "
   rm -rf "${r136_drift_tmp}"
 
@@ -2620,19 +2642,19 @@ assert '--from-literal=OPENBAO_TOKEN=' not in secret_call, 'unconditional OPENBA
 content = open("scripts/cluster/13-2-narwhal-portal-bindings.sh").read()
 assert "OPENBAO_AUTH_METHOD_VALUE=\"kubernetes\"" in content
 assert "OPENBAO_AUTH_METHOD_VALUE=\"token\"" in content
-assert "--from-literal=OPENBAO_AUTH_METHOD=\"${OPENBAO_AUTH_METHOD_VALUE}\"" in content
-assert "--from-literal=OPENBAO_AUTH_METHOD=\"kubernetes\"" not in content, "hardcoded kubernetes literal reintroduced"
+assert "  OPENBAO_AUTH_METHOD=\"${OPENBAO_AUTH_METHOD_VALUE}\"" in content
+assert "  OPENBAO_AUTH_METHOD=\"kubernetes\"" not in content, "hardcoded kubernetes literal reintroduced"
 '
 
   local r146_drift_tmp
   r146_drift_tmp="$(mktemp -d)"
   cp scripts/cluster/13-2-narwhal-portal-bindings.sh "${r146_drift_tmp}/13-2-narwhal-portal-bindings.sh"
-  sed -i.bak 's/--from-literal=OPENBAO_AUTH_METHOD="\${OPENBAO_AUTH_METHOD_VALUE}"/--from-literal=OPENBAO_AUTH_METHOD="kubernetes"/' "${r146_drift_tmp}/13-2-narwhal-portal-bindings.sh"
+  sed -i.bak 's/  OPENBAO_AUTH_METHOD="\${OPENBAO_AUTH_METHOD_VALUE}"/  OPENBAO_AUTH_METHOD="kubernetes"/' "${r146_drift_tmp}/13-2-narwhal-portal-bindings.sh"
   rm -f "${r146_drift_tmp}/13-2-narwhal-portal-bindings.sh.bak"
   check_not R146b "R146 check catches a hardcoded OPENBAO_AUTH_METHOD that ignores the legacy flag (2026-09-07)" \
     python3 -c "
 content = open('${r146_drift_tmp}/13-2-narwhal-portal-bindings.sh').read()
-assert '--from-literal=OPENBAO_AUTH_METHOD=\"kubernetes\"' not in content, 'hardcoded kubernetes literal reintroduced'
+assert '  OPENBAO_AUTH_METHOD=\"kubernetes\"' not in content, 'hardcoded kubernetes literal reintroduced'
 "
   rm -rf "${r146_drift_tmp}"
 
@@ -2686,20 +2708,21 @@ content = open("scripts/cluster/13-2-narwhal-portal-bindings.sh").read()
 assert "ENABLE_LEGACY_K8S_SA_TOKEN" in content
 assert "K8S_SA_TOKEN_ARG=()" in content
 assert "\"${K8S_SA_TOKEN_ARG[@]}\"" in content
-secret_call = content[content.find("kubectl create secret generic narwhal-portal-secrets"):content.find("kubectl apply -f -", content.find("kubectl create secret generic narwhal-portal-secrets"))]
-assert "--from-literal=K8S_SA_TOKEN=" not in secret_call, "unconditional K8S_SA_TOKEN injection in secret create"
+secret_call = content[content.find("secret_manifest devtools narwhal-portal-secrets"):content.find("desired.json", content.find("secret_manifest devtools narwhal-portal-secrets"))]
+assert "  K8S_SA_TOKEN=" not in secret_call, "unconditional K8S_SA_TOKEN injection in secret create"
 '
 
   local r148_drift_tmp
   r148_drift_tmp="$(mktemp -d)"
   cp scripts/cluster/13-2-narwhal-portal-bindings.sh "${r148_drift_tmp}/13-2-narwhal-portal-bindings.sh"
-  sed -i.bak 's/"\${K8S_SA_TOKEN_ARG\[@\]}" \\/--from-literal=K8S_SA_TOKEN="${K8S_SA_TOKEN}" \\/' \
+  sed -i.bak 's/"\${K8S_SA_TOKEN_ARG\[@\]}" \\/K8S_SA_TOKEN="${K8S_SA_TOKEN}" \\/' \
     "${r148_drift_tmp}/13-2-narwhal-portal-bindings.sh"
   rm -f "${r148_drift_tmp}/13-2-narwhal-portal-bindings.sh.bak"
   check_not R148b "R148 check catches an unconditional K8S_SA_TOKEN injection reintroduced into narwhal-portal-secrets (Narwhal-portal#20, 2026-09-08)" \
     python3 -c "
 content = open('${r148_drift_tmp}/13-2-narwhal-portal-bindings.sh').read()
-assert '--from-literal=K8S_SA_TOKEN=' not in content, 'unconditional K8S_SA_TOKEN injection reintroduced'
+secret_call = content[content.find('secret_manifest devtools narwhal-portal-secrets'):content.find('desired.json', content.find('secret_manifest devtools narwhal-portal-secrets'))]
+assert '  K8S_SA_TOKEN=' not in secret_call, 'unconditional K8S_SA_TOKEN injection reintroduced'
 "
   rm -rf "${r148_drift_tmp}"
 
@@ -3814,6 +3837,10 @@ PYEOF'
   # R477 (#1005, D-KC-ADMIN-ARGV): the Keycloak admin password never reaches an argv (kubectl exec / kcadm).
   check R477 "kcadm password never on argv (#1005): no scripts/**/*.sh passes a password flag (long, new-password or short form) to kcadm (continuations joined; only t2/keycloak.sh, a throwaway docker container, is allowlisted with a reason and must stay needed), every kcadm config credentials goes through lib.sh kc_exec_pw or verify-cluster kcadm_login (stdin -> KC_CLI_PASSWORD), 11-2 set-password too, keycloak-user-passwords created from a stdin manifest not --from-literal; stub-run of the real helpers shows the password in neither kubectl nor kcadm argv and in KC_CLI_PASSWORD, every kc_exec_pw caller sources lib.sh or defines it (13-2 login function stub-run), variable-path and array-form bypasses; 31 mutations caught for their reason (D-KC-ADMIN-ARGV)" \
     python3 scripts/test/lib/check-kcadm-password-argv.py --mutation-verify
+
+  # R478 (#1006, D-1006-SECRET-STDIN): no Secret value reaches a kubectl argv through --from-literal.
+  check R478 "secret values never on kubectl argv (#1006): no scripts/**/*.sh or portal/scripts/*.sh uses --from-literal (continuations joined, array assignments and the space form included) or 'kubectl patch secret -p/--patch' (only a value-less JSON remove op in 13-2 is allowed) except the allowlisted public values (Corefile, CA bundles, issuer URL/realm, etcd probe marker), each with a reason, its exact argument expression pinned and a staleness check; lib.sh secret_manifest/secret_create/secret_apply/secret_patch (--patch-file /dev/stdin) stay base64 + stdin-only (stub-run with quote/newline/dollar/leading-dash/colon/equals/empty/unicode/long values: no value on any kubectl/base64/tr argv, manifest decodes to the exact bytes, type/labels/namespace kept, unsafe input refused without echo), every caller sources common/lib.sh, and each converted call site keeps its namespace, name, keys, labels and create/apply mode; 70 mutations each for its expected reason (D-1006-SECRET-STDIN)" \
+    python3 scripts/test/lib/check-secret-from-literal.py --mutation-verify
 }
 
 #=========================================

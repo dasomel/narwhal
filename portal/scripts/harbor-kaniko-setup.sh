@@ -86,11 +86,15 @@ CONFIG_JSON=$(cat <<EOF
 EOF
 )
 
-# --dry-run=client + apply -f - 로 idempotent 업데이트
-kubectl create secret generic "$KANIKO_DOCKER_SECRET" \
-  --namespace="$BUILD_NAMESPACE" \
-  --from-literal=config.json="$CONFIG_JSON" \
-  --dry-run=client -o yaml | kubectl apply -f -
+# D-1006-SECRET-STDIN (#1006): 워크스테이션 스크립트라 게스트 lib.sh(secret_apply)를 쓸 수 없다. 같은 방식으로
+# base64 data 매니페스트를 kubectl stdin 으로 넘겨 Harbor 인증값이 kubectl argv(ps)에 남지 않게 한다.
+# apply 이므로 재실행 시 갱신(idempotent).
+# 이름/네임스페이스는 환경변수로 덮어쓸 수 있으므로 JSON 에 넣기 전에 DNS-1123 문자만 허용한다.
+[[ "$KANIKO_DOCKER_SECRET" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] || { red "KANIKO_DOCKER_SECRET 이 DNS-1123 이름이 아님"; exit 1; }
+[[ "$BUILD_NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { red "BUILD_NAMESPACE 가 DNS-1123 레이블이 아님"; exit 1; }
+printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s"},"type":"Opaque","data":{"config.json":"%s"}}\n' \
+  "$KANIKO_DOCKER_SECRET" "$BUILD_NAMESPACE" "$(printf '%s' "$CONFIG_JSON" | base64 | tr -d '\n')" \
+  | kubectl apply -f -
 
 # ---- 5. Narwhal Root CA secret 복제 ----------------------------------------
 info "Narwhal Root CA secret 복제: ${CA_SECRET_NS}/${CA_SECRET_NAME} → ${BUILD_NAMESPACE}/${CA_SECRET_NAME}"

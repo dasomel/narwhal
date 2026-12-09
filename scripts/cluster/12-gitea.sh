@@ -64,9 +64,9 @@ KEYCLOAK_REALM="narwhal"
 # Gitea admin password — create Secret on first run, reuse on re-run
 if ! kubectl get secret gitea-admin -n devtools &>/dev/null; then
   GITEA_ADMIN_PASS=$(generate_password)
-  kubectl create secret generic gitea-admin \
-    --from-literal=admin-password="${GITEA_ADMIN_PASS}" \
-    -n devtools
+  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
+  secret_create devtools gitea-admin \
+    admin-password="${GITEA_ADMIN_PASS}"
 else
   GITEA_ADMIN_PASS=$(kubectl get secret gitea-admin -n devtools \
     -o jsonpath='{.data.admin-password}' | base64 -d)

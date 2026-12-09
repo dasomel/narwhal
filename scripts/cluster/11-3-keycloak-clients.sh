@@ -186,11 +186,11 @@ echo "=== [1/6] ArgoCD ==="
 ARGOCD_SECRET=$(create_keycloak_client "argocd" \
   "[\"https://argocd.${DOMAIN}/auth/callback\"]")
 
-kubectl create secret generic argocd-oidc-secret \
-  --namespace devtools \
-  --from-literal=client-id=argocd \
-  --from-literal=client-secret="${ARGOCD_SECRET}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+# D-1006-SECRET-STDIN (#1006): every client secret below goes to kubectl over stdin (lib.sh secret_apply),
+# never as a --from-literal argv word (host ps).
+secret_apply devtools argocd-oidc-secret \
+  client-id=argocd \
+  client-secret="${ARGOCD_SECRET}"
 
 # argocd-cm patch (Keycloak OIDC)
 if kubectl get configmap argocd-cm -n devtools &>/dev/null; then
@@ -222,8 +222,9 @@ if kubectl get configmap argocd-cm -n devtools &>/dev/null; then
     }
   }" 2>/dev/null || echo "WARN: argocd-cm patch failed"
 
-  kubectl patch secret argocd-secret -n devtools --type=merge \
-    -p "{\"stringData\":{\"oidc.keycloak.clientSecret\":\"${ARGOCD_SECRET}\",\"oidc.keycloak.rootCA\":\"${ARGOCD_OIDC_CA//$'\n'/\\n}\"}}"
+  secret_patch devtools argocd-secret \
+    "oidc.keycloak.clientSecret=${ARGOCD_SECRET}" \
+    "oidc.keycloak.rootCA=${ARGOCD_OIDC_CA}"
   echo "  argocd-secret updated with OIDC client secret and rootCA"
 
   # ArgoCD server restart to apply config
@@ -242,11 +243,9 @@ echo "=== [2/6] Grafana ==="
 GRAFANA_SECRET=$(create_keycloak_client "grafana" \
   "[\"https://grafana.${DOMAIN}/login/generic_oauth\"]")
 
-kubectl create secret generic grafana-oidc-secret \
-  --namespace monitoring \
-  --from-literal=client_id=grafana \
-  --from-literal=client_secret="${GRAFANA_SECRET}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+secret_apply monitoring grafana-oidc-secret \
+  client_id=grafana \
+  client_secret="${GRAFANA_SECRET}"
 
 echo "Grafana SSO configured via Helm values (prometheus-stack.yaml grafana.ini)"
 echo "  Secret: grafana-oidc-secret in monitoring namespace"
@@ -261,11 +260,9 @@ echo "=== [3/6] Gitea ==="
 GITEA_SECRET=$(create_keycloak_client "gitea" \
   "[\"https://gitea.${DOMAIN}/user/oauth2/keycloak/callback\",\"https://gitea.${DOMAIN}/apisix/callback\"]")
 
-kubectl create secret generic gitea-oidc-secret \
-  --namespace devtools \
-  --from-literal=client-id=gitea \
-  --from-literal=client-secret="${GITEA_SECRET}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+secret_apply devtools gitea-oidc-secret \
+  client-id=gitea \
+  client-secret="${GITEA_SECRET}"
 
 GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea \
   -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
@@ -302,11 +299,9 @@ if ! kc_exec get "clients/${HARBOR_CID}/protocol-mappers/models" -r "${REALM}" 2
   echo "  -> harbor-username protocol mapper created"
 fi
 
-kubectl create secret generic harbor-oidc-secret \
-  --namespace devtools \
-  --from-literal=client-id=harbor \
-  --from-literal=client-secret="${HARBOR_SECRET}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+secret_apply devtools harbor-oidc-secret \
+  client-id=harbor \
+  client-secret="${HARBOR_SECRET}"
 
 HARBOR_ADMIN_PASS=$(kubectl get secret harbor-secrets -n devtools \
   -o jsonpath='{.data.HARBOR_ADMIN_PASSWORD}' 2>/dev/null | base64 -d || echo "")
@@ -446,13 +441,11 @@ fi
 # so the keys MUST be OIDC_CLIENT_ID/OIDC_CLIENT_SECRET/OIDC_ISSUER_URL/OIDC_SCOPES
 # (the chart's expected names). Wrong key names -> $(OIDC_ISSUER_URL) stays literal ->
 # "unsupported protocol scheme" on discovery.
-kubectl create secret generic headlamp-oidc-secret \
-  --namespace devtools \
-  --from-literal=OIDC_CLIENT_ID=headlamp \
-  --from-literal=OIDC_CLIENT_SECRET="${HEADLAMP_SECRET}" \
-  --from-literal=OIDC_ISSUER_URL="${ISSUER_URL}" \
-  --from-literal=OIDC_SCOPES="openid,profile,email,groups" \
-  --dry-run=client -o yaml | kubectl apply -f -
+secret_apply devtools headlamp-oidc-secret \
+  OIDC_CLIENT_ID=headlamp \
+  OIDC_CLIENT_SECRET="${HEADLAMP_SECRET}" \
+  OIDC_ISSUER_URL="${ISSUER_URL}" \
+  OIDC_SCOPES="openid,profile,email,groups"
 
 if kubectl get deployment headlamp -n devtools &>/dev/null; then
   kubectl rollout restart deployment headlamp -n devtools 2>/dev/null || true
@@ -471,11 +464,9 @@ echo "=== [6/6] OpenBao ==="
 OPENBAO_SECRET=$(create_keycloak_client "openbao" \
   "[\"https://openbao.${DOMAIN}/ui/vault/auth/oidc/oidc/callback\",\"https://openbao.${DOMAIN}/sso/callback\",\"http://localhost:8250/oidc/callback\"]")
 
-kubectl create secret generic openbao-oidc-secret \
-  --namespace storage \
-  --from-literal=client-id=openbao \
-  --from-literal=client-secret="${OPENBAO_SECRET}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+secret_apply storage openbao-oidc-secret \
+  client-id=openbao \
+  client-secret="${OPENBAO_SECRET}"
 
 OPENBAO_POD=$(kubectl get pod -n storage -l app.kubernetes.io/name=openbao \
   -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
@@ -584,12 +575,10 @@ create_apisix_secret() {
     session_secret=$(openssl rand -hex 16)
   fi
 
-  kubectl create secret generic "${secret_name}" \
-    --namespace platform-system \
-    --from-literal=client_id="${client_id}" \
-    --from-literal=client_secret="${client_secret}" \
-    --from-literal=session_secret="${session_secret}" \
-    --dry-run=client -o yaml | kubectl apply -f -
+  secret_apply platform-system "${secret_name}" \
+    client_id="${client_id}" \
+    client_secret="${client_secret}" \
+    session_secret="${session_secret}"
   echo "  secret '${secret_name}' created in platform-system"
 }
 
@@ -868,12 +857,10 @@ if [ -z "${GITEA_PS_SESSION_SECRET}" ]; then
   GITEA_PS_SESSION_SECRET=$(openssl rand -hex 16)
 fi
 
-kubectl create secret generic gitea-oidc-secret \
-  --namespace platform-system \
-  --from-literal=client_id=gitea \
-  --from-literal=client_secret="${GITEA_SECRET}" \
-  --from-literal=session_secret="${GITEA_PS_SESSION_SECRET}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+secret_apply platform-system gitea-oidc-secret \
+  client_id=gitea \
+  client_secret="${GITEA_SECRET}" \
+  session_secret="${GITEA_PS_SESSION_SECRET}"
 echo "  secret 'gitea-oidc-secret' created in platform-system"
 
 # APISIX 3.16 has no kubernetes secret manager; OIDC secrets are injected via

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-admission-webhook-alerts-143-20261209",
+  "task": "Add admission webhook alerts (calling failures warning/critical, fail-open, p99 latency near the 5s timeout) in a new admission-webhooks group, a section 7 runbook in admission-webhook-continuity.md and the R473 static check with promtool cases and mutations (#143 slice, D-143-WEBHOOK-ALERTS, D-143-ERROR-TYPE, D-143-FIRST-SAMPLE, D-143-LATENCY-BOUND); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-admission-webhook-alerts-143.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/admission-webhook-continuity.md",
+      "docs/common/lessons-log.md",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/test/lib/check-admission-webhook-alerts.py",
+      "scripts/test/lib/check-coredns-slo-alerts.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added group admission-webhooks (AdmissionWebhookCallFailing, AdmissionWebhookUnavailable, AdmissionWebhookFailOpen, AdmissionWebhookLatencyHigh) to prometheus-alerts.yaml, section 7 runbook in admission-webhook-continuity.md, the R473 check registered in regression-check-kakao.sh, a lessons row and CHANGELOGs. Left untouched: failurePolicy/timeout of any webhook, Kyverno/cert-manager/Istio config, R468 BASELINE, the live cluster. check-coredns-slo-alerts.py: one R470 mutation target made specific (total[5m])) > 0.05) because the new latency guard text also contains the old target."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read-only live Prometheus queries on vagrant-narwhal (Kubernetes v1.35.7, 2026-12-09): apiserver_admission_webhook_rejection_count (2 series: mutate.kyverno.svc-fail admit UPDATE error_type=calling_webhook_error code 503 = 4, validate.kyverno.svc-fail validating CREATE error_type=no_error code 400 = 4), request_total (16 series with code/rejected, 503 rejected=true row for the same calling error), admission_duration_seconds buckets 0.005,0.025,0.1,0.5,1,2.5,10,25,+Inf (no 4s bucket), fail_open_count has no series (counter created by its first increment). Rates re-measured (5m/1h): Fail webhooks mutate.kyverno.svc-fail 0.037-0.049 and validate.kyverno.svc-fail 0.059-0.083 req/s, Ignore heartbeat monitor-webhooks 0.1, vault.hashicorp.com 0.015-0.024, ~0 for cert-manager/Istio/CNPG; p99 5-25ms. up{job=\"apiserver\"} and apiserver_admission_webhook_* share the instance label (192.168.56.10:6443); Ignore webhooks listed live: kyverno-cleanup-controller, monitor-webhooks, vault.hashicorp.com, prometheusrule*/alertmanagerconfigsvalidate. Names and labels also cross-checked against the Kubernetes metrics reference (kubernetes.io/docs/reference/instrumentation/metrics/, rejection_count/fail_open_count/request_total ALPHA, duration STABLE)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Policy denials are error_type=no_error and are excluded; calling_webhook_error|apiserver_internal_error are the failure signal and Ignore-policy failures only reach fail_open_count (D-143-ERROR-TYPE). Warning needs 3+ failures in 10m for 5m, critical needs over 50% of requests failing with 3+ in 5m for 10m. FailOpen adds a per-instance branch comparing with the last value before the 10m window (last_over_time([1h] offset 10m): no value or a lower one) because increase() misses the first increment, without HA masking or scrape-gap false positives; an up{} 14-sample guard was dropped since 14 samples are 7m at the 30s scrape interval and an 8m gap or 2m stale failure falsely fired (the 1m promtool interval had hidden it); cost: one false fire after a gap over about 70m, and a missed event when after a counter reset the new value is not below the previous one and the restart is older than 10m (D-143-FIRST-SAMPLE). Latency threshold is the 2.5s bucket bound (50% of the shortest 5s timeout) since 4s has no bucket and interpolation would be wrong, with a 0.02 req/s guard so live Kyverno Fail webhooks are evaluated (D-143-LATENCY-BOUND). Runbook keeps failurePolicy change an owner-approved emergency action only and names the R235 namespaceSelector self-lock."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "New check, promtool cases and mutations, neighbouring alert checks, rule syntax, lint, validate and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-admission-webhook-alerts.py --mutation-verify -> promtool: 20 R473 behaviour cases passed; promtool: 8 semantic rule mutations caught by their specific case (error_type regex, fail-open new-series branch, offset-10m reference, counter-reset branch, HA masking, latency bound, traffic guard x2); PASS (42 static mutations rejected, each for its specific reason)",
+        "test:python3 scripts/test/lib/check-alert-runbook-links.py --mutation-verify -> PASS 33/54 alerts link a runbook, BASELINE unchanged at 21; check-coredns-slo-alerts.py and check-cert-expiry-alerts.py --mutation-verify -> PASS (32 and 41 mutations)",
+        "test:promtool check rules on the narwhal-alerts groups -> SUCCESS: 55 rules found",
+        "test:make lint -> yamllint 29 findings / 8 errors, identical to origin/main, none in the new hunks; make validate -> rc=0; bash -n regression-check-kakao.sh -> rc=0; markdownlint-changed.py --base origin/main -> no violations",
+        "test:live read-only Prometheus on vagrant-narwhal: all four new expr evaluate to an empty result (status success)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Alerts, runbook and pins are complete for this slice. Not covered: ArgoCD sync and live firing, fault injection (thresholds are initial values from a zero-error baseline), per-webhook timeouts above the 5s lower bound, CA/selector drift gates and the rest of #143."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the alerting slice; #143 stays open."
+    }
+  ]
+}

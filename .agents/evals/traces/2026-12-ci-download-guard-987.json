@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-ci-download-guard-987-20261209",
+  "task": "Reject CI downloads that bypass the registered checksum pins: every external fetch in workflows and composite actions must be a registered CI_BINARIES download of its verified file or an allowlisted entry with a reason, and a verified file must not be rewritten after its check (#987, D-DOWNLOAD-ALLOWLIST); no workflow edited, nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ci-download-guard-987.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/ci/check-ci-tool-cooling.py",
+      "scripts/ci/tests/test_check_ci_tool_cooling.py",
+      "scripts/test/lib/check-ci-tool-cooling-policy.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Extended the strict _scan_workflow_text of check-ci-tool-cooling.py with _scan_downloads: fetch inventory (curl, wget, Invoke-WebRequest, gh api, gh release download, shell pipes), CI_FETCH_ALLOWLIST table with mandatory reasons, same-step download-before-check rule and a post-verify overwrite check; _binary_download split into _verified_target. Tests, R445 policy check (+11 mutations, 54 total), policy doc, both changelogs and the R445 description updated. Left untouched: workflows and composite actions (none edited), base-mode parsing, COOLING_EXCEPTIONS, the merged #164 trace."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Reproduced with the #988 review probes on the tree before the change: curl --output / redirect / cp over the verified yq file and a new curl -o, wget -O or curl | sh tool all passed parse_ci_binaries; after the change each raises ValueError (probe scripts kept in scratch, mirrored as unit tests)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Inventory of the current tree (10 fetch commands): lint.yml 4 pins and image-digest-drift.yml crane are registered downloads verified by the following sha256sum -c; portal-build-check.yml:178,181 and portal-docker-publish.yml:209,212 are localhost health probes and release.yml:89 is a gh api tag list, each allowlisted with a reason; docker pull is not a fetch command. Fail-closed on unknown fetch words, URL-less commands, a second URL on a registered download, an empty allowlist reason, an allowlist entry of another workflow, and writes to a verified file after its check even when the writer is allowlisted. Strict only: the base tree is parsed non-strict as before."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Changed checks normal and mutation runs plus lint, validate and docs checks.",
+      "evidence": [
+        "test:python3 -m pytest scripts/ci/tests/test_check_ci_tool_cooling.py -q -> 41 passed, 79 subtests passed",
+        "test:python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify -> rc 0, 54 mutations rejected",
+        "test:python3 scripts/ci/check-ci-tool-cooling.py --base origin/main -> rc 0 (current tree passes the download guard)",
+        "test:make validate -> rc 0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0",
+        "test:bash -n scripts/test/regression-check-kakao.sh -> rc 0"
+      ],
+      "summary": null
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Downloads that skip checksums or rewrite a verified file are now rejected on the current tree. Remaining limits: only the listed command words are recognised (git clone, python/node HTTP, commands or output paths in shell variables, overwrite of the installed copy are not seen); allowlist reasons cite line numbers as of this change; cooling still does not prove a version benign; helm has cooling only."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within lane scope; independent review pending."
+    }
+  ]
+}

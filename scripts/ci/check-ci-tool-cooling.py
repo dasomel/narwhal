@@ -49,6 +49,32 @@ CI_BINARIES: dict[str, dict[str, str]] = {
   "kubeconform": {"workflow": ".github/workflows/lint.yml", "version_var": "KUBECONFORM_VERSION", "sha_var": "KUBECONFORM_SHA256", "repo": "yannh/kubeconform", "tag_re": r"v\d+\.\d+\.\d+"},
   "crane": {"workflow": ".github/workflows/image-digest-drift.yml", "version_var": "CRANE_VERSION", "sha_var": "CRANE_SHA256", "repo": "google/go-containerregistry", "tag_re": r"v\d+\.\d+\.\d+"},
 }
+
+# D-DOWNLOAD-ALLOWLIST (#987): every external fetch (curl, wget, Invoke-WebRequest, gh api,
+# gh release download, or anything piped into a shell) in .github/workflows/** and
+# .github/actions/** must be a registered CI_BINARIES download (-o <file verified by the
+# following sha256sum -c>) or match exactly one entry here. An entry is (workflow, regex that
+# must fullmatch the whole command segment, reason); an empty reason fails the scan even when
+# the entry is unused. Cost: a new fetch needs a row with a reason in the same PR; the line
+# numbers in the reasons are as of #987 and drift, so match by step name. Limit: only these
+# command words are recognised (see _scan_downloads).
+CI_FETCH_ALLOWLIST: list[tuple[str, str, str]] = [
+  (
+    ".github/workflows/portal-build-check.yml",
+    r"curl -s -o /dev/null -w '%\{http_code\}' http://localhost:3000/api/health/(?:live|ready)(?: \|\| true)?\)",
+    "Smoke test of the locally built container (portal-build-check.yml:178,181): http://localhost:3000 health probe, status code only, nothing is saved or executed.",
+  ),
+  (
+    ".github/workflows/portal-docker-publish.yml",
+    r"curl -s -o /dev/null -w '%\{http_code\}' http://localhost:3000/api/health/(?:live|ready)(?: \|\| true)?\)",
+    "Smoke test of the pushed image (portal-docker-publish.yml:209,212): http://localhost:3000 health probe, status code only, nothing is saved or executed.",
+  ),
+  (
+    ".github/workflows/release.yml",
+    r"gh api --paginate \"repos/\$\{GITHUB_REPOSITORY\}/releases\?per_page=100\" --jq '\.\[\]\.tag_name'\)\"",
+    "Release tag list for the duplicate-release guard (release.yml:89): authenticated api.github.com metadata of this repository, read through --jq into a shell variable; no file or executable is fetched.",
+  ),
+]
 WORKFLOW_DIR = ".github/workflows"
 ACTIONS_DIR = ".github/actions"
 ENV_LINE_RE = re.compile(r"^\s*([A-Z][A-Z0-9_]*):\s*(.*?)\s*$")
@@ -241,8 +267,8 @@ SHA_REF_RE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*_SHA256)\}?")
 CURL_OUT_RE = re.compile(r"\bcurl\b[^\n]*?\s-o\s+(\S+)\s*(?:\\\s*)?[\"']?(https?://[^\s\"'\\]+)")
 
 
-def _binary_download(tool: str, spec: dict[str, str], text: str, version: str) -> str:
-  """Release asset name of the tool's download URL, bound to the table (D-BINARY-URL-BIND).
+def _verified_target(tool: str, spec: dict[str, str], text: str) -> tuple[str, str]:
+  """(verified file, download URL) of a registered tool (D-BINARY-URL-BIND).
 
   The URL is found through the file the *_SHA256 check verifies, so a second,
   unverified download cannot stand in for the pinned one.
@@ -254,21 +280,141 @@ def _binary_download(tool: str, spec: dict[str, str], text: str, version: str) -
   urls = [u for f, u in CURL_OUT_RE.findall(text) if f == files[0]]
   if len(urls) != 1:
     raise ValueError(f"{tool}: expected exactly one curl -o {files[0]} download URL in {spec['workflow']}, found {len(urls)}")
+  return (files[0], urls[0])
+
+
+def _binary_download(tool: str, spec: dict[str, str], text: str, version: str) -> str:
+  """Release asset name of the tool's download URL, bound to the table (D-BINARY-URL-BIND)."""
+  url = _verified_target(tool, spec, text)[1]
   prefix = spec.get("url_prefix") or f"https://github.com/{spec['repo']}/releases/download/${{{spec['version_var']}}}/"
-  if not urls[0].startswith(prefix):
-    raise ValueError(f"{tool}: download URL {urls[0]!r} must start with {prefix!r} (literal version or other repo/host is not cooled)")
-  asset = urls[0][len(prefix):].replace("${" + spec["version_var"] + "}", version)
+  if not url.startswith(prefix):
+    raise ValueError(f"{tool}: download URL {url!r} must start with {prefix!r} (literal version or other repo/host is not cooled)")
+  asset = url[len(prefix):].replace("${" + spec["version_var"] + "}", version)
   if not asset or re.search(r"[$/?#{}]", asset):
     raise ValueError(f"{tool}: download URL asset {asset!r} must be a plain file name using only ${{{spec['version_var']}}}")
   return "" if spec.get("no_digest") else asset
 
 
+STEP_START_RE = re.compile(r"^\s*-\s+[A-Za-z_-]+\s*:")
+YAML_META_RE = re.compile(r"^\s*(?:-\s+)?(?:name|uses|description|id|if)\s*:")
+URL_RE = re.compile(r"https?://[^\s\"'\\]+")
+FETCH_RE = re.compile(
+  r"(?<![\w./:$-])(?:[\w./-]*/)?(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|gh\s+release\s+download|gh\s+api)(?:\.exe)?(?![\w.-])",
+  re.IGNORECASE,
+)
+SHELL_PIPE_RE = re.compile(r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh\b|\b(?:ba|z)?sh\s+(?:-c\s+)?[\"']?(?:<\(|\$\()|\bsource\s+<\(")
+OUT_FLAG_RE = re.compile(r"(?<!\S)(?:-[A-Za-z]*o|--output)(?=\s|=)")
+VERIFIED_FILE_RE = re.compile(r"\$\{?[A-Z][A-Z0-9_]*_SHA256\}?\s+([^\s\"'|]+)[\"']?\s*\|\s*sha256sum\s+-c\b")
+
+
+def _steps(text: str) -> list[list[tuple[int, str]]]:
+  """Logical (line number, command line) lists per workflow/action step.
+
+  Comment-only lines are dropped and backslash continuations are joined, so a
+  download split over two lines is one command (as the shell sees it).
+  """
+  steps: list[list[tuple[int, str]]] = [[]]
+  pending: tuple[int, str] | None = None
+  for no, raw in enumerate(text.splitlines(), 1):
+    if pending is None and STEP_START_RE.match(raw):
+      steps.append([])
+    if raw.lstrip().startswith("#"):
+      continue
+    piece = raw.rstrip()
+    cont = piece.endswith("\\")
+    if cont:
+      piece = piece[:-1].rstrip()
+    if pending is not None:
+      piece = pending[1] + " " + piece.strip()
+      no = pending[0]
+    if cont:
+      pending = (no, piece)
+      continue
+    pending = None
+    steps[-1].append((no, piece))
+  if pending is not None:
+    steps[-1].append(pending)
+  return steps
+
+
+def _fetch_segments(line: str) -> list[str]:
+  """Command segments starting at each external-fetch command word of one logical line."""
+  masked = URL_RE.sub(lambda m: "\0" * len(m.group(0)), line)
+  starts = [m.start() for m in FETCH_RE.finditer(masked)]
+  return [line[a:b] for a, b in zip(starts, starts[1:] + [len(line)])]
+
+
+def _writes_to(line: str, f: str) -> bool:
+  """True if the line overwrites file f (redirect, tee, cp/mv/install/ln destination, -o/-O, dd of=, sed -i)."""
+  fq = re.escape(f)
+  q = r"[\"']?"
+  if re.search(r">{1,2}\s*" + q + fq + q + r"(?![\w./-])", line):
+    return True
+  if re.search(r"(?<![\w-])(?:tee|truncate|dd)\b[^;&|\n]*" + q + fq + q + r"(?![\w./-])", line):
+    return True
+  if re.search(r"(?<!\S)(?:-[A-Za-z]*[oO]|--output(?:-document)?|of)(?:\s+|=)" + q + fq + q + r"(?![\w./-])", line):
+    return True
+  if re.search(r"\bsed\s+(?:-\S*i\S*|--in-place)\b[^;&|\n]*" + q + fq + q + r"(?![\w./-])", line):
+    return True
+  for m in re.finditer(r"(?<![\w-])(?:cp|mv|install|ln|rsync)\b([^;&|\n)]*)", line):
+    args = [a.strip("\"'") for a in m.group(1).split() if not a.startswith("-")]
+    if args and args[-1] == f:
+      return True
+  return False
+
+
+def _scan_downloads(path: str, text: str) -> None:
+  """D-DOWNLOAD-ALLOWLIST (#987): every fetch is registered or allowlisted; verified files stay verified."""
+  specs = {tool: spec for tool, spec in CI_BINARIES.items() if spec["workflow"] == path}
+  registered = {_verified_target(tool, spec, text): tool for tool, spec in specs.items()}
+  allow = [(rx, reason) for wf, rx, reason in CI_FETCH_ALLOWLIST if wf == path]
+  steps = _steps(text)
+  downloaded: dict[str, tuple[int, int]] = {}
+  checked: dict[str, tuple[int, int]] = {}
+  for si, step in enumerate(steps):
+    for li, (no, line) in enumerate(step):
+      if YAML_META_RE.match(line):
+        continue
+      for seg in _fetch_segments(line):
+        urls = URL_RE.findall(seg)
+        m = CURL_OUT_RE.search(seg)
+        if m and (m.group(1), m.group(2)) in registered and len(urls) == 1 and len(OUT_FLAG_RE.findall(seg)) == 1:
+          downloaded[registered[(m.group(1), m.group(2))]] = (si, li)
+          continue
+        if any(re.fullmatch(rx, seg.strip()) for rx, _ in allow):
+          continue
+        kind = "piped into a shell" if SHELL_PIPE_RE.search(line) else "not a registered CI_BINARIES download of its verified file"
+        raise ValueError(
+          f"external fetch in {path}:{no} is {kind} and not in CI_FETCH_ALLOWLIST: {seg.strip()[:80]!r}; "
+          "download with 'curl -o <file>' + 'sha256sum -c' of a registered pin, or add an allowlist entry with a reason"
+        )
+      for ref in VERIFIED_FILE_RE.finditer(line):
+        for tool, spec in specs.items():
+          if "${" + spec["sha_var"] + "}" in ref.group(0) or "$" + spec["sha_var"] in ref.group(0):
+            checked[tool] = (si, li)
+  for tool, spec in specs.items():
+    d, c = downloaded.get(tool), checked.get(tool)
+    if d is None or c is None or d[0] != c[0] or d[1] >= c[1]:
+      raise ValueError(f"{tool}: the registered download must precede its '{spec['sha_var']}' sha256sum -c in the same step of {path}")
+  for tool, spec in specs.items():
+    f = _verified_target(tool, spec, text)[0]
+    si, ci = checked[tool]
+    for no, line in steps[si][ci + 1:]:
+      if _writes_to(line, f):
+        raise ValueError(f"{tool}: {f} is overwritten after its sha256sum -c in {path}:{no}: {line.strip()[:80]!r}")
+
+
 def _scan_workflow_text(texts: dict[str, str]) -> None:
   """Strict-only: no pin or checksum literal/check may exist outside the registered table.
 
-  Limit: downloads without a checksum (`curl -o`/`wget -O`, `curl | sh`) and a verified file
-  overwritten after the check are NOT detected; cooling + digest cover registered pins only.
+  Also every external fetch must be a registered download of its verified file or an
+  allowlisted one with a reason, and a verified file must not be written after its check
+  (D-DOWNLOAD-ALLOWLIST, #987). Limit: fetches by other tools (git clone, python, node,
+  gh via a variable) and writes through shell variables or other interpreters are not seen.
   """
+  for wf, rx, reason in CI_FETCH_ALLOWLIST:
+    if not isinstance(reason, str) or not reason.strip():
+      raise ValueError(f"CI_FETCH_ALLOWLIST entry for {wf} has an empty or invalid reason: {rx!r}")
   registered = {(spec["workflow"], spec["sha_var"]) for spec in CI_BINARIES.values()}
   for path, text in texts.items():
     for line in text.splitlines():
@@ -284,6 +430,7 @@ def _scan_workflow_text(texts: dict[str, str]) -> None:
         raise ValueError(f"checksum check in {path} does not reference a registered ${{X_SHA256}} pin: {line.strip()[:80]!r}")
       if re.search(r"https?://[^\s\"']*releases/latest", line):
         raise ValueError(f"unpinned releases/latest download in {path}: {line.strip()[:80]!r}")
+    _scan_downloads(path, text)
 
 
 def parse_ci_binaries(

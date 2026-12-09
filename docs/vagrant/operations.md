@@ -415,54 +415,47 @@ vagrant ssh master-1 -c "kubectl patch application my-app -n argocd \
 
 ### Kubernetes 버전 업그레이드
 
-kubeadm 기반 클러스터이므로 공식 절차를 따릅니다.
+kubeadm 기반 클러스터 업그레이드는 수동 명령 입력 대신 게이트가 내장된 단일 스크립트 `scripts/ops/upgrade-k8s.sh`로 수행합니다. 전체 절차, 게이트 목록, 리포트 ConfigMap 스키마는 [`docs/common/k8s-upgrade.md`](../common/k8s-upgrade.md)를 참고하세요.
+
+- **OIDC 영속성 근거 (`D-KUBEADM-CONFIG-OIDC`):** `kubeadm upgrade`는 `kube-system/kubeadm-config` `ClusterConfiguration`에서 `kube-apiserver` 정적 파드를 다시 렌더링합니다. `11-4c-kubeadm-config-oidc.sh`가 `apiServer.extraArgs`(`v1beta4` `{name, value}` 목록, `v1beta3` 맵)에 7개 `oidc-*` 플래그를 기록하고, `--oidc-ca-file`이 가리키는 `/etc/kubernetes/pki/oidc-ca.crt`는 kubeadm 기본 `pki` 마운트 안에 있어 별도 `extraVolumes`가 필요 없습니다. 사전 게이트(`oidc_persistence`)가 누락을 감지하면 `--apply`를 거부하며, 사후 게이트(`post_oidc_manifests`, `post_kubeadm_config_oidc`, `verify-cluster.sh`)가 재생성된 매니페스트의 7개 플래그 유지를 확인합니다. 만약 누락 시 `scripts/cluster/11-4c-kubeadm-config-oidc.sh`(또는 노드별 `11-4b-apiserver-oidc-node.sh`)로 복구합니다.
+
+모든 모드에서 `--node`에는 **클러스터의 모든 노드**를 나열해야 하고(누락 시 `kubelet_skew` 게이트가 거부), 대상 릴리스 날짜(`--release-date`)나 `--skip-cooling <사유>`가 필요합니다. Vagrant는 머신마다 개인 키가 다르므로 키를 모두 제시하고, `StrictHostKeyChecking=yes`를 통과하도록 `known_hosts`를 먼저 채웁니다.
 
 ```bash
-# 1. Master 노드 업그레이드
-vagrant ssh master-1
+NODES=(
+  --node master-1=vagrant@192.168.56.10 --node master-2=vagrant@192.168.56.11
+  --node master-3=vagrant@192.168.56.12 --node worker-1=vagrant@192.168.56.21
+)
+mkdir -p ~/.narwhal && ssh-keyscan -H 192.168.56.10 192.168.56.11 192.168.56.12 192.168.56.21 > ~/.narwhal/k8s-upgrade-known-hosts
+SSH_ARGS=(--known-hosts ~/.narwhal/k8s-upgrade-known-hosts)
+for m in master-1 master-2 master-3 worker-1; do
+  SSH_ARGS+=(--ssh-opt "IdentityFile=$PWD/.vagrant/machines/$m/vmware_desktop/private_key")
+done
 
-# 업그레이드 계획 확인
-sudo kubeadm upgrade plan
+# 1. 사전 점검 (읽기 전용; 모든 게이트 PASS여야 --apply 허용)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.36.0 --release-date 2026-11-20 --preflight
 
-# 업그레이드 전: kubeadm-config가 OIDC 플래그 7개를 갖고 있는지 확인한다.
-# kubeadm upgrade는 이 ClusterConfiguration에서 kube-apiserver 정적 파드를 다시 만든다.
-# (11-4가 scripts/cluster/11-4c-kubeadm-config-oidc.sh로 기록한다. v1beta4 apiServer.extraArgs는 {name, value} 목록이고,
-#  --oidc-ca-file이 가리키는 /etc/kubernetes/pki/oidc-ca.crt는 kubeadm 기본 pki 마운트 안에 있어 extraVolumes가 필요 없다.)
-kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' | yq '.apiServer.extraArgs[] | select(.name | test("^oidc-"))'
-# 7개가 없으면: sudo env KUBECONFIG=$HOME/.kube/config-local bash scripts/cluster/11-4c-kubeadm-config-oidc.sh https://keycloak.<DOMAIN>/realms/narwhal
+# 2. 업그레이드 적용 (중단 후 재개는 --resume; 끝나지 않은 실행 위에 --resume 없이 다시 --apply 하면 거부됨)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.36.0 --release-date 2026-11-20 --apply
 
-# 업그레이드 적용
-sudo kubeadm upgrade apply v1.36.0
+# single 토폴로지(컨트롤 플레인 1대)에서는 노드 1대만 나열하고 --accept-downtime 필수
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config --node master-1=vagrant@192.168.56.10 \
+  --known-hosts ~/.narwhal/k8s-upgrade-known-hosts \
+  --ssh-opt "IdentityFile=$PWD/.vagrant/machines/master-1/vmware_desktop/private_key" \
+  --target v1.36.0 --release-date 2026-11-20 --apply --accept-downtime
 
-# 각 마스터에서 업그레이드 직후: 재생성된 매니페스트에 플래그가 남았는지 확인한다.
-# 7이 아니면 11-4b-apiserver-oidc-node.sh(또는 Kakao: ./scripts/cloud/provision-kakao.sh oidc)를 다시 실행한다.
-sudo grep -c -- '--oidc-' /etc/kubernetes/manifests/kube-apiserver.yaml
-bash scripts/test/verify-cluster.sh   # 'kubeadm-config OIDC'와 'API server OIDC' 항목이 모두 PASS여야 한다
+# 3. 사후 검증만 재실행 (OIDC 7개 플래그, kubeadm-config, mirror pod, 노드 버전, verify-cluster.sh)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --verify --target v1.36.0
 
-# kubelet 업그레이드
-sudo apt-mark unhold kubelet kubectl
-sudo apt-get update && sudo apt-get install -y kubelet=1.36.0-* kubectl=1.36.0-*
-sudo apt-mark hold kubelet kubectl
-sudo systemctl daemon-reload
-sudo systemctl restart kubelet
-
-# 2. Worker 노드 업그레이드 (각 노드마다)
-vagrant ssh master-1 -c "kubectl drain worker-1 --ignore-daemonsets"
-vagrant ssh worker-1
-
-sudo kubeadm upgrade node
-sudo apt-mark unhold kubelet kubectl
-sudo apt-get update && sudo apt-get install -y kubelet=1.36.0-* kubectl=1.36.0-*
-sudo apt-mark hold kubelet kubectl
-sudo systemctl daemon-reload
-sudo systemctl restart kubelet
-
-exit
-vagrant ssh master-1 -c "kubectl uncordon worker-1"
-
-# 3. 노드 상태 확인
-vagrant ssh master-1 -c "kubectl get nodes"
+# 4. 실패 시 출력된 백업 경로로 롤백 (출력된 순서: 실패 노드, 워커, 컨트롤 플레인 역순; etcd 스냅샷 복구는 명령만 출력, 자동 실행 안 함)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --rollback /var/lib/narwhal/k8s-upgrade/run.<timestamp>.<id>
 ```
+
+패키지 설치 직후 `kubelet.service`/`10-kubeadm.conf`가 644로 풀리는 짧은 구간(수 초; 설치 후 `narwhal-harden-node-files.service`를 시작하기 전)이 있습니다. kubelet 패키지의 postinst가 hardening보다 먼저 kubelet을 재시작할 수 있으나, 게이트(`post_node_file_modes`)가 최종 600 root:root를 확인하며 하루 한 번 도는 타이머를 기다리지 않습니다.
 
 ### VERSIONS.md 동기화
 

@@ -49,6 +49,7 @@ ALLOWLIST = {
     "scripts/cloud/provision-kakao.sh": "operator-host orchestrator; runs apt on the bastion/nodes over ssh, the node scripts it stages guard themselves",
     "scripts/cloud/setup-bastion-proxy.sh": "operator-host script; installs squid on the bastion over ssh",
     "scripts/cloud/stage-kakao-nodes.sh": "operator-host script; its apt/dpkg commands are shipped to nodes over ssh",
+    "scripts/ops/lib/k8s-upgrade-node.sh": "operator-invoked Kubernetes upgrade helper run over ssh/sudo on already-provisioned kubeadm nodes by scripts/ops/upgrade-k8s.sh (not a Vagrantfile provisioner)",
 }
 # Scripts that change a node over ssh before any node-side script runs: preflight_supported_os must be
 # called before the marker (the first top-level node-changing loop / stage dispatch).
@@ -229,7 +230,7 @@ def load(root):
         texts["cloud:" + p] = (root / p).read_text(encoding="utf-8")
     texts["cloudlib"] = (root / CLOUD_LIB).read_text(encoding="utf-8")
     texts["vagrant"] = (root / VAGRANT).read_text(encoding="utf-8")
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "scripts"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "scripts"], capture_output=True, text=True, check=True).stdout
     for p in out.splitlines():
         if p.endswith(".sh") and not p.startswith(SKIP_PREFIXES) and (root / p).is_file():
             texts["scan:" + p] = (root / p).read_text(encoding="utf-8")

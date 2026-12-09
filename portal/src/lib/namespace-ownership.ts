@@ -1,3 +1,5 @@
+import { isValidTeamId } from "./tenant-ids"
+
 export type NamespaceOwnerVerdict = { ok: true; team: string } | { ok: false; status: 400 | 403; message: string }
 
 /**
@@ -13,6 +15,13 @@ export type NamespaceOwnerVerdict = { ok: true; team: string } | { ok: false; st
  * teams explicitly, or — with no `requestedTeam` — defaults to their first team.
  */
 export function resolveNamespaceOwner(role: string, teams: string[], requestedTeam: string | null): NamespaceOwnerVerdict {
+  // #991: the team reaches a Gitea path and generated YAML, so a malformed one is rejected
+  // for every role (the admin path has no membership check to catch it) — and so is a
+  // malformed claimed default, which would otherwise slip past on `teams[0]`.
+  const candidate = requestedTeam || teams[0]
+  if (candidate && !isValidTeamId(candidate)) {
+    return { ok: false, status: 400, message: "Invalid team name" }
+  }
   if (requestedTeam && role !== "cluster-admin" && !teams.includes(requestedTeam)) {
     return {
       ok: false,

@@ -26,6 +26,45 @@ describe("tenantPath", () => {
     expect(tenantPath("team-a", "dev-alpha")).toBe("resources/tenants/team-a/dev-alpha.yaml"))
 })
 
+// #991: the sinks fail closed — a team/namespace that could leave resources/tenants/ or
+// inject YAML must throw, whatever the caller validated. Expected values come from the
+// identifier rules (team: [A-Za-z0-9_-]{1,63}; namespace: RFC 1123 label), not the code.
+describe("tenantPath / tenantManifest reject unsafe identifiers (#991)", () => {
+  const badTeams = [
+    ["traversal", "../x"],
+    ["slash", "a/b"],
+    ["newline", "team-a\nkind: ClusterRole"],
+    ["yaml injection", "a: b"],
+    ["empty", ""],
+    ["unicode", "팀-a"],
+    ["65 chars", "a".repeat(65)],
+    ["64 chars", "a".repeat(64)],
+  ] as const
+  it.each(badTeams)("rejects team: %s", (_n, team) => {
+    expect(() => tenantPath(team, "dev-alpha")).toThrow("Invalid team name")
+    expect(() => tenantManifest("dev-alpha", team, "alice")).toThrow("Invalid team name")
+  })
+
+  it.each([["traversal", "../dev-x"], ["uppercase", "Dev-a"], ["newline", "dev-a\nx"], ["empty", ""], ["64 chars", "a".repeat(64)], ["trailing dash", "dev-"]])(
+    "rejects namespace: %s",
+    (_n, ns) => {
+      expect(() => tenantPath("team-a", ns)).toThrow("Invalid namespace name")
+      expect(() => tenantManifest(ns, "team-a", "alice")).toThrow("Invalid namespace name")
+    },
+  )
+
+  it("accepts a 63-character team and keeps the path inside resources/tenants/", () => {
+    const team = "a".repeat(63)
+    expect(tenantPath(team, "dev-alpha")).toBe(`resources/tenants/${team}/dev-alpha.yaml`)
+  })
+
+  it("flattens control characters in requestedBy so it cannot leave the YAML comment", () => {
+    const m = tenantManifest("dev-alpha", "team-a", "eve\nkind: ClusterRoleBinding\r\nx")
+    expect(m.split("\n")[0]).toBe("# Requested through the Narwhal portal by eve kind: ClusterRoleBinding  x.")
+    expect(m).not.toMatch(/^kind: ClusterRoleBinding/m)
+  })
+})
+
 describe("tenantManifest", () => {
   const m = tenantManifest("dev-alpha", "team-a", "alice@example.com")
 

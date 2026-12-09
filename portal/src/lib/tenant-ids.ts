@@ -1,0 +1,26 @@
+/**
+ * #991: the identifiers that end up in a Gitea path (`resources/tenants/<team>/<ns>.yaml`)
+ * and in generated YAML (`narwhal.io/team` label, `oidc:<team>` group). Leaf module, so
+ * both the auth boundary and the Gitea sink can share it without an import cycle.
+ *
+ * D-991-TEAM-ID: the identifier class is the existing group-claim class
+ * (`TEAM_GROUP_RE`, moved here from auth.ts and re-imported there), but capped at 63
+ * characters: the team becomes a Kubernetes label value, which allows at most 63. The
+ * claim regex allowed 64; no 64-character team exists in the repo (checked), and a
+ * 64-character one could never have produced a valid manifest. Claim sanitising keeps
+ * the 64 limit unchanged so regular-user behaviour is untouched; the 63 limit applies
+ * where a team is used as a tenant identifier. Escape hatch: raise both together.
+ */
+export const TEAM_GROUP_RE = /^[a-zA-Z0-9_-]{1,64}$/
+export const TEAM_ID_MAX = 63
+
+export function isValidTeamId(team: unknown): team is string {
+  return typeof team === "string" && team.length <= TEAM_ID_MAX && TEAM_GROUP_RE.test(team)
+}
+
+/** RFC 1123 DNS label, the Kubernetes Namespace name rule (same as the route's check). */
+const NAMESPACE_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
+
+export function isValidNamespaceName(ns: unknown): ns is string {
+  return typeof ns === "string" && NAMESPACE_RE.test(ns)
+}

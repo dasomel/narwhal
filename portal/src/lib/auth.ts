@@ -5,6 +5,7 @@ import Credentials from "next-auth/providers/credentials"
 import { getTeamMappings } from "./role-filter"
 import { ACCESS_NOT_GRANTED_CODE, hasSessionAccess } from "./scope"
 import { assertHttpsInProduction } from "./config"
+import { TEAM_GROUP_RE } from "./tenant-ids"
 import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 
 // H-8: AUTH_MOCK production guard — module-load-time check
@@ -82,7 +83,6 @@ export function classifyGroupClaim(input: unknown): GroupClaimStatus {
 // Custom team groups for my-apps/events VISIBILITY scoping — kept separate from RBAC roles.
 // Any non-role group claim matching a safe identifier is preserved; role-filter.json decides
 // which actually map to a scope (unmapped team groups are ignored downstream).
-const TEAM_GROUP_RE = /^[a-zA-Z0-9_-]{1,64}$/
 function sanitizeTeamGroups(input: unknown): string[] {
   if (!Array.isArray(input)) return []
   const out: string[] = []

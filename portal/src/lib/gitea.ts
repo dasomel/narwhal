@@ -2,6 +2,7 @@ import { cacheGet, cacheSet } from "./valkey"
 import { assertHttpsInProduction, getDependencyUrl, isProduction } from "./config"
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy } from "./http-client"
 import { invalidateProviderSecret, readProviderSecret } from "./provider-secret"
+import { isValidNamespaceName, isValidTeamId } from "./tenant-ids"
 
 // Gitea client for the one thing the portal writes: a namespace request.
 //
@@ -172,8 +173,19 @@ async function api<T>(path: string, init: RequestInit): Promise<T> {
 }
 
 /** resources/tenants/<team>/<namespace>.yaml — the layout the tenants Application recurses over. */
-export const tenantPath = (team: string, namespace: string) =>
-  `resources/tenants/${team}/${namespace}.yaml`
+export function tenantPath(team: string, namespace: string): string {
+  assertTenantIds(team, namespace)
+  return `resources/tenants/${team}/${namespace}.yaml`
+}
+
+/**
+ * #991 sink guard: team and namespace are interpolated into a repository path and into
+ * YAML, so an invalid one throws here instead of trusting every caller to have checked.
+ */
+function assertTenantIds(team: string, namespace: string): void {
+  if (!isValidTeamId(team)) throw new Error("Invalid team name")
+  if (!isValidNamespaceName(namespace)) throw new Error("Invalid namespace name")
+}
 
 /**
  * The manifest a request adds. Three objects, because a Namespace on its own is a
@@ -183,7 +195,11 @@ export const tenantPath = (team: string, namespace: string) =>
  * tenant from starving the rest.
  */
 export function tenantManifest(namespace: string, team: string, requestedBy: string): string {
-  return `# Requested through the Narwhal portal by ${requestedBy}.
+  assertTenantIds(team, namespace)
+  // requestedBy is free text (display name/email) inside a YAML comment: a newline would end
+  // the comment and inject YAML, so control characters are flattened to a space.
+  const requester = requestedBy.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+  return `# Requested through the Narwhal portal by ${requester}.
 # Generated file — change it by opening another pull request, not by editing in place.
 apiVersion: v1
 kind: Namespace

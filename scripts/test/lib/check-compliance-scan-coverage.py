@@ -466,16 +466,22 @@ want_pass="${{2:-5}}"
             "kind: KubeletConfiguration\n"
             "protectKernelDefaults: true\n"
             "serverTLSBootstrap: true\n"
+            "seccompDefault: true\n"
             "tlsCipherSuites:\n"
             "  - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256\n"
             "  - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384\n"
         )
         cases = [
-            ("default master (known kubelet gaps -> WARN, not FAIL)", make_node_root("ok_master"), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "WARN: CIS 4.2.6/4.2.12/4.2.13 kubelet hardening known gap (see docs/common/compliance-hardening.md#scan-coverage):", "protectKernelDefaults!=true(CIS-4.2.6)", "serverTLSBootstrap!=true(CIS-4.2.12)", "tlsCipherSuites=empty(CIS-4.2.13)")),
-            ("default worker (known kubelet gaps -> WARN, not FAIL)", make_node_root("ok_worker", worker=True), "4", True, ("SUMMARY pass=4 fail=0 warn=1", "WARN: CIS 4.2.6/4.2.12/4.2.13 kubelet hardening known gap")),
+            ("default master (known kubelet gaps -> WARN, not FAIL)", make_node_root("ok_master"), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "WARN: kubelet hardening known gap (CIS 4.2.6/4.2.12/4.2.13, R469 seccompDefault; see docs/common/compliance-hardening.md#scan-coverage):", "protectKernelDefaults!=true(CIS-4.2.6)", "serverTLSBootstrap!=true(CIS-4.2.12)", "seccompDefault!=true(R469)", "tlsCipherSuites=empty(CIS-4.2.13)")),
+            ("default worker (known kubelet gaps -> WARN, not FAIL)", make_node_root("ok_worker", worker=True), "4", True, ("SUMMARY pass=4 fail=0 warn=1", "WARN: kubelet hardening known gap (CIS 4.2.6/4.2.12/4.2.13, R469 seccompDefault;")),
             ("fully hardened kubelet config -> zero WARN, no extra PASS", make_node_root("full_kcfg", kcfg_body=all_kubelet_hardened), "5", True, ("SUMMARY pass=5 fail=0 warn=0",)),
-            ("inline flow tlsCipherSuites -> zero WARN", make_node_root("inline_ciphers", kcfg_body="protectKernelDefaults: true\nserverTLSBootstrap: true\ntlsCipherSuites: [TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256]\n"), "5", True, ("SUMMARY pass=5 fail=0 warn=0",)),
-            ("weak tlsCipherSuites -> WARN, not FAIL", make_node_root("weak_cipher", kcfg_body="protectKernelDefaults: true\nserverTLSBootstrap: true\ntlsCipherSuites:\n  - TLS_RSA_WITH_3DES_EDE_CBC_SHA\n"), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "weakCipher=TLS_RSA_WITH_3DES_EDE_CBC_SHA(CIS-4.2.13)")),
+            ("inline flow tlsCipherSuites -> zero WARN", make_node_root("inline_ciphers", kcfg_body="protectKernelDefaults: true\nserverTLSBootstrap: true\nseccompDefault: true\ntlsCipherSuites: [TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256]\n"), "5", True, ("SUMMARY pass=5 fail=0 warn=0",)),
+            ("weak tlsCipherSuites -> WARN, not FAIL", make_node_root("weak_cipher", kcfg_body="protectKernelDefaults: true\nserverTLSBootstrap: true\nseccompDefault: true\ntlsCipherSuites:\n  - TLS_RSA_WITH_3DES_EDE_CBC_SHA\n"), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "weakCipher=TLS_RSA_WITH_3DES_EDE_CBC_SHA(CIS-4.2.13)")),
+            ("seccompDefault false -> WARN, not FAIL", make_node_root("seccomp_false", kcfg_body=all_kubelet_hardened.replace("seccompDefault: true", "seccompDefault: false")), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "seccompDefault!=true(R469)")),
+            ("seccompDefault key missing only -> WARN, not FAIL", make_node_root("seccomp_missing", kcfg_body=all_kubelet_hardened.replace("seccompDefault: true\n", "")), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "seccompDefault!=true(R469)")),
+            ("commented-out seccompDefault counts as missing", make_node_root("seccomp_commented", kcfg_body=all_kubelet_hardened.replace("seccompDefault: true", "# seccompDefault: true")), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "seccompDefault!=true(R469)")),
+            ("seccompDefault true with trailing comment -> zero WARN", make_node_root("seccomp_trailing", kcfg_body=all_kubelet_hardened.replace("seccompDefault: true", "seccompDefault: true # D-144")), "5", True, ("SUMMARY pass=5 fail=0 warn=0",)),
+            ("seccompDefault trueX (dropped $ anchor) counts as missing", make_node_root("seccomp_truex", kcfg_body=all_kubelet_hardened.replace("seccompDefault: true", "seccompDefault: trueX")), "5", True, ("SUMMARY pass=5 fail=0 warn=1", "seccompDefault!=true(R469)")),
             ("644 apiserver.crt", make_node_root("bad_crt", crt_mode=0o644), "5", False, ("FAIL: CIS 1.1.19-21/4.1.7 PKI perms/owner",)),
             ("644 etcd/server.crt", make_node_root("bad_etcd_crt", etcd_crt_mode=0o644), "5", False, ("FAIL: CIS 1.1.19-21/4.1.7 PKI perms/owner",)),
             ("644 apiserver.key", make_node_root("bad_key", key_mode=0o644), "5", False, ("FAIL: CIS 1.1.19-21/4.1.7 PKI perms/owner",)),
@@ -652,8 +658,14 @@ def check(texts: dict[str, str], run_behavioral: bool = False) -> list[str]:
                 errors.append("02-init-cluster.sh must NOT set tlsCipherSuites before TLS-consumer rollout testing (D1)")
 
     verify_fn = _extract_fn(texts["verify"], "verify_node_file_hardening")
-    if 'warn "CIS 4.2.6/4.2.12/4.2.13 kubelet hardening known gap (see docs/common/compliance-hardening.md#scan-coverage):${kgap}"' not in verify_fn:
+    if 'warn "kubelet hardening known gap (CIS 4.2.6/4.2.12/4.2.13, R469 seccompDefault; see docs/common/compliance-hardening.md#scan-coverage):${kgap}"' not in verify_fn:
         errors.append("verify_node_file_hardening must report CIS 4.2.6/4.2.12/4.2.13 as WARN-level known gaps pointing to docs")
+    if "D-144-SECCOMP-DETECT-ONLY" not in verify_fn:
+        errors.append("verify_node_file_hardening must record D-144-SECCOMP-DETECT-ONLY (seccompDefault detection only; rollout is an owner decision)")
+    if "grep -Eq '^[[:space:]]*seccompDefault:[[:space:]]*true([[:space:]]*(#.*)?)?$'" not in verify_fn:
+        errors.append("verify_node_file_hardening must test an anchored seccompDefault: true line (comments must not count)")
+    if 'kgap="${kgap} seccompDefault!=true(R469)"' not in verify_fn:
+        errors.append("verify_node_file_hardening must report seccompDefault!=true(R469) in the kubelet gap list")
 
     # 6. D4: PKI 0600 + renewal timer + failure collection & non-zero exit
     harden_active = "\n".join(l for l in texts["harden"].splitlines() if l.strip() and not l.lstrip().startswith("#"))
@@ -744,7 +756,10 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("drop KSV111 from KISA-RBAC-01", "kisa", "          - id: AVD-KSV-0111\n", ""),
     ("re-claim default-deny in KISA-NET-01", "kisa", "name: NetworkPolicy 셀렉터 적용 점검", "name: Ingress default-deny NetworkPolicy 적용"),
     ("re-introduce tlsCipherSuites in 02-init-cluster", "init", "readOnlyPort: 0\n", "readOnlyPort: 0\ntlsCipherSuites:\n  - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256\n"),
-    ("turn verify-cluster kubelet known-gap WARN into FAIL", "verify", 'warn "CIS 4.2.6/4.2.12/4.2.13 kubelet hardening known gap', 'fail "CIS 4.2.6/4.2.12/4.2.13 kubelet hardening known gap'),
+    ("turn verify-cluster kubelet known-gap WARN into FAIL", "verify", 'warn "kubelet hardening known gap (CIS', 'fail "kubelet hardening known gap (CIS'),
+    ("drop seccompDefault gap grep", "verify", "grep -Eq '^[[:space:]]*seccompDefault:[[:space:]]*true([[:space:]]*(#.*)?)?$'", "grep -Eq 'seccompDefault'"),
+    ("rename seccompDefault gap label", "verify", 'kgap="${kgap} seccompDefault!=true(R469)"', 'kgap="${kgap} seccomp=off"'),
+    ("drop seccompDefault D-id", "verify", "D-144-SECCOMP-DETECT-ONLY", "D-144-SECCOMP"),
     ("drop PKI *.crt hardening", "harden", "-name '*.crt' -o -name '*.key'", "-name '*.key'"),
     ("D4: revert find -exec + to \\; swallowing chmod failure", "harden", r"\( -name '*.crt' -o -name '*.key' \) -exec chmod 600 {} +", r"\( -name '*.crt' -o -name '*.key' \) -exec chmod 600 {} \;"),
     ("D4: swallow systemctl enable failure with || true", "harden", "if ! systemctl enable --now narwhal-harden-node-files.timer 2>/dev/null; then", "if ! systemctl enable --now narwhal-harden-node-files.timer 2>/dev/null || true; then"),

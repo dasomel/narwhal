@@ -1022,8 +1022,16 @@ def test_helper_crash_and_missing_yq():
         env = make_env(root, [("master-1", "control-plane", "v1.35.7")])
         nargs = ["--node", "master-1=u@master-1"]
         # 1. Missing yq on PATH refused up front (no kubeadm executed)
-        py_dir = str(Path(sys.executable).parent)
-        stripped_path = f"{root / 'bin'}:{py_dir}:/usr/bin:/bin"
+        # GitHub's ubuntu runner ships yq in /usr/bin, so dropping a PATH entry is not enough:
+        # mirror the system dirs as symlinks minus any yq.
+        noyq = root / "noyq-bin"
+        noyq.mkdir()
+        for sysdir in (Path(sys.executable).parent, Path("/usr/bin"), Path("/bin")):
+            for exe in sysdir.iterdir():
+                if exe.name != "yq" and not (noyq / exe.name).exists() and os.access(exe, os.X_OK):
+                    (noyq / exe.name).symlink_to(exe)
+        stripped_path = f"{root / 'bin'}:{noyq}"
+        assert not (root / "bin" / "yq").exists() and not (noyq / "yq").exists()
         r = run_cli(env, nargs, ["--target", "v1.35.8", "--skip-cooling", "--apply", "--accept-downtime"], overrides={"PATH": stripped_path})
         assert r.returncode != 0 and "yq" in r.stderr
         assert "upgrade apply" not in env["log_file"].read_text()

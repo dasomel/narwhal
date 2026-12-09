@@ -641,6 +641,125 @@ class FlatInventoryLayoutTests(unittest.TestCase):
         self.assertIn("must be flat", res.stderr)
 
 
+class CopyrightAndManifestLinkTests(unittest.TestCase):
+    """narwhal#953 D-953-FLAT-INVENTORY: a linked apt/copyright dir or manifest.txt is read from outside the bundle."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.bundle = make_bundle(pathlib.Path(self._tmp.name))
+
+    def test_builder_rejects_a_symlinked_copyright_dir(self):
+        cr = self.bundle / "apt" / "copyright"
+        real = self.bundle / "apt" / "copyright-real"
+        cr.rename(real)
+        cr.symlink_to(real)
+        try:
+            res = build(self.bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("apt/copyright/: is a symlink", res.stderr)
+        finally:
+            cr.unlink()
+            real.rename(cr)
+
+    def test_builder_rejects_a_copyright_path_that_is_a_regular_file(self):
+        cr = self.bundle / "apt" / "copyright"
+        real = self.bundle / "apt" / "copyright-real"
+        cr.rename(real)
+        cr.write_bytes(b"not a directory")
+        try:
+            res = build(self.bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("apt/copyright: exists but is not a directory", res.stderr)
+        finally:
+            cr.unlink()
+            real.rename(cr)
+
+    def test_copyright_link_text_files_still_pass(self):
+        dev = "libacl1-dev_2.3.2-1build1_amd64"
+        (self.bundle / "apt" / (dev + ".deb")).write_bytes(b"deb:dev")
+        (self.bundle / "apt" / "copyright" / (dev + ".copyright-link")).write_text("libacl1\n")
+        self.assertEqual(build(self.bundle).returncode, 0)
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_verifier_rejects_a_symlinked_copyright_dir(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        cr = self.bundle / "apt" / "copyright"
+        real = self.bundle / "apt" / "copyright-real"
+        cr.rename(real)
+        cr.symlink_to(real)
+        try:
+            res = verify(self.bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("Bundle apt/copyright/ is a symlink", res.stderr)
+        finally:
+            cr.unlink()
+            real.rename(cr)
+
+    def test_verifier_rejects_a_copyright_path_that_is_a_regular_file(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        cr = self.bundle / "apt" / "copyright"
+        real = self.bundle / "apt" / "copyright-real"
+        cr.rename(real)
+        cr.write_bytes(b"not a directory")
+        try:
+            res = verify(self.bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("Bundle apt/copyright exists but is not a directory", res.stderr)
+        finally:
+            cr.unlink()
+            real.rename(cr)
+
+    def test_verifier_rejects_a_symlinked_copyright_dir_in_a_bundle_without_debs(self):
+        # the builder checks apt/copyright only when debs exist; the verifier always does
+        root = pathlib.Path(self._tmp.name) / "nodebs"
+        root.mkdir()
+        bundle = make_bundle(root, packages=())
+        (bundle / "apt" / "copyright").mkdir()
+        self.assertEqual(build(bundle).returncode, 0)
+        cr = bundle / "apt" / "copyright"
+        real = bundle / "apt" / "copyright-real"
+        cr.rename(real)
+        cr.symlink_to(real)
+        try:
+            res = verify(bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("Bundle apt/copyright/ is a symlink", res.stderr)
+        finally:
+            cr.unlink()
+            real.rename(cr)
+
+    def _link_manifest(self):
+        path = self.bundle / "manifest.txt"
+        outside = self.bundle.parent / "elsewhere-manifest.txt"  # outside the bundle, inside the test tmpdir
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(outside)
+        return path, outside
+
+    def test_builder_rejects_a_symlinked_manifest_txt(self):
+        path, outside = self._link_manifest()
+        try:
+            res = build(self.bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("manifest.txt: not a regular file", res.stderr)
+        finally:
+            path.unlink()
+            outside.rename(path)
+
+    def test_verifier_rejects_a_symlinked_manifest_txt(self):
+        self.assertEqual(build(self.bundle).returncode, 0)
+        path, outside = self._link_manifest()
+        try:
+            res = verify(self.bundle)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("manifest.txt missing or not a regular file", res.stderr)
+        finally:
+            path.unlink()
+            outside.rename(path)
+
+
 class VerifierMutationTests(unittest.TestCase):
     """Each fail-closed check is load-bearing: disabling just that line makes its error disappear."""
 

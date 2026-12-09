@@ -6,6 +6,7 @@ import { clusterContextErrorResponse, parseClusterId } from "@/lib/cluster-reque
 import { GiteaError, GiteaCredentialError, isGiteaConfigured, requestTenantNamespace } from "@/lib/gitea"
 import { namespaceVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import { resolveNamespaceOwner } from "@/lib/namespace-ownership"
+import { hasTenantNamespacePrefix } from "@/lib/tenant-ids"
 import { beginOperation, completeOperation, failOperation } from "@/lib/operation-context"
 import { invalidateFor } from "@/lib/cache-invalidation"
 
@@ -60,7 +61,7 @@ export async function POST(req: Request) {
   if (!name || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) {
     return NextResponse.json({ error: "Invalid namespace name" }, { status: 400 })
   }
-  if (!name.startsWith("dev-")) {
+  if (!hasTenantNamespacePrefix(name)) {
     return NextResponse.json({ error: "Self-service namespaces must start with 'dev-'" }, { status: 400 })
   }
 

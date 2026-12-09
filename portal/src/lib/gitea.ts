@@ -2,7 +2,7 @@ import { cacheGet, cacheSet } from "./valkey"
 import { assertHttpsInProduction, getDependencyUrl, isProduction } from "./config"
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy } from "./http-client"
 import { invalidateProviderSecret, readProviderSecret } from "./provider-secret"
-import { isValidNamespaceName, isValidTeamId } from "./tenant-ids"
+import { hasTenantNamespacePrefix, isValidNamespaceName, isValidTeamId } from "./tenant-ids"
 
 // Gitea client for the one thing the portal writes: a namespace request.
 //
@@ -184,7 +184,7 @@ export function tenantPath(team: string, namespace: string): string {
  */
 function assertTenantIds(team: string, namespace: string): void {
   if (!isValidTeamId(team)) throw new Error("Invalid team name")
-  if (!isValidNamespaceName(namespace)) throw new Error("Invalid namespace name")
+  if (!isValidNamespaceName(namespace) || !hasTenantNamespacePrefix(namespace)) throw new Error("Invalid namespace name")
 }
 
 /**
@@ -197,8 +197,10 @@ function assertTenantIds(team: string, namespace: string): void {
 export function tenantManifest(namespace: string, team: string, requestedBy: string): string {
   assertTenantIds(team, namespace)
   // requestedBy is free text (display name/email) inside a YAML comment: a newline would end
-  // the comment and inject YAML, so control characters are flattened to a space.
-  const requester = requestedBy.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+  // the comment and inject YAML, so control and Unicode format characters (BOM, LRM/RLM, ...)
+  // are flattened to a space.
+  const requester = requestedBy.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/gu, " ")
+  // Team values are quoted so a YAML-scalar team (true, 123, null, 0x1F, on) stays a string.
   return `# Requested through the Narwhal portal by ${requester}.
 # Generated file — change it by opening another pull request, not by editing in place.
 apiVersion: v1
@@ -206,7 +208,7 @@ kind: Namespace
 metadata:
   name: ${namespace}
   labels:
-    narwhal.io/team: ${team}
+    narwhal.io/team: "${team}"
     app.kubernetes.io/managed-by: narwhal-gitops
     istio.io/dataplane-mode: none
 ---
@@ -216,7 +218,7 @@ metadata:
   name: developer-workload-admin
   namespace: ${namespace}
   labels:
-    narwhal.io/team: ${team}
+    narwhal.io/team: "${team}"
     app.kubernetes.io/managed-by: narwhal-gitops
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -289,7 +291,7 @@ export async function requestTenantNamespace(req: TenantRequest): Promise<Tenant
       base: BASE_BRANCH,
       title: `Namespace request: ${req.namespace}`,
       body: [
-        `Requested by **${req.requestedBy}** for team \`${req.team}\`.`,
+        `Requested by \`${req.requestedBy.replace(/[`\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/gu, " ")}\` for team \`${req.team}\`.`,
         "",
         "Merging this grants the team a namespace, a `developer-workload-admin`",
         "RoleBinding in it, and the quota below. Check that the requester is",

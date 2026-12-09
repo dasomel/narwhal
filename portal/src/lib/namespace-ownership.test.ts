@@ -46,6 +46,10 @@ describe("resolveNamespaceOwner — team identifier validation (#991)", () => {
     ["unicode", "팀"],
     ["64 chars", "a".repeat(64)],
     ["65 chars", "a".repeat(65)],
+    ["leading dash", "-x"],
+    ["trailing dash", "x-"],
+    ["lone underscore", "_"],
+    ["empty string", ""],
   ])("rejects a cluster-admin requested team: %s", (_n, team) => {
     expect(resolveNamespaceOwner("cluster-admin", [], team)).toEqual({ ok: false, status: 400, message: "Invalid team name" })
   })
@@ -56,6 +60,10 @@ describe("resolveNamespaceOwner — team identifier validation (#991)", () => {
 
   it("rejects an invalid defaulted first team", () => {
     expect(resolveNamespaceOwner("developer", ["a".repeat(64)], null)).toEqual({ ok: false, status: 400, message: "Invalid team name" })
+  })
+
+  it("accepts a single-character team", () => {
+    expect(resolveNamespaceOwner("cluster-admin", [], "a")).toEqual({ ok: true, team: "a" })
   })
 
   it("accepts a 63-character team", () => {

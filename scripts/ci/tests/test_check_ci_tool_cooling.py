@@ -1,16 +1,67 @@
 from datetime import datetime, timezone
 import importlib.util
+import http.client
 import json
 from pathlib import Path
 import subprocess
 import sys
+import socket
 import tempfile
 import unittest
+import urllib.error
 
 SCRIPT = Path(__file__).resolve().parent.parent / "check-ci-tool-cooling.py"
 spec = importlib.util.spec_from_file_location("ci_tool_cooling", SCRIPT)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+
+
+ASSETS = {
+  "shellcheck": "shellcheck-{v}.linux.x86_64.tar.xz",
+  "yq": "yq_linux_amd64",
+  "kubeconform": "kubeconform-linux-amd64.tar.gz",
+  "crane": "go-containerregistry_Linux_x86_64.tar.gz",
+}
+
+
+def step(tool, version, sha):
+  spec = module.CI_BINARIES[tool]
+  vv, sv = spec["version_var"], spec["sha_var"]
+  if tool == "helm":
+    url = "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+  else:
+    url = f"https://github.com/{spec['repo']}/releases/download/${{{vv}}}/" + ASSETS[tool].replace("{v}", "${" + vv + "}")
+  return (
+    f"      - name: Install {tool}\n        env:\n          {vv}: {version}\n          {sv}: {sha}\n"
+    f"        run: |\n          curl -fsSL -o /tmp/{tool}.bin \\\n            \"{url}\"\n"
+    f"          echo \"${{{sv}}}  /tmp/{tool}.bin\" | sha256sum -c -\n"
+  )
+
+
+def workflow_texts(shellcheck_tag="v0.11.0", extra=""):
+  lint = "".join(
+    step(t, shellcheck_tag if t == "shellcheck" else "v1.2.3", "a" * 64)
+    for t in ("shellcheck", "helm", "yq", "kubeconform")
+  )
+  return {
+    ".github/workflows/lint.yml": lint + extra,
+    ".github/workflows/image-digest-drift.yml": step("crane", "v0.22.0", "b" * 64),
+  }
+
+
+def digest_meta(tag="v0.12.0", sha="a" * 64, age="2026-11-30T00:00:00Z"):
+  asset = ASSETS["shellcheck"].replace("{v}", tag)
+  return {
+    "github-release": {"koalaman/shellcheck": {tag: age}},
+    "github-release-digests": {"koalaman/shellcheck": {tag: {asset: "sha256:" + sha}}},
+  }
+
+
+def write_workflows(root, shellcheck_tag):
+  for rel, text in workflow_texts(shellcheck_tag).items():
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 class CiToolCoolingTests(unittest.TestCase):
@@ -194,6 +245,7 @@ class CiToolCoolingTests(unittest.TestCase):
       root = Path(tmp)
       npm_file = root / module.NPM_LOCKFILE
       pip_file = root / module.PIP_REQUIREMENTS
+      write_workflows(root, "v0.11.0")
       npm_file.parent.mkdir(parents=True, exist_ok=True)
       pip_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -237,3 +289,276 @@ class CiToolCoolingTests(unittest.TestCase):
       )
       self.assertEqual(cp.returncode, 0, cp.stderr)
       self.assertIn("2 new CI package version(s)", cp.stdout)
+
+  def test_parses_pinned_binaries_from_workflow_env(self):
+    entries = module.parse_ci_binaries(workflow_texts())
+    self.assertIn(("github-release", "koalaman/shellcheck", "v0.11.0", ("a" * 64,), "shellcheck-v0.11.0.linux.x86_64.tar.xz"), entries)
+    self.assertIn(("github-release", "google/go-containerregistry", "v0.22.0", ("b" * 64,), "go-containerregistry_Linux_x86_64.tar.gz"), entries)
+    self.assertIn(("github-release", "helm/helm", "v1.2.3", ("a" * 64,), ""), entries)
+    self.assertEqual(len(entries), 5)
+
+  def test_binary_pin_age_boundary_via_metadata(self):
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    base = module.parse_ci_binaries(workflow_texts("v0.11.0"))
+    cur = module.parse_ci_binaries(workflow_texts("v0.12.0"))
+    young = digest_meta(age="2026-12-05T00:00:00Z")  # 5 days
+    old = digest_meta()  # 10 days
+    violations, checked = module.evaluate_delta(base, cur, metadata=young, now=now)
+    self.assertEqual(checked, 1)
+    self.assertEqual(len(violations), 1)
+    self.assertIn("github-release:koalaman/shellcheck@v0.12.0", violations[0])
+    violations, checked = module.evaluate_delta(base, cur, metadata=old, now=now)
+    self.assertEqual((violations, checked), ([], 1))
+
+  def test_unchanged_binary_pins_are_not_checked(self):
+    pins = module.parse_ci_binaries(workflow_texts())
+    self.assertEqual(module.evaluate_delta(pins, pins, metadata={}), ([], 0))
+
+  def test_binary_sha_change_for_same_tag_is_a_delta(self):
+    base = module.parse_ci_binaries(workflow_texts())
+    texts = workflow_texts()
+    texts[".github/workflows/image-digest-drift.yml"] = texts[".github/workflows/image-digest-drift.yml"].replace("b" * 64, "c" * 64)
+    meta = {
+      "github-release": {"google/go-containerregistry": {"v0.22.0": "2026-12-09T00:00:00Z"}},
+      "github-release-digests": {"google/go-containerregistry": {"v0.22.0": {ASSETS["crane"]: "sha256:" + "c" * 64}}},
+    }
+    violations, checked = module.evaluate_delta(base, module.parse_ci_binaries(texts), metadata=meta, now=datetime(2026, 12, 10, tzinfo=timezone.utc))
+    self.assertEqual((checked, len(violations)), (1, 1))
+
+  def test_binary_lookup_error_fails_closed(self):
+    base = module.parse_ci_binaries(workflow_texts("v0.11.0"))
+    cur = module.parse_ci_binaries(workflow_texts("v0.12.0"))
+    violations, _ = module.evaluate_delta(base, cur, metadata={}, now=datetime(2026, 12, 10, tzinfo=timezone.utc))
+    self.assertEqual(len(violations), 2)
+    self.assertTrue(any("failed to verify release age" in v for v in violations))
+    self.assertTrue(any("asset digest check failed" in v for v in violations))
+
+  def test_github_release_lookup_http_error_and_draft_fail_closed(self):
+    rel = {"tag_name": "v0.12.0", "published_at": "2026-11-01T00:00:00Z"}
+    cache = {("github-release", "koalaman/shellcheck@v0.12.0"): rel}
+    self.assertEqual(
+      module.lookup_release_time("github-release", "koalaman/shellcheck", "v0.12.0", None, cache),
+      datetime(2026, 11, 1, tzinfo=timezone.utc),
+    )
+    for bad in ({**rel, "tag_name": "v9.9.9"}, {**rel, "draft": True}, {"tag_name": "v0.12.0", "published_at": None}):
+      with self.subTest(bad=bad), self.assertRaises(KeyError):
+        module.lookup_release_time("github-release", "koalaman/shellcheck", "v0.12.0", None, {("github-release", "koalaman/shellcheck@v0.12.0"): bad})
+
+  def test_binary_parse_bypasses_fail_closed(self):
+    for label, texts in (
+      ("tag format mismatch", workflow_texts("0.12.0")),
+      ("version moved to another variable", workflow_texts(extra="").copy()),
+      ("unregistered pinned tool", workflow_texts(extra=f"          NEWTOOL_SHA256: {'d' * 64}\n")),
+    ):
+      if label == "version moved to another variable":
+        texts[".github/workflows/lint.yml"] = texts[".github/workflows/lint.yml"].replace("HELM_VERSION", "HELM_VER", 1)
+      with self.subTest(label=label), self.assertRaises(ValueError):
+        module.parse_ci_binaries(texts)
+    missing = workflow_texts()
+    del missing[".github/workflows/image-digest-drift.yml"]
+    with self.assertRaisesRegex(ValueError, "missing workflow"):
+      module.parse_ci_binaries(missing)
+    dup = workflow_texts(extra="          YQ_VERSION: v9.9.9\n")
+    with self.assertRaisesRegex(ValueError, "exactly one"):
+      module.parse_ci_binaries(dup)
+    # Expression-valued SHA256 (e.g. EXPECTED_SHA256: ${{ ... }}) is not a pin.
+    ok = workflow_texts(extra="          EXPECTED_SHA256: ${{ needs.x.outputs.y }}\n")
+    self.assertEqual(len(module.parse_ci_binaries(ok)), 5)
+
+  def test_download_url_must_be_bound_to_table_and_version_var(self):
+    # D-BINARY-URL-BIND: only the URL changes; the version var and the aged tag stay put.
+    good = "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+    for label, url in (
+      ("literal version", "https://github.com/mikefarah/yq/releases/download/v4.60.0/yq_linux_amd64"),
+      ("fork repo", "https://github.com/evil/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"),
+      ("other host", "https://example.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"),
+      ("asset with path", "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/../x"),
+    ):
+      texts = workflow_texts()
+      texts[".github/workflows/lint.yml"] = texts[".github/workflows/lint.yml"].replace(good, url)
+      self.assertNotEqual(texts[".github/workflows/lint.yml"], workflow_texts()[".github/workflows/lint.yml"], label)
+      with self.subTest(label=label), self.assertRaisesRegex(ValueError, "download URL"):
+        module.parse_ci_binaries(texts)
+    helm_good = "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+    texts = workflow_texts()
+    texts[".github/workflows/lint.yml"] = texts[".github/workflows/lint.yml"].replace(helm_good, "https://get.helm.sh/helm-v9.9.9-linux-amd64.tar.gz")
+    with self.assertRaisesRegex(ValueError, "download URL"):
+      module.parse_ci_binaries(texts)
+    # base (non-strict) parse never raises, it just drops the tool
+    self.assertEqual(len(module.parse_ci_binaries(texts, strict=False)), 4)
+
+  def test_asset_digest_must_match_pinned_sha(self):
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    base = module.parse_ci_binaries(workflow_texts("v0.11.0"))
+    texts = workflow_texts("v0.12.0")
+    cur = module.parse_ci_binaries(texts)
+    ok, _ = module.evaluate_delta(base, cur, metadata=digest_meta(), now=now)
+    self.assertEqual(ok, [])
+    mismatch, _ = module.evaluate_delta(base, cur, metadata=digest_meta(sha="e" * 64), now=now)
+    self.assertEqual(len(mismatch), 1)
+    self.assertIn("!= GitHub asset digest", mismatch[0])
+    for label, meta in (
+      ("no digest map", {"github-release": digest_meta()["github-release"]}),
+      ("digest without sha256 prefix", digest_meta(sha="a" * 64) | {"github-release-digests": {"koalaman/shellcheck": {"v0.12.0": {ASSETS["shellcheck"].replace("{v}", "v0.12.0"): "a" * 64}}}}),
+      ("null digest", {**digest_meta(), "github-release-digests": {"koalaman/shellcheck": {"v0.12.0": {ASSETS["shellcheck"].replace("{v}", "v0.12.0"): None}}}}),
+    ):
+      with self.subTest(label=label):
+        missing, _ = module.evaluate_delta(base, cur, metadata=meta, now=now)
+        self.assertEqual(len(missing), 1)
+        self.assertIn("no sha256 digest published", missing[0])
+    # helm (no GitHub asset digest) is cooled only
+    helm_cur = module.parse_ci_binaries(workflow_texts().copy() | {".github/workflows/lint.yml": workflow_texts()[".github/workflows/lint.yml"].replace("v1.2.3", "v1.2.4", 1)})
+    self.assertEqual(sum(1 for e in helm_cur if e[1] == "helm/helm" and e[4] == ""), 1)
+
+  def test_exception_waives_age_not_digest(self):
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    base = module.parse_ci_binaries(workflow_texts("v0.11.0"))
+    cur = module.parse_ci_binaries(workflow_texts("v0.12.0"))
+    exc = {("github-release", "koalaman/shellcheck", "v0.12.0"): "emergency fix"}
+    young = digest_meta(age="2026-12-09T00:00:00Z")
+    ok, _ = module.evaluate_delta(base, cur, metadata=young, now=now, exceptions=exc)
+    self.assertEqual(ok, [])
+    bad, _ = module.evaluate_delta(base, cur, metadata=digest_meta(sha="e" * 64, age="2026-12-09T00:00:00Z"), now=now, exceptions=exc)
+    self.assertEqual(len(bad), 1)
+    self.assertIn("!= GitHub asset digest", bad[0])
+
+  def test_asset_digest_from_api_payload(self):
+    cache = {("github-release", "koalaman/shellcheck@v0.12.0"): {"tag_name": "v0.12.0", "assets": [
+      {"name": "other", "digest": "sha256:" + "f" * 64},
+      {"name": "shellcheck-v0.12.0.linux.x86_64.tar.xz", "digest": "sha256:" + "A" * 64},
+    ]}}
+    module.verify_asset_digest("koalaman/shellcheck", "v0.12.0", "shellcheck-v0.12.0.linux.x86_64.tar.xz", "a" * 64, None, cache)
+    with self.assertRaisesRegex(KeyError, "not found"):
+      module.verify_asset_digest("koalaman/shellcheck", "v0.12.0", "absent", "a" * 64, None, cache)
+    cache[("github-release", "koalaman/shellcheck@v0.12.0")]["assets"][1].pop("digest")
+    with self.assertRaisesRegex(KeyError, "no sha256 digest"):
+      module.verify_asset_digest("koalaman/shellcheck", "v0.12.0", "shellcheck-v0.12.0.linux.x86_64.tar.xz", "a" * 64, None, cache)
+
+  def test_workflow_scan_rejects_unregistered_checksums_and_latest(self):
+    h = "c" * 64
+    cases = {
+      "inline echo sha256sum": f"      - run: |\n          echo \"{h}  /tmp/x\" | sha256sum -c -\n",
+      "sha256sum without registered var": "      - run: sha256sum -c /tmp/x.sha\n",
+      "shasum -a 256 -c": "      - run: shasum -a 256 -c /tmp/x.sha\n",
+      "_CHECKSUM var": f"        env:\n          TRIVY_CHECKSUM: {h}\n",
+      "lowercase key": f"        env:\n          trivy_sha256: {h}\n",
+      "flow-style env": f"        env: {{TRIVY_SHA256: {h}}}\n",
+      "sha256: prefix": f"        env:\n          TRIVY_SHA256: sha256:{h}\n",
+      "unregistered _SHA256": f"        env:\n          TRIVY_SHA256: {h}\n",
+      "releases/latest": "      - run: curl -fsSL https://github.com/a/b/releases/latest/download/x -o /tmp/x\n",
+    }
+    for label, extra in cases.items():
+      with self.subTest(label=label), self.assertRaises(ValueError):
+        module.parse_ci_binaries(workflow_texts(extra=extra))
+    # composite action files are scanned too
+    texts = workflow_texts()
+    texts[".github/actions/setup/action.yml"] = f"      - run: echo {h} | sha256sum -c -\n"
+    with self.assertRaises(ValueError):
+      module.parse_ci_binaries(texts)
+    # unrelated expression-valued checksums stay legal
+    module.parse_ci_binaries(workflow_texts(extra="      - run: sha=$(sha256sum \"$f\" | awk '{print $1}')\n"))
+
+  def test_collect_entries_scans_actions_dir_recursively(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      write_workflows(root, "v0.11.0")
+      (root / module.NPM_LOCKFILE).parent.mkdir(parents=True)
+      (root / module.PIP_REQUIREMENTS).parent.mkdir(parents=True)
+      (root / module.NPM_LOCKFILE).write_text("{}", encoding="utf-8")
+      (root / module.PIP_REQUIREMENTS).write_text("", encoding="utf-8")
+      for cmd in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["add", "."], ["commit", "-q", "-m", "base"]):
+        subprocess.run(["git", "-C", str(root), *cmd], check=True)
+      nested = root / ".github/actions/a/b/action.yml"
+      nested.parent.mkdir(parents=True)
+      nested.write_text(f"      - run: echo {'d' * 64} | sha256sum -c -\n", encoding="utf-8")
+      with self.assertRaises(ValueError):
+        module.collect_entries(root, "HEAD")
+
+  def test_prerelease_is_a_violation(self):
+    rel = {"tag_name": "v0.12.0", "published_at": "2026-11-01T00:00:00Z", "prerelease": True}
+    with self.assertRaises(KeyError):
+      module.lookup_release_time("github-release", "koalaman/shellcheck", "v0.12.0", None, {("github-release", "koalaman/shellcheck@v0.12.0"): rel})
+
+  def test_github_http_path_fails_closed(self):
+    base = module.parse_ci_binaries(workflow_texts("v0.11.0"))
+    cur = module.parse_ci_binaries(workflow_texts("v0.12.0"))
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    release = {
+      "tag_name": "v0.12.0", "published_at": "2026-11-01T00:00:00Z",
+      "assets": [{"name": "shellcheck-v0.12.0.linux.x86_64.tar.xz", "digest": "sha256:" + "a" * 64}],
+    }
+
+    class Resp:
+      def __init__(self, body):
+        self.body = body
+
+      def __enter__(self):
+        return self
+
+      def __exit__(self, *exc):
+        return False
+
+      def read(self):
+        return self.body
+
+    def raising(exc):
+      def fake(*args, **kwargs):
+        raise exc
+      return fake
+
+    original = module.urllib.request.urlopen
+    try:
+      cases = {
+        "403": raising(urllib.error.HTTPError("u", 403, "rate limit", {}, None)),
+        "404": raising(urllib.error.HTTPError("u", 404, "not found", {}, None)),
+        "timeout": raising(socket.timeout("timed out")),
+        "remote disconnected": raising(http.client.RemoteDisconnected("closed")),
+        "oserror": raising(OSError("network down")),
+        "list body": lambda *a, **k: Resp(b"[]"),
+        "tag_name mismatch": lambda *a, **k: Resp(json.dumps({**release, "tag_name": "v9.9.9"}).encode()),
+        "prerelease": lambda *a, **k: Resp(json.dumps({**release, "prerelease": True}).encode()),
+        "draft": lambda *a, **k: Resp(json.dumps({**release, "draft": True}).encode()),
+      }
+      for label, fake in cases.items():
+        module.urllib.request.urlopen = fake
+        with self.subTest(label=label):
+          violations, checked = module.evaluate_delta(base, cur, now=now)
+          self.assertEqual(checked, 1)
+          self.assertGreaterEqual(len(violations), 1)
+      module.urllib.request.urlopen = lambda *a, **k: Resp(json.dumps(release).encode())
+      self.assertEqual(module.evaluate_delta(base, cur, now=now), ([], 1))
+      module.urllib.request.urlopen = lambda *a, **k: Resp(json.dumps({**release, "assets": [{"name": "shellcheck-v0.12.0.linux.x86_64.tar.xz"}]}).encode())
+      violations, _ = module.evaluate_delta(base, cur, now=now)
+      self.assertEqual(len(violations), 1)
+      self.assertIn("no sha256 digest published", violations[0])
+    finally:
+      module.urllib.request.urlopen = original
+
+  def test_cli_binary_bump_end_to_end(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      write_workflows(root, "v0.11.0")
+      npm_file = root / module.NPM_LOCKFILE
+      pip_file = root / module.PIP_REQUIREMENTS
+      npm_file.parent.mkdir(parents=True)
+      pip_file.parent.mkdir(parents=True)
+      npm_file.write_text(json.dumps({"packages": {"node_modules/tool": {"version": "1.0.0"}}}), encoding="utf-8")
+      pip_file.write_text("jsonschema==4.25.0 --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
+      for cmd in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["add", "."], ["commit", "-q", "-m", "base"]):
+        subprocess.run(["git", "-C", str(root), *cmd], check=True)
+      write_workflows(root, "v0.12.0")
+      meta = root / "meta.json"
+      args = [sys.executable, str(SCRIPT), "--root", str(root), "--base", "HEAD", "--metadata-json", str(meta), "--now", "2026-12-10T00:00:00Z"]
+      meta.write_text(json.dumps(digest_meta(age="2026-12-05T00:00:00Z")), encoding="utf-8")
+      cp = subprocess.run(args, capture_output=True, text=True, check=False)
+      self.assertEqual(cp.returncode, 1)
+      self.assertIn("github-release:koalaman/shellcheck@v0.12.0", cp.stderr)
+      meta.write_text(json.dumps(digest_meta()), encoding="utf-8")
+      cp = subprocess.run(args, capture_output=True, text=True, check=False)
+      self.assertEqual(cp.returncode, 0, cp.stderr)
+      # moving the version to another variable name must fail the whole gate
+      lint = root / ".github/workflows/lint.yml"
+      lint.write_text(lint.read_text().replace("SHELLCHECK_VERSION", "SC_VER"), encoding="utf-8")
+      cp = subprocess.run(args, capture_output=True, text=True, check=False)
+      self.assertEqual(cp.returncode, 1)
+      self.assertIn("SHELLCHECK_VERSION", cp.stderr)

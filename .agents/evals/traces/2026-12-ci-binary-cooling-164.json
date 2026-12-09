@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-ci-binary-cooling-164-20261209",
+  "task": "Extend the R445 CI cooling gate to the manually pinned CI binaries (shellcheck, helm, yq, kubeconform, crane) via a github-release ecosystem, fail-closed (#164, D-BINARY-TABLE, D-GH-FAILCLOSED); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ci-binary-cooling-164.json",
+      ".github/workflows/lint.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/supply-chain-policy.md",
+      "scripts/ci/check-ci-tool-cooling.py",
+      "scripts/ci/tests/test_check_ci_tool_cooling.py",
+      "scripts/test/lib/check-ci-tool-cooling-policy.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added CI_BINARIES table, parse_ci_binaries and a github-release lookup to check-ci-tool-cooling.py; lint.yml gate step gets a read-only GITHUB_TOKEN env (permissions unchanged, contents: read); R445 check gains binary checks and 22 mutations (43 total); tests, policy doc, both changelogs updated. Left untouched: workflow pins themselves, R460/R458, issue-loop/164 branch, other workflows, token permissions."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured on the tree: the gate only compared npm/pip lockfile deltas, so a bumped *_VERSION/*_SHA256 pin was never aged (lookup_release_time raised unsupported ecosystem for anything else); synthetic shellcheck v0.11.0 -> v0.12.0 bump with 3-day-old metadata now exits 1."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Pins parsed from workflow env by one explicit table (repo, tag regex); strict on the current tree (missing/duplicate variable, tag mismatch, unregistered literal *_SHA256 raise), lenient on base; lookup errors/rate limits/drafts/prereleases/transport errors fail closed like npm/pip. Review round 2 (M1, D-BINARY-URL-BIND, D-ASSET-DIGEST): the download URL (found via the file the sha256sum check verifies) must start with the table's host/repo and ${*_VERSION}; pinned sha256 of a changed tool must equal the GitHub asset digest (digest verified present for shellcheck, yq, kubeconform, crane; helm has none, cooled only); workflow and composite-action scan rejects unregistered sha256sum -c lines, 64-hex literals and releases/latest."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Changed checks normal and mutation runs plus lint, validate and docs checks.",
+      "evidence": [
+        "test:python3 -m pytest scripts/ci/tests/test_check_ci_tool_cooling.py -q -> 30 passed",
+        "test:python3 scripts/test/lib/check-ci-tool-cooling-policy.py --mutation-verify -> rc 0, 43 mutations rejected",
+        "test:python3 scripts/ci/check-ci-tool-cooling.py --base origin/main -> rc 0 (no pin change)",
+        "test:make lint -> shellcheck clean, yamllint findings only in untouched gitops files, same as base",
+        "test:make validate -> rc 0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0"
+      ],
+      "summary": null
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Binary pins are now aged like lockfile entries. Remaining limits: helm has cooling only (no GitHub asset digest); digest check runs only for changed pins; pins outside .github/workflows and .github/actions are not covered; cooling does not prove a version benign; cooling and digest cover registered pins only, so downloads without a checksum (curl -o / wget -O / curl | sh) or a verified file overwritten after the check are not detected and stay a review-time concern (follow-up issue to be filed). COOLING_EXCEPTIONS waive only the age requirement; the asset digest check still runs."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within lane scope; independent review pending."
+    }
+  ]
+}

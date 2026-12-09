@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R445: CI tool lockfiles (.github/tools/markdownlint & .github/requirements) enforce 7-day cooling (#164).
+"""R445: CI tool lockfiles and pinned CI binaries (.github/tools/markdownlint & .github/requirements) enforce 7-day cooling (#164).
 
 Verifies static policy + CI wiring + behavioral boundary enforcement, and under
 --mutation-verify proves every invariant rejects a targeted mutation.
@@ -8,6 +8,7 @@ Verifies static policy + CI wiring + behavioral boundary enforcement, and under
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import http.client
 import importlib.util
 from pathlib import Path
 import re
@@ -24,6 +25,147 @@ def load_module_from_source(source: str):
   mod = importlib.util.module_from_spec(spec)
   exec(compile(source, str(COOLING_SCRIPT), "exec"), mod.__dict__)
   return mod
+
+
+
+def expect_value_error(fn, message: str) -> None:
+  try:
+    fn()
+  except ValueError:
+    return
+  raise AssertionError(message)
+
+
+def binary_texts(mod) -> dict[str, str]:
+  texts: dict[str, str] = {}
+  for spec in mod.CI_BINARIES.values():
+    vv, sv = spec["version_var"], spec["sha_var"]
+    url = spec["url_prefix"] + "linux.tgz" if spec.get("url_prefix") else \
+      f"https://github.com/{spec['repo']}/releases/download/${{{vv}}}/asset-${{{vv}}}.tgz"
+    texts[spec["workflow"]] = texts.get(spec["workflow"], "") + (
+      f"        env:\n          {vv}: v1.0.0\n          {sv}: {'a' * 64}\n"
+      f"        run: |\n          curl -fsSL -o /tmp/{vv}.bin \\\n            \"{url}\"\n"
+      f"          echo \"${{{sv}}}  /tmp/{vv}.bin\" | sha256sum -c -\n"
+    )
+  return texts
+
+
+def check_binaries(mod, cooling_src: str) -> None:
+  # D-BINARY-TABLE: pinned CI binaries are parsed, aged against GitHub releases and fail closed.
+  now = datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc)
+  for tool, repo in (("shellcheck", "koalaman/shellcheck"), ("helm", "helm/helm"), ("yq", "mikefarah/yq"),
+                     ("kubeconform", "yannh/kubeconform"), ("crane", "google/go-containerregistry")):
+    assert tool in mod.CI_BINARIES and mod.CI_BINARIES[tool]["repo"] == repo, f"CI_BINARIES missing {tool}"
+  assert "parse_ci_binaries(current_texts, strict=True)" in cooling_src and \
+    "parse_ci_binaries(base_texts, strict=False)" in cooling_src, "collect_entries must include pinned binaries on both sides"
+  assert "repo_root / ACTIONS_DIR" in cooling_src and ".rglob(" in cooling_src, \
+    "workflow and composite action files must be scanned recursively"
+  texts = binary_texts(mod)
+  base_pins = mod.parse_ci_binaries(texts)
+  assert len(base_pins) == len(mod.CI_BINARIES), "every pinned binary must be parsed"
+  lint = ".github/workflows/lint.yml"
+  new_texts = dict(texts)
+  new_texts[lint] = texts[lint].replace("SHELLCHECK_VERSION: v1.0.0", "SHELLCHECK_VERSION: v1.1.0")
+  sc_asset = "asset-v1.1.0.tgz"
+  bin_meta = {
+    "github-release": {"koalaman/shellcheck": {"v1.1.0": "2026-11-28T00:00:00Z"}},
+    "github-release-digests": {"koalaman/shellcheck": {"v1.1.0": {sc_asset: "sha256:" + "a" * 64}}},
+  }
+  cur = mod.parse_ci_binaries(new_texts)
+  v_bin, c_bin = mod.evaluate_delta(base_pins, cur, metadata=bin_meta, now=now)
+  assert c_bin == 1 and len(v_bin) == 1, f"young pinned binary must fail the gate, got {v_bin}"
+  v_bin, c_bin = mod.evaluate_delta(base_pins, cur, metadata=bin_meta, now=datetime(2026, 12, 8, tzinfo=timezone.utc))
+  assert c_bin == 1 and v_bin == [], f"mature pinned binary must pass, got {v_bin}"
+  v_bin, _ = mod.evaluate_delta(base_pins, cur, metadata={}, now=now)
+  assert len(v_bin) >= 1, "binary release lookup error must fail closed"
+  assert mod.evaluate_delta(base_pins, base_pins, metadata={}, now=now) == ([], 0), "unchanged pins must not be checked"
+  # D-ASSET-DIGEST: pinned sha must equal the GitHub asset digest; missing digest fails closed.
+  old_day = datetime(2026, 12, 8, tzinfo=timezone.utc)
+  wrong = {**bin_meta, "github-release-digests": {"koalaman/shellcheck": {"v1.1.0": {sc_asset: "sha256:" + "e" * 64}}}}
+  v_bin, _ = mod.evaluate_delta(base_pins, cur, metadata=wrong, now=old_day)
+  assert len(v_bin) == 1, "sha mismatch against the asset digest must fail"
+  nodigest = {"github-release": bin_meta["github-release"]}
+  v_bin, _ = mod.evaluate_delta(base_pins, cur, metadata=nodigest, now=old_day)
+  assert len(v_bin) == 1, "missing asset digest must fail closed"
+  # An exception waives only the age requirement, never the asset digest check.
+  exc_map = {("github-release", "koalaman/shellcheck", "v1.1.0"): "emergency fix"}
+  v_bin, _ = mod.evaluate_delta(base_pins, cur, metadata=bin_meta, now=now, exceptions=exc_map)
+  assert v_bin == [], f"exempted binary pin with matching digest must pass, got {v_bin}"
+  wrong_young = {**wrong, "github-release": bin_meta["github-release"]}
+  v_bin, _ = mod.evaluate_delta(base_pins, cur, metadata=wrong_young, now=now, exceptions=exc_map)
+  assert len(v_bin) == 1 and "digest" in v_bin[0], f"exempted binary pin with a mismatched digest must fail, got {v_bin}"
+  # D-GH-FAILCLOSED: transport errors and non-object bodies are violations, never a traceback.
+  class Resp:
+    def __init__(self, body: bytes):
+      self.body = body
+
+    def __enter__(self):
+      return self
+
+    def __exit__(self, *exc):
+      return False
+
+    def read(self):
+      return self.body
+
+  def boom(exc):
+    def fake(*args, **kwargs):
+      raise exc
+    return fake
+
+  original_urlopen = mod.urllib.request.urlopen
+  try:
+    for label, fake in (
+      ("OSError", boom(OSError("down"))),
+      ("RemoteDisconnected", boom(http.client.RemoteDisconnected("closed"))),
+      ("non-object JSON", lambda *a, **k: Resp(b"[]")),
+    ):
+      mod.urllib.request.urlopen = fake
+      try:
+        v_http, _ = mod.evaluate_delta(base_pins, cur, now=now)
+      except Exception as exc:
+        raise AssertionError(f"GitHub lookup {label} must be a violation, not {exc!r}") from exc
+      assert v_http, f"GitHub lookup {label} must fail closed"
+  finally:
+    mod.urllib.request.urlopen = original_urlopen
+  gh_cache = {("github-release", "koalaman/shellcheck@v1.1.0"): {"tag_name": "v1.1.0", "published_at": "2026-11-28T00:00:00Z"}}
+  assert mod.lookup_release_time("github-release", "koalaman/shellcheck", "v1.1.0", None, gh_cache) == datetime(2026, 11, 28, tzinfo=timezone.utc), \
+    "github-release lookup must read published_at"
+  for flag in ("draft", "prerelease"):
+    flagged = {("github-release", "koalaman/shellcheck@v1.1.0"): {**gh_cache[("github-release", "koalaman/shellcheck@v1.1.0")], flag: True}}
+    try:
+      mod.lookup_release_time("github-release", "koalaman/shellcheck", "v1.1.0", None, flagged)
+    except KeyError:
+      pass
+    else:
+      raise AssertionError(f"{flag} GitHub release must fail")
+  # parse-time bypasses (each must raise ValueError)
+  def with_lint(fn):
+    return {**texts, lint: fn(texts[lint])}
+  expect_value_error(lambda: mod.parse_ci_binaries(with_lint(lambda t: t.replace("HELM_VERSION:", "HELM_VER:"))),
+                     "version moved to another variable name must fail")
+  expect_value_error(lambda: mod.parse_ci_binaries(with_lint(lambda t: t + f"  NEW_SHA256: {'b' * 64}\n")),
+                     "unregistered pinned binary must fail")
+  expect_value_error(lambda: mod.parse_ci_binaries(with_lint(lambda t: t.replace("YQ_VERSION: v1.0.0", "YQ_VERSION: 1.0.0"))),
+                     "release tag format mismatch must fail")
+  expect_value_error(lambda: mod.parse_ci_binaries(with_lint(lambda t: t.replace("download/${YQ_VERSION}/", "download/v4.60.0/"))),
+                     "download URL with a literal version must fail")
+  expect_value_error(lambda: mod.parse_ci_binaries(with_lint(lambda t: t.replace("github.com/mikefarah/yq/", "github.com/evil/yq/"))),
+                     "download URL pointing at another repo must fail")
+  expect_value_error(lambda: mod.parse_ci_binaries(with_lint(lambda t: t.replace("get.helm.sh/helm-${HELM_VERSION}-", "get.helm.sh/helm-v9.9.9-"))),
+                     "helm download URL with a literal version must fail")
+  for label, extra in (
+    ("inline checksum", f"  - run: echo {'c' * 64} | sha256sum -c -\n"),
+    ("unregistered checksum check", "  - run: sha256sum -c /tmp/x.sha\n"),
+    ("_CHECKSUM var", f"  TRIVY_CHECKSUM: {'c' * 64}\n"),
+    ("lowercase key", f"  trivy_sha256: {'c' * 64}\n"),
+    ("flow-style env", f"  env: {{TRIVY_SHA256: {'c' * 64}}}\n"),
+    ("sha256: prefix", f"  TRIVY_SHA256: sha256:{'c' * 64}\n"),
+    ("releases/latest", "  - run: curl -fsSL https://github.com/a/b/releases/latest/download/x\n"),
+  ):
+    expect_value_error(lambda extra=extra: mod.parse_ci_binaries(with_lint(lambda t: t + extra)), f"{label} must fail")
+  expect_value_error(lambda: mod.parse_ci_binaries({**texts, ".github/actions/x/action.yml": f"  - run: echo {'c' * 64} | sha256sum -c -\n"}),
+                     "composite action checksum literal must fail")
 
 
 def check(cooling_src: str, lint_src: str, dependabot_src: str) -> None:
@@ -149,6 +291,12 @@ def check(cooling_src: str, lint_src: str, dependabot_src: str) -> None:
   )
   assert len(v_empty_exc) == 1, f"empty exception reason must fail, got {v_empty_exc}"
 
+  try:
+    check_binaries(mod, cooling_src)
+  except (ValueError, KeyError) as exc:
+    raise AssertionError(f"pinned CI binary checks crashed instead of asserting: {exc!r}") from exc
+
+
   wf = yaml.safe_load(lint_src)
   jobs = wf.get("jobs", {}) if isinstance(wf, dict) else {}
   job = jobs.get("ci-deps-cooling")
@@ -167,6 +315,13 @@ def check(cooling_src: str, lint_src: str, dependabot_src: str) -> None:
     for s in steps
   )
   assert has_cooling_run, "ci-deps-cooling must run scripts/ci/check-ci-tool-cooling.py"
+  assert "permissions" not in job and wf.get("permissions") == {"contents": "read"}, \
+    "ci-deps-cooling must not widen permissions beyond workflow-level contents: read"
+  assert any(
+    isinstance(s, dict) and isinstance(s.get("env"), dict) and s["env"].get("GITHUB_TOKEN") == "${{ github.token }}"
+    and "check-ci-tool-cooling.py" in str(s.get("run", ""))
+    for s in steps
+  ), "ci-deps-cooling gate step must pass GITHUB_TOKEN for GitHub release lookups"
 
   dep = yaml.safe_load(dependabot_src)
   updates = dep.get("updates", []) if isinstance(dep, dict) else []
@@ -235,6 +390,75 @@ MUTATIONS = {
   ),
   "npm resolved URL mismatch allowed": lambda c, l, d: (
     c.replace('if not isinstance(resolved, str) or resolved != expected:', 'if False:', 1), l, d,
+  ),
+  "binary coverage removed from delta": lambda c, l, d: (
+    c.replace("    | parse_ci_binaries(current_texts, strict=True)\n", "", 1), l, d,
+  ),
+  "unregistered pinned binary accepted": lambda c, l, d: (
+    c.replace('raise ValueError(f"unregistered pinned binary', 'continue; raise ValueError(f"unregistered pinned binary', 1), l, d,
+  ),
+  "binary tag format not enforced": lambda c, l, d: (
+    c.replace('if not re.fullmatch(spec["tag_re"], versions[0]):', "if False:", 1), l, d,
+  ),
+  "binary missing pin not fatal": lambda c, l, d: (
+    c.replace("      if strict:\n        raise\n", "      pass\n", 1), l, d,
+  ),
+  "github-release lookup unsupported branch removed": lambda c, l, d: (
+    c.replace('if ecosystem == "github-release":', 'if False:', 1), l, d,
+  ),
+  "github release draft accepted": lambda c, l, d: (
+    c.replace(' or rel.get("draft") is True', "", 1), l, d,
+  ),
+  "binary download URL binding removed": lambda c, l, d: (
+    c.replace("if not urls[0].startswith(prefix):", "if False:", 1), l, d,
+  ),
+  "binary download URL accepts any github repo": lambda c, l, d: (
+    c.replace('prefix = spec.get("url_prefix") or f"https://github.com/{spec[\'repo\']}/releases/download/${{{spec[\'version_var\']}}}/"', 'prefix = spec.get("url_prefix") or "https://github.com/"', 1), l, d,
+  ),
+  "asset digest check skipped": lambda c, l, d: (
+    c.replace('if eco == "github-release" and len(item) > 4 and item[4]:', "if False:", 1), l, d,
+  ),
+  "exception waives asset digest check": lambda c, l, d: (
+    c.replace('    if eco == "github-release" and len(item) > 4 and item[4]:\n      try:\n        verify_asset_digest(name, version, item[4], hashes[0], metadata, cache)\n      except (KeyError, ValueError, OSError, http.client.HTTPException) as exc:\n        violations.append(f"{label}: release asset digest check failed: {exc}")\n\n    if pkg_key in exempt_map:',
+              '    if pkg_key in exempt_map:', 1).replace(
+      '        print(f"  ~ {label} exempt: {reason}", file=sys.stderr)\n      continue\n',
+      '        print(f"  ~ {label} exempt: {reason}", file=sys.stderr)\n      continue\n\n    if eco == "github-release" and len(item) > 4 and item[4]:\n      try:\n        verify_asset_digest(name, version, item[4], hashes[0], metadata, cache)\n      except (KeyError, ValueError, OSError, http.client.HTTPException) as exc:\n        violations.append(f"{label}: release asset digest check failed: {exc}")\n', 1), l, d,
+  ),
+  "asset digest mismatch accepted": lambda c, l, d: (
+    c.replace('if raw[len("sha256:"):].lower() != sha256:', "if False:", 1), l, d,
+  ),
+  "github prerelease accepted": lambda c, l, d: (
+    c.replace(' or rel.get("prerelease") is True', "", 1), l, d,
+  ),
+  "release lookup OSError not caught": lambda c, l, d: (
+    c.replace('except (KeyError, ValueError, OSError, http.client.HTTPException) as exc:\n      violations.append(f"{label}: failed to verify', 'except (KeyError, ValueError) as exc:\n      violations.append(f"{label}: failed to verify', 1), l, d,
+  ),
+  "asset digest lookup OSError not caught": lambda c, l, d: (
+    c.replace('except (KeyError, ValueError, OSError, http.client.HTTPException) as exc:\n        violations.append(f"{label}: release asset digest', 'except (KeyError, ValueError) as exc:\n        violations.append(f"{label}: release asset digest', 1), l, d,
+  ),
+  "non-object GitHub JSON accepted": lambda c, l, d: (
+    c.replace('if not isinstance(data, dict):\n    raise ValueError(f"unexpected non-object', 'if False:\n    raise ValueError(f"unexpected non-object', 1), l, d,
+  ),
+  "64-hex checksum literal scan removed": lambda c, l, d: (
+    c.replace("if HEX64_RE.search(line) and not (", "if False and not (", 1), l, d,
+  ),
+  "checksum check without registered pin accepted": lambda c, l, d: (
+    c.replace("if SHA_CHECK_RE.search(line) and not any(", "if False and not any(", 1), l, d,
+  ),
+  "releases/latest download accepted": lambda c, l, d: (
+    c.replace('if re.search(r"https?://', 'if False and re.search(r"https?://', 1), l, d,
+  ),
+  "composite actions not scanned": lambda c, l, d: (
+    c.replace("for d in (workflows_dir, repo_root / ACTIONS_DIR)", "for d in (workflows_dir,)", 1), l, d,
+  ),
+  "workflow scan not recursive": lambda c, l, d: (
+    c.replace(".rglob(", ".glob(", 1), l, d,
+  ),
+  "gate step GITHUB_TOKEN removed": lambda c, l, d: (
+    c, l.replace("GITHUB_TOKEN: ${{ github.token }}", "UNUSED: x", 1), d,
+  ),
+  "ci-deps-cooling permissions widened": lambda c, l, d: (
+    c, l.replace("  ci-deps-cooling:\n    name: CI tool lockfiles cooling window\n", "  ci-deps-cooling:\n    name: CI tool lockfiles cooling window\n    permissions:\n      contents: write\n", 1), d,
   ),
   "lint.yml ci-deps-cooling job removed": lambda c, l, d: (
     c, l.split("  ci-deps-cooling:")[0], d,

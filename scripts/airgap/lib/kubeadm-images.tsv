@@ -1,0 +1,13 @@
+# kubeadm-managed image tags that are NOT derivable from K8S_PATCH_VERSION: minor -> image ref.
+#
+# D-994-KUBEADM-TAGS: 01-generate-image-list.sh reads this table instead of carrying its own literals
+#   (they drifted: etcd 3.5.21-0 / coredns v1.12.0 vs the bundle's 3.6.6-0 / v1.13.1). The values are
+#   kubeadm's constants (`kubeadm config images list`) for that Kubernetes minor; the kube-* images follow
+#   K8S_PATCH_VERSION and stay in the generator. Cost: a Kubernetes minor bump edits this table in the same PR.
+#   Escape: none by design; the generator exits 1 when the pinned minor has no rows (no network lookup, so
+#   airgap generation stays deterministic). R475 (check-kubeadm-image-tags.py) pins this table to images.txt,
+#   image-digests.tsv, 06-configure-mirrors.sh and tests/chaos/stress-target.yaml by FULL tag.
+# Columns: minor<TAB>image_ref.
+1.35	registry.k8s.io/pause:3.10.1
+1.35	registry.k8s.io/etcd:3.6.6-0
+1.35	registry.k8s.io/coredns/coredns:v1.13.1

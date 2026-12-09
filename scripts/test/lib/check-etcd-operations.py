@@ -33,11 +33,15 @@ BACKUP_PATTERNS = (
 )
 
 
-# D-APISIX-ETCD-SNAPSHOT: the claim above covers the kube-system control-plane etcd only. The
-# platform-system/apisix-etcd rollout takes an in-PVC pre-TLS snapshot of that separate etcd. Reason:
-# stage-2 mTLS needs a rollback point. Cost: one exempt line; any other snapshot line in that file, or a
-# literal snapshot target (e.g. a kube-system one), is still caught. Escape hatch: delete the entry.
-APISIX_ETCD_EXEMPT = {"scripts/ops/apisix-etcd-tls-rollout.sh": 'snapshot save "${ETCD_SNAPSHOT_IN_POD}"'}
+# D-APISIX-ETCD-SNAPSHOT: the claim above covers scheduled/periodic control-plane etcd snapshots.
+# apisix-etcd-tls-rollout.sh takes an in-PVC pre-TLS snapshot of that separate etcd; k8s-upgrade-node.sh
+# only prints a manual restore hint under D-K8SUP-ROLLBACK (never runs snapshot restore).
+# Cost: exact exempt lines only; any other snapshot save/restore line is still caught.
+# Escape hatch: delete an entry when its script no longer carries that line.
+APISIX_ETCD_EXEMPT = {
+    "scripts/ops/apisix-etcd-tls-rollout.sh": 'snapshot save "${ETCD_SNAPSHOT_IN_POD}"',
+    "scripts/ops/lib/k8s-upgrade-node.sh": 'echo "  2. sudo etcdutl snapshot restore ${snap_ref} --name ${e_name} --initial-cluster ${e_cluster} --initial-advertise-peer-urls ${e_peer} --data-dir /var/lib/etcd-restored"',
+}
 
 
 def contains_backup_operation(script, relative=""):

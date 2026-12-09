@@ -42,8 +42,10 @@ they do not implement component-specific upgrades or prove runtime health.
 | 10 | Portal and add-ons | APISIX, Istio, Argo CD, Keycloak, observability | User-facing services depend on routing, GitOps, identity, and their operational signals. |
 
 The table is an ordering model, not an implementation of the other components'
-upgrade strategies. Upgrading Kubernetes itself also requires its own provider and
-node-drain plan; it is not performed by this pilot.
+upgrade strategies. Wave 0 (Kubernetes control plane and worker nodes) is
+executed by the gated operator script [`scripts/ops/upgrade-k8s.sh`](../../scripts/ops/upgrade-k8s.sh)
+(runbook and report schema: [`k8s-upgrade.md`](k8s-upgrade.md), narwhal#977);
+other waves remain outside that script.
 
 ## Pilot: cert-manager
 
@@ -199,9 +201,10 @@ modelled; none of the current profiles touches replicas, rolling or `autoscaleMi
 
 ## Explicitly not implemented in this pilot
 
-- Component-specific upgrade execution for Kubernetes, Cilium, CSI/storage, APISIX,
+- Component-specific upgrade execution for Cilium, CSI/storage, APISIX,
   Istio, Argo CD, Keycloak, OpenBao, Harbor, observability, SeaweedFS, Velero,
-  Portal, or other add-ons.
+  Portal, or other add-ons (Wave 0 Kubernetes is handled separately by
+  [`scripts/ops/upgrade-k8s.sh`](../../scripts/ops/upgrade-k8s.sh), see [`k8s-upgrade.md`](k8s-upgrade.md)).
 - Maintenance-window and approval workflow, which needs a live scheduling system.
 - Multi-cluster staggered upgrades, blocked on unstarted narwhal#6.
 - Actual automatic rollback execution, live health-gate execution, disruption or

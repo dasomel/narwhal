@@ -1,0 +1,227 @@
+# Gated Kubernetes Upgrade Runbook (`scripts/ops/upgrade-k8s.sh`)
+
+Wave 0 of [`upgrade-orchestration.md`](upgrade-orchestration.md). Replaces manual per-node `kubeadm` commands with one gated operator-host script that runs `preflight -> per-node apply -> post verify -> rollback` and publishes a machine-readable ConfigMap report consumed read-only by the portal (narwhal#978).
+
+## Design Decisions
+
+| Decision ID | Policy | Cost | Escape Hatch |
+|---|---|---|---|
+| `D-K8SUP-NOCONTROLLER` | Plain operator-host script over SSH (`--node`) or `--local`; no controller, DaemonSet, or Job; Portal never executes upgrades. | Operator runs the CLI from a host with SSH and kubeconfig access. | Run per-node steps locally with `--local <NAME>` or follow manual kubeadm recovery. |
+| `D-K8SUP-ONE-MINOR` | Target version (`vX.Y.Z`) must be a newer same-minor patch or exact `current minor + 1` (or `serverVersion == target` when `--resume` finds matching resumable state). Downgrades, no-ops, minor skips, and major jumps are refused. | Multi-minor jumps require separate sequential upgrade runs. | None in-script (deliberately fail-closed to match kubeadm skew policy). |
+| `D-K8SUP-COOLING` | Target release must be at least 7 days old (`--release-date YYYY-MM-DD` or `releaseDates` in `compatibility-matrix.json`, offline-safe). Unknown or `< 7`-day releases fail closed. | Operator supplies `--release-date` when the local matrix does not record release dates. | Pass `--skip-cooling [reason]` to skip with the reason recorded in the report. |
+| `D-K8SUP-IMAGES` | Preflight verifies every `kubeadm config images list --kubernetes-version <target>` image (filtering stdout by image-ref regex; stderr separated so klog warnings never break parsing) is present locally (`crictl inspecti`, or `ctr -n k8s.io images ls -q` fallback when `crictl` is absent) or pullable via mirror/registry HTTP HEAD without pulling; `--apply` runs `kubeadm config images pull` before `kubeadm upgrade apply`. Note: pre-upgrade `kubeadm` reports `etcd`/`coredns` tags from its own version table; apply-time `kubeadm config images pull` with the upgraded `kubeadm` binary is the authoritative check. | Preflight never modifies containerd image storage; mirror/registry must answer OCI HEAD (or image already cached). | Pre-load images onto nodes with `kubeadm config images pull` or bundle import (`AIRGAP=1`). |
+| `D-K8SUP-REPORT` | Every run writes `report.json` (`schemaVersion: "1"`, `<= 512 KiB`) to ConfigMap `kube-system/narwhal-k8s-upgrade-report` with label `narwhal.io/upgrade-report=kubernetes` via resourceVersion-safe create/patch, preserving `lastPreflight`, `lastApply`, `lastVerify`, and `lastRollback` sub-objects so preflight never overwrites a newer apply/rollback report. Report write errors never mask the real exit code. | One ConfigMap write per run (even on `FAIL`); long gate reasons are deterministically truncated to stay under 512 KiB. | Inspect local copy at `${NARWHAL_UPGRADE_STATE_DIR:-$HOME/.narwhal/k8s-upgrade}/last-report.json`. |
+| `D-K8SUP-DEPRECATED` | Deprecated-API gate reads `apiserver_requested_deprecated_apis` from `kubectl get --raw /metrics` (offline/air-gap safe, no external tool). | Observes APIs requested since the current apiserver process started, not dormant manifests in Git. | Inspect `kubectl get --raw /metrics \| grep apiserver_requested_deprecated_apis` directly. |
+| `D-K8SUP-SINGLE` | If `controlPlaneCount == 1`, `--apply` (and preflight `topology_rule`) refuses without `--accept-downtime`. | Single-master clusters (local Vagrant `single` topology, #662) require explicit opt-in. | Pass `--accept-downtime` during an approved maintenance window. |
+| `D-K8SUP-KUBE-BENCH` | Post-upgrade `cis-benchmark-recorder.sh` CronJob execution and baseline regression diff run only when `--with-kube-bench` is given (`SKIP` otherwise). | Adds Job execution time when opted in; requires `cis-bench-*` CronJobs in `security-system`. | Omit `--with-kube-bench` (`SKIP`) or run `cis-bench-*` CronJobs manually after upgrade. |
+| `D-K8SUP-ROLLBACK` | `--rollback BACKUP_DIR` restores per-node `/etc/kubernetes/manifests` (refusing `etcd.yaml` when backup vs live etcd image minor differs or cannot be parsed, e.g. digest-only refs), `/etc/kubernetes/patches` (content vs `.absent` markers), kubelet `config.yaml` + `instance-config.yaml` (if present), `/etc/apt/sources.list.d/kubernetes.list` + keyring, waits for API `/readyz` (`--timeout`) then restores `kubeadm-config` `ClusterConfiguration`, and reinstalls recorded previous `kubeadm`/`kubelet`/`kubectl` package versions (`apt-get update` before downgrade). Recorded run state is touched only after the nodes were restored: the run clears once every cluster node is restored without error, in one invocation or cumulatively across per-node invocations (state records the run's node set as `allNodes`; state from before that field falls back to the nodes the run touched); until then the restored nodes only stop counting as completed (`rolledBackNodes`), and a refused or failed rollback keeps the resume path intact. A cross-minor rollback prints the exact `kubeadm init phase addon` commands for kube-proxy/CoreDNS. | Destructive etcd snapshot restore is never automated; CoreDNS, `kube-proxy`, and `kube-system/kubelet-config` ConfigMap updates are not rolled back automatically (the printed `kubeadm init phase addon` commands are a manual step). `--rollback` is idempotent and can be re-run if API readiness times out. | Run the printed `etcdutl snapshot restore` command manually during an approved DR window; re-reconcile CoreDNS/`kube-proxy` manifests manually if needed. |
+| `D-K8SUP-DIRSAFE` | Node-side directory guard (checkpoint, apply, rollback): a directory must not be a symlink, must be owned by uid 0, must not be other-writable, and must not be group-writable by a non-root group (`stat -c '%u %g %a'`). `root:root 775` (kubeadm/Ubuntu default for `/etc/kubernetes`, `manifests`, `/var/lib/kubelet`) and `700` are accepted. | A root:root group-writable dir is trusted (gid 0 is already root-equivalent). | `chmod g-w` the directory, or restore files by hand from the backup dir. |
+| `D-K8SUP-HARDEN` | After every `kubeadm`/`kubelet` package install (apply `packages` and `kubelet` steps) and every package restore (`--rollback`), the node script runs `systemctl start narwhal-harden-node-files.service` and waits for it. A missing unit or a failing start FAILs the step with a message naming `scripts/cluster/harden-node-files.sh` (no guessed path). Gates `post_node_file_modes` / `rollback_node_file_modes` read `kubelet.service`, its drop-ins (`/usr/lib/systemd/system` and `/etc/systemd/system`) and `/var/lib/kubelet/config.yaml` on every node and require `<=600 root:root`. | dpkg unpacks `kubelet.service` and `10-kubeadm.conf` as 644, undoing CIS 4.1.1 until the daily `narwhal-harden-node-files.timer` fires (up to 24h). | One extra oneshot run per package step. Run `scripts/cluster/harden-node-files.sh` on the node by hand, then `--apply --resume`. |
+| `D-K8SUP-LOCK` | Every mutating node action (`checkpoint`, `save-cluster-config`, `step-packages`, `step-kubeadm`, `step-kubelet`, `rollback-node`) runs under a node-side `flock -n` on `$BACKUP_BASE/.lock` (fails fast, rc 75, naming the lock) and detached from the ssh session (`systemd-run --wait --pipe --collect` when systemd is running, else `setsid -w`), with output streamed and the rc propagated; apt runs with `DEBIAN_FRONTEND=noninteractive`. Preflight and rollback refuse a node whose `dpkg --audit` is not empty. | One temp copy of the node script under `$BACKUP_BASE` per mutating action. | Wait for or stop the holder (`systemctl status`, `fuser $BACKUP_BASE/.lock`), `dpkg --configure -a`, then re-run the same command. |
+| `D-K8SUP-FINISHED` | A plain `--apply` refuses while this cluster's state has a checkpointed run that never passed post-verify (it prints `--apply --resume` and one `--rollback <dir>` per node, workers first). A passing post-verify marks the run `finished`; a rollback that has restored every cluster node (one command, or per-node commands that together cover all nodes) clears it. The refusal prints one `ROLLBACK ALL-NODES COMMAND` before the per-node ones. Preflight additionally fails on mixed versions (`version_consistency`). | After an abandoned run the operator must `--resume` or `--rollback` first. | `--rollback <dir>` on every node, or delete the cluster entry from `state.json` when the run is known to be void. |
+| `D-K8SUP-KUBEADM-RETRY` | When `kubeadm upgrade apply`/`node` fails on a control plane, wait (bounded by `--timeout`, passed to the node as `K8S_RETRY_WAIT_SECS`) for the LOCAL apiserver `https://127.0.0.1:6443/readyz` (not the kube-vip VIP), then retry the same command once. The kube-apiserver PID / manifest-hash baseline is captured once before the first attempt, so a restart done by either attempt is still proven. A second failure (or no `/readyz` in time) FAILs and prints `--apply --resume` as the recovery. | kubeadm restarts etcd/apiserver; the VIP can vanish for ~2 min and kubeadm fails with `could not retrieve the list of etcd endpoints` even though a re-run succeeds. | Up to `--timeout` extra wait on a real failure. `--apply --resume` once `/readyz` is ok. |
+
+## Prerequisites
+
+- **Operator host**: `bash` 3.2+ (macOS `/bin/bash` supported), `python3` (stdlib only), `yq` v4, `kubectl`, and `ssh` (when using `--node`).
+- **Target nodes**:
+  - Passwordless `sudo`, `kubeadm`/`kubelet`, APT/dpkg tools (`apt-get`, `apt-cache`, `apt-mark`, `dpkg-query`), `systemctl`, `curl`, and `pgrep` (`procps`, used by the `kube-apiserver` PID-change restart gate).
+  - Container runtime CLI: **`crictl` optional; `ctr` fallback** (`/usr/bin/ctr` from `containerd`). Narwhal node provisioning does not install `cri-tools`, so both preflight local image checks (`crictl inspecti` -> `ctr -n k8s.io images ls -q`) and checkpoint `etcd` snapshots (`etcdctl` on host -> `crictl exec` -> `ctr -n k8s.io tasks exec` against a `RUNNING` `kube-system` `etcd` task) fall back automatically to `ctr`.
+  - Host `etcdctl` / `etcdutl` optional: when absent on the host, checkpoint runs `/usr/local/bin/etcdctl` (and `/usr/local/bin/etcdutl` / `/usr/local/bin/etcdctl snapshot status` for verification) inside the `etcd` static-pod container via `crictl` or `ctr`.
+
+## Usage
+
+Every mode needs `--node` for **all** cluster nodes (the `kubelet_skew` gate refuses an incomplete list), and the target needs `--release-date` (or a `releaseDates` entry in the compatibility matrix) or `--skip-cooling <reason>`. The examples below use a shell array so each call lists the same nodes; adapt the names/IPs to `kubectl get nodes -o wide`.
+
+```bash
+# HA topology: 3 control planes + 1 worker (Vagrant: user vagrant, per-machine key, pinned host keys)
+NODES=(
+  --node master-1=vagrant@192.168.56.10 --node master-2=vagrant@192.168.56.11
+  --node master-3=vagrant@192.168.56.12 --node worker-1=vagrant@192.168.56.21
+)
+# Vagrant gives every machine its own private key: offer all of them (ssh tries each IdentityFile; --identity takes only one)
+# and fill a known_hosts file first so StrictHostKeyChecking=yes can pass:
+mkdir -p ~/.narwhal && ssh-keyscan -H 192.168.56.10 192.168.56.11 192.168.56.12 192.168.56.21 > ~/.narwhal/k8s-upgrade-known-hosts
+SSH_ARGS=(--known-hosts ~/.narwhal/k8s-upgrade-known-hosts)
+for m in master-1 master-2 master-3 worker-1; do
+  SSH_ARGS+=(--ssh-opt "IdentityFile=$PWD/.vagrant/machines/$m/vmware_desktop/private_key")
+done
+
+# 1. Read-only preflight (default mode; writes no node/APT/cluster state except the report ConfigMap)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.36.0 --release-date 2026-11-20 --preflight
+
+# 2. Apply (add --resume after fixing a failure; a plain --apply over an unfinished run is refused)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.36.0 --release-date 2026-11-20 --apply
+
+# Single control-plane topology (local Vagrant `single`, #662): all nodes, plus the explicit downtime opt-in
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config --node master-1=vagrant@192.168.56.10 \
+  --known-hosts ~/.narwhal/k8s-upgrade-known-hosts --ssh-opt "IdentityFile=$PWD/.vagrant/machines/master-1/vmware_desktop/private_key" --target v1.36.0 --release-date 2026-11-20 --apply --accept-downtime
+
+# Air-gapped cluster (uses bundle APT repo and containerd mirror on nodes; never contacts upstream)
+AIRGAP=1 scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.36.0 --release-date 2026-11-20 --preflight
+
+# 3. Standalone post-upgrade verification (optional --with-kube-bench and --with-conformance)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --verify --target v1.36.0 [--with-kube-bench] [--with-conformance]
+
+# 4. Rollback from the checkpoint directory printed on failure. The printed `ROLLBACK ALL-NODES COMMAND` closes the
+#    run in one go; the printed per-node commands, run in the printed order, close it too once together they
+#    cover every node. A partial set leaves the run open (plain --apply stays refused).
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --rollback /var/lib/narwhal/k8s-upgrade/run.<timestamp>.<id>
+```
+
+Transport flags mirror `scripts/ops/apply-control-plane-security-context.sh`: `--node NAME=USER@HOST`, `--local NAME`, `--identity KEY`, `--known-hosts FILE`, `--ssh-opt OPT` (repeatable, e.g. `ProxyCommand=...` for Kakao bastion hops), `--timeout SECONDS`. `--target` must match `^v[0-9]+\.[0-9]+\.[0-9]+$`, node names must match `^[a-z0-9][a-z0-9.-]*$`, `AIRGAP` must be `0` or `1`, and all remote SSH arguments and environment variables are escaped via `printf '%q'`.
+
+## Preflight Gates (Read-Only)
+
+Any `FAIL` blocks `--apply` with zero node mutations.
+
+| Gate ID | What it checks |
+|---|---|
+| `version_rule` | `D-K8SUP-ONE-MINOR`: same-minor patch (`target > current`) or exact `current minor + 1` (or `serverVersion == target` on `--resume` with matching cluster state). |
+| `kubelet_skew` | Every cluster node `kubeletVersion <= current apiserver` and within Kubernetes skew policy for `target`; CLI node list must cover every cluster node from `kubectl get nodes` and contain no unknown node names. |
+| `version_consistency` | Every node's installed `kubeadm` package equals the running server version line, every control plane's `kube-apiserver.yaml` image tag equals it, and the `kube-apiserver` mirror pods match (`SKIP` while resuming a recorded run). Mixed state names the nodes: an earlier run was left half applied. |
+| `dpkg_audit` | `dpkg --audit` is empty on every node (half-configured packages would wedge a package step). |
+| `harden_unit` | `systemctl cat narwhal-harden-node-files.service` succeeds on every node (`D-K8SUP-HARDEN`), so a node without it fails before anything is upgraded. |
+| `compatibility_matrix` | Target minor exists in [`compatibility-matrix.json`](compatibility-matrix.json) `supportedRows` and every pinned component with `min`/`max` bounds is within range (`SKIP` with reason if no constraints exist). |
+| `cooling_window` | `D-K8SUP-COOLING`: release date from `--release-date YYYY-MM-DD` (or matrix `releaseDates` if present) is at least 7 days old; unknown or `< 7` days fails unless `--skip-cooling [reason]` records a `SKIP`. |
+| `deprecated_apis` | `D-K8SUP-DEPRECATED`: parses `apiserver_requested_deprecated_apis` from `kubectl get --raw /metrics` and fails on any sample `> 0` with `removed_release <= target minor`. |
+| `package_availability` | Target `kubeadm`, `kubelet`, `kubectl` exist in configured APT repo or (when `AIRGAP=0`) upstream `pkgs.k8s.io/core:/stable:/v<minor>/deb/Packages`. Never modifies `/etc/apt/sources.list.d/`. |
+| `image_availability` | `D-K8SUP-IMAGES`: checks every image from `kubeadm config images list --kubernetes-version <target>` (stderr isolated from stdout, filtered by strict image-ref regex) on every control plane via `crictl inspecti` (`ctr -n k8s.io images ls -q` fallback when `crictl` is absent) or containerd `hosts.toml` mirror / registry HTTP HEAD (read-only, never pulls in preflight; `AIRGAP=1` never contacts upstream). Note: the pre-upgrade `kubeadm` binary reports `etcd`/`coredns` tags from its own table; apply-time `kubeadm config images pull` with the upgraded `kubeadm` is authoritative. |
+| `oidc_persistence` | `kube-system/kubeadm-config` `ClusterConfiguration` carries exact 7 `oidc-*` `apiServer.extraArgs` (`v1beta4` list or `v1beta3` map) and `/etc/kubernetes/pki/oidc-ca.crt` exists non-empty on every control plane (`D-KUBEADM-CONFIG-OIDC`). |
+| `hardening_persistence` | Every flag managed by `scripts/ops/lib/control-plane-flags.py` (`--terminated-pod-gc-threshold`) and `scripts/ops/lib/apiserver-admission.py` (`--enable-admission-plugins` with `EventRateLimit`, `--admission-control-config-file`) that is live in a static-pod manifest must also exist in `kubeadm-config` `extraArgs` or `/etc/kubernetes/patches`. Accepting `/etc/kubernetes/patches` is safe because `k8s-upgrade-node.sh` explicitly passes `--patches /etc/kubernetes/patches` to `kubeadm upgrade apply\|node` (`02-init-cluster.sh` sets `InitConfiguration.patches.directory` and `02-join-control-plane.sh` passes `--patches`, neither of which is stored in `kubeadm-config` `ClusterConfiguration`). |
+| `etcd_snapshot_space` | On every control plane both the backup filesystem and `/var/lib/etcd` (snapshot staging) have sufficient free MiB (`>= max(ETCD_SNAPSHOT_MIN_MB, 2 * db_size + 128)`). |
+| `velero_backups` | No `backups.velero.io` resource is stuck in `status.phase == "InProgress"` (`SKIP` if CRD is absent). |
+| `topology_rule` | `D-K8SUP-SINGLE`: single control plane requires `--accept-downtime`. |
+
+## Apply & Resume Flow
+
+1. **Preflight**: every gate above must pass (`PASS` or `SKIP`) before any node or cluster write.
+2. **Cluster-keyed state file & lock**: persisted atomically at `${NARWHAL_UPGRADE_STATE_DIR:-$HOME/.narwhal/k8s-upgrade}/state.json` (`0600`), guarded by an operator-side `mkdir` lock directory (`state.json.lock` holding the owner PID; fails closed with a stale-lock hint if already present) and keyed per cluster by the SHA-256 hash of the kubeconfig server URL (`clusters.<key>`). Each node records sub-step progress (`drain`, `packages`, `kubeadm`, `kubelet`, `uncordon`, `ready`, `done`) before and after each step. On `--apply --resume`, steps are only skipped when live state agrees: `packages` is skipped only if `kubeadm`/`kubelet`/`kubectl` installed dpkg versions all match the target APT version, and `kubeadm` is skipped only if live `serverVersion >= target` and (on control planes) the node's `kube-apiserver.yaml` image tag equals `target`. A passing post-verify marks the run `finished` (a later plain `--apply` may then start fresh); until then a plain `--apply` refuses (`D-K8SUP-FINISHED`). `--rollback` updates state only after the nodes were restored: a full, error-free rollback clears the cluster entry, a subset rollback marks just those nodes rolled back, and a refused rollback leaves state untouched, so `--apply --resume` can never skip steps or falsely PASS.
+3. **Checkpoint**: saves an etcd snapshot on the first control plane (`$BACKUP_DIR/etcd-snapshot.db`, `0600` `root:root`, plus `$BACKUP_DIR/etcd-snapshot.meta` recording the exec and verification methods) ordered host `etcdctl` -> `crictl exec` -> `ctr -n k8s.io tasks exec` on a `RUNNING` `kube-system` `etcd` task (staging container snapshots at `/var/lib/etcd/.narwhal-upgrade-snap-<unique>.db`, verifying non-empty and running `etcdutl snapshot status` / `etcdctl snapshot status` via the same exec path when available or recording `size-gt-0`, then moving on the host into `$BACKUP_DIR` and removing any partial file from `/var/lib/etcd` on failure), along with cluster `kubeadm-config` `ClusterConfiguration`, per-node `/etc/kubernetes/manifests/*.yaml`, `/etc/kubernetes/patches/*` (with `.absent` markers for missing standard patches per `D-CP-PATCH-ROLLBACK`), `/var/lib/kubelet/config.yaml` and `/var/lib/kubelet/instance-config.yaml` (if present, kubeadm 1.34+), `/etc/apt/sources.list.d/kubernetes.list` + `/etc/apt/keyrings/kubernetes-apt-keyring.gpg` (content or `.absent`), and installed `kubeadm`/`kubelet`/`kubectl` dpkg versions (`packages.env`). If checkpoint fails on any node, the partially created run directory is reported (`checkpoint` gate `FAIL`) and left `checkpointDone: false` so a plain re-run `--apply` (without `--resume`) reports that the partial run directory is not reused and creates a fresh checkpoint directory (the node-side `checkpoint` action also refuses any pre-existing target directory).
+4. **Drain policy**: before draining a node, counts other schedulable nodes (excluding cordoned nodes and nodes carrying `NoSchedule` or `NoExecute` taints). If draining the node would leave zero other schedulable nodes, `kubectl drain` is skipped with a printed reason; otherwise `kubectl drain --ignore-daemonsets --delete-emptydir-data --timeout=<TIMEOUT>s` runs (without `--request-timeout=15s`, which would prematurely cut long watches) and the node is uncordoned after `kubelet` restart.
+5. **Control planes (first CP, then remaining CPs one at a time)**:
+   - `packages`: updates APT source (online + minor bump only) -> unhold/install/hold `kubeadm` -> start `narwhal-harden-node-files.service` (`D-K8SUP-HARDEN`).
+   - `kubeadm`: runs `kubeadm config images pull` + `kubeadm upgrade plan` + `kubeadm upgrade apply <target> -y --patches /etc/kubernetes/patches` (first CP) or `kubeadm upgrade node --patches /etc/kubernetes/patches` (remaining CPs). When `kube-apiserver.yaml` changed, waits for `kube-apiserver` **PID change first**, then `https://127.0.0.1:6443/readyz == ok` (`11-4b-apiserver-oidc-node.sh` method); on a re-run with an identical manifest (no kubelet restart expected), checks `/readyz` without requiring a PID bump. A failed `upgrade apply`/`node` is retried once after the local `/readyz` is ok (`D-K8SUP-KUBEADM-RETRY`).
+   - `kubelet`: unhold/install/hold `kubelet` + `kubectl`, start `narwhal-harden-node-files.service` (`D-K8SUP-HARDEN`), `daemon-reload`, restart `kubelet`.
+   - `uncordon` (when drained) and `ready`: wait for node `Ready` at `<target>`.
+6. **Workers**: same per-node steps (`drain` -> `packages` -> `kubeadm upgrade node` -> `kubelet` -> `uncordon` -> `ready`).
+7. **Stop on first failure (and SIGINT/SIGTERM)**: aborts immediately without advancing to the next node and prints the exact `--rollback` command for the failing node and for every node already touched in this run (including `NARWHAL_UPGRADE_BACKUP_BASE=...` when non-default, plus `kubectl uncordon` when a node failed or was interrupted after drain). Run them in the printed order: the failing node, then workers, then control planes in reverse apply order. A state-file write that fails around a step fails that step.
+8. **Post verification**: runs `--verify` gates automatically after the last node completes.
+
+## Post-Verification Gates (`--verify`)
+
+- `post_kubelet_skew`: every cluster node kubelet is within Kubernetes skew policy and covered by the CLI node list.
+- `post_server_version`: cluster `serverVersion` equals `--target`.
+- `post_oidc_manifests`: exact 7 `--oidc-*` flags in `/etc/kubernetes/manifests/kube-apiserver.yaml` on every control-plane node.
+- `post_kubeadm_config_oidc`: exact 7 `oidc-*` entries in `kube-system/kubeadm-config` `ClusterConfiguration`.
+- `post_apiserver_mirror_pods`: Ready `kube-apiserver` mirror pod count equals control-plane node count and every mirror pod carries image tag `== target`.
+- `post_node_versions`: every cluster node is `Ready=True` and reports target `kubeletVersion`.
+- `post_node_file_modes`: `kubelet.service`, its drop-ins and `/var/lib/kubelet/config.yaml` are `<=600 root:root` on every node (`D-K8SUP-HARDEN`); the reason names each offending `path=mode:uid:gid`. Rollback records the same check as `rollback_node_file_modes`.
+- `post_verify_cluster`: runs `scripts/test/verify-cluster.sh` and records its exit code.
+- `post_kube_bench`: `SKIP` unless `--with-kube-bench` is passed; triggers `security-system/cis-bench-*` CronJobs (`cis-benchmark-recorder.sh`) with explicit `ttlSecondsAfterFinished`, waits via `--timeout` (without `--request-timeout=15s`), deletes the Job (`--cascade=background`) on timeout/failure, and fails on any regressed `FAIL` control compared to the pre-upgrade baseline.
+- `post_conformance`: `SKIP` unless `--with-conformance` is passed and the exact runner `scripts/test/conformance/run-conformance.sh` (#453) exists (no other script in that directory is ever executed); it runs `run-conformance.sh dry-run` (rehearsal, not certification evidence) and propagates its rc.
+
+## Rollback & Manual etcd Restore
+
+- **All-or-nothing per node preconditions (`D-K8SUP-DIRSAFE`)**: this is per node, not per cluster. Before touching a node, rollback validates every target directory (manifests, patches, kubelet dir, APT dirs, staging dir) and every backup source it would restore (manifests, patches incl. `.absent`, kubelet configs, APT files, `packages.env`). Any failure prints the full list and the node is left unchanged (no apt, systemctl, or file write).
+- **Re-runnable**: after a partial rollback (e.g. packages already downgraded, manifests still new) run the same `--rollback BACKUP_DIR` again; remaining restores complete. An absent-marker patch that does not exist prints `patch absent, nothing to remove`.
+
+`--rollback BACKUP_DIR` restores per-node `/etc/kubernetes/manifests`, `/etc/kubernetes/patches` (restoring pre-existing files and deleting any file marked `.absent`), `/var/lib/kubelet/config.yaml` and `/var/lib/kubelet/instance-config.yaml` (if backed up), `/etc/apt/sources.list.d/kubernetes.list` + `/etc/apt/keyrings/kubernetes-apt-keyring.gpg` (content vs `.absent`), runs `apt-get update` and reinstalls previous `kubeadm`/`kubelet`/`kubectl` package versions (`--allow-downgrades`), waits in a bounded loop (`--timeout`) for `kubectl get --raw /readyz == ok`, and patches `kube-system/kubeadm-config` `ClusterConfiguration` using a resourceVersion-pinned merge patch (`--rollback` is idempotent and can be re-run if API readiness times out).
+
+- **etcd minor mismatch guard**: if the backed-up `manifests/etcd.yaml` image minor differs from the live `manifests/etcd.yaml` image minor — or either image minor cannot be determined (for example, a digest-only image reference) — `--rollback` **refuses** to downgrade `etcd.yaml` (downgrading etcd binaries against an upgraded etcd data directory can strand the control plane) and prints the manual snapshot-restore procedure instead.
+- **Not rolled back automatically**: CoreDNS deployment/ConfigMap, `kube-proxy` DaemonSet/ConfigMap, and `kube-system/kubelet-config` ConfigMap changes performed by `kubeadm upgrade` are not reverted automatically. When the rollback crosses a minor, the output prints `sudo kubeadm init phase addon kube-proxy --config <BACKUP_DIR>/kubeadm-config.ClusterConfiguration.yaml` and the same for `coredns` (run on the first control plane after every control plane is back; if kubeadm refuses the bare `ClusterConfiguration`, set the images by hand with `kubectl set image`) and records the `rollback_addons_manual` gate as `SKIP`.
+- **State handling**: recorded run state is updated last. The run is cleared once every cluster node is restored without error, either by one invocation covering every node or cumulatively by per-node invocations (rollbacks of a subset accumulate in `rolledBackNodes` until they cover the run's `allNodes`); a partial set marks only the restored nodes as rolled back and a plain `--apply` stays refused; a failed or refused node keeps its state. State is untouched when it belongs to a different checkpoint directory.
+- **Order**: roll back workers first, then control planes in reverse apply order (the order the failure output prints).
+- **Manual etcd restore (`D-K8SUP-ROLLBACK`)**: etcd snapshot restore is destructive and is **never executed automatically**. On the node where `$BACKUP_DIR/etcd-snapshot.db` exists (or when etcd minor differs), rollback prints the numbered recovery procedure with `--name`, `--initial-cluster`, `--initial-advertise-peer-urls`, and `--data-dir` derived from `etcd.yaml` (printing the local snapshot path only on the node where the snapshot exists):
+
+```bash
+sudo etcdutl snapshot restore /var/lib/narwhal/k8s-upgrade/run.<id>/etcd-snapshot.db \
+  --name <node> \
+  --initial-cluster <node>=https://<ip>:2380 \
+  --initial-advertise-peer-urls https://<ip>:2380 \
+  --data-dir /var/lib/etcd-restored
+```
+
+## Known limits
+
+- An ssh drop in the middle of a step can still kill the node action, because its output is piped to the ssh session (the detached `systemd-run`/`setsid` mitigates but does not fully remove this, M2 partial). Recovery is `--apply --resume` or `--rollback`.
+
+## Report ConfigMap Schema (`D-K8SUP-REPORT`)
+
+The state directory is always `0700` and its report/state files `0600`.
+
+If the report ConfigMap cannot be written (for example the API is down after a failed `kubeadm`), the script prints the kubectl error text and saves the report JSON to `${NARWHAL_UPGRADE_STATE_DIR:-$HOME/.narwhal/k8s-upgrade}/unpublished-report-<UTC>-<pid>.json` (`0600`); `last-report.json` there always holds the latest report.
+
+Portal issue narwhal#978 reads this ConfigMap read-only.
+
+- **Namespace:** `kube-system`
+- **Name:** `narwhal-k8s-upgrade-report`
+- **Label:** `narwhal.io/upgrade-report: kubernetes`
+- **Data key:** `report.json`
+- **Payload size cap:** `<= 524288` bytes (512 KiB UTF-8)
+
+| Field | Type | Constraints |
+|---|---|---|
+| `schemaVersion` | string | Constant `"1"` |
+| `phase` | string | Latest run phase: `"preflight" \| "apply" \| "verify" \| "rollback"` |
+| `result` | string | Latest run result: `"PASS" \| "FAIL"` |
+| `startedAt` | string | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) |
+| `finishedAt` | string | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) |
+| `currentVersion` | string | Cluster apiserver version before the phase (e.g. `"v1.35.7"`) |
+| `targetVersion` | string | Requested target version (e.g. `"v1.36.0"`, or `""` when omitted on verify/rollback) |
+| `controlPlaneCount` | integer | Number of control-plane nodes observed in cluster |
+| `nodes` | array | `[{name, role, kubeletVersion, step, result}]` |
+| `gates` | array | `[{id, result, reason}]` where `result` is `"PASS" \| "FAIL" \| "SKIP"` |
+| `backupDir` | string | Checkpoint/rollback directory path, or `""` in read-only phases |
+| `lastPreflight` | object (optional) | Most recent `preflight` sub-report (`phase`, `result`, timestamps, versions, `controlPlaneCount`, `nodes`, `gates`, `backupDir`) |
+| `lastApply` | object (optional) | Most recent `apply` sub-report (preserved across subsequent `--preflight` / `--verify` runs) |
+| `lastVerify` | object (optional) | Most recent `verify` sub-report |
+| `lastRollback` | object (optional) | Most recent `rollback` sub-report (preserved across subsequent `--preflight` / `--verify` runs) |
+
+Example `data["report.json"]`:
+
+```json
+{
+  "schemaVersion": "1",
+  "phase": "preflight",
+  "result": "PASS",
+  "startedAt": "2026-12-09T01:20:00Z",
+  "finishedAt": "2026-12-09T01:20:06Z",
+  "currentVersion": "v1.35.7",
+  "targetVersion": "v1.35.8",
+  "controlPlaneCount": 3,
+  "nodes": [
+    {"name": "master-1", "role": "control-plane", "kubeletVersion": "v1.35.7", "step": "preflight", "result": "PASS"}
+  ],
+  "gates": [
+    {"id": "version_rule", "result": "PASS", "reason": "same-minor patch upgrade v1.35.7 -> v1.35.8"}
+  ],
+  "backupDir": "",
+  "lastPreflight": {
+    "phase": "preflight",
+    "result": "PASS",
+    "startedAt": "2026-12-09T01:20:00Z",
+    "finishedAt": "2026-12-09T01:20:06Z",
+    "currentVersion": "v1.35.7",
+    "targetVersion": "v1.35.8",
+    "controlPlaneCount": 3,
+    "nodes": [
+      {"name": "master-1", "role": "control-plane", "kubeletVersion": "v1.35.7", "step": "preflight", "result": "PASS"}
+    ],
+    "gates": [
+      {"id": "version_rule", "result": "PASS", "reason": "same-minor patch upgrade v1.35.7 -> v1.35.8"}
+    ],
+    "backupDir": ""
+  }
+}
+```
+
+## Post-Upgrade Repository Sync
+
+After a live cluster upgrade succeeds, synchronize pinned versions in the repository in the upgrade PR:
+`scripts/common/03-k8s-install.sh` (`K8S_VERSION`, `K8S_PATCH_VERSION`), `Vagrantfile`, `docs/common/compatibility-matrix.json`, `VERSIONS.md`, `node portal/scripts/gen-oss-versions.mjs`, and the air-gap bundle inventory (`scripts/airgap/`).

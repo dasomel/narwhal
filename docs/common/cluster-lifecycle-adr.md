@@ -90,6 +90,73 @@ CAPI를 도입하는 경우 controller 이미지와 CRD/manifest 및 그 의존 
 4. **CAPI 재검토:** 서로 다른 지원 대상에서 동일 lifecycle API/self-service가 실제 요구되고, 수동 단계 조정이 반복 운영 비용/오류 원인으로 측정되며, 목표 provider의 CAPI provider 구현·지원 버전·폐쇄망 배포·기존 리소스 import 경로를 검증할 수 있을 때 새 ADR로 결정한다.
 5. **가역 전환:** CAPI pilot은 새 disposable cluster에서 시작한다. 동일 VM/클러스터를 OpenTofu와 CAPI가 동시에 관리하지 않는다. 기존 cluster 전환은 소유권 handoff와 state backup/복구 절차, 무중단/재생성 여부가 입증되기 전 허용하지 않는다. 실패 시 CAPI controller가 기존 리소스를 reconcile하지 않게 한 후 기존 Vagrant/OpenTofu + shell 운영 경로로 복귀한다. 실제 import 및 rollback 절차는 미검증이므로 전환 조건으로 남긴다.
 
+## 이슈 #14 AC 보강 (2026-12-09)
+
+아래 절은 이슈 #14의 acceptance criteria에 대응하려고 **추가**한 내용이다. 위의 채택 결정(CAPI 미도입, `PROVIDER` 분기와 OpenTofu/Vagrant 유지 + lifecycle 계약)은 바꾸지 않는다. 현재 지원 상태는 2026-12-09 기준 저장소(`origin/main` `02fa65ee`)에서 읽은 것이며 실행으로 측정한 값이 아니다.
+
+### Bare Metal / VM / HCI provider 요구사항
+
+| 대상 | 이미지/디스크 | 부팅·네트워크 | 노드 추가/제거 | air-gap 산출물 반입 | Narwhal 현재 지원 | CAPI 후보 infrastructure provider |
+|---|---|---|---|---|---|---|
+| vagrant (기준) | Vagrant box `dasomel/ubuntu-26.04-xfs` 0.3.1 (`Vagrantfile:182-183`), master-1 NFS용 별도 vmdk | `private_network` 고정 IP 192.168.56.x (`Vagrantfile:291`, `515`), provisioner 순서는 `Vagrantfile`이 소유 | 토폴로지는 `ha`(master 3 + worker 3) 또는 `single`(master 1)만 허용 (`Vagrantfile:73-76`). 개수 단위 증감 없음 | `AIRGAP=1`에서 `narwhal-airgap-bundle-<arch>`를 synced folder로 마운트 (`Vagrantfile:239-268`) | 지원(기본 경로). 생성/삭제는 `scripts/up.sh`, `vagrant destroy` | 해당 없음 (로컬 개발/검증 경로) |
+| kakao (기준) | OpenTofu `image_name`/flavor/volume 변수 (`csp/kakao-cloud/terraform/variables.tf:125-153`) | VPC/서브넷/LB/bastion을 OpenTofu가 생성, 노드는 공인 IP 없이 bastion 경유 (`provision-kakao.sh:5-7`) | `master_count` 1-5, `worker_count` 1-10 (`variables.tf:32-50`) 변경 후 `join` 단계. 제거 시 drain/`kubeadm reset` 자동화는 확인되지 않음 | `AIRGAP`를 노드에 전달 (`scripts/cloud/provision-kakao.sh:115`, `:192`, R31이 고정)하고 bastion의 registry:2에 bundle 적재 (registry 단계, `scripts/cloud/provision-kakao.sh:291`). 기본 `AIRGAP=0`은 프록시 경로 | 지원. 단계 sentinel로 재실행 (`provision-kakao.sh:31-32`), 전체 삭제는 `destroy-all.sh` | 해당 없음 (Kakao 전용 CAPI provider는 미조사) |
+| Bare Metal | 미구현: PXE/IPMI/BMC 기반 OS 설치 경로 없음 | 미구현 | 미구현 | bundle 구조(`scripts/airgap/`)는 재사용 가능하나 bare metal 전용 반입·부팅 이미지 경로는 없음 | **미지원**. 저장소에 bare metal provisioning 코드 없음 | Metal3, Tinkerbell, metal-stack (공식 provider 목록 등재 사실만 확인, 기능은 미조사) |
+| VM (vSphere/VMware 계열) | 미구현: 템플릿/OVA 배포 경로 없음. (로컬 Vagrant의 `vmware_desktop`은 데스크톱 하이퍼바이저로 vSphere API를 쓰지 않음) | 미구현 | 미구현 | 미구현 | **미지원** | vSphere (목록 등재만 확인, 기능은 미조사). OpenStack, Nutanix도 같은 목록에 등재 |
+| HCI | 미구현 | 미구현 | 미구현 | 미구현 | **미지원** | Harvester (목록 등재만 확인, 기능은 미조사), BYOH (기존 호스트 등록 방식 후보는 이름 기준 추정, 미조사) |
+
+확인한 출처 (2026-12-09 확인):
+
+- <https://cluster-api.sigs.k8s.io/reference/providers>: 위 provider 이름과 저장소 링크가 infrastructure provider 목록에 등재됨을 확인했다. 페이지에는 provider별 설명이 없고 "Each provider is the responsibility of the respective maintainers"라고 명시한다. 따라서 지원 버전, air-gap 지원, 노드 교체/업그레이드 능력, 유지 상태는 **미조사**이며 이 표는 후보 이름까지만 주장한다.
+- <https://cluster-api.sigs.k8s.io/user/concepts>: management cluster가 "Cluster API and one or more Cluster API providers run"하는 Kubernetes cluster이며, infrastructure/bootstrap/control plane provider가 별도 구성요소임을 확인했다.
+
+Bare Metal/VM/HCI 요구사항으로 공통 확정할 항목: (1) 이미지/디스크 provisioning 방법과 OS 이미지 출처, (2) 부팅 및 네트워크(VIP, DNS, LB) 소유 주체, (3) 노드 추가/제거 시 drain과 인프라 제거의 순서, (4) bundle만으로 설치되는 air-gap 반입 경로. 각 대상의 세부 요구는 해당 provider 조사 후 별도 결정으로 채운다 (미조사).
+
+### 운영 비용 비교 보강
+
+| 항목 | 기존 확장 (선택) | CAPI |
+|---|---|---|
+| 추가로 운영할 클러스터 | 없음. 운영자 호스트의 Vagrant/OpenTofu/shell을 계속 사용 | management cluster 1개 이상 필요 (공식 정의: CAPI와 provider가 실행되는 cluster). 그 자체의 HA/백업/업그레이드가 새 운영 대상 |
+| 업그레이드 대상 | 단계 스크립트와 OpenTofu provider | CAPI core + bootstrap + control plane + infrastructure provider 컨트롤러와 CRD. provider 간 버전 호환 관리 필요 (호환 매트릭스는 미조사) |
+| air-gap 미러 이미지 | 현 bundle만 (`scripts/airgap/09-verify-bundle-completeness.sh`) | CAPI core와 선택 provider의 컨트롤러 이미지·manifest 추가 필요. 구체 이미지 목록과 크기는 **미조사** (provider 선정 전) |
+| 장애 시 영향 | 단계 실패는 해당 스크립트 재실행 | 컨트롤러 장애 시 reconcile 중단. 기존 접근/복구 경로 유지가 필요 (기존 결정 기준 "운영부담/가역성") |
+| 비용 수치 | 실측 없음 | 실측 없음. 시간/인건비 수치는 이 ADR이 만들지 않는다 |
+
+### provider-independent 계약 스키마 (PROPOSED)
+
+**PROPOSED, 구현 아님, 소유자 승인 필요.** 위 "Provider adapter 경계"의 여섯 책임을 작업별 입력/출력/멱등 키/증거로 형식화한 초안이다. 새 API, 환경 변수, 파일 포맷을 현재 존재하는 것으로 만들지 않는다. 공통 입력은 `cluster_id`, provider 식별자, topology(master/worker 수), 네트워크/CIDR, Kubernetes 목표 버전, air-gap bundle 참조, `operation_id`이다. 비밀값과 join token은 입력/증거에 넣지 않는다.
+
+| adapter 책임 | 입력 | 출력 | 멱등 키 | 증거 | 대응 상태 전이 | 현재 이미 충족하는 부분 |
+|---|---|---|---|---|---|---|
+| `validate` | 공통 입력 | 통과/거부 + 사유 | `operation_id` (부작용 없음) | 거부 사유 코드 | 모든 작업의 `Requested` 직후 (`Preflight`, `CapacityCheck`, `AccessPreflight`) | Vagrant: 잘못된 `NARWHAL_TOPOLOGY`와 기록된 토폴로지 불일치 거부 (`Vagrantfile:67-91`). Kakao: 변수 validation (`variables.tf:32-50`), `STAGE_DIR` 검증 (`provision-kakao.sh:43-52`) |
+| `plan` | 공통 입력 + 관측된 인프라 | 생성/변경/삭제 대상 자원 ID 목록 | `cluster_id` + 요청 topology 해시 | 계획 목록 (대상 외 자원 비포함 확인) | `Create`의 `InfrastructureProvisioning` 진입 전, `Scale`의 `CapacityCheck`, `Decommission`의 `OwnershipCheck` | Kakao: `tofu plan`/state가 자원 목록의 source of truth, `csp/kakao-cloud/terraform/destroy-all.sh`가 `tofu destroy`(`:76`)로 plan을 보여주고 "yes" 확인을 받음 (`:21`, `:25`가 동작을 기술, 삭제 대상 수 출력 `:53`). `-auto-approve`는 확인을 건너뜀 (`:26`) |
+| `provision_nodes` | plan 결과 | 노드 자원 ID, 주소 | `operation_id` + 노드 이름 | 자원 ID와 생성 완료 관측 | `InfrastructureProvisioning → InfrastructureReady`, `NodesProvisioning` | Vagrant: `scripts/up.sh`가 "not created"만 `vagrant up` (`up.sh:12`, `404-405`). Kakao: OpenTofu apply. 중복 생성 방지는 provider 상태에 의존 |
+| `discover_nodes` | `cluster_id` | 노드 이름/주소/역할 목록 | 읽기 전용 | 관측 시각과 자원 ID | `InfrastructureReady`, `NodesJoining`, `HealthChecked` | Kakao: `tofu output`으로 주소를 읽음 (`provision-kakao.sh:64-72`) |
+| `remove_nodes` | 대상 노드 ID (drain 완료 후) | 제거된 자원 ID | `operation_id` + 노드 ID (삭제 전 소유자 재확인) | 제거 전후 자원 목록 | `NodesDraining → NodesRemoving → InfrastructureRemoving` | 부분: Kakao `worker_count` 감소 후 apply. drain/`kubeadm reset` 자동화는 확인되지 않음 |
+| `destroy_cluster_infrastructure` | `cluster_id`, 보존 결정 | 삭제된 자원 목록, 남은 자원 | `cluster_id` | 삭제 후 state 확인 | `Decommission`의 `InfrastructureRemoval` | Kakao: `csp/kakao-cloud/terraform/destroy-all.sh` (guard 해제, 삭제, trap으로 복원; R292). Vagrant: `vagrant destroy`는 `up.sh`가 래핑하지 않음 |
+
+부트스트랩 단계 멱등성은 adapter 밖의 공통 단계에 이미 일부 있다: `02-init-cluster.sh:332-333` (admin.conf가 있으면 init 건너뜀), `02-join-worker.sh:67-68` (kubelet.conf가 있으면 join 건너뜀), Kakao 단계 sentinel (`provision-kakao.sh:31-32`, `FORCE=1`). 공통 runner의 상태 저장소, 동시성 제어, 감사 기록, health gate evaluator는 없으며 위 "결과 및 미결 사항"의 설계 항목으로 남는다.
+
+### 하위 호환성
+
+- 기본값은 바뀌지 않는다. `scripts/cluster/*`의 `PROVIDER`는 미설정이면 `vagrant`이고 `kakao`일 때만 분기한다 (예: `02-init-cluster.sh:317`, `02-join-control-plane.sh:85`). 같은 분기 지점은 이 밖에도 있다 (예: `scripts/cluster/00-kube-vip.sh:15`, `08-1-networking.sh:20`, `08-6-tls-routes.sh:124`, 반대 조건 `!= "kakao"`는 `02-init-cluster.sh:339`, `:402`). `scripts/up.sh`의 `PROVIDER`(기본 `vmware_desktop`, `up.sh:25`)는 Vagrant 하이퍼바이저 provider 이름이며 위 분기 변수와 이름만 같다. 둘을 합치거나 값을 바꾸지 않는다.
+- `NARWHAL_TOPOLOGY` 미설정/빈 값은 `ha`이고 기록된 토폴로지가 있으면 그것을 유지하며 `single`/`ha` 외 값은 거부한다 (`Vagrantfile:67-76`). 기존 단일 클러스터(`single`) 설치와 `ha` 설치는 이 ADR의 어떤 항목으로도 경로가 바뀌지 않는다.
+- Kakao 경로(`provision-kakao.sh`, OpenTofu, `csp/kakao-cloud/terraform/destroy-all.sh`)는 이 ADR로 바뀌지 않는다. 계약이 구현될 때도 기존 호출 방식은 유지하고 공통 runner는 그것을 감싸는 방향으로만 추가한다 (위 "마이그레이션" 1-2항).
+- 이를 지키는 기존 회귀 검사 (`scripts/test/regression-check-kakao.sh`): R342 (Vagrant HA/single 정의, 빈 값 = ha, 기록 우선, 가드; `check-single-node-topology.py`), R344 (single 전용 MetalLB 제외 수렴; `check-single-lb-announce.py`), R17 (metallb 템플릿이 `provider=kakao`일 때만 제외), R31 (`provision-kakao.sh`의 `AIRGAP` 전달), R290 (Kakao `provision-kakao.sh`의 phase2+oidc 연결), R292 (`csp/kakao-cloud/terraform/destroy-all.sh` 동작 harness). 이 검사들은 계약 구현 시에도 그대로 통과해야 한다. 이 ADR 본문은 어떤 검사에도 고정되어 있지 않다 (`scripts/test`에서 이 파일 참조 없음).
+
+### 이슈 #14 AC 대응
+
+| AC | 상태 | 근거 |
+|---|---|---|
+| CAPI 도입 타당성 ADR 작성 | 충족 | 이 문서 (2026-09-29 채택, #266). 결정은 CAPI 미도입 유지 |
+| shell provisioning과 CAPI 기능/운영비용 비교 | 충족 (정성) | "대안 비교", "운영 비용 비교 보강". 수치 실측과 CAPI provider 이미지 목록은 미조사 |
+| Bare Metal/VM/HCI provider 요구사항 정의 | 부분 충족 | 위 표. 현재 지원 상태와 후보 이름까지만, provider 기능은 미조사 |
+| provider-independent Cluster API 계약 정의 | 부분 충족 (PROPOSED) | 위 스키마 초안. 소유자 승인과 구현 전 |
+| 기존 단일 클러스터 설치와 backward compatibility 보장 | 충족 (문서 조항) | "하위 호환성". 보장은 기존 R-check가 담당 |
+| 도입 결정 시 PoC로 create/scale/upgrade/delete 검증 | 열림 | CAPI 도입이 결정되지 않아 조건부. 재검토 조건은 "마이그레이션과 재검토 조건" 4항 |
+| 산출물: API model, PoC, migration plan | 열림 | API model은 PROPOSED 초안만. PoC와 migration plan(CAPI 전환)은 도입 결정 후 |
+
+채택된 결정은 변하지 않는다.
+
 ## 결과 및 미결 사항
 
 - 단기적으로 익숙하고 검증된 provider별 실행기를 보존하며, 사용자 요구를 state/gate/retry 계약으로 먼저 정리할 수 있다.

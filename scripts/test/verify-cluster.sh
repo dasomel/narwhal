@@ -303,6 +303,12 @@ verify_node_file_hardening() {
       if ! printf '%s\n' "${kbody}" | grep -Eq '^[[:space:]]*serverTLSBootstrap:[[:space:]]*true([[:space:]]*(#.*)?)?$'; then
         kgap="${kgap} serverTLSBootstrap!=true(CIS-4.2.12)"
       fi
+      # D-144-SECCOMP-DETECT-ONLY: detection only (Refs #144, R469 known gap
+      # kubelet-seccompDefault-unset). Enabling seccompDefault restarts every kubelet and
+      # moves each unprofiled pod to RuntimeDefault, so the owner decides the rollout.
+      if ! printf '%s\n' "${kbody}" | grep -Eq '^[[:space:]]*seccompDefault:[[:space:]]*true([[:space:]]*(#.*)?)?$'; then
+        kgap="${kgap} seccompDefault!=true(R469)"
+      fi
       local ciphers cipher_count=0 bad_ciphers=""
       ciphers=$(printf '%s\n' "${kbody}" | awk '
         /^[[:space:]]*tlsCipherSuites:[[:space:]]*\[/ {
@@ -347,7 +353,7 @@ verify_node_file_hardening() {
         kgap="${kgap} weakCipher=${bad_ciphers# }(CIS-4.2.13)"
       fi
       if [ -n "${kgap}" ]; then
-        warn "CIS 4.2.6/4.2.12/4.2.13 kubelet hardening known gap (see docs/common/compliance-hardening.md#scan-coverage):${kgap}"
+        warn "kubelet hardening known gap (CIS 4.2.6/4.2.12/4.2.13, R469 seccompDefault; see docs/common/compliance-hardening.md#scan-coverage):${kgap}"
       fi
     fi
   fi

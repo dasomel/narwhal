@@ -14,7 +14,7 @@
 
 `D-70-SECCOMP-RATCHET`: `KNOWN_GAPS` in the check lists open gaps. Fixing one makes R469 fail with "resolved; delete it from KNOWN_GAPS", so the list only shrinks. Changing the gap itself is out of scope for this slice.
 
-- `kubelet-seccompDefault-unset`: the KubeletConfiguration has no `seccompDefault: true`. Only the admission layer (Kyverno `add-default-seccomp`, PSA) applies RuntimeDefault, so static pods and anything exempt from admission run unconfined. Enabling it changes pod behaviour and restarts kubelets on live nodes.
+- `kubelet-seccompDefault-unset`: the KubeletConfiguration has no `seccompDefault: true`. Only the admission layer (Kyverno `add-default-seccomp`, PSA) applies RuntimeDefault, so static pods and anything exempt from admission run unconfined. Enabling it changes pod behaviour and restarts kubelets on live nodes. The gap is surfaced live as a WARN (`seccompDefault!=true(R469)`) by `scripts/test/verify-cluster.sh` (#144, `D-144-SECCOMP-DETECT-ONLY`).
 - Closed in #976: `sandbox-image-sed-1x-only` (the old `sandbox_image` sed was a no-op on containerd 2.x, so the effective pause image was containerd's own default and the sed said `3.10` against `3.10.1`). It is no longer in `KNOWN_GAPS`; the rule above replaces it. Existing nodes keep their current `config.toml` until `02-containerd.sh` is re-run (re-provision); the value they already run is inferred to be containerd's default `3.10.1`, equal to the pin (inferred: the live node image list was truncated at 50 and the distro default was not read).
 
 ## Limits

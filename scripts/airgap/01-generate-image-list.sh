@@ -285,16 +285,45 @@ PYEOF
 
 # 3) Images from Vagrantfile K8s_VERSION → kubeadm-managed images
 pin_transient_images >> "${tmp}"
-K8S_VER=$(grep -E '^K8S_PATCH_VERSION\s*=' "${PROJECT_ROOT}/Vagrantfile" | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.35.4")
+# D-994-NO-FALLBACK: an unreadable K8S_PATCH_VERSION is an error, not a stale default (the old "1.35.4"
+# fallback silently produced a list for a version nobody runs).
+K8S_VER=$(grep -E '^K8S_PATCH_VERSION\s*=' "${PROJECT_ROOT}/Vagrantfile" | head -1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+if [[ ! "${K8S_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "ERROR: cannot read a quoted X.Y.Z K8S_PATCH_VERSION from ${PROJECT_ROOT}/Vagrantfile (got '${K8S_VER}')" >&2
+  exit 1
+fi
 cat >> "${tmp}" <<KUBE_IMAGES
 registry.k8s.io/kube-apiserver:v${K8S_VER}
 registry.k8s.io/kube-controller-manager:v${K8S_VER}
 registry.k8s.io/kube-scheduler:v${K8S_VER}
 registry.k8s.io/kube-proxy:v${K8S_VER}
-registry.k8s.io/pause:3.10.1
-registry.k8s.io/etcd:3.5.21-0
-registry.k8s.io/coredns/coredns:v1.12.0
 KUBE_IMAGES
+# D-994-KUBEADM-TAGS: pause/etcd/coredns tags come from lib/kubeadm-images.tsv (kubeadm's constants for
+# this Kubernetes minor), never from literals here. The table must give the minor exactly one row per name
+# and nothing else; a missing, duplicate, extra or malformed (not minor<TAB>ref) row is a hard failure.
+if [[ ! -f "${SCRIPT_DIR}/lib/kubeadm-images.tsv" ]]; then
+  echo "ERROR: ${SCRIPT_DIR}/lib/kubeadm-images.tsv is missing" >&2
+  exit 1
+fi
+kubeadm_rows=$(tr -d '\r' < "${SCRIPT_DIR}/lib/kubeadm-images.tsv" | awk -F '\t' -v minor="${K8S_VER%.*}" '
+  /^#/ || /^[[:space:]]*$/ { next }
+  NF != 2 { bad = 1; next }
+  $1 "" == minor "" { print $2 }
+  END { exit bad ? 3 : 0 }') || {
+  echo "ERROR: malformed row in ${SCRIPT_DIR}/lib/kubeadm-images.tsv (need minor<TAB>image_ref)" >&2
+  exit 1
+}
+for kubeadm_repo in pause etcd coredns/coredns; do
+  if [[ "$(grep -c "^registry\.k8s\.io/${kubeadm_repo}:" <<<"${kubeadm_rows}" || true)" != "1" ]]; then
+    echo "ERROR: Kubernetes ${K8S_VER%.*} needs exactly one ${kubeadm_repo} row in ${SCRIPT_DIR}/lib/kubeadm-images.tsv" >&2
+    exit 1
+  fi
+done
+if [[ "$(grep -c . <<<"${kubeadm_rows}")" != "3" ]]; then
+  echo "ERROR: Kubernetes ${K8S_VER%.*} must have exactly the pause, etcd and coredns rows in ${SCRIPT_DIR}/lib/kubeadm-images.tsv" >&2
+  exit 1
+fi
+echo "${kubeadm_rows}" >> "${tmp}"
 
 # 4) Images from scripts/cluster/*.sh helm install/upgrade commands with --set image.tag=
 grep -rhE --exclude-dir=bak '\-\-set.*image\.' "${PROJECT_ROOT}/scripts" 2>/dev/null \

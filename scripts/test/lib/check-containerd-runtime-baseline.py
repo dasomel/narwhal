@@ -52,11 +52,11 @@ SCRIPT = "scripts/common/02-containerd.sh"
 INIT = "scripts/cluster/02-init-cluster.sh"
 JOINS = ("scripts/cluster/02-join-control-plane.sh", "scripts/cluster/02-join-worker.sh")
 IMAGES = "scripts/airgap/images.txt"
-GENERATOR = "scripts/airgap/01-generate-image-list.sh"
+KUBEADM_TABLE = "scripts/airgap/lib/kubeadm-images.tsv"  # D-994-KUBEADM-TAGS: the generator reads its pause tag here
 DIGESTS = "scripts/airgap/lib/image-digests.tsv"
 VERSIONS = "VERSIONS.md"
 MATRIX = "docs/common/compatibility-matrix.md"
-FILES = (SCRIPT, INIT, *JOINS, IMAGES, GENERATOR, DIGESTS, VERSIONS, MATRIX)
+FILES = (SCRIPT, INIT, *JOINS, IMAGES, KUBEADM_TABLE, DIGESTS, VERSIONS, MATRIX)
 CERTS_DIR = "/etc/containerd/certs.d"
 
 # gap id -> (human reason, predicate on files that is True once the gap is CLOSED)
@@ -226,9 +226,9 @@ def evaluate(files, gaps=None, fixtures=FIXTURES):
         errors.append(f"PAUSE_IMAGE {pause} and {IMAGES} pause {img} differ (full tag)")
     if img != dig:
         errors.append(f"pause pins differ: {IMAGES} {img} vs {DIGESTS} {dig}")
-    gen = pause_ref(files[GENERATOR])
-    if gen != img:
-        errors.append(f"pause pins differ: {GENERATOR} {gen} vs {IMAGES} {img}")
+    tbl = pause_ref(files[KUBEADM_TABLE])
+    if tbl != img:
+        errors.append(f"pause pins differ: {KUBEADM_TABLE} {tbl} vs {IMAGES} {img}")
     arg, at = sandbox_call(script)
     lines = script.splitlines()
     gen_at = next((i for i, l in enumerate(lines) if re.match(r"\s*containerd config default\b", l)), -1)
@@ -340,7 +340,7 @@ def mutation_verify(files):
          "must come after `containerd config default`", regex=True)
     case("sandbox patch heredoc deleted", SCRIPT, "<<'PYSANDBOX'", "<<'PYOTHER'", "PYSANDBOX must be invoked")
     case("images.txt pause dropped", IMAGES, "registry.k8s.io/pause:3.10.1\n", "", "must carry exactly one registry.k8s.io/pause pin")
-    case("generator pause literal 3.10", GENERATOR, "registry.k8s.io/pause:3.10.1\n", "registry.k8s.io/pause:3.10\n", f"pause pins differ: {GENERATOR}")
+    case("kubeadm table pause literal 3.10", KUBEADM_TABLE, "registry.k8s.io/pause:3.10.1\n", "registry.k8s.io/pause:3.10\n", f"pause pins differ: {KUBEADM_TABLE}")
     case("digest table pause differs", DIGESTS, "registry.k8s.io/pause:3.10.1", "registry.k8s.io/pause:3.10.0", "pause pins differ")
     case("config_path colon", SCRIPT, 'r\'\\1"/etc/containerd/certs.d"\'', 'r\'\\1"/etc/containerd/certs.d:/etc/docker/certs.d"\'', "config_path must be the single directory")
     case("config_path patch dropped", SCRIPT, "re.sub(\n    r'(?<![\\w])(config_path", "re.sub(\n    r'(?<![\\w])(never_config_path", "config_path must be the single directory")

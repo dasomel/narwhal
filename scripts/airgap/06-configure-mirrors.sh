@@ -20,7 +20,7 @@ set -euo pipefail
 # registry's 404 HTML page — surfacing to kubelet as the baffling
 # "unexpected media type text/html for sha256:...: not found" rather than a 404.
 #
-# This lets images be pulled by their ORIGINAL refs (registry.k8s.io/pause:3.10)
+# This lets images be pulled by their ORIGINAL refs (registry.k8s.io/pause:3.10.1)
 # without modifying any YAML/Helm values — containerd rewrites to mirror.
 #
 # Run this on every node. If invoked where kubectl works, it also tries to apply to
@@ -174,4 +174,4 @@ fi
 
 echo ""
 echo "Mirror configured. Test pull:"
-echo "  sudo crictl pull registry.k8s.io/pause:3.10"
+echo "  sudo crictl pull registry.k8s.io/pause:3.10.1"

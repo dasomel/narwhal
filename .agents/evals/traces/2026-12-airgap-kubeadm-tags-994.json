@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-airgap-kubeadm-tags-994-20261209",
+  "task": "Make the airgap image-list generator take its kubeadm pause/etcd/coredns tags from one table that equals the bundle, align the two stale pause:3.10 references, and compare full tags across all copies in R475 (#994, D-994-KUBEADM-TAGS). Nothing applied live; images.txt and image-digests.tsv are unchanged.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-airgap-kubeadm-tags-994.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "scripts/airgap/01-generate-image-list.sh",
+      "scripts/airgap/05-load-images.sh",
+      "scripts/airgap/06-configure-mirrors.sh",
+      "scripts/airgap/lib/kubeadm-images.tsv",
+      "scripts/test/lib/check-containerd-runtime-baseline.py",
+      "scripts/test/lib/check-kubeadm-image-tags.py",
+      "scripts/test/regression-check-kakao.sh",
+      "tests/chaos/stress-target.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the generator (reads scripts/airgap/lib/kubeadm-images.tsv instead of literals), the 06-configure-mirrors.sh pause hint, tests/chaos/stress-target.yaml, R469 (pause compared to the table instead of the generator) and added R475, docs and logs. Left untouched: images.txt, image-digests.tsv (already 3.10.1 / 3.6.6-0 / v1.13.1), --live mode, portal, kube-* tags (derived from K8S_PATCH_VERSION), apisix-etcd 3.5.31-0, live clusters."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Running the generator in static mode before the change printed registry.k8s.io/etcd:3.5.21-0 and coredns:v1.12.0 next to images.txt's etcd:3.6.6-0 and coredns:v1.13.1. R469 compared only pause, so etcd/coredns drift had no check."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "New table lib/kubeadm-images.tsv keyed by Kubernetes minor; the generator selects the K8S_VER minor with awk and exits 1 with no row (no network call, deterministic). Both pause references are 3.10.1. R475 (check-kubeadm-image-tags.py) compares table, real generator run, images.txt, image-digests.tsv, mirror hint and chaos target by full tag."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R475, R469, shellcheck, validate, lint.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-kubeadm-image-tags.py --mutation-verify -> PASS rejected all 33 R475 mutations with the expected reason",
+        "test:python3 scripts/test/lib/check-containerd-runtime-baseline.py --mutation-verify -> PASS rejected all 33 R469 mutations",
+        "test:static generator run output equals images.txt kubeadm lines (pause 3.10.1, etcd 3.6.6-0, coredns v1.13.1); negative probes on a temp copy exit 1 for missing/duplicate/extra/malformed rows and unreadable K8S_PATCH_VERSION"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static fix and checks complete offline. Not covered: the table equals kubeadm's real constants for 1.35.7 (network fact, checked when the table is bumped), a full --live regeneration, full make test (run by the orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope; #994 code and docs done pending independent review."
+    }
+  ]
+}

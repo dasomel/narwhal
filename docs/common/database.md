@@ -306,7 +306,7 @@ kubectl get pods -n database -l cnpg.io/cluster=narwhal-db,cnpg.io/podRole=insta
 ```
 
 - `Backup`의 `ERROR` 열이 S3 연결/인증이면 SeaweedFS S3 파드와 `cnpg-s3-credentials` 시크릿 존재 여부를 먼저 본다(`docs/runbooks/seaweedfs-s3-auth.md`).
-- 라이브 일정은 `scripts/cluster/07-cnpg.sh`가 만드는 ScheduledBackup `narwhal-db-backup`이다. `gitops/resources/cnpg-backup.yaml`(`narwhal-db-daily`)은 어떤 ArgoCD Application도 적용하지 않으므로 라이브에 없다(별도로 추적 중). `ScheduledBackup`이 없거나 `LAST BACKUP`이 갱신되지 않으면 `narwhal-db-backup`의 일정(6필드 cron `0 0 2 * * *`)을 확인한다.
+- 라이브 일정은 `scripts/cluster/07-cnpg.sh`가 만드는 ScheduledBackup `narwhal-db-backup`이다. GitOps 매니페스트는 없다(미적용 `narwhal-db-daily` 파일은 #983에서 삭제). ArgoCD 소유가 아니므로 07-cnpg.sh를 다시 실행하지 않은 클러스터에서는 일정이 없을 수 있다. `ScheduledBackup`이 없거나 `LAST BACKUP`이 갱신되지 않으면 `narwhal-db-backup`의 일정(6필드 cron `0 0 2 * * *`)을 확인한다.
 - 원인을 해소한 뒤의 복구 조치는 수동 백업이다. 공유 클러스터에서는 승인 후 실행한다: `kubectl cnpg backup narwhal-db -n database --backup-name manual-backup-$(date +%Y%m%d)`. 성공하면 두 경보가 다음 수집 주기에 해소된다.
 - 지원 중단 메트릭: 이 경보가 쓰는 `cnpg_collector_last_available_backup_timestamp`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_first_recoverability_point`는 HELP에 `(Deprecated)`가 붙어 있다(2026-12-09 Prometheus metadata로 확인). CNPG 업그레이드로 사라지거나 Barman Cloud Plugin으로 옮기면 메트릭 부재/한 번도 성공하지 않음 분기가 critical로 발화하므로(조용히 멈추지 않는다) `CNPGBackupStale`/`CNPGBackupFailed` 식을 대체 메트릭이나 `Backup` CR 기반으로 교체해야 한다. CNPG를 올릴 때는 이 메트릭이 남아 있는지 먼저 확인한다.
 - 복구 지점 확인: `cnpg_collector_first_recoverability_point`(가장 오래된 복구 가능 시각)와 `cnpg_collector_last_available_backup_timestamp`(가장 최근 백업)로 현재 RPO를 계산한다.

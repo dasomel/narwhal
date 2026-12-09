@@ -60,10 +60,19 @@ kc_exec_pw() {
     sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"
 }
 
-# kc_login <user> <password>: kcadm master-realm 로그인 (한 번 시도, 출력 없음)
+# kc_login <user> <password>: kcadm master-realm 로그인 (한 번 시도). 실패하면 kcadm/kubectl 의
+# 마지막 오류 한 줄을 stderr 로 남긴다 (#1000: 이유 없이 "neither ... logs in" 만 보였다).
+# 비밀번호가 출력에 들어가지 않도록 그 줄에서 비밀번호 문자열을 *** 로 가린다. 종료 코드는 kcadm 그대로.
 kc_login() {
-  kc_exec_pw "$2" config credentials --server http://localhost:8080 --realm master \
-    --user "$1" >/dev/null 2>&1
+  local err rc=0 line
+  err=$(kc_exec_pw "$2" config credentials --server http://localhost:8080 --realm master \
+    --user "$1" 2>&1 >/dev/null) || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    line=$(printf '%s\n' "${err}" | tail -n 1)
+    [ -z "$2" ] || line=${line//"$2"/***}
+    echo "  kcadm login failed (rc=${rc}): ${line}" >&2
+  fi
+  return "${rc}"
 }
 
 # kc_can_administer: 현재 kcadm 세션이 master realm 관리 API 를 실제로 호출할 수 있는지

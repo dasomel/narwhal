@@ -46,7 +46,7 @@ while IFS= read -r img; do
   fi
 
   # Rewrite the image path: keep the full original path as subdirectory under the mirror
-  # Example: registry.k8s.io/pause:3.10 → ${REG}/registry.k8s.io/pause:3.10
+  # Example: registry.k8s.io/pause:3.10.1 → ${REG}/registry.k8s.io/pause:3.10.1
   # Normalize to the fully-qualified form containerd will actually ask for.
   # images.txt records refs as the cluster reports them, so Docker Hub images arrive
   # bare (busybox:1.28, apache/apisix:3.15.0-ubuntu). containerd resolves those to

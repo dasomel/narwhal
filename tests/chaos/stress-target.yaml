@@ -19,5 +19,5 @@ spec:
         kubernetes.io/hostname: narwhal-worker-3
       containers:
         - name: pause
-          image: registry.k8s.io/pause:3.10
+          image: registry.k8s.io/pause:3.10.1
           resources: {}

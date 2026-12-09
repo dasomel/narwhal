@@ -1080,10 +1080,17 @@ if should_run "keycloak"; then
     KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.username}' 2>/dev/null | base64 -d || echo "")
     KC_ADMIN_PASS=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || echo "")
     kcadm() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" 2>/dev/null; }
+    # D-KC-ADMIN-ARGV (#1005): the password goes over stdin into KC_CLI_PASSWORD, never onto an argv (this
+    # script runs on a workstation, so it cannot source lib.sh kc_exec_pw; same form).
+    kcadm_login() {
+      [ -n "${KC_ADMIN_PASS}" ] || return 1
+      printf '%s\n' "${KC_ADMIN_PASS}" | kubectl exec -i -n iam keycloak-0 -c keycloak -- \
+        sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@" 2>/dev/null
+    }
     first_id() { python3 -c 'import sys,json; d=json.load(sys.stdin); print(d[0]["id"] if d else "")' 2>/dev/null || echo ""; }
     GROUPS_CLAIM=""
-    if [ -n "${KC_ADMIN_PASS}" ] && kcadm config credentials --server http://localhost:8080 \
-         --realm master --user "${KC_ADMIN_USER}" --password "${KC_ADMIN_PASS}" >/dev/null; then
+    if [ -n "${KC_ADMIN_PASS}" ] && kcadm_login config credentials --server http://localhost:8080 \
+         --realm master --user "${KC_ADMIN_USER}" >/dev/null; then
       K8S_CLIENT_UUID=$(kcadm get clients -r narwhal -q clientId=kubernetes --fields id | first_id)
       KC_ADMIN_UID=$(kcadm get users -r narwhal -q username=admin -q exact=true --fields id | first_id)
       if [ -n "${K8S_CLIENT_UUID}" ] && [ -n "${KC_ADMIN_UID}" ]; then

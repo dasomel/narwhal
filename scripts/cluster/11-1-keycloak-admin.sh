@@ -46,19 +46,7 @@ kc_exec() {
     /opt/keycloak/bin/kcadm.sh "$@"
 }
 
-# kc_exec_pw <password> <kcadm args...>: D-KC-ADMIN-ARGV. 비밀번호를 호스트나 컨테이너의 argv(ps,
-# /proc/<pid>/cmdline)에 올리지 않는다. 비밀번호는 kubectl exec -i 의 stdin 으로 들어가
-# 컨테이너 셸이 읽어 KC_CLI_PASSWORD 환경변수로 kcadm 에 넘긴다. kcadm 26.5.7 에서 확인:
-# `config credentials` 는 --password 없이 KC_CLI_PASSWORD 로 로그인하고 (stdin 파이프만으로는
-# "Console is not active" 로 실패한다), `set-password` 는 KC_CLI_PASSWORD 를 새 비밀번호로 쓴다.
-# 비용: 컨테이너 안 kcadm 프로세스 환경(/proc/<pid>/environ, 같은 uid만 읽음)에는 남는다.
-# 11-2/11-3/13-2/scripts/test 의 기존 `--password` argv 로그인은 이 변경 범위 밖이다.
-kc_exec_pw() {
-  local pw="$1"
-  shift
-  printf '%s\n' "${pw}" | kubectl exec -i -n iam keycloak-0 -c keycloak -- \
-    sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"
-}
+# kc_exec_pw <password> <kcadm args...>: lib.sh (D-KC-ADMIN-ARGV, #1005). 비밀번호는 stdin -> KC_CLI_PASSWORD 로만 전달.
 
 # kc_login <user> <password>: kcadm master-realm 로그인 (한 번 시도). 실패하면 kcadm/kubectl 의
 # 마지막 오류 한 줄을 stderr 로 남긴다 (#1000: 이유 없이 "neither ... logs in" 만 보였다).

@@ -45,11 +45,10 @@ KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam \
 
 LOGIN_OK=false
 for attempt in $(seq 1 18); do
-  if kc_exec config credentials \
+  if kc_exec_pw "${KC_ADMIN_PASS}" config credentials \
     --server http://localhost:8080 \
     --realm master \
-    --user "${KC_ADMIN_USER}" \
-    --password "${KC_ADMIN_PASS}" 2>/dev/null; then
+    --user "${KC_ADMIN_USER}" 2>/dev/null; then
     LOGIN_OK=true
     echo "Keycloak admin login successful"
     break
@@ -214,11 +213,21 @@ if ! kubectl get secret keycloak-user-passwords -n iam &>/dev/null; then
   DEV_PASS="$(generate_password)"
   VIEW_PASS="$(generate_password)"
   GUEST_PASS="$(generate_password)"
-  kubectl create secret generic keycloak-user-passwords -n iam \
-    --from-literal=admin="${ADMIN_PASS}" \
-    --from-literal=dev="${DEV_PASS}" \
-    --from-literal=view="${VIEW_PASS}" \
-    --from-literal=guest="${GUEST_PASS}"
+  # D-KC-ADMIN-ARGV (#1005): the manifest goes over stdin (heredoc), not --from-literal argv (host ps).
+  # generate_password is alphanumeric, so the quoted stringData values need no escaping.
+  kubectl create -f - <<MANIFEST
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keycloak-user-passwords
+  namespace: iam
+type: Opaque
+stringData:
+  admin: "${ADMIN_PASS}"
+  dev: "${DEV_PASS}"
+  view: "${VIEW_PASS}"
+  guest: "${GUEST_PASS}"
+MANIFEST
   echo "  User passwords secret created (keycloak-user-passwords in iam)"
 else
   ADMIN_PASS="$(kubectl get secret keycloak-user-passwords -n iam \
@@ -263,9 +272,9 @@ for username in admin dev view guest; do
   fi
 
   # 비밀번호 설정
-  kc_exec set-password -r "${REALM}" \
-    --username "${username}" \
-    --new-password "${password}" 2>/dev/null || true
+  # D-KC-ADMIN-ARGV (#1005): the new password goes via stdin -> KC_CLI_PASSWORD, not --new-password argv.
+  kc_exec_pw "${password}" set-password -r "${REALM}" \
+    --username "${username}" 2>/dev/null || true
 
   # 그룹 할당
   kc_exec update "users/${USER_ID}/groups/${group_id}" \

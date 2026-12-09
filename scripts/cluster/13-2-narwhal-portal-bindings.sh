@@ -19,6 +19,8 @@
 #   OpenBao: secret/ KV-v2 mount + narwhal-portal 정책 + k8s auth role (Workload Identity)
 #   Keycloak: narwhal-portal + narwhal-portal-admin 클라이언트 (재실행 안전)
 set -euo pipefail
+# kc_exec_pw (D-KC-ADMIN-ARGV, #1005) lives in lib.sh; same guest path every other cluster script sources.
+source /home/vagrant/scripts/common/lib.sh
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 REALM="narwhal"
 export KUBECONFIG=/home/vagrant/.kube/config-local
@@ -45,11 +47,10 @@ wait_for_keycloak() {
   KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam \
     -o jsonpath='{.data.username}' | base64 -d)
   for attempt in $(seq 1 24); do
-    if kc_exec config credentials \
+    if kc_exec_pw "${KC_ADMIN_PASS}" config credentials \
       --server http://localhost:8080 \
       --realm master \
-      --user "${KC_ADMIN_USER}" \
-      --password "${KC_ADMIN_PASS}" 2>/dev/null; then
+      --user "${KC_ADMIN_USER}" 2>/dev/null; then
       echo "  Keycloak 로그인 성공"
       return 0
     fi

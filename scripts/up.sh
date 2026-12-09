@@ -26,6 +26,9 @@ PROVIDER="${PROVIDER:-vmware_desktop}"
 
 # Written by scripts/cluster/06-phase2-start.sh only after every Phase 2 script passed.
 PHASE2_MARKER="/var/lib/narwhal/phase2-complete"
+# D-1001-PHASE1-MARKER: written by scripts/common/07-phase1-marker.sh as the last Phase 1 provisioner
+# of every node, cleared as the first. A Ready node without it ran a Phase 1 that aborted midway.
+PHASE1_MARKER="/var/lib/narwhal/phase1-complete"  # keep identical to PHASE1_MARKER in 07-phase1-marker.sh
 
 # Timestamped progress line. vagrant's own output carries no clock, which is what made the
 # 2026-08-04 SSH drop uncorrelatable against the guests' journals — the drop was visible in
@@ -277,6 +280,75 @@ master1_ssh_ok() {
   case "$(master1_exec 'echo SSH_OK')" in *SSH_OK*) return 0 ;; *) return 1 ;; esac
 }
 
+# node_phase1_state <vm>: prints present | absent | unreachable. "absent" means the guest ANSWERED and
+# the marker file is not there; anything else (ssh failure, no answer) is "unreachable", which says
+# nothing about Phase 1 and must never trigger a re-provision or reload of a Ready node (a transient
+# SSH drop would otherwise reboot a finished node). </dev/null: vagrant ssh would otherwise read the
+# caller's stdin. Output captured, not piped into grep -q (SIGPIPE).
+node_phase1_state() {
+  local out
+  out=$(vagrant ssh "$1" -c "if test -f ${PHASE1_MARKER}; then echo PHASE1_MARKER_OK; else echo PHASE1_MARKER_ABSENT; fi" </dev/null 2>/dev/null || true)
+  case "${out}" in
+    *PHASE1_MARKER_OK*) echo present ;;
+    *PHASE1_MARKER_ABSENT*) echo absent ;;
+    *) echo unreachable ;;
+  esac
+}
+
+# phase1_missing_nodes: prints "<vm> <absent|unreachable>" for every VM of the topology without a
+# readable Phase 1 marker, one per line. Empty output is the only state in which Phase 2 may start.
+# Unreachable counts as missing here (fail closed), but is never re-provisioned by the loop below.
+phase1_missing_nodes() {
+  local vm st
+  for vm in ${ALL_VMS}; do
+    st=$(node_phase1_state "${vm}")
+    [ "${st}" = present ] || echo "${vm} ${st}"
+  done
+}
+
+# phase1_missing_summary <phase1_missing_nodes output>: one line per state, because the two need
+# different action. absent = SSH answered and a Phase 1 provisioner failed (re-provisioned each attempt);
+# unreachable = SSH did not answer, so nothing was run on the node and the VM itself needs a look.
+phase1_missing_summary() {
+  local vm st absent="" unreachable=""
+  while read -r vm st; do
+    [ -n "${vm}" ] || continue
+    case "${st}" in
+      absent) absent="${absent} ${vm}" ;;
+      *) unreachable="${unreachable} ${vm}" ;;
+    esac
+  done <<<"$1"
+  [ -z "${absent}" ] || echo "absent (a Phase 1 provisioner failed; re-provisioned on each attempt):${absent}"
+  [ -z "${unreachable}" ] || echo "unreachable (SSH did not answer; NOT re-provisioned - check the VM, then re-run ./scripts/up.sh):${unreachable}"
+}
+
+# reprovision_running_vm <vm>: `vagrant provision` skips the flaky boot-time SSH setup; if it
+# fails, `vagrant reload --provision` reboots the guest, which usually clears the key-replacement race.
+reprovision_running_vm() {
+  local vm="$1"
+  recover_dpkg "${vm}"
+  if ! vagrant provision "${vm}"; then
+    echo "  ${vm}: provision failed -> vagrant reload --provision"
+    # the failed provision may itself have been killed mid-install
+    recover_dpkg "${vm}"
+    vagrant reload "${vm}" --provision || true
+  fi
+}
+
+# heal_ready_node_phase1 <vm>: for a Ready node, re-provision only when SSH answered and the marker
+# is absent. present -> nothing; unreachable -> nothing (never provision/reload on an unreadable node).
+heal_ready_node_phase1() {
+  local vm="$1"
+  case "$(node_phase1_state "${vm}")" in
+    present) ;;
+    absent)
+      echo "  ${vm}: Ready but Phase 1 marker ${PHASE1_MARKER} missing -> vagrant provision"
+      reprovision_running_vm "${vm}"
+      ;;
+    *) echo "  ${vm}: Ready but Phase 1 marker unreadable (SSH unreachable) -> not touched; Phase 2 stays blocked" ;;
+  esac
+}
+
 # nat_ip_duplicates: prints "<ip>: vm vm" for every NAT address held by more than one VM.
 # Read from vmrun rather than `vagrant ssh-config`, which reports the forwarded port and so
 # inherits the very confusion being detected.
@@ -364,6 +436,7 @@ recover_master1_ssh() {
   return 1
 }
 
+p1_missing=""
 attempt=1
 while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
   say "=== attempt ${attempt}/${MAX_ATTEMPTS} ==="
@@ -384,21 +457,19 @@ while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
   for vm in ${ALL_VMS}; do
     state=$(vm_state "${vm}")
     if grep -qx "${vm}" <<<"${ready_nodes}"; then
-      continue  # already a Ready k8s node
+      # D-1001-PHASE1-MARKER: Ready is not Phase 1 done. Cilium can turn Ready minutes after 03 timed
+      # out while Vagrant already skipped 04-addons (no nfs-csi StorageClass) and the rest; the marker is
+      # written only after every Phase 1 provisioner passed. Only a node whose SSH answered and whose
+      # marker is absent is re-provisioned (the provisioners are expected to be idempotent, not verified
+      # live); an unreachable node is left alone and is caught by the Phase 2 gate below. Bounded by
+      # MAX_ATTEMPTS: this loop runs once per attempt.
+      heal_ready_node_phase1 "${vm}"
+      continue
     fi
     case "${state}" in
       running)
-        # `vagrant provision` skips the flaky boot-time SSH setup. If it fails
-        # (VM's SSH still racing), `vagrant reload --provision` reboots the
-        # guest — a clean boot usually clears the key-replacement race.
-        recover_dpkg "${vm}"
         echo "  ${vm}: running but not Ready -> vagrant provision"
-        if ! vagrant provision "${vm}"; then
-          echo "  ${vm}: provision failed -> vagrant reload --provision"
-          # the failed provision may itself have been killed mid-install
-          recover_dpkg "${vm}"
-          vagrant reload "${vm}" --provision || true
-        fi
+        reprovision_running_vm "${vm}"
         ;;
       *)
         echo "  ${vm}: ${state:-absent} -> vagrant up"
@@ -408,9 +479,17 @@ while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
   done
 
   ready_count=$(k8s_ready_nodes | grep -c . || true)
+  p1_missing=""
   if [ "${ready_count}" = "${EXPECTED_NODES}" ]; then
     echo "All ${EXPECTED_NODES} nodes Ready."
     vagrant ssh master-1 -c "kubectl get nodes" 2>/dev/null || true
+    # D-1001-PHASE1-MARKER: never start Phase 2 on a node whose Phase 1 did not finish (measured on
+    # 2026-12-09: 07-cnpg failed 5 times on a Pending PVC because 04-addons never ran). The loop above
+    # re-provisioned those nodes; whatever still lacks the marker waits for the next attempt.
+    p1_missing=$(phase1_missing_nodes)
+  fi
+
+  if [ "${ready_count}" = "${EXPECTED_NODES}" ] && [ -z "${p1_missing}" ]; then
 
     # D7: up.sh is the single authoritative Phase 2 driver.
     # The Vagrantfile worker-3 trigger.after :up that previously launched
@@ -525,11 +604,24 @@ while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
     exit 2
   fi
 
-  say "  ${ready_count}/${EXPECTED_NODES} nodes Ready — settle ${SETTLE_DELAY}s, then retry"
+  if [ -n "${p1_missing}" ]; then
+    say "  Phase 1 marker ${PHASE1_MARKER} missing (Phase 2 blocked) — settle ${SETTLE_DELAY}s, then retry:"
+    while IFS= read -r p1_line; do say "    ${p1_line}"; done < <(phase1_missing_summary "${p1_missing}")
+  else
+    say "  ${ready_count}/${EXPECTED_NODES} nodes Ready — settle ${SETTLE_DELAY}s, then retry"
+  fi
   sleep "${SETTLE_DELAY}"
   attempt=$((attempt + 1))
 done
 
+if [ -n "${p1_missing}" ]; then
+  echo "ERROR: Phase 1 did not complete after ${MAX_ATTEMPTS} attempts; refusing to start Phase 2." >&2
+  echo "       Missing Phase 1 marker ${PHASE1_MARKER}:" >&2
+  while IFS= read -r p1_line; do echo "         ${p1_line}" >&2; done < <(phase1_missing_summary "${p1_missing}")
+  echo "       For absent nodes run: vagrant provision <vm> and read the first error." >&2
+  vagrant status >&2 || true
+  exit 1
+fi
 echo "ERROR: cluster did not reach ${EXPECTED_NODES} Ready nodes after ${MAX_ATTEMPTS} attempts." >&2
 vagrant status >&2 || true
 vagrant ssh master-1 -c "kubectl get nodes" >&2 || true

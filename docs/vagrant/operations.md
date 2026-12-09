@@ -1307,3 +1307,13 @@ vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-cluster.sh"
 
 Static R342 executes the Vagrant DSL, topology resolver, staged GitOps profile
 and Helm rendering without booting; it is not evidence of successful live startup.
+
+## 18. Phase 1 완료 마커 (D-1001-PHASE1-MARKER)
+
+노드가 Ready라는 사실은 Phase 1 provisioner가 모두 끝났다는 뜻이 아니다. 2026-12-09에 `03-cni-install.sh`의 `cilium status --wait`가 느린 이미지 pull 때문에 시간 초과로 실패했고, Cilium은 몇 분 뒤 Running이 되었다. 그 사이 Vagrant가 남은 provisioner(`04-addons.sh`, `05-nfs-quota-agent.sh`)를 건너뛰었는데도 `up.sh`는 "All 1 nodes Ready."를 출력하고 Phase 2를 시작했다. `nfs-csi` StorageClass가 없어서 `07-cnpg.sh`가 PVC Pending으로 5번 실패했다.
+
+- 마커: 각 노드의 `/var/lib/narwhal/phase1-complete`. `scripts/common/07-phase1-marker.sh clear`가 모든 역할(master-1, master-2+, worker)의 첫 Phase 1 provisioner이고 `... set`이 마지막이다(master-1은 `05-nfs-quota-agent.sh`, master-2+는 `10-dnsmasq.sh`, worker는 `10-worker-dns.sh` 뒤). Vagrant는 첫 실패에서 멈추므로 중간에 실패하면 `set`에 도달하지 못해 마커가 없다. `phase2-complete`와 같은 구조(진입 시 삭제, 끝에서 기록)이며, 마커는 게스트 디스크에 있으므로 `vagrant destroy`가 함께 지운다.
+- `up.sh`: 노드의 마커 상태는 present / absent(SSH가 응답했는데 파일 없음) / unreachable 셋으로 나뉜다. Ready여도 absent인 노드만 `vagrant provision <vm>`으로 다시 provision한다(실패하면 `vagrant reload --provision`). unreachable 노드는 일시적 SSH 끊김일 수 있으므로 provision도 reload도 하지 않지만 Phase 2 게이트에서는 누락으로 취급해 막는다(fail closed). 설정 메시지와 최종 오류는 absent(provisioner 실패, 시도마다 re-provision)와 unreachable(SSH 무응답, re-provision 안 함: VM 확인 후 `./scripts/up.sh` 재실행)를 따로 나열한다. 재시도는 기존 `MAX_ATTEMPTS` 루프(기본 6, 시도 사이 `SETTLE_DELAY`)가 한도다. 모든 노드에 마커가 있을 때만 Phase 2를 시작하고, 끝내 없으면 마커 경로와 노드 이름을 출력하고 exit 1 한다.
+- 이 변경 이전에 만든 클러스터는 마커가 없으므로 첫 `up.sh`가 모든 노드에서 Phase 1을 다시 실행하며, cilium 대기만 최대 약 11분으로 제한되며(master-1) 나머지 Phase 1 시간이 거기에 더해진다. provisioner가 멱등이라 안전하다는 것은 스크립트의 가드로부터 추정한 것이며 라이브로 검증하지 않았다. 강제로 다시 돌리고 싶으면 `vagrant ssh <vm> -c "sudo rm -f /var/lib/narwhal/phase1-complete"` 후 `./scripts/up.sh`.
+- D-1001-CILIUM-WAIT: `03-cni-install.sh`의 `cilium status --wait`는 `retry`(최대 5회, 120초 대기 + 15초 간격, 약 11분)로 감싸 콜드 이미지 pull을 견디되, Cilium이 끝내 준비되지 않으면 여전히 실패한다.
+- 고정: R476(`scripts/test/lib/check-phase1-completion-gate.py`). Kakao 경로는 Vagrant를 쓰지 않으므로 해당 없음.

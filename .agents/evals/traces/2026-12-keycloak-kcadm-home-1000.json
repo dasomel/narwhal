@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-keycloak-kcadm-home-1000-20261210",
+  "task": "Give kcadm.sh a writable config dir under the read-only Keycloak root filesystem (emptyDir keycloak-cli at /opt/keycloak/.keycloak) in 11-keycloak.sh and keycloak-cr.yaml, make 11-1 kc_login keep kcadm's last error line without the password, and extend R438/R321 (Refs #1000, D-1000-KCADM-HOME). Nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-keycloak-kcadm-home-1000.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "gitops/charts/narwhal-platform/templates/keycloak-cr.yaml",
+      "scripts/cluster/11-1-keycloak-admin.sh",
+      "scripts/cluster/11-keycloak.sh",
+      "scripts/test/lib/check-keycloak-permanent-admin.py",
+      "scripts/test/lib/check-keycloak-readonly-rootfs.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added the keycloak-cli emptyDir volume and mount to the keycloak container pod template in 11-keycloak.sh and keycloak-cr.yaml, rewrote kc_login in 11-1, extended R438 (check-keycloak-readonly-rootfs.py) and R321 (check-keycloak-permanent-admin.py), plus lessons-log row and both changelogs. Left untouched: 11-2, 11-3, 13-2, validate-keycloak-clients.sh, verify-cluster.sh (they exec into the same keycloak container, so they share the mount and HOME), t2/keycloak.sh (its own docker container, not the read-only pod), the other kcadm --password argv logins (out of scope per the 11-1 header), live clusters and ArgoCD."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Root cause from the issue and the other session's live run: kcadm.sh config credentials writes HOME/.keycloak/kcadm.config with HOME=/opt/keycloak, which #880 made read-only, so every login failed with Failed to create config file and 11-1 reported only that no admin credential logs in. Live evidence from the other session: ArgoCD reverted a script-only mount to the GitOps template after Phase 2, so keycloak-cr.yaml must carry it too (R438 parity enforces both copies) and verify-cluster.sh kcadm() (kubectl exec -c keycloak, same container) failed with the same root cause. Not reproduced here (no cluster touched); the live fix with only this mount completed Phase 2 on attempt 1 per the issue."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Both pod templates mount a 1Mi emptyDir at /opt/keycloak/.keycloak. kc_login now captures kcadm/kubectl stderr, prints the last line to stderr with the password string redacted, and returns kcadm's exit code unchanged (password still travels via stdin into KC_CLI_PASSWORD, never argv)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R438 (39 mutations) and R321 (28 mutations, kc_login stub-run).",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-keycloak-readonly-rootfs.py --mutation-verify -> rc 0, 39 mutations caught",
+        "test:python3 scripts/test/lib/check-keycloak-permanent-admin.py --mutation-verify -> rc 0, 28 mutations caught"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Fix and static/stub tests within scope. Not covered: a live cluster run (GitOps change only, ArgoCD rolls the Keycloak pod on sync) and the full make test (run by the orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope pending independent review."
+    }
+  ]
+}

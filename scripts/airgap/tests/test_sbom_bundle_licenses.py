@@ -415,6 +415,58 @@ class BundleDigestRecomputationTests(unittest.TestCase):
         self.assertEqual(verify(self.bundle).returncode, 0)
 
 
+class ManifestsInventoryTests(unittest.TestCase):
+    """narwhal#953: a bundle with a real manifests/ file is inventoried by build_sbom and gated by the verifier."""
+    NAME = "metrics-server.yaml"
+    BODY = b"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: real\n"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.bundle = make_bundle(pathlib.Path(self._tmp.name))
+        (self.bundle / "manifests").mkdir()
+        self.path = self.bundle / "manifests" / self.NAME
+        self.path.write_bytes(self.BODY)
+        self.assertEqual(build(self.bundle).returncode, 0)
+
+    def _cdx(self):
+        return json.loads((self.bundle / "sbom.cdx.json").read_text())
+
+    def test_real_manifest_file_becomes_a_hashed_file_component_and_passes_the_gate(self):
+        digest = hashlib.sha256(self.BODY).hexdigest()
+        comps = [c for c in self._cdx()["components"] if c.get("name") == self.NAME]
+        self.assertEqual(len(comps), 1)
+        comp = comps[0]
+        self.assertEqual(comp["type"], "file")
+        self.assertEqual(comp["version"], "unversioned")
+        self.assertEqual(comp["purl"], f"pkg:generic/narwhal-airgap/{self.NAME}?subdir=manifests&sha256={digest}")
+        self.assertEqual(comp["hashes"], [{"alg": "SHA-256", "content": digest}])
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_manifest_changed_after_the_sbom_was_written_is_rejected(self):
+        self.path.write_bytes(self.BODY + b"# tampered\n")
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("does not match the file on disk", res.stderr)
+        self.assertIn(f"manifests/{self.NAME}", res.stderr)
+
+    def test_manifest_missing_from_the_sbom_is_rejected(self):
+        doc = self._cdx()
+        doc["components"] = [c for c in doc["components"] if c.get("name") != self.NAME]
+        (self.bundle / "sbom.cdx.json").write_text(json.dumps(doc))
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn(f"manifests/{self.NAME} missing from SBOM", res.stderr)
+
+    def test_manifest_deleted_after_the_sbom_was_written_is_rejected(self):
+        self.path.unlink()
+        res = verify(self.bundle)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("has no matching file in the bundle", res.stderr)
+        self.assertIn(self.NAME, res.stderr)
+
+
 class VerifierMutationTests(unittest.TestCase):
     """Each fail-closed check is load-bearing: disabling just that line makes its error disappear."""
 

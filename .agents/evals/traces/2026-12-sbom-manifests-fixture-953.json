@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-sbom-manifests-fixture-953-20261209",
+  "task": "Add a positive bundle fixture with a real manifests/ file to the SBOM gate tests and the paired negatives (Refs #953). Test-only; no gate behaviour changed. Nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-sbom-manifests-fixture-953.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "scripts/airgap/tests/test_sbom_bundle_licenses.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added ManifestsInventoryTests to scripts/airgap/tests/test_sbom_bundle_licenses.py plus docs and log. Left untouched: build_sbom.py, verify-sbom-evidence.py, check-bundle-chart-preflight.sh (its empty manifests/ files feed check-bundle.sh, not the SBOM), live clusters."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "make_bundle() in the SBOM tests creates charts, bin and apt but no manifests/, so the builder path file_components(bundle, 'manifests', 'file'), the per-file sha256/purl and the SBOM-to-disk check never ran against a real manifests file (the verifier disk walk was already covered by the late.yaml test). Reading both showed the gate already recomputes the manifest hash and checks both directions."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Closed the test gap: ManifestsInventoryTests builds a bundle with a real manifests/ file and asserts the component (type file, version unversioned, pkg:generic purl with subdir=manifests and sha256, hash) and a passing gate. The gate itself was already correct, so no production code changed."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "ManifestsInventoryTests (4), scripts/airgap/tests suite, make validate.",
+      "evidence": [
+        "test:python3 -m unittest test_sbom_bundle_licenses.ManifestsInventoryTests -> 4 passed",
+        "test:with the manifests inventory line removed from build_sbom.py 3 of 4 tests fail (changed, deleted, positive); the missing-from-SBOM test still passes; the line was restored and git diff of build_sbom.py is empty"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Test coverage added within scope. Not covered: full make test (run by the orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within scope pending independent review."
+    }
+  ]
+}

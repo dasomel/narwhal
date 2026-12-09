@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-tenant-contract-gate-145-20261209",
+  "task": "Add a static gate (R474, scripts/test/lib/check-tenant-namespace-contract.py) that validates gitops/resources/tenants/** against the contract the portal generator emits, so a merged tenant file cannot create cluster-scoped privilege under AppProject platform (#145, D-145-TENANT-CONTRACT); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-tenant-contract-gate-145.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "gitops/resources/tenants/README.md",
+      "scripts/test/lib/check-tenant-namespace-contract.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Added a read-only static check, its R474 registration and the tenants README contract section. Read only: portal/src/lib/gitea.ts, portal/src/app/api/namespaces/route.ts, the tenants Application template, gitops/resources and narwhal-apps templates. Left untouched: the tenants Application and AppProject (moving it to the tenants project is a privilege change and an owner decision), the portal, the live cluster."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before this change the tenants Application synced resources/tenants/** under AppProject platform, whose clusterResourceWhitelist includes ClusterRole, ClusterRoleBinding, Namespace and webhook configurations, and no check looked at tenant files; only PR review could stop a ClusterRoleBinding in one. The directory holds only README.md."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The check extracts the tenantManifest() template literal and tenantPath() from portal/src/lib/gitea.ts and renders it as the fixture, so generator drift fails the gate. It enforces the three kinds the portal emits (Namespace, RoleBinding, ResourceQuota; the README listed the same), one dev-* Namespace per file named like the file, team directory equal to the narwhal.io/team label, the exact developer-workload-admin RoleBinding to Group oidc:<team>, a ResourceQuota, exact apiVersion per kind, Namespace label allow-list (generator + otlp-ingest + PSA enforce baseline/restricted), duplicate YAML keys, symlinks, field and annotation allowlists, best-effort reserved (derived from the repo plus cilium-secrets/nfs-quota-agent) and duplicate namespaces, stray files, and that the tenants Application still scans resources/tenants with recurse."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R474 positive run, generator fixture, and mutation harness.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-tenant-namespace-contract.py -> PASS rc 0 (real tree checked first, then the generator fixture)",
+        "test:python3 scripts/test/lib/check-tenant-namespace-contract.py --mutation-verify -> PASS: 48 mutations rejected for their specific reason, positive controls (PSA restricted, otlp-ingest label, second team) accepted",
+        "test:bash -n scripts/test/regression-check-kakao.sh -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static contract gate for tenant files is complete and verified offline. Not covered: runtime tenant isolation conformance, the platform AppProject whitelist itself, and a live sync of a tenant file."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the first-slice scope; #145 stays open."
+    }
+  ]
+}

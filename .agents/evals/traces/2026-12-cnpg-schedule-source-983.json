@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cnpg-schedule-source-983-20261209",
+  "task": "Remove the never-applied gitops/resources/cnpg-backup.yaml (ScheduledBackup narwhal-db-daily), make docs and checks describe the real schedule narwhal-db-backup from 07-cnpg.sh, and guard against a backup manifest hiding in the ownership EXCLUSIONS (#983, D-983-SCHEDULE-SOURCE, D-983-BACKUP-OWNER); nothing applied live.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cnpg-schedule-source-983.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "README-ko.md",
+      "README.md",
+      "docs/common/architecture.md",
+      "docs/common/database.md",
+      "docs/common/lessons-log.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/runbooks/seaweedfs-s3-auth.md",
+      "gitops/resources/cnpg-backup.yaml",
+      "scripts/test/lib/check-gitops-resource-ownership.py",
+      "scripts/test/lib/check-storage-protection-policy.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Deleted cnpg-backup.yaml; repointed check-storage-protection-policy.py, storage-protection-policy.md, seaweedfs-s3-auth.md, database.md, architecture.md and both READMEs to 07-cnpg.sh narwhal-db-backup; added the ScheduledBackup/Backup-in-EXCLUSIONS guard and corrected the narwhal-db.yaml exclusion reason. Left untouched: 07-cnpg.sh, narwhal-db.yaml, live cluster, docs/archive, historical traces, the S3 bucket name cnpg-backup, the other EXCLUSIONS reasons (still unverified prose), moving the schedule under Argo ownership."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured by the research lane (read-only, vagrant-narwhal 2026-12-09, not re-run here): none of 61 Applications includes cnpg-backup.yaml, 14-gitops-bootstrap.sh:480-481 applies only narwhal-db.yaml, the only live ScheduledBackup is narwhal-db-backup (0 0 2 * * *, no target). Re-checked in this lane by git/grep on the tree: the old exclusion reason named a nonexistent owner, and the new guard flags the origin/main cnpg-backup.yaml when listed in EXCLUSIONS."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Option B: single source is 07-cnpg.sh. The storage-protection check now pins name narwhal-db-backup, cluster narwhal-db and the 6-field schedule in 07-cnpg.sh (mutation 15 renames it, 15b keeps the 5-field case). check-gitops-resource-ownership.py excluded_backups() fails when a ScheduledBackup/Backup manifest is in EXCLUSIONS, with a mutation probe. Review fixes (fix lane): the storage-protection check now also fails when any gitops/ manifest declares a ScheduledBackup for narwhal-db (mutation 15e), reads only the 07-cnpg.sh heredoc applied by kubectl (mutations 15c cluster name, 15d kind removed, 15d2 not applied), and the ownership guard also catches a trailing comment and indented/List kinds (old regex missed all three, probe-first); the policy doc now says method comes from the ScheduledBackup CRD default and target follows Cluster spec.backup.target (live prefer-standby = Cluster CRD default)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Changed checks normal and mutation runs plus lint, validate and docs checks.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-gitops-resource-ownership.py normal and --mutation-verify -> rc 0 (fix lane; added commented and kind: List probes)",
+        "test:python3 scripts/test/lib/check-storage-protection-policy.py -> rc 0, --mutation-verify -> rc 0, 28 mutations rejected incl. 15c/15d/15d2/15e (fix lane)",
+        "test:python3 scripts/test/lib/check-cnpg-monitoring-alerts.py -> rc 0, 34 promtool cases (fix lane)",
+        "test:make validate -> rc 0 (fix lane)",
+        "test:make lint -> shellcheck clean, yamllint 29 findings, same as base (deleted cnpg-backup.yaml had 0 findings; none added) (fix lane)",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0, no violations on changed lines (fix lane)",
+        "probe:kubectl --context vagrant-narwhal GET (fix lane): ScheduledBackup CRD spec.method default barmanObjectStore, target has no default (falls back to cluster.spec.backup.target); Cluster CRD spec.backup.target default prefer-standby; live Cluster narwhal-db backup.target prefer-standby (not declared in narwhal-db.yaml); live ScheduledBackup narwhal-db-backup method barmanObjectStore, schedule 0 0 2 * * *"
+      ],
+      "summary": null
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Dead manifest removed and docs and checks agree with 07-cnpg.sh. Not covered: live cluster (unchanged), Argo ownership of the schedule, auditing the other EXCLUSIONS reasons."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within lane scope; #10 follow-up open."
+    }
+  ]
+}

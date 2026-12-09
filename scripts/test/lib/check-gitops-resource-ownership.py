@@ -14,11 +14,10 @@ TEMPLATES = ROOT / "gitops/charts/narwhal-apps/templates"
 # sources rather than per-file directory.include.
 EXCLUSIONS = {
     "alertmanager-config.yaml": "prometheus-stack renders config from chart values",
-    "cnpg-backup.yaml": "narwhal-db Application owns the CNPG backup configuration",
     "gitea-db.yaml": "gitea Application installs the database bootstrap Job",
     "harbor-db.yaml": "harbor Application installs the database bootstrap Job",
     "metallb-config.yaml": "metallb Application installs address pools and advertisements",
-    "narwhal-db.yaml": "narwhal-db Application installs the CNPG cluster and services",
+    "narwhal-db.yaml": "14-gitops-bootstrap.sh kubectl-applies the CNPG cluster and services (no Application owns it)",
     "narwhal-portal-policy.yaml": "narwhal-platform renders the portal policy",
 }
 
@@ -41,6 +40,17 @@ def uncovered(template_dir):
             if path.name not in owned and path.name not in EXCLUSIONS]
 
 
+def excluded_backups(resources_dir, exclusions):
+    # D-983-BACKUP-OWNER: an exclusion reason is prose and cannot be verified, which hid a never-applied
+    # ScheduledBackup for 10 months (#983). Backup kinds must have a real Application include; escape
+    # hatch: apply the schedule from a script and delete the manifest (07-cnpg.sh narwhal-db-backup).
+    # Line-anchored with optional indent and trailing comment so `kind: ScheduledBackup  # x` and items
+    # inside `kind: List` do not slip past.
+    pattern = re.compile(r"^\s*(?:-\s+)?kind:\s*[\"']?(?:ScheduledBackup|Backup)[\"']?\s*(?:#.*)?$", re.MULTILINE)
+    return [name for name in sorted(exclusions)
+            if (resources_dir / name).is_file() and pattern.search((resources_dir / name).read_text())]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation-verify", action="store_true")
@@ -52,6 +62,9 @@ def main():
     missing = uncovered(TEMPLATES)
     if missing:
         raise SystemExit(f"resources lack an Application owner: {', '.join(missing)}")
+    backups = excluded_backups(RESOURCES, EXCLUSIONS)
+    if backups:
+        raise SystemExit(f"backup-kind resources are excluded from Application ownership: {', '.join(backups)}")
     if args.mutation_verify:
         with tempfile.TemporaryDirectory() as tmp:
             copied = Path(tmp) / "templates"
@@ -67,6 +80,20 @@ def main():
             (copied / "dev-namespace.yaml").unlink()
             if "dev-namespace.yaml" not in uncovered(copied):
                 raise SystemExit("removing the dev Application was not detected")
+            probe_dir = Path(tmp) / "resources"
+            probe_dir.mkdir()
+            (probe_dir / "sched.yaml").write_text("apiVersion: postgresql.cnpg.io/v1\nkind: ScheduledBackup\n")
+            (probe_dir / "other.yaml").write_text("kind: ConfigMap\n")
+            if excluded_backups(probe_dir, {"sched.yaml": "x", "other.yaml": "y"}) != ["sched.yaml"]:
+                raise SystemExit("an excluded ScheduledBackup manifest was not detected")
+            (probe_dir / "commented.yaml").write_text("kind: ScheduledBackup  # not applied\n")
+            (probe_dir / "listed.yaml").write_text("apiVersion: v1\nkind: List\nitems:\n  - apiVersion: postgresql.cnpg.io/v1\n    kind: ScheduledBackup\n")
+            if excluded_backups(probe_dir, {"commented.yaml": "x"}) != ["commented.yaml"]:
+                raise SystemExit("a ScheduledBackup with a trailing comment was not detected")
+            if excluded_backups(probe_dir, {"listed.yaml": "x"}) != ["listed.yaml"]:
+                raise SystemExit("a ScheduledBackup inside a kind: List was not detected")
+            if excluded_backups(probe_dir, {"other.yaml": "y"}):
+                raise SystemExit("a non-backup exclusion was flagged")
             (copied / "grafana-datasources.yaml").unlink()
             if "grafana-datasources.yaml" not in uncovered(copied):
                 raise SystemExit("removing the grafana-datasources Application was not detected")

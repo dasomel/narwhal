@@ -380,7 +380,6 @@ gitops/
 │   │   └── templates/            #   apisix-infra/-routes, keycloak-cr, narwhal-portal-k8s, ...
 │   └── kubernetes-dashboard/     # vendored (upstream Helm index 404s)
 └── resources/                    # raw manifests referenced by the Applications
-    ├── cnpg-backup.yaml
     ├── gitea-db.yaml
     ├── harbor-db.yaml
     ├── kisa-compliance.yaml

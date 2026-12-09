@@ -3801,7 +3801,7 @@ PYEOF'
     python3 scripts/test/lib/check-admission-webhook-alerts.py --mutation-verify
 
   # R474 (#145, D-145-TENANT-CONTRACT): every file under gitops/resources/tenants/** must match the contract the portal generator (portal/src/lib/gitea.ts tenantManifest/tenantPath, route.ts dev- prefix) emits, because the tenants Application syncs it under AppProject platform, whose cluster-scoped whitelist would otherwise accept a ClusterRoleBinding from a merged tenant file.
-  check R474 "Tenant namespace contract: only Namespace + RoleBinding(developer-workload-admin to oidc:<team>) + ResourceQuota, one dev-* Namespace per file in the path team directory, no foreign-namespace object, exact apiVersion per kind, Namespace labels allow-listed (generator + otlp-ingest + PSA enforce baseline|restricted), no duplicate YAML keys, no duplicate or listed reserved namespace, no stray files or symlinks, tenants Application path/recurse pinned; the portal generator output passes and 48 mutations are rejected for their specific reason (#145)" \
+  check R474 "Tenant namespace contract: only Namespace + RoleBinding(developer-workload-admin to oidc:<team>) + ResourceQuota, one dev-* Namespace per file in the path team directory, no foreign-namespace object, exact apiVersion per kind, Namespace labels allow-listed (generator + otlp-ingest + PSA enforce baseline|restricted), no duplicate YAML keys, no duplicate or listed reserved namespace, no stray files or symlinks, tenants Application path/recurse pinned; the portal generator output passes and 50 mutations are rejected for their specific reason (#145, #991)" \
     python3 scripts/test/lib/check-tenant-namespace-contract.py --mutation-verify
 }
 

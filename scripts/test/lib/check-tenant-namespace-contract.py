@@ -47,6 +47,7 @@ TENANTS_DIR = ROOT / "gitops/resources/tenants"
 APP_FILE = ROOT / "gitops/charts/narwhal-apps/templates/tenants.yaml"
 GENERATOR = ROOT / "portal/src/lib/gitea.ts"
 ROUTE = ROOT / "portal/src/app/api/namespaces/route.ts"
+TENANT_IDS = ROOT / "portal/src/lib/tenant-ids.ts"
 APPS_TEMPLATES = ROOT / "gitops/charts/narwhal-apps/templates"
 RESOURCES = ROOT / "gitops/resources"
 
@@ -67,7 +68,8 @@ PSA_OK = {"baseline", "restricted"}
 NS_LABELS = {TEAM_LABEL, "app.kubernetes.io/managed-by", "istio.io/dataplane-mode",
              "narwhal.io/otlp-ingest", PSA_ENFORCE}
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-TEAM_RE = re.compile(r"^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$")
+# same rule as portal/src/lib/tenant-ids.ts isValidTeamId (D-991-TEAM-ID)
+TEAM_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
 RESERVED_PREFIXES = ("kube-",)
 # created outside GitOps Namespace objects (live namespaces cilium-secrets, nfs-quota-agent)
 RESERVED_EXTRA = {"default", "cilium-secrets", "nfs-quota-agent"}
@@ -95,14 +97,18 @@ def read(path: Path) -> str:
 
 
 def render_generator(gen_text: str) -> tuple[str, str]:
-    """Return (tenantManifest output for team-a/dev-alpha, tenantPath template)."""
-    m = re.search(r"export function tenantManifest\([^)]*\): string \{\s*return `(.*?)`\s*\}", gen_text, re.S)
+    """Return (tenantManifest output for team-a/dev-alpha, tenantPath template).
+
+    Both extractions anchor on the function declaration and the first template literal after
+    `return`, so statements before `return` (validation, requester flattening) are allowed but a
+    generator that stops returning a template literal fails loudly."""
+    m = re.search(r"export function tenantManifest\([^)]*\): string \{(?:(?!\nexport ).)*?\n  return `(.*?)`\n\}", gen_text, re.S)
     assert m, "portal tenantManifest() template literal not found in portal/src/lib/gitea.ts"
     body = m.group(1)
-    for var, val in (("requestedBy", "alice@example.com"), ("namespace", "dev-alpha"), ("team", "team-a")):
+    for var, val in (("requester", "alice@example.com"), ("namespace", "dev-alpha"), ("team", "team-a")):
         body = body.replace("${" + var + "}", val)
     assert "${" not in body, "tenantManifest() uses an interpolation this gate does not know"
-    p = re.search(r"export const tenantPath = .*?=>\s*`([^`]*)`", gen_text, re.S)
+    p = re.search(r"export function tenantPath\([^)]*\): string \{(?:(?!\nexport ).)*?\n  return `([^`]*)`\n\}", gen_text, re.S)
     assert p, "portal tenantPath() not found in portal/src/lib/gitea.ts"
     return body, p.group(1)
 
@@ -133,7 +139,7 @@ def check_application(app_text: str, route_text: str, gen_path_tpl: str) -> list
         errs.append("tenants Application must keep directory.recurse: true (the gate assumes <team>/<ns>.yaml is applied)")
     if not gen_path_tpl.startswith(scanned + "/"):
         errs.append(f"portal tenantPath {gen_path_tpl!r} is outside the scanned {scanned!r}")
-    if 'startsWith("dev-")' not in route_text:
+    if "hasTenantNamespacePrefix(" not in route_text or 'startsWith("dev-")' not in read(TENANT_IDS):
         errs.append("portal namespaces route no longer enforces the dev- prefix this gate assumes")
     return errs
 
@@ -278,7 +284,9 @@ def mutations(fixture: str) -> list[tuple[str, dict[str, str], str]]:
     add("webhook added", "apiVersion: admissionregistration.k8s.io/v1\nkind: ValidatingWebhookConfiguration\nmetadata:\n  name: x\n", "kind ValidatingWebhookConfiguration not allowed")
     add("NetworkPolicy added (portal does not emit)", "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: x\n  namespace: dev-alpha\n", "kind NetworkPolicy not allowed")
     add("second Namespace added", "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: dev-other\n  labels:\n    narwhal.io/team: team-a\n", "exactly one Namespace")
-    one("team label differs from path", "narwhal.io/team: team-a\n    app.kubernetes.io/managed-by: narwhal-gitops\n    istio.io/dataplane-mode", "narwhal.io/team: team-b\n    app.kubernetes.io/managed-by: narwhal-gitops\n    istio.io/dataplane-mode", "does not match narwhal.io/team")
+    one("team label differs from path", "narwhal.io/team: \"team-a\"\n    app.kubernetes.io/managed-by: narwhal-gitops\n    istio.io/dataplane-mode", "narwhal.io/team: \"team-b\"\n    app.kubernetes.io/managed-by: narwhal-gitops\n    istio.io/dataplane-mode", "does not match narwhal.io/team")
+    out.append(("team dir and label both -x", {"-x/dev-alpha.yaml": fixture.replace("team-a", "-x")}, "label narwhal.io/team missing or invalid"))
+    one("team label unquoted true (YAML bool)", 'narwhal.io/team: "team-a"\n    app.kubernetes.io/managed-by: narwhal-gitops\n    istio.io/dataplane-mode', "narwhal.io/team: true\n    app.kubernetes.io/managed-by: narwhal-gitops\n    istio.io/dataplane-mode", "label narwhal.io/team missing or invalid")
     out.append(("file under another team directory", {"team-b/dev-alpha.yaml": fixture}, "does not match narwhal.io/team"))
     out.append(("file name differs from namespace", {"team-a/dev-beta.yaml": fixture}, "does not match file name"))
     one("quota in foreign namespace", "name: dev-alpha-quota\n  namespace: dev-alpha", "name: dev-alpha-quota\n  namespace: kube-system", "namespace 'kube-system' is not dev-alpha")

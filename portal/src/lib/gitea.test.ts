@@ -4,6 +4,7 @@ vi.mock("./valkey", () => ({
 }))
 
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
+import yaml from "js-yaml"
 import { cacheGet, cacheSet } from "./valkey"
 import {
   tenantManifest,
@@ -26,11 +27,82 @@ describe("tenantPath", () => {
     expect(tenantPath("team-a", "dev-alpha")).toBe("resources/tenants/team-a/dev-alpha.yaml"))
 })
 
+// #991: the sinks fail closed — a team/namespace that could leave resources/tenants/ or
+// inject YAML must throw, whatever the caller validated. Expected values come from the
+// identifier rules (team: [A-Za-z0-9_-]{1,63}; namespace: RFC 1123 label), not the code.
+describe("tenantPath / tenantManifest reject unsafe identifiers (#991)", () => {
+  const badTeams = [
+    ["traversal", "../x"],
+    ["slash", "a/b"],
+    ["newline", "team-a\nkind: ClusterRole"],
+    ["yaml injection", "a: b"],
+    ["empty", ""],
+    ["unicode", "팀-a"],
+    ["65 chars", "a".repeat(65)],
+    ["64 chars", "a".repeat(64)],
+    ["leading dash", "-x"],
+    ["trailing dash", "x-"],
+    ["leading underscore", "_x"],
+    ["lone underscore", "_"],
+    ["dot", "a.b"],
+  ] as const
+  // The route's dev- rule applies at the sink too: null/true/1e3 are valid DNS labels but never self-service names.
+  it.each(["null", "true", "1e3", "default"])("rejects non-dev- namespace: %s", (ns) => {
+    expect(() => tenantPath("team-a", ns)).toThrow("Invalid namespace name")
+    expect(() => tenantManifest(ns, "team-a", "alice")).toThrow("Invalid namespace name")
+  })
+  it("accepts a dev- namespace", () => {
+    expect(tenantPath("team-a", "dev-x")).toBe("resources/tenants/team-a/dev-x.yaml")
+    expect(() => tenantManifest("dev-x", "team-a", "alice")).not.toThrow()
+  })
+
+  it.each(badTeams)("rejects team: %s", (_n, team) => {
+    expect(() => tenantPath(team, "dev-alpha")).toThrow("Invalid team name")
+    expect(() => tenantManifest("dev-alpha", team, "alice")).toThrow("Invalid team name")
+  })
+
+  it.each([["traversal", "../dev-x"], ["uppercase", "Dev-a"], ["newline", "dev-a\nx"], ["empty", ""], ["64 chars", "a".repeat(64)], ["trailing dash", "dev-"]])(
+    "rejects namespace: %s",
+    (_n, ns) => {
+      expect(() => tenantPath("team-a", ns)).toThrow("Invalid namespace name")
+      expect(() => tenantManifest(ns, "team-a", "alice")).toThrow("Invalid namespace name")
+    },
+  )
+
+  it.each([["single char", "a"], ["inner dash/underscore", "a-b_c"], ["digits", "123"]])("accepts team: %s", (_n, team) => {
+    expect(tenantPath(team, "dev-alpha")).toBe(`resources/tenants/${team}/dev-alpha.yaml`)
+  })
+
+  it("accepts a 63-character team and keeps the path inside resources/tenants/", () => {
+    const team = "a".repeat(63)
+    expect(tenantPath(team, "dev-alpha")).toBe(`resources/tenants/${team}/dev-alpha.yaml`)
+  })
+
+  // YAML scalars must stay strings: the label value and the group subject are parsed back.
+  it.each(["true", "123", "null", "0x1F", "on", "yes", "1e3"])("keeps team %s a string in every generated field", (team) => {
+    const docs = yaml.loadAll(tenantManifest("dev-alpha", team, "alice")) as Array<{ metadata: { labels: Record<string, unknown> }; subjects: Array<{ name: string }> }>
+    expect(docs[0].metadata.labels["narwhal.io/team"]).toBe(team)
+    expect(docs[1].metadata.labels["narwhal.io/team"]).toBe(team)
+    expect(docs[1].subjects[0].name).toBe(`oidc:${team}`)
+  })
+
+  it("strips Unicode format characters from requestedBy", () => {
+    const m = tenantManifest("dev-alpha", "team-a", "a\uFEFFb\u200Ec\u200Fd\u202Ee")
+    expect(m.split("\n")[0]).toBe("# Requested through the Narwhal portal by a b c d e.")
+  })
+
+  it("flattens control characters in requestedBy so it cannot leave the YAML comment", () => {
+    const m = tenantManifest("dev-alpha", "team-a", "eve\nkind: ClusterRoleBinding\r\nx")
+    expect(m.split("\n")[0]).toBe("# Requested through the Narwhal portal by eve kind: ClusterRoleBinding  x.")
+    expect(m).not.toMatch(/^kind: ClusterRoleBinding/m)
+  })
+})
+
 describe("tenantManifest", () => {
   const m = tenantManifest("dev-alpha", "team-a", "alice@example.com")
 
   it("labels the namespace with the owning team", () =>
-    expect(m).toContain("narwhal.io/team: team-a"))
+    expect(m).toContain('narwhal.io/team: "team-a"'))
 
   // Without this the team can see the namespace and change nothing in it: the
   // cluster-wide `developer` role is read-only by design (narwhal 7551c21).
@@ -148,6 +220,15 @@ describe("gitea credential handling", () => {
         requestedBy: "alice",
       })
     ).rejects.toBeInstanceOf(GiteaCredentialError)
+  })
+
+  it("renders requestedBy in the PR body as inline code with backticks and control chars stripped", async () => {
+    process.env.GITEA_TOKEN = "some-token"
+    const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+    mockFetch.mockResolvedValueOnce(ok({})).mockResolvedValueOnce(ok({ number: 1, html_url: "https://git/pr/1" }))
+    await requestTenantNamespace({ namespace: "dev-alpha", team: "team-a", requestedBy: "[x](http://evil) @admin `\n**b**" })
+    const prBody = JSON.parse(mockFetch.mock.calls[1][1].body).body as string
+    expect(prBody.split("\n")[0]).toBe("Requested by `[x](http://evil) @admin   **b**` for team `team-a`.")
   })
 
   it("returns null on 401 for getCommitTimestamp (read helper stays non-throwing) and logs it distinctly", async () => {

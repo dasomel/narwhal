@@ -20,7 +20,7 @@ has two very different delivery modes and only one of them redistributes.
   it, so those components arrive under their own terms with no obligation
   passing through this repository.
 
-  THE AIR-GAP BUNDLE redistributes all of it. scripts/airgap/ assembles ~104
+  THE AIR-GAP BUNDLE redistributes all of it. scripts/airgap/ assembles ~110
   container images, ~27 Helm charts, OS packages and binaries into a single
   directory that is carried across the gap and handed over as one artifact. That
   is distribution, and every component's license applies to whoever hands over

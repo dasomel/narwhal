@@ -1,119 +1,136 @@
-# APISIX 업그레이드 순서와 롤백 기준
+# APISIX Upgrade Sequence and Rollback Criteria
 
-이 문서는 narwhal#46의 APISIX 구성요소 한정 실행 설계다. 자동 오케스트레이터나
-실클러스터에서 검증된 무중단 절차를 뜻하지 않는다. 현재 선언 상태로는 APISIX의
-최소중단 업그레이드를 승인할 수 없다. 특히 `apisix-etcd`는 단일 replica와
-`emptyDir`를 사용하고, 재생성 후 라우팅 설정 재동기화가 멈출 수 있다
+English | [한국어](apisix-upgrade-sequence-ko.md)
+
+This document is the execution design for narwhal#46, limited to the APISIX components. It
+does not mean an automated orchestrator or a zero-downtime procedure verified on a real
+cluster. With the current declared state, a minimal-disruption upgrade of APISIX cannot be
+approved. In particular, `apisix-etcd` uses a single replica and `emptyDir`, and routing
+configuration resynchronization can stall after it is recreated
 ([`apisix-infra.yaml`](../../gitops/charts/narwhal-platform/templates/apisix-infra.yaml),
 [`apisix-etcd-recovery.md`](apisix-etcd-recovery.md)).
 
-## 적용 범위와 실제 의존 순서
+## Scope and actual dependency order
 
-APISIX는 chart `2.13.0`으로 설치되며, 현재 값은 앱 `3.15.0`과 Ingress Controller
-`1.8.0`을 사용한다. APISIX는 `apisix-etcd.platform-system.svc.cluster.local:2379`의
-etcd를 설정 저장소로 사용하고, Controller는 `ApisixRoute` CRD를 감시한다
+APISIX is installed with chart `2.13.0`, and the current values use app `3.15.0` and Ingress
+Controller `1.8.0`. APISIX uses the etcd at `apisix-etcd.platform-system.svc.cluster.local:2379`
+as its configuration store, and the Controller watches the `ApisixRoute` CRD
 ([`apisix.yaml`](../../gitops/charts/narwhal-apps/templates/apisix.yaml),
-[`VERSIONS.md`](../../VERSIONS.md)). 게이트웨이는 wildcard TLS Secret과
-`ApisixTls` 리소스도 사용한다 (`apisix-infra.yaml`).
+[`VERSIONS.md`](../../VERSIONS.md)). The gateway also uses a wildcard TLS Secret and
+`ApisixTls` resources (`apisix-infra.yaml`).
 
-업그레이드 의존 순서는 다음과 같다. 같은 단계 안에서도 앞 단계의 게이트가
-통과하기 전에는 다음 단계를 시작하지 않는다.
+The upgrade dependency order is as follows. Even within the same step, do not start the
+next step before the gate of the previous step passes.
 
-| 순서 | 구성요소 | 진행 조건 및 결정 |
+| Order | Component | Conditions to proceed and decision |
 |---|---|---|
-| 0 | Kubernetes/Cilium, cert-manager, 클러스터 DNS | API 접근, Pod 네트워크, `narwhal-wildcard-tls` Secret 및 `narwhal-ca-issuer`가 정상이어야 한다. 상세 플랫폼 순서는 [`upgrade-orchestration.md`](upgrade-orchestration.md)를 따른다. |
-| 1 | `apisix-etcd` | 현재는 업그레이드/재시작 금지. 진행하려면 별도 변경으로 지속 저장소와 검증된 snapshot/restore가 마련되고, 빈-prefix 복구 위험이 제거되어야 한다. 단일 멤버 etcd를 다중 멤버로 단순 scale 변경하지 않는다. |
-| 2 | APISIX chart의 gateway 및 Ingress Controller | 변경된 chart/app/controller 버전 조합을 사전 호환성 검토한 뒤 한 번에 한 업그레이드만 수행한다. Controller `1.8.0`은 `VERSIONS.md`에서 동결 대상으로 지정되어 있으므로, 이를 변경할 경우 v2 전환을 포함한 별도 migration 설계가 선행되어야 한다. |
-| 3 | 라우트와 TLS 사용자 트래픽 | `narwhal-platform`의 `ApisixRoute`, `ApisixUpstream`, `ApisixTls` 동기화 및 실제 대표 경로 검증이 통과해야 작업을 닫는다. 해당 리소스는 [`apisix-routes.yaml`](../../gitops/charts/narwhal-platform/templates/apisix-routes.yaml)과 `apisix-infra.yaml`이 관리한다. |
+| 0 | Kubernetes/Cilium, cert-manager, cluster DNS | API access, the Pod network, the `narwhal-wildcard-tls` Secret and `narwhal-ca-issuer` must be healthy. The detailed platform order follows [`upgrade-orchestration.md`](upgrade-orchestration.md). |
+| 1 | `apisix-etcd` | Upgrade/restart is currently forbidden. To proceed, a separate change must provide persistent storage and a verified snapshot/restore, and the empty-prefix recovery risk must be removed. Do not simply scale a single-member etcd to multiple members. |
+| 2 | Gateway and Ingress Controller of the APISIX chart | Review the compatibility of the changed chart/app/controller version combination in advance, then perform only one upgrade at a time. Controller `1.8.0` is designated as frozen in `VERSIONS.md`, so changing it requires a separate migration design, including the v2 transition, first. |
+| 3 | Routes and TLS user traffic | The work closes only when synchronization of `ApisixRoute`, `ApisixUpstream` and `ApisixTls` in `narwhal-platform` and verification of actual representative paths pass. These resources are managed by [`apisix-routes.yaml`](../../gitops/charts/narwhal-platform/templates/apisix-routes.yaml) and `apisix-infra.yaml`. |
 
-단계 1의 차단 조건이 해소되기 전에는 APISIX pod 재생성 가능성이 있는 변경을
-실행하지 않는다. 기존 recovery 문서는 이전 조합 `apisix-ingress-controller 0.14.1`을
-언급하지만, 현재 `VERSIONS.md`와 `apisix.yaml`은 `1.8.0`을 선언한다. 이 버전
-불일치는 복구 절차의 현재 조합 적용성을 보장하지 않으므로, 업그레이드 전에 별도
-검증·정정해야 한다.
+Until the blocking condition of step 1 is resolved, do not run any change that could
+recreate the APISIX pods. The existing recovery document mentions the previous combination
+`apisix-ingress-controller 0.14.1`, but the current `VERSIONS.md` and `apisix.yaml` declare
+`1.8.0`. This version mismatch does not guarantee that the recovery procedure applies to the
+current combination, so it must be verified and corrected separately before the upgrade.
 
-## 실행 전 체크포인트와 preflight
+## Pre-run checkpoints and preflight
 
-다음 항목은 모두 만족해야 한다. 하나라도 실패하거나 확인할 수 없으면 시작하지
-않는다.
+All of the following items must be satisfied. If even one fails or cannot be confirmed, do
+not start.
 
-1. 변경 승인에는 현재/목표 chart, 앱, Controller, etcd 버전과 변경 대상이 명시되어
-있다. 목표 이미지와 chart가 사용 환경의 air-gap bundle에 들어 있는지도 별도로
-확인한다. 저장소에는 자동 bundle 연계가 없다.
-2. GitOps의 현재 APISIX Application, `apisix-infra.yaml`, `apisix-routes.yaml`의
-커밋·버전 pin·values를 보존한다. Secret 값은 문서나 체크포인트에 복사하지 않는다.
-3. `apisix-etcd`의 `endpoint health`가 성공하고 `/apisix` prefix의 key가 0개가
-아닌지 확인한다. key가 없거나 확인할 수 없으면
-[`apisix-etcd-recovery.md`](apisix-etcd-recovery.md)의 bootstrap deadlock 가능성이
-있으므로 중단한다. 이 key 검사는 데이터 보존 백업을 대신하지 않는다.
-4. **PROPOSED runtime gate:** etcd snapshot을 운영자가 통제하는 영속 위치에 저장하고
-복원 가능성을 확인한다. 현재 etcd의 데이터 볼륨은 `emptyDir`이므로 pod 안의 임시
-파일만으로는 재시작·노드 손실에 견디는 체크포인트가 아니다. 지속 가능한 snapshot과
-복구 리허설이 없으면 etcd를 건드리는 업그레이드는 승인 불가다.
-5. APISIX와 Controller Deployment의 `spec.replicas`, `readyReplicas`, rollout
-strategy, Service endpoints, PDB 존재 여부를 live cluster에서 확인한다. 현재 repo는
-이 두 workload의 replica 수·PDB·topology spread를 명시하지 않는다. 그러므로 실제
-ready gateway가 2개 미만이거나, 단일 gateway 제거를 막는 가용성 여유가 확인되지
-않으면 rolling 중단 없는 트래픽을 보장할 수 없으며 작업을 시작하지 않는다.
-6. `apisix-etcd`, gateway, Controller가 정상이고 모든 의도한 `ApisixRoute` 및
-`ApisixTls`가 존재하는 상태를 기록한다. 기준 라우트는 `narwhal-platform` manifest의
-`narwhal-portal`, `keycloak`, `gitea`, `prometheus` 이름을 사용한다. 클러스터에 실제
-배포된 리소스와 비교하고, 존재하지 않는 host나 응답값을 가정하지 않는다.
-7. 기준 트래픽에서 외부 HTTPS 접속과 OIDC 로그인 등 operator가 선택한 업무 경로가
-성공하는지 기록한다. APISIX의 access log와 기존 Prometheus 알람을 기준선에 포함한다.
-   **ASSUMPTION:** 운영 환경에서 이 경로들을 호출할 수 있는 점검 주체가 있다.
+1. The change approval states the current/target chart, app, Controller and etcd versions
+and the change target. Separately confirm that the target images and chart are in the
+air-gap bundle of the environment in use. The repository has no automated bundle linkage.
+2. Preserve the commit, version pins and values of the current APISIX Application in
+GitOps, `apisix-infra.yaml` and `apisix-routes.yaml`. Do not copy Secret values into
+documents or checkpoints.
+3. Confirm that `endpoint health` of `apisix-etcd` succeeds and that the number of keys
+under the `/apisix` prefix is not 0. If there are no keys or this cannot be confirmed,
+stop, because the bootstrap deadlock of
+[`apisix-etcd-recovery.md`](apisix-etcd-recovery.md) is possible. This key check does not
+replace a data-preserving backup.
+4. **PROPOSED runtime gate:** Store an etcd snapshot in a persistent location the operator
+controls and confirm that it can be restored. The current etcd data volume is `emptyDir`, so
+a temporary file inside the pod alone is not a checkpoint that survives a restart or node
+loss. Without a durable snapshot and a recovery rehearsal, an upgrade that touches etcd
+cannot be approved.
+5. Confirm on the live cluster the `spec.replicas`, `readyReplicas`, rollout strategy,
+Service endpoints and PDB presence of the APISIX and Controller Deployments. The current repo
+does not specify the replica count, PDB or topology spread of these two workloads.
+Therefore, if fewer than 2 gateways are actually ready, or availability headroom that
+prevents the removal of a single gateway is not confirmed, uninterrupted traffic during
+rolling cannot be guaranteed and the work does not start.
+6. Record the state in which `apisix-etcd`, the gateway and the Controller are healthy and
+all intended `ApisixRoute` and `ApisixTls` resources exist. The baseline routes use the
+names `narwhal-portal`, `keycloak`, `gitea` and `prometheus` from the `narwhal-platform`
+manifest. Compare them with the resources actually deployed on the cluster, and do not
+assume hosts or response values that do not exist.
+7. Record whether the business paths the operator chose, such as external HTTPS access and
+OIDC login, succeed under baseline traffic. Include the APISIX access log and the existing
+Prometheus alerts in the baseline.
+   **ASSUMPTION:** In the operating environment there is a checking party that can call these paths.
 
-## 한 단계 실행 및 health gate
+## Single-step execution and health gate
 
-GitOps가 `automated` sync와 `selfHeal`을 사용하므로 변경 반영은 저장소의 승인된
-변경을 Gitea에 push하는 경로다. 임시 `kubectl patch`는 지속 상태가 아니며
-Argo CD가 되돌린다 ([`gitops-push.md`](gitops-push.md)). 이 설계는 자동화 명령을
-새로 정의하지 않는다.
+Because GitOps uses `automated` sync and `selfHeal`, a change is applied by pushing an
+approved change in the repository to Gitea. A temporary `kubectl patch` is not persistent
+state, and Argo CD reverts it ([`gitops-push.md`](gitops-push.md)). This design does not
+define new automation commands.
 
-각 단계의 변경은 하나씩 적용하고 아래 gate가 통과한 뒤에만 다음 단계로 간다.
+Apply the changes of each step one at a time, and move to the next step only after the
+gates below pass.
 
-| Gate | 통과 기준 | 실패 시 |
+| Gate | Pass criteria | On failure |
 |---|---|---|
-| GitOps 적용 | Argo CD `apisix` Application이 `Synced` 및 `Healthy`; 의도한 chart revision 확인 | 다음 단계 금지, 변경 revision 보존 |
-| Pod 준비 | APISIX와 Ingress Controller 각각 `readyReplicas == spec.replicas`; rollout 완료; 반복 재시작/`CrashLoopBackOff` 없음 | 즉시 중단 및 롤백 판단 |
-| 저장소/제어 루프 | etcd `endpoint health`; `/apisix` key 존재; Controller가 startup sync 오류 없이 수렴; `ApisixRoute`/`ApisixTls` 상태가 의도한 값 | 즉시 중단. etcd 빈-prefix 또는 controller 404 증상이면 gateway 재시작 금지 |
-| 데이터 경로 | baseline과 같은 대표 HTTPS 경로가 성공하고 인증서·OIDC 동작 유지; 5분 관찰 동안 새 5xx 급증 또는 route 장애 알람 없음 | rollback trigger |
+| GitOps applied | Argo CD `apisix` Application is `Synced` and `Healthy`; intended chart revision confirmed | Next step forbidden, preserve the changed revision |
+| Pod readiness | `readyReplicas == spec.replicas` for APISIX and the Ingress Controller each; rollout complete; no repeated restarts/`CrashLoopBackOff` | Stop immediately and decide on rollback |
+| Store/control loop | etcd `endpoint health`; `/apisix` keys exist; Controller converges without startup sync errors; `ApisixRoute`/`ApisixTls` status is the intended value | Stop immediately. On an etcd empty-prefix or controller 404 symptom, gateway restart forbidden |
+| Data path | The same representative HTTPS paths as the baseline succeed and certificate and OIDC behavior is preserved; no new 5xx spike or route failure alert during 5 minutes of observation | rollback trigger |
 
-**PROPOSED availability limit:** 계획된 APISIX 변경 중 확인된 외부 요청 실패는
-0건이어야 한다. 점검 트래픽을 관찰할 수 없거나 기준선이 없으면 “최소중단 통과”로
-판정하지 않는다. 이 문서는 현재 metrics에서 요청 손실을 자동 측정하는 기능이
-있다고 주장하지 않는다.
+**PROPOSED availability limit:** Confirmed external request failures during a planned APISIX
+change must be 0. If the check traffic cannot be observed or there is no baseline, do not
+judge it a “minimal-disruption pass”. This document does not claim that the current metrics
+can automatically measure request loss.
 
-## 중단 및 rollback
+## Stop and rollback
 
-다음 중 하나면 이후 단계를 중단하고 새 변경을 시작하지 않는다: Application이
-`Synced`/`Healthy`가 되지 않음, 모든 replica가 준비되지 않음, etcd 불건강 또는
-`/apisix` key 소실, Controller sync 404/반복 실패, 대표 route/TLS/OIDC 실패, 기준선
-대비 신규 5xx/사용자 요청 실패. 기존 APISIX 구성에서 etcd pod가 재생성되면
-라우팅 설정이 비어도 gateway의 메모리 cache 때문에 일시 정상처럼 보일 수 있으므로,
-gateway 재시작은 route key와 API 데이터 경로 검증 전까지 금지한다.
+If any of the following occurs, stop the later steps and do not start a new change: the
+Application does not become `Synced`/`Healthy`, not all replicas become ready, etcd is
+unhealthy or the `/apisix` keys are lost, Controller sync 404/repeated failure, a
+representative route/TLS/OIDC failure, new 5xx/user request failures compared with the
+baseline. In the existing APISIX configuration, when the etcd pod is recreated the gateway
+can look temporarily healthy because of its in-memory cache even if the routing
+configuration is empty, so a gateway restart is forbidden until the route keys and the API
+data path are verified.
 
-1. 실패한 GitOps revision, Application 상태, Deployment/pod 이벤트·로그, route key
-존재 여부를 기록하고 이후 변경을 동결한다. **ASSUMPTION:** 담당자는 cluster read
-권한과 실패 시각을 기록할 수 있다.
-2. APISIX chart/app/Controller 변경이면, 체크포인트의 이전 pin·values를 GitOps에
-복구하는 새 변경을 만들고 승인된 Gitea push 절차로 반영한다. Argo CD가 이전
-revision을 적용했는지 확인한다. workload 내부에서 `helm rollback`을 직접 실행하는
-절차는 GitOps desired state와 drift를 만들므로 사용하지 않는다.
-3. 롤백 후 모든 pod readiness, `/apisix` key 존재, Controller 수렴, 기준 HTTPS/TLS/
-OIDC 경로를 같은 health gate로 재검증한다. 이전 버전도 gate를 통과하지 못하면
-반복 rollback/재시작을 멈추고 운영 장애 대응으로 넘긴다.
-4. etcd 데이터 손실 또는 snapshot 복구가 필요한 경우 이 문서의 일반 rollback으로
-복원하지 않는다. 현재 `emptyDir` 및 recovery deadlock 조건에서는 검증된 자동
-복구 경로가 없으므로, 서비스 상태를 보존하고 별도 복구 절차를 따른다.
+1. Record the failed GitOps revision, the Application status, the Deployment/pod events and
+logs, and whether the route keys exist, then freeze further changes. **ASSUMPTION:** The
+person in charge has cluster read permission and can record the time of failure.
+2. For an APISIX chart/app/Controller change, create a new change that restores the previous
+pins and values from the checkpoint to GitOps, and apply it through the approved Gitea push
+procedure. Confirm that Argo CD applied the previous revision. A procedure that runs
+`helm rollback` directly inside the workload creates drift from the GitOps desired state,
+so it is not used.
+3. After the rollback, re-verify readiness of all pods, the existence of the `/apisix` keys,
+Controller convergence, and the baseline HTTPS/TLS/OIDC paths with the same health gate. If
+the previous version also fails the gate, stop the repeated rollback/restart and hand over
+to operational incident response.
+4. When etcd data loss occurs or a snapshot restore is needed, do not restore with the
+general rollback of this document. Under the current `emptyDir` and recovery deadlock
+conditions there is no verified automated recovery path, so preserve the service state and
+follow a separate recovery procedure.
 
-## 이 설계의 한계
+## Limits of this design
 
-- 현재 APISIX chart 값에서 고정된 replica/PDB/topology 배치가 확인되지 않는다.
-  chart 기본값만으로 HA를 추정하지 않는다.
-- `apisix-etcd`는 replica 1, `emptyDir`이며 별도 지속 백업/복구 자동화가 선언되지
-  않았다. 따라서 전체 APISIX stack의 무중단/자동 롤백은 보장되지 않는다.
-- 이 문서는 maintenance window, 승인 시스템, progress/audit 서비스, 다중 클러스터
-  순차 실행, disruption 자동 측정, 자동 health gate/rollback 구현을 제공하지 않는다.
-- `docs/common/upgrade-orchestration.md`의 cert-manager pilot은 별도 범위이며,
-  이 문서는 해당 절차를 복제하거나 APISIX에 구현된 것으로 간주하지 않는다.
+- No fixed replica/PDB/topology placement is confirmed in the current APISIX chart values.
+  HA is not inferred from the chart defaults alone.
+- `apisix-etcd` has replica 1 and `emptyDir`, and no separate persistent backup/restore
+  automation is declared. Therefore zero-downtime/automatic rollback of the whole APISIX
+  stack is not guaranteed.
+- This document does not provide a maintenance window, an approval system, a progress/audit
+  service, sequential multi-cluster execution, automatic disruption measurement, or an
+  automated health gate/rollback implementation.
+- The cert-manager pilot in `docs/common/upgrade-orchestration.md` is a separate scope; this
+  document does not duplicate that procedure or treat it as implemented for APISIX.

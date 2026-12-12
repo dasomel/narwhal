@@ -57,7 +57,7 @@ Narwhal은 이 이음매를 산출물로 취급합니다. 전부 스크립트화
 ### 통합 경험을 테스트로
 
 Narwhal은 통합 과정에서 발생한 실패를 폐기하지 않습니다. 전부 기록으로 남기며 —
-[`lessons-log.md`](docs/common/lessons-log.md)에 날짜별 **440개 사건** — 각 행은 조치 이상을 담습니다.
+[`lessons-log.md`](docs/common/lessons-log.md)에 날짜별 **500개 이상의 사건** — 각 행은 조치 이상을 담습니다.
 
 - 실제 원인이 무엇이었는가
 - **비슷해 보이는 원인과 어떻게 구분하는가** (판별자)
@@ -78,11 +78,11 @@ Narwhal은 통합 과정에서 발생한 실패를 폐기하지 않습니다. �
 | | |
 |---|---|
 | 활동 | 2026-02-08 이후 지속 개발 중. 최신 내용은 [커밋 기록](https://github.com/dasomel/narwhal/commits/main/)과 [CHANGELOG](CHANGELOG.md) 참고 |
-| 검증 | 푸시마다 CI에서 51개 회귀 검사 실행, 그 외 클러스터·SSO·백업·격리 테스트 스크립트 |
-| 통합 지식 | [440개 사건 기록](docs/common/lessons-log.md), 최신순, 각 행에 판별자 포함 |
+| 검증 | 푸시마다 CI에서 400개 이상의 회귀 검사 실행, 그 외 클러스터·SSO·백업·격리 테스트 스크립트 |
+| 통합 지식 | [500개 이상의 사건 기록](docs/common/lessons-log.md), 최신순, 각 행에 판별자 포함 |
 | 배포 대상 | Vagrant (ARM64) · Kakao Cloud (AMD64) · 완전 폐쇄망 |
-| 오프라인 설치 | 컨테이너 이미지 104개, Helm 차트 27개, 바이너리·원격 매니페스트·OS 패키지를 아키텍처별 번들로 제공 |
-| 통합 컴포넌트 | GitOps로 관리되는 애플리케이션 35개 |
+| 오프라인 설치 | 컨테이너 이미지 약 110개, Helm 차트 27개, 바이너리·원격 매니페스트·OS 패키지를 아키텍처별 번들로 제공 |
+| 통합 컴포넌트 | GitOps로 관리되는 Argo CD 애플리케이션 약 60개 |
 
 [dasomel/ubuntu-26.04-xfs](https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json) Box 기반(XFS
 파일시스템, Project Quota 지원)이며, 이 Box는 Ubuntu 26.04와 Kubernetes 사전 요구사항을 미리 설치한
@@ -305,7 +305,7 @@ kubectl port-forward svc/headlamp -n devtools 4466:80
 |---|---|---|
 | 클러스터 검증 | 120+ 검사 | 클러스터와 모든 플랫폼 앱이 실제로 정상인가? |
 | SSO 검증 | 49 검사 | 연동된 모든 앱에서 인증이 종단 간 동작하는가? |
-| **CI 회귀 스위트** | **51 검사** | 이전에 진단된 통합 실패가 재발했는가? |
+| **CI 회귀 스위트** | **400+ 검사** | 이전에 진단된 통합 실패가 재발했는가? |
 
 앞의 둘은 라이브 클러스터를 대상으로 실행하고, 세 번째는 푸시마다 CI에서 실행되며 사건 기록과
 연결된 것이 이것입니다.
@@ -332,7 +332,7 @@ vagrant ssh master-1 -c "kubectl get nodes && kubectl get pods -A | grep -v Runn
 결함이 조용히 되돌아오지 못하게 하는 장치입니다.
 
 모든 사건이 각자의 CI 검사가 되지는 않습니다. 여러 사건이 하나의 검사로 함께 덮이기도 하고, 일부는
-라이브 클러스터에서만 관찰 가능해 클러스터·SSO 스위트에 들어갑니다. 검사 수가 440과 다른 이유는
+라이브 클러스터에서만 관찰 가능해 클러스터·SSO 스위트에 들어갑니다. 검사 수가 사건 수와 다른 이유는
 그것이지, 나머지를 잊어서가 아닙니다.
 
 ## 폐쇄망(Air-Gapped) 설치
@@ -358,7 +358,7 @@ scripts/test/verify-isolation.sh local
 
 | | |
 |---|---|
-| 컨테이너 이미지 | 아키텍처별 104개 |
+| 컨테이너 이미지 | 아키텍처별 약 110개 |
 | Helm 차트 | 27개, 클러스터 내 Gitea 패키지 레지스트리에서 제공 |
 | 함께 번들되는 것 | helm/cilium/hubble/yq 바이너리, 원격 매니페스트, OS 패키지 149개 |
 | 격리 방식 | networkd `UseGateway=false` 드롭인 — `ip route del`과 달리 DHCP 갱신에도 유지 |
@@ -374,7 +374,7 @@ gitops/
 ├── apps/
 │   └── app-of-apps.yaml          # the only Application here; points ArgoCD at charts/narwhal-apps
 ├── charts/
-│   ├── narwhal-apps/             # 35 ArgoCD Applications, rendered by the app-of-apps chart
+│   ├── narwhal-apps/             # ~60 ArgoCD Applications, rendered by the app-of-apps chart
 │   │   └── templates/            #   argocd, harbor, istio*, kyverno, loki, velero, ...
 │   ├── narwhal-platform/         # domain-bearing platform resources
 │   │   └── templates/            #   apisix-infra/-routes, keycloak-cr, narwhal-portal-k8s, ...
@@ -580,7 +580,7 @@ Apache License 2.0 — [LICENSE](LICENSE) 참고.
 
 Narwhal은 많은 서드파티 오픈소스를 조합하며, 적용되는 조건은 **전달 방식**에 따라 달라집니다.
 일반 설치는 업스트림 이미지를 **참조**할 뿐 각 레지스트리에서 직접 받아오므로 재배포가 아닙니다.
-반면 **에어갭 번들은 전부를 재배포합니다** — 이미지 약 104개를 하나의 산출물로 넘기므로, 의무는
+반면 **에어갭 번들은 전부를 재배포합니다** — 이미지 약 110개를 하나의 산출물로 넘기므로, 의무는
 여기에 붙습니다.
 
 [`NOTICE`](NOTICE)가 두 경우를 모두 다루며, 단순 Apache-2.0이 아닌 조건들을 명시합니다:

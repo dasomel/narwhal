@@ -24,14 +24,14 @@ Narwhal is an open-source Kubernetes Internal Developer Platform that integrates
 
 ## Verification and evidence
 
-The current README records the following verified scale:
+The current README records the following verified scale (counts rechecked against `main` on 2026-12-11):
 
-- 35 GitOps-managed applications
-- 51 CI regression checks
+- ~60 GitOps-managed Argo CD Applications
+- 400+ CI regression checks
 - 120+ live cluster verification checks
 - 49 SSO verification checks
-- 440 documented integration incidents with discriminators
-- 104 container images and 27 Helm charts in the architecture-specific offline bundle
+- 500+ documented integration incidents with discriminators
+- ~110 container images and 27 Helm charts in the architecture-specific offline bundle
 
 The operating model is deliberately evidence-driven:
 

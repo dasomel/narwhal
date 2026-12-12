@@ -8,9 +8,9 @@ Narwhal uses Kubernetes, GitOps, and established upstream projects as its integr
 it does not replace or fork those projects. It supports ARM64/AMD64, cloud and on-premises
 deployments, and air-gapped environments.
 
-**Verified against this repo as of v1.3.0:** 1207 commits (`git rev-list --count v1.3.0`), 6 tags
-(`git tag | wc -l`), 440 dated integration incidents in
-[`lessons-log.md`](docs/common/lessons-log.md) (rows matching `| YYYY-MM-DD |`), and 393 regression
+**Verified against this repo as of v1.5.0:** 1370 commits (`git rev-list --count v1.5.0`), 23 tags
+(`git tag --merged v1.5.0 | wc -l`), 530 dated integration incidents in
+[`lessons-log.md`](docs/common/lessons-log.md) (rows matching `| YYYY-MM-DD |`), and 447 regression
 checks in [`scripts/test/regression-check-kakao.sh`](scripts/test/regression-check-kakao.sh)
 (`check`/`check_not` call sites).
 
@@ -73,7 +73,7 @@ Narwhal treats those seams as the product: they are scripted, verified in CI, an
 ### Integration knowledge as tests
 
 Narwhal does not discard the failures it hits while integrating. Every one is written down —
-**440 dated incidents** in [`lessons-log.md`](docs/common/lessons-log.md) — and each row records
+**500+ dated incidents** in [`lessons-log.md`](docs/common/lessons-log.md) — and each row records
 more than a fix:
 
 - what the cause actually was
@@ -95,11 +95,11 @@ count — is how this project is maintained.
 | | |
 |---|---|
 | Activity | Active development since 2026-02-08; see the [commit history](https://github.com/dasomel/narwhal/commits/main/) and [CHANGELOG](CHANGELOG.md) |
-| Verification | 51-check regression suite runs in CI on every push, plus cluster, SSO, backup and network-isolation test scripts |
-| Integration knowledge | [440 documented incidents](docs/common/lessons-log.md), newest first, each with a discriminator |
+| Verification | 400+-check regression suite runs in CI on every push, plus cluster, SSO, backup and network-isolation test scripts |
+| Integration knowledge | [500+ documented incidents](docs/common/lessons-log.md), newest first, each with a discriminator |
 | Deployment targets | Vagrant (ARM64) · Kakao Cloud (AMD64) · fully air-gapped |
-| Offline install | 104 container images, 27 Helm charts, binaries, remote manifests and OS packages, bundled per architecture |
-| Integrated components | 35 GitOps-managed applications |
+| Offline install | ~110 container images, 27 Helm charts, binaries, remote manifests and OS packages, bundled per architecture |
+| Integrated components | ~60 GitOps-managed Argo CD Applications |
 
 Built on the [dasomel/ubuntu-26.04-xfs](https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json)
 box (XFS, project quota), produced by
@@ -326,7 +326,7 @@ Verification runs at three levels, each answering a different question:
 |---|---|---|
 | Cluster verification | 120+ checks | Is the cluster and every platform app actually healthy? |
 | SSO verification | 49 checks | Does identity work end to end, for every integrated app? |
-| **CI regression suite** | **51 checks** | Has any previously diagnosed integration failure come back? |
+| **CI regression suite** | **400+ checks** | Has any previously diagnosed integration failure come back? |
 
 The first two run against a live cluster. The third runs in CI on every push and is the one tied to
 the incident log.
@@ -353,8 +353,8 @@ maps each check to a dated row in the incident log, so it grows by one entry eve
 breaks — the practice that keeps fixed defects from returning silently.
 
 Not every incident becomes its own CI check: many are covered by a shared check, and some are only
-observable against a live cluster, so they live in the cluster or SSO suites instead. The count
-differs from 440 for that reason, not because the rest were forgotten.
+observable against a live cluster, so they live in the cluster or SSO suites instead. The check count
+differs from the incident count for that reason, not because the rest were forgotten.
 
 ## Air-Gapped Installation
 
@@ -379,7 +379,7 @@ scripts/test/verify-isolation.sh local
 
 | | |
 |---|---|
-| Container images | 104, per architecture |
+| Container images | ~110, per architecture |
 | Helm charts | 27, served from the in-cluster Gitea package registry |
 | Also bundled | helm/cilium/hubble/yq binaries, remote manifests, 149 OS packages |
 | Isolation | networkd `UseGateway=false` drop-in — survives DHCP renewal, unlike `ip route del` |
@@ -395,7 +395,7 @@ gitops/
 ├── apps/
 │   └── app-of-apps.yaml          # the only Application here; points ArgoCD at charts/narwhal-apps
 ├── charts/
-│   ├── narwhal-apps/             # 35 ArgoCD Applications, rendered by the app-of-apps chart
+│   ├── narwhal-apps/             # ~60 ArgoCD Applications, rendered by the app-of-apps chart
 │   │   └── templates/            #   argocd, harbor, istio*, kyverno, loki, velero, ...
 │   ├── narwhal-platform/         # domain-bearing platform resources
 │   │   └── templates/            #   apisix-infra/-routes, keycloak-cr, narwhal-portal-k8s, ...
@@ -616,7 +616,7 @@ Apache License 2.0 — see [LICENSE](LICENSE).
 Narwhal composes a large amount of third-party open source software, and the terms that apply
 depend on how it reaches you. A normal install **references** upstream images and pulls them from
 their own registries, which is not redistribution. The **air-gap bundle redistributes all of it** —
-~104 images handed over as one artifact — and that is where the obligations attach.
+~110 images handed over as one artifact — and that is where the obligations attach.
 
 [`NOTICE`](NOTICE) covers both cases and calls out the terms that are not plain Apache-2.0:
 **AGPL-3.0** (Grafana, Loki, Tempo — network use triggers the source offer), **MPL-2.0**

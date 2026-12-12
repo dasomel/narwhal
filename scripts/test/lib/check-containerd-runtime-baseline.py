@@ -346,7 +346,7 @@ def mutation_verify(files):
     case("config_path patch dropped", SCRIPT, "re.sub(\n    r'(?<![\\w])(config_path", "re.sub(\n    r'(?<![\\w])(never_config_path", "config_path must be the single directory")
     case("CONTAINERD_VERSION 1.7 default", SCRIPT, 'CONTAINERD_VERSION:-}"', 'CONTAINERD_VERSION:-1.7.*}"', "default must stay empty")
     case("VERSIONS regression", VERSIONS, "02-containerd.sh does not pin a version", "02-containerd.sh pins 1.7.* then falls back to repo default", "containerd row must say")
-    case("matrix regression", MATRIX, "Ubuntu 24.04/26.04 모두 distro default `2.x`", "Ubuntu 24.04는 `1.7.x` 시도, 26.04는 distro default `2.x`", "containerd row must say")
+    case("matrix regression", MATRIX, "Ubuntu 24.04/26.04 both distro default `2.x`", "1.7.x on Ubuntu 24.04, 26.04 distro default `2.x`", "containerd row must say")
     case("seccompDefault added (stale gap)", INIT, "cgroupDriver: systemd\n", "cgroupDriver: systemd\nseccompDefault: true\n", "kubelet-seccompDefault-unset' is resolved")
 
     case("NRI lookbehind removed", SCRIPT, "r'(?<![\\w])(config_path", "r'(config_path", "plugin_config_path (NRI)")

@@ -16,8 +16,10 @@ VERSIONS_ALIASES = {
     "Backup": ("Velero", "velero-plugin-for-aws"),
     "Portal": ("IDP Portal", "Next.js"),
     "Observability": ("Loki",),
-    "기타 주요 add-ons": ("Kyverno", "metrics-server", "cert-manager", "CloudNative-PG", "MetalLB", "Headlamp"),
+    "Other major add-ons": ("Kyverno", "metrics-server", "cert-manager", "CloudNative-PG", "MetalLB", "Headlamp"),
     "OS": ("Ubuntu",),
+    # No VERSIONS.md alias: keeps the row's VERSIONS.md lookup empty, as it was under its former Korean label.
+    "Runtime security": (),
 }
 # These direct pins are repeated in every cited direct source for the row.
 # Other rows intentionally use union semantics because their sources differ.
@@ -28,7 +30,7 @@ EACH_SOURCE_ROWS = {
 
 
 def rows(text):
-    marker = "## 현재 저장소 pin 인벤토리"
+    marker = "## Current repository pin inventory"
     if marker not in text:
         raise ValueError(f"{DOC}: inventory heading missing")
     section = text.split(marker, 1)[1].split("\n## ", 1)[0]
@@ -37,7 +39,7 @@ def rows(text):
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip("|").split("|")]
-        if len(cells) == 4 and cells[0] not in ("계층 / 컴포넌트", "---") and not set(cells[0]) <= {"-", ":"}:
+        if len(cells) == 4 and cells[0] not in ("Layer / component", "---") and not set(cells[0]) <= {"-", ":"}:
             result.append(cells)
     return result
 

@@ -24,7 +24,7 @@ POLICY_COMPONENTS = ("kubernetes", *COMPONENTS)
 STATUSES = ("supported", "maintenance", "deprecated", "unsupported", "unknown")
 LIVE = ("supported", "maintenance", "deprecated")
 RECOMMENDATION = re.compile(r"^(stay|no-upstream-policy|upgrade-to:\d+\.\d+)$")
-EOL_MARKER = "| 컴포넌트 | minor | 상태 | EOL | 권고 | 확인일 | 출처 |"
+EOL_MARKER = "| Component | minor | Status | EOL | Recommendation | Checked | Source |"
 EOL_WARN_DAYS = 30
 STALE_DAYS = 90
 

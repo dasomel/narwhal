@@ -50,7 +50,7 @@ DNS, 이미지 반입 경로)은 완전히 다르다. 섞어두면 어느 절차
 | [app-sso-permission-matrix.md](./common/app-sso-permission-matrix.md) | 애플리케이션 SSO 및 권한 매트릭스 |
 | [sso-accounts.md](./common/sso-accounts.md) | SSO 로그인 계정 확인 — 시드 계정, 비밀번호 위치, kcadm 상태 확인 |
 | [apisix-admin-api.md](./common/apisix-admin-api.md) | APISIX Admin API 신뢰 경계와 접근 가이드 |
-| [apisix-upgrade-sequence.md](./common/apisix-upgrade-sequence.md) | APISIX 업그레이드 순서와 롤백 기준 |
+| [apisix-upgrade-sequence.md](./common/apisix-upgrade-sequence.md) ([KO](./common/apisix-upgrade-sequence-ko.md)) | APISIX 업그레이드 순서와 롤백 기준 |
 | [upgrade-orchestration.md](./common/upgrade-orchestration.md) | 업그레이드 오케스트레이션 모델 |
 | [airgap-isolation-testing.md](./common/airgap-isolation-testing.md) | 격리(Isolation) 검증과 전환 — 로컬·카카오 공통 |
 | [cluster-lifecycle-adr.md](./common/cluster-lifecycle-adr.md) | ADR: 클러스터 라이프사이클 관리 방식 |

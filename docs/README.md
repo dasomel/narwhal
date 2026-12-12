@@ -36,12 +36,12 @@ DNS, 이미지 반입 경로)은 완전히 다르다. 섞어두면 어느 절차
 | [rtk-token-compression-policy.md](./common/rtk-token-compression-policy.md) | RTK 토큰 압축 정책 |
 | [troubleshooting.md](./common/troubleshooting.md) | 트러블슈팅 (3·4·5·13절은 Vagrant 전용) |
 | [lessons-log.md](./common/lessons-log.md) | 사건 기록 — 양쪽 배포 대상 모두 |
-| [test-strategy.md](./common/test-strategy.md) | T1-T7 테스트 계층 전략, 기존 체크 매핑, 리포트 export |
+| [test-strategy.md](./common/test-strategy.md) ([KO](./common/test-strategy-ko.md)) | T1-T7 테스트 계층 전략, 기존 체크 매핑, 리포트 export |
 | [failure-injection-catalog.md](./common/failure-injection-catalog.md) | T5 chaos/장애주입 시나리오 카탈로그 |
 | [unified-observability-contract.md](./common/unified-observability-contract.md) | 관측 신호·SLO·상관·보존·비용 귀속 계약 초안 |
 | [agent-operational-rules.md](./common/agent-operational-rules.md) | 에이전트용 비자명 운영 규칙 (셸·GitOps·이미지·Kyverno·Istio·Keycloak·시크릿) |
 | [storage-protection-policy.md](./common/storage-protection-policy.md) | 스토리지 보호·펜싱·일관성 그룹 정책 |
-| [compatibility-matrix.md](./common/compatibility-matrix.md) | Kubernetes 및 OSS 호환성 행렬과 지원 정책 |
+| [compatibility-matrix.md](./common/compatibility-matrix.md) ([KO](./common/compatibility-matrix-ko.md)) | Kubernetes 및 OSS 호환성 행렬과 지원 정책 |
 | [supply-chain-policy.md](./common/supply-chain-policy.md) | Narwhal / Narwhal-Portal 공급망 및 의존성 채택 정책 |
 | [workload-security-profile.md](./common/workload-security-profile.md) | 워크로드 보안 프로파일 정책 |
 | [admission-webhook-continuity.md](./common/admission-webhook-continuity.md) | Admission Webhook 연속성 정책 |

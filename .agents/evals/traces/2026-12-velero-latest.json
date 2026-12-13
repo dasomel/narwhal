@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-velero-latest-20261214",
-  "task": "Upgrade Velero 1.18.1 -> 1.19.0 with velero-plugin-for-aws 1.14.1 -> 1.15.0 (chart 12.2.5, image tag pinned) and velero-ui 0.10.1 -> 0.12.0 (chart 1.1.0), static only; live trial pending.",
+  "task": "Upgrade Velero 1.18.1 -> 1.19.0 with velero-plugin-for-aws 1.14.1 -> 1.15.0 (chart 12.2.5, image tag pinned) and velero-ui 0.10.1 -> 0.12.0 (chart 1.1.0), static checks plus a live trial on the local single-node cluster (2026-12-14).",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-velero-latest.json",
@@ -44,7 +44,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Scope: Velero 1.18.1 -> 1.19.0 and velero-plugin-for-aws 1.14.1 -> 1.15.0 (chart 12.0.3 -> 12.2.5, image tag pinned over the chart because no vmware-tanzu chart ships app 1.19), and velero-ui 0.10.1 -> 0.12.0 (chart 0.14.0 -> 1.1.0), one commit each. Changed: GitOps Applications, 08-4 bootstrap values, airgap images and digests, chart-upstream-sources pin, VERSIONS.md, compat matrix md/ko, license policy, portal generated data and fixtures, acceptance owner strings, the checks that hard-code the pins, and the R293 JWT-key assertion. Untouched: live cluster, CRDs in the chart, CHANGELOG, lessons-log, the two velero-ui gateway rules and the Keycloak login gate (kept as defense in depth), portal catalog.ts and component-licenses.tsv repo names (vmware-tanzu redirects to velero-io)."
+      "summary": "Scope: Velero 1.18.1 -> 1.19.0 and velero-plugin-for-aws 1.14.1 -> 1.15.0 (chart 12.0.3 -> 12.2.5, image tag pinned over the chart because no vmware-tanzu chart ships app 1.19), and velero-ui 0.10.1 -> 0.12.0 (chart 0.14.0 -> 1.1.0), one commit each. Changed: GitOps Applications, 08-4 bootstrap values, airgap images and digests, chart-upstream-sources pin, VERSIONS.md, compat matrix md/ko, license policy, portal generated data and fixtures, acceptance owner strings, the checks that hard-code the pins, and the R293 JWT-key assertion. Untouched: CRDs in the chart, CHANGELOG, lessons-log, the two velero-ui gateway rules and the Keycloak login gate (kept as defense in depth), portal catalog.ts and component-licenses.tsv repo names (vmware-tanzu redirects to velero-io)."
     },
     {
       "id": "e2",
@@ -72,7 +72,7 @@
       "id": "e5",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Static checks only on the final tree merged with origin/main (static only, live trial pending); full make test NOT run.",
+      "scope": "Static checks only on the final tree merged with origin/main ; full make test NOT run.",
       "evidence": [
         "test:make validate -> rc 0",
         "test:bash scripts/ci/check-version-consistency.sh -> rc 0",
@@ -88,15 +88,34 @@
       ]
     },
     {
+      "id": "e5b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14. Baseline: 54 Backups all Completed, none InProgress, BSL default Available. A whole-namespace baseline backup came out PartiallyFailed with 84 errors because the least-privilege RBAC refuses to list chaos-mesh, trivy and kong CRDs (pre-existing behaviour); a baseline Backup with includedResources completed on v1.18.1 (6/6 items). Velero step: chart 12.2.5 was published to in-cluster Gitea and the branch velero.yaml pushed (Gitea's copy matched origin/main beforehand). velero and node-agent run velero/velero:v1.19.0, the plugin init container is v1.15.0, both pods 1/1. BSL stayed Available (BackupStorageLocations is valid) with no checksum, SignatureDoesNotMatch or NotImplemented errors against SeaweedFS. A new Backup completed (6/6 items, 0 errors, 0 warnings). A Restore with a namespace mapping completed and the ConfigMap data matched (3 warnings for pre-existing system ConfigMaps). A file-system backup of a 100Mi NFS PVC completed with its PodVolumeBackup (kopia to SeaweedFS) completed. velero-ui step: chart 1.1.0 was packaged from tag v0.12.0 at commit 911506b8 and published, the branch velero-ui.yaml pushed; the pod runs otwld/velero-ui:0.12.0, 1/1 Ready, with /health/ready and /health/live probes and no duplicate env; test-sso passed 144/144 including 17 velero-ui checks. After both steps 61/61 apps Synced/Healthy, 0 bad pods; test namespaces, Backups, Restores and the PV were cleaned up.",
+      "evidence": [
+        "test:live cluster: velero and node-agent v1.19.0, plugin v1.15.0, BSL Available, new Backup Completed 6/6 items 0 errors, Restore with namespace mapping Completed, PodVolumeBackup (kopia) Completed",
+        "test:live cluster: velero-ui 0.12.0 1/1 Ready, test-sso 144/144 (17 velero-ui checks), 61/61 apps Synced/Healthy, 0 bad pods"
+      ]
+    },
+    {
+      "id": "e5c",
+      "type": "follow_up",
+      "status": "pending",
+      "summary": "Findings recorded, not fixed here because widening RBAC is a design change: (a) after a restore Velero 1.19 tries to deletecollection DataUploadResult ConfigMaps; the least-privilege role refuses and logs an error but the Restore still Completes, relevant only to the unused CSI data mover; (b) velero-server logs 'Failed to list nodes, cannot decide existence of nodes of OS linux' because it cannot list nodes, non-blocking, unknown whether new in 1.19; (c) whole-namespace backups are PartiallyFailed under the least-privilege RBAC (84 errors on chaos-mesh, trivy and kong CRDs), pre-existing. Tracked in https://github.com/dasomel/narwhal/issues/1040.",
+      "evidence": [
+        "artifact:https://github.com/dasomel/narwhal/issues/1040"
+      ]
+    },
+    {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Static scope complete: both component upgrades are committed (one commit each) and the static checks in e5 pass. Not claimed and not verified: live behavior (BSL Available with plugin v1.15.0 against SeaweedFS S3, a daily backup and a restore on 1.19, velero-ui 0.12.0 login, readiness and the new @CheckPolicies behavior), airgap mirror of the three images, ARM64 runtime, full make test. Known gaps: chart crds/ stay at the 1.18.2 schema so PVB/PVR status.activities is pruned until a chart ships 1.19 CRDs; velero-ui readiness now depends on the Velero pod being Running."
+      "summary": "Scope complete: both component upgrades are committed (one commit each), the static checks in e5 pass and the live trial in e5b passed on the local single-node cluster. Not verified: the scheduled backups on 1.19 (first run on the night of 2026-12-14), a cross-version restore of a 1.18 backup, a PVC data restore, a restart of the velero pods, the velero-ui browser UI, airgap mirror of the three images, ARM64 runtime, full make test. Known gaps: chart crds/ stay at the 1.18.2 schema so PVB/PVR status.activities is pruned until a chart ships 1.19 CRDs; velero-ui readiness now depends on the Velero pod being Running; RBAC findings are tracked in issue #1040."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete and verified for the static scope only (static only, live trial pending): nothing is applied to a cluster; the live trial procedure is in the lane report."
+      "summary": "Complete: static checks and the live trial pass for the scope listed in e5 and e5b; the unverified items and follow-ups are listed in e5c and e6."
     }
   ]
 }

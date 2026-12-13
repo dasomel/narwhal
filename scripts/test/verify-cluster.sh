@@ -1074,7 +1074,8 @@ if should_run "keycloak"; then
   # client would issue to admin, without a login. kcadm runs inside the pod, so
   # this works from a workstation too.
   if ! ${QUICK_MODE}; then
-    # D-KC-ADMIN-573 / D-1018-KC-SECRET: permanent admin (iam/keycloak-admin) once 11-1 has created it, else the
+    # D-1018-KC-SECRET (hardening, NOT the cause of #1018; see D-1018-KCADM-CONFIG below). D-KC-ADMIN-573:
+    # permanent admin (iam/keycloak-admin) once 11-1 has created it, else the
     # bootstrap admin. Same shape as lib.sh keycloak_admin_secret (this script runs on a workstation and cannot
     # source it), including its fail-closed rule: a kubectl error that is not NotFound must not silently fall
     # back to the retired temp-admin (invalid_grant), it is reported as a FAIL naming the cause.
@@ -1093,13 +1094,18 @@ if should_run "keycloak"; then
     KC_ADMIN_SECRET=$(kc_admin_secret) || KC_ADMIN_SECRET=""
     KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.username}' 2>/dev/null | base64 -d || echo "")
     KC_ADMIN_PASS=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || echo "")
-    kcadm() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" 2>/dev/null; }
+    # D-1018-KCADM-CONFIG (#1018): the pod root filesystem is read-only, so kcadm's default session file
+    # (HOME/.keycloak/kcadm.config, /opt/keycloak/.keycloak) cannot be created from a bare `kubectl exec`
+    # ("Failed to create config file", rc=1). Every call carries --config under /tmp (a writable emptyDir),
+    # one path per run (host pid + RANDOM) so concurrent runs cannot clobber each other; removed at the end.
+    KC_CFG="/tmp/kcadm-verify-$$-${RANDOM}.config"
+    kcadm() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" --config "${KC_CFG}" 2>/dev/null; }
     # D-KC-ADMIN-ARGV (#1005): the password goes over stdin into KC_CLI_PASSWORD, never onto an argv (this
     # script runs on a workstation, so it cannot source lib.sh kc_exec_pw; same form).
     kcadm_login() {
       [ -n "${KC_ADMIN_PASS}" ] || return 1
       printf '%s\n' "${KC_ADMIN_PASS}" | kubectl exec -i -n iam keycloak-0 -c keycloak -- \
-        sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@" 2>/dev/null
+        sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@" --config "${KC_CFG}" 2>/dev/null
     }
     first_id() { python3 -c 'import sys,json; d=json.load(sys.stdin); print(d[0]["id"] if d else "")' 2>/dev/null || echo ""; }
     GROUPS_CLAIM=""
@@ -1122,6 +1128,7 @@ if should_run "keycloak"; then
     else
       fail "OIDC groups claim: Keycloak admin CLI login failed (admin secret iam/${KC_ADMIN_SECRET:-<undetermined: kubectl error>}, password ${KC_ADMIN_PASS:+read}${KC_ADMIN_PASS:-empty})"
     fi
+    kubectl exec -n iam keycloak-0 -c keycloak -- rm -f "${KC_CFG}" >/dev/null 2>&1 || true
   fi
 
   # RBAC ClusterRoleBindings for OIDC groups

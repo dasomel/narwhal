@@ -10,7 +10,11 @@ invalid_grant once the migration ran. Pinned here:
   - stub-run of the real lib.sh keycloak_admin_secret and verify-cluster kc_admin_secret against a fake kubectl
     (bash 3.2 compatible): keycloak-admin exists -> it is used; NotFound -> keycloak-initial-admin; any other kubectl
     error -> no Secret name and rc 1 (fail closed, never a silent fall back to the retired credential);
-  - verify-cluster's FAIL message names the Secret that was used.
+  - verify-cluster's FAIL message names the Secret that was used;
+  - D-1018-KCADM-CONFIG (the measured cause of #1018): the pod root filesystem is read-only, so kcadm's default
+    HOME/.keycloak session file cannot be created ("Failed to create config file"). verify-cluster's kcadm_login
+    and kcadm() both pass --config <per-run path directly under /tmp>; a stub-run shows the same path on the login
+    and on the follow-up call, the path differs between runs, and the config file is removed afterwards.
 --mutation-verify re-runs the check on broken copies and requires each to fail.
 """
 import re
@@ -64,6 +68,29 @@ def run_select(body, call, kubectl_body):
         return (m.group(1), int(m.group(2))) if m else (r.stdout + r.stderr, -1)
 
 
+def config_run(src):
+    """Stub-run the real kcadm_login/kcadm bodies in two separate shells; return the --config path of each call per run."""
+    login = func(src[VERIFY], "kcadm_login")
+    pm = re.search(r"^ *kcadm\(\) \{.*\}$", src[VERIFY], re.M)  # one-line function
+    plain = pm.group(0) if pm else None
+    m = re.search(r'^ *KC_CFG="[^"]*"$', src[VERIFY], re.M)
+    if not (login and plain and m):
+        return None
+    runs = []
+    for _ in range(2):
+        with tempfile.TemporaryDirectory() as d:
+            k = Path(d, "kubectl")
+            k.write_text("#!/bin/bash\nprintf 'CALL\\n' >> \"$LOG\"\nprintf '%s\\n' \"$@\" >> \"$LOG\"\n")
+            k.chmod(0o755)
+            log = Path(d, "calls.log")
+            prog = (f'PATH="{d}:$PATH"\nexport LOG="{log}"\nKC_ADMIN_PASS=pw\n{m.group(0)}\n{login}\n{plain}\n'
+                    "kcadm_login config credentials --user u </dev/null\nkcadm get clients -r narwhal </dev/null")
+            subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=30)
+            calls = [c.split("\n") for c in log.read_text().split("CALL\n") if c] if log.exists() else []
+            runs.append([c[c.index("--config") + 1] if "--config" in c and c.index("--config") + 1 < len(c) else None for c in calls])
+    return runs
+
+
 def check(src):
     errs = []
     for f, text in src.items():
@@ -98,6 +125,21 @@ def check(src):
         errs.append("verify-cluster login must be gated on a determined KC_ADMIN_SECRET")
     if "(admin secret iam/${KC_ADMIN_SECRET:-" not in v:
         errs.append("verify-cluster login FAIL message must name the admin Secret used")
+    runs = config_run(src)
+    if runs is None:
+        errs.append("verify-cluster KC_CFG / kcadm_login / kcadm not found")
+    else:
+        a, b = runs
+        if len(a) != 2 or None in a:
+            errs.append(f"verify-cluster kcadm_login and kcadm() must both pass --config (got {a})")
+        elif a[0] != a[1]:
+            errs.append(f"login and follow-up kcadm() use different config paths: {a}")
+        elif not re.match(r"^/tmp/[^/]+$", a[0]):
+            errs.append(f"kcadm config path must be a file directly under /tmp (writable emptyDir), got {a[0]}")
+        elif b and b[0] == a[0]:
+            errs.append("kcadm config path is not unique per run")
+    if 'rm -f "${KC_CFG}"' not in v:
+        errs.append("verify-cluster must remove its kcadm config file afterwards")
     return errs
 
 
@@ -109,7 +151,14 @@ def mutations():
         return fn
 
     pick = "if err=$(kubectl get secret keycloak-admin -n iam -o name 2>&1 >/dev/null); then"
+    cfg = '--config "${KC_CFG}" 2>/dev/null'
     return {
+        "login drops --config": rep(VERIFY, 'sh "$@" ' + cfg, 'sh "$@" 2>/dev/null'),
+        "follow-up kcadm() drops --config": rep(VERIFY, 'kcadm.sh "$@" ' + cfg + "; }", 'kcadm.sh "$@" 2>/dev/null; }'),
+        "config path under /opt/keycloak": rep(VERIFY, 'KC_CFG="/tmp/', 'KC_CFG="/opt/keycloak/.keycloak/'),
+        "config path fixed, shared between runs": rep(VERIFY, 'KC_CFG="/tmp/kcadm-verify-$$-${RANDOM}.config"', 'KC_CFG="/tmp/kcadm-verify.config"'),
+        "login and follow-up use different paths": rep(VERIFY, 'kcadm.sh "$@" ' + cfg + "; }", 'kcadm.sh "$@" --config "${KC_CFG}.x" 2>/dev/null; }'),
+        "config file never removed": rep(VERIFY, 'rm -f "${KC_CFG}"', "true"),
         "verify-cluster back on the hardcoded bootstrap secret": rep(VERIFY, 'KC_ADMIN_SECRET=$(kc_admin_secret) || KC_ADMIN_SECRET=""', "KC_ADMIN_SECRET=keycloak-initial-admin"),
         "verify-cluster fallback reordered (initial first)": rep(VERIFY, pick + "\n        echo keycloak-admin", pick + "\n        echo keycloak-initial-admin"),
         "verify-cluster drops the existence check": rep(VERIFY, pick, "if err=$(true); then"),

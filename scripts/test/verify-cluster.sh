@@ -1107,8 +1107,18 @@ if should_run "keycloak"; then
       printf '%s\n' "${KC_ADMIN_PASS}" | kubectl exec -i -n iam keycloak-0 -c keycloak -- \
         sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@" --config "${KC_CFG}" 2>/dev/null
     }
+    # Best-effort removal of the per-run config in the pod; also runs on an interrupt/exit through the EXIT handler,
+    # chained onto any handler already set (none today; the previous one is restored after the block).
+    kc_cfg_cleanup() { kubectl exec -n iam keycloak-0 -c keycloak -- rm -f "${KC_CFG}" >/dev/null 2>&1 || true; }
+    kc_prev_exit_cmd() { eval "set -- $(trap -p EXIT)"; printf '%s' "${3-}"; }
+    KC_PREV_EXIT_TRAP=$(trap -p EXIT)
+    KC_PREV_EXIT_CMD=$(kc_prev_exit_cmd)
+    # shellcheck disable=SC2064  # expanded now on purpose: the previous handler's text is fixed at this point
+    trap "kc_cfg_cleanup; ${KC_PREV_EXIT_CMD}" EXIT
     first_id() { python3 -c 'import sys,json; d=json.load(sys.stdin); print(d[0]["id"] if d else "")' 2>/dev/null || echo ""; }
     GROUPS_CLAIM=""
+    KC_PW_STATE=empty
+    [ -z "${KC_ADMIN_PASS}" ] || KC_PW_STATE="read"
     if [ -n "${KC_ADMIN_SECRET}" ] && [ -n "${KC_ADMIN_PASS}" ] && kcadm_login config credentials --server http://localhost:8080 \
          --realm master --user "${KC_ADMIN_USER}" >/dev/null; then
       K8S_CLIENT_UUID=$(kcadm get clients -r narwhal -q clientId=kubernetes --fields id | first_id)
@@ -1126,9 +1136,12 @@ if should_run "keycloak"; then
         fail "OIDC groups claim: kubernetes client or admin user missing in realm 'narwhal'"
       fi
     else
-      fail "OIDC groups claim: Keycloak admin CLI login failed (admin secret iam/${KC_ADMIN_SECRET:-<undetermined: kubectl error>}, password ${KC_ADMIN_PASS:+read}${KC_ADMIN_PASS:-empty})"
+      # KC_PW_STATE is only ever the literal "read" or "empty": the password value is never expanded into a message.
+      fail "OIDC groups claim: Keycloak admin CLI login failed (admin secret iam/${KC_ADMIN_SECRET:-<undetermined: kubectl error>}, password ${KC_PW_STATE})"
     fi
-    kubectl exec -n iam keycloak-0 -c keycloak -- rm -f "${KC_CFG}" >/dev/null 2>&1 || true
+    # Normal path: remove the config now and put the previous EXIT handler back (the interrupt path is the handler).
+    kc_cfg_cleanup
+    if [ -n "${KC_PREV_EXIT_TRAP}" ]; then eval "${KC_PREV_EXIT_TRAP}"; else trap - EXIT; fi
   fi
 
   # RBAC ClusterRoleBindings for OIDC groups

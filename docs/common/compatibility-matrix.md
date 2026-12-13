@@ -25,9 +25,9 @@ Versions listed are values confirmed both by the declarations in [VERSIONS.md](.
 | Kubernetes | `v1.35.7`; kubeadm/kubelet/kubectl are also installed with `K8S_PATCH_VERSION` (`v1.35.7`) (the kubeadm/kubelet/kubectl rows of `VERSIONS.md` were also corrected to v1.35.7 and `check-version-consistency.sh` checks them together) | `K8S_PATCH_VERSION` in `Vagrantfile`, `scripts/common/03-k8s-install.sh`, `scripts/cluster/02-init-cluster.sh`. Control plane and node tool patches are declared differently from each other | pinned; skew needs a separate gate |
 | OS | Ubuntu `26.04 LTS`; Vagrant box `v0.3.1` (vmware_desktop arm64, GitHub Pages catalog) | box and `box_version` pin in `Vagrantfile`; there is no guarantee that the Kakao node OS equals this value. The only supported OSes are Ubuntu `24.04`/`26.04`; `require_supported_os` in `scripts/common/lib.sh` (D-959-OS-GUARD, R462) rejects any other OS in the 5 node apt scripts (Vagrant) and the Kakao ssh preflight (`scripts/cloud/lib-ssh.sh`) before changing the node. To deliberately test another Ubuntu release, export `NARWHAL_ALLOW_UNSUPPORTED_OS=1` on the operator host (forwarded to nodes, prints a warning, unsupported). Rocky/RHEL support is out of scope (#299) | pinned (Vagrant) |
 | containerd | Ubuntu 24.04/26.04 both distro default `2.x` (no 1.7-series pin) | `scripts/common/02-containerd.sh` installs the repository default when `CONTAINERD_VERSION` is unset and prints the actually installed version. Not a fixed patch | unpinned runtime version |
-| CNI | Cilium `v1.19.4`; CLI `v0.19.4`; Hubble `v1.19.4` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN` defaults to `cilium`; the script also contains a Calico alternative pin | pinned (default path) |
+| CNI | Cilium `v1.20.5`; CLI `v0.20.3`; Hubble `v1.20.5` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN` defaults to `cilium`; the script also contains a Calico alternative pin | pinned (default path) |
 | APISIX / ingress | APISIX app `3.15.0`, chart `2.13.0`; Ingress Controller `1.8.0` | GitOps `apisix.yaml`; ingress controller details in `VERSIONS.md` and the related manifests | pinned; controller 2.x frozen because of a major break |
-| Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.30.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; order: istiod → istio-cni → ztunnel | pinned |
+| Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.32.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; order: istiod → istio-cni → ztunnel | pinned |
 | CSI / storage | NFS CSI chart `4.13.2`; SeaweedFS chart `4.34.0` / app `v4.34` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.2` and SeaweedFS `4.34.0` are separate chart pins | pinned |
 | GitOps | Argo CD `v3.6.6`; Gitea `v1.26.2` / chart `12.6.0` | `scripts/cluster/13-argocd.sh`, `scripts/cluster/12-gitea.sh` | pinned |
 | Identity / secrets | Keycloak and Operator `26.5.7`; OpenBao chart `0.28.3` / app `v2.5.4` | `scripts/cluster/11-keycloak.sh`, GitOps `openbao.yaml`, `VERSIONS.md` | pinned |
@@ -46,11 +46,11 @@ The current compatibility table in `VERSIONS.md` declares the following ranges.
 
 | Kubernetes minor | Cilium | csi-driver-nfs | Istio |
 |---|---|---|---|
-| `v1.35` | `v1.19+` | `v4.13+` | `v1.29–v1.30` |
+| `v1.35` | `v1.19+` | `v4.13+` | `v1.29–v1.32` |
 | `v1.34` | `v1.17+` | `v4.11+` | `v1.28–v1.30` |
 | `v1.33` | `v1.16+` | `v4.10+` | `v1.27–v1.29` |
 
-This table does not contain runtime results, per-release support periods, or the compatibility of other components. The minimum-version format of the 1.35 row matches the actual pins `Cilium 1.19.4`, CSI `4.13.2` and Istio `1.30.1`, but this is not promoted to evidence of an integration test of the combination.
+This table does not contain runtime results, per-release support periods, or the compatibility of other components. The minimum-version format of the 1.35 row matches the actual pins `Cilium 1.20.5`, CSI `4.13.2` and Istio `1.32.1`, but this is not promoted to evidence of an integration test of the combination. Upstream lists Cilium 1.20 as tested on Kubernetes 1.33-1.36 (<https://docs.cilium.io/en/stable/network/kubernetes/compatibility/>, read 2026-12-13); Kubernetes 1.37 is not listed, so the Cilium 1.20 + Kubernetes 1.37 combination is **untested**, not supported.
 
 Kubernetes skew verdicts must be based on the official upstream policy of each upgrade target version. What can be confirmed in the repository is that `scripts/common/03-k8s-install.sh` installs kubeadm, kubelet and kubectl all with `K8S_PATCH_VERSION` (`1.35.7`) and that `scripts/cluster/02-init-cluster.sh` also records `v1.35.7`; the skew between the install pins is therefore 0. The three rows in `VERSIONS.md` once drifted to `1.35.5` but have been corrected, and `check-version-consistency.sh` compares them with the same pin. **PROPOSED:** a preflight checker compares the minor/patch relationship of control-plane, kubeadm, kubelet and kubectl with the supported upstream skew rules, and exits `BLOCKED` when the policy-basis version is missing or the difference falls outside the allowed range. This document does not redefine the upstream allowed range on its own.
 
@@ -110,14 +110,16 @@ The table below holds the same values as `supportPolicy`, and R238 checks that i
 | `kubernetes` | `1.34` | `unsupported` | 2026-10-27 | `upgrade-to:1.35` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
 | `kubernetes` | `1.35` | `supported` | 2027-02-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
 | `kubernetes` | `1.36` | `supported` | 2027-06-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
-| `istio` | `1.27` | `unsupported` | 2026-04-07 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
-| `istio` | `1.28` | `unsupported` | 2026-07-01 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
-| `istio` | `1.29` | `unsupported` | 2026-10-15 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
-| `istio` | `1.30` | `supported` | 2026-12-16 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
-| `istio` | `1.31` | `supported` | unknown | `stay` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
-| `cilium` | `1.16` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
-| `cilium` | `1.17` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
-| `cilium` | `1.19` | `supported` | unknown | `stay` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `istio` | `1.27` | `unsupported` | 2026-04-07 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.28` | `unsupported` | 2026-07-01 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.29` | `unsupported` | 2026-10-15 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.30` | `supported` | 2026-12-16 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.31` | `supported` | unknown | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `istio` | `1.32` | `supported` | unknown | `stay` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
+| `cilium` | `1.16` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.17` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.19` | `supported` | unknown | `upgrade-to:1.20` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.20` | `supported` | unknown | `stay` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
 | `csi-driver-nfs` | `4.10` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
 | `csi-driver-nfs` | `4.11` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
 | `csi-driver-nfs` | `4.13` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
@@ -125,11 +127,11 @@ The table below holds the same values as `supportPolicy`, and R238 checks that i
 Caveats per source:
 
 - Kubernetes: 1.35 maintenance starts 2026-12-28, EOL 2027-02-28 (source table). This matches the 1.35 end date in `VERSIONS.md`.
-- Istio: the policy is support until 6 weeks after the N+2 minor release, and 1.30's EOL of 2026-12-16 is the value upstream marks as "Expected". For 1.31 only `~Mar 2027 (Expected)` is published, which is not a date, so it is `unknown`.
+- Istio: the policy is support until 6 weeks after the N+2 minor release, and 1.30's EOL of 2026-12-16 is the value upstream marks as "Expected". For 1.31 only `~Mar 2027 (Expected)` and for 1.32 only `~Jun 2027 (Expected)` is published, which is not a date, so they are `unknown`.
 - Cilium: the 3 most recent minors (1.18/1.19/1.20) are maintained and anything older is considered EOL. The date column of the README table is the release date, not EOL. 1.16/1.17 are `unsupported` by policy, but no EOL date is published.
 - csi-driver-nfs: the README has no support policy or EOL (the compatibility table states only Kubernetes `1.21+` and GA status). Hence `unknown` / `no-upstream-policy`.
 
-**Warning: Istio 1.30 (current pin `1.30.1`) is expected to reach EOL on 2026-12-16.** The recorded recommendation is `upgrade-to:1.31`, and it is recorded only. The actual upgrade is separate work, and the 1.31 images/charts must first be in the air-gap mirror. Kubernetes 1.35 enters maintenance on 2026-12-28; after that date (`--now`), if the status is still `supported`, the validator emits `WARN` (rc 0). All of the warnings above emit only `WARN`. **To carry out the recommendation `upgrade-to:1.31`, the Kubernetes 1.35 row of `supportedRows` (Istio `max` 1.30) must first be updated with evidence; otherwise R238 emits a WARN for an out-of-range recommendation.**
+The Istio pin moved to `1.32.1` on 2026-12-13 (supportedRows Kubernetes 1.35 Istio `max` raised to 1.32; upstream lists Kubernetes 1.33-1.37 as supported by 1.32). The 1.30 EOL (2026-12-16, Expected) is therefore no longer a pin warning. Kubernetes 1.35 enters maintenance on 2026-12-28; after that date (`--now`), if the status is still `supported`, the validator emits `WARN` (rc 0). All of the warnings above emit only `WARN`.
 
 The EOL/EOS of the remaining OSS, Ubuntu, containerd, Portal/Next.js and add-ons is not in this table and is `unknown`.
 

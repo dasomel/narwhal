@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-argocd-3-6-6-upgrade-20261214",
+  "task": "Upgrade Argo CD v3.4.4 -> v3.6.6 via v3.5.12 (VERSIONS.md, airgap images/digests/install.yaml checksums, 13-argocd.sh, argocd-server RBAC, compatibility matrix docs, portal catalog data) as part of bringing every Narwhal OSS component to its latest version (Refs #26).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-argocd-3.6.6-upgrade.json",
+      "VERSIONS.md",
+      "scripts/airgap/**",
+      "scripts/cluster/13-argocd.sh",
+      "scripts/test/lib/check-argocd-privilege-split-stage1.py",
+      "gitops/charts/narwhal-apps/templates/argocd-server-rbac.yaml",
+      "docs/common/**",
+      "portal/src/data/**",
+      "portal/src/lib/oss-updates/status.test.ts"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Two commits, one per upstream minor step: v3.4.4 -> v3.5.12 (Helm 4 in the 3.5 line) and v3.5.12 -> v3.6.6 (Server-Side Diff in the 3.6 line). The argocd-server */finalizers rule from the upstream guide was not adopted because the argocd-server role is read-only. origin/main was merged (Cilium 1.20.5 and Istio 1.32.1 landed there); the airgap images/digests/checksums conflicts were resolved by keeping the Argo CD v3.6.6 rows and main's Cilium rows. Not touched: other components, CHANGELOG and lessons-log history."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Argo CD is installed by scripts/cluster/13-argocd.sh, not by GitOps. After the bump the portal oss-updates live-facts fixture in status.test.ts still modelled running argocd v3.4.4 against a v3.6.6 target, so the status would correctly report drift."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Updated the portal status.test.ts live-facts fixture (argocd-server workload image and trivy row) to quay.io/argoproj/argocd:v3.6.6. Assertions were not weakened. The fixture has no Dex row to update."
+    },
+    {
+      "id": "e4",
+      "type": "live_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-13, 3.5.12 then 3.6.6.",
+      "evidence": [
+        "runtime:each step staged the sha256-verified upstream install.yaml (3.5.12: 9997fa31..., 3.6.6: 5c6cc5d6..., matching binary-checksums.tsv) into the airgap bundle manifests dir; the guest saw the branch commit via the shared folder; scripts/cluster/13-argocd.sh ran on master-1 with rc=0",
+        "runtime:after each step all 7 argocd components ran the new image (dex 2.45.1, then 2.46.0; redis stays Valkey 8.1.12)",
+        "runtime:hard refresh of all 61 apps after each step: every app Synced/Healthy, so Helm 4 caused no render drift",
+        "runtime:test-sso.sh PASS, including the ArgoCD Keycloak checks"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "observation",
+      "summary": "On 3.6 the velero app turned Degraded. Cause: 3 pre-existing FailedValidation Backups from 2026-11-30 (the VM power-off day); Argo CD 3.6 newly evaluates velero Backup health. 54 other backups are Completed and the BackupStorageLocation is Available. This is a health-assessment change, not a workload regression."
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Full static regression suite on 492d55ae (before the origin/main merge) and the portal unit suite on the merged tree.",
+      "evidence": [
+        "test:make test -> 586 PASS / 0 FAIL, rc=0 on 492d55ae",
+        "test:cd portal && pnpm test and pnpm typecheck on the merged tree, see the PR body for the counts"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "limitation",
+      "summary": "Not verified: HA topology, airgap/Kakao cluster, Server-Side Diff apiserver load at scale, and the 4 Istio charts plus velero-ui against Helm 4.3.3 external $ref schema handling."
+    },
+    {
+      "id": "e8",
+      "type": "completion_claim",
+      "summary": "Argo CD v3.6.6 upgrade verified on the local single-node cluster and by the static suite. Not verified: HA, airgap/Kakao, Server-Side Diff load at scale, external $ref schema for the Istio charts and velero-ui."
+    },
+    {
+      "id": "e9",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope for the local single-node cluster."
+    }
+  ]
+}

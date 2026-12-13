@@ -15,14 +15,14 @@
 # expected-commit makes a moved upstream tag fail closed rather than changing the
 # airgap payload silently.
 apisix	helm-repo	https://charts.apiseven.com
-base	helm-repo	https://istio-release.storage.googleapis.com/charts
+base	helm-repo	https://blob.istio.io/istio-release/charts
 cert-manager	helm-repo	https://charts.jetstack.io
 chaos-mesh	helm-repo	https://charts.chaos-mesh.org
-cni	helm-repo	https://istio-release.storage.googleapis.com/charts
+cni	helm-repo	https://blob.istio.io/istio-release/charts
 falco	helm-repo	https://falcosecurity.github.io/charts
 harbor	helm-repo	https://helm.goharbor.io
 headlamp	helm-repo	https://kubernetes-sigs.github.io/headlamp/
-istiod	helm-repo	https://istio-release.storage.googleapis.com/charts
+istiod	helm-repo	https://blob.istio.io/istio-release/charts
 k8s-monitoring	helm-repo	https://grafana.github.io/helm-charts
 kube-prometheus-stack	helm-repo	https://prometheus-community.github.io/helm-charts
 kubelet-csr-approver	helm-repo	https://postfinance.github.io/kubelet-csr-approver
@@ -35,4 +35,4 @@ tempo	helm-repo	https://grafana-community.github.io/helm-charts
 trivy-operator	helm-repo	https://aquasecurity.github.io/helm-charts/
 velero	helm-repo	https://vmware-tanzu.github.io/helm-charts
 velero-ui	git	https://github.com/otwld/velero-ui.git	v0.10.1	kubernetes/chart	15ca554f569c7dfa9609afa7fe3a75053f3dbc2d
-ztunnel	helm-repo	https://istio-release.storage.googleapis.com/charts
+ztunnel	helm-repo	https://blob.istio.io/istio-release/charts

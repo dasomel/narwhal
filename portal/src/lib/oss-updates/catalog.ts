@@ -120,7 +120,7 @@ export const OSS_COMPONENTS: readonly OssComponent[] = [
       { label: "istio-cni-node", resource: "DaemonSet", namespace: "istio-system", name: "istio-cni-node", container: "install-cni", allowedTagSuffixes: ["-distroless"] },
       { label: "ztunnel", resource: "DaemonSet", namespace: "istio-system", name: "ztunnel", container: "istio-proxy" },
     ],
-    imageMatch: "registry.istio.io/release/pilot",
+    imageMatch: "docker.io/istio/pilot",
     cveNamespace: "istio-system",
     highRisk: true,
   },

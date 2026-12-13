@@ -81,7 +81,7 @@ ghcr.io/dasomel/goharbor/redis-photon:v2.15.1	sha256:4e9f77d2c5c0e6f8ae70acc45f8
 ghcr.io/dasomel/goharbor/registry-photon:v2.15.1	sha256:baedda128bb9e7eb9df72fa904e4d17d162004b0a2bb12090c682161b4d7e348	2026-09-28T12:06:18Z	crane digest
 ghcr.io/dasomel/narwhal-portal:1.1.43	sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8	2026-12-06T05:06:28Z	crane digest
 ghcr.io/dasomel/nfs-quota-agent:v0.5.0	sha256:090901b68cfe6842816783eefd29f19397151c27a12292b262571ade4a6d34de	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dexidp/dex:v2.45.0	sha256:b8469881d3cb3a73001506f0d3aaefecb9c45d2311c1e0f405d8ac538316c59d	2026-09-28T12:06:18Z	crane digest
+ghcr.io/dexidp/dex:v2.45.1	sha256:8499afd690c437f52301efd2b05b2455da5bd2dfc20332cd697dc9937f808462	2026-12-13T12:10:34Z	crane digest
 ghcr.io/grafana/alloy-operator:1.10.0	sha256:6ee05ccf3b25850aed95392b4d12e8ae80dd76e235d31fd525639a3356ad8b13	2026-09-28T12:06:18Z	crane digest
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3	sha256:8ce13c365c8e9ced0aad5ef350a53c50b7ca5817f99d856b9eec895db1056728	2026-09-28T12:06:18Z	crane digest
@@ -93,7 +93,7 @@ mirror.gcr.io/aquasec/trivy-operator:0.36.1	sha256:05191a514247ae644dd5cc71306a9
 mirror.gcr.io/aquasec/trivy:0.76.1	sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c	2026-11-25T07:16:00Z	crane digest
 mirror.gcr.io/chrislusf/seaweedfs:4.40	sha256:52194fba4fecd0083c842158b3a902ba6e04a63619b2b0efcd08007bdb6a4602	2026-09-28T12:06:18Z	crane digest
 mirror.gcr.io/curlimages/curl:8.21.0	sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13	2026-09-28T12:06:18Z	crane digest
-quay.io/argoproj/argocd:v3.4.4	sha256:2fb3efa9eaa42382acb39c9a1485eaac7a1ad7a09e8aa7da7143ca256fa6da09	2026-09-28T12:06:18Z	crane digest
+quay.io/argoproj/argocd:v3.5.12	sha256:3282bae2823f0ffb6d822c4dfcb227c485e92322a5666807729cee3a0a403e53	2026-12-13T12:10:34Z	crane digest
 quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496	sha256:71d4fa0ec45e8d546dbd5604e169dc77fe92be63b799313bff031d00d89762e3	2026-09-28T12:06:18Z	crane digest
 quay.io/cilium/cilium:v1.19.4	sha256:2eb67991eaa9368ba199c2fac2c573cb0ffdeb79184533344f42fc9a7ff6af3c	2026-09-28T12:06:18Z	crane digest
 quay.io/cilium/hubble-relay:v1.19.4	sha256:59af8c0d561e560c2a042e7600a3496bc0367df8fbf868aa68d5834c8ec1a431	2026-09-28T12:06:18Z	crane digest

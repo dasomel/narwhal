@@ -17,7 +17,7 @@
 # Refresh with: scripts/airgap/lib/refresh-binary-checksums.sh
 #
 # name	arch	version	sha256	url
-argocd-install.yaml	-	v3.4.4	b0f9119821f2e19b852c842b9cb235eb9c3ef1549554fbda6aa5904e8d440eae	https://raw.githubusercontent.com/argoproj/argo-cd/v3.4.4/manifests/install.yaml
+argocd-install.yaml	-	v3.5.12	9997fa31ddcc25dec4214aef1dc1349df8462130185416ff1f9335950fac6bb7	https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.12/manifests/install.yaml
 cilium	amd64	v0.19.4	98ecd554591a592b0ee32f5d73871133bcee06639619f1c032bcba339340dc26	https://github.com/cilium/cilium-cli/releases/download/v0.19.4/cilium-linux-amd64.tar.gz
 cilium	arm64	v0.19.4	866c86683aa63c943a94ca2af5dc2b0db3483d1c3ed8c72baeeabd13061a7e42	https://github.com/cilium/cilium-cli/releases/download/v0.19.4/cilium-linux-arm64.tar.gz
 gateway-api-gatewayclasses.yaml	-	v1.5.1	234ad4b2757ee1b3596a4187bb98df071c5bbdd9e1806f692f2dbf8387e6bef4	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.5.1/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml

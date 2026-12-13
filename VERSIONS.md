@@ -107,7 +107,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Gitea | v1.26.2 (chart 12.6.0) | Git server (env_to_ini → config edit-ini) |
-| ArgoCD | v3.4.4 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were all patched at v3.4.2 — v3.4.3+ already safe; v3.4.4 is bugfix-only (RBAC regression, SSD error handling) |
+| ArgoCD | v3.5.12 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). Bundled Helm 4.2 (3.5) renders some charts differently from 3.4's Helm 3.19, so apps may show a one-time OutOfSync; the in-cluster Gitea chart repo is plain HTTP `type: helm` (no OCI), so the Helm 4 plain-HTTP OCI break does not apply. Upstream docs list Kubernetes 1.33-1.36 as tested for 3.5 (https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/); cluster is 1.35.7. `dexidp/dex` bundled at v2.45.1. Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were patched at v3.4.2 and are included |
 
 ## Registry
 

@@ -39,9 +39,9 @@ kc_exec() {
 
 wait_for_keycloak() {
   echo "Keycloak 준비 대기..."
-  local KC_ADMIN_PASS KC_ADMIN_USER KC_ADMIN_SECRET=keycloak-initial-admin
-  # D-KC-ADMIN-573: permanent admin when 11-1 has created it, else the bootstrap admin.
-  kubectl get secret keycloak-admin -n iam >/dev/null 2>&1 && KC_ADMIN_SECRET=keycloak-admin
+  local KC_ADMIN_PASS KC_ADMIN_USER KC_ADMIN_SECRET
+  # D-KC-ADMIN-573 / D-1018-KC-SECRET: shared selection (permanent admin, else bootstrap; fails closed).
+  KC_ADMIN_SECRET=$(keycloak_admin_secret)
   KC_ADMIN_PASS=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam \
     -o jsonpath='{.data.password}' | base64 -d)
   KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam \

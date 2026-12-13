@@ -33,7 +33,7 @@ source /home/vagrant/scripts/common/lib.sh
 # shellcheck source=/dev/null
 source /home/vagrant/scripts/common/lib-charts.sh
 
-ARGOCD_VERSION="${ARGOCD_VERSION:-v3.4.4}"
+ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.6}"
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 
 # D-authmig: Keycloak OIDC (Authentik removed)
@@ -79,7 +79,7 @@ done
 
 # argocd-redis -> Valkey. LICENSE, not performance.
 #
-# Upstream install.yaml pins public.ecr.aws/docker/library/redis:8.2.3-alpine, and
+# Upstream install.yaml pins public.ecr.aws/docker/library/redis:8.10.1-alpine, and
 # Redis 8 is tri-licensed RSALv2 / SSPLv1 / AGPLv3. RSALv2 and SSPLv1 are
 # source-available, NOT OSI open source, and RSALv2 forbids offering the software
 # as a managed service to third parties. That is the only non-OSI runtime component

@@ -42,8 +42,8 @@ REQUIRED_CNI_FLAGS = (
 
 def _find_cilium_chart() -> Path | None:
     candidates = [
-        ROOT / ".review/charts/cilium-1.19.4.tgz",
-        *sorted((ROOT.parent / "narwhal").glob("narwhal-airgap-bundle-*/charts/cilium-1.19.4.tgz")),
+        ROOT / ".review/charts/cilium-1.20.5.tgz",
+        *sorted((ROOT.parent / "narwhal").glob("narwhal-airgap-bundle-*/charts/cilium-1.20.5.tgz")),
     ]
     for p in candidates:
         if p.is_file():
@@ -77,7 +77,7 @@ def _parse_cni_operator_Indexed(install_block: str, field: str) -> list[dict]:
 
 def _make_dummy_chart_tgz(dest: Path) -> None:
     with tarfile.open(dest, "w:gz") as tf:
-        data = b"apiVersion: v2\nname: cilium\nversion: 1.19.4\n"
+        data = b"apiVersion: v2\nname: cilium\nversion: 1.20.5\n"
         info = tarfile.TarInfo("cilium/Chart.yaml")
         info.size = len(data)
         tf.addfile(info, io.BytesIO(data))
@@ -102,7 +102,7 @@ def _verify_ops_and_render(cni_text: str, ops_text: str, *, render_helm: bool) -
         ops_path = tmp / "reconcile-cilium-hardening.sh"
         ops_path.write_text(ops_text, encoding="utf-8")
         ops_path.chmod(0o755)
-        chart_tgz = tmp / "cilium-1.19.4.tgz"
+        chart_tgz = tmp / "cilium-1.20.5.tgz"
         _make_dummy_chart_tgz(chart_tgz)
         live_yaml = tmp / "live.yaml"
         captured = tmp / "captured.yaml"
@@ -266,12 +266,12 @@ MUTATIONS: tuple[tuple[str, str, str, str], ...] = (
 def main() -> int:
     texts = {k: p.read_text(encoding="utf-8") for k, p in FILES.items()}
     errors = check(texts, run_behavior=True, render_helm=True)
-    # The real chart render is the only proof chart 1.19.4 renders the mount; say when it was skipped
+    # The real chart render is the only proof chart 1.20.5 renders the mount; say when it was skipped
     # (no local tgz or helm) and fail under R431_REQUIRE_RENDER=1 instead of passing silently.
     rendered = _find_cilium_chart() is not None and shutil.which("helm") is not None
     if not rendered and os.environ.get("R431_REQUIRE_RENDER") == "1":
-        errors.append("chart render required (R431_REQUIRE_RENDER=1) but cilium-1.19.4.tgz or helm is missing")
-    note = "" if rendered else " [chart render skipped: cilium-1.19.4.tgz or helm not found]"
+        errors.append("chart render required (R431_REQUIRE_RENDER=1) but cilium-1.20.5.tgz or helm is missing")
+    note = "" if rendered else " [chart render skipped: cilium-1.20.5.tgz or helm not found]"
     if errors:
         print("FAIL: " + "; ".join(errors), file=sys.stderr)
         return 1

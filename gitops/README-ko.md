@@ -103,39 +103,39 @@ Apache APISIX는 플랫폼의 단일 API 게이트웨이/인그레스 컨트롤�
 #### cert-manager
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `cert-manager` (charts.jetstack.io) | `v1.20.2` | `platform-system` |
+| `cert-manager` (charts.jetstack.io) | `v1.21.3` | `platform-system` |
 
 cert-manager는 `ClusterIssuer`/`Certificate` CRD를 통해 클러스터 전역의 TLS 인증서 발급과 갱신을 자동화하며, 내부 Narwhal 루트 CA와 `*.local.narwhal.internal` 와일드카드 인증서를 뒷받침합니다. CRD와 Prometheus 메트릭이 활성화된 채로 배포되며, `cainjector`가 런타임에 webhook의 `caBundle` 필드를 변경하기 때문에 ArgoCD는 해당 필드의 drift를 무시하도록 구성되어 있습니다.
 
 ### 서비스 메시
 
-아래 네 컴포넌트 모두 Istio **1.30.1**로 고정되어 있으며, `istio-system` 네임스페이스를 공유하고 **ambient 모드**(사이드카 없음)로 동작합니다.
+아래 네 컴포넌트 모두 Istio **1.32.1**로 고정되어 있으며, `istio-system` 네임스페이스를 공유하고 **ambient 모드**(사이드카 없음)로 동작합니다.
 
 #### Istio Base
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `base` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `base` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 Istio의 CRD(VirtualService, PeerAuthentication 등)와 클러스터 전역 RBAC를 설치하며, 다른 모든 Istio 컴포넌트의 전제 조건입니다. 가장 먼저 동기화됩니다(`sync-wave: -10`).
 
 #### Istiod
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `istiod` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `istiod` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 Istio 컨트롤 플레인으로, 설정 배포, mTLS용 인증서 발급, 메시 서비스 디스커버리를 담당합니다. `ambient` 프로필로 2개 레플리카를 파드 안티어피니티와 함께 실행하며, control-plane taint를 tolerate하여 마스터 노드에서도 실행될 수 있습니다.
 
 #### Istio CNI
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `cni` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `cni` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 ambient 메시 데이터 플레인으로 파드 트래픽을 사이드카 주입 없이 리다이렉트하는 CNI 플러그인(Cilium 뒤에 체이닝됨)입니다. `cni.exclusive=false`로 설정되어 Cilium의 CNI 설정을 덮어쓰지 않고 공존합니다.
 
 #### ztunnel
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `ztunnel` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `ztunnel` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등록된 모든 네임스페이스 간 파드-투-파드 트래픽을 mTLS/HBONE(15008 포트)으로 투명하게 보호합니다. 사이드카 Envoy 대신 Istio ambient 모드에서 실제 트래픽을 처리하는 컴포넌트입니다.
 

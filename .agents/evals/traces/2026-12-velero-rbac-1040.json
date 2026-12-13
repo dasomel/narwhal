@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-velero-rbac-1040-20261214",
-  "task": "Resolve Velero 1.19 RBAC gaps in issue #1040 under least privilege (D-VELERO-RBAC-119): grant nodes get/list and storage-scoped configmaps deletecollection, update RBAC mutation checks, and document whole-namespace PartiallyFailed behavior (static only, live trial pending).",
+  "task": "Resolve Velero 1.19 RBAC gaps in issue #1040 under least privilege (D-VELERO-RBAC-119): grant nodes get/list and storage-scoped configmaps deletecollection, update RBAC mutation checks, and document whole-namespace PartiallyFailed behavior (owner approved the RBAC widening 2026-12-14; static plus a live trial on the local cluster).",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-velero-rbac-1040.json",
@@ -58,10 +58,20 @@
       ]
     },
     {
+      "id": "e4b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Owner decision 2026-12-14 (AskUserQuestion): apply both grants. Live trial on the local single-node cluster (k8s v1.35.7, Velero 1.19.0), by the orchestrator: branch velero-server-rbac.yaml pushed to the Gitea GitOps copy (the copy also lacked #1042's keycloak CRD kinds, which the pushed file carries), Application velero-server-rbac Synced/Healthy. kubectl auth can-i as system:serviceaccount:storage:velero-server: list nodes yes, watch nodes no, deletecollection configmaps -n storage yes, deletecollection configmaps -n kube-system no. velero Deployment restarted; a scoped Restore (velero-daily-full-20261213020044, kube-public configmaps -> w6-rs) Completed and the velero-server log for the 5 minutes covering restart and restore has 0 lines matching forbidden / 'Failed to list nodes'. Whole-namespace CRD PartiallyFailed (finding 3) is out of scope and unchanged.",
+      "evidence": [
+        "test:live cluster: auth can-i velero-server list nodes=yes, watch nodes=no, deletecollection configmaps storage=yes, kube-system=no",
+        "test:live cluster: Restore w6-restore Completed; velero-server log 5m: 0 forbidden / Failed to list nodes lines"
+      ]
+    },
+    {
       "id": "e5",
       "type": "follow_up",
-      "status": "pending",
-      "summary": "Live trial pending on the single-node cluster: push/sync gitops/resources/velero-server-rbac.yaml via ArgoCD (or apply velero-server-rbac-app), verify velero-server startup no longer logs 'Failed to list nodes, cannot decide existence of nodes of OS linux', and run a Restore to verify post-restore DataUploadResult ConfigMap DeleteAllOf succeeds without RBAC errors."
+      "status": "done",
+      "summary": "Done in e4b: the live trial ran (RBAC synced, auth can-i confirmed, Restore Completed with no forbidden / 'Failed to list nodes' log lines). Remaining follow-up: whole-namespace backups of chaos-mesh/trivy/kong CRDs stay PartiallyFailed (finding 3 of #1040), not changed here."
     },
     {
       "id": "e6",

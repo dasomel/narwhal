@@ -10,11 +10,11 @@ spec:
   source:
     # The only source here that was a *git* repo rather than a chart repo, so it needed more
     # than a URL swap: `path` goes away, `chart` appears, and targetRevision becomes the
-    # chart's own version (0.14.0) instead of the git tag (v0.10.1) that used to select it.
-    # Same artifact — `helm package kubernetes/chart` at tag v0.10.1 produces 0.14.0.
+    # chart's own version (1.1.0) instead of the git tag (v0.12.0) that used to select it.
+    # Same artifact — `helm package kubernetes/chart` at tag v0.12.0 produces 1.1.0.
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: velero-ui
-    targetRevision: 0.14.0
+    targetRevision: 1.1.0
     helm:
       releaseName: velero-ui
       values: |
@@ -25,13 +25,17 @@ spec:
           # docker.io 사용 사유: otwld/velero-ui는 Docker Hub에만 게시됨 (ghcr 미제공).
           repository: docker.io/otwld/velero-ui
           pullPolicy: IfNotPresent
-          tag: "0.10.1"
+          tag: "0.12.0"
 
         configuration:
           logLevel: "info"
           general:
             veleroNamespace: "storage"
             grafanaUrl: "https://grafana.{{ .Values.baseDomain }}"
+            # D-VELERO-UI-JWT-KEY: chart 1.1.0 wires the JWT signing key from this Secret itself (the
+            # earlier chart 0.14.0 did not, so an env entry was needed). velero-ui 0.11+ refuses to start
+            # on a key under 32 bytes; 11-3 generates `openssl rand -base64 32` (44 chars). Do not add a
+            # second env entry for the same variable: ServerSideApply rejects duplicate env names.
             secretPassPhrase:
               existingSecret: "velero-ui-oauth"
               key: "passphrase"
@@ -119,14 +123,6 @@ spec:
               secretKeyRef:
                 name: velero-ui-oauth
                 key: client_secret
-          # D-VELERO-UI-JWT-KEY: chart 0.14.0 never wires secretPassPhrase into the pod, and the app
-          # falls back to the public literal 'this is the secret pass phrase' for the JWT key, so the
-          # env is set here from the secret 11-3 generates (openssl rand). R293 pins it.
-          - name: AUTH_SECRET_PASSPHRASE
-            valueFrom:
-              secretKeyRef:
-                name: velero-ui-oauth
-                key: passphrase
           - name: OAUTH_OAUTH_SCOPE
             value: "openid profile email groups"
           - name: OAUTH_GROUP_CLAIM

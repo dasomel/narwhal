@@ -79,7 +79,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install harbor "$(chart harbor)" \
     --force-conflicts \
     --namespace devtools \
-    --version 1.19.1 \
+    --version 1.20.0 \
     --set expose.type=clusterIP \
     --set expose.tls.enabled=false \
     --set externalURL=http://harbor.local \
@@ -104,22 +104,20 @@ for attempt in 1 2 3 4 5; do
     --set redis.type=internal \
     --set trivy.enabled=false \
     --set metrics.enabled=false \
-    --set core.image.repository=ghcr.io/dasomel/goharbor/harbor-core \
-    --set core.image.tag=v2.15.1 \
-    --set jobservice.image.repository=ghcr.io/dasomel/goharbor/harbor-jobservice \
-    --set jobservice.image.tag=v2.15.1 \
-    --set registry.registry.image.repository=ghcr.io/dasomel/goharbor/registry-photon \
-    --set registry.registry.image.tag=v2.15.1 \
-    --set registry.controller.image.repository=ghcr.io/dasomel/goharbor/harbor-registryctl \
-    --set registry.controller.image.tag=v2.15.1 \
-    --set portal.image.repository=ghcr.io/dasomel/goharbor/harbor-portal \
-    --set portal.image.tag=v2.15.1 \
-    --set nginx.image.repository=ghcr.io/dasomel/goharbor/nginx-photon \
-    --set nginx.image.tag=v2.15.1 \
-    --set redis.internal.image.repository=ghcr.io/dasomel/goharbor/redis-photon \
-    --set redis.internal.image.tag=v2.15.1 \
-    --set exporter.image.repository=ghcr.io/dasomel/goharbor/harbor-exporter \
-    --set exporter.image.tag=v2.15.0-build.32; then
+    --set core.image.repository=docker.io/goharbor/harbor-core \
+    --set core.image.tag=v2.16.0 \
+    --set jobservice.image.repository=docker.io/goharbor/harbor-jobservice \
+    --set jobservice.image.tag=v2.16.0 \
+    --set registry.registry.image.repository=docker.io/goharbor/registry-photon \
+    --set registry.registry.image.tag=v2.16.0 \
+    --set registry.controller.image.repository=docker.io/goharbor/harbor-registryctl \
+    --set registry.controller.image.tag=v2.16.0 \
+    --set portal.image.repository=docker.io/goharbor/harbor-portal \
+    --set portal.image.tag=v2.16.0 \
+    --set nginx.image.repository=docker.io/goharbor/nginx-photon \
+    --set nginx.image.tag=v2.16.0 \
+    --set redis.internal.image.repository=docker.io/goharbor/valkey-photon \
+    --set redis.internal.image.tag=v2.16.0; then
     HARBOR_OK=true; break
   fi
   echo "Harbor install attempt ${attempt}/5 failed, waiting 15s..."

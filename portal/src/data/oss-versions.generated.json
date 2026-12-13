@@ -208,20 +208,20 @@
     {
       "component": "Velero",
       "section": "Backup",
-      "version": "1.18.1",
-      "chartVersion": "12.0.3"
+      "version": "1.19.0",
+      "chartVersion": "12.2.5"
     },
     {
       "component": "velero-plugin-for-aws",
       "section": "Backup",
-      "version": "1.14.1",
+      "version": "1.15.0",
       "chartVersion": null
     },
     {
       "component": "velero-ui",
       "section": "Backup",
-      "version": "0.10.1",
-      "chartVersion": "0.14.0"
+      "version": "0.12.0",
+      "chartVersion": "1.1.0"
     },
     {
       "component": "Prometheus",
@@ -250,8 +250,8 @@
     {
       "component": "Gitea",
       "section": "Git / GitOps",
-      "version": "1.26.2",
-      "chartVersion": "12.6.0"
+      "version": "28.4.0",
+      "chartVersion": "12.7.0"
     },
     {
       "component": "ArgoCD",
@@ -262,8 +262,8 @@
     {
       "component": "Harbor",
       "section": "Registry",
-      "version": "2.15.1",
-      "chartVersion": "1.19.1"
+      "version": "2.16.0",
+      "chartVersion": "1.20.0"
     },
     {
       "component": "skopeo (trivy-db-refresh)",

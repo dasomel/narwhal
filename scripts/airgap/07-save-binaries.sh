@@ -49,6 +49,7 @@ METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.9.1}"
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
 ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.6}"
 KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.8.2}"
+VELERO_VERSION="${VELERO_VERSION:-v1.19.0}" # must equal the velero image tag (check-velero-crds.py)
 NFS_QUOTA_AGENT_COMMIT="${NFS_QUOTA_AGENT_COMMIT:-0b136533a460bbac5b212de353ed46f1750135ba}" # v0.6.0 (2026-11-13)
 
 CHECKSUM_FILE="${SCRIPT_DIR}/lib/binary-checksums.tsv"
@@ -179,6 +180,18 @@ for arch in ${ARCHES}; do
   for kc in keycloaks.k8s.keycloak.org-v1.yml keycloakrealmimports.k8s.keycloak.org-v1.yml keycloakoidcclients.k8s.keycloak.org-v1.yml keycloaksamlclients.k8s.keycloak.org-v1.yml kubernetes.yml; do
     fetch "https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/refs/tags/${KEYCLOAK_VERSION}/kubernetes/${kc}" \
       "${MAN}/keycloak-${kc}" "keycloak-${kc}" "-"
+  done
+
+  # D-VELERO-CRDS: the Velero chart bundles an older CRD schema, so the CRDs of the pinned server tag
+  # come from upstream. gitops/resources/velero-crds.yaml is generated from these same pinned files.
+  for crd in backuprepositories backups backupstoragelocations deletebackuprequests downloadrequests \
+             podvolumebackups podvolumerestores restores schedules serverstatusrequests volumesnapshotlocations; do
+    fetch "https://raw.githubusercontent.com/vmware-tanzu/velero/${VELERO_VERSION}/config/crd/v1/bases/velero.io_${crd}.yaml" \
+      "${MAN}/velero-crd-${crd}.yaml" "velero-crd-${crd}.yaml" "-"
+  done
+  for crd in datadownloads datauploads; do
+    fetch "https://raw.githubusercontent.com/vmware-tanzu/velero/${VELERO_VERSION}/config/crd/v2alpha1/bases/velero.io_${crd}.yaml" \
+      "${MAN}/velero-crd-${crd}.yaml" "velero-crd-${crd}.yaml" "-"
   done
 
   # nfs-quota-agent ships its chart inside a source tarball rather than a chart repo, so it

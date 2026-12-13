@@ -86,9 +86,9 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Velero | v1.18.1 (chart 12.0.3) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl) |
-| velero-plugin-for-aws | v1.14.1 | S3-compatible storage plugin (strict pairing w/ Velero 1.18) |
-| velero-ui | v0.10.1 (chart 0.14.0) | Velero Web UI (otwld/velero-ui, ARM64). **Frozen** — no newer upstream (inactive since 2024-10) |
+| Velero | v1.19.0 (chart 12.2.5) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS) |
+| velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
+| velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
 
 Velero schedule `includedResources` is the generated readable API inventory; new CRDs are excluded until deliberately added. To add a kind, update the API discovery snapshot, regenerate RBAC with `python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml`, then run it with `--check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh` to verify every schedule still matches. Review the new read/write privileges, run the static regressions, and test a backup and restore. Events and coordination Leases remain excluded.
 
@@ -106,14 +106,14 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Gitea | v1.26.2 (chart 12.6.0) | Git server (env_to_ini → config edit-ini) |
+| Gitea | v28.4.0 (chart 12.7.0) | Git server (env_to_ini → config edit-ini). Upstream moved from 1.x to 28.x numbering after v1.27.3 (v28.0.0 2026-09-29, v28.4.0 2026-11-15); the chart 12.7.0 default image is 1.27.0, so `image.tag=28.4.0` overrides it (`docker.gitea.com/gitea:28.4.0-rootless`, amd64+arm64). The chart line 13.0.0 exists only as release candidates (rc7 renders Gitea 28.0.0), so 12.7.0 is the latest stable chart. 28.0 adds the git egress proxy (`[security] ALLOWED_HOST_LIST` no longer restricts public hosts in the default lax mode; Narwhal sets none of the egress, webhook or migration allow-list keys) and `RUN_RETENTION_DAYS` (default 400; Narwhal does not use Actions). The chart init still merges into the PVC `app.ini`. Upstream states no Kubernetes version support for the chart or image: 1.36/1.37 untested. DB migration is automatic and one-way: take a CNPG backup before the roll |
 | ArgoCD | v3.6.6 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). 3.5 moved the bundled Helm 3.19 -> 4.2 (one-time OutOfSync possible; charts come from the in-cluster Gitea `type: helm` HTTP repo, so the Helm 4 plain-HTTP OCI break does not apply); 3.6.6 bundles Helm 4.3.3, which rejects `values.schema.json` `$ref`s to external URLs/files (none of the 17 helm-repo charts pulled and scanned has one; the 4 Istio charts and velero-ui were not scanned; workaround `helm.skipSchemaValidation: true`). 3.6 also makes `ServerSideApply=true` Applications use Server-Side Diff (extra kube-apiserver dry-run load; webhooks, e.g. Kyverno, take part in the diff). Upstream 3.6 adds `*/finalizers update` to the argocd-server ClusterRole (CronJob-to-Job from the UI, argo-cd#26009); Narwhal replaces that role with the read-only `argocd-server-rbac.yaml` and deliberately does not adopt it (D-ARGO-SERVER-RO). Upstream docs list Kubernetes 1.34-1.37 as tested for 3.6 [tested Kubernetes versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/), so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were patched at v3.4.2 and are included |
 
 ## Registry
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Harbor | v2.15.1 (chart 1.19.1) — pinned by immutable tag since 2026-07-07 (an earlier `:latest`-tracking policy caused a stale-layer ARM64 exec-format bug on a pre-baked Vagrant box; see lessons-log) | Container registry (ARM64: ghcr.io/dasomel/goharbor, multi-arch amd64+arm64). `gitops/charts/narwhal-apps/templates/harbor.yaml` and `scripts/airgap/lib/image-digests.tsv` both pin the 6 versioned components (core, jobservice, registry-photon, registryctl, portal, nginx-photon) to `v2.15.1`; redis-photon has no v2.15.2 (stays v2.15.1) and harbor-exporter has no clean multi-arch v2.15.x tag, so it stays disabled rather than pinned to `:latest` |
+| Harbor | v2.16.0 (chart 1.20.0) — official multi-arch images `docker.io/goharbor/*` pinned by immutable tag since 2026-12-14 (from 2026-07-07 until v2.15.1 the custom `ghcr.io/dasomel/goharbor` ARM64 rebuild was pinned the same way; see lessons-log) | Container registry. v2.16.0 is the first Harbor release that publishes amd64+arm64 for every image (upstream "Full Multi-Architecture Enablement", goharbor/harbor#22311), so the ARM64 rebuild is retired and `gitops/charts/narwhal-apps/templates/harbor.yaml`, `scripts/cluster/08-5-registry.sh` and `scripts/airgap/lib/image-digests.tsv` pin the 7 components (core, jobservice, registry-photon, registryctl, portal, nginx-photon, valkey-photon) to `docker.io/goharbor/*:v2.16.0`. The internal cache image changed from `redis-photon` to `valkey-photon` (chart 1.20.0 default; harbor-helm#2367, the image still ships `redis-server` and `redis-cli`, data PVC unchanged). harbor-exporter stays disabled (`metrics.enabled=false`). The chart 1.20.0 integration CI matrix lists Kubernetes v1.37.0, v1.36.4 and v1.35.8 (harbor-helm `.github/workflows/integration.yaml` at v1.20.0); Narwhal itself has not run 1.36/1.37, so those stay untested here. v2.15.5 (2026-11-12) exists upstream but its official images are amd64 only, so 2.16.0 is the first official line usable on arm64 |
 | skopeo (trivy-db-refresh) | v1.25.1 | `quay.io/skopeo/stable:v1.25.1` (tag + index digest) in `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and coreutils present (layers listed 2026-12-14). v1.25.2 (2026-11-16) is a git tag only; no `quay.io/skopeo/stable:v1.25.2` image exists yet |
 
 ## IDP Portal
@@ -163,7 +163,6 @@ These were intentionally NOT upgraded — each needs dedicated migration work, n
 | Component | Held at | Reason |
 |-----------|---------|--------|
 | APISIX Ingress Controller | 1.8.0 | v2.x major break: etcd-free arch, new CRD schema, annotation overhaul |
-| velero-ui | app v0.10.1 / chart 0.14.0 | no newer upstream release (consider seriohub/vui) |
 
 **Resolved this cycle:** APISIX Dashboard (standalone chart, app 3.0.0 / chart 0.9.0) removed
 2026-07-05 — upstream deprecated it in favor of a console built directly into APISIX itself,
@@ -172,6 +171,8 @@ exposed via an external route (would require exposing the Admin API, a separate 
 tradeoff) — access locally via `kubectl port-forward svc/apisix-admin 9180:9180` if ever needed.
 Routes are managed via GitOps `ApisixRoute`/`ApisixUpstream` CRDs, so `kubectl get apisixroute -A`
 covers day-to-day inspection without a UI.
+
+**Superseded (2026-12-14):** Harbor v2.16.0 (chart 1.20.0) replaced the `ghcr.io/dasomel/goharbor` rebuild with the official multi-arch `docker.io/goharbor/*` images; the paragraphs below are kept as historical record of the rebuild policy.
 
 Harbor bumped to chart 1.19.1 2026-07-05 — verified via `docker manifest inspect` that all 8
 `ghcr.io/dasomel/goharbor/*:latest` component images now carry both amd64 and arm64 manifests

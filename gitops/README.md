@@ -188,14 +188,14 @@ OpenBao (the open-source HashiCorp Vault fork) is the platform's central secrets
 #### Velero
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.0.3` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
 
 Cluster backup/restore tool. Uses the AWS S3 plugin pointed at the SeaweedFS S3 endpoint (`s3ForcePathStyle`) as its backup storage location, so it needs no real cloud account — SeaweedFS masquerades as S3.
 
 #### Velero UI
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero-ui` (github.com/otwld/velero-ui) | `v0.10.1` | `storage` |
+| `velero-ui` (github.com/otwld/velero-ui) | `v0.12.0` | `storage` |
 
 A web UI/API for triggering and inspecting Velero backups/restores without kubectl, protected by Keycloak OIDC (server-side token exchange trusts the internal CA via `NODE_EXTRA_CA_CERTS`).
 
@@ -238,7 +238,7 @@ Keycloak is the platform's Single Sign-On / OIDC Identity Provider — every SSO
 #### Harbor
 | Chart | Version | Namespace |
 |---|---|---|
-| `harbor` (helm.goharbor.io) | `1.19.1` | `devtools` |
+| `harbor` (helm.goharbor.io) | `1.20.0` | `devtools` |
 
 The platform's private container registry — image storage, vulnerability scanning integration, and OIDC-based access control (auto-onboards Keycloak users via a dedicated `harbor_username` attribute, since Harbor reserves its built-in `admin` account). Uses an external CloudNative-PG-backed PostgreSQL database rather than the chart's bundled one.
 

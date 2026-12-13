@@ -181,9 +181,9 @@ def verify_helm_renders(root: Path) -> bool:
     # 1. Gitea offline render
     out = subprocess.run(
         [
-            "helm", "template", "gitea", str(charts_dir / "gitea-12.6.0.tgz"),
+            "helm", "template", "gitea", str(charts_dir / "gitea-12.7.0.tgz"),
             "--namespace", "devtools",
-            "--set", "image.tag=1.26.2",
+            "--set", "image.tag=28.4.0",
             "--set", "postgresql.enabled=false",
             "--set", "postgresql-ha.enabled=false",
             "--set", "redis-cluster.enabled=false",
@@ -288,7 +288,7 @@ def verify_helm_renders(root: Path) -> bool:
         yaml.dump(velero_vals, f)
         f.flush()
         out = subprocess.run(
-            ["helm", "template", "velero", str(charts_dir / "velero-12.0.3.tgz"), "-n", "storage", "-f", f.name, "--show-only", "templates/deployment.yaml"],
+            ["helm", "template", "velero", str(charts_dir / "velero-12.2.5.tgz"), "-n", "storage", "-f", f.name, "--show-only", "templates/deployment.yaml"],
             capture_output=True, text=True, check=True,
         ).stdout
     vdep = yaml.safe_load(out)

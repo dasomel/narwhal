@@ -5,6 +5,8 @@ import re
 import subprocess
 import sys
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 verify = (ROOT / 'scripts/test/verify-cluster.sh').read_text()
 sso = (ROOT / 'scripts/test/test-sso.sh').read_text()
@@ -245,11 +247,40 @@ check(all(vu_re.match(u) for u in ['/api/backups/download', '/api/backups/downlo
       not any(vu_re.match(u) for u in ['/api/backups/downloads', '/api/backups/x/download', '/api/backups']),
       'velero-ui bulk download regex covers the variants and only them')
 # D-VELERO-UI-JWT-KEY: the session JWT key must come from a Secret the provisioning generates, never the
-# upstream literal; auth must be OAuth-only so noAuthRequired() cannot open the API.
-vu_env = re.findall(r'- name: AUTH_SECRET_PASSPHRASE\n((?: {12,}\S[^\n]*\n)*)', vu_app)
-check(len(vu_env) == 1 and re.match(r'\s+valueFrom:\n\s+secretKeyRef:\n\s+name: velero-ui-oauth\n\s+key: passphrase\n?$', vu_env[0]) is not None and
-      not re.search(r'^\s+value:', vu_env[0], re.M),
-      'velero-ui JWT key comes from secretKeyRef velero-ui-oauth/passphrase, no literal value')
+# upstream literal; auth must be OAuth-only so noAuthRequired() cannot open the API. Chart 1.1.0 (velero-ui
+# 0.12.0) wires AUTH_SECRET_PASSPHRASE from configuration.general.secretPassPhrase itself (secretKeyRef
+# existingSecret/key); a second env entry of the same name would be a duplicate under ServerSideApply, so
+# the key must come from exactly that chart value pair and no literal or env override may exist.
+def jwt_key_ok(app_text):
+  """The velero-ui chart value configuration.general.secretPassPhrase, parsed (not grepped): the key comes
+  from Secret velero-ui-oauth/passphrase, useSecret is absent or true, and no literal `value` is set, so a
+  comment or reordering between `useSecret: false` and `value:` cannot hide a literal key."""
+  try:
+    app = yaml.safe_load(re.sub(r'\{\{[^}]*\}\}', 'x', app_text))
+    values = yaml.safe_load(app['spec']['source']['helm']['values'])
+    phrase = values['configuration']['general']['secretPassPhrase']
+  except (yaml.YAMLError, KeyError, TypeError):
+    return False
+  return (isinstance(phrase, dict) and phrase.get('useSecret', True) is True and 'value' not in phrase and
+          phrase.get('existingSecret') == 'velero-ui-oauth' and phrase.get('key') == 'passphrase' and
+          'AUTH_SECRET_PASSPHRASE' not in app_text)
+
+
+check(jwt_key_ok(vu_app), 'velero-ui JWT key comes from chart secretPassPhrase existingSecret velero-ui-oauth/passphrase (parsed YAML: useSecret absent or true, no value, no env override)')
+if '--mutation-verify' in sys.argv:
+  marker = '              key: "passphrase"\n'
+  assert marker in vu_app
+  for label, mutated in [
+      ('useSecret false then comment then literal value',
+       vu_app.replace(marker, marker + '              useSecret: false\n              # looks harmless\n              value: "literal-key"\n', 1)),
+      ('literal value only', vu_app.replace(marker, marker + '              value: "literal-key"\n', 1)),
+      ('literal value before the Secret ref', vu_app.replace('            secretPassPhrase:\n', '            secretPassPhrase:\n              value: "literal-key"\n', 1)),
+      ('useSecret false alone', vu_app.replace(marker, marker + '              useSecret: false\n', 1)),
+      ('other Secret', vu_app.replace('existingSecret: "velero-ui-oauth"', 'existingSecret: "other"', 1)),
+      ('env override', vu_app.replace('        configuration:\n', '        env:\n          - name: AUTH_SECRET_PASSPHRASE\n            value: x\n        configuration:\n', 1)),
+      ('block removed', vu_app.replace('            secretPassPhrase:\n              existingSecret: "velero-ui-oauth"\n              key: "passphrase"\n', '', 1))]:
+    check(mutated != vu_app and not jwt_key_ok(mutated), f'mutation rejected: {label}')
+  check(jwt_key_ok(vu_app.replace(marker, marker + '              useSecret: true\n', 1)), 'explicit useSecret true stays accepted')
 check(re.search(r'- name: OAUTH_AUTH_ENABLED\n\s+value: "true"', vu_app) is not None and
       re.search(r'- name: BASIC_AUTH_ENABLED\n\s+value: "false"', vu_app) is not None,
       'velero-ui auth is OAuth-only (all-providers-off would make the API public)')

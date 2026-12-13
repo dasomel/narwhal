@@ -34,5 +34,5 @@ seaweedfs	helm-repo	https://seaweedfs.github.io/seaweedfs/helm
 tempo	helm-repo	https://grafana-community.github.io/helm-charts
 trivy-operator	helm-repo	https://aquasecurity.github.io/helm-charts/
 velero	helm-repo	https://vmware-tanzu.github.io/helm-charts
-velero-ui	git	https://github.com/otwld/velero-ui.git	v0.10.1	kubernetes/chart	15ca554f569c7dfa9609afa7fe3a75053f3dbc2d
+velero-ui	git	https://github.com/otwld/velero-ui.git	v0.12.0	kubernetes/chart	911506b8926060d97ff0815895b60950f74cd429
 ztunnel	helm-repo	https://blob.istio.io/istio-release/charts

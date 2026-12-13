@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: velero-crds
+  namespace: devtools
+  annotations:
+    # D-VELERO-CRDS: the CRDs must be current before the wave 1 velero Application starts a v1.19 server
+    # (the 1.18 DownloadRequest enum rejects the Failed phase the 1.19 server writes).
+    argocd.argoproj.io/sync-wave: "0"
+  # No resources-finalizer on purpose: deleting this Application must never cascade into deleting the
+  # CRDs, because deleting a CRD deletes every Backup, Restore and BackupStorageLocation of that kind.
+spec:
+  project: platform
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: HEAD
+    path: resources
+    directory:
+      include: "velero-crds.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: storage
+  syncPolicy:
+    automated:
+      # prune=false for the same reason: a CRD dropped from this file is a manual, reviewed removal.
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

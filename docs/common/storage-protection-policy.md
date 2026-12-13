@@ -76,11 +76,23 @@
 ### Velero 진단 메시지 (#422, #431)
 
 - 스케줄 실행 시 `storage/velero-volume-policy` ConfigMap이 없거나 읽을 수 없으면 당일 백업은 `FailedValidation`으로 끝나며 다음 cron까지 재시도하지 않는다. `kubectl -n storage get backups.velero.io`의 phase와 `velero backup describe`로 확인한다. **#456의 VeleroBackupValidationFailed가 이 실패를 감지한다. 아래 Velero backup alerts 참조(라이브 검증 전).**
-- 정책이 있으면 Velero v1.18.1의 `internal/volumehelper/volume_policy_helper.go` `ShouldPerformFSBackup`은 모든 PVC 볼륨의 PV를 조회한다. 정책에 매칭되지 않는 PVC에 사용 가능한 PV가 없으면(Pending 또는 PV 삭제) 해당 볼륨은 오류가 된다. 기존 경로는 PV를 조회하지 않았다. 2026-10-23 확인 당시 kakao-narwhal의 PVC는 모두 Bound였다.
+- 정책이 있으면 Velero v1.18.1의 `internal/volumehelper/volume_policy_helper.go` `ShouldPerformFSBackup`(v1.19.0에서 같은 로직을 다시 확인)은 모든 PVC 볼륨의 PV를 조회한다. 정책에 매칭되지 않는 PVC에 사용 가능한 PV가 없으면(Pending 또는 PV 삭제) 해당 볼륨은 오류가 된다. 기존 경로는 PV를 조회하지 않았다. 2026-10-23 확인 당시 kakao-narwhal의 PVC는 모두 Bound였다.
 
 - `No present log retrieved ... cannot get resource "pods/log"`: velero-server가 PodVolumeBackup 실패 원인을 `storage` 네임스페이스의 node-agent 호스팅 파드 로그에서 읽지 못할 때 남는다. `gitops/resources/velero-server-rbac.yaml`의 `Role/velero-pod-logs`(+ RoleBinding)가 `storage` 한 네임스페이스에서 `pods/log`의 `get`만 `velero-server`에 부여한다(PR #434). 적용 후에도 이 메시지가 남으면 해당 Role/RoleBinding의 sync 상태를 먼저 확인한다. 이 grant는 읽기 전용 진단용이며 백업 대상·쓰기 권한을 넓히지 않는다.
 - `Server rejected event`: velero-server는 `events` `create`/`patch`를 받지 못한다. 의도적으로 부여하지 않았으며(쓰기 verb 확대 회피) 잃는 것은 Event 기록뿐이다. 백업 결과는 Backup/PodVolumeBackup 상태로 판단한다.
 - Kyverno `require-labels/check-for-labels`(Audit): node-agent ConfigMap `velero-node-agent-config`의 `podLabels`가 data mover/호스팅 파드에 `app.kubernetes.io/name=velero-data-mover`를 붙인다(Velero 1.18). 저장소 유지보수 Job(`*-kopia-maintain-job-*`)은 1.18에서 라벨을 지정할 수 없어 Audit 이벤트가 남을 수 있다.
+- Velero 1.19 CRD (D-VELERO-CRDS): vmware-tanzu 차트 12.2.5는 1.18 스키마 CRD를 포함하고, 이 저장소는 `upgradeCRDs: false`(ARM64)를 유지한다. v1.19.0 서버는 DownloadRequest `status.phase=Failed`를 쓰는데 1.18 CRD enum(New, Processed)이 이를 거부하므로, `FailedValidation` 백업의 로그를 조회하면 DownloadRequest가 정리되지 않고 오류를 반복하며 velero-ui도 실패한다. 그 외 1.19 CRD 차이: PodVolumeRestore `spec.restoreType` 필수(인플레이스 복원이 아니면 빈 문자열), PVB `parentSnapshot`, Restore `resourcePolicy`/`existingVolumeDataPolicy`/`deleteExtraFiles` 추가. 그래서 1.19.0 CRD 13개를 `gitops/resources/velero-crds.yaml`(업스트림 파일을 바이트 그대로 복사, sha256은 `scripts/airgap/lib/binary-checksums.tsv`의 `velero-crd-*` 행, 에어갭 번들 `manifests/`에도 저장)로 배포하고 차트는 `skipCrds`로 렌더링한다. 신규 설치는 `08-4-storage.sh`가 helm 전에 서버 측 적용한다. Application `velero-crds`는 `prune: false`이고 finalizer가 없다(CRD 삭제는 모든 Backup/Restore 삭제). 기존 클러스터는 ArgoCD 동기화 전에 아래를 먼저 실행한다(GitOps 파일 push 전에 CRD가 이미 적용되어 있어야 velero Application의 `skipCrds` 전환이 CRD를 prune 대상으로 보지 않는다).
+
+  ```bash
+  # 1) 업스트림 sha256 고정값과 저장소 파일 검증 (같은 digest여야 한다)
+  python3 scripts/test/lib/check-velero-crds.py
+  # 2) 서버 측 적용 (대용량 CRD라 client-side apply 불가, 기존 소유 필드는 force)
+  kubectl apply --server-side --force-conflicts -f gitops/resources/velero-crds.yaml
+  # 3) 방어: ArgoCD가 CRD를 prune/삭제하지 않도록 표시
+  kubectl get crd -o name | grep '\.velero\.io$' | xargs -I{} kubectl annotate {} argocd.argoproj.io/sync-options=Prune=false,Delete=false --overwrite
+  # 4) 확인: Failed phase와 restoreType 필수 여부
+  kubectl get crd downloadrequests.velero.io -o jsonpath='{.spec.versions[0].schema.openAPIV3Schema.properties.status.properties.phase.enum}'
+  ```
 
 ## 5. RPO/RTO 산정 및 오프라인 증거
 
@@ -166,7 +178,7 @@ rg -n 'local-path|local PV|kind: PersistentVolume' scripts gitops/resources gito
 | `VeleroBackupValidationFailed` | 최근 1시간 validation failure counter 증가, 5분 지속 / warning |
 | `VeleroMetricsUnavailable` | Velero target이 없거나 전부 down, 15분 지속 / warning |
 
-차트 키는 [Velero chart 12.0.3 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.0.3/charts/velero/values.yaml)의
+차트 키는 [Velero chart 12.2.5 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.2.5/charts/velero/values.yaml)의
 `metrics.enabled`, `metrics.serviceMonitor.enabled`, `autodetect`, `additionalLabels`를 확인했다.
 `autodetect: false`는 Argo 렌더 시 CRD discovery 여부와 관계없이 ServiceMonitor를 생성한다. 설치에는 ServiceMonitor CRD가 필요하다.
 `release: prometheus-stack`은 [kube-prometheus-stack 86.2.3 selector](https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-86.2.3/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)에 맞춘다.
@@ -180,7 +192,7 @@ Deployment·Service·ServiceMonitor 템플릿을 upstream tag에서 가져와 �
 `name: velero`까지 선택해 공통 app label을 가진 `name: node-agent` 파드는 제외한다. 기존 ambient kubelet probe CCNP와 노드 probe 경로는 유지한다.
 다른 storage 워크로드의 mTLS 설정과 Velero의 outbound mesh 연결은 바꾸지 않는다.
 
-메트릭 이름과 `schedule` 라벨은 [Velero v1.18.1 metrics.go](https://github.com/vmware-tanzu/velero/blob/v1.18.1/pkg/metrics/metrics.go)를 확인했다.
+메트릭 이름과 `schedule` 라벨은 [Velero v1.19.0 metrics.go](https://github.com/velero-io/velero/blob/v1.19.0/pkg/metrics/metrics.go)를 확인했다(v1.18.1 대비 `schedule_expected_interval_seconds` 추가뿐이며 알림이 쓰는 시리즈는 그대로다).
 `InitSchedule`은 counter만 초기화하므로 `attempt_total unless last_successful_timestamp > 0`으로 성공 이력이 없는 스케줄을 감지한다.
 InProgress 전용 gauge는 추가하지 않았다. items 개수나 누적 attempt-success 차이는 실행 상태·시작 시각을 보장하지 않으므로 staleness를 시간 상한으로 쓴다.
 초기 설치의 첫 성공 전에는 26시간 유예한다. Prometheus 재시작·수집 공백으로 pending 시간이 초기화될 수 있고,

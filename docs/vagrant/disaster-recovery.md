@@ -595,7 +595,7 @@ kubectl wait --for=condition=Available deployment/narwhal-db-pooler-rw \
 ```bash
 # DB 연결 테스트 (임시 pod)
 kubectl run -it --rm pg-test \
-  --image=ghcr.io/cloudnative-pg/postgresql:18 \
+  --image=ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie \
   --restart=Never \
   --namespace=database \
   -- psql -h narwhal-db-rw.database.svc.cluster.local \
@@ -603,7 +603,7 @@ kubectl run -it --rm pg-test \
 
 # PgBouncer 경유 테스트
 kubectl run -it --rm pg-test \
-  --image=ghcr.io/cloudnative-pg/postgresql:18 \
+  --image=ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie \
   --restart=Never \
   --namespace=database \
   -- psql -h narwhal-db-pooler-rw.database.svc.cluster.local \

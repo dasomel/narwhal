@@ -49,7 +49,7 @@ Components and versions used in this project.
 | NFS Server | apt package | nfs-kernel-server |
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
-| csi-driver-nfs | 4.13.2 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864 path traversal fixed; chart drops `v` prefix) |
+| csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
 | nfs-quota-agent | v0.5.0 | NFS project quota enforcement |
 | SeaweedFS | v4.34 (chart 4.34.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.34"); ARM64 needs nodeSelector override |
 

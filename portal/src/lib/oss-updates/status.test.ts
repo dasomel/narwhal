@@ -104,11 +104,11 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   const deployments: OssWorkloadSpecItem[] = [
     wl("kube-system", "cilium-operator", [["cilium-operator", "quay.io/cilium/operator-generic:v1.20.5"]]),
     wl("kube-system", "csi-nfs-controller", [
-      ["csi-provisioner", "registry.k8s.io/sig-storage/csi-provisioner:v6.1.0"],
-      ["csi-resizer", "registry.k8s.io/sig-storage/csi-resizer:v2.0.0"],
-      ["csi-snapshotter", "registry.k8s.io/sig-storage/csi-snapshotter:v8.4.0"],
-      ["liveness-probe", "registry.k8s.io/sig-storage/livenessprobe:v2.17.0"],
-      ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.2"],
+      ["csi-provisioner", "registry.k8s.io/sig-storage/csi-provisioner:v6.3.0"],
+      ["csi-resizer", "registry.k8s.io/sig-storage/csi-resizer:v2.2.1"],
+      ["csi-snapshotter", "registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0"],
+      ["liveness-probe", "registry.k8s.io/sig-storage/livenessprobe:v2.19.0"],
+      ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.6"],
     ]),
     wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.8.1"]]),
     wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
@@ -464,7 +464,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("csi-driver-nfs")).toMatchObject({
-      running: { version: "4.13.2", rawTag: "v4.13.2", source: "deploy/kube-system/csi-nfs-controller (nfs)" },
+      running: { version: "4.13.6", rawTag: "v4.13.6", source: "deploy/kube-system/csi-nfs-controller (nfs)" },
       drift: "in-sync",
     })
 

@@ -112,8 +112,8 @@
     {
       "component": "csi-driver-nfs",
       "section": "Storage",
-      "version": "4.13.2",
-      "chartVersion": "4.13.2"
+      "version": "4.13.6",
+      "chartVersion": "4.13.6"
     },
     {
       "component": "nfs-quota-agent",

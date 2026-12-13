@@ -35,7 +35,7 @@ CASES = {
   'apache/apisix:3.15.0-ubuntu': ('docker.io/apache/apisix', '3.15.0-ubuntu', D['b']),
   'docker.io/grafana/loki:3.7.3': ('docker.io/grafana/loki', '3.7.3', D['c']),
   'ghcr.io/dasomel/goharbor/nginx-photon:v2.15.1': ('ghcr.io/dasomel/goharbor/nginx-photon', 'v2.15.1', D['d']),
-  'registry.k8s.io/sig-storage/csi-resizer:v2.0.0': ('registry.k8s.io/sig-storage/csi-resizer', 'v2.0.0', D['e']),
+  'registry.k8s.io/sig-storage/csi-resizer:v2.2.1': ('registry.k8s.io/sig-storage/csi-resizer', 'v2.2.1', D['e']),
   'gcr.io/kaniko-project/executor:v1.24.0@sha256:' + 'f' * 64: ('gcr.io/kaniko-project/executor', 'v1.24.0', None),
   'quay.io/metallb/controller:v0.16.2': ('quay.io/metallb/controller', 'v0.16.2', None),
   'docker.io/valkey/valkey:8-alpine': ('docker.io/valkey/valkey', '8-alpine', D['a']),  # stub serves a, tsv pins b

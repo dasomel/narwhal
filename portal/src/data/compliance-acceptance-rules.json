@@ -809,7 +809,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcsiNfsNodeHost",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -832,7 +832,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcsiNfsHost",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -990,7 +990,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.csiNfsNodeRunAsUser0",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1004,7 +1004,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.csiNfsControllerRunAsUser0",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
       "reviewedAt": "2026-11-28"
     },
     {

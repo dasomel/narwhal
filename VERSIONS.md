@@ -72,7 +72,7 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| cert-manager | v1.20.2 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check) |
+| cert-manager | v1.21.3 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports Kubernetes 1.33-1.36, no 1.37 statement) |
 | OpenBao | v2.5.4 (chart 0.28.3) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true |
 | kube-bench | v0.16.0 | Explicit `cis-1.23` benchmark (automatic K8s mapping differs); upstream Docker Hub multi-arch image measured by orchestrator 2026-11-24. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |

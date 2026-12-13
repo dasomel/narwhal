@@ -101,10 +101,10 @@ quay.io/cilium/hubble-ui-backend:v0.13.5	sha256:fac0c300ae119274edca11fd89b1ad23
 quay.io/cilium/hubble-ui:v0.13.5	sha256:f7d514fc54d784ed6df9d58cf0e97648b143f92b766dd1780ed3fc845bd4c516	2026-09-28T12:06:18Z	crane digest
 quay.io/cilium/operator-generic:v1.19.4	sha256:1aa2b62735e7d8ab49ee840ae59c346932024c88901579121395c1271b435f71	2026-09-28T12:06:18Z	crane digest
 quay.io/frrouting/frr:10.4.3	sha256:8745af1f9bbbc26ab11d99ccdf35e07aa3427a199749bef0cd6bb5132bb130df	2026-09-28T12:06:18Z	crane digest
-quay.io/jetstack/cert-manager-cainjector:v1.20.2	sha256:6f5a644135887b2aa7d5cc145072fa56421560e3586ff1f184358022d490f4e1	2026-09-28T12:06:18Z	crane digest
-quay.io/jetstack/cert-manager-controller:v1.20.2	sha256:fe0623d7d04a382c888f03343a3a2da716e0d96ad3d5d790c0ebcbcb2a4329a5	2026-09-28T12:06:18Z	crane digest
-quay.io/jetstack/cert-manager-startupapicheck:v1.20.2	sha256:4e2a69b4a0cc9627905bbeecf720f95d5153ca39cacdab923d2748e73556792b	2026-09-28T12:06:18Z	crane digest
-quay.io/jetstack/cert-manager-webhook:v1.20.2	sha256:baf651128b9f05c426cbd5e60e2036bf382c99ca270f49d0757d6f7d2452f4e5	2026-09-28T12:06:18Z	crane digest
+quay.io/jetstack/cert-manager-cainjector:v1.21.3	sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f	2026-12-13T12:08:50Z	crane digest
+quay.io/jetstack/cert-manager-controller:v1.21.3	sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc	2026-12-13T12:08:50Z	crane digest
+quay.io/jetstack/cert-manager-startupapicheck:v1.21.3	sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1	2026-12-13T12:08:50Z	crane digest
+quay.io/jetstack/cert-manager-webhook:v1.21.3	sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458	2026-12-13T12:08:50Z	crane digest
 quay.io/keycloak/keycloak-operator:26.5.7	sha256:4aaa52610f9427ef0eebbf120b24bb22cf99b7197f125b140887e2add407edce	2026-09-28T12:06:18Z	crane digest
 quay.io/keycloak/keycloak:26.5.7	sha256:45ae20191531eb608ddb0b775d012b40d3e4f942697f3214694887dd7c108d13	2026-09-28T12:06:18Z	crane digest
 quay.io/kiwigrid/k8s-sidecar:2.7.3	sha256:694950d736c8b532eba4006527ccbdac98fefc9f30b3346ba2de50b6cad91c94	2026-09-28T12:06:18Z	crane digest

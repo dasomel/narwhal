@@ -24,7 +24,7 @@ Components and versions used in this project.
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Cilium | v1.20.5 | CNI plugin (default), kube-proxy replacement |
-| Cilium CLI | v0.20.3 | Cilium command-line tool (0.19.3 has no binaries — skip) |
+| Cilium CLI | v0.20.3 | Cilium command-line tool |
 | APISIX | 3.15.0 (app) / 2.13.0 (chart) | API Gateway, OIDC authentication (NOT 3.16: openid-connect ssl_verify default flip breaks airgap private-CA OIDC) |
 | APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.x is a major break) |
 | etcd (APISIX) | 3.5.31 (`registry.k8s.io/etcd:3.5.31-0`) | APISIX configuration store (stay on 3.5.x) |

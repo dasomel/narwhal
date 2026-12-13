@@ -4,7 +4,7 @@
 Verifies without helm or promtool:
 1. catalog.ts assigns explicit runningSource (server-version, exact workload/container, static-pod,
    crd-annotation, cli), explicit allowedTagSuffixes (-ubuntu, -distroless, -rootless), sibling
-   definitions, and exact imageMatch (incl. registry.istio.io/release/pilot).
+   definitions, and exact imageMatch (incl. docker.io/istio/pilot).
 2. version.ts exposes explicit repoMatches (no bare substring) and normalizeTag with explicit
    allowedSuffixes allow-list (never blanket-stripping -preview1/-rc1/-custom).
 3. status.ts enforces metadata.ownerReferences ownership (Deployment -> ReplicaSet -> Pod;
@@ -74,7 +74,7 @@ def check(texts: dict[str, str]) -> list[str]:
         'kind: "static-pod", namespace: "kube-system", namePrefix: "kube-vip-"',
         'name: "istiod", container: "discovery"',
         'allowedTagSuffixes: ["-distroless"]',
-        'imageMatch: "registry.istio.io/release/pilot"',
+        'imageMatch: "docker.io/istio/pilot"',
         'name: "falco", container: "falco"',
         'label: "falcosidekick"',
         'name: "velero", container: "velero"',
@@ -215,7 +215,7 @@ def check(texts: dict[str, str]) -> list[str]:
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
     ("revert Cilium container pin", "catalog", 'name: "cilium", container: "cilium-agent"', 'name: "cilium", container: "other"'),
-    ("revert Istio imageMatch to broken istio/pilot", "catalog", 'imageMatch: "registry.istio.io/release/pilot"', 'imageMatch: "istio/pilot"'),
+    ("revert Istio imageMatch to retired registry.istio.io", "catalog", 'imageMatch: "docker.io/istio/pilot"', 'imageMatch: "registry.istio.io/release/pilot"'),
     ("remove Helm CLI kind", "catalog", 'runningSource: { kind: "cli" }', 'runningSource: { kind: "server-version" }'),
     ("drop cilium-envoy sibling isolation", "catalog", 'label: "cilium-envoy"', 'label: "other"'),
     ("drop APISIX -ubuntu suffix allow-list", "catalog", 'allowedTagSuffixes: ["-ubuntu"]', 'allowedTagSuffixes: []'),

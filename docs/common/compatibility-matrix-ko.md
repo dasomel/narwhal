@@ -27,7 +27,7 @@
 | containerd | Ubuntu 24.04/26.04 모두 distro default `2.x` (1.7 계열 pin 없음) | `scripts/common/02-containerd.sh`는 `CONTAINERD_VERSION` 미설정 시 저장소 기본값을 설치하고 실제 설치 버전을 출력. 고정 patch가 아님 | unpinned runtime version |
 | CNI | Cilium `v1.19.4`; CLI `v0.19.4`; Hubble `v1.19.4` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN`은 기본 `cilium`, 스크립트에는 Calico 대체 pin도 존재 | pinned (기본 경로) |
 | APISIX / ingress | APISIX app `3.15.0`, chart `2.13.0`; Ingress Controller `1.8.0` | GitOps `apisix.yaml`, ingress controller 세부는 `VERSIONS.md` 및 관련 manifests | pinned; controller 2.x는 major break 사유로 frozen |
-| Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.30.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; 순서: istiod → istio-cni → ztunnel | pinned |
+| Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.31.5` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; 순서: istiod → istio-cni → ztunnel | pinned |
 | CSI / storage | NFS CSI chart `4.13.2`; SeaweedFS chart `4.34.0` / app `v4.34` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.2` and SeaweedFS `4.34.0` are separate chart pins | pinned |
 | GitOps | Argo CD `v3.4.4`; Gitea `v1.26.2` / chart `12.6.0` | `scripts/cluster/13-argocd.sh`, `scripts/cluster/12-gitea.sh` | pinned |
 | Identity / secrets | Keycloak 및 Operator `26.5.7`; OpenBao chart `0.28.3` / app `v2.5.4` | `scripts/cluster/11-keycloak.sh`, GitOps `openbao.yaml`, `VERSIONS.md` | pinned |
@@ -46,11 +46,11 @@
 
 | Kubernetes minor | Cilium | csi-driver-nfs | Istio |
 |---|---|---|---|
-| `v1.35` | `v1.19+` | `v4.13+` | `v1.29–v1.30` |
+| `v1.35` | `v1.19+` | `v4.13+` | `v1.29–v1.31` |
 | `v1.34` | `v1.17+` | `v4.11+` | `v1.28–v1.30` |
 | `v1.33` | `v1.16+` | `v4.10+` | `v1.27–v1.29` |
 
-이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.19.4`, CSI `4.13.2`, Istio `1.30.1`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다.
+이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.19.4`, CSI `4.13.2`, Istio `1.31.5`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다.
 
 Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을 기준으로 해야 한다. 저장소에서 확인되는 사실은 `scripts/common/03-k8s-install.sh`가 kubeadm·kubelet·kubectl을 모두 `K8S_PATCH_VERSION`(`1.35.7`)으로 설치하고 `scripts/cluster/02-init-cluster.sh`도 `v1.35.7`을 기록한다는 것이며, 따라서 설치 pin 사이 skew는 0이다. `VERSIONS.md`의 세 행은 과거 `1.35.5`로 드리프트했으나 정정되었고 `check-version-consistency.sh`가 같은 pin과 비교한다. **PROPOSED:** 사전 검사기는 control-plane, kubeadm, kubelet, kubectl의 minor/patch 관계를 지원 upstream skew 규칙과 비교하고, 정책 근거 버전이 없거나 차이가 허용 범위를 벗어나면 `BLOCKED`로 종료한다. 이 문서는 upstream 허용 범위를 자체적으로 재정의하지 않는다.
 
@@ -129,7 +129,7 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 - Cilium: 최근 3개 minor(1.18/1.19/1.20)를 유지하고 그 이전은 EOL로 간주한다. README 표의 날짜 열은 릴리스 날짜이지 EOL이 아니다. 1.16/1.17은 정책상 `unsupported`이나 EOL 날짜는 게시되지 않았다.
 - csi-driver-nfs: README에 지원 정책이나 EOL이 없다(호환 표는 Kubernetes `1.21+`과 GA 상태만 적는다). 그래서 `unknown` / `no-upstream-policy`다.
 
-**경고: Istio 1.30(현재 pin `1.30.1`)은 2026-12-16에 EOL이 예상된다.** 기록된 권고는 `upgrade-to:1.31`이며 기록만 한다. 실제 업그레이드는 별도 작업이고 air-gap 미러에 1.31 이미지/차트가 먼저 있어야 한다. Kubernetes 1.35는 2026-12-28에 maintenance로 들어가며, 그 날짜 이후(`--now`) status가 여전히 `supported`면 검증기가 `WARN`을 낸다(rc 0). 위 경고들은 모두 `WARN`만 낸다. **권고 `upgrade-to:1.31`을 실행하려면 `supportedRows`의 Kubernetes 1.35 행(Istio `max` 1.30)을 근거와 함께 먼저 갱신해야 하며, 그렇지 않으면 R238이 범위 밖 권고로 WARN을 낸다.**
+Istio pin은 `1.31.5`로 올라갔다(`supportedRows`의 Kubernetes 1.35 행 Istio `max`를 1.31로 갱신했고, upstream은 1.31이 Kubernetes 1.32-1.37을 지원한다고 게시한다). 따라서 1.30의 EOL(2026-12-16, Expected)은 더 이상 pin 경고가 아니다. Kubernetes 1.35는 2026-12-28에 maintenance로 들어가며, 그 날짜 이후(`--now`) status가 여전히 `supported`면 검증기가 `WARN`을 낸다(rc 0). 위 경고들은 모두 `WARN`만 낸다.
 
 나머지 OSS, Ubuntu, containerd, Portal/Next.js 및 add-on의 EOL/EOS는 이 표에 없으며 `unknown`이다.
 

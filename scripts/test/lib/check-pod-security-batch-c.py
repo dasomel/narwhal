@@ -2,7 +2,7 @@
 """R411: Batch C node-agent security contexts and removed acceptances.
 
 1. istio-cni: `cni.seccompProfile.type` is RuntimeDefault in the GitOps Application and in the 09-istio-ambient.sh values
-   heredoc (chart cni 1.30.1 renders it on the install-cni container, confirmed by `helm template`). install-cni is not
+   heredoc (chart cni 1.31.5 renders it on the install-cni container, confirmed by `helm template`). install-cni is not
    privileged (explicit capabilities, measured Seccomp 0), so the profile really applies. Never set it for ztunnel: that
    chart has no seccomp key (the container context is hard-coded) and a silently ignored key would look like a fix.
 2. kube-vip: both static Pod manifests (02-init-cluster.sh first master, 02-join-control-plane.sh joining masters) carry the
@@ -80,8 +80,8 @@ def vip_pod(text: str) -> dict:
 def check(texts: dict[str, str]) -> list[str]:
     errors: list[str] = []
 
-    if not re.search(r"^\s*targetRevision:\s*1\.30\.1\s*$", texts["cni"], re.M):
-        errors.append("istio-cni.yaml targetRevision changed from 1.30.1: re-render cni.seccompProfile and re-verify")
+    if not re.search(r"^\s*targetRevision:\s*1\.31\.5\s*$", texts["cni"], re.M):
+        errors.append("istio-cni.yaml targetRevision changed from 1.31.5: re-render cni.seccompProfile and re-verify")
     for label, vals in (("istio-cni.yaml", values_object(texts["cni"])),
                         ("09-istio-ambient.sh istio-cni values", heredoc(texts["cni-boot"], "cat > /tmp/istio-cni-values.yaml"))):
         sp = (vals.get("cni") or {}).get("seccompProfile") if isinstance(vals.get("cni"), dict) else None
@@ -143,7 +143,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("metallb speaker runAsUser dropped (sandbox breaks)", "metallb", "            runAsUser: 0\n            runAsGroup: 10100\n", "            runAsGroup: 10100\n"),
     ("metallb bootstrap speaker runAsUser dropped", "net-boot", "    --set speaker.securityContext.runAsUser=0 \\\n", ""),
     ("metallb speaker GID dropped", "metallb", "            runAsUser: 0\n            runAsGroup: 10100\n", "            runAsUser: 0\n"),
-    ("istio-cni chart bumped without re-verify", "cni", "targetRevision: 1.30.1", "targetRevision: 1.31.0"),
+    ("istio-cni chart bumped without re-verify", "cni", "targetRevision: 1.31.5", "targetRevision: 1.32.0"),
     ("istio-cni GitOps seccomp dropped", "cni", "          seccompProfile:\n            type: RuntimeDefault\n", ""),
     ("istio-cni GitOps seccomp Unconfined", "cni", "            type: RuntimeDefault\n", "            type: Unconfined\n"),
     ("istio-cni bootstrap seccomp dropped", "cni-boot", "  seccompProfile:\n    type: RuntimeDefault\ntolerations:", "tolerations:"),

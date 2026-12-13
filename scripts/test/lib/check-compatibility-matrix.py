@@ -329,9 +329,9 @@ def mutation_verify():
     data_text = (ROOT / DATA).read_text()
     markdown = (ROOT / DOC).read_text()
     pins = resolve_pins(load_pin_checker())
-    outside_pins = {**pins, "istio": "1.31.1"}
+    outside_pins = {**pins, "istio": "1.32.1"}
     outside_data = json.loads(data_text)
-    outside_data["pinned"]["istio"] = "1.31.1"
+    outside_data["pinned"]["istio"] = "1.32.1"
     mutations = [
         ("JSON cell", data_text.replace('"min": "1.19"', '"min": "1.18"', 1), markdown, pins),
         ("Markdown cell", data_text, markdown.replace("`v1.19+`", "`v1.18+`", 1), pins),
@@ -367,26 +367,31 @@ def mutation_verify():
             node = node[key]
         node[path[-1]] = value
 
+    def repoint_istio(policy):
+        """Retarget every Istio upgrade recommendation away from 1.31 so mutating 1.31 is rejected for its own rule."""
+        for minor, rec in (("1.27", "upgrade-to:1.30"), ("1.28", "upgrade-to:1.30"), ("1.29", "upgrade-to:1.30"), ("1.30", "stay")):
+            set_value(policy, ("components", "istio", "releases", minor, "recommendation"), rec)
+
     kube = ("components", "kubernetes")
     mutations += [
-        ("pin status unsupported", *policy_mutation(lambda p: set_value(p, ("components", "istio", "releases", "1.30", "status"), "unsupported"))),
+        ("pin status unsupported", *policy_mutation(lambda p: (repoint_istio(p), set_value(p, ("components", "istio", "releases", "1.31", "status"), "unsupported")))),
         ("source removed", *policy_mutation(lambda p: drop(p, *kube, "source"))),
         ("checkedAt removed", *policy_mutation(lambda p: drop(p, "components", "istio", "checkedAt"))),
         ("past EOL kept supported", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.35", "eol"), "2026-01-01"))),
         ("early unsupported without reason", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.36", "status"), "unsupported"))),
         ("supportedRows minor absent from policy", *policy_mutation(lambda p: drop(p, *kube, "releases", "1.33"))),
-        ("pinned minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "istio", "releases", "1.30"))),
+        ("pinned minor absent from policy", *policy_mutation(lambda p: (repoint_istio(p), drop(p, "components", "istio", "releases", "1.31")))),
         ("invalid recommendation", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.35", "recommendation"), "maybe"))),
         ("status outside enum", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.36", "status"), "ok"))),
         ("EOL equals asOf kept supported", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.35", "eol"), p["asOf"]))),
         ("upgrade target absent", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.33", "recommendation"), "upgrade-to:1.99"))),
         ("upgrade target unsupported", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.34", "recommendation"), "upgrade-to:1.33"))),
         ("upgrade target not newer", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.36", "recommendation"), "upgrade-to:1.35"))),
-        ("upgrade target same minor", *policy_mutation(lambda p: set_value(p, ("components", "istio", "releases", "1.30", "recommendation"), "upgrade-to:1.30"))),
+        ("upgrade target same minor", *policy_mutation(lambda p: set_value(p, ("components", "istio", "releases", "1.31", "recommendation"), "upgrade-to:1.31"))),
         ("upgrade target is not an object", *policy_mutation(lambda p: set_value(p, (*kube, "releases", "1.33", "recommendation"), "upgrade-to:1.35") or set_value(p, (*kube, "releases", "1.35"), "x"))),
         ("http source", *policy_mutation(lambda p: set_value(p, (*kube, "source"), "http://kubernetes.io/releases/patch-releases/"))),
         ("supportedRows Istio minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "istio", "releases", "1.28"))),
-        ("supportedRows Istio max minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "istio", "releases", "1.30"))),
+        ("supportedRows Istio max minor absent from policy", *policy_mutation(lambda p: (repoint_istio(p), drop(p, "components", "istio", "releases", "1.31")))),
         ("supportedRows Cilium minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "cilium", "releases", "1.17"))),
         ("supportedRows csi minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "csi-driver-nfs", "releases", "4.11"))),
         ("EOL/EOS table status", data_text, markdown.replace("| `supported` | 2027-02-28 |", "| `maintenance` | 2027-02-28 |", 1), pins),
@@ -396,11 +401,11 @@ def mutation_verify():
     del whole["supportPolicy"]
     mutations.append(("supportPolicy removed", json.dumps(whole), markdown, pins))
     expected_reason = {
-        "pin status unsupported": "pinned istio 1.30.1 is unsupported",
+        "pin status unsupported": "pinned istio 1.31.5 is unsupported",
         "past EOL kept supported": "is supported but EOL 2026-01-01",
         "early unsupported without reason": "unsupported before its EOL",
         "supportedRows minor absent from policy": "supportedRows Kubernetes 1.33 has no supportPolicy entry",
-        "pinned minor absent from policy": "pinned istio 1.30.1 has no supportPolicy entry",
+        "pinned minor absent from policy": "pinned istio 1.31.5 has no supportPolicy entry",
         "source removed": "keys must be source",
         "checkedAt removed": "keys must be source",
         "invalid recommendation": "recommendation must be",
@@ -410,7 +415,7 @@ def mutation_verify():
         "upgrade target unsupported": "upgrade target must be a supported release",
         "upgrade target not newer": "upgrade target must be a newer minor",
         "upgrade target same minor": "upgrade target must be a newer minor",
-        "supportedRows Istio max minor absent from policy": "supportedRows istio 1.30 has no supportPolicy entry",
+        "supportedRows Istio max minor absent from policy": "supportedRows istio 1.31 has no supportPolicy entry",
         "upgrade target is not an object": "upgrade target must be a supported release",
         "http source": "source must be an https URL",
         "supportedRows Istio minor absent from policy": "supportedRows istio 1.28 has no supportPolicy entry",
@@ -439,21 +444,34 @@ def mutation_verify():
     stale_markdown = markdown.replace("| 2026-12-08 | `https://istio.io", "| 2026-01-01 | `https://istio.io")
     if stale_markdown == markdown or json.dumps(stale) == data_text:
         raise ValueError("stale checkedAt mutation changed nothing")
-    for label, now, changed, changed_markdown, expected in (
-        ("EOL approaching (default asOf)", None, data_text, markdown, "WARN: pinned istio 1.30 reaches EOL"),
-        ("one day before Istio EOL", "2026-12-15", data_text, markdown, "WARN: pinned istio 1.30 reaches EOL"),
-        ("exactly 30 days before Istio EOL", "2026-11-16", data_text, markdown, "WARN: pinned istio 1.30 reaches EOL"),
-        ("on Istio EOL day", "2026-12-16", data_text, markdown, "WARN: pinned istio 1.30 reaches EOL 2026-12-16"),
-        ("after Istio EOL", "2026-12-17", data_text, markdown, "WARN: pinned istio 1.30 passed EOL 2026-12-16"),
-        ("supported release without EOL date", None, data_text, markdown, "WARN: istio 1.31 is supported but has no published EOL date"),
-        ("pinned status unknown", None, data_text, markdown, "WARN: pinned csi-driver-nfs 4.13.2 has status unknown"),
-        ("recommendation outside supportedRows range", None, data_text, markdown, "WARN: pinned istio 1.30 recommends upgrade-to:1.31, outside the supportedRows Kubernetes 1.35 range"),
-        ("maintenanceFrom reached while supported", "2026-12-28", data_text, markdown, "WARN: kubernetes 1.35 reached maintenanceFrom 2026-12-28"),
-        ("stale checkedAt", None, json.dumps(stale), stale_markdown, "WARN: istio checkedAt 2026-01-01"),
+    # The Istio EOL warnings need a pinned minor that still has an EOL date: replay the pre-upgrade 1.30.1 pin
+    # (the real pin 1.31 has eol null) so the proximity windows below keep a live subject.
+    legacy_pins = {**pins, "istio": "1.30.1"}
+    legacy = json.loads(data_text)
+    legacy["pinned"]["istio"] = "1.30.1"
+    legacy_text = json.dumps(legacy)
+    # Row max 1.30 with a 1.30 pin recommending upgrade-to:1.31: outside the row range.
+    narrow = json.loads(json.dumps(legacy))
+    narrow["supportedRows"]["1.35"]["istio"]["max"] = "1.30"
+    narrow_text = json.dumps(narrow)
+    narrow_markdown = markdown.replace("`v1.29–v1.31`", "`v1.29–v1.30`", 1)
+    if narrow_markdown == markdown:
+        raise ValueError("row max narrow mutation changed nothing")
+    for label, now, changed, changed_markdown, expected, used_pins in (
+        ("EOL approaching (default asOf)", None, legacy_text, markdown, "WARN: pinned istio 1.30 reaches EOL", legacy_pins),
+        ("one day before Istio EOL", "2026-12-15", legacy_text, markdown, "WARN: pinned istio 1.30 reaches EOL", legacy_pins),
+        ("exactly 30 days before Istio EOL", "2026-11-16", legacy_text, markdown, "WARN: pinned istio 1.30 reaches EOL", legacy_pins),
+        ("on Istio EOL day", "2026-12-16", legacy_text, markdown, "WARN: pinned istio 1.30 reaches EOL 2026-12-16", legacy_pins),
+        ("after Istio EOL", "2026-12-17", legacy_text, markdown, "WARN: pinned istio 1.30 passed EOL 2026-12-16", legacy_pins),
+        ("supported release without EOL date", None, data_text, markdown, "WARN: istio 1.31 is supported but has no published EOL date", pins),
+        ("pinned status unknown", None, data_text, markdown, "WARN: pinned csi-driver-nfs 4.13.2 has status unknown", pins),
+        ("recommendation outside supportedRows range", None, narrow_text, narrow_markdown, "WARN: pinned istio 1.30 recommends upgrade-to:1.31, outside the supportedRows Kubernetes 1.35 range", legacy_pins),
+        ("maintenanceFrom reached while supported", "2026-12-28", data_text, markdown, "WARN: kubernetes 1.35 reached maintenanceFrom 2026-12-28", pins),
+        ("stale checkedAt", None, json.dumps(stale), stale_markdown, "WARN: istio checkedAt 2026-01-01", pins),
     ):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            result = check(changed, changed_markdown, pins, now)
+            result = check(changed, changed_markdown, used_pins, now)
         if result != 0 or expected not in buffer.getvalue():
             raise ValueError(f"{label}: expected rc 0 with {expected!r}, got rc {result}")
         print(f"PASS: {label} warns with rc 0")
@@ -462,20 +480,16 @@ def mutation_verify():
                         ("2026-12-16", "pinned istio 1.30 passed EOL")):
         quiet = io.StringIO()
         with contextlib.redirect_stdout(quiet):
-            check(data_text, markdown, pins, now)
+            check(legacy_text, markdown, legacy_pins, now)
         if absent in quiet.getvalue():
             raise ValueError(f"{absent!r} fired at --now {now}, outside its window")
         print(f"PASS: no {absent!r} warning at --now {now}")
 
     # Recommendation target equal to the row max is inside the range: no WARN (boundary is inclusive).
-    inside = json.loads(data_text)
-    inside["supportedRows"]["1.35"]["istio"]["max"] = "1.31"
-    inside_markdown = markdown.replace("`v1.29–v1.30`", "`v1.29–v1.31`", 1)
-    if inside_markdown == markdown or json.dumps(inside) == data_text:
-        raise ValueError("row max boundary mutation changed nothing")
+    # (the shipped row max is 1.31, so the legacy 1.30 pin recommending upgrade-to:1.31 sits exactly on it.)
     quiet = io.StringIO()
     with contextlib.redirect_stdout(quiet):
-        result = check(json.dumps(inside), inside_markdown, pins)
+        result = check(legacy_text, markdown, legacy_pins)
     if result != 0 or "outside the supportedRows" in quiet.getvalue():
         raise ValueError(f"recommendation at row max must pass without a range WARN: rc {result}, {quiet.getvalue()!r}")
     print("PASS: no range warning when the recommendation equals the supportedRows max")

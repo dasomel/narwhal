@@ -109,33 +109,33 @@ cert-manager automates issuance and renewal of TLS certificates cluster-wide via
 
 ### Service Mesh
 
-All four components below are pinned to Istio **1.30.1** and share the `istio-system` namespace, running in **ambient mode** (no sidecars).
+All four components below are pinned to Istio **1.31.5** and share the `istio-system` namespace, running in **ambient mode** (no sidecars).
 
 #### Istio Base
 | Chart | Version | Namespace |
 |---|---|---|
-| `base` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `base` (blob.istio.io istio-release charts) | `1.31.5` | `istio-system` |
 
 Installs Istio's CRDs (VirtualService, PeerAuthentication, etc.) and cluster-wide RBAC — a prerequisite for every other Istio component. Synced first (`sync-wave: -10`).
 
 #### Istiod
 | Chart | Version | Namespace |
 |---|---|---|
-| `istiod` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `istiod` (blob.istio.io istio-release charts) | `1.31.5` | `istio-system` |
 
 The Istio control plane — configuration distribution, certificate issuance for mTLS, and service discovery for the mesh. Runs the `ambient` profile with 2 replicas and pod anti-affinity for HA, tolerating control-plane taints so it can run on the (tainted) masters.
 
 #### Istio CNI
 | Chart | Version | Namespace |
 |---|---|---|
-| `cni` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `cni` (blob.istio.io istio-release charts) | `1.31.5` | `istio-system` |
 
 A CNI plugin (chained after Cilium) that redirects pod traffic into the ambient mesh data plane without sidecar injection. Configured with `cni.exclusive=false` so it coexists with Cilium instead of overwriting its CNI config.
 
 #### ztunnel
 | Chart | Version | Namespace |
 |---|---|---|
-| `ztunnel` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `ztunnel` (blob.istio.io istio-release charts) | `1.31.5` | `istio-system` |
 
 The per-node ambient dataplane proxy (DaemonSet) that transparently secures pod-to-pod traffic over mTLS/HBONE (port 15008) for every mesh-enrolled namespace — the actual traffic-handling component of Istio ambient mode, as opposed to sidecar Envoy.
 

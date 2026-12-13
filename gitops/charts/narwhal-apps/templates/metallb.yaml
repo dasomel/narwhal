@@ -16,7 +16,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: metallb
-    targetRevision: 0.16.1
+    targetRevision: 0.16.2
     helm:
       valuesObject:
         frrk8s:

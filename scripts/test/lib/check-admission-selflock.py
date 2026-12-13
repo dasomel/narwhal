@@ -389,7 +389,15 @@ def check_application(source: str) -> list[str]:
     ]
 
 
-def check_paths(paths: list[Path]) -> tuple[list[str], list[str], list[str], int, int]:
+def repo_relative(path: Path, root: Path) -> str:
+    """POSIX path relative to root with a leading slash; outside root keeps only its own name."""
+    try:
+        return "/" + path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return "/" + path.name
+
+
+def check_paths(paths: list[Path], root: Path = ROOT) -> tuple[list[str], list[str], list[str], int, int]:
     errors: list[str] = []
     warnings: list[str] = []
     info: list[str] = []
@@ -399,15 +407,19 @@ def check_paths(paths: list[Path]) -> tuple[list[str], list[str], list[str], int
     nonprod_entries = 0
     for path in paths:
         source = str(path)
+        # D-1034: classify on the ROOT-relative path only (same fault as #1024);
+        # `source` stays absolute for messages. A checkout whose own path contains
+        # `templates/` or `narwhal-apps/templates/` must not change the verdict.
+        rel = repo_relative(path, root)
         try:
             text = path.read_text()
         except OSError as exc:
             errors.append(f"{source}: cannot read input: {exc}")
             continue
-        if WEBHOOK_KIND_RE.search(text) and "{{" in text and "/templates/" in source:
+        if WEBHOOK_KIND_RE.search(text) and "{{" in text and "/templates/" in rel:
             e, w, i, c, n = check_template(text, source)
             errors.extend(e)
-            is_nonprod = any(marker in source for marker in NON_PRODUCTION)
+            is_nonprod = any(marker in rel for marker in NON_PRODUCTION)
             if is_nonprod:
                 nonprod_configs += c
                 nonprod_entries += n
@@ -417,7 +429,7 @@ def check_paths(paths: list[Path]) -> tuple[list[str], list[str], list[str], int
             configs += c
             entries += n
             continue
-        if "/narwhal-apps/templates/" in source and Path(source).name in APP_NAMESPACE_MAP:
+        if "/narwhal-apps/templates/" in rel and Path(source).name in APP_NAMESPACE_MAP:
             warnings.extend(check_application(source))
             continue
         if "WebhookConfiguration" not in text or "kind: WebhookConfiguration" in text:
@@ -627,7 +639,57 @@ def _mutation_verify() -> int:
             print("mutation check: widened cert-manager waiver was not rejected", file=sys.stderr)
             return 1
 
-    print("PASS: mutation-verify detected missing selectors, key/operator/value mutations, and widened waiver")
+    # D-1034: the `/templates/`, `/narwhal-apps/templates/` and NON_PRODUCTION tests are
+    # relative-path tests. The same tree must give the same verdict and counts from a
+    # neutral root and from roots whose own path contains those segments; the
+    # control files must still be classified (a templated Fail webhook without
+    # selectors errors, an APP_NAMESPACE_MAP Application warns).
+    templated = (
+        "kind: ValidatingWebhookConfiguration\nmetadata:\n  name: t\nwebhooks:\n"
+        "  - name: t.example.test\n    failurePolicy: Fail\n    timeoutSeconds: {{ .Values.t }}\n"
+        "    clientConfig:\n      service:\n        namespace: my-namespace\n"
+    )
+    templated_policy = templated.replace("failurePolicy: Fail", "failurePolicy: {{ .Values.fp }}")
+    verdicts = []
+    for label in (
+        "neutral",
+        "templates",
+        "narwhal-apps/templates",
+        "gitops/charts/kubernetes-dashboard/charts/kong",
+    ):
+        with tempfile.TemporaryDirectory(prefix="narwhal-selflock-") as tmp:
+            root = Path(tmp) / label / "checkout"
+            files = {
+                "gitops/plain/hook.yaml": templated,
+                "gitops/plain/istiod.yaml": "kind: Application\n",
+                "gitops/charts/x/templates/hook.yaml": templated,
+                "gitops/charts/x/templates/warn.yaml": templated_policy,
+                "gitops/charts/kubernetes-dashboard/charts/kong/templates/hook.yaml": templated,
+                "gitops/narwhal-apps/templates/istiod.yaml": "kind: Application\n",
+            }
+            paths = []
+            for name, body in files.items():
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(body)
+                paths.append(target)
+            er, wr, _, cr, nr = check_paths(paths, root)
+            norm = lambda lines: sorted(line.replace(str(root), "") for line in lines)
+            verdicts.append((norm(er), norm(wr), cr, nr))
+    controls_ok = (
+        any("/gitops/charts/x/templates/hook.yaml" in e and "failurePolicy=Fail" in e for e in verdicts[0][0])
+        and any("/gitops/narwhal-apps/templates/istiod.yaml" in w for w in verdicts[0][1])
+        and any("/gitops/charts/x/templates/warn.yaml" in w for w in verdicts[0][1])
+        and verdicts[0][3] == 3
+    )
+    if not controls_ok or any(verdict != verdicts[0] for verdict in verdicts[1:]):
+        print(
+            f"mutation check: checkout path segments changed the verdict or controls were not classified: {verdicts}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print("PASS: mutation-verify detected missing selectors, key/operator/value mutations, widened waiver, and identical verdicts under templates/ checkout paths")
     return 0
 
 

@@ -35,9 +35,9 @@ CASES = {
   'apache/apisix:3.15.0-ubuntu': ('docker.io/apache/apisix', '3.15.0-ubuntu', D['b']),
   'docker.io/grafana/loki:3.7.3': ('docker.io/grafana/loki', '3.7.3', D['c']),
   'ghcr.io/dasomel/goharbor/nginx-photon:v2.15.1': ('ghcr.io/dasomel/goharbor/nginx-photon', 'v2.15.1', D['d']),
-  'registry.k8s.io/sig-storage/csi-resizer:v2.0.0': ('registry.k8s.io/sig-storage/csi-resizer', 'v2.0.0', D['e']),
+  'registry.k8s.io/sig-storage/csi-resizer:v2.2.1': ('registry.k8s.io/sig-storage/csi-resizer', 'v2.2.1', D['e']),
   'gcr.io/kaniko-project/executor:v1.24.0@sha256:' + 'f' * 64: ('gcr.io/kaniko-project/executor', 'v1.24.0', None),
-  'quay.io/metallb/controller:v0.16.1': ('quay.io/metallb/controller', 'v0.16.1', None),
+  'quay.io/metallb/controller:v0.16.2': ('quay.io/metallb/controller', 'v0.16.2', None),
   'docker.io/valkey/valkey:8-alpine': ('docker.io/valkey/valkey', '8-alpine', D['a']),  # stub serves a, tsv pins b
 }
 TSV = {'busybox:1.28': D['a'], 'docker.io/valkey/valkey:8-alpine': D['b']}
@@ -96,7 +96,7 @@ def harness(script, parity=True):
     check(re.search(r'^PRESENT docker\.io/grafana/loki:3\.7\.3 ', out, re.M), 'qualified docker.io image PRESENT')
     check(re.search(r'^PRESENT ghcr\.io/dasomel/goharbor/nginx-photon', out, re.M), 'ghcr.io nested path PRESENT')
     check(re.search(r'^PRESENT registry\.k8s\.io/sig-storage/csi-resizer', out, re.M), 'registry.k8s.io PRESENT')
-    check(re.search(r'^MISSING quay\.io/metallb/controller:v0\.16\.1 ', out, re.M), 'absent image MISSING')
+    check(re.search(r'^MISSING quay\.io/metallb/controller:v0\.16\.2 ', out, re.M), 'absent image MISSING')
     check(re.search(r'^DIGEST-MISMATCH docker\.io/valkey/valkey:8-alpine ', out, re.M), 'tag at another digest than the tsv pin is DIGEST-MISMATCH')
     check(re.search(r'^WARN gcr\.io/kaniko-project/executor:v1\.24\.0@\S+ \(optional\) MISSING', out, re.M), 'optional kaniko absence is WARN')
     check('1 missing, 1 digest-mismatch' in out and '1 warn' in out, 'summary counts')

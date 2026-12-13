@@ -28,7 +28,7 @@
 | CNI | Cilium `v1.20.5`; CLI `v0.20.3`; Hubble `v1.20.5` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN`은 기본 `cilium`, 스크립트에는 Calico 대체 pin도 존재 | pinned (기본 경로) |
 | APISIX / ingress | APISIX app `3.15.0`, chart `2.13.0`; Ingress Controller `1.8.0` | GitOps `apisix.yaml`, ingress controller 세부는 `VERSIONS.md` 및 관련 manifests | pinned; controller 2.x는 major break 사유로 frozen |
 | Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.32.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; 순서: istiod → istio-cni → ztunnel | pinned |
-| CSI / storage | NFS CSI chart `4.13.2`; SeaweedFS chart `4.34.0` / app `v4.34` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.2` and SeaweedFS `4.34.0` are separate chart pins | pinned |
+| CSI / storage | NFS CSI chart `4.13.6`; SeaweedFS chart `4.34.0` / app `v4.34` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.6` and SeaweedFS `4.34.0` are separate chart pins | pinned |
 | Identity / secrets | Keycloak 및 Operator `26.5.7`; OpenBao chart `0.30.8` / app `v2.7.3` | `scripts/cluster/11-keycloak.sh`, GitOps `openbao.yaml`, `VERSIONS.md` | pinned; upstream은 Kubernetes 1.30+를 최초 테스트 버전으로 명시(chart `kubeVersion >= 1.30.0-0`, openbao-helm README); 1.36/1.37은 명시 없음, untested |
 | GitOps | Argo CD `v3.6.6`; Gitea `v28.4.0` / chart `12.7.0` | `scripts/cluster/13-argocd.sh`, `scripts/cluster/12-gitea.sh` | pinned; Gitea/차트는 Kubernetes 지원 버전을 명시하지 않음(chart 12.7.0 README·Chart.yaml에 없음): 1.36/1.37 untested |
 | Registry | Harbor `v2.16.0`, chart `1.20.0` | `gitops/charts/narwhal-apps/templates/harbor.yaml`; 공식 멀티아키 이미지 7종(docker.io/goharbor 공식 이미지; redis-photon 대신 valkey-photon) 고정, exporter 비활성 상태는 `VERSIONS.md` 설명 참조 | pinned; chart 1.20.0 CI는 Kubernetes 1.35-1.37을 명시(harbor-helm integration workflow)하나 Narwhal에서 실행하지 않음: 1.36/1.37 untested |
@@ -36,7 +36,7 @@
 | Backup | Direct chart `12.0.3`; AWS plugin image `v1.14.1`; VERSIONS.md-only app `v1.18.1` | `gitops/charts/narwhal-apps/templates/velero.yaml`, `scripts/cluster/08-4-storage.sh`, `VERSIONS.md`; chart and plugin are direct source pins; `VERSIONS.md` records the Velero app version | pinned; app version WARN |
 | Portal | Direct Narwhal Portal image `1.1.43`; VERSIONS.md-only Next.js `16.4.5` | `gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml`, `VERSIONS.md`; the manifest pins the Portal image, while `VERSIONS.md` alone records its Next.js version | pinned; framework version WARN |
 | 런타임 보안 | Falco chart `9.2.1` / app `0.45.1`; falcosidekick `2.35.0` | `gitops/charts/narwhal-apps/templates/falco.yaml`, `VERSIONS.md`; `modern_ebpf` driver, 룰(falco-rules)과 container 플러그인은 Falco 이미지에 내장되고 falcoctl은 비활성(air-gap). falcosidekick subchart 0.14.1은 Chart.yaml에 appVersion 2.31.1을 적고 기본 이미지는 2.32.0이지만 D-FALCO-SIDEKICK로 2.35.0을 핀하며 Alertmanager endpoint는 api/v2/alerts(Alertmanager 0.27+는 v1에 410). 커널 7.0(Ubuntu 26.04 Vagrant)은 upstream 이슈/릴리스 근거만 있고 이 저장소 노드에서는 관측되지 않음 | pinned; 커널 7.0 미검증 |
-| 기타 주요 add-ons | Direct: cert-manager chart `v1.21.3`; CNPG app `v1.31.0` / chart `0.30.0`; Kyverno chart `3.8.1`; MetalLB chart `v0.16.1`; metrics-server app `v0.8.1`; Headlamp chart/app `v0.46.0`. VERSIONS.md-only: Kyverno app `v1.18.1`, metrics-server chart `3.13.1` | `gitops/charts/narwhal-apps/templates/cert-manager.yaml`, `gitops/charts/narwhal-apps/templates/kyverno.yaml`, `gitops/charts/narwhal-apps/templates/metallb.yaml`, `gitops/charts/narwhal-apps/templates/headlamp.yaml`, `scripts/cluster/04-addons.sh`, `scripts/cluster/07-cnpg.sh`, `VERSIONS.md`; only the labelled VERSIONS.md-only tokens rely on that inventory | pinned; VERSIONS.md-only tokens WARN |
+| 기타 주요 add-ons | Direct: cert-manager chart `v1.21.3`; CNPG app `v1.31.0` / chart `0.30.0`; Kyverno chart `3.8.1`; MetalLB chart `v0.16.2`; metrics-server app `v0.8.1`; Headlamp chart/app `v0.46.0`. VERSIONS.md-only: Kyverno app `v1.18.1`, metrics-server chart `3.13.1` | `gitops/charts/narwhal-apps/templates/cert-manager.yaml`, `gitops/charts/narwhal-apps/templates/kyverno.yaml`, `gitops/charts/narwhal-apps/templates/metallb.yaml`, `gitops/charts/narwhal-apps/templates/headlamp.yaml`, `scripts/cluster/04-addons.sh`, `scripts/cluster/07-cnpg.sh`, `VERSIONS.md`; only the labelled VERSIONS.md-only tokens rely on that inventory | pinned; VERSIONS.md-only tokens WARN |
 
 전체 세부 버전과 예외 사유는 [VERSIONS.md](../../VERSIONS.md)가 우선 참조다. 거기에 있는 compatibility 표는 아래 선언 범위로만 취급하며 tested 조합 표로 읽지 않는다.
 
@@ -50,7 +50,7 @@
 | `v1.34` | `v1.17+` | `v4.11+` | `v1.28–v1.30` |
 | `v1.33` | `v1.16+` | `v4.10+` | `v1.27–v1.29` |
 
-이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.20.5`, CSI `4.13.2`, Istio `1.32.1`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다. upstream은 Cilium 1.20을 Kubernetes 1.33-1.36에서 시험한 것으로 게시하며(<https://docs.cilium.io/en/stable/network/kubernetes/compatibility/>, 2026-12-13 확인), Kubernetes 1.37은 목록에 없으므로 Cilium 1.20 + Kubernetes 1.37 조합은 지원이 아니라 **untested**다.
+이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.20.5`, CSI `4.13.6`, Istio `1.32.1`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다. upstream은 Cilium 1.20을 Kubernetes 1.33-1.36에서 시험한 것으로 게시하며(<https://docs.cilium.io/en/stable/network/kubernetes/compatibility/>, 2026-12-13 확인), Kubernetes 1.37은 목록에 없으므로 Cilium 1.20 + Kubernetes 1.37 조합은 지원이 아니라 **untested**다.
 
 Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을 기준으로 해야 한다. 저장소에서 확인되는 사실은 `scripts/common/03-k8s-install.sh`가 kubeadm·kubelet·kubectl을 모두 `K8S_PATCH_VERSION`(`1.35.7`)으로 설치하고 `scripts/cluster/02-init-cluster.sh`도 `v1.35.7`을 기록한다는 것이며, 따라서 설치 pin 사이 skew는 0이다. `VERSIONS.md`의 세 행은 과거 `1.35.5`로 드리프트했으나 정정되었고 `check-version-consistency.sh`가 같은 pin과 비교한다. **PROPOSED:** 사전 검사기는 control-plane, kubeadm, kubelet, kubectl의 minor/patch 관계를 지원 upstream skew 규칙과 비교하고, 정책 근거 버전이 없거나 차이가 허용 범위를 벗어나면 `BLOCKED`로 종료한다. 이 문서는 upstream 허용 범위를 자체적으로 재정의하지 않는다.
 
@@ -120,9 +120,9 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 | `cilium` | `1.17` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
 | `cilium` | `1.19` | `supported` | unknown | `upgrade-to:1.20` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
 | `cilium` | `1.20` | `supported` | unknown | `stay` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
-| `csi-driver-nfs` | `4.10` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
-| `csi-driver-nfs` | `4.11` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
-| `csi-driver-nfs` | `4.13` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
+| `csi-driver-nfs` | `4.10` | `unknown` | unknown | `no-upstream-policy` | 2026-12-13 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
+| `csi-driver-nfs` | `4.11` | `unknown` | unknown | `no-upstream-policy` | 2026-12-13 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
+| `csi-driver-nfs` | `4.13` | `unknown` | unknown | `no-upstream-policy` | 2026-12-13 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
 
 출처별 주의점:
 

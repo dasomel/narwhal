@@ -155,7 +155,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "metallb@0.16.1",
+      "artifact": "metallb@0.16.2",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

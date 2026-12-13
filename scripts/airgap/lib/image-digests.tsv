@@ -109,8 +109,8 @@ quay.io/jetstack/cert-manager-cainjector:v1.21.3	sha256:083d0e906f8eb44e255fe4ff
 quay.io/jetstack/cert-manager-controller:v1.21.3	sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc	2026-12-13T12:08:50Z	crane digest
 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3	sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1	2026-12-13T12:08:50Z	crane digest
 quay.io/jetstack/cert-manager-webhook:v1.21.3	sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458	2026-12-13T12:08:50Z	crane digest
-quay.io/keycloak/keycloak-operator:26.7.5	sha256:d5138f895d659ee9c0fe207e203c3655876956f956a7cbaa910d1bee4c1f615f	2026-12-13T16:45:29Z	crane digest
-quay.io/keycloak/keycloak:26.7.5	sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85	2026-12-13T16:45:29Z	crane digest
+quay.io/keycloak/keycloak-operator:26.8.2	sha256:7ba23aab4239e2f272e32cae7068f83c755e949339e7fd4fdada3a701f4379c1	2026-12-13T17:21:31Z	crane digest
+quay.io/keycloak/keycloak:26.8.2	sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43	2026-12-13T17:21:31Z	crane digest
 quay.io/kiwigrid/k8s-sidecar:2.7.3	sha256:694950d736c8b532eba4006527ccbdac98fefc9f30b3346ba2de50b6cad91c94	2026-09-28T12:06:18Z	crane digest
 quay.io/metallb/controller:v0.16.1	sha256:f51ab515de9ccd20dc3dccb093e48df8adddac019326c456f449e55ba91b6420	2026-09-28T12:06:18Z	crane digest
 quay.io/metallb/frr-k8s:v0.0.25	sha256:1cb06fb2d5538c9f9b20d3adf00da8d1e6cb0166bc15df8add0d9efe578641a4	2026-09-28T12:06:18Z	crane digest

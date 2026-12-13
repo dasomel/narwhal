@@ -13,7 +13,7 @@ pnpm run notices
 
 Scope: production dependencies only (`pnpm licenses list --prod`) — 576 packages.
 Development-only tooling is not redistributed and is therefore out of scope.
-Platform-gated native packages are excluded and listed separately (95 in the lockfile).
+Platform-gated native packages are excluded and listed separately (96 in the lockfile).
 
 This is a **superset** of what any single image ships. Platform-specific optional binaries
 resolve for the build host's architecture, and Next.js file tracing drops packages the server
@@ -124,6 +124,7 @@ also covers dev-only build tooling that was never in scope for attribution.
 - `lightningcss-linux-x64-musl`
 - `lightningcss-win32-arm64-msvc`
 - `lightningcss-win32-x64-msvc`
+- `napi-windows-process-start-time`
 - `systeminformation`
 
 If a native binary ever does ship, build-check.yml fails and this exclusion must be
@@ -19876,7 +19877,7 @@ SOFTWARE.
 
 </details>
 
-### @playwright/test@1.65.1
+### @playwright/test@1.65.2
 
 - License: `Apache-2.0`
 - Author: Microsoft Corporation
@@ -22468,7 +22469,7 @@ MIT License
 
 </details>
 
-### @types/node@22.20.5
+### @types/node@22.20.7
 
 - License: `MIT`
 - Homepage: <https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node>
@@ -22633,7 +22634,7 @@ MIT License
 
 </details>
 
-### @types/react@19.3.0
+### @types/react@19.3.3
 
 - License: `MIT`
 - Homepage: <https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react>
@@ -34128,7 +34129,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 </details>
 
-### playwright@1.65.1
+### playwright@1.65.2
 
 - License: `Apache-2.0`
 - Author: Microsoft Corporation
@@ -34355,7 +34356,7 @@ available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/b
 
 </details>
 
-### playwright-core@1.65.1
+### playwright-core@1.65.2
 
 - License: `Apache-2.0`
 - Author: Microsoft Corporation

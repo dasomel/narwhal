@@ -21,9 +21,10 @@ metadata:
 spec:
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:18
-  # D-CNPG-TOKEN-ACCEPT (R423): CNPG 1.30.2 needs the Pod token for instance-manager API calls
-  # and lacks the 1.31 automount override. Cost: retain token exposure; escape: on supported
-  # CNPG upgrade, disable automount and verify projected-token API calls before removing acceptance.
+  # D-CNPG-TOKEN-ACCEPT (R423): CNPG 1.31.0 always sets automountServiceAccountToken: false on instance
+  # Pods and mounts an explicit projected token for the instance manager's API calls (a one-time rolling
+  # update). The KSV036 acceptance stays until a live scan of the rolled pod confirms it cleared; then
+  # remove it with its R423 entry. Escape: none needed, the setting is operator-managed.
 
   # D-pvb-exclude (#431): exclude the volume from Velero fs-backup. NFS root_squash maps kopia (uid 0) to
   # nobody, which cannot read owner-only files, so the PodVolumeBackup is Canceled and leaves the whole Backup

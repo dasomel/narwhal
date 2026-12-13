@@ -5,11 +5,12 @@ Verifies offline that:
 1. `node portal/scripts/gen-kisa-policy-baseline.mjs --check` succeeds against
    `gitops/resources/kyverno-policies.yaml` and `portal/src/data/kisa-policy-baseline.json`.
 2. Behavioral Node probe proves:
-   - Stripping only documented Kyverno 1.18 admission defaults leaves computeKyvernoSpecDigest
-     unchanged.
-   - Mutating security-relevant fields (admission=false, match, exclude, preconditions, deny,
-     CEL, imageReferences, required, non-sha256 signatureAlgorithm, overrides) changes the digest
-     or flags specHasOverrides=true.
+   - policies.kyverno.io CEL policies (D-KYV-CEL) are hashed as served: nothing is stripped, and
+     mutating security-relevant fields (admission disabled, namespaceSelector, resourceRules,
+     matchConditions, validationActions, a validation expression, failurePolicy, an attestor
+     hashAlgorithm) changes the digest.
+   - Legacy ClusterPolicy: stripping only documented Kyverno admission defaults leaves
+     computeKyvernoSpecDigest unchanged (clusters still on Kyverno < 1.20).
    - validateBaseline rejects tampered specSha256, fake enforceEligible=true on Audit/limited
      verify-image-signatures, manifest drift, and missing policies.
 3. Python independently cross-checks kisa-policy-baseline.json against kyverno-policies.yaml.
@@ -55,7 +56,7 @@ def check_live_generator_cli() -> list[str]:
     manifest_text = FILES["manifest"].read_text(encoding="utf-8")
     kyverno_docs = [
         d for d in yaml.safe_load_all(manifest_text)
-        if isinstance(d, dict) and d.get("kind") == "ClusterPolicy"
+        if isinstance(d, dict) and d.get("kind") in ("ClusterPolicy", "ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy")
     ]
     net_sources = []
     for p in sorted((ROOT / "gitops/resources").glob("*.yaml")):
@@ -156,60 +157,56 @@ if (!latest || !verify) {
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-// 1. Documented Kyverno admission defaults strip to exact same digest
-const latestWithDefaults = clone(latest.spec);
-latestWithDefaults.admission = true;
-latestWithDefaults.emitWarning = false;
-latestWithDefaults.rules[0].skipBackgroundRequests = true;
-latestWithDefaults.rules[0].validate.allowExistingViolations = true;
-if (computeKyvernoSpecDigest(latestWithDefaults) !== actual.policies["disallow-latest-tag"].specSha256) {
-  console.error("Kyverno admission defaults altered disallow-latest-tag digest");
+// 1. D-KYV-CEL: policies.kyverno.io CEL policies are hashed exactly as served. The Kyverno webhook defaults nothing into
+// them, so a legacy-style default (spec.admission / spec.emitWarning) must NOT be stripped from a CEL spec.
+const digestOf = (doc, spec) => computeKyvernoPolicyDigest({ ...doc, spec })
+const withLegacyDefault = clone(latest.spec);
+withLegacyDefault.admission = true;
+if (digestOf(latest, withLegacyDefault) === actual.policies["disallow-latest-tag"].specSha256) {
+  console.error("a legacy admission default was stripped from a CEL policy digest");
+  process.exit(1);
+}
+if (digestOf(latest, latest.spec) !== actual.policies["disallow-latest-tag"].specSha256) {
+  console.error("CEL spec digest does not equal the baseline entry");
   process.exit(1);
 }
 
-const verifyWithDefaults = clone(verify.spec);
-verifyWithDefaults.admission = true;
-verifyWithDefaults.emitWarning = false;
-verifyWithDefaults.rules[0].skipBackgroundRequests = true;
-verifyWithDefaults.rules[0].verifyImages[0].useCache = true;
-verifyWithDefaults.rules[0].verifyImages[0].attestors[0].entries[0].signatureAlgorithm = "sha256";
-verifyWithDefaults.rules[0].verifyImages[0].attestors[0].entries[0].keys.signatureAlgorithm = "sha256";
-if (computeKyvernoSpecDigest(verifyWithDefaults) !== actual.policies["verify-image-signatures"].specSha256) {
-  console.error("Kyverno admission defaults altered verify-image-signatures digest");
-  process.exit(1);
-}
-
-// 2. Security-relevant mutations MUST change digest or flag overrides
-const latestAlgoMut = clone(latest.spec);
-latestAlgoMut.admission = false;
-const latestExclude = clone(latest.spec);
-latestExclude.rules[0].exclude = { any: [{ resources: { namespaces: ["*"] } }] };
-const latestMatch = clone(latest.spec);
-latestMatch.rules[0].match = { any: [{ resources: { kinds: ["Pod"], namespaces: ["dev"] } }] };
-const latestPrecond = clone(latest.spec);
-latestPrecond.rules[0].preconditions = { all: [{ key: "a", operator: "Equals", value: "b" }] };
-const latestRuleDisable = clone(latest.spec);
-latestRuleDisable.rules[0].validationFailureAction = "Audit";
+// 2. Security-relevant mutations MUST change the digest
+const cloneLatest = () => clone(latest.spec);
+const latestAdmissionOff = cloneLatest();
+latestAdmissionOff.evaluation = { ...(latestAdmissionOff.evaluation ?? {}), admission: { enabled: false } };
+const latestExclude = cloneLatest();
+latestExclude.matchConstraints.namespaceSelector.matchExpressions[0].values.push("prod");
+const latestMatch = cloneLatest();
+latestMatch.matchConstraints.resourceRules[0].resources = ["configmaps"];
+const latestCondition = cloneLatest();
+latestCondition.matchConditions = [{ name: "never", expression: "false" }];
+const latestAudit = cloneLatest();
+latestAudit.validationActions = ["Audit"];
+const latestExpression = cloneLatest();
+latestExpression.validations[0].expression = "true";
+const latestFailureIgnore = cloneLatest();
+latestFailureIgnore.failurePolicy = "Ignore";
 
 for (const [label, mutatedSpec] of [
-  ["admission=false", latestAlgoMut],
-  ["exclude added", latestExclude],
+  ["admission disabled", latestAdmissionOff],
+  ["namespace excluded", latestExclude],
   ["match narrowed", latestMatch],
-  ["precondition added", latestPrecond],
-  ["rule override", latestRuleDisable],
+  ["false matchCondition", latestCondition],
+  ["validationActions Audit", latestAudit],
+  ["validation always true", latestExpression],
+  ["failurePolicy Ignore", latestFailureIgnore],
 ]) {
-  const digDiff = computeKyvernoSpecDigest(mutatedSpec) !== actual.policies["disallow-latest-tag"].specSha256;
-  const ovDiff = specHasOverrides(mutatedSpec);
-  if (!digDiff && !ovDiff) {
+  if (digestOf(latest, mutatedSpec) === actual.policies["disallow-latest-tag"].specSha256) {
     console.error("security mutation was not detected: " + label);
     process.exit(1);
   }
 }
 
 const verifyAlgo = clone(verify.spec);
-verifyAlgo.rules[0].verifyImages[0].attestors[0].entries[0].signatureAlgorithm = "sha512";
-if (computeKyvernoSpecDigest(verifyAlgo) === actual.policies["verify-image-signatures"].specSha256) {
-  console.error("non-default signatureAlgorithm=sha512 was stripped");
+verifyAlgo.attestors[0].cosign.key.hashAlgorithm = "sha512";
+if (digestOf(verify, verifyAlgo) === actual.policies["verify-image-signatures"].specSha256) {
+  console.error("a non-default key hashAlgorithm was stripped");
   process.exit(1);
 }
 
@@ -219,7 +216,7 @@ fakeEnforce.policies["verify-image-signatures"].enforceEligible = true;
 const badDigest = clone(actual);
 badDigest.policies["disallow-latest-tag"].specSha256 = "0".repeat(64);
 const driftedManifest = buildPolicyBaselineFromManifest(
-  manifestText.replace("name: validate-image-tag", "name: validate-image-tag-mutated"),
+  manifestText.replace('message: "Using \'latest\' tag is not allowed."', 'message: "mutated"'),
 );
 const missingPol = clone(actual);
 delete missingPol.policies["verify-image-signatures"];
@@ -296,7 +293,7 @@ for (const [kind, obj] of [
   ["NetworkPolicy", { spec: iamDenySpecLive }],
   ["CiliumNetworkPolicy", cnpSpecOnly],
   ["CiliumClusterwideNetworkPolicy", ccnpFromYaml],
-  ["ClusterPolicy", latest],
+  [latest.kind, latest],
 ]) {
   const baseDig = computeNetworkPolicyDigest(kind, obj);
   const withFutureField = { ...clone(obj), futurePolicyField: { allow: true } };
@@ -406,7 +403,7 @@ def check(texts: dict[str, str]) -> list[str]:
             errors.append(f"{key}: invalid networkPolicy specSha256 {entry.get('specSha256')!r}")
 
     try:
-        manifest_docs = [d for d in yaml.safe_load_all(texts["manifest"]) if isinstance(d, dict) and d.get("kind") == "ClusterPolicy"]
+        manifest_docs = [d for d in yaml.safe_load_all(texts["manifest"]) if isinstance(d, dict) and d.get("kind") in ("ClusterPolicy", "ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy")]
     except yaml.YAMLError as exc:
         return [f"kyverno-policies.yaml YAML parse failed: {exc}"]
 
@@ -416,7 +413,7 @@ def check(texts: dict[str, str]) -> list[str]:
     for pname, role in (("disallow-latest-tag", "latest-tag"), ("verify-image-signatures", "verify-images")):
         doc = by_name.get(pname)
         if not doc:
-            errors.append(f"kyverno-policies.yaml missing ClusterPolicy {pname}")
+            errors.append(f"kyverno-policies.yaml missing Kyverno policy {pname}")
             continue
         entry = policies.get(pname)
         if not entry:
@@ -427,7 +424,9 @@ def check(texts: dict[str, str]) -> list[str]:
         if not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("specSha256") or "")):
             errors.append(f"{pname}: invalid specSha256 {entry.get('specSha256')!r}")
 
-        manifest_action = (doc.get("spec") or {}).get("validationFailureAction", "Audit")
+        mspec = doc.get("spec") or {}
+        # D-KYV-CEL: Deny blocks the request (legacy Enforce); a ClusterPolicy keeps validationFailureAction.
+        manifest_action = ("Enforce" if "Deny" in (mspec.get("validationActions") or []) else "Audit") if doc.get("kind") != "ClusterPolicy" else mspec.get("validationFailureAction", "Audit")
         if entry.get("validationFailureAction") != manifest_action:
             errors.append(f"{pname}: validationFailureAction={entry.get('validationFailureAction')!r} != manifest {manifest_action!r}")
 

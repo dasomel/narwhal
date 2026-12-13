@@ -47,10 +47,12 @@ Kyverno policy inventory, filtered to the caller's effective scope.
   `sample` of failing resources (`kind`, `namespace`, `name` only; at most 10, `sampleTruncated`
   says more exist) and `exceptionsTotal`/`exceptionsActive`/`exceptionsUnsafe`/`exceptionsUnsafeReasons`/
   `exceptionsCovered`/`exceptionsEnforcementVerified`. `evidence` itself is optional in 1.0 (additive; older bodies without it validate) and
-  this producer always sets it. Only results whose `source` is `kyverno` (or absent) are counted;
+  this producer always sets it. Only results whose `source` is `kyverno` (legacy policies), `KyvernoValidatingPolicy`,
+  `KyvernoImageValidatingPolicy` or `KyvernoMutatingPolicy` (policies.kyverno.io CEL policies, `D-KYV-CEL`), or absent are counted;
   ValidatingAdmissionPolicy and other engines are excluded (`D-REPORT-SOURCE`). Counts come from Kyverno
   `PolicyReport`/`ClusterPolicyReport` (`wgpolicyk8s.io/v1alpha2`); `violating` means `fail + error > 0`.
-- Exceptions are Kyverno `PolicyException` (`kyverno.io/v2`) evaluated default-deny by
+- Exceptions are Kyverno `PolicyException` (`kyverno.io/v2`, and `policies.kyverno.io/v1` projected to the same shape: scoped to its own
+  namespace, `matchConditions` count as narrowing, every rule targeted) evaluated default-deny by
   `evaluatePolicyException`. Owner, reason, expiry and approver are read from the annotations
   `narwhal.io/exception-{owner,reason,expires-at,approved-by}`; an exception without them is counted
   but never active (`D-EXCEPTION-ANNOTATIONS`, `policy-evidence.ts`).
@@ -88,7 +90,7 @@ Kyverno policy inventory, filtered to the caller's effective scope.
   truncated, null counts and state `unknown`. A truncated list is flagged `evidence.status` `incomplete` and its counts are numeric lower bounds
   (what was seen): a non-zero count reads `violating`, zero seen failures reads `unknown`, and the state is
   never `exception` when violations exist. Needs the narwhal-portal ClusterRole list verbs on
-  `clusterpolicyreports` and `policyexceptions` (`narwhal-portal-k8s.yaml`, R378/R397).
+  `clusterpolicyreports` and `policyexceptions` in both `kyverno.io` and `policies.kyverno.io` (`narwhal-portal-k8s.yaml`, R378/R397).
 - Cache: `domain:policies:v2:{scopeFingerprint}`, 30 s; an unavailable result is never cached. A partial
   result is cached for 10 s only (`D-PARTIAL-CACHE`), with its partial detail stored, so a hit is served as
   `partial` and a persistent 403 or capped list is not re-listed on every request.

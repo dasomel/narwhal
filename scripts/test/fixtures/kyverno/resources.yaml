@@ -1,0 +1,1447 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: priv-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-init-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: priv-init-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  initContainers:
+  - name: i
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-ephemeral-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: priv-ephemeral-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  ephemeralContainers:
+  - name: d
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unpriv-explicit-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: unpriv-explicit-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: plain-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: plain-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: empty-sc-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: empty-sc-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      runAsUser: 1000
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-kube-system
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: priv-kube-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-chaos-testing
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/name: priv-chaos-testing
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-nfs-quota-agent
+  namespace: nfs-quota-agent
+  labels:
+    app.kubernetes.io/name: priv-nfs-quota-agent
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-devtools
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: priv-devtools
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-istio-system
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/name: priv-istio-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-platform-system
+  namespace: platform-system
+  labels:
+    app.kubernetes.io/name: priv-platform-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-security-system
+  namespace: security-system
+  labels:
+    app.kubernetes.io/name: priv-security-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnetwork-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostnetwork-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpid-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostpid-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostPID: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostipc-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostipc-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostIPC: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-false-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostnet-false-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: false
+  hostPID: false
+  hostIPC: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus-stack-prometheus-node-exporter-x7k2p
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: prometheus-stack-prometheus-node-exporter-x7k2p
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+  hostPID: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-monitoring-other
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: hostnet-monitoring-other
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus-stack-prometheus-node-exporter-lookalike
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: prometheus-stack-prometheus-node-exporter-lookalike
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-kube-system
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: hostnet-kube-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-chaos-testing
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/name: hostnet-chaos-testing
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-nfs-quota-agent
+  namespace: nfs-quota-agent
+  labels:
+    app.kubernetes.io/name: hostnet-nfs-quota-agent
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-devtools
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: hostnet-devtools
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-istio-system
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/name: hostnet-istio-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-platform-system
+  namespace: platform-system
+  labels:
+    app.kubernetes.io/name: hostnet-platform-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostnet-security-system
+  namespace: security-system
+  labels:
+    app.kubernetes.io/name: hostnet-security-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostport-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-zero-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostport-zero-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ports-nohost-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: ports-nohost-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-init-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: hostport-init-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  initContainers:
+  - name: i
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus-stack-prometheus-node-exporter-h9
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: prometheus-stack-prometheus-node-exporter-h9
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 9100
+      hostPort: 9100
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-monitoring-other
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: hostport-monitoring-other
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-kube-system
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: hostport-kube-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-devtools
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: hostport-devtools
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-istio-system
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/name: hostport-istio-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-platform-system
+  namespace: platform-system
+  labels:
+    app.kubernetes.io/name: hostport-platform-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-security-system
+  namespace: security-system
+  labels:
+    app.kubernetes.io/name: hostport-security-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostport-chaos-testing
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/name: hostport-chaos-testing
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    ports:
+    - containerPort: 80
+      hostPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: labelled-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: labelled-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-app
+  namespace: apps
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: otherlabel-app
+  namespace: apps
+  labels:
+    app: x
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: emptylabel-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: ''
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-kube-system
+  namespace: kube-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-devtools
+  namespace: devtools
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-istio-system
+  namespace: istio-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-platform-system
+  namespace: platform-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-security-system
+  namespace: security-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nolabel-monitoring
+  namespace: monitoring
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: latest-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-init-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: latest-init-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  initContainers:
+  - name: i
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-ephemeral-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: latest-ephemeral-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  ephemeralContainers:
+  - name: d
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tagless-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: tagless-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: digest-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: digest-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-digest-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: latest-digest-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latestish-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: latestish-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest-1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-chaos-testing
+  namespace: chaos-testing
+  labels:
+    app.kubernetes.io/name: latest-chaos-testing
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-kube-system
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: latest-kube-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-devtools
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: latest-devtools
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-istio-system
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/name: latest-istio-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-platform-system
+  namespace: platform-system
+  labels:
+    app.kubernetes.io/name: latest-platform-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-security-system
+  namespace: security-system
+  labels:
+    app.kubernetes.io/name: latest-security-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-62
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-62
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-63
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-63
+spec:
+  containers:
+  - name: c
+    image: registry.k8s.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-64
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-64
+spec:
+  containers:
+  - name: c
+    image: quay.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-65
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-65
+spec:
+  containers:
+  - name: c
+    image: docker.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-66
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-66
+spec:
+  containers:
+  - name: c
+    image: gcr.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-67
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-67
+spec:
+  containers:
+  - name: c
+    image: nginx:1.27
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-68
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-68
+spec:
+  containers:
+  - name: c
+    image: harbor.local/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-69
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-69
+spec:
+  containers:
+  - name: c
+    image: ghcr.io.evil.com/x:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-init-gcr-app
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: reg-init-gcr-app
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  initContainers:
+  - name: i
+    image: gcr.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reg-gcr-devtools
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: reg-gcr-devtools
+spec:
+  containers:
+  - name: c
+    image: gcr.io/x/y:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-priv-default-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-priv-default-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+  serviceAccountName: default
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-priv-nosa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-priv-nosa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-hostpid-other-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-hostpid-other-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: argocd
+  hostPID: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-hostnet-other-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-hostnet-other-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: argocd
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-priv-init-other-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-priv-init-other-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  initContainers:
+  - name: i
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+  serviceAccountName: argocd
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-priv-eph-other-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-priv-eph-other-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  ephemeralContainers:
+  - name: d
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+  serviceAccountName: argocd
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-allowed-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-allowed-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+  serviceAccountName: narwhal-tuning-job
+  hostPID: true
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-plain-default-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-plain-default-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: default
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-hostipc-other-sa
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: tj-hostipc-other-sa
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: argocd
+  hostIPC: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tj-priv-other-ns
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: tj-priv-other-ns
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+    securityContext:
+      privileged: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: guard-tuning-sa-master
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: guard-tuning-sa-master
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: narwhal-tuning-job
+  nodeName: node-master
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: guard-tuning-sa-worker
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: guard-tuning-sa-worker
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: narwhal-tuning-job
+  nodeName: node-worker
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: guard-tuning-sa-nonode
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: guard-tuning-sa-nonode
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: narwhal-tuning-job
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: guard-other-sa-master
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: guard-other-sa-master
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: argocd
+  nodeName: node-master
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: guard-tuning-sa-other-ns
+  namespace: apps
+  labels:
+    app.kubernetes.io/name: guard-tuning-sa-other-ns
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  serviceAccountName: narwhal-tuning-job
+  nodeName: node-master
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-priv-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-priv-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-plain-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-plain-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sts-priv-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sts-priv-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ds-priv-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ds-priv-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: job-priv-app
+  namespace: apps
+spec:
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: job-priv-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cronjob-priv-app
+  namespace: apps
+spec:
+  schedule: '* * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: cronjob-priv-app
+        spec:
+          containers:
+          - name: c
+            image: ghcr.io/example/app:1.0
+            securityContext:
+              privileged: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-priv-kube-system
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-priv-kube-system
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-latest-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-latest-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:latest
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cronjob-latest-app
+  namespace: apps
+spec:
+  schedule: '* * * * *'
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: cronjob-latest-app
+        spec:
+          containers:
+          - name: c
+            image: ghcr.io/example/app:latest
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-nolabel-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata: {}
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-labelled-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-labelled-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-gcr-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-gcr-app
+    spec:
+      containers:
+      - name: c
+        image: gcr.io/x/y:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-tj-priv
+  namespace: devtools
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-tj-priv
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+      serviceAccountName: argocd
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-tj-allowed
+  namespace: devtools
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-tj-allowed
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+        securityContext:
+          privileged: true
+      serviceAccountName: narwhal-tuning-job
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deploy-hostnet-app
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deploy-hostnet-app
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+      hostNetwork: true

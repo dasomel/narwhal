@@ -52,13 +52,22 @@
  * D-EXCEPTION-NAME (#365): `policyName` is "ns/name" for a namespaced Policy and a bare name for a
  * ClusterPolicy; a bare name never matches a namespaced Policy.
  *
- * D-REPORT-SOURCE (#365): only results whose `source` is "kyverno" (or absent) are counted. Reports also
- * carry ValidatingAdmissionPolicy and other engines' results under the same policy names; counting them
- * would attribute foreign violations to Kyverno policies.
+ * D-REPORT-SOURCE (#365): only results whose `source` is a Kyverno engine ("kyverno" for the legacy policies,
+ * "KyvernoValidatingPolicy" / "KyvernoImageValidatingPolicy" / "KyvernoMutatingPolicy" for the policies.kyverno.io
+ * CEL policies, D-KYV-CEL) or absent are counted. Reports also carry ValidatingAdmissionPolicy and other
+ * engines' results under the same policy names; counting them would attribute foreign violations to Kyverno
+ * policies. Without the CEL sources every violation of a Kyverno 1.20 policy would read as zero.
  */
 import { evaluatePolicyException, type PolicyException } from "./policy"
 
 export const VIOLATION_SAMPLE_LIMIT = 10
+
+export const KYVERNO_REPORT_SOURCES: ReadonlySet<string> = new Set([
+  "kyverno",
+  "KyvernoValidatingPolicy",
+  "KyvernoImageValidatingPolicy",
+  "KyvernoMutatingPolicy",
+])
 
 export const EXCEPTION_ANNOTATIONS = {
   owner: "narwhal.io/exception-owner",
@@ -166,7 +175,7 @@ export function aggregatePolicyReports(reports: readonly RawPolicyReport[]): Map
     for (const r of report.results ?? []) {
       const key = countKey(r.result)
       if (!key || typeof r.policy !== "string" || r.policy === "") continue
-      if (r.source !== undefined && r.source !== "kyverno") continue
+      if (r.source !== undefined && !KYVERNO_REPORT_SOURCES.has(r.source)) continue
       const id = policyIdFromReportName(r.policy)
       let ev = byPolicy.get(id)
       if (!ev) {

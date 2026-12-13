@@ -90,7 +90,7 @@ ghcr.io/grafana/alloy-operator:1.10.0	sha256:6ee05ccf3b25850aed95392b4d12e8ae80d
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3	sha256:8ce13c365c8e9ced0aad5ef350a53c50b7ca5817f99d856b9eec895db1056728	2026-09-28T12:06:18Z	crane digest
 ghcr.io/kube-vip/kube-vip:v1.3.2	sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade	2026-12-13T16:25:13Z	crane digest
-ghcr.io/kyverno/readiness-checker:v1.18.1	sha256:455400758235cf448dd9be3374ecb9e8bf543ee0c39adc880d25ed28cc7eb69d	2026-09-28T12:06:18Z	crane digest
+ghcr.io/kyverno/readiness-checker:v1.20.0	sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c	2026-12-13T12:53:29Z	crane digest
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16	sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6	2026-11-26T05:11:22Z	crane digest
 kong:3.9.5	sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e	2026-12-07T16:36:16Z	manifest-pin
 mirror.gcr.io/aquasec/trivy-operator:0.36.1	sha256:05191a514247ae644dd5cc71306a94f44faff0a6a3fa817235911b911ecebcb9	2026-11-25T07:16:00Z	crane digest
@@ -109,8 +109,8 @@ quay.io/jetstack/cert-manager-cainjector:v1.21.3	sha256:083d0e906f8eb44e255fe4ff
 quay.io/jetstack/cert-manager-controller:v1.21.3	sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc	2026-12-13T12:08:50Z	crane digest
 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3	sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1	2026-12-13T12:08:50Z	crane digest
 quay.io/jetstack/cert-manager-webhook:v1.21.3	sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458	2026-12-13T12:08:50Z	crane digest
-quay.io/keycloak/keycloak-operator:26.5.7	sha256:4aaa52610f9427ef0eebbf120b24bb22cf99b7197f125b140887e2add407edce	2026-09-28T12:06:18Z	crane digest
-quay.io/keycloak/keycloak:26.5.7	sha256:45ae20191531eb608ddb0b775d012b40d3e4f942697f3214694887dd7c108d13	2026-09-28T12:06:18Z	crane digest
+quay.io/keycloak/keycloak-operator:26.8.2	sha256:7ba23aab4239e2f272e32cae7068f83c755e949339e7fd4fdada3a701f4379c1	2026-12-13T17:21:31Z	crane digest
+quay.io/keycloak/keycloak:26.8.2	sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43	2026-12-13T17:21:31Z	crane digest
 quay.io/kiwigrid/k8s-sidecar:2.7.3	sha256:694950d736c8b532eba4006527ccbdac98fefc9f30b3346ba2de50b6cad91c94	2026-09-28T12:06:18Z	crane digest
 quay.io/metallb/controller:v0.16.2	sha256:34a6f107f29c4fc6e9d084a7f3bdb781aae7b5ee2b534195a2775ab68c09c503	2026-12-13T16:25:13Z	crane digest
 quay.io/metallb/frr-k8s:v0.0.25	sha256:1cb06fb2d5538c9f9b20d3adf00da8d1e6cb0166bc15df8add0d9efe578641a4	2026-09-28T12:06:18Z	crane digest
@@ -122,12 +122,12 @@ quay.io/prometheus/alertmanager:v0.33.0	sha256:af26fbe4dd1886ac0efd7bd55cd9027da
 quay.io/prometheus/node-exporter:v1.11.1-distroless	sha256:6112664fd761bb964d8a2d3d0119d6c8402618a89edbb3a43c8f7b4090fb53c9	2026-09-28T12:06:18Z	crane digest
 quay.io/prometheus/prometheus:v3.12.0-distroless	sha256:f39df5334dee301b885f77e0ff1159f5d8a43bf9db518f885544594799a1e3c2	2026-09-28T12:06:18Z	crane digest
 quay.io/skopeo/stable:v1.22.2	sha256:2b7d76dde38c5924e1945348840c58786fc192201f2fd545832e58b53d26f7b8	2026-11-08T05:40:00Z	crane digest
-reg.kyverno.io/kyverno/background-controller:v1.18.1	sha256:33a19d2ae18ee0b8e650172f65985f35acd8909d6eeca4032465cca1ba022831	2026-09-28T12:06:18Z	crane digest
-reg.kyverno.io/kyverno/cleanup-controller:v1.18.1	sha256:e9b3342264c82ae35f4fe3abd0e563e613bb54eae6ca493134f0fd4cbacfc0d1	2026-09-28T12:06:18Z	crane digest
-reg.kyverno.io/kyverno/kyverno-cli:v1.18.1	sha256:b7e272572d244ddec0b83469f7200ba883555bf69de4b294cee52a197c8c6590	2026-09-28T12:06:18Z	crane digest
-reg.kyverno.io/kyverno/kyverno:v1.18.1	sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c	2026-09-28T12:06:18Z	crane digest
-reg.kyverno.io/kyverno/kyvernopre:v1.18.1	sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628	2026-09-28T12:06:18Z	crane digest
-reg.kyverno.io/kyverno/reports-controller:v1.18.1	sha256:4972c80bccbafecc65406ec938abf029f0a428c56ea86f4e5cd11f63d951aad9	2026-09-28T12:06:18Z	crane digest
+reg.kyverno.io/kyverno/background-controller:v1.20.0	sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/cleanup-controller:v1.20.0	sha256:0f9ce0c203561c52499e871a987ff987371f57385fcafe7af1a01dfd6db1feee	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/kyverno-cli:v1.20.0	sha256:bd2b8b7c9d550ecf04e0bacaf351adce2f82ce67fd3f291075edcee7f8ab4ab4	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/kyverno:v1.20.0	sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/kyvernopre:v1.20.0	sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/reports-controller:v1.20.0	sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03	2026-12-13T12:53:29Z	crane digest
 registry.k8s.io/coredns/coredns:v1.13.1	sha256:9b9128672209474da07c91439bf15ed704ae05ad918dd6454e5b6ae14e35fee6	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/etcd:3.5.31-0	sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/etcd:3.6.6-0	sha256:60a30b5d81b2217555e2cfb9537f655b7ba97220b99c39ee2e162a7127225890	2026-09-28T12:06:18Z	crane digest

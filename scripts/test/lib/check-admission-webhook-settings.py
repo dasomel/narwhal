@@ -3,6 +3,8 @@
 
 import argparse
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -51,7 +53,7 @@ def value_status(block: str, field: str, source: str, label: str) -> tuple[list[
     return [], []
 
 
-def check_template(text: str, source: str) -> tuple[list[str], list[str], int, int]:
+def check_template(text: str, source: str, cert_manager: bool) -> tuple[list[str], list[str], int, int]:
     errors: list[str] = []
     warnings: list[str] = []
     configs = 0
@@ -90,7 +92,10 @@ def check_template(text: str, source: str) -> tuple[list[str], list[str], int, i
             # Cert-manager's vendored chart template is repo-controlled and the
             # continuity document classifies it Fail-closed. Other components
             # retain their per-webhook classification; presence is the contract.
-            if "cert-manager" in source and "failurePolicy: Fail" not in block:
+            # D-1024: `cert_manager` comes from a `cert-manager` directory in
+            # the ROOT-relative path; the absolute checkout path (a worktree
+            # named ...-cert-manager) must never decide the classification.
+            if cert_manager and "failurePolicy: Fail" not in block:
                 errors.append(f"{source}: cert-manager webhook {label} must remain failurePolicy=Fail")
     return errors, warnings, configs, entries
 
@@ -102,26 +107,37 @@ def check_application(text: str, source: str) -> list[str]:
     return [f"WARN {source}: generated webhook values are undecidable: {reason}"]
 
 
-def check_paths(paths: list[Path]) -> tuple[list[str], list[str], int, int]:
+def repo_relative(path: Path, root: Path) -> str:
+    """POSIX path relative to root with a leading slash; outside root keeps only its own name."""
+    try:
+        return "/" + path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return "/" + path.name
+
+
+def check_paths(paths: list[Path], root: Path = ROOT) -> tuple[list[str], list[str], int, int]:
     errors: list[str] = []
     warnings: list[str] = []
     configs = 0
     entries = 0
     for path in paths:
         source = str(path)
+        # Classify on the ROOT-relative path only; `source` stays absolute for messages.
+        rel = repo_relative(path, root)
         try:
             text = path.read_text()
         except OSError as exc:
             errors.append(f"{source}: cannot read input: {exc}")
             continue
-        if WEBHOOK_KIND_RE.search(text) and "{{" in text and "/templates/" in source:
-            found_errors, found_warnings, found_configs, found_entries = check_template(text, source)
+        if WEBHOOK_KIND_RE.search(text) and "{{" in text and "/templates/" in rel:
+            cert_manager = "cert-manager" in rel.split("/")[:-1]
+            found_errors, found_warnings, found_configs, found_entries = check_template(text, source, cert_manager)
             errors.extend(found_errors)
             warnings.extend(found_warnings)
             configs += found_configs
             entries += found_entries
             continue
-        if "/narwhal-apps/templates/" in source and Path(source).name in APP_TEMPLATES:
+        if "/narwhal-apps/templates/" in rel and Path(source).name in APP_TEMPLATES:
             warnings.extend(check_application(text, source))
             continue
         if "WebhookConfiguration" not in text or "kind: WebhookConfiguration" in text:
@@ -155,10 +171,47 @@ def check_paths(paths: list[Path]) -> tuple[list[str], list[str], int, int]:
     return errors, warnings, configs, entries
 
 
+def mutation_verify() -> int:
+    """Same verdict from a checkout path containing "cert-manager" (#1024), and Ignore on cert-manager still fails."""
+    cm_tpl = "gitops/charts/kubernetes-dashboard/charts/cert-manager/templates/webhook-mutating-webhook.yaml"
+    other_tpl = "gitops/charts/kubernetes-dashboard/charts/kong/templates/admission-webhook.yaml"
+    with tempfile.TemporaryDirectory(prefix="narwhal-cert-manager-") as tmp:
+        root = Path(tmp) / "oss-w3-cert-manager"
+        shutil.copytree(ROOT / "gitops/charts/kubernetes-dashboard", root / "gitops/charts/kubernetes-dashboard")
+        files = sorted((root / "gitops/charts/kubernetes-dashboard").rglob("*.yaml"))
+        errors, _, configs, entries = check_paths(files, root)
+        real = check_paths(sorted((ROOT / "gitops/charts/kubernetes-dashboard").rglob("*.yaml")), ROOT)
+        if errors or (configs, entries) != real[2:]:
+            print(f"FAIL mutation-verify: cert-manager checkout path changed the verdict: {errors[:3]} {(configs, entries)} vs {real[2:]}")
+            return 1
+        target = root / cm_tpl
+        original = target.read_text()
+        if "failurePolicy: Fail" not in original:
+            print(f"FAIL mutation-verify: {cm_tpl} has no failurePolicy: Fail to mutate")
+            return 1
+        target.write_text(original.replace("failurePolicy: Fail", "failurePolicy: Ignore"))
+        errors, _, _, _ = check_paths([target], root)
+        if not any("cert-manager webhook" in e and "must remain failurePolicy=Fail" in e for e in errors):
+            print("FAIL mutation-verify: cert-manager failurePolicy Ignore was not rejected")
+            return 1
+        # A non-cert-manager template with Ignore stays accepted from the same path.
+        other = root / other_tpl
+        if other.exists():
+            other_errors, _, _, _ = check_paths([other], root)
+            if any("cert-manager webhook" in e for e in other_errors):
+                print("FAIL mutation-verify: non-cert-manager template classified as cert-manager")
+                return 1
+    print("PASS mutation-verify: verdict identical under a cert-manager checkout path; Ignore on cert-manager webhook rejected")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("paths", nargs="*", type=Path)
+    parser.add_argument("--mutation-verify", action="store_true")
     args = parser.parse_args()
+    if args.mutation_verify:
+        return mutation_verify()
     paths = args.paths or sorted((ROOT / "gitops").rglob("*.yaml")) + sorted((ROOT / "gitops").rglob("*.yml"))
     errors, warnings, configs, entries = check_paths(paths)
     for warning in warnings:

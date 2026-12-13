@@ -251,7 +251,7 @@ if [ "$1" = "get" ] && [ "$2" = "values" ]; then
   exit 0
 fi
 if [ "$1" = "list" ]; then
-  echo '[{{"name":"cilium","namespace":"kube-system","revision":"7"}}]'
+  echo '[{{"name":"cilium","namespace":"kube-system","revision":"7","chart":"cilium-1.20.4"}}]'
   exit 0
 fi
 if [ "$1" = "rollback" ]; then

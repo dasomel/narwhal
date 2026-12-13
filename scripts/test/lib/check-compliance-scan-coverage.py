@@ -129,7 +129,7 @@ EXPECTED_SYSTEM_IMAGES = (
     "registry.k8s.io/kube-controller-manager:v1.35.7",
     "registry.k8s.io/kube-scheduler:v1.35.7",
     "registry.k8s.io/coredns/coredns:v1.13.1",
-    "registry.k8s.io/metrics-server/metrics-server:v0.8.1",
+    "registry.k8s.io/metrics-server/metrics-server:v0.9.1",
     "registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0",
     "registry.k8s.io/sig-storage/csi-provisioner:v6.3.0",
     "registry.k8s.io/sig-storage/csi-resizer:v2.2.1",

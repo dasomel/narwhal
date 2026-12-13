@@ -290,7 +290,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.lokiCpuLimit",
-      "owner": "loki 18.4.0 / v3.7.3 (gitops/charts/narwhal-apps/templates/loki.yaml)",
+      "owner": "loki 22.0.1 / v3.7.11 (gitops/charts/narwhal-apps/templates/loki.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -326,7 +326,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.nfsQuotaAgentAccept",
-      "owner": "nfs-quota-agent v0.5.0 (scripts/cluster/05-nfs-quota-agent.sh)",
+      "owner": "nfs-quota-agent v0.6.0 (scripts/cluster/05-nfs-quota-agent.sh)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -455,7 +455,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsS3",
-      "owner": "seaweedfs 4.34.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -469,7 +469,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsStateful",
-      "owner": "seaweedfs 4.34.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -483,7 +483,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsStateful",
-      "owner": "seaweedfs 4.34.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {

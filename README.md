@@ -215,13 +215,13 @@ a reader trusts is whichever they hit first.
 | Prometheus Stack | v0.91.x | Monitoring (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | Log aggregation |
 | Grafana Alloy | v1.17.x | Log collector (replaces Promtail; Promtail reached EOL 2026-03-02) |
-| Tempo | 2.9.x | Distributed tracing |
+| Tempo | 3.1.x | Distributed tracing |
 | Harbor | v2.16.x | Container registry. Official multi-arch (amd64+arm64) `docker.io/goharbor` images; the earlier ARM64 rebuild `ghcr.io/dasomel/goharbor` (v2.15.x and older) is retired |
 | OpenBao | v2.5.x | Secret management |
 | Kyverno | v1.18.x | Policy engine |
 | Headlamp | v0.46.x | Kubernetes UI |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC) |
-| SeaweedFS | v4.34.x | Object storage (S3) |
+| SeaweedFS | v4.57.x | Object storage (S3) |
 | Velero | v1.18.x | Backup & Restore |
 
 ## Management Portal

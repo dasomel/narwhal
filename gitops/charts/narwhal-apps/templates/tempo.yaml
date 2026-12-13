@@ -10,38 +10,37 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: tempo
-    targetRevision: 2.2.3
+    targetRevision: 3.2.2
     helm:
       valuesObject:
         tempo:
-          # D-vparquet2: chart 2.2.3's default appVersion (2.10.7) removes
-          # vParquet2 block-encoding support entirely. Pinned until a live
-          # audit of the SeaweedFS `tempo` bucket confirms no vParquet2-
-          # encoded blocks exist (see VERSIONS.md). Lift once confirmed safe.
+          # D-vparquet2 (lifted): Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so the
+          # old pin (2.9.0) waited for an audit of the SeaweedFS `tempo` bucket. Owner decision 2026-12-13:
+          # take the major. Before the pin reaches a cluster, run scripts/verify/tempo-block-version-audit.py
+          # (docs/runbooks/tempo-3-upgrade.md): vParquet2 blocks are NOT migrated, they must expire first
+          # (block_retention 24h, chart default) or be accepted as lost. Escape hatch: tag 2.9.0 + chart 2.2.3, but
+          # 3.1 writes vParquet5, which 2.9 cannot read (runbook Rollback).
           # NOTE: this chart nests the image tag under `tempo.tag`, NOT a
           # top-level `image.tag` (verified via `helm show values` — a
           # top-level override is silently accepted but never wired to the
-          # StatefulSet's container image).
-          tag: 2.9.0
+          # StatefulSet's container image). The tag is explicit (chart 3.2.2 appVersion is the same
+          # 3.1.2) so scripts/airgap/images.txt and the digest table pin exactly what runs.
+          tag: 3.1.2
           extraArgs:
             config.expand-env: "true"
           extraEnvFrom:
             - secretRef:
                 name: tempo-s3-credentials
-          # D-ballast (#420, HYPOTHESIS, not a confirmed root cause): the chart default
-          # `-mem-ballast-size-mbs=1024` keeps a 1GiB Go ballast that raises the GC heap
-          # target (GOGC=100 => ~2x(ballast+live)), possibly above the 1536Mi limit, so
-          # compactor merges may be OOMKilled before GC runs. Ballast 0 + GOMEMLIMIT make GC
-          # track the container limit. GOMEMLIMIT is a soft limit (GC CPU capped ~50%, heap
-          # may still exceed it); 256Mi headroom is a starting value. Cost: extra GC CPU.
-          # Verify: watch tempo-0 restartCount / last terminated reason for a few days; if
-          # OOM persists collect compaction heap-live/goal, GC count/CPU, RSS, cgroup
-          # memory.events/memory.stat, then revisit limit / compactor concurrency /
-          # persistence. Revert: remove both keys.
+          # D-ballast (#420): the 1GiB Go ballast (`-mem-ballast-size-mbs`, chart default through 2.x)
+          # was the suspected cause of compactor-merge OOMKills. Tempo 3.0 removed the flag and the
+          # chart value `memBallastSizeMbs`, and the compactor itself, so the key is gone (leaving it
+          # would be silently ignored). GOMEMLIMIT stays so the GC tracks the container limit: it is a
+          # soft limit (GC CPU capped ~50%, heap may still exceed it); 256Mi headroom is a starting
+          # value. Tempo 3 monolithic memory is not measured yet: watch tempo-0 restartCount / last
+          # terminated reason after the rollout and raise limits.memory before touching GOMEMLIMIT.
           # Rollout: /var/tempo is the `storage` claim (D-tempo-persist below), so a restart keeps
           # WAL/local blocks. selfHeal reverts manual
           # edits, so change this only through GitOps.
-          memBallastSizeMbs: 0
           extraEnv:
             - name: GOMEMLIMIT
               value: 1280MiB
@@ -68,7 +67,7 @@ spec:
                 access_key: ${S3_ACCESS_KEY_ID}
                 secret_key: ${S3_SECRET_ACCESS_KEY}
                 insecure: true
-          # Trivy KSV001/003/014 on container tempo: chart 2.2.3 renders `.Values.tempo.securityContext`
+          # Trivy KSV001/003/014 on container tempo: chart 3.2.2 renders `.Values.tempo.securityContext`
           # at container level (while top-level `.Values.securityContext` below renders at pod level).
           # Tempo writes WAL/local blocks under /var/tempo (values.yaml storage.trace.{local,wal}.path)
           # and temp files under /tmp. The chart already mounts its `storage` claim

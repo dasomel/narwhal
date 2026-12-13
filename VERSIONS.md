@@ -50,8 +50,8 @@ Components and versions used in this project.
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
 | csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
-| nfs-quota-agent | v0.5.0 | NFS project quota enforcement |
-| SeaweedFS | v4.34 (chart 4.34.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.34"); ARM64 needs nodeSelector override |
+| nfs-quota-agent | v0.6.0 | NFS project quota enforcement |
+| SeaweedFS | v4.57 (chart 4.57.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
 
 ## Database
 
@@ -98,9 +98,9 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 |-----------|---------|-------------|
 | Prometheus | chart 86.2.3 | Metrics collection (kube-prometheus-stack); SSA for CRDs |
 | Grafana | 12.x (bundled with prometheus-stack) | Visualization / Dashboard (major bump — review dashboards/auth) |
-| Loki | v3.7.3 (chart 18.4.0, grafana-community) | Log aggregation. In-place `helm upgrade` from grafana/loki — no data migration needed, S3/TSDB storage read as-is |
+| Loki | v3.7.11 (chart 22.0.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
 | Grafana Alloy (k8s-monitoring) | chart 4.2.0 / alloy-operator 0.5.11 / Alloy app v1.17.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
-| Tempo | v2.9.0 (chart 2.2.3, grafana-community) | Distributed tracing. Chart source moved; app version pinned at 2.9.0 pending a live vParquet2 block audit before allowing the chart's default 2.10.7 |
+| Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 
 ## Git / GitOps
 
@@ -114,7 +114,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Harbor | v2.16.0 (chart 1.20.0) — official multi-arch images `docker.io/goharbor/*` pinned by immutable tag since 2026-12-14 (from 2026-07-07 until v2.15.1 the custom `ghcr.io/dasomel/goharbor` ARM64 rebuild was pinned the same way; see lessons-log) | Container registry. v2.16.0 is the first Harbor release that publishes amd64+arm64 for every image (upstream "Full Multi-Architecture Enablement", goharbor/harbor#22311), so the ARM64 rebuild is retired and `gitops/charts/narwhal-apps/templates/harbor.yaml`, `scripts/cluster/08-5-registry.sh` and `scripts/airgap/lib/image-digests.tsv` pin the 7 components (core, jobservice, registry-photon, registryctl, portal, nginx-photon, valkey-photon) to `docker.io/goharbor/*:v2.16.0`. The internal cache image changed from `redis-photon` to `valkey-photon` (chart 1.20.0 default; harbor-helm#2367, the image still ships `redis-server` and `redis-cli`, data PVC unchanged). harbor-exporter stays disabled (`metrics.enabled=false`). The chart 1.20.0 integration CI matrix lists Kubernetes v1.37.0, v1.36.4 and v1.35.8 (harbor-helm `.github/workflows/integration.yaml` at v1.20.0); Narwhal itself has not run 1.36/1.37, so those stay untested here. v2.15.5 (2026-11-12) exists upstream but its official images are amd64 only, so 2.16.0 is the first official line usable on arm64 |
-| skopeo (trivy-db-refresh) | v1.22.2 | `quay.io/skopeo/stable:v1.22.2` (tag + index digest) in `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and coreutils present (layers listed 2026-11-08). v1.22.2 is from 2026-09-18; v1.22.3 (2026-11-04) was still inside the 7-day cooling window |
+| skopeo (trivy-db-refresh) | v1.25.1 | `quay.io/skopeo/stable:v1.25.1` (tag + index digest) in `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and coreutils present (layers listed 2026-12-14). v1.25.2 (2026-11-16) is a git tag only; no `quay.io/skopeo/stable:v1.25.2` image exists yet |
 
 ## IDP Portal
 
@@ -136,8 +136,8 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Helm | v4.2.1 | Package manager |
-| metrics-server | v0.8.1 (chart 3.13.1) | Resource metrics (app already latest) |
+| Helm | v4.3.3 | Package manager |
+| metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics (chart 3.14.0 carries app 0.9.0; no chart ships 0.9.1 yet; the install uses the v0.9.1 manifest, so the chart version has no effect) |
 
 ## Utilities
 
@@ -212,6 +212,19 @@ notice). Loki: in-place `helm upgrade` to chart 18.4.0 (app v3.7.3), `deployment
 chart 2.2.3, but `image.tag` pinned to 2.9.0 pending a live vParquet2 block audit before allowing
 the chart's default app v2.10.7 (2.10 removes vParquet2 read support entirely, with no
 auto-migration for any block that used it).
+
+2026-12-14: Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11). Chart majors 19-22 change
+headless-Service labels (19), drop the MinIO subchart and make the values schema reject unknown
+top-level keys (20), flip `rollout_operator` webhook `failurePolicy` (21, not used here) and trim
+gateway routes (22, gateway disabled here); none touch the Narwhal values, and `helm template`
+old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar image (2.8.1 -> 2.14.3).
+
+2026-12-14: Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2, crossing 2.10 and 3.0/3.1). Values migrated:
+`tempo.tag` 3.1.2 (explicit), `tempo.memBallastSizeMbs` removed (flag dropped in 3.0, GOMEMLIMIT kept);
+the chart now renders `backend_scheduler`/`backend_worker` (24h retention, same as before) instead of
+`compactor`/`ingester`, and adds `Service/tempo-headless`. Tempo 2.10+ cannot read vParquet2 and 3.x has no
+migration: the audit and rollout are in docs/runbooks/tempo-3-upgrade.md. 3.1 writes vParquet5 (2.9 cannot read
+it), so rollback after the switch loses what 3.x wrote.
 
 ## Version Update Policy
 

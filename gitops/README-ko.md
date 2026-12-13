@@ -151,16 +151,16 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### Loki
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `loki` (grafana-community) | `18.4.0` | `monitoring` |
+| `loki` (grafana-community) | `22.0.1` | `monitoring` |
 
 로그 집계 백엔드로 `Monolithic` 배포 모드로 동작하며, S3 호환 오브젝트 스토리지(SeaweedFS, `loki` 버킷)를 청크/룰러/어드민 저장소로 사용합니다. Grafana Alloy와 Falcosidekick 런타임 보안 이벤트(JSON 라인, 포털의 Runtime Events 탭이 읽어 감)로부터 로그를 수집합니다.
 
 #### Tempo
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `tempo` (grafana-community) | `2.2.3` (앱 이미지는 `2.9.0` 고정) | `monitoring` |
+| `tempo` (grafana-community) | `3.2.2` (앱 이미지 `3.1.2`) | `monitoring` |
 
-분산 추적(tracing) 백엔드로, 동일한 SeaweedFS S3 버킷 계열에 트레이스를 저장합니다. 컨테이너 이미지 태그는 명시적으로 `2.9.0`으로 고정되어 있는데(차트 기본값 `2.10.7` 대신), 최신 Tempo 빌드가 vParquet2 블록 인코딩 지원을 제거했고 SeaweedFS `tempo` 버킷에 해당 형식의 데이터가 남아있을 수 있기 때문입니다.
+분산 추적(tracing) 백엔드로, 동일한 SeaweedFS S3 버킷 계열에 트레이스를 저장합니다. Tempo 3.x는 vParquet2 블록을 읽지 못하고 이전(migration) 경로도 없으므로, 이미 Tempo 데이터가 있는 클러스터는 핀이 적용되기 전에 `scripts/verify/tempo-block-version-audit.py`를 통과해야 합니다(`docs/runbooks/tempo-3-upgrade.md`).
 
 #### k8s-monitoring (Grafana Alloy)
 | 차트 | 버전 | 네임스페이스 |
@@ -174,7 +174,7 @@ Grafana Alloy를 로그 수집용 DaemonSet으로 배포하며, 지원 종료된
 #### SeaweedFS
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.34.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
 
 S3 호환 분산 오브젝트 스토어로, 버킷이 필요한 모든 컴포넌트(Loki 청크, Tempo 트레이스, Velero 백업, CNPG WAL 아카이브)를 위한 플랫폼의 자체 호스팅 스토리지 백엔드입니다. master와 filer는 `nfs-csi` 기반 PVC에 상태를 저장하고, volume 서버는 오브젝트 데이터를 노드 로컬 hostPath `/ssd/object_store`에 저장하며 `narwhal.io/seaweedfs-volume=true` 라벨이 붙은 노드에 고정됩니다.
 

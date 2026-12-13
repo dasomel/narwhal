@@ -27,7 +27,7 @@ NFS_SHARE_PATH="${NFS_SHARE_PATH:-/srv/nfs/k8s}"
 
 # Component versions
 METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.9.1}"
-CSI_DRIVER_NFS_VERSION="${CSI_DRIVER_NFS_VERSION:-4.13.2}"
+CSI_DRIVER_NFS_VERSION="${CSI_DRIVER_NFS_VERSION:-4.13.6}"
 echo "=== Installing Kubernetes Addons ==="
 
 # Use local kubeconfig (bypasses VIP) to avoid disruption during master-2 join
@@ -111,7 +111,7 @@ echo "=== Installing CSI Driver NFS ${CSI_DRIVER_NFS_VERSION} ==="
 # (feature.enableFSGroupPolicy=true) renders File, which is why a cluster installed before 7e4e6227
 # (2026-09-28) keeps it: CSIDriver.spec.fsGroupPolicy is immutable and Helm upgrades do not
 # recreate the object (Kakao 2026-10-16: File, 50-day-old release). Never drop the --set below.
-# Chart 4.13.2 renders fsGroupPolicy: File only when this feature is true; false omits
+# Chart 4.13.6 renders fsGroupPolicy (default File) only when this feature is true; false omits
 # the field. Kubernetes defaults the omission to ReadWriteOnceWithFSType, which performs
 # ownership changes only when a volume has an fsType and uses RWO. This NFS StorageClass
 # sets no fstype parameter, so the default cannot trigger chown through root_squash.

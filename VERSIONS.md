@@ -28,11 +28,11 @@ Components and versions used in this project.
 | APISIX | 3.15.0 (app) / 2.13.0 (chart) | API Gateway, OIDC authentication (NOT 3.16: openid-connect ssl_verify default flip breaks airgap private-CA OIDC) |
 | APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.x is a major break) |
 | etcd (APISIX) | 3.5.31 (`registry.k8s.io/etcd:3.5.31-0`) | APISIX configuration store (stay on 3.5.x) |
-| MetalLB | v0.16.1 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2) |
-| Gateway API CRDs | v1.5.1 (standard) | Kubernetes Gateway API standard (no TLSRoutes in repo → standard channel safe) |
+| MetalLB | v0.16.2 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2; CVE-2026-33186 / GO-2026-5856 fixed) |
+| Gateway API CRDs | v1.6.3 (standard) | Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe) |
 | Hubble | v1.20.5 | Cilium observability (UI + Relay) |
 | Hubble CLI | v1.20.5 | Hubble command-line tool |
-| kube-vip | v1.1.2 | Control plane VIP (ARP, leader election) (avoid v1.2.0 — iptables egress SNAT removed) |
+| kube-vip | v1.3.2 | Control plane VIP (ARP, leader election; svc_enable=false so v1.2+ removal of external iptables egress SNAT for LoadBalancer Services does not apply) |
 
 ## Service Mesh
 
@@ -49,7 +49,7 @@ Components and versions used in this project.
 | NFS Server | apt package | nfs-kernel-server |
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
-| csi-driver-nfs | 4.13.2 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864 path traversal fixed; chart drops `v` prefix) |
+| csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
 | nfs-quota-agent | v0.6.0 | NFS project quota enforcement |
 | SeaweedFS | v4.57 (chart 4.57.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
 
@@ -137,7 +137,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Helm | v4.3.3 | Package manager |
-| metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics |
+| metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics (chart 3.14.0 carries app 0.9.0; no chart ships 0.9.1 yet; the install uses the v0.9.1 manifest, so the chart version has no effect) |
 
 ## Utilities
 

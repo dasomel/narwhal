@@ -80,7 +80,7 @@
       "scope": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14.",
       "evidence": [
         "test:SeaweedFS: chart 4.57.0 published to in-cluster Gitea and the seaweedfs.yaml version pushed; Argo synced in about 1.5 min; filer, master, s3 and volume run chrislusf/seaweedfs:4.57, 1/1 Running, 0 restarts; the s3 pod uses 31Mi and loki-0 is Running",
-        "test:skopeo: trivy-db-refresh.yaml pushed and the CronJob pins v1.25.1@sha256:c5902f01...; a manual job created from the CronJob ran on v1.25.1 and completed, trivy-db and trivy-java-db both reported skipped-current",
+        "test:skopeo: trivy-db-refresh.yaml pushed and the CronJob pins v1.25.1@sha256:c5902f01...; a manual job created from the CronJob ran on v1.25.1 and completed, trivy-db and trivy-java-db both reported skipped-current, so skopeo copy (the promote path, which uses policy.json) was not exercised on v1.25.1",
         "test:metrics-server: kubectl set image to v0.9.1, rollout succeeded, apiservice v1beta1.metrics.k8s.io Available=True, kubectl top node and kubectl top pod work",
         "test:nfs-quota-agent: helm upgrade from the macOS host using the chart from archive commit 0b136533 (sha256 268c86c9..., chart 0.6.0) with the live values plus image.tag=v0.6.0 -> rev 2, the DaemonSet pod is Running on v0.6.0 with 0 restarts and no error or panic lines in its logs",
         "test:Helm v4.3.3 is client-side only and was not live-tested against the cluster"
@@ -94,12 +94,12 @@
     {
       "id": "e6",
       "type": "limitation",
-      "summary": "Not verified: SeaweedFS S3 put/get round-trip, Helm template diff of all GitOps charts with Helm v4.3.3, the airgap bundle rebuild, full make test, and Kubernetes 1.36/1.37 for every component (upstream states no 1.36/1.37 matrix except Helm n-3 policy and metrics-server 0.9.x 1.34+)."
+      "summary": "Not verified: skopeo copy (the promote path, which uses policy.json) on v1.25.1, because the v1.25.1 job reported only skipped-current; SeaweedFS S3 put/get round-trip, Helm template diff of all GitOps charts with Helm v4.3.3, the airgap bundle rebuild, full make test, and Kubernetes 1.36/1.37 for every component (upstream states no 1.36/1.37 matrix except Helm n-3 policy and metrics-server 0.9.x 1.34+)."
     },
     {
       "id": "e7",
       "type": "completion_claim",
-      "summary": "The five version bumps are consistent across pins, digests, checksums, docs, portal data and fixtures, the targeted static checks and the portal suite pass (e4, e5), and the live trial on the single-node cluster passed for SeaweedFS, skopeo, metrics-server and nfs-quota-agent (e5l). Helm v4.3.3 is client-side only. The skopeo target is v1.25.1 (e2) and the helm cooling exception is recorded in e3."
+      "summary": "The five version bumps are consistent across pins, digests, checksums, docs, portal data and fixtures, the targeted static checks and the portal suite pass (e4, e5), and the live trial on the single-node cluster passed for SeaweedFS, metrics-server and nfs-quota-agent, and for skopeo only up to the skipped-current path: the skopeo copy promote path (policy.json) was not exercised live on v1.25.1 (e5l, e6). Helm v4.3.3 is client-side only. The skopeo target is v1.25.1 (e2) and the helm cooling exception is recorded in e3."
     },
     {
       "id": "e8",

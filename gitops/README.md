@@ -151,7 +151,7 @@ The metrics backbone — Prometheus (7-day retention, `nfs-csi`-backed PVC), Ale
 #### Loki
 | Chart | Version | Namespace |
 |---|---|---|
-| `loki` (grafana-community) | `18.4.0` | `monitoring` |
+| `loki` (grafana-community) | `22.0.1` | `monitoring` |
 
 Log aggregation backend, running in `Monolithic` deployment mode with S3-compatible object storage (SeaweedFS, bucket `loki`) as its chunk/ruler/admin store. Ingests logs from Grafana Alloy and Falcosidekick runtime-security events (JSON lines, read back by the portal's Runtime Events tab).
 

@@ -232,8 +232,8 @@
     {
       "component": "Loki",
       "section": "Observability",
-      "version": "3.7.3",
-      "chartVersion": "18.4.0"
+      "version": "3.7.11",
+      "chartVersion": "22.0.1"
     },
     {
       "component": "Grafana Alloy (k8s-monitoring)",

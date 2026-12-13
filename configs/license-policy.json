@@ -147,7 +147,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "loki@18.4.0",
+      "artifact": "loki@22.0.1",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

@@ -98,7 +98,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 |-----------|---------|-------------|
 | Prometheus | chart 86.2.3 | Metrics collection (kube-prometheus-stack); SSA for CRDs |
 | Grafana | 12.x (bundled with prometheus-stack) | Visualization / Dashboard (major bump — review dashboards/auth) |
-| Loki | v3.7.3 (chart 18.4.0, grafana-community) | Log aggregation. In-place `helm upgrade` from grafana/loki — no data migration needed, S3/TSDB storage read as-is |
+| Loki | v3.7.11 (chart 22.0.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
 | Grafana Alloy (k8s-monitoring) | chart 4.2.0 / alloy-operator 0.5.11 / Alloy app v1.17.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
 | Tempo | v2.9.0 (chart 2.2.3, grafana-community) | Distributed tracing. Chart source moved; app version pinned at 2.9.0 pending a live vParquet2 block audit before allowing the chart's default 2.10.7 |
 
@@ -210,6 +210,12 @@ notice). Loki: in-place `helm upgrade` to chart 18.4.0 (app v3.7.3), `deployment
 chart 2.2.3, but `image.tag` pinned to 2.9.0 pending a live vParquet2 block audit before allowing
 the chart's default app v2.10.7 (2.10 removes vParquet2 read support entirely, with no
 auto-migration for any block that used it).
+
+2026-12-14: Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11). Chart majors 19-22 change
+headless-Service labels (19), drop the MinIO subchart and make the values schema reject unknown
+top-level keys (20), flip `rollout_operator` webhook `failurePolicy` (21, not used here) and trim
+gateway routes (22, gateway disabled here); none touch the Narwhal values, and `helm template`
+old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar image (2.8.1 -> 2.14.3).
 
 ## Version Update Policy
 

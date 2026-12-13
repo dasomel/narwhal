@@ -151,7 +151,7 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### Loki
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `loki` (grafana-community) | `18.4.0` | `monitoring` |
+| `loki` (grafana-community) | `22.0.1` | `monitoring` |
 
 로그 집계 백엔드로 `Monolithic` 배포 모드로 동작하며, S3 호환 오브젝트 스토리지(SeaweedFS, `loki` 버킷)를 청크/룰러/어드민 저장소로 사용합니다. Grafana Alloy와 Falcosidekick 런타임 보안 이벤트(JSON 라인, 포털의 Runtime Events 탭이 읽어 감)로부터 로그를 수집합니다.
 

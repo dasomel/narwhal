@@ -1108,7 +1108,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.keycloakUid1000",
-      "owner": "keycloak 26.5.7 (gitops/charts/narwhal-platform/templates/keycloak-cr.yaml, scripts/cluster/11-keycloak.sh)",
+      "owner": "keycloak 26.6.4 (gitops/charts/narwhal-platform/templates/keycloak-cr.yaml, scripts/cluster/11-keycloak.sh)",
       "reviewedAt": "2026-11-28"
     },
     {

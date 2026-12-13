@@ -142,13 +142,13 @@
     {
       "component": "Keycloak",
       "section": "Identity & Access",
-      "version": "26.5.7",
+      "version": "26.6.4",
       "chartVersion": null
     },
     {
       "component": "Keycloak Operator",
       "section": "Identity & Access",
-      "version": "26.5.7",
+      "version": "26.6.4",
       "chartVersion": null
     },
     {

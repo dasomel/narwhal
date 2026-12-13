@@ -64,8 +64,8 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Keycloak | 26.5.7 | IAM / SSO (Operator, kcadm.sh 구성). Capped below 26.6.x (regression #48030 + v2beta1 CRD migration); stays v2alpha1 |
-| Keycloak Operator | 26.5.7 | Keycloak CR lifecycle management |
+| Keycloak | 26.6.4 | IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR migrated to v2beta1 |
+| Keycloak Operator | 26.6.4 | Keycloak CR lifecycle management |
 | K8s OIDC | - | API Server OIDC integration (Keycloak issuer) |
 
 ## Security

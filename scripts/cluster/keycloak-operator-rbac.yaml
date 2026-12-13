@@ -1,4 +1,4 @@
-# D-KC-RBAC-NARROW: Keycloak 26.5.7 sets both controllers to JOSDK_WATCH_CURRENT.
+# D-KC-RBAC-NARROW: Keycloak 26.6.4 sets both controllers to JOSDK_WATCH_CURRENT.
 # Retain their non-Secret upstream ClusterRole rules, and scope Secret operations
 # to iam. Main-controller Secret access is already in keycloak-operator-role.
 # Cost: reconciling resources outside iam remains unsupported by upstream config.
@@ -10,7 +10,7 @@ metadata:
   name: keycloakrealmimportcontroller-cluster-role
   labels:
     app.kubernetes.io/name: keycloak-operator
-    app.kubernetes.io/version: 26.5.7
+    app.kubernetes.io/version: 26.6.4
 rules:
   - apiGroups: [k8s.keycloak.org]
     resources: [keycloakrealmimports, keycloakrealmimports/status, keycloakrealmimports/finalizers]
@@ -25,7 +25,7 @@ metadata:
   name: keycloakcontroller-cluster-role
   labels:
     app.kubernetes.io/name: keycloak-operator
-    app.kubernetes.io/version: 26.5.7
+    app.kubernetes.io/version: 26.6.4
 rules:
   - apiGroups: [k8s.keycloak.org]
     resources: [keycloaks, keycloaks/status, keycloaks/finalizers]

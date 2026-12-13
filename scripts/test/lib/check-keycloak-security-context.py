@@ -171,7 +171,7 @@ def check(sh_text: str, cr_text: str, run_stub: bool = True) -> list[str]:
             "metadata": {"name": "keycloak-operator", "namespace": "iam"},
             "spec": {"template": {"spec": {"containers": [
                 {"name": "istio-proxy", "image": "istio/proxyv2:1.30.1"},
-                {"name": "keycloak-operator", "image": "quay.io/keycloak/keycloak-operator:26.5.7",
+                {"name": "keycloak-operator", "image": "quay.io/keycloak/keycloak-operator:26.6.4",
                  "livenessProbe": {"httpGet": {"path": "/q/health/live", "port": 8080, "scheme": "HTTP"}}},
             ]}}},
         }
@@ -185,7 +185,7 @@ def check(sh_text: str, cr_text: str, run_stub: bool = True) -> list[str]:
                     {"name": "extra", "emptyDir": {}},
                 ],
                 "containers": [
-                    {"name": "keycloak-operator", "image": "quay.io/keycloak/keycloak-operator:26.5.7",
+                    {"name": "keycloak-operator", "image": "quay.io/keycloak/keycloak-operator:26.6.4",
                      "volumeMounts": [
                          {"name": "tmp", "mountPath": "/tmp"},
                          {"name": "extra", "mountPath": "/extra"},

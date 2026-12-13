@@ -169,13 +169,13 @@ per-component adapters are registered in `scripts/test/t2/`. The first adapter,
 `scripts/test/t2/keycloak.sh`, separates two boundaries.
 
 - `keycloak --mode render` renders the real `gitops/charts/narwhal-platform` with Helm and
-  verifies the Keycloak v2alpha1 CR's `iam` namespace, hostname, DB Secret reference, first-class CPU request,
+  verifies the Keycloak v2beta1 CR's `iam` namespace, hostname, DB Secret reference, first-class CPU request,
   probes, Istio ambient opt-out and theme mount. It also checks the `iam` + `app: keycloak` selector of
   `tests/chaos/experiments/keycloak-kill.yaml` and the Keycloak T2 link in
   `failure-injection-catalog.md`. This is a **T1 static preflight**;
   R88 confirms a PASS on the real chart, and R89 confirms that removing the CPU request with `yq` in a temp copy always FAILs.
 - `keycloak --mode runtime` does not pull; it uses only the locally preloaded
-  `quay.io/keycloak/keycloak:26.5.7` to start a `start-dev` container. On every run it
+  `quay.io/keycloak/keycloak:26.6.4` to start a `start-dev` container. On every run it
   creates an ephemeral realm/client/user/password, configures the groups and audience mappers, and then
   verifies the bare `groups` and client `aud` of a password grant access token.
 

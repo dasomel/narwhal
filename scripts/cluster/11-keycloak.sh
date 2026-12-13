@@ -16,7 +16,7 @@ source /home/vagrant/scripts/common/lib.sh
 #   GitOps ApisixUpstream/ApisixRoute template.
 # Depends on: 07-cnpg.sh (narwhal-db ready), 08-6-tls-routes.sh (APISIX route ready)
 
-KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.5.7}"
+KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.6.4}"
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 export KUBECONFIG=/home/vagrant/.kube/config-local
 
@@ -210,7 +210,7 @@ kubectl rollout status deployment/keycloak-operator -n iam --timeout=180s
 echo "=== Creating Keycloak CR ==="
 
 kubectl apply -f - <<EOF
-apiVersion: k8s.keycloak.org/v2alpha1
+apiVersion: k8s.keycloak.org/v2beta1
 kind: Keycloak
 metadata:
   name: keycloak

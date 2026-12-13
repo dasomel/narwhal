@@ -173,7 +173,8 @@ def main() -> int:
     # D-R443-DERIVE (#963): the step blocks are cut out of the real workflow, not copied
     # as literals, so a Dependabot bump of the softprops pin keeps every mutation live.
     # Cost: a renamed step name fails closed here and the check is updated with it.
-    # Escape hatch: the --mutation-verify pin-rewrite pass below proves the bump case.
+    # Escape hatch: if a step is renamed, edit the two header strings passed to step_block()
+    # (here and in the bumped-pin pass below) to the new `- name:` lines, then rerun --mutation-verify.
     def step_block(text: str, header: str) -> str | None:
         lines = text.split("\n")
         starts = [i for i, line in enumerate(lines) if line == header]
@@ -278,11 +279,12 @@ def main() -> int:
             print("FAIL: valid compact github.token expression was rejected")
             return 1
         # The pin-bump case that broke R443 on #963: same workflow, different softprops SHA/version.
-        # Rewrite to whichever of two distinct pins the workflow does not already carry.
-        for sha, ver in (("88b783939ccdbabad21b9a37510aed7fad5f2e60", "3.0.5"), ("8a0cd651e5b2365bd640854a3fa5dfc70e4875f3", "3.0.4")):
-            bumped = re.sub(r"(softprops/action-gh-release@)[0-9a-f]{40}( # v)[0-9.]+", rf"\g<1>{sha}\g<2>{ver}", original)
-            if bumped != original:
-                break
+        # Synthetic pin derived from the current one (each hex digit +1 mod 16, so it always differs).
+        pin = re.search(r"softprops/action-gh-release@([0-9a-f]{40})", original)
+        bumped = original
+        if pin:
+            fake = "".join("0123456789abcdef"[(int(c, 16) + 1) % 16] for c in pin.group(1))
+            bumped = re.sub(r"(softprops/action-gh-release@)[0-9a-f]{40}( # v)[0-9.]+", rf"\g<1>{fake}\g<2>0.0.0-r443", original)
         if bumped == original:
             print("FAIL: softprops pin rewrite did not apply")
             return 1

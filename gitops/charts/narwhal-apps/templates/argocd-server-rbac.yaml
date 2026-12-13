@@ -16,6 +16,10 @@ rules:
   # must be added explicitly by plural resource name.
   # Escape hatch: add the needed explicit resource/verb here and sync idp-apps (or
   # server-side apply this file directly; 13-argocd.sh applies this exact file).
+  # Argo CD 3.6 adds `*/finalizers` `update` to upstream's argocd-server ClusterRole
+  # (argo-cd#26009) so the UI can create a Job from a CronJob under the
+  # OwnerReferencesPermissionEnforcement admission plugin. Deliberately not adopted: it is a
+  # wildcard group/resource write, and that action is already disabled above (jobs create).
   - apiGroups: [""]
     resources:
       - bindings

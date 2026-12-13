@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-cnpg-latest-oss-upgrade-20261213",
-  "task": "Upgrade CloudNativePG 1.29.1 -> 1.30.2 (chart 0.29.2) -> 1.31.0 (chart 0.30.0), and pin the narwhal-db operand to PostgreSQL 18.7-system-trixie@digest (one commit each). Static only; live trial pending, nothing applied to a cluster.",
+  "task": "Upgrade CloudNativePG 1.29.1 -> 1.30.2 (chart 0.29.2) -> 1.31.0 (chart 0.30.0), and pin the narwhal-db operand to PostgreSQL 18.7-system-trixie@digest (one commit each), then live-trial the three steps in order on the local single-node cluster.",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-cnpg-latest-oss-upgrade.json",
@@ -18,6 +18,7 @@
       "portal/src/data/compliance-acceptance-rules.json",
       "portal/src/data/oss-versions.generated.json",
       "portal/src/lib/i18n.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
       "scripts/airgap/images.txt",
       "scripts/airgap/lib/component-licenses.tsv",
       "scripts/airgap/lib/image-digests.tsv",
@@ -30,7 +31,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Changed pins (07-cnpg.sh, images.txt, digests, licenses, chart sources, VERSIONS.md and generated portal data), docs quoting the version, the KSV036 acceptance wording, narwhal-db.yaml imageName and R461. Left untouched: in-tree barmanObjectStore (works in 1.31, removed in 1.32, plugin migration is a separate task), prometheus-alerts docs URLs (versioned doc URLs already return 404), audit-lease allowlist, CHANGELOG, lessons-log, the live cluster."
+      "summary": "Changed pins (07-cnpg.sh, images.txt, digests, licenses, chart sources, VERSIONS.md and generated portal data), docs quoting the version, the KSV036 acceptance wording, narwhal-db.yaml imageName and R461. Left untouched: in-tree barmanObjectStore (works in 1.31, removed in 1.32, plugin migration is a separate task), prometheus-alerts docs URLs (versioned doc URLs already return 404), audit-lease allowlist, CHANGELOG, lessons-log, the live cluster (changed only through the trial recorded in e5)."
     },
     {
       "id": "e2",
@@ -41,7 +42,7 @@
       "id": "e3",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Static checks only: version/pin consistency, airgap inventory, license and chart-source policy, R461 pin policy, CNPG-related regression checks with mutations, airgap pytest. No live cluster evidence.",
+      "scope": "Static checks only (before the live trial): version/pin consistency, airgap inventory, license and chart-source policy, R461 pin policy, CNPG-related regression checks with mutations, airgap pytest.",
       "evidence": [
         "test:make validate -> rc 0",
         "test:bash scripts/ci/check-version-consistency.sh -> rc 0",
@@ -53,19 +54,42 @@
         "test:python3 -m pytest scripts/airgap/tests -q -> 209 passed",
         "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync",
         "test:25 CNPG/storage/monitoring checks under scripts/test/lib (R326, R350, R376, R423, R457, R468 and others) -> all rc 0",
-        "test:crane digest of the three CNPG images re-read after the final edit -> all match image-digests.tsv; amd64 and arm64 manifests present"
+        "test:crane digest of the three CNPG images re-read after the final edit -> all match image-digests.tsv; amd64 and arm64 manifests present",
+        "test:portal pnpm test -> 239 files, 4199 passed, 1 todo; pnpm typecheck -> rc 0 (fixture cloudnative-pg 1.31.0 in status.test.ts)"
       ]
     },
     {
       "id": "e4",
-      "type": "completion_claim",
-      "summary": "Static changes are complete. Not covered: applying the operator upgrade, the instance-manager rolling update of narwhal-db, the operand image swap, WAL archiving and backup after each step, app connectivity, portal vitest (no node_modules in the worktree), and whether KSV036 clears on the rolled pod. Rollback after the instance manager rolled is not a helm rollback: the old instance manager is gone from the pods, so rollback means reinstalling the old operator, which rolls the pods again."
+      "type": "reproduction",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-13. Operator helm-installed (release cnpg, namespace platform-system; live values only resources). Before: Cluster healthy, all conditions True, PostgreSQL 18.6 (Debian bullseye); all 5 DBs (narwhal, harbor, gitea, keycloak, postgres) datcollate=C, provider libc; on-demand Backup pre-cnpg-upgrade-2322 completed (barmanObjectStore). Step 1: helm upgrade --version 0.29.2 -f live-values --wait, rc 0; the primary restarted in place for about 3.5 min, then the Cluster was healthy; pgbouncer 1.26.1, operator image 1.30.2; 0 bad pods, test-sso PASS. Step 2: chart 0.30.0, rc 0; the primary restarted in place for about 3.5 min, then healthy; operator 1.31.0; the pod has automountServiceAccountToken=false. Step 3 operand: see e5."
     },
     {
       "id": "e5",
+      "type": "bug_fix",
+      "summary": "Operator error during the operand step, not a defect in the branch content: the orchestrator patched spec.imageName with a value grepped from a YAML comment (a truncated postgresql:18@sha256:899d3ed526b6...8533). The pod went InvalidImageName and the database was unavailable from about 14:32 to about 14:48 UTC (about 16 min). The correct pinned image was then patched in, but the operator kept waiting on the stuck primary; deleting pod narwhal-db-1 made it recreate with the correct image and it became healthy at about 14:48. Result: PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5), all conditions True, all 5 DBs still datcollate=C, 0 bad pods, test-sso PASS; post-upgrade Backup post-cnpg-upgrade-* completed. Lesson: extract values with a YAML parser and assert the full image-ref shape (name:tag@sha256:<64 hex>) before patching."
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live end state after the three steps on the local single-node cluster, re-run after the outage in e5 was recovered.",
+      "evidence": [
+        "test:Cluster narwhal-db -> all conditions True on PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) after narwhal-db-1 was recreated with the correct image",
+        "test:all 5 databases datcollate=C, provider libc -> unchanged after the operand step",
+        "test:0 bad pods; test-sso PASS after the final step",
+        "test:post-upgrade Backup post-cnpg-upgrade-* completed"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "The three upgrade steps are applied and healthy on the local single-node cluster, with one self-inflicted 16 min database outage recorded in e5. Not verified: HA/replica rollout (single instance), airgap mirror of the new images, full make test on the final tree. Follow-ups: in-tree barmanObjectStore is deprecated in 1.31 and removed in 1.32 (barman plugin migration needed first); spec.monitoring.enablePodMonitor is deprecated; the primaryLease timing warning (isolation check 17s vs lease 15s)."
+    },
+    {
+      "id": "e8",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Three commits ready for orchestrator live trial in order: 1.30.2, 1.31.0, operand 18.7."
+      "summary": "CloudNativePG 1.31.0 and PostgreSQL 18.7 are live and healthy on the local cluster; the PR carries the static changes plus this live evidence."
     }
   ]
 }

@@ -1,6 +1,11 @@
 {
   "schemaVersion": 2,
   "supportedRows": {
+    "1.36": {
+      "cilium": {"min": "1.20"},
+      "csi-driver-nfs": {"min": "4.13"},
+      "istio": {"min": "1.30", "max": "1.32"}
+    },
     "1.35": {
       "cilium": {"min": "1.19"},
       "csi-driver-nfs": {"min": "4.13"},
@@ -52,6 +57,12 @@
             "eol": "2027-06-28",
             "recommendation": "stay",
             "maintenanceFrom": "2027-04-28"
+          },
+          "1.37": {
+            "status": "supported",
+            "eol": "2027-10-28",
+            "recommendation": "stay",
+            "maintenanceFrom": "2027-08-28"
           }
         }
       },

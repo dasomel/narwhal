@@ -95,7 +95,7 @@ rules and this file is re-run and NOISE_VERIFIED_FALCO is updated. Re-validation
 as ./narwhal-api-noise.yaml, then both files must print Ok and the exit code must be 0:
   docker run --rm -v "$PWD":/work:ro --entrypoint /usr/bin/falco docker.io/falcosecurity/falco:<tag> \
     -V /etc/falco/falco_rules.yaml -V /work/narwhal-api-noise.yaml
-Checked 2026-10-28 on the real falco:0.45.1 image in a local lab (0.45.2: the bundled rules are byte-identical, `falco -V` re-run pending, no container runtime on the upgrade host): `falco -V` accepts the bundled rules plus this file; a
+Checked 2026-10-28 on the real falco:0.45.1 image in a local lab (0.45.2: the bundled rules are byte-identical; on 2026-12-14 the reviewer ran `falco -V` read-only in the live falco 0.45.2 pod with container plugin 0.7.6 loaded and both the bundled rules and narwhal-api-noise.yaml reported `successful: true` with no errors): `falco -V` accepts the bundled rules plus this file; a
 wrong rule-name case, a missing override, an unknown field or a short tuple is rejected; with the file loaded, clients in
 the 5 pairs whose registry the lab's docker engine reports (ghcr.io, quay.io, reg.kyverno.io) produce no event, while a
 different namespace, a different image, a mixed pair and a pod without k8s labels each still produce one. The 3 docker.io

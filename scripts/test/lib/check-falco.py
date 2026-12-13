@@ -74,7 +74,8 @@ CRI_SOCKET = "/run/containerd/containerd.sock"
 # D-FALCO-NOISE. NOISE_RULE is the rule name in /etc/falco/falco_rules.yaml of docker.io/falcosecurity/falco:0.45.1
 # and 0.45.2 (line 840, byte-identical files); Falco matches it case-sensitively. NOISE_VERIFIED_FALCO is the image the
 # exception was validated against with `falco -V /etc/falco/falco_rules.yaml -V <rules.d file>` (0.45.1 run; for 0.45.2
-# only the byte-identity of the bundled rules is measured, the `falco -V` re-run is pending the live trial). The pairs are the exact
+# the bundled rules are byte-identical, and on 2026-12-14 the reviewer ran `falco -V` read-only in the live 0.45.2 pod with
+# container plugin 0.7.6: bundled rules and this file both `successful: true`, no errors). The pairs are the exact
 # (k8s.ns.name, container.image.repository) values seen in live Loki on Kakao (CRI reports docker.io images
 # WITH the docker.io prefix).
 NOISE_RULE = "Contact K8S API Server From Container"

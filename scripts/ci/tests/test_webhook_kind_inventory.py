@@ -44,13 +44,13 @@ class WebhookKindInventoryTests(unittest.TestCase):
       path = root / "quoted.yaml"
       path.write_text(GOOD.replace("kind: ValidatingWebhookConfiguration",
         'kind: "ValidatingWebhookConfiguration" # validated'))
-      errors, warnings, configs, entries = module.check_paths([path])
+      errors, warnings, configs, entries = module.check_paths([path], root)
       self.assertEqual(errors, [])
       self.assertEqual((configs, entries), (1, 1))
 
   def test_template_inventory_retains_quoted_kind(self):
     text = GOOD.replace("kind: ValidatingWebhookConfiguration",
       'kind: "ValidatingWebhookConfiguration" # rendered')
-    errors, warnings, configs, entries = module.check_template(text, "templates/test.yaml")
+    errors, warnings, configs, entries = module.check_template(text, "templates/test.yaml", cert_manager=False)
     self.assertEqual(errors, [])
     self.assertEqual((configs, entries), (1, 1))

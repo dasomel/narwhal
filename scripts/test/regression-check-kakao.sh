@@ -1233,6 +1233,8 @@ PYEOF
     python3 scripts/test/lib/check-admission-webhook-settings.py scripts/test/fixtures/admission-webhook-good.yaml
   check_not R226b "admission webhook check rejects a missing policy and out-of-range timeout" \
     python3 scripts/test/lib/check-admission-webhook-settings.py scripts/test/fixtures/admission-webhook-bad.yaml
+  check R226c "admission webhook check classifies cert-manager by repo-relative path (#1024): same verdict from a cert-manager checkout path, Ignore on a cert-manager webhook rejected" \
+    python3 scripts/test/lib/check-admission-webhook-settings.py --mutation-verify
   check R228 "namespace PSA declarations match the workload security profile (Narwhal#144)" \
     python3 scripts/test/lib/check-workload-psa-profile.py --mutation-verify
   check R234 "RuntimeClass references and workload security posture are ratcheted (Narwhal#144)" \
@@ -3684,7 +3686,7 @@ PYEOF'
   check R418 "Monitoring RBAC secrets access removed (CIS 5.1.2 KSV041): loki-clusterrole and prometheus-stack-grafana-clusterrole narrowed to configmaps with sidecar RESOURCE=configmap, prometheus-stack-kube-state-metrics drops the secrets collector across GitOps and 08-2-monitoring.sh; 23 mutations caught (D-LOKI-RBAC, D-GRAFANA-RBAC, D-KSM-RBAC)" \
     python3 scripts/test/lib/check-rbac-monitoring-secrets.py --mutation-verify
   # 2026-11-26 (D-FALCO-LEAST-PRIV): Falco modern_ebpf switches from privileged=true to leastPrivileged=true with explicit 4 capabilities, RuntimeDefault seccomp, allowPrivilegeEscalation=false, and narrowed CIS acceptance
-  check R421 "Falco least-privileged modern_ebpf (D-FALCO-LEAST-PRIV): leastPrivileged=true, pod RuntimeDefault seccomp, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL + add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], offline chart 9.2.1 render (AppArmor unconfined annotation + mounts), and narrowed Config Audit acceptance (KSV001/KSV003/KSV017 removed, KSV002/KSV022 accepted with preserved+appended reason); 21 mutations caught" \
+  check R421 "Falco least-privileged modern_ebpf (D-FALCO-LEAST-PRIV): leastPrivileged=true, pod RuntimeDefault seccomp, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL + add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], offline chart 9.2.2 render (AppArmor unconfined annotation + mounts), and narrowed Config Audit acceptance (KSV001/KSV003/KSV017 removed, KSV002/KSV022 accepted with preserved+appended reason); 21 mutations caught" \
     python3 scripts/test/lib/check-falco-least-privileged.py --mutation-verify
   # 2026-11-27 (D-ERL): CIS 1.2.10 / AVD-KCV-0010 EventRateLimit admission plugin, config staging, and existing-cluster rollout
   check R422 "EventRateLimit API server admission (CIS 1.2.10 / AVD-KCV-0010, D-ERL)" \

@@ -53,7 +53,7 @@ docker.io/grafana/grafana:13.0.2	sha256:5dad0df181cb644a14e13617b913b261a54f7d4f
 docker.io/grafana/loki-canary:3.7.3	sha256:8073c4a5cb70191f4ebf5481704b3a665a92c764de3f03e7f42578aa3b8c2e6a	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/loki:3.7.3	sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/tempo:2.9.0	sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4	2026-09-28T12:06:18Z	crane digest
-docker.io/hashicorp/vault-k8s:1.7.2	sha256:ae3d307658b72a1cf35dab9bdf92c995d45cdc7183af0516857714b5bd0ba84d	2026-09-28T12:06:18Z	crane digest
+docker.io/hashicorp/vault-k8s:1.7.6	sha256:55e27b080c9b0469fd420dfb3631243488c6319504b779423caa46c529a95490	2026-12-13T13:46:54Z	crane digest
 docker.io/istio/install-cni:1.32.1-distroless	sha256:ffe623c9d4742a4694fa248b03341f533ad9e038debe78e289213d1bcbe9cd3a	2026-12-13T11:17:33Z	crane digest
 docker.io/istio/pilot:1.32.1-distroless	sha256:15caa91e49ec980a1af89548969ca910463b4741a8877577eb4505e431dd03a5	2026-12-13T11:17:33Z	crane digest
 docker.io/istio/proxyv2:1.32.1-distroless	sha256:5976dcf69ffe7e8881d940e26ff9db8d7f293db1beb9a97ad29c64956a40ca67	2026-12-13T11:17:33Z	crane digest
@@ -115,7 +115,7 @@ quay.io/kiwigrid/k8s-sidecar:2.7.3	sha256:694950d736c8b532eba4006527ccbdac98fefc
 quay.io/metallb/controller:v0.16.1	sha256:f51ab515de9ccd20dc3dccb093e48df8adddac019326c456f449e55ba91b6420	2026-09-28T12:06:18Z	crane digest
 quay.io/metallb/frr-k8s:v0.0.25	sha256:1cb06fb2d5538c9f9b20d3adf00da8d1e6cb0166bc15df8add0d9efe578641a4	2026-09-28T12:06:18Z	crane digest
 quay.io/metallb/speaker:v0.16.1	sha256:16561e96531e1852d5c229ad7fae6e994dcfa983ff7f4de6b6208b34a4e2ddbc	2026-09-28T12:06:18Z	crane digest
-quay.io/openbao/openbao:2.5.4	sha256:436eaf9778cad75507ff70ea26ace30dcbe15606e619ac3823495663d7f7c115	2026-09-28T12:06:18Z	crane digest
+quay.io/openbao/openbao:2.7.3	sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9	2026-12-13T13:46:54Z	crane digest
 quay.io/prometheus-operator/prometheus-config-reloader:v0.91.0	sha256:7d9e4eea5f1139e602508871f422b0116c60e87c662f3dcd234d5ab60cd0d8c1	2026-09-28T12:06:18Z	crane digest
 quay.io/prometheus-operator/prometheus-operator:v0.91.0	sha256:9e53e13139218aca79ee000172de73355e9174ef2904585bfad9497fc71aae2d	2026-09-28T12:06:18Z	crane digest
 quay.io/prometheus/alertmanager:v0.33.0	sha256:af26fbe4dd1886ac0efd7bd55cd9027da262e105b137a376522b7c14c3626e4a	2026-09-28T12:06:18Z	crane digest

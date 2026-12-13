@@ -141,7 +141,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   const statefulsets: OssWorkloadSpecItem[] = [
     wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.34"]]),
     wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.5.7"]]),
-    wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.5.4"]]),
+    wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
     wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.3"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.8.1"]]),
     wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:2.9.0"]]),
   ]
@@ -208,7 +208,7 @@ function liveArgoApps() {
     ["istiod", "1.32.1"],
     ["seaweedfs", "4.34.0"],
     ["cert-manager", "v1.21.3"],
-    ["openbao", "0.28.3"],
+    ["openbao", "0.30.8"],
     ["kyverno", "3.8.1"],
     ["falco", "9.2.2"],
     ["velero", "12.0.3"],
@@ -231,7 +231,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
     vuln("quay.io/keycloak/keycloak-operator:26.5.7", 2, 51, "iam"),
     vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
-    vuln("quay.io/openbao/openbao:2.5.4", 1, 52, "storage"),
+    vuln("quay.io/openbao/openbao:2.7.3", 1, 52, "storage"),
     vuln("reg.kyverno.io/kyverno/kyverno:v1.18.1", 1, 50, "platform-system"),
     vuln("index.docker.io/falcosecurity/falco:0.45.2", 1, 1, "security-system"),
     vuln("index.docker.io/falcosecurity/falcosidekick:2.35.1", 3, 25, "security-system"),

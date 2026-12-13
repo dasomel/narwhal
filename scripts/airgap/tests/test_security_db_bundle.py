@@ -47,7 +47,7 @@ def make_bundle(root: pathlib.Path, fetched_at: str = NOW) -> pathlib.Path:
         "$schema": "https://dasomel.github.io/narwhal/schemas/security-db-manifest-1.0.schema.json",
         "schema_version": "1.0",
         "generated_at": NOW,
-        "scanner": {"name": "trivy", "version": "0.76.1"},
+        "scanner": {"name": "trivy", "version": "0.77.0"},
         "artifacts": [{
             "name": "trivy-db",
             "source_ref": "ghcr.io/aquasecurity/trivy-db:2",
@@ -60,7 +60,7 @@ def make_bundle(root: pathlib.Path, fetched_at: str = NOW) -> pathlib.Path:
         }],
     }) + "\n")
     (root / "security-db.txt").write_text("trivy-db\tghcr.io/aquasecurity/trivy-db:2\n")
-    (root / "images.txt").write_text("ghcr.io/aquasecurity/trivy:0.76.1\n")
+    (root / "images.txt").write_text("ghcr.io/aquasecurity/trivy:0.77.0\n")
     return bundle
 
 

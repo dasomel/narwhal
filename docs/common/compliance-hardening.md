@@ -578,9 +578,9 @@ Invariants: a failed, forbidden or truncated list is `not_evaluated` (`coverage_
 | monitoring | StatefulSet/prometheus-prometheus-stack-kube-prom-prometheus | KSV011 | accept | prometheus-stack.yaml omits CPU limits to avoid probe timeouts during TSDB compaction |
 | nfs-quota-agent | DaemonSet/nfs-quota-agent | KSV001, KSV003, KSV004, KSV012, KSV017, KSV020, KSV021, KSV023, KSV121 | accept | Requires privileged root container, capabilities, hostPath, and /dev access to set XFS/ext4 project quotas on the NFS export (allowPrivilegeEscalation: false, drop ALL, and UID > 10000 cannot be used) Measured live 2026-11-26: privileged container with CapEff 000001ffffffffff (all capabilities), so a capabilities.drop list changes nothing (KSV004). |
 | platform-system | ReplicaSet/apisix | KSV020, KSV021 | accept | Uses upstream APISIX image fixed UID/GID 636 |
-| security-system | DaemonSet/falco | KSV002, KSV012, KSV020, KSV021, KSV022, KSV023, KSV106, KSV121 | accept | Falco ran privileged modern_ebpf until 2026-11-26 because of the initialization permission errors recorded in falco.yaml D-falco-rofs. The chart’s driver.modernEbpf.leastPrivileged path was verified live on 2026-11-27 and is now used. Updated 2026-11-26 (D-FALCO-LEAST-PRIV): falco.yaml now sets driver.modernEbpf.leastPrivileged true, pod-level RuntimeDefault seccomp, allowPrivilegeEscalation false, readOnlyRootFilesystem true, and capabilities drop ALL with add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE] (resolving KSV001, KSV003, KSV004, KSV017, KSV030, KSV104); chart 9.2.1 pod-template.tpl renders container.apparmor.security.beta.kubernetes.io/falco: unconfined so containerd AppArmor does not block /host/proc ptrace reads for container and Kubernetes metadata (KSV002) and requires the four kernel tracing capabilities (KSV022, KSV106) alongside UID/GID 0 (KSV012, KSV020, KSV021) and hostPath mounts (KSV023, KSV121). |
-| security-system | ReplicaSet/falco-falcosidekick | KSV020, KSV021 | accept | Keeps upstream falco 9.2.1 / falcosidekick 0.14.1 default UID/GID 1234 |
-| security-system | ReplicaSet/trivy-operator | KSV020, KSV021 | accept | Keeps upstream trivy-operator:0.36.1 default UID/GID 10000 |
+| security-system | DaemonSet/falco | KSV002, KSV012, KSV020, KSV021, KSV022, KSV023, KSV106, KSV121 | accept | Falco ran privileged modern_ebpf until 2026-11-26 because of the initialization permission errors recorded in falco.yaml D-falco-rofs. The chart’s driver.modernEbpf.leastPrivileged path was verified live on 2026-11-27 and is now used. Updated 2026-11-26 (D-FALCO-LEAST-PRIV): falco.yaml now sets driver.modernEbpf.leastPrivileged true, pod-level RuntimeDefault seccomp, allowPrivilegeEscalation false, readOnlyRootFilesystem true, and capabilities drop ALL with add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE] (resolving KSV001, KSV003, KSV004, KSV017, KSV030, KSV104); chart 9.2.2 pod-template.tpl renders container.apparmor.security.beta.kubernetes.io/falco: unconfined so containerd AppArmor does not block /host/proc ptrace reads for container and Kubernetes metadata (KSV002) and requires the four kernel tracing capabilities (KSV022, KSV106) alongside UID/GID 0 (KSV012, KSV020, KSV021) and hostPath mounts (KSV023, KSV121). |
+| security-system | ReplicaSet/falco-falcosidekick | KSV020, KSV021 | accept | Keeps upstream falco 9.2.2 / falcosidekick 0.14.1 default UID/GID 1234 |
+| security-system | ReplicaSet/trivy-operator | KSV020, KSV021 | accept | Keeps upstream trivy-operator:0.37.0 default UID/GID 10000 |
 | storage | DaemonSet/node-agent | KSV001, KSV012, KSV020, KSV021, KSV023, KSV105 | accept | Requires UID 0 and /var/lib/kubelet hostPath mounts for kopia fs-backup; measured backup and restore completed with all capabilities dropped |
 | storage | CronJob/openbao-snapshot | KSV020, KSV021 | accept | openbao-backup.yaml keeps UID 100 for the snapshot writer and holder sharing the same PVC files |
 | storage | ReplicaSet/openbao-snapshot-holder | KSV020, KSV021 | accept | openbao-backup.yaml keeps UID 100 for the snapshot writer and holder sharing the same PVC files |
@@ -904,7 +904,7 @@ cluster separately; passing repository source checks is not runtime evidence.
 
 `gitops/resources/cis-benchmark.yaml` and Application `cis-benchmark` own daily
 02:17 UTC node-specific CronJobs in `security-system`. They re-test node files,
-process arguments and configuration with kube-bench **v0.16.0 / cis-1.23**, rather
+process arguments and configuration with kube-bench **v0.17.0 / cis-1.23**, rather
 than interpreting an absent scanner failure as a passed test. Docker Hub is used
 because the orchestrator tested the upstream Aqua multi-arch image at the exact
 pinned index digest; no alternative registry image was tested. Mirror that index
@@ -1003,7 +1003,7 @@ D3 (failure/freshness): record-start first publishes `status: error`, no results
 null totals/finishedAt and `reason: scan not completed`. The tokenless kube-bench
 initContainer writes JSON and its exit code into memory-backed emptyDir; the
 main recorder replaces the record. Only validated, nonempty, matching-benchmark
-JSON and reported `kube-bench version` equal to `0.16.0` with consistent totals and scanner exit 0 becomes `status: complete`.
+JSON and reported `kube-bench version` equal to `0.17.0` with consistent totals and scanner exit 0 becomes `status: complete`.
 Version/benchmark mismatches carry explicit error reasons. Nonzero exits, bad JSON, mismatched totals and oversized output become `error`
 and fail the Job. An init OOM, image pull failure after record-start, or deadline
 leaves the error placeholder; a failure before record-start leaves an older

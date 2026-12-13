@@ -2,12 +2,12 @@
 """R421: Falco least-privileged modern_ebpf securityContext, chart render, and narrowed CIS acceptance.
 
 Verifies (D-FALCO-LEAST-PRIV):
-1. gitops/charts/narwhal-apps/templates/falco.yaml pins chart 9.2.1 with driver.kind=modern_ebpf,
+1. gitops/charts/narwhal-apps/templates/falco.yaml pins chart 9.2.2 with driver.kind=modern_ebpf,
    driver.modernEbpf.leastPrivileged=true, podSecurityContext.seccompProfile.type=RuntimeDefault,
    and containerSecurityContext setting allowPrivilegeEscalation=false, readOnlyRootFilesystem=true,
    capabilities.drop=[ALL], capabilities.add=[BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], and no
    privileged flag, while keeping D-falco-rofs and D-FALCO-NOISE intact.
-2. Offline `helm template` against .review/charts/falco (or falco-9.2.1.tgz when present) renders:
+2. Offline `helm template` against .review/charts/falco (or falco-9.2.2.tgz when present) renders:
    - pod annotation container.apparmor.security.beta.kubernetes.io/falco=unconfined (from chart
      pod-template.tpl:18 when leastPrivileged=true so containerd AppArmor does not block /host/proc
      ptrace reads for container/K8s metadata),
@@ -71,13 +71,13 @@ def _load_falco_doc(text: str) -> dict:
 def _find_falco_chart(root: Path) -> Path | None:
     candidates = [
         root / ".review/charts/falco",
-        root / ".review/charts/falco-9.2.1.tgz",
+        root / ".review/charts/falco-9.2.2.tgz",
     ]
     for c in candidates:
         if c.exists():
             return c
     for base in (root, root.parents[2]):
-        matches = sorted(glob.glob(str(base / "narwhal-airgap-bundle-*/charts/falco-9.2.1.tgz")))
+        matches = sorted(glob.glob(str(base / "narwhal-airgap-bundle-*/charts/falco-9.2.2.tgz")))
         if matches:
             return Path(matches[0])
     return None
@@ -119,8 +119,8 @@ def check(texts: dict[str, str]) -> list[str]:
         return [f"falco.yaml YAML parse error: {exc}"]
 
     source = (doc.get("spec") or {}).get("source") or {}
-    if str(source.get("targetRevision")) != "9.2.1":
-        errors.append(f"falco.yaml targetRevision must be 9.2.1, got {source.get('targetRevision')!r}")
+    if str(source.get("targetRevision")) != "9.2.2":
+        errors.append(f"falco.yaml targetRevision must be 9.2.2, got {source.get('targetRevision')!r}")
     vals = (source.get("helm") or {}).get("valuesObject") or {}
 
     driver = vals.get("driver") or {}

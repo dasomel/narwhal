@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS = ROOT / 'scripts/ops'
-BENCH = 'docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679'
+BENCH = 'docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea'
 RECORDER = 'docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036'
 HOSTS = {'var-lib-etcd': '/var/lib/etcd', 'var-lib-kubelet': '/var/lib/kubelet',
          'etc-systemd': '/etc/systemd', 'lib-systemd': '/lib/systemd',

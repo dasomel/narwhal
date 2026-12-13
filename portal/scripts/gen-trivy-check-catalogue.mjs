@@ -65,10 +65,11 @@ export function buildDigestManifest(catalogue) {
 }
 
 // Embedded module version pinned in github.com/aquasecurity/trivy-operator go.mod
-// (v0.25.0 verified against live /usr/local/bin/trivy-operator buildinfo; v0.36.1 from upstream go.mod).
+// (v0.25.0 verified against live /usr/local/bin/trivy-operator buildinfo; v0.36.1 and v0.37.0 from upstream go.mod).
 export const PINNED_OPERATOR_TO_CHECKS = {
   "0.25.0": "v1.7.1",
   "0.36.1": "v1.12.2-0.20261012053351-ac85645895ed",
+  "0.37.0": "v1.12.2-0.20261130103318-671ed08f30d4",
 }
 
 const CHECK_ID_PAD_WIDTH = { KSV: 3, KCV: 4 }

@@ -61,7 +61,7 @@ docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45
 velero/velero-plugin-for-aws:v1.14.1
 mirror.gcr.io/aquasec/trivy:0.77.0
 ghcr.io/aquasecurity/node-collector:0.3.1
-docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679
+docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6
 EOF
 )

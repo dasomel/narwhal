@@ -904,7 +904,7 @@ cluster separately; passing repository source checks is not runtime evidence.
 
 `gitops/resources/cis-benchmark.yaml` and Application `cis-benchmark` own daily
 02:17 UTC node-specific CronJobs in `security-system`. They re-test node files,
-process arguments and configuration with kube-bench **v0.16.0 / cis-1.23**, rather
+process arguments and configuration with kube-bench **v0.17.0 / cis-1.23**, rather
 than interpreting an absent scanner failure as a passed test. Docker Hub is used
 because the orchestrator tested the upstream Aqua multi-arch image at the exact
 pinned index digest; no alternative registry image was tested. Mirror that index
@@ -1003,7 +1003,7 @@ D3 (failure/freshness): record-start first publishes `status: error`, no results
 null totals/finishedAt and `reason: scan not completed`. The tokenless kube-bench
 initContainer writes JSON and its exit code into memory-backed emptyDir; the
 main recorder replaces the record. Only validated, nonempty, matching-benchmark
-JSON and reported `kube-bench version` equal to `0.16.0` with consistent totals and scanner exit 0 becomes `status: complete`.
+JSON and reported `kube-bench version` equal to `0.17.0` with consistent totals and scanner exit 0 becomes `status: complete`.
 Version/benchmark mismatches carry explicit error reasons. Nonzero exits, bad JSON, mismatched totals and oversized output become `error`
 and fail the Job. An init OOM, image pull failure after record-start, or deadline
 leaves the error placeholder; a failure before record-start leaves an older

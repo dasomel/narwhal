@@ -930,7 +930,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeBenchHostAudit",
-      "owner": "kube-bench v0.16.0 (scripts/ops/render-cis-benchmark.py)",
+      "owner": "kube-bench v0.17.0 (scripts/ops/render-cis-benchmark.py)",
       "reviewedAt": "2026-11-28"
     },
     {

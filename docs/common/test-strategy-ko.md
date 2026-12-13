@@ -169,14 +169,14 @@ R326(`check-cnpg-monitoring-alerts.py`)은 `prometheus-alerts.yaml` 안의 cloud
 `scripts/test/t2/keycloak.sh`는 두 경계를 분리한다.
 
 - `keycloak --mode render`는 실제 `gitops/charts/narwhal-platform`을 Helm으로 렌더하고,
-  Keycloak v2alpha1 CR의 `iam` namespace, hostname, DB Secret 참조, first-class CPU request,
+  Keycloak v2beta1 CR의 `iam` namespace, hostname, DB Secret 참조, first-class CPU request,
   probe, Istio ambient opt-out 및 theme mount를 검증한다. 또한
   `tests/chaos/experiments/keycloak-kill.yaml`의 `iam` + `app: keycloak` selector와
   `failure-injection-catalog.md`의 Keycloak T2 링크를 확인한다. 이는 **T1 static preflight**이며,
   R88은 실제 chart PASS, R89는 temp-copy에서 CPU request를 `yq`로 제거해 반드시 FAIL하는지
   확인한다.
 - `keycloak --mode runtime`은 pull하지 않고 로컬에 사전 적재된
-  `quay.io/keycloak/keycloak:26.5.7`만 사용해 `start-dev` 컨테이너를 기동한다. 매 실행마다
+  `quay.io/keycloak/keycloak:26.8.2`만 사용해 `start-dev` 컨테이너를 기동한다. 매 실행마다
   ephemeral realm/client/user/password를 만들고 groups 및 audience mapper를 설정한 뒤,
   password grant access token의 bare `groups`와 client `aud`를 검증한다.
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Generates portal/src/data/kisa-policy-baseline.json from the repo's own
-// GitOps Kyverno ClusterPolicy manifest (gitops/resources/kyverno-policies.yaml)
+// GitOps Kyverno policy manifest (gitops/resources/kyverno-policies.yaml; policies.kyverno.io CEL policies)
 // and reviewed NetworkPolicy / CiliumNetworkPolicy / CiliumClusterwideNetworkPolicy
 // manifests under gitops/.
 //
@@ -16,6 +16,7 @@ import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   KYVERNO_ADMISSION_DEFAULTS,
+  KYVERNO_CEL_POLICY_KINDS,
   NETWORK_POLICY_DEFAULTS,
   canonicalJson,
   computeKyvernoPolicyDigest,
@@ -232,15 +233,23 @@ export function buildNetworkPolicyBaselineFromSources(sources) {
   }
 }
 
+// D-KYV-CEL: the manifest holds policies.kyverno.io/v1 policies. The legacy ClusterPolicy is still
+// understood so a baseline can be built for (and tests can feed) the pre-1.20 shape.
+const CEL_KINDS = new Set(KYVERNO_CEL_POLICY_KINDS)
+
+function celAction(spec) {
+  return Array.isArray(spec.validationActions) && spec.validationActions.includes("Deny") ? "Enforce" : "Audit"
+}
+
 export function buildPolicyBaselineFromParsed(kyvernoDocs, networkSources) {
-  const docs = kyvernoDocs.filter((d) => d && typeof d === "object" && d.kind === "ClusterPolicy")
+  const docs = kyvernoDocs.filter((d) => d && typeof d === "object" && (d.kind === "ClusterPolicy" || CEL_KINDS.has(d.kind)))
 
   const byName = new Map()
   for (const doc of docs) {
     const name = doc?.metadata?.name
     if (typeof name === "string" && name.length > 0) {
       if (byName.has(name)) {
-        throw new Error(`Duplicate ClusterPolicy ${name} in ${MANIFEST_PATH}`)
+        throw new Error(`Duplicate Kyverno policy ${name} in ${MANIFEST_PATH}`)
       }
       byName.set(name, doc)
     }
@@ -248,7 +257,7 @@ export function buildPolicyBaselineFromParsed(kyvernoDocs, networkSources) {
 
   for (const requiredName of Object.keys(IMG02_POLICY_ROLES)) {
     if (!byName.has(requiredName)) {
-      throw new Error(`Missing required ClusterPolicy ${requiredName} in ${MANIFEST_PATH}`)
+      throw new Error(`Missing required Kyverno policy ${requiredName} in ${MANIFEST_PATH}`)
     }
   }
 
@@ -256,12 +265,15 @@ export function buildPolicyBaselineFromParsed(kyvernoDocs, networkSources) {
   for (const [name, doc] of [...byName.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const role = IMG02_POLICY_ROLES[name] ?? null
     const spec = doc.spec ?? {}
-    const action = spec.validationFailureAction ?? "Audit"
+    const cel = CEL_KINDS.has(doc.kind)
+    const action = cel ? celAction(spec) : (spec.validationFailureAction ?? "Audit")
     const hasOverrides = specHasOverrides(spec)
     const specSha256 = computeKyvernoPolicyDigest(doc)
-    const hasValidateOrVerifyRules = (spec.rules ?? []).some(
-      (r) => Boolean(r?.validate) || (Array.isArray(r?.verifyImages) && r.verifyImages.length > 0),
-    )
+    const hasValidateOrVerifyRules = cel
+      ? doc.kind !== "MutatingPolicy"
+      : (spec.rules ?? []).some(
+          (r) => Boolean(r?.validate) || (Array.isArray(r?.verifyImages) && r.verifyImages.length > 0),
+        )
     const admissionRelevant = hasValidateOrVerifyRules
     const resolvedRole = role ?? (admissionRelevant ? "admission" : "mutate")
     const knownLimitations = []
@@ -273,9 +285,17 @@ export function buildPolicyBaselineFromParsed(kyvernoDocs, networkSources) {
     }
 
     if (resolvedRole === "verify-images") {
-      const verifyEntries = (spec.rules ?? []).flatMap((r) => (Array.isArray(r?.verifyImages) ? r.verifyImages : []))
-      const imageReferences = [...new Set(verifyEntries.flatMap((vi) => (Array.isArray(vi?.imageReferences) ? vi.imageReferences : [])))]
-      const required = verifyEntries.some((vi) => vi?.required === false) ? false : verifyEntries.every((vi) => vi?.required === true)
+      let imageReferences
+      let required
+      if (cel) {
+        imageReferences = [...new Set((spec.matchImageReferences ?? []).flatMap((m) => (typeof m?.glob === "string" ? [m.glob] : [])))]
+        // Kyverno requires verification unless the policy opts out with validationConfigurations.required=false.
+        required = spec.validationConfigurations?.required !== false
+      } else {
+        const verifyEntries = (spec.rules ?? []).flatMap((r) => (Array.isArray(r?.verifyImages) ? r.verifyImages : []))
+        imageReferences = [...new Set(verifyEntries.flatMap((vi) => (Array.isArray(vi?.imageReferences) ? vi.imageReferences : [])))]
+        required = verifyEntries.some((vi) => vi?.required === false) ? false : verifyEntries.every((vi) => vi?.required === true)
+      }
       if (required === false) {
         knownLimitations.push("verifyImages.required=false")
       }

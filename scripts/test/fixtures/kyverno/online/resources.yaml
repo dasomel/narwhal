@@ -1,0 +1,11 @@
+# Needs registry access (ghcr.io). Run with --registry; see scripts/test/lib/check-kyverno-cel-policies.py.
+apiVersion: v1
+kind: Pod
+metadata: {name: portal-signed, namespace: apps}
+spec: {containers: [{name: c, image: "ghcr.io/dasomel/narwhal-portal:1.1.43"}]}
+---
+# 1.0.0 predates the signing workflow: no cosign signature exists for it.
+apiVersion: v1
+kind: Pod
+metadata: {name: portal-unsigned, namespace: apps}
+spec: {containers: [{name: c, image: "ghcr.io/dasomel/narwhal-portal:1.0.0"}]}

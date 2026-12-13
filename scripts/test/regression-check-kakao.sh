@@ -158,7 +158,7 @@ run_static() {
     python3 -c '
 import re
 import subprocess
-result = subprocess.run(["git", "grep", "-h", "-E", r"ghcr\.io/dasomel/narwhal-portal:[0-9]+\.[0-9]+\.[0-9]+", "--", ".", ":!CHANGELOG*", ":!docs/common/lessons-log.md", ":!scripts/test/regression-check-kakao.sh", ":!.agents/evals/traces", ":!portal/CHANGELOG*", ":!portal/SECURITY.md", ":!docs/adr"], capture_output=True, text=True)
+result = subprocess.run(["git", "grep", "-h", "-E", r"ghcr\.io/dasomel/narwhal-portal:[0-9]+\.[0-9]+\.[0-9]+", "--", ".", ":!CHANGELOG*", ":!docs/common/lessons-log.md", ":!scripts/test/regression-check-kakao.sh", ":!.agents/evals/traces", ":!portal/CHANGELOG*", ":!portal/SECURITY.md", ":!docs/adr", ":!scripts/test/fixtures/kyverno"], capture_output=True, text=True)
 if result.returncode not in (0, 1):
     raise SystemExit(result.stderr)
 versions = set(re.findall(r"ghcr\.io/dasomel/narwhal-portal:([0-9]+\.[0-9]+\.[0-9]+)", result.stdout))
@@ -1178,9 +1178,10 @@ git push origin main || true' \
   # runtime admission are two different layers -- admission stayed in Audit mode,
   # which observes a mutable tag reaching the cluster but never blocks it. Targeted
   # yq lookup by policy name, not a bare grep, because the file holds several
-  # ClusterPolicies and a plain grep for "Enforce" can't say which one it belongs to.
+  # policies and a plain grep for "Deny" can't say which one it belongs to. Kyverno 1.20: the
+  # policy is a ValidatingPolicy whose Enforce is validationActions [Deny] (D-KYV-CEL).
   check R115 "Kyverno disallow-latest-tag is Enforce, not Audit (Narwhal#52, 2026-09-06)" \
-    bash -c 'test "$(yq "select(.metadata.name == \"disallow-latest-tag\") | .spec.validationFailureAction" gitops/resources/kyverno-policies.yaml)" = "Enforce"'
+    bash -c 'test "$(yq "select(.metadata.name == \"disallow-latest-tag\") | .spec.validationActions | join(\",\")" gitops/resources/kyverno-policies.yaml)" = "Deny"'
 
   local kyverno_enforce_drift_tmp
   kyverno_enforce_drift_tmp="$(mktemp -d)"
@@ -1194,12 +1195,12 @@ with open(path) as f:
     docs = list(yaml.safe_load_all(f))
 for d in docs:
     if d and d.get("metadata", {}).get("name") == "disallow-latest-tag":
-        d["spec"]["validationFailureAction"] = "Audit"
+        d["spec"]["validationActions"] = ["Audit"]
 with open(path, "w") as f:
     yaml.safe_dump_all(docs, f)
 PYEOF
   check_not R115b "R115's check catches disallow-latest-tag flipped back to Audit (Narwhal#52, 2026-09-06)" \
-    bash -c "test \"\$(yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validationFailureAction' '${kyverno_enforce_drift_tmp}/kyverno-policies.yaml')\" = 'Enforce'"
+    bash -c "test \"\$(yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validationActions | join(\",\")' '${kyverno_enforce_drift_tmp}/kyverno-policies.yaml')\" = 'Deny'"
   rm -rf "${kyverno_enforce_drift_tmp}"
 
   # narwhal#52 (D1-A): image-digests.tsv is a join target for 09-verify-bundle-
@@ -1797,7 +1798,7 @@ PYEOF
 
   # narwhal#35: Kyverno verify-image-signatures policy configures Cosign public key
   # signature verification, SBOM attestation predicate checking, and tag-compatible Audit scope.
-  check R74 "Kyverno verify-image-signatures ClusterPolicy is present and valid (2026-08-25)" \
+  check R74 "Kyverno verify-image-signatures ImageValidatingPolicy is present and valid (2026-08-25; D-KYV-CEL)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py
 
   local kyverno_signed_img_tmp
@@ -1807,17 +1808,17 @@ import sys
 tmp = sys.argv[1]
 with open("gitops/resources/kyverno-policies.yaml") as f:
     text = f.read()
-# Mutate by removing the verify-image-signatures ClusterPolicy block
-parts = text.split("---\napiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: verify-image-signatures")
+# Mutate by removing the verify-image-signatures ImageValidatingPolicy block
+parts = text.split("---\napiVersion: policies.kyverno.io/v1\nkind: ImageValidatingPolicy\nmetadata:\n  name: verify-image-signatures")
 assert len(parts) == 2, "expected verify-image-signatures policy anchor in kyverno-policies.yaml"
 with open(f"{tmp}/kyverno-policies.yaml", "w") as f:
     f.write(parts[0])
 with open(f"{tmp}/kyverno-policies-invalid-key.yaml", "w") as f:
-    f.write(text.replace("publicKeys:", "publickeys:"))
+    f.write(text.replace("          data: |", "          Data: |", 1))
 with open(f"{tmp}/kyverno-policies-key-drift.yaml", "w") as f:
     f.write(text.replace("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IgOjh5", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAA", 1))
 with open(f"{tmp}/kyverno-policies-tlog-required.yaml", "w") as f:
-    f.write(text.replace("ignoreTlog: true", "ignoreTlog: false", 1))
+    f.write(text.replace("insecureIgnoreTlog: true", "insecureIgnoreTlog: false", 1))
 # Scope mutations use YAML so only this policy changes (other policies stay Enforce).
 import copy
 import yaml
@@ -1825,25 +1826,25 @@ policies = list(yaml.safe_load_all(text))
 policy = next(p for p in policies if p.get("metadata", {}).get("name") == "verify-image-signatures")
 for name in ("wide-images", "exclude-devtools", "enforce", "tag-digest", "required"):
     mutated = copy.deepcopy(policy)
-    rule = mutated["spec"]["rules"][0]
+    spec = mutated["spec"]
     if name == "wide-images":
-        rule["verifyImages"][0]["imageReferences"] = ["*"]
+        spec["matchImageReferences"] = [{"glob": "*"}]
     elif name == "exclude-devtools":
-        rule["exclude"]["any"][0]["resources"]["namespaces"].append("devtools")
+        spec["matchConstraints"]["namespaceSelector"]["matchExpressions"][0]["values"].append("devtools")
     elif name == "enforce":
-        mutated["spec"]["validationFailureAction"] = "Enforce"
+        spec["validationActions"] = ["Deny"]
     elif name == "tag-digest":
-        rule["verifyImages"][0]["verifyDigest"] = True
+        spec["validationConfigurations"]["verifyDigest"] = True
     else:
-        rule["verifyImages"][0]["required"] = True
+        spec["validationConfigurations"]["required"] = True
     with open(f"{tmp}/kyverno-policies-{name}.yaml", "w") as f:
         yaml.safe_dump(mutated, f)
 PYEOF
   check_not R75 "check-kyverno-signed-image-policy.py catches a removed verify-image-signatures policy (2026-08-25)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies.yaml"
-  check_not R75b "check-kyverno-signed-image-policy.py catches a mis-cased Kyverno publicKeys field (2026-08-28)" \
+  check_not R75b "check-kyverno-signed-image-policy.py catches a mis-cased cosign key.data field (2026-08-28)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies-invalid-key.yaml"
-  check_not R75c "check-kyverno-signed-image-policy.py catches inline publicKeys drifting from scripts/airgap/keys/cosign.pub (2026-10-15)" \
+  check_not R75c "check-kyverno-signed-image-policy.py catches inline key.data drifting from scripts/airgap/keys/cosign.pub (2026-10-15)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies-key-drift.yaml"
   check_not R75d "check-kyverno-signed-image-policy.py catches a key attestor that no longer skips the Rekor tlog (air-gap D-REKOR, 2026-10-15)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies-tlog-required.yaml"
@@ -2780,8 +2781,8 @@ assert 'path \"secret/data/narwhal-portal/*\"' not in content
   # ephemeralContainers passed admission untouched even under Enforce. Both are
   # wrapped in the same =() optional anchor as containers already uses elsewhere in
   # this file (disallow-privileged-containers), since most pods have neither field.
-  check R139 "disallow-latest-tag pattern also covers initContainers and ephemeralContainers, not just containers (Narwhal#52 review, 2026-09-07)" \
-    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.rules[0].validate.pattern.spec | keys | .[]' gitops/resources/kyverno-policies.yaml | grep -q '^=(initContainers)\$' && yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.rules[0].validate.pattern.spec | keys | .[]' gitops/resources/kyverno-policies.yaml | grep -q '^=(ephemeralContainers)\$'"
+  check R139 "disallow-latest-tag expression also covers initContainers and ephemeralContainers, not just containers (Narwhal#52 review, 2026-09-07)" \
+    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validations[0].expression' gitops/resources/kyverno-policies.yaml | grep -q 'object.spec.?initContainers' && yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validations[0].expression' gitops/resources/kyverno-policies.yaml | grep -q 'object.spec.?ephemeralContainers'"
 
   local latest_tag_pattern_drift_tmp
   latest_tag_pattern_drift_tmp="$(mktemp -d)"
@@ -2792,17 +2793,16 @@ from pathlib import Path
 tmp = sys.argv[1]
 text = Path("gitops/resources/kyverno-policies.yaml").read_text()
 mutated = text.replace(
-    '            =(initContainers):\n'
-    '              - image: "!*:latest"\n'
-    '            =(ephemeralContainers):\n'
-    '              - image: "!*:latest"\n',
-    ""
+    "        object.spec.containers.all(c, !c.image.endsWith(':latest')) &&\n"
+    "        object.spec.?initContainers.orValue([]).all(c, !c.image.endsWith(':latest')) &&\n"
+    "        object.spec.?ephemeralContainers.orValue([]).all(c, !c.image.endsWith(':latest'))\n",
+    "        object.spec.containers.all(c, !c.image.endsWith(':latest'))\n",
 )
-assert mutated != text, "expected initContainers/ephemeralContainers pattern block not found -- update this fixture"
+assert mutated != text, "expected initContainers/ephemeralContainers expression block not found -- update this fixture"
 Path(tmp, "kyverno-policies.yaml").write_text(mutated)
 PYEOF
-  check_not R139b "R139's check catches disallow-latest-tag pattern reverted to containers-only (Narwhal#52 review, 2026-09-07)" \
-    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.rules[0].validate.pattern.spec | keys | .[]' '${latest_tag_pattern_drift_tmp}/kyverno-policies.yaml' | grep -q '^=(initContainers)\$'"
+  check_not R139b "R139's check catches disallow-latest-tag expression reverted to containers-only (Narwhal#52 review, 2026-09-07)" \
+    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validations[0].expression' '${latest_tag_pattern_drift_tmp}/kyverno-policies.yaml' | grep -q 'object.spec.?initContainers'"
   rm -rf "${latest_tag_pattern_drift_tmp}"
 
   # narwhal#52 review, PR #177 follow-up (2026-09-08): check-no-mutable-tags.py used to
@@ -3503,8 +3503,11 @@ PYEOF'
   check R313 "every CNPG Cluster (gitops/resources/narwhal-db.yaml and the 07-cnpg.sh bootstrap manifest) sets affinity.podAntiAffinityType=required with topologyKey kubernetes.io/hostname and no more than 3 instances; 7 mutations caught (D-CNPG-AA-REQUIRED)" \
     python3 scripts/test/lib/check-cnpg-antiaffinity.py --mutation-verify
   # 2026-11-06 (#571): the kyverno-policies Application ignored whole rule bodies, annotations and validationFailureAction, so real policy edits never auto-synced.
-  check R312 "kyverno-policies ignoreDifferences lists only Kyverno-defaulted fields (admission, emitWarning, skipBackgroundRequests, allowExistingViolations, verifyImages useCache/signatureAlgorithm); defaults then produce no diff while rule, match, annotation, validationFailureAction and background edits stay visible; every ClusterPolicy sets validationFailureAction explicitly; 10 mutations caught (D-KYV-IGNORE-NARROW)" \
+  check R312 "the Kyverno policy Applications (kyverno-policies, headlamp-policy, narwhal-platform) carry no ignoreDifferences for the kyverno groups, and every validating policy keeps validationActions and evaluation.background explicit in git (the CEL types get no webhook defaults); 8 mutations caught (D-KYV-CEL-NO-IGNORE, supersedes D-KYV-IGNORE-NARROW)" \
     python3 scripts/test/lib/check-kyverno-ignorediff.py --mutation-verify
+  # 2026-12-13 (chore/kyverno-1.20-cel): Kyverno 1.20 stops executing the legacy kyverno.io policies; the CEL policies must behave like the ClusterPolicies they replaced.
+  check R480 "Kyverno policies are policies.kyverno.io/v1 CEL types with the legacy names, Enforce/Audit modes, background flags and namespace scopes, ephemeral-container companions repeat their base check, and (Kyverno CLI >= 1.19 on PATH) scripts/test/fixtures/kyverno allowed/denied/mutate fixtures pass; 12 static + 11 CLI mutations caught (D-KYV-CEL)" \
+    python3 scripts/test/lib/check-kyverno-cel-policies.py --mutation-verify
   # 2026-11-06 (#585): a stale Harbor trivy-db:2 mirror made trivy-server re-download the same DB hourly (~38 GiB/day to NFS).
   check R316 "TrivyServerDbRedownloading alerts on >6e9 trivy-server container writes in 3h (container_fs_writes_bytes_total; no trivy_* series exist), its runbook anchor resolves and lists fetch -> promote --approved-by -> push --ca-cert --kube-context narwhal; promtool cases (stale fires, healthy/idle do not); 6 mutations caught (D-SECDB-STALE)" \
     python3 scripts/test/lib/check-trivy-db-redownload-alert.py --mutation-verify
@@ -3617,7 +3620,7 @@ PYEOF'
   check R397 "Portal Compliance > KISA live controls (D-KISA-CLOSED-WORLD: no STATIC_STATUS/post-call overrides, IMG-02/ADM-01 canonical spec SHA-256 baseline + Ready=True + no semantic Kyverno rule helpers + partial inventory non-caching, ETCD-02 rollout + canonical {spec, specs} + podSelector/workload match + CCNP parity + no unreviewed etcd policies, CP-01/ETCD-01 exact container isolation + non-empty flags + readyReplicas/Ready=True, OBS-01 Ready=True + label-only Falco match + Alertmanager integration validator, NET-01 canonical default-deny + {spec, specs} + CCNP parity + unreviewed policy guard + Cilium RBAC gate, RBAC-01/02 no name exclusions + exact role & bootstrap ClusterRoleBinding checks/subjects/metadata acceptance, sweep invariants, v4 cache, ko/en reasons); 74 mutations caught" \
     python3 scripts/test/lib/check-portal-kisa-live-controls.py --mutation-verify
   # D-KISA-CLOSED-WORLD baseline sync (R399; R398 reserved on sibling ingress default-deny branch)
-  check R399 "Portal Compliance > KISA Kyverno & NetworkPolicy/CiliumNetworkPolicy/CCNP baseline digest sync (kisa-policy-baseline.json <-> kyverno-policies.yaml & gitops/chart NetworkPolicies/CCNPs, Kyverno 1.18 & NetworkPolicy/Cilium canonicalization covering all non-metadata/status top-level fields + empty default-deny podSelector assertion + security-field sensitivity + enforceEligible invariant); 13 mutations + 16 behavioral checks rejected" \
+  check R399 "Portal Compliance > KISA Kyverno & NetworkPolicy/CiliumNetworkPolicy/CCNP baseline digest sync (kisa-policy-baseline.json <-> kyverno-policies.yaml & gitops/chart NetworkPolicies/CCNPs, Kyverno 1.20 CEL & NetworkPolicy/Cilium canonicalization covering all non-metadata/status top-level fields + empty default-deny podSelector assertion + security-field sensitivity + enforceEligible invariant); 13 mutations + 16 behavioral checks rejected" \
     python3 scripts/test/lib/check-portal-kisa-policy-baseline.py --mutation-verify
   # D-KUBE-BENCH-CIS (2026-11-24): kube-bench ConfigMap test records integrated into k8s-cis-1.23 (R400/R401 taken by sibling branches)
   check R402 "Portal Compliance > CIS kube-bench test records (fail-closed schema/age<=26h/totals/node/dup-node/size/403 validation, section-scoped cluster coverage incl. 4.x workers, one-source-of-truth summary counters, failure-first cross-source precedence with sourceDisagreement, reviewed exact node-scoped benchmark acceptance schema, v4 cache keys, separate tested vs no-failure-recorded UI without raw CCR passCount/passRate, and KISA CFG-01); 24 mutations rejected" \
@@ -3698,7 +3701,7 @@ PYEOF'
   check R424 "Lane D six exact ClusterRole Secret and wildcard RBAC acceptances; 12 mutations rejected" \
     python3 scripts/test/lib/check-lane-d-rbac-acceptance.py --mutation-verify
   # 2026-11-27: ArgoCD privilege split Stage 1 (D-OWN-ARGO-STAGED, D-ARGO-SERVER-RO, D-ARGO-PROJECT-WHITELIST)
-  check R420 "ArgoCD privilege split Stage 1: read-only argocd-server (no secrets, no workload writes, no '*' resources), exact 12-kind AppProject/platform clusterResourceWhitelist with empty tenants, and exact argocd-application-controller KSV044/KSV046 acceptance; 16 mutations caught" \
+  check R420 "ArgoCD privilege split Stage 1: read-only argocd-server (no secrets, no workload writes, no '*' resources), exact 14-kind AppProject/platform clusterResourceWhitelist with empty tenants, and exact argocd-application-controller KSV044/KSV046 acceptance; 16 mutations caught" \
     python3 scripts/test/lib/check-argocd-privilege-split-stage1.py --mutation-verify
   # 2026-11-28 (D-CILIUM-BPFFS-SELINUX, D-CILIUM-HARDENING): Cilium 1.20.5 bpffs/seLinux/seccomp/UID hardening and CoreDNS kubeadm acceptance (lane A)
   check R425 "Cilium 1.20.5 hardening (systemd-mounted bpffs verified + bpf.autoMount=false, envoy bpf-maps/RuntimeDefault/runAsGroup 10100, operator 10100:10100, hubble-ui drop ALL/seccomp/runAsNonRoot), reconcile overlay equal to the installer ambient keys, D-CILIUM-ROUTING-GUARD (live routing drift refused without --allow-routing-change) and exact Cilium/CoreDNS acceptance" \
@@ -3706,8 +3709,8 @@ PYEOF'
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
     python3 scripts/test/lib/check-control-plane-static-pods-and-kubelet-defaults.py --mutation-verify
-  # R427 (lane KC): Keycloak 26.5.7 Secret permissions belong in iam Roles, not ClusterRoles.
-  check R427 "Keycloak operator Secret RBAC narrowed to iam while pinned non-Secret rules remain; 6 mutations rejected (lane KC)" \
+  # R427 (lane KC): Keycloak 26.8.2 Secret permissions belong in iam Roles, not ClusterRoles.
+  check R427 "Keycloak operator Secret RBAC narrowed to iam and ConfigMap/Pod rules to iam while pinned non-Secret rules remain; 10 mutations rejected (lane KC)" \
     python3 scripts/test/lib/check-keycloak-operator-rbac.py --mutation-verify
   # 2026-11-28 (lane E1, D-CIS-E1-*): stateless UID/GID > 10000 remediation (R427 is pending in another PR).
   check R428 "CIS 5.7.3 stateless UID/GID > 10000 (ArgoCD 6 stateless workloads, metrics-server, keycloak-operator, waypoint parametersRef 10100:10100; Grafana runAsGroup 10100 keeping UID/fsGroup 472; csi-nfs postrender 0:10100 + KSV105; exact istiod KSV020/021 and ztunnel KSV030/104 acceptances) (lane-e1)" \
@@ -3858,9 +3861,13 @@ PYEOF'
   check R479 "Keycloak admin login Secret (#1018, #573): every non-comment mention of the bootstrap Secret under scripts/ and portal/scripts/ is allowlisted with a reason (lib.sh helper fallback, 11-1 bootstrap read, verify-cluster NotFound-only helper, test-sso/show-credentials defaults overridden by keycloak-admin), 13-2 uses lib.sh keycloak_admin_secret, stub-run of the lib.sh and verify-cluster helpers against a fake kubectl under /bin/bash (keycloak-admin exists -> used, NotFound -> the bootstrap Secret, other kubectl error -> no name and rc 1), verify-cluster's login FAIL names the Secret, and (D-1018-KCADM-CONFIG, the measured cause: read-only rootfs, kcadm default HOME/.keycloak unwritable) kcadm_login and kcadm() both carry the same per-run --config under /tmp (stub-run), removed on the normal and the interrupt path (EXIT handler chained), --config pinned as the last args, per-run unique beyond $$; no secret value expanded into any message (the FAIL branch stub-run with a dummy password prints only read|empty); 30 mutations each caught for its expected reason" \
     python3 scripts/test/lib/check-kc-admin-secret.py --mutation-verify
 
-  # R480 (#1023, D-1023-MINOR-GUARD): reconcile-cilium-hardening.sh --apply refuses an unprepared Cilium minor upgrade.
-  check R480 "Cilium reconcile minor-upgrade guard (#1023, #1022): reconcile-cilium-hardening.sh stub-run under /bin/bash with a fake helm that asserts and records its arguments, fake kubectl and the real yq: same minor proceeds (a stored upgradeCompatibility is preserved, --preflight-done/--upgrade-compatibility refused); a minor upgrade must be exactly live+1 (skips and downgrades refused even with flags) and needs --preflight-done; upgradeCompatibility is the initial installed minor: stored in the live values -> preserved (conflicting flag refused), not stored -> --upgrade-compatibility required and <= live minor; malformed/unparsable values and an undeterminable live chart refused before any helm upgrade; dry-run only warns; the header pre-flight command carries the whole tokens preflight.image.useDigest=false and preflight.envoy.image.useDigest=false (never the agent key envoy.image.useDigest=false) and, when helm and the 1.20.5 chart are available, renders with no digest-pinned image; 22 mutations each caught for its expected reason (D-1023-MINOR-GUARD)" \
+  # R490 (#1023, D-1023-MINOR-GUARD): reconcile-cilium-hardening.sh --apply refuses an unprepared Cilium minor upgrade.
+  check R490 "Cilium reconcile minor-upgrade guard (#1023, #1022): reconcile-cilium-hardening.sh stub-run under /bin/bash with a fake helm that asserts and records its arguments, fake kubectl and the real yq: same minor proceeds (a stored upgradeCompatibility is preserved, --preflight-done/--upgrade-compatibility refused); a minor upgrade must be exactly live+1 (skips and downgrades refused even with flags) and needs --preflight-done; upgradeCompatibility is the initial installed minor: stored in the live values -> preserved (conflicting flag refused), not stored -> --upgrade-compatibility required and <= live minor; malformed/unparsable values and an undeterminable live chart refused before any helm upgrade; dry-run only warns; the header pre-flight command carries the whole tokens preflight.image.useDigest=false and preflight.envoy.image.useDigest=false (never the agent key envoy.image.useDigest=false) and, when helm and the 1.20.5 chart are available, renders with no digest-pinned image; 22 mutations each caught for its expected reason (D-1023-MINOR-GUARD)" \
     python3 scripts/test/lib/check-cilium-minor-guard.py --mutation-verify
+
+  # R485 (D-KC-INIT-PARITY): the in-place-upgrade init-image parity guard in 11-keycloak.sh behaves (no CR, same image, other image, bypass, API error) and runs after the CRD applies, before the operator manifest.
+  check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
+    python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
 }
 
 #=========================================

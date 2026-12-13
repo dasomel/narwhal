@@ -219,7 +219,7 @@ Runtime security (syscall-level threat detection) on every node, masters include
 #### Kyverno
 | Chart | Version | Namespace |
 |---|---|---|
-| `kyverno` (kyverno.github.io) | `3.8.1` | `platform-system` |
+| `kyverno` (kyverno.github.io) | `3.10.0` | `platform-system` |
 
 A Kubernetes-native policy engine enforcing admission-time and background policies (e.g. restricting portal-created Jobs, generating NetworkPolicies) across the cluster. Runs with multiple replicas per controller (admission/background/cleanup/reports) for resilience; it is fail-closed, so its own admission webhook availability is on the critical path for all pod scheduling.
 

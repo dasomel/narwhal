@@ -198,13 +198,15 @@ def main() -> int:
         return 1
     caught += 1
     # init image drift vs KEYCLOAK_VERSION (the operator-chosen image)
-    drift = cr_text.replace("quay.io/keycloak/keycloak:26.5.7", "quay.io/keycloak/keycloak:26.5.6", 1)
+    # Derived from KEYCLOAK_VERSION so a version bump needs no edit here (never a literal version).
+    pinned = f"quay.io/keycloak/keycloak:{_version(sh_text)}"
+    drift = cr_text.replace(pinned, f"{pinned}-drift", 1)
     assert drift != cr_text, "init image literal not found in keycloak-cr.yaml"
     if not check(sh_text, drift):
         print("mutation survived: init image drift", file=sys.stderr)
         return 1
     caught += 1
-    custom = cr_text.replace("  instances: 1\n", "  instances: 1\n  image: quay.io/keycloak/keycloak:26.5.7\n", 1)
+    custom = cr_text.replace("  instances: 1\n", f"  instances: 1\n  image: {pinned}\n", 1)
     if not check(sh_text, custom):
         print("mutation survived: spec.image set", file=sys.stderr)
         return 1

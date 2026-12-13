@@ -1,4 +1,4 @@
-"""R480 (#1023, D-1023-MINOR-GUARD, #1022): reconcile-cilium-hardening.sh --apply only runs a prepared one-minor Cilium upgrade.
+"""R490 (#1023, D-1023-MINOR-GUARD, #1022): reconcile-cilium-hardening.sh --apply only runs a prepared one-minor Cilium upgrade.
 
 Stub-runs the REAL script under /bin/bash (macOS 3.2) with fake helm/kubectl/findmnt and the real mikefarah yq.
 The helm stub asserts and records its arguments (`list` must carry `-n kube-system -f ^cilium$`; without the
@@ -124,7 +124,7 @@ def run_case(ops_text, chart, values, args):
 def check_behavior(ops_text):
     errs = []
     if shutil.which("yq") is None or not Path("/bin/bash").exists():
-        return ["yq v4 and /bin/bash are required for the R480 behavioural stub-run"]
+        return ["yq v4 and /bin/bash are required for the R490 behavioural stub-run"]
     for label, chart, values, args, expect, msg, compat in CASES:
         proc, upgrades = run_case(ops_text, chart, values, args)
         tag = f"{label} (rc={proc.returncode}, stderr={proc.stderr.strip()[-160:]!r}, upgrades={upgrades})"

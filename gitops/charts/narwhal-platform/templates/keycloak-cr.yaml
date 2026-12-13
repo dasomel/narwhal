@@ -3,7 +3,7 @@
 # DB secret (keycloak-db-secret)은 11-keycloak.sh에서 생성됨
 # 테마(login/admin) ConfigMap은 keycloak-theme.yaml, 소스는 chart의 keycloak-theme/ 디렉터리.
 ---
-apiVersion: k8s.keycloak.org/v2alpha1
+apiVersion: k8s.keycloak.org/v2beta1
 kind: Keycloak
 metadata:
   name: keycloak
@@ -85,7 +85,7 @@ spec:
         # Escape hatch: delete the keycloak-cli volume and mount (kcadm then fails again).
         initContainers:
           - name: keycloak-seed-quarkus
-            image: quay.io/keycloak/keycloak:26.5.7
+            image: quay.io/keycloak/keycloak:26.8.2
             imagePullPolicy: IfNotPresent
             command: ["cp", "-r", "/opt/keycloak/lib/quarkus/.", "/seed/quarkus/"]
             securityContext:
@@ -113,7 +113,7 @@ spec:
           - name: keycloak
             # D-E2-KC-GID (CIS 5.7.3 KSV021): drop root GID 0 (image default from /etc/passwd 1000:0)
             # by pinning runAsGroup 10100 while keeping runAsUser 1000 (KSV020 accepted upstream:
-            # quay.io/keycloak/keycloak:26.5.7 owns /opt/keycloak as 1000:0 g+rwX and re-augments at
+            # quay.io/keycloak/keycloak:26.8.2 owns /opt/keycloak as 1000:0 g+rwX and re-augments at
             # start, so UID > 10000 without GID 0 fails EACCES). Cost: one pod rollout (stateless;
             # state lives in CNPG). Escape hatch: remove runAsGroup to return to image GID 0.
             securityContext:

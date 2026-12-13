@@ -19,7 +19,7 @@
   },
   "pinned": {
     "kubernetes": "1.35.7",
-    "cilium": "1.19.4",
+    "cilium": "1.20.5",
     "csi-driver-nfs": "4.13.2",
     "istio": "1.32.1"
   },
@@ -94,7 +94,7 @@
       },
       "cilium": {
         "source": "https://raw.githubusercontent.com/cilium/cilium/main/README.rst",
-        "checkedAt": "2026-12-08",
+        "checkedAt": "2026-12-13",
         "policy": "The community maintains the last three minor releases (1.18-1.20 at check time); older minors are considered EOL. The README release table's date column is a release date, not an EOL date, so per-minor EOL stays null.",
         "releases": {
           "1.16": {
@@ -110,6 +110,11 @@
             "reason": "older than the last three minors; upstream README: considered EOL (no date published)"
           },
           "1.19": {
+            "status": "supported",
+            "eol": null,
+            "recommendation": "upgrade-to:1.20"
+          },
+          "1.20": {
             "status": "supported",
             "eol": null,
             "recommendation": "stay"

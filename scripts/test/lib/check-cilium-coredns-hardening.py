@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R425: Cilium 1.19.4 workload hardening, bpffs mount, and exact Cilium/CoreDNS acceptances."""
+"""R425: Cilium 1.20.5 workload hardening, bpffs mount, and exact Cilium/CoreDNS acceptances."""
 
 from __future__ import annotations
 
@@ -114,8 +114,8 @@ REASON_KEYS = (
 
 def _find_cilium_chart() -> Path | None:
     candidates = [
-        ROOT / ".review/charts/cilium-1.19.4.tgz",
-        *sorted((ROOT.parent / "narwhal").glob("narwhal-airgap-bundle-*/charts/cilium-1.19.4.tgz")),
+        ROOT / ".review/charts/cilium-1.20.5.tgz",
+        *sorted((ROOT.parent / "narwhal").glob("narwhal-airgap-bundle-*/charts/cilium-1.20.5.tgz")),
     ]
     for p in candidates:
         if p.is_file():
@@ -196,7 +196,7 @@ def _verify_helm_render(cni_text: str) -> list[str]:
 
 def _make_dummy_chart_tgz(dest: Path) -> None:
     with tarfile.open(dest, "w:gz") as tf:
-        data = b"apiVersion: v2\nname: cilium\nversion: 1.19.4\n"
+        data = b"apiVersion: v2\nname: cilium\nversion: 1.20.5\n"
         info = tarfile.TarInfo("cilium/Chart.yaml")
         info.size = len(data)
         tf.addfile(info, io.BytesIO(data))
@@ -230,7 +230,7 @@ def _verify_ops_merge_behavior(ops_text: str, cni_text: str) -> list[str]:
         ops_path.write_text(ops_text, encoding="utf-8")
         ops_path.chmod(0o755)
 
-        chart_tgz = tmp / "cilium-1.19.4.tgz"
+        chart_tgz = tmp / "cilium-1.20.5.tgz"
         _make_dummy_chart_tgz(chart_tgz)
 
         live_yaml = tmp / "live-fixture.yaml"

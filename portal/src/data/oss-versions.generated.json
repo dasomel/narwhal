@@ -34,13 +34,13 @@
     {
       "component": "Cilium",
       "section": "Networking",
-      "version": "1.19.4",
+      "version": "1.20.5",
       "chartVersion": null
     },
     {
       "component": "Cilium CLI",
       "section": "Networking",
-      "version": "0.19.4",
+      "version": "0.20.3",
       "chartVersion": null
     },
     {
@@ -76,13 +76,13 @@
     {
       "component": "Hubble",
       "section": "Networking",
-      "version": "1.19.4",
+      "version": "1.20.5",
       "chartVersion": null
     },
     {
       "component": "Hubble CLI",
       "section": "Networking",
-      "version": "1.19.4",
+      "version": "1.20.5",
       "chartVersion": null
     },
     {

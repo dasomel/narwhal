@@ -196,9 +196,9 @@ def mutation_verify(root):
             (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "velero-plugin-for-aws:v1.14.1", "velero-plugin-for-aws:v9.9.9"),
             (Path("scripts/cluster/08-4-storage.sh"), "velero-plugin-for-aws:v1.14.1", "velero-plugin-for-aws:v9.9.9"),
         ], "Velero plugin app pin mutation")
-        mutate([(Path("scripts/cluster/03-cni-install.sh"), "CILIUM_VERSION:-1.19.4", "CILIUM_VERSION:-9.9.9")], "Cilium source mutation")
+        mutate([(Path("scripts/cluster/03-cni-install.sh"), "CILIUM_VERSION:-1.20.5", "CILIUM_VERSION:-9.9.9")], "Cilium source mutation")
         mutate_in_memory(Path("gitops/charts/narwhal-apps/templates/ztunnel.yaml"), "targetRevision: 1.32.1", "targetRevision: 1.29.0", "single Istio template mutation")
-        mutate([(DOC, "Cilium `v1.19.4`", "Cilium `v0.0.0`")], "doc-side mutation")
+        mutate([(DOC, "Cilium `v1.20.5`", "Cilium `v0.0.0`")], "doc-side mutation")
     finally:
         for relative, original in saved.items():
             (root / relative).write_bytes(original)

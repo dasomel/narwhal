@@ -178,7 +178,7 @@ describe("exact acceptance (D-P2-1/2/3)", () => {
   it("accepts verified host integration and bootstrap defaults without extending to lookalikes", () => {
     expect(matchConfigAuditException("istio-system", "DaemonSet", "ztunnel", "KSV005", [])?.reason).toContain("network namespaces")
     expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV017", [])).toBeNull()
-    expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV024", [])?.owner).toContain("1.19.4")
+    expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV024", [])?.owner).toContain("1.20.5")
     expect(matchConfigAuditException("kube-system", "DaemonSet", "cilium", "KSV014", [])?.ruleId).toBe("configAudit:kube-system:DaemonSet:cilium:ksv014-chart")
     expect(matchRbacException("system:controller:deployment-controller", "KSV048", "", "ClusterRole")?.reason).toContain("reconciled by kube-apiserver")
     expect(matchRbacException("system:controller:deployment-controller-evil", "KSV048", "", "ClusterRole")).toBeNull()

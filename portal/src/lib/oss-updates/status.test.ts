@@ -102,7 +102,7 @@ function emptyUnavailableInventory(): OssClusterInventory {
 
 function liveClusterInventoryFixture(): OssClusterInventory {
   const deployments: OssWorkloadSpecItem[] = [
-    wl("kube-system", "cilium-operator", [["cilium-operator", "quay.io/cilium/operator-generic:v1.19.4"]]),
+    wl("kube-system", "cilium-operator", [["cilium-operator", "quay.io/cilium/operator-generic:v1.20.5"]]),
     wl("kube-system", "csi-nfs-controller", [
       ["csi-provisioner", "registry.k8s.io/sig-storage/csi-provisioner:v6.1.0"],
       ["csi-resizer", "registry.k8s.io/sig-storage/csi-resizer:v2.0.0"],
@@ -131,7 +131,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   ]
   const replicasets: OssReplicaSetItem[] = deployments.map((d) => rs(d.namespace, `${d.name}-rs`, d.name, d.uid))
   const daemonsets: OssWorkloadSpecItem[] = [
-    wl("kube-system", "cilium", [["cilium-agent", "quay.io/cilium/cilium:v1.19.4"]]),
+    wl("kube-system", "cilium", [["cilium-agent", "quay.io/cilium/cilium:v1.20.5"]]),
     wl("kube-system", "cilium-envoy", [["cilium-envoy", "quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496"]]),
     wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.1"]]),
     wl("istio-system", "istio-cni-node", [["install-cni", "docker.io/istio/install-cni:1.32.1-distroless"]]),
@@ -385,7 +385,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("Cilium")).toMatchObject({
-      running: { version: "1.19.4", rawTag: "v1.19.4", source: "ds/kube-system/cilium (cilium-agent)" },
+      running: { version: "1.20.5", rawTag: "v1.20.5", source: "ds/kube-system/cilium (cilium-agent)" },
       drift: "in-sync",
       cves: null,
       cveReason: "no-scan-for-running",
@@ -405,9 +405,9 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       {
         label: "cilium-operator",
         source: "deploy/kube-system/cilium-operator (cilium-operator)",
-        rawTag: "v1.19.4",
-        version: "1.19.4",
-        imageTags: ["1.19.4"],
+        rawTag: "v1.20.5",
+        version: "1.20.5",
+        imageTags: ["1.20.5"],
         reason: null,
         reasonDetail: null,
         cves: null,

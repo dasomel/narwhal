@@ -6,7 +6,7 @@ matches the documented Istio ambient and Cilium coexistence requirements. Pinned
 
 ## Compatibility profile
 
-Versions come from `VERSIONS.md`: Cilium v1.19.4 (Hubble v1.19.4), Istio v1.32.1 (istiod, ztunnel and istio-cni
+Versions come from `VERSIONS.md`: Cilium v1.20.5 (Hubble v1.20.5), Istio v1.32.1 (istiod, ztunnel and istio-cni
 all 1.32.1, profile `ambient`).
 
 | Setting | Value | Why | Set in |

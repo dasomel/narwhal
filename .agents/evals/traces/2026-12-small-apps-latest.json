@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-small-apps-latest-20261214",
+  "task": "Bring the small OSS components to their latest version: SeaweedFS 4.34 -> 4.57, nfs-quota-agent v0.5.0 -> v0.6.0, metrics-server v0.8.1 -> v0.9.1, skopeo v1.22.2 -> v1.25.1 (trivy-db-refresh), Helm v4.2.1 -> v4.3.3 (VERSIONS.md, pins, airgap images/digests/checksums, compatibility matrix, portal catalog data and live-facts fixture, mutation fixtures).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-small-apps-latest.json",
+      ".github/workflows/lint.yml",
+      "README.md",
+      "README-ko.md",
+      "VERSIONS.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/common/**",
+      "scripts/test/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Five version bumps, one commit each, across pins, VERSIONS.md, airgap images/digests/binary checksums, compatibility matrix, portal oss-versions data and the status.test.ts live-facts fixture, and the static checks that hard-code versions. Left untouched: the live cluster, other components, the kubernetes-dashboard vendored metrics-server subchart, and the R445 cooling-gate allowlist. Scope is static only: the live trial on the single-node cluster is pending and not claimed."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "quay.io/skopeo/stable has no v1.25.2 image (newest tag v1.25.1, v1.25.2 is a git tag that only bumps x/sys), so the trivy-db-refresh CronJob pins v1.25.1 by tag and index digest instead of the requested v1.25.2."
+    },
+    {
+      "id": "e3",
+      "type": "observation",
+      "summary": "scripts/ci/check-ci-tool-cooling.py (R445) rejects Helm v4.3.3 until 2026-12-14T22:37Z (7 days after the 2026-12-06 release); no exception was added to COOLING_EXCEPTIONS, so the pull request gate is expected to pass only after that time."
+    },
+    {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "After pinning skopeo v1.25.1 the trivy-db-refresh mutation harness failed: python3 scripts/test/lib/check-trivy-db-auto-refresh.py --mutation-verify -> AssertionError: mutation target missing: image unpinned, because the 'image unpinned' and 'digest table out of step' mutations hard-coded the old v1.22.2 digest and tag."
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "Pointed both mutation fixtures at the new v1.25.1 digest and tag; the mutations still replace the real pin with an empty or wrong value, so nothing was weakened."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks on the merged tree (origin/main merged in, conflicts in the compatibility matrix resolved by hand).",
+      "evidence": [
+        "test:make validate -> rc=0",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc=0",
+        "test:check-compatibility-matrix.py --mutation-verify and check-compatibility-pins.py --mutation-verify -> rc=0 each",
+        "test:check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py -> rc=0 each",
+        "test:analyze-upgrade-impact.py --mutation-verify -> rc=0; python3 -m pytest scripts/airgap/tests -> rc=0",
+        "test:41 checks under scripts/test/lib and scripts/ci that grep seaweedfs, nfs-quota, metrics-server, skopeo, trivy-db-refresh or helm pins -> all rc=0 (check-trivy-db-auto-refresh.py --mutation-verify: 46 mutations rejected)",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0; node portal/scripts/gen-oss-versions.mjs --check -> rc=0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Portal unit suite and typecheck after updating the live-facts fixture in status.test.ts (metrics-server v0.9.1, SeaweedFS 4.57).",
+      "evidence": [
+        "test:pnpm test (portal) -> 239 files, 4199 passed, 1 todo, rc=0",
+        "test:pnpm typecheck (portal) -> rc=0"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not verified: any live behaviour. The nfs-quota-agent v0.6.0 rollout on the NFS node, the metrics-server v0.9.1 APIService and the 04-addons.sh patch against the new manifest, the SeaweedFS 4.57 volume server on the labelled worker, the skopeo v1.25.1 CronJob run against Harbor, the offline helm template of the full chart set under Helm v4.3.3, and Kubernetes 1.36/1.37 for every component (upstream states no 1.36/1.37 matrix except Helm n-3 policy and metrics-server 0.9.x 1.34+). Live trial pending."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "The five static version bumps are consistent across pins, digests, checksums, docs, portal data and fixtures, and the targeted static checks and the portal suite pass (e4, e5). Live trial pending; the skopeo target is v1.25.1 (e2) and the CI Helm pin waits for the cooling window (e3)."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static scope only; live trial on the single-node cluster pending."
+    }
+  ]
+}

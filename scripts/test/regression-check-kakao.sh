@@ -3238,10 +3238,10 @@ assert re.search(r"ARGOCD_TOKEN 없이 완료[^\n]*\n\s*exit 3\b", b), "13-2 mus
 code = [l for l in b.splitlines() if not l.lstrip().startswith("#")]
 assert sum(1 for l in code if re.search(r"\bexit 3\b", l)) == 1, "exit 3 must appear exactly once in non-comment 13-2 code"
 '
-  # 2026-10-28 (D-FALCO-045): Falco 0.45.1 (chart 9.2.1) re-enabled on every provider. Every failure mode
+  # 2026-10-28 (D-FALCO-045): Falco 0.45.2 (chart 9.2.2) re-enabled on every provider. Every failure mode
   # found while migrating is silent (JSON vs text Loki lines, Capitalized priority label, removed
   # collectors keys ignored by the chart, falcoctl pulling from ghcr.io), so each one is pinned here.
-  check R291 "Falco 0.45.1 / chart 9.2.1: Application rendered (no if-false guard), tags agree across falco.yaml, images.txt and image-digests.tsv, modern_ebpf, falcoctl/k8smeta/web UI off and every declared image mirrored, CRI-only container engine, JSON Loki lines + source:falco Alertmanager posted to /api/v2/alerts (v1 is 410 Gone on Alertmanager >= 0.27), portal Loki selector and output_fields keys match falcosidekick/Falco and the security page shows the Runtime Events tab on every node OS, security-system excluded from the Enforce privileged policy, no bootstrap rm on 26.04, the appended API-server exception for 8 exact (namespace, image) pairs with the priority floor unchanged; 69 mutations caught (D-FALCO-045, D-FALCO-SIDEKICK, D-FALCO-NOISE)" \
+  check R291 "Falco 0.45.2 / chart 9.2.2: Application rendered (no if-false guard), tags agree across falco.yaml, images.txt and image-digests.tsv, modern_ebpf, falcoctl/k8smeta/web UI off and every declared image mirrored, CRI-only container engine, JSON Loki lines + source:falco Alertmanager posted to /api/v2/alerts (v1 is 410 Gone on Alertmanager >= 0.27), portal Loki selector and output_fields keys match falcosidekick/Falco and the security page shows the Runtime Events tab on every node OS, security-system excluded from the Enforce privileged policy, no bootstrap rm on 26.04, the appended API-server exception for 8 exact (namespace, image) pairs with the priority floor unchanged; 69 mutations caught (D-FALCO-045, D-FALCO-SIDEKICK, D-FALCO-NOISE)" \
     python3 scripts/test/lib/check-falco.py --mutation-verify
   # 2026-10-27 (#491): since #478, 11-3 fails closed on an empty client-secret read; as a
   # non-critical step that failure only warned and later steps consumed empty Secrets.
@@ -3648,8 +3648,8 @@ PYEOF'
   # 2026-11-24: KISA-NET-01 namespace-level ingress default-deny for iam, storage, and monitoring (and KISA-TLS-01 monitoring-permissive compensation)
   check R398 "KISA-NET-01: namespace ingress default-deny + required caller matrix for iam, storage, and monitoring (wave 2), per-rule CNP webhook ports, zero repo/script allow-alls + Keycloak CR spec.networkPolicy.enabled=false, HBONE 15008, R244 monitoring-permissive removed, devtools untouched; 29 mutations caught" \
     python3 scripts/test/lib/check-kisa-ingress-default-deny.py --mutation-verify
-  # 2026-11-25: Phase 2 trivy-operator 0.36.1 (chart 0.38.1) pass-record generation + CCR reportType summary
-  check R404 "trivy-operator 0.36.1 (chart 0.38.1) sets string reportRecordFailedChecksOnly 'false', switches all ClusterComplianceReports (CIS/NSA/PSS/KISA) to reportType summary (D-CCR-SUMMARY), and syncs trivy/airgap/SBOM/version pins; 12 mutations caught" \
+  # 2026-11-25: Phase 2 trivy-operator 0.37.0 (chart 0.39.0) pass-record generation + CCR reportType summary
+  check R404 "trivy-operator 0.37.0 (chart 0.39.0) sets string reportRecordFailedChecksOnly 'false', switches all ClusterComplianceReports (CIS/NSA/PSS/KISA) to reportType summary (D-CCR-SUMMARY), and syncs trivy/airgap/SBOM/version pins; 12 mutations caught" \
     python3 scripts/test/lib/check-trivy-pass-records.py --mutation-verify
   # 2026-11-25: pod-security Batch A (CIS KSV020/021/030/104) for cert-manager, MetalLB controller, trivy-server and istiod
   check R405 "Pod-security Batch A: cert-manager (3 pods) runAsUser/runAsGroup 65532, MetalLB controller + trivy-server runAsGroup 65534 with seccomp kept, istiod top-level seccompProfile RuntimeDefault; GitOps and bootstrap identical and the istiod install consumes its values file, trivy-server builtInServerRegistryInsecure true with Harbor-only DB registries and a config-rev roll annotation; 22 mutations caught" \
@@ -3689,7 +3689,7 @@ PYEOF'
   check R418 "Monitoring RBAC secrets access removed (CIS 5.1.2 KSV041): loki-clusterrole and prometheus-stack-grafana-clusterrole narrowed to configmaps with sidecar RESOURCE=configmap, prometheus-stack-kube-state-metrics drops the secrets collector across GitOps and 08-2-monitoring.sh; 23 mutations caught (D-LOKI-RBAC, D-GRAFANA-RBAC, D-KSM-RBAC)" \
     python3 scripts/test/lib/check-rbac-monitoring-secrets.py --mutation-verify
   # 2026-11-26 (D-FALCO-LEAST-PRIV): Falco modern_ebpf switches from privileged=true to leastPrivileged=true with explicit 4 capabilities, RuntimeDefault seccomp, allowPrivilegeEscalation=false, and narrowed CIS acceptance
-  check R421 "Falco least-privileged modern_ebpf (D-FALCO-LEAST-PRIV): leastPrivileged=true, pod RuntimeDefault seccomp, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL + add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], offline chart 9.2.1 render (AppArmor unconfined annotation + mounts), and narrowed Config Audit acceptance (KSV001/KSV003/KSV017 removed, KSV002/KSV022 accepted with preserved+appended reason); 21 mutations caught" \
+  check R421 "Falco least-privileged modern_ebpf (D-FALCO-LEAST-PRIV): leastPrivileged=true, pod RuntimeDefault seccomp, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL + add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], offline chart 9.2.2 render (AppArmor unconfined annotation + mounts), and narrowed Config Audit acceptance (KSV001/KSV003/KSV017 removed, KSV002/KSV022 accepted with preserved+appended reason); 21 mutations caught" \
     python3 scripts/test/lib/check-falco-least-privileged.py --mutation-verify
   # 2026-11-27 (D-ERL): CIS 1.2.10 / AVD-KCV-0010 EventRateLimit admission plugin, config staging, and existing-cluster rollout
   check R422 "EventRateLimit API server admission (CIS 1.2.10 / AVD-KCV-0010, D-ERL)" \
@@ -3868,6 +3868,14 @@ PYEOF'
   # R485 (D-KC-INIT-PARITY): the in-place-upgrade init-image parity guard in 11-keycloak.sh behaves (no CR, same image, other image, bypass, API error) and runs after the CRD applies, before the operator manifest.
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
+
+  # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
+  check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-block-audit.py --mutation-verify
+
+  # R491 (D-vparquet2, D-ballast): Tempo 3.2.2/3.1.2 values migration (no 2.x keys, GOMEMLIMIT below the limit, OTLP/HTTP off) with GitOps/bootstrap/images/digests/VERSIONS parity, the upgrade runbook and the R490 wiring.
+  check R491 "Tempo 3.x values migration: chart 3.2.2 / tag 3.1.2 identical in tempo.yaml, 08-2, images.txt, image-digests.tsv and VERSIONS.md; memBallastSizeMbs/ingester/compactor gone; GOMEMLIMIT < limit; OTLP/HTTP disabled; upgrade runbook and R490 wired; offline helm render when the chart exists; 16 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-3-values.py --mutation-verify
 }
 
 #=========================================

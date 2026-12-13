@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-security-scanners-latest-20261213",
+  "task": "Owner goal 2026-12-13: security scanner bundle to latest, no cooling. trivy-operator 0.36.1 -> 0.37.0 (chart 0.39.0) with Trivy 0.76.1 -> 0.77.0; kube-bench v0.16.0 -> v0.17.0; Falco 0.45.1 -> 0.45.2 (chart 9.2.2) with Falcosidekick 2.35.0 -> 2.35.1. One commit per component. Static checks plus a live rollout on the local single-node cluster; the Trivy 0.77.0 scan itself was not observed.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-security-scanners-latest.json",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/falco.yaml",
+      "gitops/charts/narwhal-apps/templates/trivy-operator.yaml",
+      "gitops/resources/cis-benchmark.yaml",
+      "gitops/resources/kisa-compliance.yaml",
+      "gitops/resources/pss-compliance.yaml",
+      "portal/scripts/gen-trivy-check-catalogue.mjs",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/data/trivy-check-catalogue.generated.json",
+      "portal/src/data/trivy-check-catalogue.generated.sha256.json",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/01-generate-image-list.sh",
+      "scripts/airgap/README.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/verify-security-db-bundle.py",
+      "scripts/airgap/security-db.txt",
+      "scripts/airgap/tests/test_security_db_bundle.py",
+      "scripts/ops/cis-benchmark-recorder.sh",
+      "scripts/ops/render-cis-benchmark.py",
+      "scripts/test/lib/check-cis-benchmark.py",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "scripts/test/lib/check-falco-least-privileged.py",
+      "scripts/test/lib/check-falco.py",
+      "scripts/test/lib/check-round4-compliance-hardening.py",
+      "scripts/test/lib/check-security-db-promotion-verification.py",
+      "scripts/test/lib/check-trivy-pass-records.py",
+      "scripts/test/lib/test-cis-benchmark-record.py",
+      "scripts/test/lib/test-cis-benchmark-recorder.py",
+      "scripts/test/regression-check-kakao.sh",
+      "scripts/verify/security-db-bundle-check.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pins, digests (crane digest, amd64+arm64 indexes), VERSIONS.md, compat matrix, airgap inventories, portal oss-versions and Trivy check catalogue regenerated with their generators, R388/R404/R291/R401/R421 checks and their mutation fixtures moved to the new versions. Deliberately left alone: cis-1.23 benchmark selection, node-collector 0.3.1, trivy-checks:1 mirror, falco customRules, CHANGELOG/lessons-log history, live cluster, bastion mirror, portal runtime code."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm template old vs new with the repo values: trivy-operator 0.38.1 -> 0.39.0 differs only in chart/app version labels, trivy.tag 0.77.0, operator and trivy images, checksum/config; chart specs/*.yaml differ only in version labels (PSS raw sha256 re-pinned in R388). falco 9.2.1 -> 9.2.2 differs only in labels and checksum annotations with the repo pins. kube-bench cfg/cis-1.23 is unchanged between v0.16.0 and v0.17.0; v0.17.0 maps K8s 1.34/1.35 to the new cis-2.0 and adds no 1.36/1.37 mapping. Falco 0.45.1 and 0.45.2 images carry byte-identical /etc/falco (diff -r of arm64 export); falcosidekick 2.35.0 -> 2.35.1 does not touch outputs/loki.go, outputs/alertmanager.go, types/, config.go, handlers.go or main.go."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static offline verification only: make validate, check-version-consistency.sh, gen-oss-versions.mjs --check, gen-trivy-check-catalogue.mjs --check, check-compatibility-matrix/pins --mutation-verify, check-license-policy, check-chart-upstream-sources, check-portal-oss-updates-truth, analyze-upgrade-impact --mutation-verify, pytest scripts/airgap/tests, and the R-checks that grep trivy, kube-bench or falco. Not covered: live cluster rollout, scan Job completion, Falco events to Loki/Alertmanager, falco -V on 0.45.2, bastion mirror, make lint and full make test.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-trivy-pass-records.py --mutation-verify -> PASS (12 mutations rejected)",
+        "test:python3 scripts/test/lib/check-compliance-scan-coverage.py --mutation-verify -> PASS (40 mutations rejected)",
+        "test:python3 scripts/test/lib/check-portal-check-catalogue.py --mutation-verify -> PASS",
+        "test:python3 scripts/test/lib/check-cis-benchmark.py --mutation-verify -> PASS (34 mutations rejected)",
+        "test:python3 scripts/test/lib/check-falco.py --mutation-verify -> OK 69 mutations caught",
+        "test:python3 scripts/test/lib/check-falco-least-privileged.py --mutation-verify -> PASS (21 mutations rejected, falco-9.2.2.tgz rendered)",
+        "test:python3 -m pytest scripts/airgap/tests -q -> 209 passed",
+        "test:make validate && bash scripts/ci/check-version-consistency.sh -> passed"
+      ]
+    },
+    {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "Inferred from the fixture, not run red: the portal status.test.ts live-facts fixture still modelled Falco 0.45.1 / chart 9.2.1 and Falcosidekick 2.35.0 (running images, Argo targetRevision, trivy rows) against the new declared 0.45.2 / 9.2.2 / 2.35.1, so the OSS update status would report drift."
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "Updated the status.test.ts fixture to Falco 0.45.2, chart 9.2.2 and Falcosidekick 2.35.1, which the live cluster runs (measured 2026-12-13). The deliberately different 'newer tag' values in the mixed-rollout and no-report cases moved from 0.45.2 to 0.45.3 so they keep their meaning. No assertion was weakened."
+    },
+    {
+      "id": "e3b",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Portal unit suite and typecheck after updating the status.test.ts live-facts fixture (falco 0.45.2 / chart 9.2.2, falcosidekick 2.35.1) and merging origin/main.",
+      "evidence": [
+        "test:pnpm test (portal) -> 239 files, 4199 passed, 1 todo, rc=0",
+        "test:pnpm typecheck (portal) -> rc=0"
+      ]
+    },
+    {
+      "id": "e3c",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13): trivy-operator, falco, falcosidekick and kube-bench rollout.",
+      "evidence": [
+        "runtime:charts trivy-operator 0.39.0 and falco 9.2.2 were published to Gitea; falco.yaml, trivy-operator.yaml, kisa-compliance.yaml and pss-compliance.yaml were pushed with the branch content; Gitea's node-rendered cis-benchmark.yaml got only the kube-bench pin, toolVersion and version-check edits",
+        "runtime:all 5 apps were Synced/Healthy in about 1 minute; running images trivy-operator 0.37.0, trivy-server 0.77.0, falco 0.45.2 (log 'Loaded event sources: syscall'), falcosidekick 2.35.1 (Loki 'POST OK (204)' lines)",
+        "runtime:a manual CIS job created from the cronjob ran image kube-bench:v0.17.0@sha256:6ec44f70...; the recorder wrote status complete, toolVersion 0.17.0, totals pass 78 / fail 3 / warn 44 / info 0, so the version guard passed"
+      ]
+    },
+    {
+      "id": "e3d",
+      "type": "observation",
+      "summary": "Trivy 0.77.0 scans were NOT verified. After deleting a VulnerabilityReport no new scan pod ran within the observation window, and the existing reports still show scanner 0.76.1. Also not verified: falco -V rule validation on 0.45.2, Alertmanager delivery of a Critical test event, the airgap mirror of the new digests, and full make test on the final tree."
+    },
+    {
+      "id": "e4",
+      "type": "completion_claim",
+      "summary": "Scoped claim only: static upgrade of trivy-operator 0.37.0 / Trivy 0.77.0 pins, kube-bench v0.17.0 and Falco 0.45.2 / Falcosidekick 2.35.1 is verified by the targeted checks (e3), portal unit suite (e3b) and the live rollout (e3c). NOT claimed: a Trivy 0.77.0 scan was observed, falco -V on 0.45.2, Alertmanager delivery, airgap mirror, full make test (e3d)."
+    },
+    {
+      "id": "e5",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope; the unverified items in e3d are explicitly outside this claim and remain follow-ups: observe a Trivy 0.77.0 scan, falco -V on 0.45.2, Alertmanager delivery of a Critical event, bastion mirror, full make test on the final tree."
+    }
+  ]
+}

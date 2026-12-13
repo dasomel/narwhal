@@ -166,7 +166,7 @@
     {
       "component": "kube-bench",
       "section": "Security",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "chartVersion": null
     },
     {
@@ -184,25 +184,25 @@
     {
       "component": "trivy-operator",
       "section": "Security",
-      "version": "0.36.1",
-      "chartVersion": "0.38.1"
+      "version": "0.37.0",
+      "chartVersion": "0.39.0"
     },
     {
       "component": "Trivy",
       "section": "Security",
-      "version": "0.76.1",
+      "version": "0.77.0",
       "chartVersion": null
     },
     {
       "component": "Falco",
       "section": "Security",
-      "version": "0.45.1",
-      "chartVersion": "9.2.1"
+      "version": "0.45.2",
+      "chartVersion": "9.2.2"
     },
     {
       "component": "Falcosidekick",
       "section": "Security",
-      "version": "2.35.0",
+      "version": "2.35.1",
       "chartVersion": "0.14.1"
     },
     {
@@ -232,8 +232,8 @@
     {
       "component": "Loki",
       "section": "Observability",
-      "version": "3.7.3",
-      "chartVersion": "18.4.0"
+      "version": "3.7.11",
+      "chartVersion": "22.0.1"
     },
     {
       "component": "Grafana Alloy (k8s-monitoring)",
@@ -244,8 +244,8 @@
     {
       "component": "Tempo",
       "section": "Observability",
-      "version": "2.9.0",
-      "chartVersion": "2.2.3"
+      "version": "3.1.2",
+      "chartVersion": "3.2.2"
     },
     {
       "component": "Gitea",

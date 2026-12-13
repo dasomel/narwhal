@@ -49,7 +49,7 @@ def check(docs, app, bootstrap, recorder):
     begin, bench = pod['initContainers']
     assert begin['name'] == 'record-start' and begin['args'] == ['begin']
     assert bench['name'] == 'kube-bench'
-    assert bench['image'] == 'docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679'
+    assert bench['image'] == 'docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea'
     command = bench['command'][2]
     assert '--benchmark cis-1.23' in command and '--json > /work/raw.json' in command
     affinity = pod['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']['nodeSelectorTerms']
@@ -93,7 +93,7 @@ def check(docs, app, bootstrap, recorder):
                  for e in container['env'])
     assert all(e['key'] != 'node-role.kubernetes.io/master' for t in terms for e in t['matchExpressions'])
   assert '/work/meta.json' not in recorder and '/work/record.json' not in recorder
-  assert '"$(cat /work/version 2>/dev/null || echo missing)" != v0.16.0' in recorder
+  assert '"$(cat /work/version 2>/dev/null || echo missing)" != v0.17.0' in recorder
   assert '/tmp/run-meta.json' in recorder and 'scanner version mismatch' in recorder
   assert 'status:"error",reason:"scan not completed"' in recorder
   assert 'status:"error",reason:"scanner failed, invalid output or record too large"' in recorder
@@ -222,7 +222,7 @@ def main():
     mutate_doc('Role', lambda r: r['rules'][0].pop('resourceNames'))
     mutate_doc('ServiceAccount', lambda s: s.update(automountServiceAccountToken=True))
     mutate_pod(lambda p: p.update(automountServiceAccountToken=True))
-    mutate_pod(lambda p: p['initContainers'][1].update(image='docker.io/aquasec/kube-bench:v0.16.0'))
+    mutate_pod(lambda p: p['initContainers'][1].update(image='docker.io/aquasec/kube-bench:v0.17.0'))
     mutate_pod(lambda p: p['containers'][0].update(image='docker.io/alpine/k8s:1.31.4'))
     mutate_pod(lambda p: p['initContainers'][1]['command'].__setitem__(2, 'kube-bench run --json'))
     mutate_pod(lambda p: p['initContainers'][1]['securityContext']['capabilities'].update(add=['SYS_ADMIN']))

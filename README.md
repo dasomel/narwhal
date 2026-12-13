@@ -215,7 +215,7 @@ a reader trusts is whichever they hit first.
 | Prometheus Stack | v0.91.x | Monitoring (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | Log aggregation |
 | Grafana Alloy | v1.17.x | Log collector (replaces Promtail; Promtail reached EOL 2026-03-02) |
-| Tempo | 2.9.x | Distributed tracing |
+| Tempo | 3.1.x | Distributed tracing |
 | Harbor | v2.15.x | Container registry. Upstream source rebuilt for ARM64 as `ghcr.io/dasomel/goharbor` — a rebuild, not a fork; no source changes |
 | OpenBao | v2.5.x | Secret management |
 | Kyverno | v1.18.x | Policy engine |

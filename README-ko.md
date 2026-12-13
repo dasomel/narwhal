@@ -195,7 +195,7 @@ vagrant destroy -f
 | Prometheus Stack | v0.91.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | 로그 집계 |
 | Grafana Alloy | v1.17.x | 로그 수집기 (Promtail 대체; Promtail은 2026-03-02 EOL) |
-| Tempo | 2.9.x | 분산 트레이싱 |
+| Tempo | 3.1.x | 분산 트레이싱 |
 | Harbor | v2.15.x | 컨테이너 레지스트리. 업스트림 소스를 ARM64용으로 재빌드한 `ghcr.io/dasomel/goharbor` — 포크가 아니라 재빌드이며 소스 수정 없음 |
 | OpenBao | v2.5.x | 시크릿 관리 |
 | Kyverno | v1.18.x | 정책 엔진 |

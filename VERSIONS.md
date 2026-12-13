@@ -74,13 +74,13 @@ Components and versions used in this project.
 |-----------|---------|-------------|
 | cert-manager | v1.21.3 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports Kubernetes 1.33-1.36, no 1.37 statement) |
 | OpenBao | v2.7.3 (chart 0.30.8) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true (since 2.5.0). Chart 0.30.8 injector image vault-k8s 1.7.6 |
-| kube-bench | v0.16.0 | Explicit `cis-1.23` benchmark (automatic K8s mapping differs); upstream Docker Hub multi-arch image measured by orchestrator 2026-11-24. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
+| kube-bench | v0.17.0 | Explicit `cis-1.23` benchmark kept (automatic K8s mapping differs; v0.17.0 maps K8s 1.34/1.35 to the new `cis-2.0`, nothing for 1.36/1.37, and left `cis-1.23` unchanged); upstream Docker Hub multi-arch image (amd64+arm64) digest measured 2026-12-13. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |
 | Kyverno | v1.20.0 (chart 3.10.0) | Policy management (CVE-2026-4789 / -41323 fixed). 1.20 no longer executes the legacy `kyverno.io` ClusterPolicy/Policy/CleanupPolicy/PolicyException (the repo ships `policies.kyverno.io/v1` CEL policies, D-KYV-CEL); the chart blocks install/upgrade while legacy policy objects exist. Upstream tests Kubernetes v1.34-v1.37 (kyverno.io/docs/installation/releases) |
-| trivy-operator | 0.36.1 (chart 0.38.1) | Kubernetes vulnerability, config-audit, RBAC, and infra scanner (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports; ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY) |
-| Trivy | 0.76.1 | Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`, `node-collector:0.3.1`, embedded `trivy-checks`) |
-| Falco | v0.45.1 (chart 9.2.1) | Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045; was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.1` pinned in `falco.yaml`; the rules (falco-rules 5.2.0) and `container` plugin 0.7.5 are baked into the image and falcoctl is off (airgap), so rule updates arrive with an image bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel 7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`) |
-| Falcosidekick | 2.35.0 (subchart 0.14.1 of the falco chart) | Falco events → Loki (`format: json`, read by the portal) and Alertmanager (`endpoint: /api/v2/alerts`: the chart's default `/api/v1/alerts` gets 410 Gone from Alertmanager >= 0.27, ours is v0.33.0, so every Critical alert would be dropped). Image `docker.io/falcosecurity/falcosidekick:2.35.0` is pinned in `falco.yaml` over the subchart's 2.32.0 default (D-FALCO-SIDEKICK): 2.32.0 predates the vulnerable Go-module fix (falcosecurity/falcosidekick#1366, in 2.34.0) and the multi-output race fix (falcosecurity/falcosidekick#1390, in 2.35.0); trivy 2026-10-28 CRITICAL/HIGH 9/80 → 3/19 (the 3 left are in amqp091-go, whose RabbitMQ output is unused). 2.35.1 (2026-10-26, 0/1) is still inside the 7-day cooling window until 2026-11-02. The subchart's Chart.yaml still says appVersion 2.31.1 |
+| trivy-operator | 0.37.0 (chart 0.39.0) | Kubernetes vulnerability, config-audit, RBAC, and infra scanner (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports; ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY) |
+| Trivy | 0.77.0 | Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`, `node-collector:0.3.1`, embedded `trivy-checks`) |
+| Falco | v0.45.2 (chart 9.2.2) | Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045; was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.2` pinned in `falco.yaml`; the rules (falco-rules 5.2.0, byte-identical to 0.45.1) and `container` plugin 0.7.6 are baked into the image and falcoctl is off (airgap), so rule updates arrive with an image bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel 7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`) |
+| Falcosidekick | 2.35.1 (subchart 0.14.1 of the falco chart) | Falco events → Loki (`format: json`, read by the portal) and Alertmanager (`endpoint: /api/v2/alerts`: the chart's default `/api/v1/alerts` gets 410 Gone from Alertmanager >= 0.27, ours is v0.33.0, so every Critical alert would be dropped). Image `docker.io/falcosecurity/falcosidekick:2.35.1` is pinned in `falco.yaml` over the subchart's 2.32.0 default (D-FALCO-SIDEKICK): 2.32.0 predates the vulnerable Go-module fix (falcosecurity/falcosidekick#1366, in 2.34.0) and the multi-output race fix (falcosecurity/falcosidekick#1390, in 2.35.0); trivy 2026-10-28 CRITICAL/HIGH 9/80 → 3/19 (the 3 left are in amqp091-go, whose RabbitMQ output is unused). 2.35.1 (2026-10-26, 0/1; touches only the CA trust bundle, OTLP and syslog, not the Loki/Alertmanager outputs) replaced 2.35.0 on 2026-12-13; live trial pending. The subchart's Chart.yaml still says appVersion 2.31.1 |
 
 ## Backup
 
@@ -98,9 +98,9 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 |-----------|---------|-------------|
 | Prometheus | chart 86.2.3 | Metrics collection (kube-prometheus-stack); SSA for CRDs |
 | Grafana | 12.x (bundled with prometheus-stack) | Visualization / Dashboard (major bump — review dashboards/auth) |
-| Loki | v3.7.3 (chart 18.4.0, grafana-community) | Log aggregation. In-place `helm upgrade` from grafana/loki — no data migration needed, S3/TSDB storage read as-is |
+| Loki | v3.7.11 (chart 22.0.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
 | Grafana Alloy (k8s-monitoring) | chart 4.2.0 / alloy-operator 0.5.11 / Alloy app v1.17.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
-| Tempo | v2.9.0 (chart 2.2.3, grafana-community) | Distributed tracing. Chart source moved; app version pinned at 2.9.0 pending a live vParquet2 block audit before allowing the chart's default 2.10.7 |
+| Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 
 ## Git / GitOps
 
@@ -210,6 +210,19 @@ notice). Loki: in-place `helm upgrade` to chart 18.4.0 (app v3.7.3), `deployment
 chart 2.2.3, but `image.tag` pinned to 2.9.0 pending a live vParquet2 block audit before allowing
 the chart's default app v2.10.7 (2.10 removes vParquet2 read support entirely, with no
 auto-migration for any block that used it).
+
+2026-12-14: Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11). Chart majors 19-22 change
+headless-Service labels (19), drop the MinIO subchart and make the values schema reject unknown
+top-level keys (20), flip `rollout_operator` webhook `failurePolicy` (21, not used here) and trim
+gateway routes (22, gateway disabled here); none touch the Narwhal values, and `helm template`
+old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar image (2.8.1 -> 2.14.3).
+
+2026-12-14: Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2, crossing 2.10 and 3.0/3.1). Values migrated:
+`tempo.tag` 3.1.2 (explicit), `tempo.memBallastSizeMbs` removed (flag dropped in 3.0, GOMEMLIMIT kept);
+the chart now renders `backend_scheduler`/`backend_worker` (24h retention, same as before) instead of
+`compactor`/`ingester`, and adds `Service/tempo-headless`. Tempo 2.10+ cannot read vParquet2 and 3.x has no
+migration: the audit and rollout are in docs/runbooks/tempo-3-upgrade.md. 3.1 writes vParquet5 (2.9 cannot read
+it), so rollback after the switch loses what 3.x wrote.
 
 ## Version Update Policy
 

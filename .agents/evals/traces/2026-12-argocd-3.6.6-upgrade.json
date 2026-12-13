@@ -40,7 +40,7 @@
       "evidence": [
         "runtime:each step staged the sha256-verified upstream install.yaml (3.5.12: 9997fa31..., 3.6.6: 5c6cc5d6..., matching binary-checksums.tsv) into the airgap bundle manifests dir; the guest saw the branch commit via the shared folder; scripts/cluster/13-argocd.sh ran on master-1 with rc=0",
         "runtime:after each step all 7 argocd components ran the new image (dex 2.45.1, then 2.46.0; redis stays Valkey 8.1.12)",
-        "runtime:hard refresh of all 61 apps after each step: every app Synced/Healthy, so Helm 4 caused no render drift",
+        "runtime:hard refresh of all 61 apps after each step: after 3.5.12, 61/61 Synced/Healthy, so Helm 4 caused no render drift; after 3.6.6, 60/61 with velero Synced/Degraded, because upstream v3.6.6 newly adds resource_customizations/velero.io/Backup/health.lua (404 in v3.4.4 and v3.5.12) which marks the 3 pre-existing FailedValidation Backups from 2026-11-30 Degraded; cleanup and policy are follow-up #1027",
         "runtime:test-sso.sh PASS, including the ArgoCD Keycloak checks"
       ]
     },

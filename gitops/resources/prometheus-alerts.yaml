@@ -651,7 +651,7 @@ spec:
             description: "마지막 성공이 26시간보다 오래되었습니다. InProgress 정체와 대기 중인 백업을 확인하세요."
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/storage-protection-policy.md#velero-backup-alerts
 
-        # InitSchedule initializes attempts, but not the last-success gauge (v1.18.1).
+        # InitSchedule initializes attempts, but not the last-success gauge (v1.18.1; unchanged in v1.19.0).
         # D-velero-never: missing/zero success gets 26h grace; restart/scrape gaps can
         # reset this pending time. Escape hatch: inspect Backup CRs when telemetry is lost.
         - alert: VeleroBackupNeverSucceeded

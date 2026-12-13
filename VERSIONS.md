@@ -86,9 +86,9 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Velero | v1.18.1 (chart 12.0.3) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl) |
-| velero-plugin-for-aws | v1.14.1 | S3-compatible storage plugin (strict pairing w/ Velero 1.18) |
-| velero-ui | v0.10.1 (chart 0.14.0) | Velero Web UI (otwld/velero-ui, ARM64). **Frozen** — no newer upstream (inactive since 2024-10) |
+| Velero | v1.19.0 (chart 12.2.5) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS) |
+| velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
+| velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
 
 Velero schedule `includedResources` is the generated readable API inventory; new CRDs are excluded until deliberately added. To add a kind, update the API discovery snapshot, regenerate RBAC with `python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml`, then run it with `--check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh` to verify every schedule still matches. Review the new read/write privileges, run the static regressions, and test a backup and restore. Events and coordination Leases remain excluded.
 
@@ -163,7 +163,6 @@ These were intentionally NOT upgraded — each needs dedicated migration work, n
 | Component | Held at | Reason |
 |-----------|---------|--------|
 | APISIX Ingress Controller | 1.8.0 | v2.x major break: etcd-free arch, new CRD schema, annotation overhaul |
-| velero-ui | app v0.10.1 / chart 0.14.0 | no newer upstream release (consider seriohub/vui) |
 
 **Resolved this cycle:** APISIX Dashboard (standalone chart, app 3.0.0 / chart 0.9.0) removed
 2026-07-05 — upstream deprecated it in favor of a console built directly into APISIX itself,

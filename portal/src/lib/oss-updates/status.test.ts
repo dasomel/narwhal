@@ -122,8 +122,8 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
     wl("platform-system", "kyverno-admission-controller", [["kyverno", "reg.kyverno.io/kyverno/kyverno:v1.20.0"]], [["kyverno-pre", "reg.kyverno.io/kyverno/kyvernopre:v1.20.0"]]),
     wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.1"]]),
-    wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.18.1"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.14.1"]]),
-    wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.10.1"]]),
+    wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.19.0"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.15.0"]]),
+    wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.12.0"]]),
     wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:28.4.0-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:28.4.0-rootless"]]),
     wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.6.6"]]),
     wl("devtools", "harbor-core", [["core", "docker.io/goharbor/harbor-core:v2.16.0"]]),
@@ -211,7 +211,7 @@ function liveArgoApps() {
     ["openbao", "0.30.8"],
     ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
-    ["velero", "12.0.3"],
+    ["velero", "12.2.5"],
     ["loki", "22.0.1"],
     ["tempo", "3.2.2"],
     ["harbor", "1.20.0"],
@@ -235,9 +235,9 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("reg.kyverno.io/kyverno/kyverno:v1.20.0", 1, 50, "platform-system"),
     vuln("index.docker.io/falcosecurity/falco:0.45.2", 1, 1, "security-system"),
     vuln("index.docker.io/falcosecurity/falcosidekick:2.35.1", 3, 25, "security-system"),
-    vuln("index.docker.io/velero/velero:v1.18.1", 0, 109, "storage"),
-    vuln("index.docker.io/velero/velero-plugin-for-aws:v1.14.1", 0, 40, "storage"),
-    vuln("index.docker.io/otwld/velero-ui:0.10.1", 11, 126, "storage"),
+    vuln("index.docker.io/velero/velero:v1.19.0", 0, 109, "storage"),
+    vuln("index.docker.io/velero/velero-plugin-for-aws:v1.15.0", 0, 40, "storage"),
+    vuln("index.docker.io/otwld/velero-ui:0.12.0", 11, 126, "storage"),
     vuln("index.docker.io/grafana/loki:3.7.11", 0, 26, "monitoring"),
     vuln("index.docker.io/grafana/tempo:3.1.2", 2, 63, "monitoring"),
     vuln("docker.gitea.com/gitea:28.4.0-rootless", 6, 99, "devtools"),
@@ -448,13 +448,13 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("Velero")).toMatchObject({
-      running: { version: "1.18.1", rawTag: "v1.18.1", chartVersion: "12.0.3", source: "deploy/storage/velero (velero)" },
+      running: { version: "1.19.0", rawTag: "v1.19.0", chartVersion: "12.2.5", source: "deploy/storage/velero (velero)" },
       drift: "in-sync",
       cves: { critical: 0, high: 109 },
     })
     expect(byName.get("Velero")!.running.siblings.map((s) => [s.label, s.rawTag, s.cves])).toEqual([
-      ["velero-plugin-for-aws", "v1.14.1", { critical: 0, high: 40 }],
-      ["velero-ui", "0.10.1", { critical: 11, high: 126 }],
+      ["velero-plugin-for-aws", "v1.15.0", { critical: 0, high: 40 }],
+      ["velero-ui", "0.12.0", { critical: 11, high: 126 }],
     ])
 
     expect(byName.get("Istio")).toMatchObject({

@@ -3314,7 +3314,7 @@ assert sum(1 for l in code if re.search(r"\bexit 3\b", l)) == 1, "exit 3 must ap
   # 2026-10-29 (D-KAKAO-TEARDOWN): full Kakao teardown releases the six prevent_destroy guards,
   # runs tofu destroy and must restore them on every exit path.
   check R293 "live suite false-failure guards (#505): TLS, ambient, credentials, retired client, probe, provider and the #519 gateway group login (4 hosts, NOFORM fails); Dashboard forbidden-in-200 verdict (HTTP 200 with errors[].ErrStatus 403 is DENIED, status-only mutation caught, #551)" \
-    python3 scripts/test/lib/check-live-suite-false-failures.py
+    python3 scripts/test/lib/check-live-suite-false-failures.py --mutation-verify
 
   # 2026-10-31 (#468, D-MIRROR-PATH): a pin bump needs the image on the bastion mirror first; the live
   # check scripts/test/check-mirror-pins.py maps refs to /v2/<repo>/manifests/<tag> like 05-load-images.sh.
@@ -3511,7 +3511,7 @@ PYEOF'
   # 2026-11-06 (#585): a stale Harbor trivy-db:2 mirror made trivy-server re-download the same DB hourly (~38 GiB/day to NFS).
   check R316 "TrivyServerDbRedownloading alerts on >6e9 trivy-server container writes in 3h (container_fs_writes_bytes_total; no trivy_* series exist), its runbook anchor resolves and lists fetch -> promote --approved-by -> push --ca-cert --kube-context narwhal; promtool cases (stale fires, healthy/idle do not); 6 mutations caught (D-SECDB-STALE)" \
     python3 scripts/test/lib/check-trivy-db-redownload-alert.py --mutation-verify
-  # 2026-11-06 (#563): velero-ui 0.10.1 endpoints with no upstream policy check, reachable by any logged-in user.
+  # 2026-11-06 (#563): velero-ui 0.10.1 endpoints with no upstream policy check, reachable by any logged-in user (0.12.0 guards most of them; the gateway rules stay as defense in depth until a non-admin 403 on the guarded routes is verified live).
   check R319 "velero-ui gateway: DELETE /api/settings/velero/plugins/:name (unused upstream stub) is closed for everyone (case-insensitive regex, slash variants, priority 10), POST bulk download rule kept, and no rule closes the paths the UI needs (/api/stats*, /api/form/*, /api/settings/velero/server|ui|plugins, /api/config); permission matrix records the decision; 9 mutations caught (D-VELERO-UI-563)" \
     python3 scripts/test/lib/check-velero-ui-endpoints.py --mutation-verify
   # 2026-11-08 (#585): owner decision: refresh the Trivy DB mirror automatically where the cluster has egress, and bound Harbor/PVC/workstation storage.
@@ -3869,6 +3869,9 @@ PYEOF'
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
 
+  # R486 (D-VELERO-CRDS): chart 12.2.5 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
+  check R486 "Velero CRDs match the server tag (D-VELERO-CRDS): gitops/resources/velero-crds.yaml is byte for byte the 13 upstream v1.19.0 CRDs pinned by sha256 in binary-checksums.tsv (DownloadRequest Failed phase, PVR restoreType required, Restore/PVB 1.19 fields), image tag in velero.yaml, 08-4 and 07-save-binaries/refresh agree with the pinned CRD version and URLs, helm skipCrds/--skip-crds, 08-4 applies them server-side before helm, Application velero-crds (wave below velero, no prune, no finalizer, SSA); 25 mutations rejected" \
+    python3 scripts/test/lib/check-velero-crds.py --mutation-verify
   # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
   check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \
     python3 scripts/test/lib/check-tempo-block-audit.py --mutation-verify

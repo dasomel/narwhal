@@ -1,0 +1,188 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-velero-latest-20261214",
+  "task": "Upgrade Velero 1.18.1 -> 1.19.0 with velero-plugin-for-aws 1.14.1 -> 1.15.0 (chart 12.2.5, image tag pinned) and velero-ui 0.10.1 -> 0.12.0 (chart 1.1.0), static checks plus a live trial on the local single-node cluster (2026-12-14).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-velero-latest.json",
+      ".claude/agents/cluster-ops.md",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/app-sso-permission-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/lessons-log.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/common/upgrade-waves.json",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/velero-crds.yaml",
+      "gitops/charts/narwhal-apps/templates/velero-ui.yaml",
+      "gitops/charts/narwhal-apps/templates/velero.yaml",
+      "gitops/charts/narwhal-platform/templates/apisix-routes.yaml",
+      "gitops/resources/prometheus-alerts.yaml",
+      "gitops/resources/storage-ingress-policy.yaml",
+      "gitops/resources/velero-crds.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/01-generate-image-list.sh",
+      "scripts/airgap/07-save-binaries.sh",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/binary-checksums.tsv",
+      "scripts/airgap/lib/chart-upstream-sources.tsv",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/refresh-binary-checksums.sh",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/cluster/11-3-keycloak-clients.sh",
+      "scripts/ops/gen-velero-crds.py",
+      "scripts/test/lib/check-compatibility-pins.py",
+      "scripts/test/lib/check-live-suite-false-failures.py",
+      "scripts/test/lib/check-round2-compliance-hardening.py",
+      "scripts/test/lib/check-round3-compliance-hardening.py",
+      "scripts/test/lib/check-round4-compliance-hardening.py",
+      "scripts/test/lib/check-velero-alerts.py",
+      "scripts/test/lib/check-velero-crds.py",
+      "scripts/test/regression-check-kakao.sh",
+      ".github/workflows/lint.yml",
+      "scripts/test/lib/check-gateway-admin-group.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: Velero 1.18.1 -> 1.19.0 and velero-plugin-for-aws 1.14.1 -> 1.15.0 (chart 12.0.3 -> 12.2.5, image tag pinned over the chart because no vmware-tanzu chart ships app 1.19), and velero-ui 0.10.1 -> 0.12.0 (chart 0.14.0 -> 1.1.0), one commit each. Changed: GitOps Applications, 08-4 bootstrap values, airgap images and digests, chart-upstream-sources pin, VERSIONS.md, compat matrix md/ko, license policy, portal generated data and fixtures, acceptance owner strings, the checks that hard-code the pins, and the R293 JWT-key assertion. Untouched: the chart's own crds/ (replaced by the velero-crds Application, see e9), CHANGELOG, lessons-log, the two velero-ui gateway rules and the Keycloak login gate (kept as defense in depth), portal catalog.ts and component-licenses.tsv repo names (vmware-tanzu redirects to velero-io)."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Upstream facts read: Velero v1.19.0 release notes and upgrade guide (Restic path removed, BSL credentialsFile ignored, default prepare queue 5, kopia hash only for new repos; none applies: kopia uploader, no credentialsFile, no data mover); velero-io/velero README (1.19 expected Kubernetes 1.18-latest, tested on 1.36.5 and 1.37.1); plugin README (v1.15.x pairs with Velero 1.19.x); CRD diff v1.18.2 vs v1.19.0 (CORRECTED in e8: this first read was wrong that only optional fields changed; DownloadRequest status.phase gains Failed and PodVolumeRestore spec.restoreType becomes required); metrics.go diff (adds schedule_expected_interval_seconds only); image cnb group moved from GID 1000 to 1001 (runAsGroup stays 1000, /home/cnb is an emptyDir); helm template 12.0.3 -> 12.2.5 differs only by labels, optional PDB, POD_NAME env, BSL caCertRef and tag. velero-ui: v0.10.2, v0.10.3, v0.11.0, v0.12.0 notes and tag v0.12.0 controllers (JWT key of at least 32 bytes required, probes /health/live|startup|ready, policy file validation, @CheckPolicies now on stats, form, settings/velero/server, bulk download and plugin delete; /api/settings/velero/ui and /api/config stay open); chart 0.14.0 -> 1.1.0 wires AUTH_SECRET_PASSPHRASE from existingSecret, which duplicated the repo's own env entry (verified by rendering the new chart with the old values: two entries). No Kubernetes support statement for velero-ui (chart kubeVersion ^1.16.0-0); 1.36/1.37 untested.",
+      "evidence": [
+        "artifact:https://github.com/velero-io/velero/releases/tag/v1.19.0",
+        "artifact:https://velero.io/docs/v1.19/upgrade-to-1.19/",
+        "artifact:https://github.com/velero-io/velero/blob/main/README.md",
+        "artifact:https://github.com/velero-io/velero-plugin-for-aws/blob/main/README.md",
+        "artifact:https://github.com/otwld/velero-ui/releases/tag/v0.12.0"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "Rendering the new velero-ui chart 1.1.0 with the repo's old values (image tag bumped, env unchanged) produced two AUTH_SECRET_PASSPHRASE entries in the Deployment: the chart now wires the variable from secretPassPhrase.existingSecret and the repo also set it through env. With ServerSideApply=true on the Application a duplicate env name is rejected, so the sync would have failed."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Removed the repo's own AUTH_SECRET_PASSPHRASE env entry from velero-ui.yaml (the chart now provides the same secretKeyRef velero-ui-oauth/passphrase) and rewrote the R293 assertion to pin the chart values pair existingSecret/key and to forbid any env override or literal value; a re-added env entry makes R293 fail."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks only on the final tree merged with origin/main ; full make test NOT run.",
+      "evidence": [
+        "test:make validate -> rc 0",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify and check-compatibility-pins.py --mutation-verify -> rc 0",
+        "test:python3 scripts/airgap/lib/check-license-policy.py and check-chart-upstream-sources.py (22 charts mapped) -> rc 0; scripts/test/lib/check-portal-oss-updates-truth.py -> rc 0",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc 0, 52 mutations rejected; python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:check-velero-ui-endpoints.py and check-velero-ui-login-gate.py --mutation-verify -> rc 0; check-live-suite-false-failures.py (R293) -> rc 0 and a re-added AUTH_SECRET_PASSPHRASE env entry makes it fail",
+        "test:Velero, storage, RBAC and compliance checks under scripts/test/lib that grep these components (velero-*, storage-*, round2-4, s3-*, verify-backup-*, peer-authentication and others) -> all rc 0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0",
+        "test:crane digest of velero:v1.19.0, velero-plugin-for-aws:v1.15.0 and otwld/velero-ui:0.12.0 match image-digests.tsv; amd64 and arm64 manifests present for all three",
+        "test:helm package of otwld/velero-ui tag v0.12.0 (911506b8) -> velero-ui-1.1.0.tgz, matches chart-upstream-sources.tsv",
+        "test:portal pnpm test -> 239 files, 4199 passed, 1 todo; pnpm typecheck -> rc 0 (fixtures velero 1.19.0 / chart 12.2.5, plugin 1.15.0, velero-ui 0.12.0 in status.test.ts)"
+      ]
+    },
+    {
+      "id": "e5b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14. Baseline: 54 Backups all Completed, none InProgress, BSL default Available. A whole-namespace baseline backup came out PartiallyFailed with 84 errors because the least-privilege RBAC refuses to list chaos-mesh, trivy and kong CRDs (pre-existing behaviour); a baseline Backup with includedResources completed on v1.18.1 (6/6 items). Velero step: chart 12.2.5 was published to in-cluster Gitea and the branch velero.yaml pushed (Gitea's copy matched origin/main beforehand). velero and node-agent run velero/velero:v1.19.0, the plugin init container is v1.15.0, both pods 1/1. BSL stayed Available (BackupStorageLocations is valid) with no checksum, SignatureDoesNotMatch or NotImplemented errors against SeaweedFS. A new Backup completed (6/6 items, 0 errors, 0 warnings). A Restore with a namespace mapping completed and the ConfigMap data matched (3 warnings for pre-existing system ConfigMaps). A file-system backup of a 100Mi NFS PVC completed with its PodVolumeBackup (kopia to SeaweedFS) completed. velero-ui step: chart 1.1.0 was packaged from tag v0.12.0 at commit 911506b8 and published, the branch velero-ui.yaml pushed; the pod runs otwld/velero-ui:0.12.0, 1/1 Ready, with /health/ready and /health/live probes and no duplicate env; test-sso passed 144/144 including 17 velero-ui checks. After both steps 61/61 apps Synced/Healthy, 0 bad pods; test namespaces, Backups, Restores and the PV were cleaned up.",
+      "evidence": [
+        "test:live cluster: velero and node-agent v1.19.0, plugin v1.15.0, BSL Available, new Backup Completed 6/6 items 0 errors, Restore with namespace mapping Completed, PodVolumeBackup (kopia) Completed",
+        "test:live cluster: velero-ui 0.12.0 1/1 Ready, test-sso 144/144 (17 velero-ui checks), 61/61 apps Synced/Healthy, 0 bad pods"
+      ]
+    },
+    {
+      "id": "e5c",
+      "type": "follow_up",
+      "status": "pending",
+      "summary": "Findings recorded, not fixed here because widening RBAC is a design change: (a) after a restore Velero 1.19 tries to deletecollection DataUploadResult ConfigMaps; the least-privilege role refuses and logs an error but the Restore still Completes, relevant only to the unused CSI data mover; (b) velero-server logs 'Failed to list nodes, cannot decide existence of nodes of OS linux' because it cannot list nodes, non-blocking, unknown whether new in 1.19; (c) whole-namespace backups are PartiallyFailed under the least-privilege RBAC (84 errors on chaos-mesh, trivy and kong CRDs), pre-existing. Tracked in https://github.com/dasomel/narwhal/issues/1040.",
+      "evidence": [
+        "artifact:https://github.com/dasomel/narwhal/issues/1040"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Scope complete: both component upgrades are committed (one commit each), the static checks in e5 pass and the live trial in e5b passed on the local single-node cluster. Not verified: the scheduled backups on 1.19 (first run on the night of 2026-12-14), a cross-version restore of a 1.18 backup, a PVC data restore, a restart of the velero pods, the velero-ui browser UI, airgap mirror of the three images, ARM64 runtime, full make test. Known gaps: the 1.19.0 CRDs (e9) are committed but not yet applied to the live cluster, which was trialled on the chart's 1.18 CRDs; until they are applied PVB/PVR status.activities is pruned and the DownloadRequest Failed phase is rejected; velero-ui readiness now depends on the Velero pod being Running; RBAC findings are tracked in issue #1040."
+    },
+    {
+      "id": "e8",
+      "type": "analysis",
+      "summary": "Review of PR 1041 (REQUEST CHANGES) found the CRD claim in e2 false. Measured by diffing the vmware-tanzu chart 12.2.5 crds/ against upstream config/crd at tag v1.19.0 (13 CRDs, all differ): DownloadRequest status.phase enum is [New, Processed] in the chart and [New, Processed, Failed] upstream (the v1.19.0 server writes Failed at download_request_controller.go:160,185, so viewing the logs of a FailedValidation backup leaves DownloadRequests that error-loop and are never collected, and velero-ui fails); PodVolumeRestore spec.required gains restoreType (empty string when not an in-place restore); new optional fields PVB parentSnapshot and Restore resourcePolicy, existingVolumeDataPolicy, deleteExtraFiles. Also: R293 asserted the velero-ui JWT key with a regex that `useSecret: false`, a comment, then `value: \"literal\"` bypassed, and three comments said to remove the gateway rules and the login gate 'after the live trial' without a verifiable condition.",
+      "evidence": [
+        "artifact:https://github.com/vmware-tanzu/velero/tree/v1.19.0/config/crd",
+        "test:yq of chart 12.2.5 crds/downloadrequests.yaml enum [New, Processed] vs upstream v1.19.0 [New, Processed, Failed]; podvolumerestores spec.required lacks restoreType in the chart"
+      ]
+    },
+    {
+      "id": "e8r",
+      "type": "reproduction",
+      "summary": "Reproduced statically before the fix: with the chart's crds/ the DownloadRequest phase enum lacks Failed and PodVolumeRestore does not require restoreType; the R293 JWT-key assertion passed a template with `useSecret: false`, a comment and a literal `value`, because its regex only matched an indented `value:` directly under the block."
+    },
+    {
+      "id": "e9",
+      "type": "bug_fix",
+      "summary": "Shipped the Velero v1.19.0 CRDs. gitops/resources/velero-crds.yaml (generated by scripts/ops/gen-velero-crds.py) holds the 13 upstream files byte for byte; their sha256 and URLs are rows velero-crd-* in binary-checksums.tsv (with review exceptions in license-policy.json), and 07-save-binaries.sh / refresh-binary-checksums.sh fetch them into the airgap bundle manifests/. Application velero-crds (wave 0, server-side apply, prune false, no finalizer so deleting it can never delete the CRDs and every Backup) owns them; velero.yaml renders with skipCrds (otherwise Argo applies the chart's 1.18 copies over them); 08-4-storage.sh applies them server-side and force-conflicts before helm and installs with --skip-crds. D-VELERO-CRDS chosen over applying fetched bundle manifests because ArgoCD already syncs the chart's crds/ and would revert a manual apply. Existing-cluster procedure (sha256 check, server-side apply, Prune=false/Delete=false annotation) is in storage-protection-policy.md. New check R486 (check-velero-crds.py) fails when the image tag in velero.yaml, 08-4, 07-save-binaries or the pinned CRD rows disagree, when a document no longer hashes to its pinned sha256, when the Failed phase / restoreType schema probes fail, or when the skipCrds/--skip-crds/apply-order/Application wiring breaks; 25 mutations."
+    },
+    {
+      "id": "e9b",
+      "type": "bug_fix",
+      "summary": "Corrected the false wording ('1.19 only adds optional fields ... nothing here sets') in the D-VELERO-IMAGE-TAG record of velero.yaml, in trace events e2 and e6, and in the PR body: it now lists the Failed phase, the required restoreType and the new optional fields, and says the 1.19.0 CRDs are shipped (D-VELERO-CRDS)."
+    },
+    {
+      "id": "e9c",
+      "type": "bug_fix",
+      "summary": "Hardened R293: check-live-suite-false-failures.py now parses the velero-ui values as YAML and asserts configuration.general.secretPassPhrase has existingSecret velero-ui-oauth, key passphrase, useSecret absent or true, no value, and no AUTH_SECRET_PASSPHRASE env anywhere; added --mutation-verify (useSecret false + comment + literal value, literal value only, value before the Secret ref, useSecret false alone, other Secret, env override, block removed, and the explicit useSecret true control) and wired it into regression-check-kakao.sh."
+    },
+    {
+      "id": "e9d",
+      "type": "bug_fix",
+      "summary": "Replaced 'remove after the live trial' in apisix-routes.yaml, 11-3-keycloak-clients.sh and regression-check-kakao.sh with the verifiable condition: after a non-admin 403 on the guarded routes is verified live."
+    },
+    {
+      "id": "e10",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Review fixes (e9, e9b, e9c, e9d), static checks only on the tree merged with origin/main (already up to date); full make test NOT run.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-live-suite-false-failures.py --mutation-verify (R293) -> rc 0, both bypasses rejected",
+        "test:python3 scripts/test/lib/check-velero-ui-endpoints.py and check-velero-ui-login-gate.py --mutation-verify (R319, R320) -> rc 0",
+        "test:python3 scripts/test/lib/check-velero-crds.py --mutation-verify (R486) -> rc 0, 25 mutations rejected",
+        "test:check-image-pin-policy.py --mutation-verify (R461), check-velero-rbac.py (+ --mutation-verify) and gen-velero-rbac.py --check -> rc 0",
+        "test:make validate -> rc 0 (gitops/resources/velero-crds.yaml parses); scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py --mutation-verify, check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py, check-sbom-inventory-completeness.py, check-upgrade-waves.py, check-gitops-resource-ownership.py, check-storage-protection-policy.py and the other velero/round2-4 checks --mutation-verify -> rc 0; analyze-upgrade-impact.py --mutation-verify -> rc 0; pytest scripts/airgap/tests -> passed",
+        "test:shellcheck on the touched scripts -> no new findings (only the existing SC1091/SC2012/SC2337 ones)",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0; portal pnpm test -> 239 files, 4199 passed, 1 todo; pnpm typecheck -> rc 0"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "follow_up",
+      "status": "pending",
+      "summary": "Not done here: apply the v1.19.0 CRDs on the live cluster (sha256 check, kubectl apply --server-side --force-conflicts, Prune=false/Delete=false annotation, then push the branch to Gitea so Application velero-crds and the velero skipCrds change sync) and re-run a FailedValidation backup log download plus a restore to prove the Failed phase is accepted. Until then the live cluster still runs the 1.18 CRDs under the 1.19.0 server."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static scope in e5/e10 (review findings fixed and re-verified); the live apply of the 1.19.0 CRDs and the live re-trial are pending, see e11."
+    }
+  ]
+}

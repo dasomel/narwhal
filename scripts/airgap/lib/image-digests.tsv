@@ -73,9 +73,9 @@ docker.io/kubernetesui/dashboard-web:1.7.0	sha256:cc7c31bd2d8470e3590dcb20fe9807
 docker.io/library/busybox:1.36	sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662	2026-09-28T12:06:18Z	crane digest
 docker.io/library/busybox:1.38.0	sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4	2026-11-09T14:23:27Z	crane digest
 docker.io/library/registry:2	sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373	2026-09-28T12:06:18Z	crane digest
-docker.io/otwld/velero-ui:0.10.1	sha256:d52893e4a4976ccc7e4c6830cf8b1d4e5125a1bdcac38f7c1f65f201479bffc3	2026-09-28T12:06:18Z	crane digest
+docker.io/otwld/velero-ui:0.12.0	sha256:9363d73cde32c60ef080b68a3e37f41ec307701dd007545a8fd9127b3382d40e	2026-12-13T17:45:17Z	crane digest
 docker.io/valkey/valkey:8.1.12-alpine	sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7	2026-12-07T16:36:16Z	manifest-pin
-docker.io/velero/velero:v1.18.1	sha256:11459094b1b21ec7c817b08f8067d9e89380835547915cac9c4132ff05b55b90	2026-09-28T12:06:18Z	crane digest
+docker.io/velero/velero:v1.19.0	sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f	2026-12-13T17:43:16Z	crane digest
 gcr.io/kaniko-project/executor:v1.24.0	sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698	2026-09-28T12:06:18Z	portal-pin
 ghcr.io/aquasecurity/node-collector:0.3.1	sha256:f4702ce4667388f0219d6248d623a7e816231c2d4561d6af01c3ae053e524025	2026-10-26T15:20:00Z	crane digest
 ghcr.io/chaos-mesh/chaos-daemon:v2.8.3	sha256:69b1d3c09cfa58df94f5be7e498591f88f5007f6d22ebeeeda1731cb37acd377	2026-09-28T12:06:18Z	crane digest
@@ -147,4 +147,4 @@ registry.k8s.io/sig-storage/csi-resizer:v2.2.1	sha256:ea1d25e23479000c7e8eeb92d8
 registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0	sha256:42af0929bcd60a43499825c078a60ff0534e08af8fbeb283aa391be40feb9f3e	2026-12-13T16:25:13Z	crane digest
 registry.k8s.io/sig-storage/livenessprobe:v2.19.0	sha256:06da0d5b8908072f2e4522692aee8dc119fba7247a9658497e1153992cd777e9	2026-12-13T16:25:13Z	crane digest
 registry.k8s.io/sig-storage/nfsplugin:v4.13.6	sha256:40663419bac36836b8e4ef6929199e35920e28f6a74a46892e1c125ea5f0ce0b	2026-12-13T16:25:13Z	crane digest
-velero/velero-plugin-for-aws:v1.14.1	sha256:1493a0039cd5cb31004cfbb52f8a1990bc0ed81497ce72516bc76fa9e21506c1	2026-09-28T12:06:18Z	crane digest
+velero/velero-plugin-for-aws:v1.15.0	sha256:cb8fdbefc54e2d99b124f6611bc8cad31a1e546689dfb2a32c9307339c492750	2026-12-13T17:43:16Z	crane digest

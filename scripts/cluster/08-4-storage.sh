@@ -626,6 +626,9 @@ echo "=== Installing Velero ==="
 kubectl create namespace storage --dry-run=client -o yaml | kubectl apply -f -
 
 cat > /tmp/velero-values.yaml << EOF
+# D-VELERO-IMAGE-TAG: chart 12.2.5 ships appVersion 1.18.2; pin v1.19.0 (see velero.yaml; CRDs: D-VELERO-CRDS).
+image:
+  tag: v1.19.0
 rbac:
   create: false
   clusterAdministrator: false
@@ -659,7 +662,7 @@ resources:
     memory: 512Mi
 initContainers:
   - name: velero-plugin-for-aws
-    image: velero/velero-plugin-for-aws:v1.14.1
+    image: velero/velero-plugin-for-aws:v1.15.0
     securityContext:
       runAsNonRoot: true
       runAsUser: 65532
@@ -1026,13 +1029,25 @@ if [[ "${LEGACY_VELERO_ROLE_REF}" == cluster-admin ]]; then
 fi
 kubectl apply -f /home/vagrant/configs/gitops/resources/velero-server-rbac.yaml
 
+# D-VELERO-CRDS: chart 12.2.5 bundles the 1.18 CRD schema, which rejects the DownloadRequest Failed
+# phase the v1.19 server writes. Apply the 1.19.0 CRDs (gitops/resources/velero-crds.yaml, upstream files
+# pinned in binary-checksums.tsv) before the chart and render the chart with --skip-crds so its crds/ copy
+# never replaces them. Server-side apply with --force-conflicts: the manifest is ~170KB (over the
+# client-side last-applied annotation limit) and ArgoCD or an earlier helm install may own fields.
+if [[ ! -f /home/vagrant/configs/gitops/resources/velero-crds.yaml ]]; then
+  echo "ERROR: Velero CRD manifest is missing from synced GitOps resources" >&2
+  exit 1
+fi
+kubectl apply --server-side --force-conflicts -f /home/vagrant/configs/gitops/resources/velero-crds.yaml
+
 VELERO_OK=false
 for attempt in 1 2 3 4 5; do
   if helm upgrade --install velero "$(chart velero)" \
     --force-conflicts \
+    --skip-crds \
     --namespace storage \
     --create-namespace \
-    --version 12.0.3 \
+    --version 12.2.5 \
     -f /tmp/velero-values.yaml; then
     VELERO_OK=true; break
   fi

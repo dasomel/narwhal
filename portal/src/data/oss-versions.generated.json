@@ -124,8 +124,8 @@
     {
       "component": "SeaweedFS",
       "section": "Storage",
-      "version": "4.34",
-      "chartVersion": "4.34.0"
+      "version": "4.57",
+      "chartVersion": "4.57.0"
     },
     {
       "component": "CloudNative-PG",

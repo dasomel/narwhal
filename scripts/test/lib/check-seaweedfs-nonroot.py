@@ -47,7 +47,7 @@ code = [l for l in align.splitlines() if not l.lstrip().startswith('#')]
 assert not any(re.search(r'(exportfs|/etc/exports.*(tee|sed -i|>>?)|(tee|sed -i|>>?).*/etc/exports)', l) and 'grep' not in l for l in code), 'must not edit exports'
 assert 'no_root_squash' not in '\n'.join(code), 'script must not manipulate squash options'
 
-# R419 renders both source-of-truth paths against the supplied offline 4.34.0 chart.
+# R419 renders both source-of-truth paths against the supplied offline 4.57.0 chart.
 chart_dir = Path('.review/charts/seaweedfs')
 if chart_dir.is_dir():
     app = yaml.safe_load(chart)

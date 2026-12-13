@@ -201,7 +201,7 @@ vagrant destroy -f
 | Kyverno | v1.18.x | 정책 엔진 |
 | Headlamp | v0.46.x | Kubernetes UI |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC) |
-| SeaweedFS | v4.34.x | 오브젝트 스토리지 (S3) |
+| SeaweedFS | v4.57.x | 오브젝트 스토리지 (S3) |
 | Velero | v1.18.x | 백업 & 복원 |
 
 ## Management Portal

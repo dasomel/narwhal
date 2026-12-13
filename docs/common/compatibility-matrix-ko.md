@@ -28,7 +28,7 @@
 | CNI | Cilium `v1.20.5`; CLI `v0.20.3`; Hubble `v1.20.5` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN`은 기본 `cilium`, 스크립트에는 Calico 대체 pin도 존재 | pinned (기본 경로) |
 | APISIX / ingress | APISIX app `3.15.0`, chart `2.13.0`; Ingress Controller `1.8.0` | GitOps `apisix.yaml`, ingress controller 세부는 `VERSIONS.md` 및 관련 manifests | pinned; controller 2.x는 major break 사유로 frozen |
 | Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.32.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; 순서: istiod → istio-cni → ztunnel | pinned |
-| CSI / storage | NFS CSI chart `4.13.2`; SeaweedFS chart `4.34.0` / app `v4.34` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.2` and SeaweedFS `4.34.0` are separate chart pins | pinned |
+| CSI / storage | NFS CSI chart `4.13.2`; SeaweedFS chart `4.57.0` / app `v4.57` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.2` and SeaweedFS `4.57.0` are separate chart pins | pinned |
 | GitOps | Argo CD `v3.6.6`; Gitea `v1.26.2` / chart `12.6.0` | `scripts/cluster/13-argocd.sh`, `scripts/cluster/12-gitea.sh` | pinned |
 | Identity / secrets | Keycloak 및 Operator `26.5.7`; OpenBao chart `0.28.3` / app `v2.5.4` | `scripts/cluster/11-keycloak.sh`, GitOps `openbao.yaml`, `VERSIONS.md` | pinned |
 | Registry | Harbor `v2.15.1`, chart `1.19.1` | `gitops/charts/narwhal-apps/templates/harbor.yaml`; 6 versioned images 고정, exporter 비활성 상태는 `VERSIONS.md` 설명 참조 | pinned |

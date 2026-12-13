@@ -174,7 +174,7 @@ Grafana Alloy를 로그 수집용 DaemonSet으로 배포하며, 지원 종료된
 #### SeaweedFS
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.34.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
 
 S3 호환 분산 오브젝트 스토어로, 버킷이 필요한 모든 컴포넌트(Loki 청크, Tempo 트레이스, Velero 백업, CNPG WAL 아카이브)를 위한 플랫폼의 자체 호스팅 스토리지 백엔드입니다. master와 filer는 `nfs-csi` 기반 PVC에 상태를 저장하고, volume 서버는 오브젝트 데이터를 노드 로컬 hostPath `/ssd/object_store`에 저장하며 `narwhal.io/seaweedfs-volume=true` 라벨이 붙은 노드에 고정됩니다.
 

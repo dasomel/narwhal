@@ -455,7 +455,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsS3",
-      "owner": "seaweedfs 4.34.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -469,7 +469,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsStateful",
-      "owner": "seaweedfs 4.34.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -483,7 +483,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsStateful",
-      "owner": "seaweedfs 4.34.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {

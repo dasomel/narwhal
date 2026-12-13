@@ -139,7 +139,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]]),
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
-    wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.34"]]),
+    wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.57"]]),
     wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.5.7"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.5.4"]]),
     wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.3"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.8.1"]]),
@@ -206,7 +206,7 @@ function liveArgoApps() {
     ["apisix", "2.13.0"],
     ["metallb", "0.16.1"],
     ["istiod", "1.32.1"],
-    ["seaweedfs", "4.34.0"],
+    ["seaweedfs", "4.57.0"],
     ["cert-manager", "v1.21.3"],
     ["openbao", "0.28.3"],
     ["kyverno", "3.8.1"],
@@ -226,7 +226,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.0", 3, 56, "platform-system"),
     vuln("quay.io/metallb/controller:v0.16.1", 1, 32, "platform-system"),
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
-    vuln("index.docker.io/chrislusf/seaweedfs:4.34", 1, 53, "storage"),
+    vuln("index.docker.io/chrislusf/seaweedfs:4.57", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1", 0, 52, "platform-system"),
     vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
     vuln("quay.io/keycloak/keycloak-operator:26.5.7", 2, 51, "iam"),

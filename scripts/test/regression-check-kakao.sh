@@ -3864,6 +3864,14 @@ PYEOF'
   # R485 (D-KC-INIT-PARITY): the in-place-upgrade init-image parity guard in 11-keycloak.sh behaves (no CR, same image, other image, bypass, API error) and runs after the CRD applies, before the operator manifest.
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
+
+  # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
+  check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-block-audit.py --mutation-verify
+
+  # R491 (D-vparquet2, D-ballast): Tempo 3.2.2/3.1.2 values migration (no 2.x keys, GOMEMLIMIT below the limit, OTLP/HTTP off) with GitOps/bootstrap/images/digests/VERSIONS parity, the upgrade runbook and the R490 wiring.
+  check R491 "Tempo 3.x values migration: chart 3.2.2 / tag 3.1.2 identical in tempo.yaml, 08-2, images.txt, image-digests.tsv and VERSIONS.md; memBallastSizeMbs/ingester/compactor gone; GOMEMLIMIT < limit; OTLP/HTTP disabled; upgrade runbook and R490 wired; offline helm render when the chart exists; 16 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-3-values.py --mutation-verify
 }
 
 #=========================================

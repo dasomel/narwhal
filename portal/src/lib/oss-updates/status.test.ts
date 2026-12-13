@@ -142,8 +142,8 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.34"]]),
     wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.2"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
-    wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.3"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.8.1"]]),
-    wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:2.9.0"]]),
+    wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.11"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.14.3"]]),
+    wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:3.1.2"]]),
   ]
   const pods: OssPodSpecItem[] = [
     ...deployments.map((w, idx) =>
@@ -212,8 +212,8 @@ function liveArgoApps() {
     ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
     ["velero", "12.0.3"],
-    ["loki", "18.4.0"],
-    ["tempo", "2.2.3"],
+    ["loki", "22.0.1"],
+    ["tempo", "3.2.2"],
     ["harbor", "1.19.1"],
     ["headlamp", "0.46.0"],
   ].map(([name, targetRevision]) => ({ metadata: { name }, spec: { source: { targetRevision } } }))
@@ -238,8 +238,8 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/velero/velero:v1.18.1", 0, 109, "storage"),
     vuln("index.docker.io/velero/velero-plugin-for-aws:v1.14.1", 0, 40, "storage"),
     vuln("index.docker.io/otwld/velero-ui:0.10.1", 11, 126, "storage"),
-    vuln("index.docker.io/grafana/loki:3.7.3", 0, 26, "monitoring"),
-    vuln("index.docker.io/grafana/tempo:2.9.0", 2, 63, "monitoring"),
+    vuln("index.docker.io/grafana/loki:3.7.11", 0, 26, "monitoring"),
+    vuln("index.docker.io/grafana/tempo:3.1.2", 2, 63, "monitoring"),
     vuln("docker.gitea.com/gitea:1.26.2-rootless", 6, 99, "devtools"),
     vuln("quay.io/argoproj/argocd:v3.6.6", 5, 183, "devtools"),
     vuln("ghcr.io/dasomel/goharbor/harbor-core:v2.15.1", 7, 94, "devtools"),

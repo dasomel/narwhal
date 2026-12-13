@@ -11,15 +11,19 @@
 # The pre-flight chart pre-pulls the new images so the agent restarts without an ErrImagePull gap; run
 # `helm install cilium-preflight cilium/cilium --version 1.20.5 -n kube-system --set preflight.enabled=true
 # --set agent=false --set operator.enabled=false --set preflight.image.useDigest=false
-# --set envoy.image.useDigest=false --set k8sServiceHost=<API> --set k8sServicePort=6443`
-# (kube-proxy replacement needs the API server address; useDigest=false because the airgap mirror serves tags,
-# a by-digest pull 404s, and the preflight DaemonSet also pre-pulls envoy), wait until cilium-pre-flight-check
+# --set preflight.envoy.image.useDigest=false --set k8sServiceHost=<API> --set k8sServicePort=6443`
+# (kube-proxy replacement needs the API server address; useDigest=false because the airgap mirror serves tags
+# and a by-digest pull 404s; the preflight DaemonSet pre-pulls envoy from `preflight.envoy.image`, not
+# `envoy.image`, chart 1.20.5 templates/cilium-preflight/daemonset.yaml), wait until cilium-pre-flight-check
 # is READY on every node, then `helm delete cilium-preflight -n kube-system`. Rollback stays
 # `helm rollback cilium <rev>`.
-# D-1023-MINOR-GUARD: when the live chart minor differs from CILIUM_VERSION's minor, --apply refuses unless the
-# operator passes BOTH `--preflight-done` (the pre-flight above ran and passed; it cannot be detected because the
-# release is deleted afterwards) and `--upgrade-compatibility <live minor>` (e.g. 1.19 for 1.19 -> 1.20; passed
-# to helm as upgradeCompatibility). Patch-level differences inside one minor need neither.
+# D-1023-MINOR-GUARD: --apply only runs the supported path, ONE minor at a time (target minor == live minor + 1;
+# skips and downgrades are refused). On a minor upgrade it also needs `--preflight-done` (the pre-flight above
+# ran and passed; not detectable because the release is deleted afterwards) and an `upgradeCompatibility`,
+# which Cilium defines as the initial minor ever installed in this cluster: when the live release values already
+# carry `upgradeCompatibility` it is preserved (an explicit --upgrade-compatibility must equal it); otherwise
+# `--upgrade-compatibility <initial minor>` is required and must be <= the live minor. Same-minor runs (patch
+# bumps) refuse both flags so they cannot silently change chart defaults.
 set -euo pipefail
 
 export PATH="${PATH}:/usr/local/bin"
@@ -48,7 +52,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     *)
-      echo "Usage: $0 [--dry-run|--apply] [--allow-routing-change] [--preflight-done --upgrade-compatibility <live minor>]" >&2
+      echo "Usage: $0 [--dry-run|--apply] [--allow-routing-change] [--preflight-done --upgrade-compatibility <initial minor>]" >&2
       exit 1
       ;;
   esac
@@ -222,16 +226,20 @@ done
 
 "${YQ}" eval-all '. as $item ireduce ({}; . * $item)' "${WORK}/live-values.yaml" "${WORK}/hardening-overlay.yaml" > "${WORK}/merged-values.yaml"
 
-# D-1023-MINOR-GUARD (#1023, #1022): a minor upgrade (e.g. 1.19 -> 1.20) needs the upstream pre-flight and
-# --set upgradeCompatibility=<live minor>; neither is automatic here, so refuse --apply unless the operator
-# attests both. The live minor comes from `helm list` (same source as the revision below); unreadable or
-# unparsable fails closed on --apply (dry-run only warns). Cost: one extra flag pair on a minor bump;
-# escape hatch: run `helm upgrade` by hand as in the header.
+# D-1023-MINOR-GUARD (#1023, #1022): the supported path is one minor at a time (1.19 -> 1.20) with the upstream
+# pre-flight and --set upgradeCompatibility=<initial installed minor>; none of it is automatic here, so refuse
+# --apply otherwise (dry-run only warns). The live minor comes from `helm list` and a stored
+# upgradeCompatibility from the live values read above; a stored value is preserved so a later hop never
+# overwrites it. Unreadable or unparsable input fails closed. Cost: an extra flag pair on a minor bump; escape
+# hatch: run `helm upgrade` by hand as in the header.
 minor_of() { printf '%s' "$1" | sed -n -E 's/^[^0-9]*([0-9]+\.[0-9]+)\..*$/\1/p'; }
+minor_num() { printf '%s' "$1" | awk -F. '{ print $1 * 1000 + $2 }'; }
 HELM_COMPAT_ARGS=()
+INITIAL_COMPAT=""
 LIVE_CHART="$("${HELM}" list -n kube-system -f '^cilium$' -o json 2>/dev/null | "${YQ}" -r '.[0].chart // ""' 2>/dev/null || true)"
 LIVE_MINOR="$(minor_of "${LIVE_CHART#cilium-}")"
 TARGET_MINOR="$(minor_of "${CILIUM_VERSION}")"
+STORED_COMPAT="$("${YQ}" -r '.upgradeCompatibility // ""' "${WORK}/live-values.yaml")"
 if [ -n "${UPGRADE_COMPAT}" ] && [[ ! "${UPGRADE_COMPAT}" =~ ^[0-9]+\.[0-9]+$ ]]; then
   echo "ERROR: --upgrade-compatibility must be <major>.<minor> (got '${UPGRADE_COMPAT}')" >&2
   exit 1
@@ -247,13 +255,35 @@ if [ -z "${TARGET_MINOR}" ]; then
   guard_fail "cannot parse the target minor from CILIUM_VERSION='${CILIUM_VERSION}'"
 elif [ -z "${LIVE_MINOR}" ]; then
   guard_fail "cannot determine the live cilium chart version from helm list (got '${LIVE_CHART}')"
-elif [ "${LIVE_MINOR}" != "${TARGET_MINOR}" ]; then
-  if [ "${PREFLIGHT_DONE}" != "true" ] || [ "${UPGRADE_COMPAT}" != "${LIVE_MINOR}" ]; then
-    guard_fail "live chart ${LIVE_CHART} (minor ${LIVE_MINOR}) differs from target ${CILIUM_VERSION}; a minor upgrade needs the pre-flight (see header) and --preflight-done --upgrade-compatibility ${LIVE_MINOR}"
+elif [ -n "${STORED_COMPAT}" ] && [[ ! "${STORED_COMPAT}" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  guard_fail "live values carry an unparsable upgradeCompatibility '${STORED_COMPAT}'"
+elif [ "$(minor_num "${TARGET_MINOR}")" -lt "$(minor_num "${LIVE_MINOR}")" ]; then
+  guard_fail "target ${CILIUM_VERSION} is older than live chart ${LIVE_CHART}; downgrades are unsupported"
+elif [ "${TARGET_MINOR}" = "${LIVE_MINOR}" ]; then
+  if [ "${PREFLIGHT_DONE}" = "true" ] || [ -n "${UPGRADE_COMPAT}" ]; then
+    guard_fail "live chart ${LIVE_CHART} is on the target minor ${TARGET_MINOR}; --preflight-done and --upgrade-compatibility only apply to a minor upgrade"
+  else
+    INITIAL_COMPAT="${STORED_COMPAT}"
   fi
+elif [ "$(minor_num "${TARGET_MINOR}")" -ne "$(( $(minor_num "${LIVE_MINOR}") + 1 ))" ]; then
+  guard_fail "live chart ${LIVE_CHART} -> target ${CILIUM_VERSION} skips a minor; upgrade one minor at a time"
+elif [ "${PREFLIGHT_DONE}" != "true" ]; then
+  guard_fail "live chart ${LIVE_CHART} -> target ${CILIUM_VERSION} is a minor upgrade; run the pre-flight (see header) and pass --preflight-done"
+elif [ -n "${STORED_COMPAT}" ]; then
+  if [ -n "${UPGRADE_COMPAT}" ] && [ "${UPGRADE_COMPAT}" != "${STORED_COMPAT}" ]; then
+    guard_fail "--upgrade-compatibility ${UPGRADE_COMPAT} conflicts with the upgradeCompatibility ${STORED_COMPAT} stored in the live release values"
+  else
+    INITIAL_COMPAT="${STORED_COMPAT}"
+  fi
+elif [ -z "${UPGRADE_COMPAT}" ]; then
+  guard_fail "the live release values carry no upgradeCompatibility; pass --upgrade-compatibility <initial installed minor>"
+elif [ "$(minor_num "${UPGRADE_COMPAT}")" -gt "$(minor_num "${LIVE_MINOR}")" ]; then
+  guard_fail "--upgrade-compatibility ${UPGRADE_COMPAT} is newer than the live minor ${LIVE_MINOR}; it names the initial installed minor"
+else
+  INITIAL_COMPAT="${UPGRADE_COMPAT}"
 fi
-if [ -n "${UPGRADE_COMPAT}" ]; then
-  HELM_COMPAT_ARGS=(--set "upgradeCompatibility=${UPGRADE_COMPAT}")
+if [ -n "${INITIAL_COMPAT}" ]; then
+  HELM_COMPAT_ARGS=(--set-string "upgradeCompatibility=${INITIAL_COMPAT}")
 fi
 
 if [ "${MODE}" = "dry-run" ]; then

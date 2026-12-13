@@ -1,23 +1,27 @@
-#!/usr/bin/env python3
-"""R480 (#1023, D-1023-MINOR-GUARD, #1022): reconcile-cilium-hardening.sh --apply refuses an unprepared Cilium minor upgrade.
+"""R480 (#1023, D-1023-MINOR-GUARD, #1022): reconcile-cilium-hardening.sh --apply only runs a prepared one-minor Cilium upgrade.
 
-On a 1.19 cluster the script used to perform the 1.20 minor upgrade with neither the upstream pre-flight nor
---set upgradeCompatibility. Pinned here by stub-running the REAL script under /bin/bash (macOS 3.2) with fake
-helm/kubectl/findmnt and the real mikefarah yq:
-  - same minor, different patch (live 1.20.4 -> 1.20.5): proceeds as before, no upgradeCompatibility passed;
-  - live minor != target minor without flags: refused (non-zero) before any `helm upgrade`;
-  - only --preflight-done, or only --upgrade-compatibility: refused;
-  - --preflight-done --upgrade-compatibility <live minor> (1.19): proceeds, helm gets upgradeCompatibility=1.19;
-  - --upgrade-compatibility that is not the live minor (1.20) or malformed: refused;
-  - live chart version undeterminable from `helm list`: refused (fail closed);
-  - dry-run: never refuses, never calls a non-dry-run upgrade; warns on a minor mismatch; passes
-    upgradeCompatibility to the server-side dry-run only when given.
-  - static: the documented pre-flight `helm install cilium-preflight` command in the header carries
-    preflight.image.useDigest=false and envoy.image.useDigest=false (the airgap mirror serves tags; a by-digest
-    pull 404s), matching 03-cni-install.sh.
+Stub-runs the REAL script under /bin/bash (macOS 3.2) with fake helm/kubectl/findmnt and the real mikefarah yq.
+The helm stub asserts and records its arguments (`list` must carry `-n kube-system -f ^cilium$`; without the
+filter it returns a foreign release first, with it a decoy second release, so a dropped filter or `.[-1]` is
+caught). Pinned:
+  - same minor, different patch: proceeds; a stored upgradeCompatibility is preserved through --set-string;
+    --preflight-done / --upgrade-compatibility are refused there (they would silently change chart defaults);
+  - minor upgrade (live + 1) needs --preflight-done; upgradeCompatibility is the INITIAL installed minor:
+    stored in the live values -> preserved (a conflicting flag is refused, an equal or absent flag is fine);
+    not stored -> --upgrade-compatibility is required and must be <= the live minor (a newer one is refused);
+  - skipped minors, downgrades, a malformed or unparsable value and an undeterminable live chart are refused
+    before any helm upgrade (fail closed);
+  - dry-run only warns, stays server-side and passes upgradeCompatibility only when it is determined.
+  - static: the header `helm install cilium-preflight` command carries the whole tokens
+    `preflight.image.useDigest=false` and `preflight.envoy.image.useDigest=false` (the preflight DaemonSet pre-pulls
+    envoy from preflight.envoy.image, NOT envoy.image; airgap by-digest pulls 404) and never the agent's
+    `envoy.image.useDigest=false`; 03-cni-install.sh is cross-checked only for `preflight.image.useDigest=false`
+    (it installs no preflight); when helm and a cilium-1.20.5.tgz are available (CILIUM_CHART_TGZ or
+    .review/charts) the chart is rendered with the header flags and no preflight image may be digest-pinned.
 --mutation-verify re-runs the check on broken copies; each mutation must fail for its expected reason.
 """
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -28,18 +32,25 @@ from pathlib import Path
 
 OPS = "scripts/ops/reconcile-cilium-hardening.sh"
 CNI = "scripts/cluster/03-cni-install.sh"
-FLAGS = ("preflight.image.useDigest=false", "envoy.image.useDigest=false")
+NEED = ("preflight.image.useDigest=false", "preflight.envoy.image.useDigest=false")
 
 HELM_STUB = """#!/bin/bash
 echo "$*" >> "$STUB_LOG"
 case "$1" in
-  get) echo '{}'; exit 0 ;;
+  get)
+    if [ -n "${STUB_VALUES-}" ]; then printf '%s\\n' "$STUB_VALUES"; else echo '{}'; fi
+    exit 0 ;;
   list)
-    if [ -n "${STUB_CHART-}" ]; then
-      printf '[{"name":"cilium","namespace":"kube-system","revision":"7","chart":"%s"}]\\n' "$STUB_CHART"
-    else
-      echo '[{"name":"cilium","namespace":"kube-system","revision":"7"}]'
-    fi
+    case "$*" in *"-n kube-system"*) ;; *) echo "stub: list without -n kube-system" >&2; exit 1 ;; esac
+    case "$*" in
+      *"-f ^cilium$"*)
+        if [ -n "${STUB_CHART-}" ]; then
+          printf '[{"name":"cilium","namespace":"kube-system","revision":"7","chart":"%s"},{"name":"cilium","namespace":"kube-system","revision":"99","chart":"cilium-1.99.0"}]\\n' "$STUB_CHART"
+        else
+          echo '[{"name":"cilium","namespace":"kube-system","revision":"7"}]'
+        fi ;;
+      *) echo '[{"name":"other","namespace":"kube-system","revision":"1","chart":"other-9.9.9"},{"name":"cilium","namespace":"kube-system","revision":"7","chart":"cilium-1.20.4"}]' ;;
+    esac
     exit 0 ;;
   upgrade) exit 0 ;;
 esac
@@ -54,24 +65,36 @@ esac
 exit 0
 """
 
-# label, live chart, extra args, expect (proceed|refuse), substring of the stderr, helm upgrade needs compat?
+BOTH = ["--preflight-done", "--upgrade-compatibility"]
+# label, live chart, stored live values (yaml/json), args, expect (proceed|refuse|dry), stderr substring, compat on helm upgrade
+# (str = --set-string upgradeCompatibility=<str>; False = absent)
 CASES = [
-    ("same minor, different patch proceeds without compat", "cilium-1.20.4", ["--apply"], "proceed", None, False),
-    ("minor mismatch without flags is refused before helm upgrade", "cilium-1.19.4", ["--apply"], "refuse", "D-1023-MINOR-GUARD", None),
-    ("minor mismatch with only --preflight-done is refused", "cilium-1.19.4", ["--apply", "--preflight-done"], "refuse", "D-1023-MINOR-GUARD", None),
-    ("minor mismatch with only --upgrade-compatibility is refused", "cilium-1.19.4", ["--apply", "--upgrade-compatibility", "1.19"], "refuse", "D-1023-MINOR-GUARD", None),
-    ("minor mismatch with both flags proceeds with upgradeCompatibility=1.19", "cilium-1.19.4", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.19"], "proceed", None, "1.19"),
-    ("--upgrade-compatibility other than the live minor is refused", "cilium-1.19.4", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.20"], "refuse", "D-1023-MINOR-GUARD", None),
-    ("malformed --upgrade-compatibility is refused", "cilium-1.19.4", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.x"], "refuse", "must be <major>.<minor>", None),
-    ("undeterminable live chart is refused (fail closed)", "", ["--apply"], "refuse", "cannot determine the live cilium chart", None),
-    ("undeterminable live chart is refused even with both flags", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.19"], "refuse", "cannot determine the live cilium chart", None),
-    ("dry-run on a minor mismatch only warns and stays a server-side dry-run", "cilium-1.19.4", ["--dry-run"], "dry", "--apply would refuse", False),
-    ("dry-run with the flags passes upgradeCompatibility to the dry-run upgrade", "cilium-1.19.4", ["--dry-run", "--preflight-done", "--upgrade-compatibility", "1.19"], "dry", None, "1.19"),
-    ("dry-run on the same minor is unchanged", "cilium-1.20.4", ["--dry-run"], "dry", None, False),
+    ("same minor, different patch proceeds without compat", "cilium-1.20.4", "", ["--apply"], "proceed", None, False),
+    ("same minor preserves the stored upgradeCompatibility", "cilium-1.20.4", '{"upgradeCompatibility":"1.19"}', ["--apply"], "proceed", None, "1.19"),
+    ("same minor refuses --preflight-done", "cilium-1.20.4", "", ["--apply", "--preflight-done"], "refuse", "only apply to a minor upgrade", None),
+    ("same minor refuses --upgrade-compatibility", "cilium-1.20.4", "", ["--apply", "--upgrade-compatibility", "1.19"], "refuse", "only apply to a minor upgrade", None),
+    ("minor upgrade without flags is refused", "cilium-1.19.4", "", ["--apply"], "refuse", "pass --preflight-done", None),
+    ("minor upgrade with only --preflight-done and nothing stored is refused", "cilium-1.19.4", "", ["--apply", "--preflight-done"], "refuse", "carry no upgradeCompatibility", None),
+    ("minor upgrade with only --upgrade-compatibility is refused", "cilium-1.19.4", "", ["--apply", "--upgrade-compatibility", "1.19"], "refuse", "pass --preflight-done", None),
+    ("minor upgrade, nothing stored, declared initial 1.19 proceeds", "cilium-1.19.4", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.19"], "proceed", None, "1.19"),
+    ("minor upgrade, nothing stored, declared initial 1.18 (< live) proceeds", "cilium-1.19.4", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.18"], "proceed", None, "1.18"),
+    ("declared initial newer than live is refused", "cilium-1.19.4", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.20"], "refuse", "newer than the live minor", None),
+    ("malformed --upgrade-compatibility is refused", "cilium-1.19.4", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.x"], "refuse", "must be <major>.<minor>", None),
+    ("stored 1.18 is preserved without a flag (not overwritten with the live minor)", "cilium-1.19.4", '{"upgradeCompatibility":"1.18"}', ["--apply", "--preflight-done"], "proceed", None, "1.18"),
+    ("stored 1.18 with the equal flag proceeds", "cilium-1.19.4", '{"upgradeCompatibility":"1.18"}', ["--apply", "--preflight-done", "--upgrade-compatibility", "1.18"], "proceed", None, "1.18"),
+    ("stored 1.18 with a conflicting flag is refused", "cilium-1.19.4", '{"upgradeCompatibility":"1.18"}', ["--apply", "--preflight-done", "--upgrade-compatibility", "1.19"], "refuse", "conflicts with", None),
+    ("unparsable stored value is refused", "cilium-1.19.4", '{"upgradeCompatibility":"abc"}', ["--apply", "--preflight-done"], "refuse", "unparsable upgradeCompatibility", None),
+    ("skipped minor is refused even with flags", "cilium-1.18.4", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.18"], "refuse", "skips a minor", None),
+    ("downgrade is refused even with flags", "cilium-1.21.0", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.19"], "refuse", "downgrades are unsupported", None),
+    ("undeterminable live chart is refused", "", "", ["--apply"], "refuse", "cannot determine the live cilium chart", None),
+    ("undeterminable live chart is refused even with both flags", "", "", ["--apply", "--preflight-done", "--upgrade-compatibility", "1.19"], "refuse", "cannot determine the live cilium chart", None),
+    ("dry-run on a minor upgrade only warns and stays server-side", "cilium-1.19.4", "", ["--dry-run"], "dry", "--apply would refuse", False),
+    ("dry-run with the flags passes upgradeCompatibility", "cilium-1.19.4", "", ["--dry-run", "--preflight-done", "--upgrade-compatibility", "1.19"], "dry", None, "1.19"),
+    ("dry-run on the same minor is unchanged", "cilium-1.20.4", "", ["--dry-run"], "dry", None, False),
 ]
 
 
-def run_case(ops_text, chart, args):
+def run_case(ops_text, chart, values, args):
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         ops = tmp / "reconcile.sh"
@@ -91,7 +114,7 @@ def run_case(ops_text, chart, args):
             "PATH": "/usr/bin:/bin:" + str(Path(shutil.which("yq")).parent),
             "HELM": str(tmp / "helm"), "KUBECTL": str(tmp / "kubectl"), "FINDMNT": str(tmp / "findmnt"),
             "CILIUM_CLI": "cilium-absent", "CILIUM_VERSION": "1.20.5", "CILIUM_CHART_TGZ": str(tgz),
-            "STUB_LOG": str(log), "STUB_CHART": chart, "TMPDIR": str(tmp),
+            "STUB_LOG": str(log), "STUB_CHART": chart, "STUB_VALUES": values, "TMPDIR": str(tmp),
         }
         proc = subprocess.run(["/bin/bash", str(ops), *args], env=env, capture_output=True, text=True, timeout=60)
         upgrades = [ln for ln in log.read_text().splitlines() if ln.startswith("upgrade ")]
@@ -102,8 +125,8 @@ def check_behavior(ops_text):
     errs = []
     if shutil.which("yq") is None or not Path("/bin/bash").exists():
         return ["yq v4 and /bin/bash are required for the R480 behavioural stub-run"]
-    for label, chart, args, expect, msg, compat in CASES:
-        proc, upgrades = run_case(ops_text, chart, args)
+    for label, chart, values, args, expect, msg, compat in CASES:
+        proc, upgrades = run_case(ops_text, chart, values, args)
         tag = f"{label} (rc={proc.returncode}, stderr={proc.stderr.strip()[-160:]!r}, upgrades={upgrades})"
         if expect == "refuse":
             if proc.returncode == 0 or upgrades:
@@ -116,34 +139,65 @@ def check_behavior(ops_text):
             continue
         if msg and msg not in proc.stderr:
             errs.append(f"must warn '{msg}': {tag}")
-        has = "upgradeCompatibility=" in upgrades[0]
-        if compat and f"upgradeCompatibility={compat}" not in upgrades[0]:
-            errs.append(f"helm upgrade must carry upgradeCompatibility={compat}: {tag}")
-        if compat is False and has:
+        up = upgrades[0]
+        if compat and f"--set-string upgradeCompatibility={compat}" not in up:
+            errs.append(f"helm upgrade must carry --set-string upgradeCompatibility={compat}: {tag}")
+        if compat and up.count("upgradeCompatibility=") != 1:
+            errs.append(f"helm upgrade must carry upgradeCompatibility exactly once: {tag}")
+        if compat is False and "upgradeCompatibility" in up:
             errs.append(f"helm upgrade must not carry upgradeCompatibility: {tag}")
-        if expect == "dry" and "--dry-run=server" not in upgrades[0]:
+        if expect == "dry" and "--dry-run=server" not in up:
             errs.append(f"dry-run must stay a server-side dry-run: {tag}")
-        if expect == "proceed" and "--dry-run" in upgrades[0]:
+        if expect == "proceed" and "--dry-run" in up:
             errs.append(f"--apply must run a real upgrade: {tag}")
     return errs
 
 
-def check_header(ops_text, cni_text):
-    errs = []
+def header_command(ops_text):
     head = []
     for ln in ops_text.splitlines():
         if not ln.startswith("#"):
             break
         head.append(ln.lstrip("# ").rstrip())
-    text = " ".join(head)
-    m = re.search(r"`(helm install cilium-preflight[^`]*)`", text)
-    if not m:
+    m = re.search(r"`(helm install cilium-preflight[^`]*)`", " ".join(head))
+    return m.group(1) if m else None
+
+
+def find_chart():
+    cands = [os.environ.get("CILIUM_CHART_TGZ", ""), ".review/charts/cilium-1.20.5.tgz"]
+    return next((Path(c) for c in cands if c and Path(c).is_file()), None)
+
+
+def check_header(ops_text, cni_text):
+    cmd = header_command(ops_text)
+    if cmd is None:
         return ["header must document the `helm install cilium-preflight ...` command"]
-    for flag in FLAGS:
-        if flag not in m.group(1):
-            errs.append(f"documented pre-flight command must pass --set {flag} (airgap by-digest pull 404s)")
-        if f"--set {flag}" not in cni_text.replace("\\\n", " "):
-            errs.append(f"03-cni-install.sh no longer sets {flag}; the header flag list is stale")
+    errs = []
+    tokens = cmd.split()
+    for want in NEED:
+        if want not in tokens or tokens[tokens.index(want) - 1] != "--set":
+            errs.append(f"documented pre-flight command must pass `--set {want}` as a whole token (airgap by-digest pull 404s)")
+    if "envoy.image.useDigest=false" in tokens:
+        errs.append("documented pre-flight command must not use the agent key `envoy.image.useDigest=false` (the preflight DaemonSet reads preflight.envoy.image)")
+    if "--set preflight.image.useDigest=false" not in cni_text.replace("\\\n", " "):
+        errs.append("03-cni-install.sh no longer sets preflight.image.useDigest=false; the header flag is stale")
+    chart, helm = find_chart(), shutil.which("helm")
+    if chart and helm and not errs:
+        with tempfile.TemporaryDirectory() as td:
+            with tarfile.open(chart) as tf:
+                tf.extractall(td)
+            args = []
+            for i, t in enumerate(tokens):
+                if t == "--set" and i + 1 < len(tokens):
+                    args += ["--set", tokens[i + 1].replace("<API>", "192.0.2.1")]
+            res = subprocess.run([helm, "template", "cilium-preflight", f"{td}/cilium", "-n", "kube-system", "-s", "templates/cilium-preflight/daemonset.yaml", *args],
+                                 capture_output=True, text=True, timeout=120)
+            if res.returncode != 0:
+                errs.append(f"helm template of the pre-flight failed: {res.stderr.strip()[:200]}")
+            else:
+                pinned = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().startswith("image:") and "@sha256:" in ln]
+                if pinned:
+                    errs.append(f"rendered pre-flight with the header flags still has digest-pinned images: {pinned}")
     return errs
 
 
@@ -159,17 +213,28 @@ def mutations():
         return fn
 
     return {
-        "guard removed (minor mismatch no longer refused)": (rep('elif [ "${LIVE_MINOR}" != "${TARGET_MINOR}" ]; then', "elif false; then"), "must be refused before any helm upgrade"),
-        "preflight attestation no longer required": (rep('[ "${PREFLIGHT_DONE}" != "true" ] || ', ""), "refused before any helm upgrade: minor mismatch with only --upgrade-compatibility"),
-        "any non-empty compatibility accepted (mismatched value)": (rep('[ "${UPGRADE_COMPAT}" != "${LIVE_MINOR}" ]', '[ -z "${UPGRADE_COMPAT}" ]'), "--upgrade-compatibility other than the live minor"),
-        "upgradeCompatibility never passed to helm": (rep('HELM_COMPAT_ARGS=(--set "upgradeCompatibility=${UPGRADE_COMPAT}")', "HELM_COMPAT_ARGS=()"), "must carry upgradeCompatibility=1.19"),
+        "same-minor branch removed (mismatch no longer refused)": (rep('elif [ "${TARGET_MINOR}" = "${LIVE_MINOR}" ]; then', 'elif true; then'), "must be refused before any helm upgrade"),
+        "preflight attestation no longer required": (rep('elif [ "${PREFLIGHT_DONE}" != "true" ]; then', 'elif false; then'), "minor upgrade without flags is refused"),
+        "declared initial newer than live accepted": (rep('-gt "$(minor_num "${LIVE_MINOR}")" ]; then', '-gt 99999 ]; then'), "declared initial newer than live is refused"),
+        "stored value overridden by a conflicting flag": (rep('[ "${UPGRADE_COMPAT}" != "${STORED_COMPAT}" ]', 'false'), "conflicting flag is refused"),
+        "stored value ignored (live minor used instead)": (rep('INITIAL_COMPAT="${STORED_COMPAT}"\n  fi\nelif [ "$(minor_num "${TARGET_MINOR}")" -ne', 'INITIAL_COMPAT="${LIVE_MINOR}"\n  fi\nelif [ "$(minor_num "${TARGET_MINOR}")" -ne'), "same minor preserves the stored"),
+        "stored value ignored on a minor upgrade": (rep('  else\n    INITIAL_COMPAT="${STORED_COMPAT}"\n  fi\nelif [ -z "${UPGRADE_COMPAT}" ]', '  else\n    INITIAL_COMPAT="${LIVE_MINOR}"\n  fi\nelif [ -z "${UPGRADE_COMPAT}" ]'), "stored 1.18 is preserved"),
+        "upgradeCompatibility never passed to helm": (rep('HELM_COMPAT_ARGS=(--set-string "upgradeCompatibility=${INITIAL_COMPAT}")', "HELM_COMPAT_ARGS=()"), "must carry --set-string upgradeCompatibility"),
+        "upgradeCompatibility passed only when the flag was given": (rep('if [ -n "${INITIAL_COMPAT}" ]; then\n  HELM_COMPAT_ARGS', 'if [ -n "${UPGRADE_COMPAT}" ]; then\n  HELM_COMPAT_ARGS'), "stored 1.18 is preserved"),
+        "skipped minor accepted": (rep('-ne "$(( $(minor_num "${LIVE_MINOR}") + 1 ))" ]', "-lt 0 ]"), "skipped minor is refused"),
+        "downgrade accepted": (rep('-lt "$(minor_num "${LIVE_MINOR}")" ]; then', "-lt 0 ]; then"), "downgrade is refused"),
+        "same-minor flags accepted": (rep('if [ "${PREFLIGHT_DONE}" = "true" ] || [ -n "${UPGRADE_COMPAT}" ]; then', "if false; then"), "same minor refuses"),
         "live version undeterminable fails open": (rep('elif [ -z "${LIVE_MINOR}" ]; then\n  guard_fail', 'elif [ -z "${LIVE_MINOR}" ]; then\n  echo skipped >/dev/null #'), "undeterminable live chart"),
-        "full version compared (patch bump refused)": (rep('LIVE_MINOR="$(minor_of "${LIVE_CHART#cilium-}")"', 'LIVE_MINOR="${LIVE_CHART#cilium-}"'), "same minor, different patch"),
-        "dry-run refuses like --apply": (rep('if [ "${MODE}" = "apply" ]; then\n    echo "ERROR: D-1023-MINOR-GUARD', 'if true; then\n    echo "ERROR: D-1023-MINOR-GUARD'), "dry-run on a minor mismatch"),
+        "helm list filter dropped": (rep(" -f '^cilium$' -o json 2>/dev/null |", " -o json 2>/dev/null |"), "must"),
+        "helm list takes the last release": (rep("'.[0].chart // \"\"'", "'.[-1].chart // \"\"'"), "must"),
+        "unparsable stored value accepted": (rep('elif [ -n "${STORED_COMPAT}" ] && [[ ! "${STORED_COMPAT}" =~ ^[0-9]+\\.[0-9]+$ ]]; then', "elif false; then"), "unparsable stored value is refused"),
+        "dry-run refuses like --apply": (rep('if [ "${MODE}" = "apply" ]; then\n    echo "ERROR: D-1023-MINOR-GUARD', 'if true; then\n    echo "ERROR: D-1023-MINOR-GUARD'), "dry-run on a minor upgrade"),
         "dry-run drops upgradeCompatibility": (rep('${HELM_COMPAT_ARGS[@]+"${HELM_COMPAT_ARGS[@]}"} --dry-run=server', "--dry-run=server"), "dry-run with the flags"),
         "malformed compatibility not validated": (rep('[[ ! "${UPGRADE_COMPAT}" =~ ^[0-9]+\\.[0-9]+$ ]]', "false"), "malformed --upgrade-compatibility"),
-        "header drops preflight.image.useDigest=false": (rep("--set preflight.image.useDigest=false\n# ", "\n# "), "must pass --set preflight.image.useDigest=false"),
-        "header drops envoy.image.useDigest=false": (rep("# --set envoy.image.useDigest=false ", "# "), "must pass --set envoy.image.useDigest=false"),
+        "header uses the agent envoy key": (rep("--set preflight.envoy.image.useDigest=false", "--set envoy.image.useDigest=false"), "must pass `--set preflight.envoy.image.useDigest=false`"),
+        "header drops preflight.envoy key": (rep("# --set preflight.envoy.image.useDigest=false ", "# "), "must pass `--set preflight.envoy.image.useDigest=false`"),
+        "header drops preflight.image key": (rep("--set preflight.image.useDigest=false\n", "\n"), "must pass `--set preflight.image.useDigest=false`"),
+        "header key only a substring (not a --set token)": (rep("--set preflight.envoy.image.useDigest=false", "--set xpreflight.envoy.image.useDigest=false"), "must pass `--set preflight.envoy.image.useDigest=false`"),
     }
 
 

@@ -89,6 +89,16 @@
       "summary": "Review LOW items: grafana.testFramework.enabled=false (gitops and 08-2; the chart-15 helm-test Pod used docker.io/bats/bats, absent from images.txt) with a check and mutation; monitoring-hardening extraEmptyDirMounts message now matches its reject-all behaviour; compliance-hardening.md Grafana gid evidence re-measured on grafana/grafana:13.4.0-distroless (crane export, arm64: 9301 entries, uid 472 on 2437, gid 0/1000/65532 only, zero gid 472); gitops/README(.md,-ko) no longer claims kubeEtcd is disabled; R334 label says 67 mutations; trace e4 tempo chart 3.2.2."
     },
     {
+      "id": "e5v",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial of D-NO-SA-TOKEN-SECRET on the local single-node cluster, 2026-12-14 ~08:11-08:16 KST, by the orchestrator: branch prometheus-stack.yaml pushed to the Gitea GitOps copy, Argo sync Succeeded / Synced/Healthy. Operator arg is --secret-field-selector=type!=kubernetes.io/dockercfg,type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token; Prometheus spec.scrapeClasses = narwhal-no-auth + kube-prometheus-stack-control-plane (credentialsFile /var/run/secrets/kubernetes.io/serviceaccount/token). ServiceMonitors apiserver/kubelet(3 endpoints)/controller-manager/scheduler use the control-plane class with no inline authorization; etcd and coredns use narwhal-no-auth with no authorization. The leftover Secret prometheus-stack-kube-prom-prometheus-token (not pruned by Argo) was deleted by hand; afterwards all 9 control-plane targets were scraped fresh and up (27 active targets, 0 down), so nothing depends on the long-lived token.",
+      "evidence": [
+        "test:live cluster: operator secret-field-selector excludes kubernetes.io/service-account-token",
+        "test:live cluster: after deleting prometheus-stack-kube-prom-prometheus-token, 9/9 control-plane targets (apiserver, kubelet x3, controller-manager, scheduler, etcd, coredns) scraped after the deletion and up; 27 active targets, 0 down"
+      ]
+    },
+    {
       "id": "e6",
       "type": "completion_claim",
       "summary": "Claim: the repository state is consistent for both components, passes the targeted static checks and the portal unit suite, all upgrade-guide items were handled or ruled out in the repository, and the in-place live trial passed (e5b) with its one test defect fixed (e5f). Not verified: airgap mirror push, Grafana database rollback (grafana.db was backed up but no downgrade was exercised), fresh install."

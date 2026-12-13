@@ -1234,6 +1234,8 @@ PYEOF
     python3 scripts/test/lib/check-admission-webhook-settings.py scripts/test/fixtures/admission-webhook-good.yaml
   check_not R226b "admission webhook check rejects a missing policy and out-of-range timeout" \
     python3 scripts/test/lib/check-admission-webhook-settings.py scripts/test/fixtures/admission-webhook-bad.yaml
+  check R226c "admission webhook check classifies cert-manager by repo-relative path (#1024): same verdict from a cert-manager checkout path, Ignore on a cert-manager webhook rejected" \
+    python3 scripts/test/lib/check-admission-webhook-settings.py --mutation-verify
   check R228 "namespace PSA declarations match the workload security profile (Narwhal#144)" \
     python3 scripts/test/lib/check-workload-psa-profile.py --mutation-verify
   check R234 "RuntimeClass references and workload security posture are ratcheted (Narwhal#144)" \

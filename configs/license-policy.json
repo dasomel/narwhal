@@ -163,7 +163,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "openbao@0.28.3",
+      "artifact": "openbao@0.30.8",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

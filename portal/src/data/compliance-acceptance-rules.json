@@ -878,7 +878,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.cnpgServiceAccountToken",
-      "owner": "CloudNativePG 1.29.1 (gitops/resources/narwhal-db.yaml)",
+      "owner": "CloudNativePG 1.31.0 (gitops/resources/narwhal-db.yaml)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1123,8 +1123,8 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.openbaoServerUid100",
-      "owner": "openbao 0.28.3 / 2.5.4 (gitops/charts/narwhal-apps/templates/openbao.yaml, scripts/cluster/08-4-storage.sh)",
-      "reviewedAt": "2026-11-28"
+      "owner": "openbao 0.30.8 / 2.7.3 (gitops/charts/narwhal-apps/templates/openbao.yaml, scripts/cluster/08-4-storage.sh)",
+      "reviewedAt": "2026-12-13"
     },
     {
       "id": "configAudit:chaos-testing:DaemonSet:chaos-daemon:ksv014-chart",
@@ -1991,8 +1991,8 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedopenbao-agent-injector-clusterrole",
-      "owner": "openbao 0.28.3 (gitops/charts/narwhal-apps/templates/openbao.yaml)",
-      "reviewedAt": "2026-11-23"
+      "owner": "openbao 0.30.8 (gitops/charts/narwhal-apps/templates/openbao.yaml)",
+      "reviewedAt": "2026-12-13"
     },
     {
       "id": "rbac:cluster:ClusterRole:system:aggregate-to-admin:verified",

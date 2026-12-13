@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-node-yq-pin-1035",
+  "task": "Bump the node yq pin v4.44.6 -> v4.54.3 so the csi-nfs post-renderer (yq if/then) parses on nodes (#1035)",
+  "changeContext": {
+    "paths": [
+      "scripts/common/01-prerequisites.sh",
+      "scripts/airgap/07-save-binaries.sh",
+      "scripts/airgap/lib/refresh-binary-checksums.sh",
+      "scripts/airgap/lib/binary-checksums.tsv",
+      "VERSIONS.md",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/test/lib/check-node-yq-pin.py",
+      "scripts/test/regression-check-kakao.sh",
+      "docs/common/lessons-log.md",
+      ".agents/evals/traces/2026-12-node-yq-pin-1035.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: the yq version default in three scripts, the two yq rows of binary-checksums.tsv, the yq row of VERSIONS.md and the generated portal OSS snapshot; plus regression check R493. No post-renderer logic changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "csi-nfs-postrender.sh uses yq if/then/else (since #856); the node yq pin v4.44.6 rejects it, so the csi-driver-nfs helm --post-renderer fails on nodes (measured live on master-1 by the session running the OSS upgrade program).",
+      "evidence": [
+        "test:helm template csi-driver-nfs 4.13.6 | csi-nfs-postrender.sh with yq v4.44.6 (darwin release binary) -> rc=1, Error: 1:1: invalid input text \"if ((.kind == \\\"D...\""
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Node yq pinned to v4.54.3: the first release with jq-style if/then/elif/else/end is v4.54.1 (release note #2871; real binaries v4.44.6..v4.53.6 all reject it), and v4.54.3 is the newest release older than the 7-day tooling cooling window. Checksums taken from the release checksums asset and cross-checked against the GitHub asset digest and a local shasum."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and a real-binary post-renderer run on the workstation; no live node or fresh install was run.",
+      "summary": "The real post-renderer passes with v4.54.3 on a real chart render; R493 rejects every pin regression; the full static suite passes apart from R414, fixed by regenerating the portal OSS snapshot.",
+      "evidence": [
+        "test:helm template csi-driver-nfs 4.13.6 | csi-nfs-postrender.sh with yq v4.54.3 -> rc=0, 578 lines, runAsGroup 10100 on both workloads",
+        "test:python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify -> PASS (10 mutations rejected)",
+        "test:python3 scripts/test/lib/check-ci-parity.py --mutation-verify -> PASS: R414 CI parity; node portal/scripts/gen-oss-versions.mjs --check -> in sync",
+        "test:python3 -m unittest discover -s scripts/ci/tests -> 161 OK; scripts/airgap/tests -> OK",
+        "test:make test (before the portal snapshot regen) -> 550 PASS, 1 FAIL (R414 portal OSS snapshot out of sync), fixed in 82de5828"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The pin bump is committed and verified statically and with real yq binaries on a workstation. Nodes only pick up v4.54.3 after the airgap bundle is rebuilt (07-save-binaries.sh); no live node, 04-addons.sh run or fresh install has been observed with the new pin."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin bump; live node rollout and fresh install not yet observed)."
+    }
+  ]
+}

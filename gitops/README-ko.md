@@ -219,7 +219,7 @@ kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 
 #### Kyverno
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `kyverno` (kyverno.github.io) | `3.9.2` | `platform-system` |
+| `kyverno` (kyverno.github.io) | `3.10.0` | `platform-system` |
 
 Kubernetes 네이티브 정책 엔진으로, 어드미션 시점 및 백그라운드 정책(예: 포털이 생성하는 Job 제한, NetworkPolicy 자동 생성)을 클러스터 전역에 강제합니다. 컨트롤러별(admission/background/cleanup/reports)로 다중 레플리카로 동작해 복원력을 확보하며, fail-closed 방식이므로 자체 어드미션 웹훅의 가용성이 모든 파드 스케줄링의 critical path에 있습니다.
 

@@ -12,7 +12,7 @@ Verifies:
      networking/policy/rbac/storage/apiextensions + explicit CRD plural names), pods/log get,
      and argoproj.io get/list/watch + delete/patch.
 2. gitops/resources/argocd-projects.yaml:
-   - AppProject/platform clusterResourceWhitelist equals the exact 15-kind design inventory
+   - AppProject/platform clusterResourceWhitelist equals the exact 14-kind design inventory
      (no '*', no StorageClass, no CSIDriver).
    - AppProject/tenants clusterResourceWhitelist stays empty ([]).
 3. portal/src/data/compliance-acceptance-rules.json, portal/src/lib/i18n.ts, and
@@ -109,7 +109,6 @@ EXPECTED_PLATFORM_CLUSTER_WHITELIST = {
     ("aquasecurity.github.io", "ClusterComplianceReport"),
     ("cert-manager.io", "ClusterIssuer"),
     ("cilium.io", "CiliumClusterwideNetworkPolicy"),
-    ("kyverno.io", "ClusterPolicy"),
     ("networking.k8s.io", "IngressClass"),
     ("policies.kyverno.io", "ImageValidatingPolicy"),
     ("policies.kyverno.io", "MutatingPolicy"),

@@ -30,16 +30,6 @@ data:
       - profile
       - email
       - groups
-  # Kyverno admission webhook injects defaulted fields (admission, emitWarning,
-  # per-rule skipBackgroundRequests, validate.allowExistingViolations) into live
-  # ClusterPolicy objects. Without ignoring them ArgoCD marks the owning app
-  # (e.g. narwhal-portal -> narwhal-portal-job-restrictions) permanently OutOfSync.
-  resource.customizations.ignoreDifferences.kyverno.io_ClusterPolicy: |
-    jqPathExpressions:
-    - .spec.admission
-    - .spec.emitWarning
-    - .spec.rules[].skipBackgroundRequests
-    - .spec.rules[].validate.allowExistingViolations
   # ArgoCD itself adds pre-delete finalizers to child Application objects whose
   # chart ships PreDelete hooks (e.g. kyverno), making the app-of-apps
   # (narwhal-apps -> Application/kyverno) flap OutOfSync against gitea.

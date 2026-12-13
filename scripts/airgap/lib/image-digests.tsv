@@ -86,7 +86,7 @@ ghcr.io/grafana/alloy-operator:1.10.0	sha256:6ee05ccf3b25850aed95392b4d12e8ae80d
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3	sha256:8ce13c365c8e9ced0aad5ef350a53c50b7ca5817f99d856b9eec895db1056728	2026-09-28T12:06:18Z	crane digest
 ghcr.io/kube-vip/kube-vip:v1.1.2	sha256:840305b94ef2a89abb3b7fd2b09edfbde690d90052020da4dff90679fe892da2	2026-09-28T12:06:18Z	crane digest
-ghcr.io/kyverno/readiness-checker:v1.19.2	sha256:02600428e7c956e222f4376413525866ed9fec28e6bcb1222774ce6bf5fc904a	2026-12-13T12:09:48Z	crane digest
+ghcr.io/kyverno/readiness-checker:v1.20.0	sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c	2026-12-13T12:53:29Z	crane digest
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16	sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6	2026-11-26T05:11:22Z	crane digest
 kong:3.9.5	sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e	2026-12-07T16:36:16Z	manifest-pin
 mirror.gcr.io/aquasec/trivy-operator:0.36.1	sha256:05191a514247ae644dd5cc71306a94f44faff0a6a3fa817235911b911ecebcb9	2026-11-25T07:16:00Z	crane digest
@@ -118,12 +118,12 @@ quay.io/prometheus/alertmanager:v0.33.0	sha256:af26fbe4dd1886ac0efd7bd55cd9027da
 quay.io/prometheus/node-exporter:v1.11.1-distroless	sha256:6112664fd761bb964d8a2d3d0119d6c8402618a89edbb3a43c8f7b4090fb53c9	2026-09-28T12:06:18Z	crane digest
 quay.io/prometheus/prometheus:v3.12.0-distroless	sha256:f39df5334dee301b885f77e0ff1159f5d8a43bf9db518f885544594799a1e3c2	2026-09-28T12:06:18Z	crane digest
 quay.io/skopeo/stable:v1.22.2	sha256:2b7d76dde38c5924e1945348840c58786fc192201f2fd545832e58b53d26f7b8	2026-11-08T05:40:00Z	crane digest
-reg.kyverno.io/kyverno/background-controller:v1.19.2	sha256:c46e124f21ef8a6bb4b48de57106808b1007edcd5ddd4ff7df5d23b9efa60ce2	2026-12-13T12:09:48Z	crane digest
-reg.kyverno.io/kyverno/cleanup-controller:v1.19.2	sha256:d7340aa7c9315080c3dafa7b765d090ced37353e89e5cd7a3f9ac69e8fb532b2	2026-12-13T12:09:48Z	crane digest
-reg.kyverno.io/kyverno/kyverno-cli:v1.19.2	sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c	2026-12-13T12:09:48Z	crane digest
-reg.kyverno.io/kyverno/kyverno:v1.19.2	sha256:c8c4dd09e720d2cd7fd24ca73ac28e46651001372f988e0cba3f2f612f04b955	2026-12-13T12:09:48Z	crane digest
-reg.kyverno.io/kyverno/kyvernopre:v1.19.2	sha256:27f3cc52e628559b56d08363b85316819802086c9808606914f7805a244148f4	2026-12-13T12:09:48Z	crane digest
-reg.kyverno.io/kyverno/reports-controller:v1.19.2	sha256:5fb6d3e738050dbce84f60ecabaede7665fbe0578d07c1e8c912443b035e79c3	2026-12-13T12:09:48Z	crane digest
+reg.kyverno.io/kyverno/background-controller:v1.20.0	sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/cleanup-controller:v1.20.0	sha256:0f9ce0c203561c52499e871a987ff987371f57385fcafe7af1a01dfd6db1feee	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/kyverno-cli:v1.20.0	sha256:bd2b8b7c9d550ecf04e0bacaf351adce2f82ce67fd3f291075edcee7f8ab4ab4	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/kyverno:v1.20.0	sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/kyvernopre:v1.20.0	sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b	2026-12-13T12:53:29Z	crane digest
+reg.kyverno.io/kyverno/reports-controller:v1.20.0	sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03	2026-12-13T12:53:29Z	crane digest
 registry.istio.io/release/install-cni:1.30.1-distroless	sha256:77e5a27b2da2e17e5846d8ce604aaa2cf189e0e1932e6fd2292ad7826fd1761a	2026-09-28T12:06:18Z	crane digest
 registry.istio.io/release/pilot:1.30.1-distroless	sha256:cfa22e95f3943a1be95bf06d6e2cecf2ce9a3bc34a1570acabaa175ece4f501d	2026-09-28T12:06:18Z	crane digest
 registry.istio.io/release/proxyv2:1.30.1-distroless	sha256:a784f99d59902316df49c20844b231524ef4c4775176021e361ebb9e21b0890a	2026-09-28T12:06:18Z	crane digest

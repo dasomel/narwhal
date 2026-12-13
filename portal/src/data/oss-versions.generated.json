@@ -130,13 +130,13 @@
     {
       "component": "CloudNative-PG",
       "section": "Database",
-      "version": "1.29.1",
-      "chartVersion": "0.28.3"
+      "version": "1.31.0",
+      "chartVersion": "0.30.0"
     },
     {
       "component": "PostgreSQL",
       "section": "Database",
-      "version": "18.3",
+      "version": "18.7",
       "chartVersion": null
     },
     {

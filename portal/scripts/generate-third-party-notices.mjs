@@ -78,6 +78,10 @@ const ACCEPTED = new Map([
   ],
   ["CC-BY-4.0", "caniuse-lite data tables; attribution-only, satisfied by this file"],
   ["MIT AND ISC", "victory-vendor; both halves permissive"],
+  [
+    "MIT AND ISC AND BSD-3-Clause",
+    "victory-vendor 38.x (via recharts 3.11); every part is in PERMISSIVE, same reasoning as MIT AND ISC",
+  ],
   ["(MIT OR CC0-1.0)", "type-fest; either half is permissive, MIT elected"],
 ])
 

@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-loki-tempo-latest-20261214",
-  "task": "Upgrade Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11) and Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2) with the vParquet2 pin lifted behind a read-only block-format audit, as part of bringing every Narwhal OSS component to its latest version. Scope: static preparation only, live trial pending.",
+  "task": "Upgrade Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11) and Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2) with the vParquet2 pin lifted behind a read-only block-format audit, as part of bringing every Narwhal OSS component to its latest version. Scope: static preparation plus an in-place live trial on the local single-node cluster.",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-loki-tempo-latest.json",
@@ -63,15 +63,27 @@
       ]
     },
     {
+      "id": "e3b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14 ~04:20-04:36 KST, by the orchestrator: charts published to the in-cluster Gitea Helm registry (loki 22.0.1 -> 201, tempo 3.2.2 -> 201) and only the targetRevision (loki) / the branch tempo.yaml pushed to the Gitea GitOps copy (which matched origin/main for tempo.yaml). Loki: loki-0 rolled once, both containers Ready on grafana/loki:3.7.11 + kiwigrid/k8s-sidecar:2.14.3, /ready ok, retention_enabled true / retention_period 30d in /config, kube-apiserver-audit stream 2544 lines in the latest 5m bucket, no Loki or audit-pipeline alert firing. Tempo: block audit BEFORE the push read 28 blocks, all vParquet4 (25 live + 3 compacted pending delete), PASS rc 0; after the push tempo-0 runs grafana/tempo:3.1.2 (v3.1.2), Ready in ~30s with restartCount 0, Service tempo-headless created, /ready ok, two trace IDs recorded before the upgrade still return 200, 19 new traces searchable within a minute, Grafana pod reaches tempo:3200 /api/search, Alloy otlp.tempo export failures only between 19:34:17Z and 19:34:50Z (the pod restart), none after; memory 22Mi right after start. Log warnings only about single-binary worker auto-configuration, metrics-generator disabled and 'no jobs found' from the backend scheduler.",
+      "evidence": [
+        "test:live cluster: tempo-block-version-audit.py via narwhal-db-1 stdin -> format vParquet4: 25, compacted vParquet4: 3, PASS 28 block(s), rc 0",
+        "test:live cluster: loki 22.0.1 Synced/Healthy, loki-0 2/2 Ready images loki:3.7.11 + k8s-sidecar:2.14.3, /ready, audit stream count_over_time 2544/5m",
+        "test:live cluster: tempo 3.2.2 Synced/Healthy, tempo-0 v3.1.2 Ready restartCount 0, pre-upgrade traces 3e179cc3780d26aad3f84c74ed74c6 and 132ce6421187f65a9d4190883af8a3 -> HTTP 200, 19 new traces after rollout",
+        "test:live cluster: Prometheus alerts after rollout: no Loki/Tempo/AuditLogIngestStalled alert (VeleroBackupValidationFailed is from a deliberate Velero trial backup)"
+      ]
+    },
+    {
       "id": "e4",
       "type": "completion_claim",
-      "summary": "Loki 22.0.1 and Tempo 3.2.2 are prepared on the branch and pass the static checks and portal suite (e2, e3). Not verified: any live behaviour (rollout, Loki retention/audit stream after the pod-template change, Tempo 3 monolithic memory against the 1536Mi limit and /ready timing against the probe delays, Grafana datasource health), the audit itself on the live bucket, the Kakao/airgap mirror, full make test (orchestrator), and Kubernetes 1.36/1.37 (neither Loki nor Tempo states support; the Loki chart declares kubeVersion >=1.25.0-0, the Tempo chart none). The live trial procedure is in docs/runbooks/tempo-3-upgrade.md and the lane report."
+      "summary": "Loki 22.0.1 and Tempo 3.2.2 are prepared on the branch and pass the static checks and portal suite (e2, e3). Live trial passed on the local cluster (e3b). Not verified: Tempo 3 monolithic memory over a day against the 1536Mi limit, the Kakao/airgap mirror, full make test (orchestrator), and Kubernetes 1.36/1.37 (neither Loki nor Tempo states support; the Loki chart declares kubeVersion >=1.25.0-0, the Tempo chart none). The live trial procedure is in docs/runbooks/tempo-3-upgrade.md and the lane report."
     },
     {
       "id": "e5",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete within the lane scope (static preparation, live trial pending)."
+      "summary": "Complete: static preparation (e2, e3) and the in-place live trial (e3b) passed."
     }
   ]
 }

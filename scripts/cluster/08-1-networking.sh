@@ -28,7 +28,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace platform-system \
     --create-namespace \
-    --version 0.16.1 \
+    --version 0.16.2 \
     --set frrk8s.enabled=false \
     --set speaker.tolerations[0].key=node-role.kubernetes.io/control-plane \
     --set speaker.tolerations[0].operator=Exists \

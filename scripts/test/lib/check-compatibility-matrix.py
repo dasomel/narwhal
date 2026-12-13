@@ -464,7 +464,7 @@ def mutation_verify():
         ("on Istio EOL day", "2026-12-16", legacy_text, markdown, "WARN: pinned istio 1.30 reaches EOL 2026-12-16", legacy_pins),
         ("after Istio EOL", "2026-12-17", legacy_text, markdown, "WARN: pinned istio 1.30 passed EOL 2026-12-16", legacy_pins),
         ("supported release without EOL date", None, data_text, markdown, "WARN: istio 1.31 is supported but has no published EOL date", pins),
-        ("pinned status unknown", None, data_text, markdown, "WARN: pinned csi-driver-nfs 4.13.2 has status unknown", pins),
+        ("pinned status unknown", None, data_text, markdown, "WARN: pinned csi-driver-nfs 4.13.6 has status unknown", pins),
         ("recommendation outside supportedRows range", None, narrow_text, narrow_markdown, "WARN: pinned istio 1.30 recommends upgrade-to:1.32, outside the supportedRows Kubernetes 1.35 range", legacy_pins),
         ("maintenanceFrom reached while supported", "2026-12-28", data_text, markdown, "WARN: kubernetes 1.35 reached maintenanceFrom 2026-12-28", pins),
         ("stale checkedAt", None, json.dumps(stale), stale_markdown, "WARN: istio checkedAt 2026-01-01", pins),

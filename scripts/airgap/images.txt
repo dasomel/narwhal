@@ -128,7 +128,7 @@ registry.k8s.io/kube-proxy:v1.35.7
 registry.k8s.io/kube-scheduler:v1.35.6
 registry.k8s.io/kube-scheduler:v1.35.7
 registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.19.1
-registry.k8s.io/metrics-server/metrics-server:v0.8.1
+registry.k8s.io/metrics-server/metrics-server:v0.9.1
 registry.k8s.io/pause:3.10.1
 registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.15.0
 registry.k8s.io/sig-storage/csi-provisioner:v6.1.0

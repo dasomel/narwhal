@@ -310,8 +310,8 @@
     {
       "component": "metrics-server",
       "section": "Addons",
-      "version": "0.8.1",
-      "chartVersion": "3.13.1"
+      "version": "0.9.1",
+      "chartVersion": "3.14.0"
     },
     {
       "component": "Vagrant",

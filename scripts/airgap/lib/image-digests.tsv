@@ -139,7 +139,7 @@ registry.k8s.io/kube-proxy:v1.35.7	sha256:9c095bdbaa0ccdfd6484e5bec68e57a1cb1890
 registry.k8s.io/kube-scheduler:v1.35.6	sha256:51a32afb3c6966c974cd3b351042b1cb1b15af0619cb25e006c409d91367ea2e	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/kube-scheduler:v1.35.7	sha256:e3ad7e716accdcaed277e825df70b162478adc40cc0dd482046c9edb219ff3ec	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.19.1	sha256:85108987d044b18a098126732f98602df408888c0f7d456241f5abefb9744bc1	2026-09-28T12:06:18Z	crane digest
-registry.k8s.io/metrics-server/metrics-server:v0.8.1	sha256:b2d2efaf5ac3b366ed0f839d2412a2c4279d4fc2a2a733f12c52133faed36c41	2026-09-28T12:06:18Z	crane digest
+registry.k8s.io/metrics-server/metrics-server:v0.9.1	sha256:9b0ba1926e1d3089673f45461c3c1416109dea33b3ba3434048defd380df329b	2026-12-13T16:36:46Z	crane digest
 registry.k8s.io/pause:3.10.1	sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.15.0	sha256:11f199f6bec47403b03cb49c79a41f445884b213b382582a60710b8c6fdc316a	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/sig-storage/csi-provisioner:v6.1.0	sha256:e5900dc98b0d02f317ea9572f3824983c47a2fb5d5fe2b160aedf1b99c14c9e4	2026-09-28T12:06:18Z	crane digest

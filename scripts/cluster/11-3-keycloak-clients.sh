@@ -653,7 +653,8 @@ kc_exec update "clients/${VELERO_UI_CLIENT_ID}" -r "${REALM}" \
 
 # D-VELERO-UI-LOGIN-563 (owner 2026-11-08, #563): only cluster-admin members may LOG IN to velero-ui.
 # velero-ui 0.10.1 has no policy check on /api/stats, /api/form/* and /api/settings/velero/server|ui,
-# so any realm user with a session could call them. Keycloak 26 has no per-client group allowlist, so
+# so any realm user with a session could call them (0.12.0 guards all but /api/settings/velero/ui and /api/config;
+# the gate stays as defense in depth until a live trial of 0.12.0 confirms it). Keycloak 26 has no per-client group allowlist, so
 # the gate is a client-bound browser flow: the client role velero-ui/login is mapped to the
 # cluster-admin group, and the flow ends in "Condition - user role (negated) + Deny access".
 # The gate is a REQUIRED sibling of the cookie/forms alternatives, so an existing SSO cookie

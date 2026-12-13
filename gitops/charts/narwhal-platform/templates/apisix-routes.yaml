@@ -1006,6 +1006,11 @@ spec:
                 X-Content-Type-Options: "nosniff"
                 X-Frame-Options: "SAMEORIGIN"
                 X-XSS-Protection: "1; mode=block"
+    # 2026-12-14 (velero-ui 0.12.0, static read of tag v0.12.0 controllers): upstream now carries @CheckPolicies on
+    # POST /api/backups/download, DELETE /api/settings/velero/plugins/:name, /api/stats/*, /api/form/* and
+    # GET /api/settings/velero/server; only GET /api/settings/velero/ui and the @Public /api/config stay open.
+    # Both rules below are kept as defense in depth until the live trial confirms the guards; then delete them
+    # together with R319 and the doc row (escape hatches below).
     # D-VELERO-UI-ADMIN-ONLY: velero-ui 0.10.1 puts no policy check on POST /api/backups/download,
     # so any logged-in user (guest included) gets a download URL for a backup. The gateway has no
     # user identity here (app-native OAuth), so the endpoint is closed for everyone; the policy-

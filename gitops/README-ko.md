@@ -195,7 +195,7 @@ OpenBao(오픈소스 HashiCorp Vault 포크)는 플랫폼의 중앙 시크릿 �
 #### Velero UI
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `velero-ui` (github.com/otwld/velero-ui) | `v0.10.1` | `storage` |
+| `velero-ui` (github.com/otwld/velero-ui) | `v0.12.0` | `storage` |
 
 kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 UI/API로, Keycloak OIDC로 보호됩니다(서버 측 토큰 교환은 `NODE_EXTRA_CA_CERTS`로 내부 CA를 신뢰).
 

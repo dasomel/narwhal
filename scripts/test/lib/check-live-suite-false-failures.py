@@ -245,11 +245,14 @@ check(all(vu_re.match(u) for u in ['/api/backups/download', '/api/backups/downlo
       not any(vu_re.match(u) for u in ['/api/backups/downloads', '/api/backups/x/download', '/api/backups']),
       'velero-ui bulk download regex covers the variants and only them')
 # D-VELERO-UI-JWT-KEY: the session JWT key must come from a Secret the provisioning generates, never the
-# upstream literal; auth must be OAuth-only so noAuthRequired() cannot open the API.
-vu_env = re.findall(r'- name: AUTH_SECRET_PASSPHRASE\n((?: {12,}\S[^\n]*\n)*)', vu_app)
-check(len(vu_env) == 1 and re.match(r'\s+valueFrom:\n\s+secretKeyRef:\n\s+name: velero-ui-oauth\n\s+key: passphrase\n?$', vu_env[0]) is not None and
-      not re.search(r'^\s+value:', vu_env[0], re.M),
-      'velero-ui JWT key comes from secretKeyRef velero-ui-oauth/passphrase, no literal value')
+# upstream literal; auth must be OAuth-only so noAuthRequired() cannot open the API. Chart 1.1.0 (velero-ui
+# 0.12.0) wires AUTH_SECRET_PASSPHRASE from configuration.general.secretPassPhrase itself (secretKeyRef
+# existingSecret/key); a second env entry of the same name would be a duplicate under ServerSideApply, so
+# the key must come from exactly that chart value pair and no literal or env override may exist.
+vu_pass = re.search(r'secretPassPhrase:\n\s+existingSecret: "velero-ui-oauth"\n\s+key: "passphrase"\n', vu_app)
+check(vu_pass is not None and 'AUTH_SECRET_PASSPHRASE' not in vu_app and
+      not re.search(r'secretPassPhrase:[^\n]*\n(?:\s+[a-zA-Z]+:[^\n]*\n)*?\s+value:', vu_app),
+      'velero-ui JWT key comes from chart secretPassPhrase existingSecret velero-ui-oauth/passphrase, no env override or literal value')
 check(re.search(r'- name: OAUTH_AUTH_ENABLED\n\s+value: "true"', vu_app) is not None and
       re.search(r'- name: BASIC_AUTH_ENABLED\n\s+value: "false"', vu_app) is not None,
       'velero-ui auth is OAuth-only (all-providers-off would make the API public)')

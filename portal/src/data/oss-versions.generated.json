@@ -268,7 +268,7 @@
     {
       "component": "skopeo (trivy-db-refresh)",
       "section": "Registry",
-      "version": "1.22.2",
+      "version": "1.25.1",
       "chartVersion": null
     },
     {

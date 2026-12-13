@@ -17,23 +17,32 @@ afterEach(() => vi.unstubAllGlobals())
 beforeEach(() => vi.clearAllMocks())
 
 describe("getKyvernoPolicyEvidence", () => {
-  it("reads the namespaced and cluster PolicyReports (wgpolicyk8s.io v1alpha2) and PolicyExceptions (kyverno.io v2)", async () => {
+  it("reads the namespaced and cluster PolicyReports (wgpolicyk8s.io v1alpha2) and PolicyExceptions (kyverno.io v2 and policies.kyverno.io v1)", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes("/policyreports")) return Response.json({ items: [{ results: [{ policy: "p", result: "fail" }] }] })
       if (url.includes("/clusterpolicyreports")) return Response.json({ items: [{ results: [{ policy: "q", result: "pass" }] }] })
+      if (url.includes("/policies.kyverno.io/v1/policyexceptions")) {
+        return Response.json({ items: [{ metadata: { name: "cel-ex", namespace: "team-b" }, spec: { policyRefs: [{ name: "disallow-host-ports", kind: "ValidatingPolicy" }] } }] })
+      }
       return Response.json({ items: [{ metadata: { name: "ex", namespace: "team-a" } }] })
     })
     vi.stubGlobal("fetch", fetchMock)
     const ev = await getKyvernoPolicyEvidence()
     expect(ev.reports).toHaveLength(2)
-    expect(ev.exceptions).toHaveLength(1)
+    expect(ev.exceptions).toHaveLength(2)
+    // D-KYV-CEL: the CEL exception is projected to the legacy shape, scoped to its own namespace.
+    expect(ev.exceptions[1]).toMatchObject({
+      metadata: { name: "cel-ex", namespace: "team-b" },
+      spec: { exceptions: [{ policyName: "disallow-host-ports" }], match: { any: [{ resources: { namespaces: ["team-b"] } }] } },
+    })
     expect(ev.truncated).toBe(false)
     const paths = fetchMock.mock.calls.map((c) => new URL(urlOf(c)).pathname).sort()
     expect(paths).toEqual([
       "/apis/kyverno.io/v2/policyexceptions",
       "/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports",
+      "/apis/policies.kyverno.io/v1/policyexceptions",
       "/apis/wgpolicyk8s.io/v1alpha2/policyreports",
-    ])
+    ].sort())
   })
 
   it.each([
@@ -47,7 +56,7 @@ describe("getKyvernoPolicyEvidence", () => {
     expect(err).toMatchObject({ reader: "getKyvernoPolicyEvidence", clusterId: "primary", upstreamStatus: status })
   })
 
-  it("one failing list of three is a failure, not a half result", async () => {
+  it("one failing list of four is a failure, not a half result", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("policyexceptions") ? new Response("", { status: 403 }) : Response.json({ items: [] }))))
     await expect(getKyvernoPolicyEvidence()).rejects.toBeInstanceOf(K8sReaderUnavailableError)
   })
@@ -73,7 +82,7 @@ describe("getKyvernoPolicyEvidence", () => {
   })
 
   it("an absent PolicyException CRD yields no exceptions while reports are still read", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("policyexceptions") || url.endsWith("/apis/kyverno.io") ? notFoundStatus() : Response.json({ items: [] }))))
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("policyexceptions") || url.endsWith("/apis/kyverno.io") || url.endsWith("/apis/policies.kyverno.io") ? notFoundStatus() : Response.json({ items: [] }))))
     const ev = await getKyvernoPolicyEvidence()
     expect(ev.reports).toEqual([])
     expect(ev.exceptions).toEqual([])

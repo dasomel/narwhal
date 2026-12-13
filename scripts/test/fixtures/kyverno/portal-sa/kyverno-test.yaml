@@ -1,0 +1,52 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: narwhal-portal-job-restrictions
+policies:
+- ../../../../../gitops/resources/narwhal-portal-policy.yaml
+resources:
+- resources.yaml
+userinfo: userinfo.yaml
+results:
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-plain
+  result: pass
+  isValidatingPolicy: true
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-no-escalation
+  result: pass
+  isValidatingPolicy: true
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-emptydir
+  result: pass
+  isValidatingPolicy: true
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-privileged
+  result: fail
+  isValidatingPolicy: true
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-escalation
+  result: fail
+  isValidatingPolicy: true
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-hostpid
+  result: fail
+  isValidatingPolicy: true
+- policy: narwhal-portal-job-restrictions
+  kind: Pod
+  resources:
+  - portal-hostpath
+  result: fail
+  isValidatingPolicy: true

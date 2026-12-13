@@ -47,6 +47,13 @@ EXPECTED_CLUSTERROLE_RULES: set[RuleTuple] = {
     (frozenset({"networking.k8s.io"}), frozenset({"networkpolicies"}), frozenset({"get", "list", "watch"}), frozenset()),
     (frozenset({"cert-manager.io"}), frozenset({"certificates", "clusterissuers"}), frozenset({"get", "list", "watch"}), frozenset()),
     (frozenset({"kyverno.io"}), frozenset({"clusterpolicies", "policies"}), frozenset({"get", "list", "watch"}), frozenset()),
+    # D-KYV-CEL: the Kyverno 1.20 CEL policy types the Policy page and KISA-IMG-02/ADM-01 read.
+    (
+        frozenset({"policies.kyverno.io"}),
+        frozenset({"validatingpolicies", "mutatingpolicies", "imagevalidatingpolicies", "namespacedvalidatingpolicies", "namespacedmutatingpolicies", "namespacedimagevalidatingpolicies"}),
+        frozenset({"get", "list", "watch"}),
+        frozenset(),
+    ),
     (frozenset({"apps"}), frozenset({"deployments", "statefulsets", "daemonsets"}), frozenset({"get", "list", "watch"}), frozenset()),
     (frozenset({"apps"}), frozenset({"replicasets"}), frozenset({"get", "list"}), frozenset()),
     (
@@ -89,6 +96,7 @@ EXPECTED_CLUSTERROLE_RULES: set[RuleTuple] = {
     # #365 policy violation/exception evidence: list-only, own rules.
     (frozenset({"wgpolicyk8s.io"}), frozenset({"clusterpolicyreports"}), frozenset({"list"}), frozenset()),
     (frozenset({"kyverno.io"}), frozenset({"policyexceptions"}), frozenset({"list"}), frozenset()),
+    (frozenset({"policies.kyverno.io"}), frozenset({"policyexceptions"}), frozenset({"list"}), frozenset()),
 }
 
 

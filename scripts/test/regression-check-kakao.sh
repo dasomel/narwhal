@@ -1178,9 +1178,10 @@ git push origin main || true' \
   # runtime admission are two different layers -- admission stayed in Audit mode,
   # which observes a mutable tag reaching the cluster but never blocks it. Targeted
   # yq lookup by policy name, not a bare grep, because the file holds several
-  # ClusterPolicies and a plain grep for "Enforce" can't say which one it belongs to.
+  # policies and a plain grep for "Deny" can't say which one it belongs to. Kyverno 1.20: the
+  # policy is a ValidatingPolicy whose Enforce is validationActions [Deny] (D-KYV-CEL).
   check R115 "Kyverno disallow-latest-tag is Enforce, not Audit (Narwhal#52, 2026-09-06)" \
-    bash -c 'test "$(yq "select(.metadata.name == \"disallow-latest-tag\") | .spec.validationFailureAction" gitops/resources/kyverno-policies.yaml)" = "Enforce"'
+    bash -c 'test "$(yq "select(.metadata.name == \"disallow-latest-tag\") | .spec.validationActions | join(\",\")" gitops/resources/kyverno-policies.yaml)" = "Deny"'
 
   local kyverno_enforce_drift_tmp
   kyverno_enforce_drift_tmp="$(mktemp -d)"
@@ -1194,12 +1195,12 @@ with open(path) as f:
     docs = list(yaml.safe_load_all(f))
 for d in docs:
     if d and d.get("metadata", {}).get("name") == "disallow-latest-tag":
-        d["spec"]["validationFailureAction"] = "Audit"
+        d["spec"]["validationActions"] = ["Audit"]
 with open(path, "w") as f:
     yaml.safe_dump_all(docs, f)
 PYEOF
   check_not R115b "R115's check catches disallow-latest-tag flipped back to Audit (Narwhal#52, 2026-09-06)" \
-    bash -c "test \"\$(yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validationFailureAction' '${kyverno_enforce_drift_tmp}/kyverno-policies.yaml')\" = 'Enforce'"
+    bash -c "test \"\$(yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validationActions | join(\",\")' '${kyverno_enforce_drift_tmp}/kyverno-policies.yaml')\" = 'Deny'"
   rm -rf "${kyverno_enforce_drift_tmp}"
 
   # narwhal#52 (D1-A): image-digests.tsv is a join target for 09-verify-bundle-
@@ -1795,7 +1796,7 @@ PYEOF
 
   # narwhal#35: Kyverno verify-image-signatures policy configures Cosign public key
   # signature verification, SBOM attestation predicate checking, and tag-compatible Audit scope.
-  check R74 "Kyverno verify-image-signatures ClusterPolicy is present and valid (2026-08-25)" \
+  check R74 "Kyverno verify-image-signatures ImageValidatingPolicy is present and valid (2026-08-25; D-KYV-CEL)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py
 
   local kyverno_signed_img_tmp
@@ -1805,17 +1806,17 @@ import sys
 tmp = sys.argv[1]
 with open("gitops/resources/kyverno-policies.yaml") as f:
     text = f.read()
-# Mutate by removing the verify-image-signatures ClusterPolicy block
-parts = text.split("---\napiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: verify-image-signatures")
+# Mutate by removing the verify-image-signatures ImageValidatingPolicy block
+parts = text.split("---\napiVersion: policies.kyverno.io/v1\nkind: ImageValidatingPolicy\nmetadata:\n  name: verify-image-signatures")
 assert len(parts) == 2, "expected verify-image-signatures policy anchor in kyverno-policies.yaml"
 with open(f"{tmp}/kyverno-policies.yaml", "w") as f:
     f.write(parts[0])
 with open(f"{tmp}/kyverno-policies-invalid-key.yaml", "w") as f:
-    f.write(text.replace("publicKeys:", "publickeys:"))
+    f.write(text.replace("          data: |", "          Data: |", 1))
 with open(f"{tmp}/kyverno-policies-key-drift.yaml", "w") as f:
     f.write(text.replace("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IgOjh5", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAA", 1))
 with open(f"{tmp}/kyverno-policies-tlog-required.yaml", "w") as f:
-    f.write(text.replace("ignoreTlog: true", "ignoreTlog: false", 1))
+    f.write(text.replace("insecureIgnoreTlog: true", "insecureIgnoreTlog: false", 1))
 # Scope mutations use YAML so only this policy changes (other policies stay Enforce).
 import copy
 import yaml
@@ -1823,25 +1824,25 @@ policies = list(yaml.safe_load_all(text))
 policy = next(p for p in policies if p.get("metadata", {}).get("name") == "verify-image-signatures")
 for name in ("wide-images", "exclude-devtools", "enforce", "tag-digest", "required"):
     mutated = copy.deepcopy(policy)
-    rule = mutated["spec"]["rules"][0]
+    spec = mutated["spec"]
     if name == "wide-images":
-        rule["verifyImages"][0]["imageReferences"] = ["*"]
+        spec["matchImageReferences"] = [{"glob": "*"}]
     elif name == "exclude-devtools":
-        rule["exclude"]["any"][0]["resources"]["namespaces"].append("devtools")
+        spec["matchConstraints"]["namespaceSelector"]["matchExpressions"][0]["values"].append("devtools")
     elif name == "enforce":
-        mutated["spec"]["validationFailureAction"] = "Enforce"
+        spec["validationActions"] = ["Deny"]
     elif name == "tag-digest":
-        rule["verifyImages"][0]["verifyDigest"] = True
+        spec["validationConfigurations"]["verifyDigest"] = True
     else:
-        rule["verifyImages"][0]["required"] = True
+        spec["validationConfigurations"]["required"] = True
     with open(f"{tmp}/kyverno-policies-{name}.yaml", "w") as f:
         yaml.safe_dump(mutated, f)
 PYEOF
   check_not R75 "check-kyverno-signed-image-policy.py catches a removed verify-image-signatures policy (2026-08-25)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies.yaml"
-  check_not R75b "check-kyverno-signed-image-policy.py catches a mis-cased Kyverno publicKeys field (2026-08-28)" \
+  check_not R75b "check-kyverno-signed-image-policy.py catches a mis-cased cosign key.data field (2026-08-28)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies-invalid-key.yaml"
-  check_not R75c "check-kyverno-signed-image-policy.py catches inline publicKeys drifting from scripts/airgap/keys/cosign.pub (2026-10-15)" \
+  check_not R75c "check-kyverno-signed-image-policy.py catches inline key.data drifting from scripts/airgap/keys/cosign.pub (2026-10-15)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies-key-drift.yaml"
   check_not R75d "check-kyverno-signed-image-policy.py catches a key attestor that no longer skips the Rekor tlog (air-gap D-REKOR, 2026-10-15)" \
     python3 scripts/test/lib/check-kyverno-signed-image-policy.py "${kyverno_signed_img_tmp}/kyverno-policies-tlog-required.yaml"
@@ -2778,8 +2779,8 @@ assert 'path \"secret/data/narwhal-portal/*\"' not in content
   # ephemeralContainers passed admission untouched even under Enforce. Both are
   # wrapped in the same =() optional anchor as containers already uses elsewhere in
   # this file (disallow-privileged-containers), since most pods have neither field.
-  check R139 "disallow-latest-tag pattern also covers initContainers and ephemeralContainers, not just containers (Narwhal#52 review, 2026-09-07)" \
-    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.rules[0].validate.pattern.spec | keys | .[]' gitops/resources/kyverno-policies.yaml | grep -q '^=(initContainers)\$' && yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.rules[0].validate.pattern.spec | keys | .[]' gitops/resources/kyverno-policies.yaml | grep -q '^=(ephemeralContainers)\$'"
+  check R139 "disallow-latest-tag expression also covers initContainers and ephemeralContainers, not just containers (Narwhal#52 review, 2026-09-07)" \
+    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validations[0].expression' gitops/resources/kyverno-policies.yaml | grep -q 'object.spec.?initContainers' && yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validations[0].expression' gitops/resources/kyverno-policies.yaml | grep -q 'object.spec.?ephemeralContainers'"
 
   local latest_tag_pattern_drift_tmp
   latest_tag_pattern_drift_tmp="$(mktemp -d)"
@@ -2790,17 +2791,16 @@ from pathlib import Path
 tmp = sys.argv[1]
 text = Path("gitops/resources/kyverno-policies.yaml").read_text()
 mutated = text.replace(
-    '            =(initContainers):\n'
-    '              - image: "!*:latest"\n'
-    '            =(ephemeralContainers):\n'
-    '              - image: "!*:latest"\n',
-    ""
+    "        object.spec.containers.all(c, !c.image.endsWith(':latest')) &&\n"
+    "        object.spec.?initContainers.orValue([]).all(c, !c.image.endsWith(':latest')) &&\n"
+    "        object.spec.?ephemeralContainers.orValue([]).all(c, !c.image.endsWith(':latest'))\n",
+    "        object.spec.containers.all(c, !c.image.endsWith(':latest'))\n",
 )
-assert mutated != text, "expected initContainers/ephemeralContainers pattern block not found -- update this fixture"
+assert mutated != text, "expected initContainers/ephemeralContainers expression block not found -- update this fixture"
 Path(tmp, "kyverno-policies.yaml").write_text(mutated)
 PYEOF
-  check_not R139b "R139's check catches disallow-latest-tag pattern reverted to containers-only (Narwhal#52 review, 2026-09-07)" \
-    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.rules[0].validate.pattern.spec | keys | .[]' '${latest_tag_pattern_drift_tmp}/kyverno-policies.yaml' | grep -q '^=(initContainers)\$'"
+  check_not R139b "R139's check catches disallow-latest-tag expression reverted to containers-only (Narwhal#52 review, 2026-09-07)" \
+    bash -c "yq 'select(.metadata.name == \"disallow-latest-tag\") | .spec.validations[0].expression' '${latest_tag_pattern_drift_tmp}/kyverno-policies.yaml' | grep -q 'object.spec.?initContainers'"
   rm -rf "${latest_tag_pattern_drift_tmp}"
 
   # narwhal#52 review, PR #177 follow-up (2026-09-08): check-no-mutable-tags.py used to
@@ -3501,8 +3501,11 @@ PYEOF'
   check R313 "every CNPG Cluster (gitops/resources/narwhal-db.yaml and the 07-cnpg.sh bootstrap manifest) sets affinity.podAntiAffinityType=required with topologyKey kubernetes.io/hostname and no more than 3 instances; 7 mutations caught (D-CNPG-AA-REQUIRED)" \
     python3 scripts/test/lib/check-cnpg-antiaffinity.py --mutation-verify
   # 2026-11-06 (#571): the kyverno-policies Application ignored whole rule bodies, annotations and validationFailureAction, so real policy edits never auto-synced.
-  check R312 "kyverno-policies ignoreDifferences lists only Kyverno-defaulted fields (admission, emitWarning, skipBackgroundRequests, allowExistingViolations, verifyImages useCache/signatureAlgorithm); defaults then produce no diff while rule, match, annotation, validationFailureAction and background edits stay visible; every ClusterPolicy sets validationFailureAction explicitly; 10 mutations caught (D-KYV-IGNORE-NARROW)" \
+  check R312 "the Kyverno policy Applications (kyverno-policies, headlamp-policy, narwhal-platform) carry no ignoreDifferences for the kyverno groups, and every validating policy keeps validationActions and evaluation.background explicit in git (the CEL types get no webhook defaults); 8 mutations caught (D-KYV-CEL-NO-IGNORE, supersedes D-KYV-IGNORE-NARROW)" \
     python3 scripts/test/lib/check-kyverno-ignorediff.py --mutation-verify
+  # 2026-12-13 (chore/kyverno-1.20-cel): Kyverno 1.20 stops executing the legacy kyverno.io policies; the CEL policies must behave like the ClusterPolicies they replaced.
+  check R479 "Kyverno policies are policies.kyverno.io/v1 CEL types with the legacy names, Enforce/Audit modes, background flags and namespace scopes, ephemeral-container companions repeat their base check, and (Kyverno CLI >= 1.19 on PATH) scripts/test/kyverno allowed/denied/mutate fixtures pass; 12 static + 11 CLI mutations caught (D-KYV-CEL)" \
+    python3 scripts/test/lib/check-kyverno-cel-policies.py --mutation-verify
   # 2026-11-06 (#585): a stale Harbor trivy-db:2 mirror made trivy-server re-download the same DB hourly (~38 GiB/day to NFS).
   check R316 "TrivyServerDbRedownloading alerts on >6e9 trivy-server container writes in 3h (container_fs_writes_bytes_total; no trivy_* series exist), its runbook anchor resolves and lists fetch -> promote --approved-by -> push --ca-cert --kube-context narwhal; promtool cases (stale fires, healthy/idle do not); 6 mutations caught (D-SECDB-STALE)" \
     python3 scripts/test/lib/check-trivy-db-redownload-alert.py --mutation-verify

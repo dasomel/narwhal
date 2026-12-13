@@ -1,0 +1,653 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kyverno-policies
+policies:
+- ../../../gitops/resources/kyverno-policies.yaml
+- ../../../gitops/resources/headlamp-policy.yaml
+resources:
+- resources.yaml
+values:
+  namespaceSelector:
+  - name: apps
+    labels:
+      kubernetes.io/metadata.name: apps
+  - name: kube-system
+    labels:
+      kubernetes.io/metadata.name: kube-system
+  - name: istio-system
+    labels:
+      kubernetes.io/metadata.name: istio-system
+  - name: platform-system
+    labels:
+      kubernetes.io/metadata.name: platform-system
+  - name: devtools
+    labels:
+      kubernetes.io/metadata.name: devtools
+  - name: security-system
+    labels:
+      kubernetes.io/metadata.name: security-system
+  - name: chaos-testing
+    labels:
+      kubernetes.io/metadata.name: chaos-testing
+  - name: nfs-quota-agent
+    labels:
+      kubernetes.io/metadata.name: nfs-quota-agent
+  - name: monitoring
+    labels:
+      kubernetes.io/metadata.name: monitoring
+results:
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-init-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-ephemeral-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - unpriv-explicit-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - plain-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - empty-sc-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-kube-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-chaos-testing
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-nfs-quota-agent
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-devtools
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-istio-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-platform-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - priv-security-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnetwork-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostpid-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostipc-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-false-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - prometheus-stack-prometheus-node-exporter-x7k2p
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-monitoring-other
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - prometheus-stack-prometheus-node-exporter-lookalike
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-kube-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-chaos-testing
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-nfs-quota-agent
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-devtools
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-istio-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-platform-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Pod
+  resources:
+  - hostnet-security-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-zero-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - ports-nohost-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-init-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - prometheus-stack-prometheus-node-exporter-h9
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-monitoring-other
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-kube-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-devtools
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-istio-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-platform-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-security-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-ports
+  kind: Pod
+  resources:
+  - hostport-chaos-testing
+  result: fail
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - labelled-app
+  result: pass
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-app
+  result: fail
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - otherlabel-app
+  result: fail
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - emptylabel-app
+  result: fail
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-kube-system
+  result: skip
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-devtools
+  result: skip
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-istio-system
+  result: skip
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-platform-system
+  result: skip
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-security-system
+  result: skip
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Pod
+  resources:
+  - nolabel-monitoring
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-init-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-ephemeral-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - tagless-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - digest-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-digest-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latestish-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-chaos-testing
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-kube-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-devtools
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-istio-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-platform-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Pod
+  resources:
+  - latest-security-system
+  result: skip
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-62
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-63
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-64
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-65
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-66
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-67
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-68
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-69
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-init-gcr-app
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - reg-gcr-devtools
+  result: skip
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-priv-default-sa
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-priv-nosa
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-hostpid-other-sa
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-hostnet-other-sa
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-priv-init-other-sa
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-priv-eph-other-sa
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-allowed-sa
+  result: skip
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-plain-default-sa
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-hostipc-other-sa
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Pod
+  resources:
+  - tj-priv-other-ns
+  result: skip
+  isValidatingPolicy: true
+- policy: tuning-job-control-plane-node-guard
+  kind: Pod
+  resources:
+  - guard-tuning-sa-nonode
+  result: skip
+  isValidatingPolicy: true
+- policy: tuning-job-control-plane-node-guard
+  kind: Pod
+  resources:
+  - guard-other-sa-master
+  result: skip
+  isValidatingPolicy: true
+- policy: tuning-job-control-plane-node-guard
+  kind: Pod
+  resources:
+  - guard-tuning-sa-other-ns
+  result: skip
+  isValidatingPolicy: true
+- policy: tuning-job-control-plane-node-guard
+  kind: Pod
+  resources:
+  - guard-tuning-sa-worker
+  result: pass
+  isValidatingPolicy: true
+- policy: tuning-job-control-plane-node-guard
+  kind: Pod
+  resources:
+  - guard-tuning-sa-master
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Deployment
+  resources:
+  - deploy-priv-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Deployment
+  resources:
+  - deploy-plain-app
+  result: pass
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: StatefulSet
+  resources:
+  - sts-priv-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: DaemonSet
+  resources:
+  - ds-priv-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Job
+  resources:
+  - job-priv-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: CronJob
+  resources:
+  - cronjob-priv-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-privileged-containers
+  kind: Deployment
+  resources:
+  - deploy-priv-kube-system
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: Deployment
+  resources:
+  - deploy-latest-app
+  result: fail
+  isValidatingPolicy: true
+- policy: disallow-latest-tag
+  kind: CronJob
+  resources:
+  - cronjob-latest-app
+  result: fail
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Deployment
+  resources:
+  - deploy-nolabel-app
+  result: fail
+  isValidatingPolicy: true
+- policy: require-labels
+  kind: Deployment
+  resources:
+  - deploy-labelled-app
+  result: pass
+  isValidatingPolicy: true
+- policy: restrict-image-registries
+  kind: Deployment
+  resources:
+  - deploy-gcr-app
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Deployment
+  resources:
+  - deploy-tj-priv
+  result: fail
+  isValidatingPolicy: true
+- policy: restrict-tuning-job-admission
+  kind: Deployment
+  resources:
+  - deploy-tj-allowed
+  result: skip
+  isValidatingPolicy: true
+- policy: disallow-host-namespaces
+  kind: Deployment
+  resources:
+  - deploy-hostnet-app
+  result: skip
+  isValidatingPolicy: true
+clusterResources:
+- nodes.yaml

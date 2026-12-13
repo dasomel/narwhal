@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: m-localhost
+  namespace: apps
+spec:
+  securityContext:
+    seccompProfile:
+      type: Localhost
+      localhostProfile: profiles/a.json
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: m-unconfined
+  namespace: apps
+spec:
+  securityContext:
+    seccompProfile:
+      type: Unconfined
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: m-kube-system
+  namespace: kube-system
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp-wrong-ns
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: headlamp
+        image: ghcr.io/example/headlamp:1.0
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 4466
+          timeoutSeconds: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: other
+  namespace: devtools
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: headlamp
+        image: ghcr.io/example/headlamp:1.0
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 4466
+          timeoutSeconds: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp-no-container
+  namespace: devtools
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: notheadlamp
+        image: ghcr.io/example/x:1.0

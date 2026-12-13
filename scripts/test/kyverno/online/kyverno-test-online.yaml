@@ -1,0 +1,14 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: verify-image-signatures-online}
+policies:
+  - ../../../../gitops/resources/kyverno-policies.yaml
+resources:
+  - resources.yaml
+values:
+  namespaceSelector:
+    - {name: apps, labels: {kubernetes.io/metadata.name: apps}}
+results:
+  # Real Cosign signature + CycloneDX attestation verified with the key in the policy.
+  - {policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Pod, resources: [portal-signed], result: pass}
+  - {policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Pod, resources: [portal-unsigned], result: fail}

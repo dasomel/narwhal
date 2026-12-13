@@ -35,6 +35,8 @@ function startApi(tag: string): Promise<MockApi> {
     }
     if (path === "/apis/kyverno.io/v1/clusterpolicies") return void res.end(list([policy(`cpol-${tag}`)]))
     if (path === "/apis/kyverno.io/v1/policies") return void res.end(list([policy(`npol-${tag}`, "app-ns")]))
+    // D-KYV-CEL: the policies.kyverno.io/v1 CEL types and exceptions (none in this fixture).
+    if (path.startsWith("/apis/policies.kyverno.io/v1/")) return void res.end(list([]))
     // #365 evidence: one failing result per cluster whose resource name carries the cluster tag.
     if (path === "/apis/wgpolicyk8s.io/v1alpha2/policyreports") {
       return void res.end(list([{ metadata: { namespace: "app-ns" }, results: [{ policy: `cpol-${tag}`, rule: "r", result: "fail", resources: [{ kind: "Pod", namespace: "app-ns", name: `bad-${tag}` }] }] }]))

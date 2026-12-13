@@ -371,11 +371,17 @@ def problems(texts):
         out.append(f"[A8] expected exactly one disallow-privileged-containers policy, found {len(privileged)}")
     else:
         policy = privileged[0]
+        pspec = policy.get("spec") or {}
         excluded = set()
-        for rule in (policy.get("spec") or {}).get("rules") or []:
+        # D-KYV-CEL: the exclusion is a NotIn selector on the namespace name; a legacy ClusterPolicy used exclude.namespaces.
+        for expr in ((pspec.get("matchConstraints") or {}).get("namespaceSelector") or {}).get("matchExpressions") or []:
+            if expr.get("key") == "kubernetes.io/metadata.name" and expr.get("operator") == "NotIn":
+                excluded.update(expr.get("values") or [])
+        for rule in pspec.get("rules") or []:
             for clause in ((rule.get("exclude") or {}).get("any") or []):
                 excluded.update((clause.get("resources") or {}).get("namespaces") or [])
-        if (policy.get("spec") or {}).get("validationFailureAction") == "Enforce" and namespace not in excluded:
+        enforced = "Deny" in (pspec.get("validationActions") or []) or pspec.get("validationFailureAction") == "Enforce"
+        if enforced and namespace not in excluded:
             out.append(f"[A8] disallow-privileged-containers is Enforce and does not exclude {namespace}: the privileged Falco DaemonSet would be denied on its next recreation")
 
     # ---- A9 bootstrap
@@ -547,7 +553,7 @@ def mutants(texts):
     digest_lines = texts["digests"].split("\n")
     sidekick_digest = next(l for l in digest_lines if l.startswith(ref_sidekick + "\t"))
     falco_digest = next(l for l in digest_lines if l.startswith(ref_falco + "\t"))
-    kyverno_excl = "                - security-system\n"
+    kyverno_excl = "            - security-system\n"
     noise = "        customRules:"
     noise_override = "              override:\n                exceptions: append\n"
     noise_pair_indent = "                    "

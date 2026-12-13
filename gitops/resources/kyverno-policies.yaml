@@ -1,6 +1,30 @@
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Kyverno CEL policies (policies.kyverno.io/v1). Kyverno 1.20 stops executing the legacy
+# kyverno.io ClusterPolicy / Policy / CleanupPolicy / PolicyException types, so every policy
+# here is a ValidatingPolicy, MutatingPolicy or ImageValidatingPolicy with the same names,
+# namespace scope, Enforce/Audit mode and background behaviour as the ClusterPolicy it
+# replaced (D-KYV-CEL, narwhal chore/kyverno-1.20-cel). Equivalence is proven by the Kyverno CLI
+# fixtures in scripts/test/kyverno/ (scripts/test/lib/check-kyverno-cel-policies.py).
+#
+# Conversion decisions that apply to every policy below:
+# - exclude.namespaces -> matchConstraints.namespaceSelector (kubernetes.io/metadata.name NotIn).
+#   The apiserver skips the webhook for those namespaces, and the selector survives the pod
+#   controller autogen (excludeResourceRules or resourceNames would switch autogen off).
+# - Enforce -> validationActions [Deny]; Audit -> [Audit]; background true/false ->
+#   evaluation.background.enabled.
+# - A policy that matches pods gets Deployment/DaemonSet/StatefulSet/Job/CronJob/ReplicaSet
+#   autogen unless it opts out (the legacy autogen-* rules), which only works while
+#   resourceRules is exactly one `pods` rule; `pods/ephemeralcontainers` therefore lives in a
+#   companion `<name>-ephemeral` policy for the three Enforce policies that inspect
+#   ephemeralContainers (legacy Kyverno matched that subresource implicitly).
+# - Legacy validate.allowExistingViolations (default true: an UPDATE of an already violating
+#   object passes) has no CEL equivalent. Not emulated: live PolicyReports held 0 failures for
+#   every Enforce policy when this was written, so no object is grandfathered. Escape hatch:
+#   a policies.kyverno.io/v1 PolicyException for the one object.
+# - Kyverno ValidatingPolicy messages read "Policy <name> failed: <message>" instead of the
+#   legacy "validation error: <message>. rule <rule> failed at path ...".
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: disallow-privileged-containers
   annotations:
@@ -13,55 +37,93 @@ metadata:
       securityContext.privileged to true (Enforce: the request is denied at admission).
       Excludes kube-system, istio-system, platform-system, devtools, security-system,
       chaos-testing and nfs-quota-agent, whose workloads need privileged mode.
+      Ephemeral containers added through pods/ephemeralcontainers are covered by
+      disallow-privileged-containers-ephemeral.
 spec:
-  validationFailureAction: Enforce
-  background: true
-  rules:
-    - name: privileged-containers
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-          # chaos-daemon requires privileged: true (chart default) to inject
-          # faults into other pods' network/IO namespaces.
-          - resources:
-              namespaces:
-                - chaos-testing
-          # nfs-quota-agent runs privileged to manage XFS project quotas on the
-          # host NFS export path. The v0.2.1 pod predates this Enforce policy
-          # (grandfathered); the v0.3.0 rollout was blocked with FailedCreate
-          # until this exclusion was added (2026-07-19).
-          - resources:
-              namespaces:
-                - nfs-quota-agent
-      validate:
-        message: "Privileged mode is disallowed."
-        # =() 옵셔널 앵커 필수: 앵커 없이 쓰면 privileged 필드가 없는 파드
-        # (사실상 대부분)가 Enforce에서 전부 admission 거부되어 재기동 불능이 된다.
-        pattern:
-          spec:
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(privileged): "false"
-            =(initContainers):
-              - =(securityContext):
-                  =(privileged): "false"
-            containers:
-              - =(securityContext):
-                  =(privileged): "false"
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    # kube-system/istio-system/platform-system/devtools/security-system are excluded by
+    # every pod policy. chaos-testing: chaos-daemon requires privileged: true (chart default)
+    # to inject faults into other pods' network/IO namespaces. nfs-quota-agent runs
+    # privileged to manage XFS project quotas on the host NFS export path; the v0.2.1 pod
+    # predates this Enforce policy (grandfathered) and the v0.3.0 rollout was blocked with
+    # FailedCreate until this exclusion was added (2026-07-19).
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+            - chaos-testing
+            - nfs-quota-agent
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    # An absent securityContext/privileged is compliant (the legacy =() optional anchor):
+    # without that, every pod that never sets privileged would be denied under Enforce.
+    - expression: >-
+        object.spec.containers.all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?initContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false)
+      message: "Privileged mode is disallowed."
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-privileged-containers-ephemeral
+  annotations:
+    policies.kyverno.io/title: Disallow Privileged Containers (ephemeral containers)
+    policies.kyverno.io/category: Pod Security Standards (Baseline)
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Companion of disallow-privileged-containers for the pods/ephemeralcontainers
+      subresource (kubectl debug), kept separate so the main policy still gets pod
+      controller autogen. Same check, same namespace scope, Enforce.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+            - chaos-testing
+            - nfs-quota-agent
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  validations:
+    - expression: >-
+        object.spec.containers.all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?initContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false)
+      message: "Privileged mode is disallowed."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: disallow-host-namespaces
   annotations:
@@ -75,53 +137,57 @@ metadata:
       security-system, chaos-testing, nfs-quota-agent, and the prometheus node-exporter
       workload in monitoring.
 spec:
-  validationFailureAction: Enforce
-  background: true
-  rules:
-    - name: host-namespaces
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-          # node-exporter는 노드 메트릭 수집을 위해 hostNetwork/hostPID가 필수.
-          # monitoring 네임스페이스를 통째 여는 대신 이 워크로드만 예외 처리한다
-          # (와일드카드가 DaemonSet과 해시 접미 파드 이름 모두 매칭).
-          - resources:
-              namespaces:
-                - monitoring
-              names:
-                - "prometheus-stack-prometheus-node-exporter*"
-          # chaos-daemon hardcodes hostPID: true (chaos-daemon-daemonset.yaml,
-          # not a values toggle) to reach other pods' process namespaces.
-          - resources:
-              namespaces:
-                - chaos-testing
-          # nfs-quota-agent sets hostPID: true (both v0.2.1 and v0.3.0) alongside
-          # privileged + hostPath(/dev,/srv/nfs/k8s) to manage XFS project quotas
-          # on the host. The running v0.2.1 pod was grandfathered before Enforce.
-          - resources:
-              namespaces:
-                - nfs-quota-agent
-      validate:
-        message: "Sharing the host namespace (hostNetwork, hostPID, hostIPC) is disallowed."
-        pattern:
-          spec:
-            =(hostNetwork): "false"
-            =(hostPID): "false"
-            =(hostIPC): "false"
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  # No pod controller autogen, like the legacy policy: its rule excluded by resource name,
+  # which Kyverno never autogenerated for, and a name condition would be rewritten onto the
+  # pod template metadata (no name there) and wrongly deny the node-exporter DaemonSet.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    # chaos-testing: chaos-daemon hardcodes hostPID: true (chaos-daemon-daemonset.yaml,
+    # not a values toggle) to reach other pods' process namespaces. nfs-quota-agent sets
+    # hostPID: true (both v0.2.1 and v0.3.0) alongside privileged + hostPath(/dev,/srv/nfs/k8s)
+    # to manage XFS project quotas on the host; the running v0.2.1 pod was grandfathered
+    # before Enforce.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+            - chaos-testing
+            - nfs-quota-agent
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    # node-exporter는 노드 메트릭 수집을 위해 hostNetwork/hostPID가 필수. monitoring
+    # 네임스페이스를 통째 여는 대신 이 워크로드만 예외 처리한다 (이름 prefix가
+    # DaemonSet 파드의 해시 접미 이름과 매칭, 레거시 "prometheus-stack-prometheus-node-exporter*").
+    - name: not-node-exporter
+      expression: >-
+        !(object.metadata.namespace == 'monitoring' &&
+          object.metadata.name.startsWith('prometheus-stack-prometheus-node-exporter'))
+  validations:
+    - expression: >-
+        object.spec.?hostNetwork.orValue(false) == false &&
+        object.spec.?hostPID.orValue(false) == false &&
+        object.spec.?hostIPC.orValue(false) == false
+      message: "Sharing the host namespace (hostNetwork, hostPID, hostIPC) is disallowed."
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: disallow-host-ports
   annotations:
@@ -134,41 +200,46 @@ metadata:
       denied at admission). Excludes kube-system, istio-system, platform-system, devtools,
       security-system and the prometheus node-exporter workload in monitoring.
 spec:
-  validationFailureAction: Enforce
-  background: true
-  rules:
-    - name: host-ports-none
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-          # node-exporter는 hostPort 9100으로 노드 메트릭을 노출한다 (hostNetwork와
-          # 함께 필수). host-namespaces와 동일하게 이 워크로드만 예외 처리.
-          - resources:
-              namespaces:
-                - monitoring
-              names:
-                - "prometheus-stack-prometheus-node-exporter*"
-      validate:
-        message: "Use of host ports is disallowed."
-        pattern:
-          spec:
-            containers:
-              - =(ports):
-                  - =(hostPort): 0
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  # No pod controller autogen: see disallow-host-namespaces (name-based exclusion).
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    # node-exporter는 hostPort 9100으로 노드 메트릭을 노출한다 (hostNetwork와
+    # 함께 필수). host-namespaces와 동일하게 이 워크로드만 예외 처리.
+    - name: not-node-exporter
+      expression: >-
+        !(object.metadata.namespace == 'monitoring' &&
+          object.metadata.name.startsWith('prometheus-stack-prometheus-node-exporter'))
+  validations:
+    # containers only, like the legacy pattern (initContainers were never checked).
+    - expression: >-
+        object.spec.containers.all(c, c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+      message: "Use of host ports is disallowed."
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: require-labels
   annotations:
@@ -181,33 +252,34 @@ metadata:
       are reported in policy reports and the Pod is still admitted. Excludes kube-system,
       istio-system, platform-system, devtools and security-system.
 spec:
-  validationFailureAction: Audit
-  background: true
-  rules:
-    - name: check-for-labels
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-      validate:
-        message: "The label 'app.kubernetes.io/name' is required."
-        pattern:
-          metadata:
-            labels:
-              app.kubernetes.io/name: "?*"
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        object.metadata.?labels['app.kubernetes.io/name'].orValue('') != ''
+      message: "The label 'app.kubernetes.io/name' is required."
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: disallow-latest-tag
   annotations:
@@ -219,7 +291,8 @@ metadata:
       Blocks Pods whose containers, init containers or ephemeral containers use an image
       ending in :latest (Enforce: the request is denied at admission). Images with no tag
       at all are not matched by this check. Excludes kube-system, istio-system,
-      platform-system, devtools and security-system.
+      platform-system, devtools and security-system. Ephemeral containers added through
+      pods/ephemeralcontainers are covered by disallow-latest-tag-ephemeral.
 spec:
   # narwhal#52 D2-A: Audit -> Enforce. The pre-merge CI gate
   # (scripts/gitops/check-no-mutable-tags.py, R65/R66) already blocks the same
@@ -227,40 +300,80 @@ spec:
   # (kaniko build runs in devtools, already excluded below) currently runs one — see
   # docs/common/supply-chain-policy.md and narwhal#52 for the verification that led
   # here. `verify-image-signatures` stays Audit (pending narwhal#35).
-  validationFailureAction: Enforce
-  background: true
-  rules:
-    - name: validate-image-tag
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-      validate:
-        message: "Using 'latest' tag is not allowed."
-        # =() 옵셔널 앵커 필수 (위 disallow-privileged-containers와 동일 이유): 대부분의
-        # 파드는 initContainers/ephemeralContainers가 없으므로, 앵커 없이 쓰면 전부
-        # Enforce에서 admission 거부된다.
-        pattern:
-          spec:
-            containers:
-              - image: "!*:latest"
-            =(initContainers):
-              - image: "!*:latest"
-            =(ephemeralContainers):
-              - image: "!*:latest"
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    # Only an image *ending* in :latest is refused (legacy "!*:latest"); a tagless image is
+    # not matched here (scripts/gitops/check-no-mutable-tags.py covers it before merge).
+    - expression: >-
+        object.spec.containers.all(c, !c.image.endsWith(':latest')) &&
+        object.spec.?initContainers.orValue([]).all(c, !c.image.endsWith(':latest')) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, !c.image.endsWith(':latest'))
+      message: "Using 'latest' tag is not allowed."
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-latest-tag-ephemeral
+  annotations:
+    policies.kyverno.io/title: Disallow Latest Tag (ephemeral containers)
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Companion of disallow-latest-tag for the pods/ephemeralcontainers subresource
+      (kubectl debug), kept separate so the main policy still gets pod controller autogen.
+      Same check, same namespace scope, Enforce.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  validations:
+    - expression: >-
+        object.spec.containers.all(c, !c.image.endsWith(':latest')) &&
+        object.spec.?initContainers.orValue([]).all(c, !c.image.endsWith(':latest')) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, !c.image.endsWith(':latest'))
+      message: "Using 'latest' tag is not allowed."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: restrict-image-registries
   annotations:
@@ -274,33 +387,36 @@ metadata:
       Pod is still admitted. Init and ephemeral containers are not checked. Excludes
       kube-system, istio-system, platform-system, devtools and security-system.
 spec:
-  validationFailureAction: Audit
-  background: true
-  rules:
-    - name: validate-registries
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-      validate:
-        message: "Images must be from approved registries: ghcr.io, registry.k8s.io, quay.io, docker.io"
-        pattern:
-          spec:
-            containers:
-              - image: "ghcr.io/* | registry.k8s.io/* | quay.io/* | docker.io/*"
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        object.spec.containers.all(c,
+          c.image.startsWith('ghcr.io/') || c.image.startsWith('registry.k8s.io/') ||
+          c.image.startsWith('quay.io/') || c.image.startsWith('docker.io/'))
+      message: "Images must be from approved registries: ghcr.io, registry.k8s.io, quay.io, docker.io"
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: add-default-securitycontext
   annotations:
@@ -314,40 +430,52 @@ metadata:
       runAsNonRoot. Excludes kube-system, istio-system, platform-system, devtools and
       security-system.
 spec:
-  # Explicit: Kyverno defaults it to Audit for a mutate-only policy, and the Application
-  # no longer ignores validationFailureAction (D-KYV-IGNORE-NARROW, #571).
-  validationFailureAction: Audit
-  background: false
-  rules:
-    - name: add-default-seccomp
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - devtools
-                - security-system
-      mutate:
-        patchStrategicMerge:
-          spec:
-            # runAsNonRoot: true는 의도적으로 주입하지 않는다 — uid를 지정하지 않는
-            # 약한 통제인데, USER가 비숫자(cnb/node 등)인 업스트림 이미지는 kubelet이
-            # non-root 검증을 못 해 CreateContainerConfigError로 파드가 못 뜬다
-            # (2026-07-10 velero-ui·velero 2건 발생). 실제 non-root 강제가 필요한
-            # 워크로드는 차트에서 runAsUser를 명시한다. seccomp 기본값만 주입.
-            securityContext:
-              +(seccompProfile):
-                type: RuntimeDefault
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - devtools
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        # CREATE only: the legacy rule also matched UPDATE, but a pod's securityContext is
+        # immutable, so a mutation on UPDATE could only make the apiserver reject unrelated
+        # pod updates (D-KYV-CEL-MUTATE-CREATE; escape hatch: add UPDATE back).
+        operations: ["CREATE"]
+        resources: ["pods"]
+  # "+(seccompProfile)" only adds the key when it is absent; an apply-configuration would
+  # overwrite an existing profile (e.g. Localhost), so skip those pods up front.
+  matchConditions:
+    - name: no-seccomp-profile
+      expression: >-
+        !has(object.spec.securityContext) || !has(object.spec.securityContext.seccompProfile)
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        # runAsNonRoot: true는 의도적으로 주입하지 않는다 — uid를 지정하지 않는
+        # 약한 통제인데, USER가 비숫자(cnb/node 등)인 업스트림 이미지는 kubelet이
+        # non-root 검증을 못 해 CreateContainerConfigError로 파드가 못 뜬다
+        # (2026-07-10 velero-ui·velero 2건 발생). 실제 non-root 강제가 필요한
+        # 워크로드는 차트에서 runAsUser를 명시한다. seccomp 기본값만 주입.
+        expression: >-
+          Object{
+            spec: Object.spec{
+              securityContext: Object.spec.securityContext{
+                seccompProfile: Object.spec.securityContext.seccompProfile{
+                  type: "RuntimeDefault"
+                }
+              }
+            }
+          }
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
 metadata:
   name: verify-image-signatures
   annotations:
@@ -357,78 +485,88 @@ metadata:
       Audits Cosign signatures and CycloneDX SBOM attestations for ghcr.io/dasomel/narwhal-portal.
       Introduced in Audit mode to log verification results without blocking workloads in air-gapped environments.
 spec:
-  validationFailureAction: Audit
-  background: true
-  rules:
-    - name: verify-signature-and-sbom
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - istio-system
-                - platform-system
-                - security-system
-      verifyImages:
-        - imageReferences:
-            # D-KYVERNO-VERIFY-SCOPE: only portal has a signing workflow for this key.
-            # Cost: nfs-quota-agent/Harbor mirrors remain unverified; devtools is included.
-            # Escape hatch: expand only after signing those images with this key.
-            - "ghcr.io/dasomel/narwhal-portal:*"
-            - "ghcr.io/dasomel/narwhal-portal@sha256:*"
-          mutateDigest: false
-          # Portal uses tags: do not require a digest while mutation is disabled in Audit.
-          # Cost: no digest pinning; enable both digest settings when adopting mutation.
-          verifyDigest: false
-          required: false
-          attestors:
-            - count: 1
-              entries:
-                - keys:
-                    publicKeys: |
-                      -----BEGIN PUBLIC KEY-----
-                      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IgOjh5OHAGQMLCf2/yuuNZofCZ9
-                      sd6xuhQq/RLamGorvENKttj0rHby3glfnrZKXFvUB7DhBmdAy59QCo3JbA==
-                      -----END PUBLIC KEY-----
-                    # D-REKOR: CI uploads signatures to public Rekor (public image), but the
-                    # air-gapped cluster cannot reach it. Static-key verification therefore skips
-                    # the tlog/SCT lookup. Cost: offline verification relies solely on this key.
-                    # Escape hatch: drop ignoreTlog/ignoreSCT if the cluster gains Rekor reachability.
-                    rekor:
-                      ignoreTlog: true
-                    ctlog:
-                      ignoreSCT: true
-          attestations:
-            # D-CYCLONEDX-PREDICATE (narwhal#684): use the standard OWASP CycloneDX / in-toto
-            # predicateType URI (in_toto.PredicateCycloneDX = https://cyclonedx.org/bom) emitted
-            # by `cosign attest --type cyclonedx`. Kyverno 1.18.1 matches predicateType by exact
-            # string equality, so the former `https://cyclonedx.org/schema/1.4` could never match.
-            # Cost: does not pin CycloneDX minor specVersion at the envelope level (specVersion
-            # lives inside the predicate JSON). Escape hatch: add a JMESPath condition on
-            # `specVersion` if a minimum CycloneDX version is ever required.
-            - predicateType: https://cyclonedx.org/bom
-              attestors:
-                - count: 1
-                  entries:
-                    - keys:
-                        publicKeys: |
-                          -----BEGIN PUBLIC KEY-----
-                          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IgOjh5OHAGQMLCf2/yuuNZofCZ9
-                          sd6xuhQq/RLamGorvENKttj0rHby3glfnrZKXFvUB7DhBmdAy59QCo3JbA==
-                          -----END PUBLIC KEY-----
-                        # D-REKOR: see signature attestor above.
-                        rekor:
-                          ignoreTlog: true
-                        ctlog:
-                          ignoreSCT: true
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - istio-system
+            - platform-system
+            - security-system
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  # Without this an unrelated pod would report a vacuous `pass` (no image matched), where the
+  # legacy rule reported `skip`; KISA/compliance consumers must not count that as verified.
+  # Must stay in step with matchImageReferences below (scripts/test/lib/check-kyverno-cel-policies.py).
+  matchConditions:
+    - name: has-portal-image
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]) +
+         object.spec.?ephemeralContainers.orValue([])).exists(c,
+          c.image.startsWith('ghcr.io/dasomel/narwhal-portal:') ||
+          c.image.startsWith('ghcr.io/dasomel/narwhal-portal@sha256:'))
+  matchImageReferences:
+    # D-KYVERNO-VERIFY-SCOPE: only portal has a signing workflow for this key.
+    # Cost: nfs-quota-agent/Harbor mirrors remain unverified; devtools is included.
+    # Escape hatch: expand only after signing those images with this key.
+    - glob: "ghcr.io/dasomel/narwhal-portal:*"
+    - glob: "ghcr.io/dasomel/narwhal-portal@sha256:*"
+  validationConfigurations:
+    # Portal uses tags: do not require a digest while mutation is disabled in Audit.
+    # Cost: no digest pinning; enable both digest settings when adopting mutation.
+    # (ImageValidatingPolicy defaults mutateDigest to true, so it is set explicitly.)
+    mutateDigest: false
+    verifyDigest: false
+    required: false
+  attestors:
+    - name: cosign
+      cosign:
+        key:
+          data: |
+            -----BEGIN PUBLIC KEY-----
+            MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9IgOjh5OHAGQMLCf2/yuuNZofCZ9
+            sd6xuhQq/RLamGorvENKttj0rHby3glfnrZKXFvUB7DhBmdAy59QCo3JbA==
+            -----END PUBLIC KEY-----
+        # D-REKOR: CI uploads signatures to public Rekor (public image), but the
+        # air-gapped cluster cannot reach it. Static-key verification therefore skips
+        # the tlog/SCT lookup. Cost: offline verification relies solely on this key.
+        # Escape hatch: drop insecureIgnoreTlog/insecureIgnoreSCT if the cluster gains Rekor reachability.
+        ctlog:
+          insecureIgnoreTlog: true
+          insecureIgnoreSCT: true
+  attestations:
+    # D-CYCLONEDX-PREDICATE (narwhal#684): use the standard OWASP CycloneDX / in-toto
+    # predicateType URI (in_toto.PredicateCycloneDX = https://cyclonedx.org/bom) emitted
+    # by `cosign attest --type cyclonedx`. The predicateType is matched by exact string
+    # equality, so the former `https://cyclonedx.org/schema/1.4` could never match.
+    # Cost: does not pin CycloneDX minor specVersion at the envelope level (specVersion
+    # lives inside the predicate JSON). Escape hatch: add a CEL condition on
+    # `specVersion` if a minimum CycloneDX version is ever required.
+    - name: sbom
+      intoto:
+        type: https://cyclonedx.org/bom
+  validations:
+    - expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers).all(image,
+          verifyImageSignatures(image, [attestors.cosign]) > 0)
+      message: "image signature verification failed"
+    - expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers).all(image,
+          verifyAttestationSignatures(image, attestations.sbom, [attestors.cosign]) > 0)
+      message: "image CycloneDX SBOM attestation verification failed"
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: restrict-tuning-job-admission
   annotations:
@@ -450,47 +588,95 @@ metadata:
       forbids that ServiceAccount's pods from targeting a control-plane node,
       so an authorization bypass or app-layer bug in the portal can no longer
       reach a master node's host namespace even if it reaches this namespace.
+      Ephemeral containers added through pods/ephemeralcontainers are covered by
+      restrict-tuning-job-admission-ephemeral.
 spec:
-  validationFailureAction: Enforce
-  background: false
-  rules:
-    - name: only-tuning-sa-may-use-host-namespaces
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              namespaces:
-                - devtools
-      # A pod using ANY of privileged/hostPID/hostNetwork in devtools must run as
-      # the dedicated tuning-job identity. Pods that use none of the three are
-      # untouched by this rule regardless of ServiceAccount.
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.serviceAccountName || 'default' }}"
-            operator: NotEquals
-            value: narwhal-tuning-job
-      validate:
-        message: >-
-          Only the narwhal-tuning-job ServiceAccount may run pods with
-          hostPID, hostNetwork, or a privileged container in the devtools
-          namespace (see narwhal-portal#55).
-        pattern:
-          spec:
-            =(hostPID): "false"
-            =(hostNetwork): "false"
-            containers:
-              - =(securityContext):
-                  =(privileged): "false"
-            =(initContainers):
-              - =(securityContext):
-                  =(privileged): "false"
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(privileged): "false"
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - devtools
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    # A pod using ANY of privileged/hostPID/hostNetwork in devtools must run as
+    # the dedicated tuning-job identity. Pods that use none of the three are
+    # untouched by this rule regardless of ServiceAccount. The empty serviceAccountName
+    # falls back to 'default' like the legacy `|| 'default'`.
+    - name: not-tuning-job-service-account
+      expression: >-
+        (object.spec.?serviceAccountName.orValue('') == '' ? 'default' : object.spec.serviceAccountName)
+        != 'narwhal-tuning-job'
+  validations:
+    - expression: >-
+        object.spec.?hostPID.orValue(false) == false &&
+        object.spec.?hostNetwork.orValue(false) == false &&
+        object.spec.containers.all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?initContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false)
+      message: >-
+        Only the narwhal-tuning-job ServiceAccount may run pods with
+        hostPID, hostNetwork, or a privileged container in the devtools
+        namespace (see narwhal-portal#55).
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tuning-job-admission-ephemeral
+  annotations:
+    policies.kyverno.io/title: Restrict Privileged Node-Tuning Job Admission (ephemeral containers)
+    policies.kyverno.io/category: Pod Security Standards (Custom)
+    policies.kyverno.io/description: >-
+      Companion of restrict-tuning-job-admission for the pods/ephemeralcontainers
+      subresource (kubectl debug), kept separate so the main policy still gets pod
+      controller autogen. Same check, same namespace scope, Enforce.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - devtools
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  matchConditions:
+    - name: not-tuning-job-service-account
+      expression: >-
+        (object.spec.?serviceAccountName.orValue('') == '' ? 'default' : object.spec.serviceAccountName)
+        != 'narwhal-tuning-job'
+  validations:
+    - expression: >-
+        object.spec.?hostPID.orValue(false) == false &&
+        object.spec.?hostNetwork.orValue(false) == false &&
+        object.spec.containers.all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?initContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?securityContext.?privileged.orValue(false) == false)
+      message: >-
+        Only the narwhal-tuning-job ServiceAccount may run pods with
+        hostPID, hostNetwork, or a privileged container in the devtools
+        namespace (see narwhal-portal#55).
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: tuning-job-control-plane-node-guard
   annotations:
@@ -500,59 +686,62 @@ metadata:
       Defense-in-depth companion to restrict-tuning-job-admission above (see
       narwhal-portal#55): denies the narwhal-tuning-job ServiceAccount's pods
       from setting spec.nodeName to a control-plane node. Kept as a SEPARATE
-      policy in Audit mode: the live context.apiCall Node lookup below has not
-      been exercised against a running cluster in any agent session to date
-      (no cluster was available). Kyverno's failurePolicy defaults to Fail on
-      an apiCall error, so shipping this rule straight to Enforce risks a
-      total outage of the one feature it protects if the apiCall doesn't
-      resolve as expected (RBAC gap, API server hiccup, malformed jmesPath).
-      Flip validationFailureAction to Enforce only after a live cluster run
-      confirms: (a) the apiCall actually resolves node role labels, and (b) a
+      policy in Audit mode: the live Node lookup below (resource.Get, the CEL
+      successor of the legacy context.apiCall) has not been exercised against
+      a running cluster in any agent session to date. A Node lookup error under
+      Deny would block the one feature it protects (RBAC gap, API server
+      hiccup, unknown node), so shipping this rule straight to Enforce is a
+      risk. Flip validationActions to [Deny] only after a live cluster run
+      confirms: (a) the lookup actually resolves node role labels, and (b) a
       deliberate control-plane nodeName is denied while a worker nodeName is
       allowed. Record that result in docs/common/lessons-log.md before
       flipping.
 spec:
-  validationFailureAction: Audit
-  background: false
-  rules:
-    - name: tuning-sa-may-not-target-control-plane-nodes
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              namespaces:
-                - devtools
-              names:
-                - "*"
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.serviceAccountName || 'default' }}"
-            operator: Equals
-            value: narwhal-tuning-job
-          - key: "{{ request.object.spec.nodeName || '' }}"
-            operator: NotEquals
-            value: ""
-      context:
-        - name: targetNodeRole
-          # D1: method is explicit because Kyverno defaults apiCall.method to GET on the live
-          # object; omitting it left kyverno-policies OutOfSync. Fixing it at the source keeps
-          # .spec.rules[].context out of the app's ignoreDifferences, which would mask real
-          # drift in every rule's context (cost: one extra line per apiCall; escape hatch: if
-          # Kyverno starts defaulting other apiCall fields, set them here rather than ignoring).
-          apiCall:
-            method: GET
-            urlPath: "/api/v1/nodes/{{ request.object.spec.nodeName }}"
-            jmesPath: "metadata.labels.\"node-role.kubernetes.io/control-plane\" || 'not-control-plane'"
-      validate:
-        message: >-
-          The narwhal-tuning-job ServiceAccount may not target a
-          control-plane node (node-role.kubernetes.io/control-plane) via
-          spec.nodeName (see narwhal-portal#55). This is defense-in-depth for
-          the equivalent check already enforced in the portal route handler.
-        deny:
-          conditions:
-            all:
-              - key: "{{ targetNodeRole }}"
-                operator: NotEquals
-                value: not-control-plane
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: false
+  # No pod controller autogen, like the legacy policy (a rule with an apiCall context is
+  # never autogenerated for).
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - devtools
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: tuning-job-service-account-with-node-name
+      expression: >-
+        (object.spec.?serviceAccountName.orValue('') == '' ? 'default' : object.spec.serviceAccountName)
+        == 'narwhal-tuning-job' && object.spec.?nodeName.orValue('') != ''
+  variables:
+    # D1: GET of the target Node, the CEL successor of the legacy apiCall
+    # /api/v1/nodes/{{ request.object.spec.nodeName }}.
+    - name: targetNode
+      expression: >-
+        resource.Get("v1", "nodes", "", object.spec.nodeName)
+  validations:
+    # D-KYV-CEL-CP-LABEL: the legacy rule read the label value through JMESPath
+    # `labels."node-role.kubernetes.io/control-plane" || 'not-control-plane'` and denied on
+    # anything but 'not-control-plane'. kubeadm sets that label with an EMPTY value, and JMESPath
+    # treats "" as falsy, so the legacy guard never fired on a real control-plane node (measured
+    # on narwhal-master-1: the label is `node-role.kubernetes.io/control-plane=`). This check
+    # keys on the label's presence, which is what the policy always meant. Audit only, so the
+    # stricter reading adds report entries but blocks nothing.
+    - expression: >-
+        !('node-role.kubernetes.io/control-plane' in variables.targetNode.metadata.?labels.orValue({}))
+      message: >-
+        The narwhal-tuning-job ServiceAccount may not target a
+        control-plane node (node-role.kubernetes.io/control-plane) via
+        spec.nodeName (see narwhal-portal#55). This is defense-in-depth for
+        the equivalent check already enforced in the portal route handler.

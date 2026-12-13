@@ -181,9 +181,9 @@ def verify_helm_renders(root: Path) -> bool:
     # 1. Gitea offline render
     out = subprocess.run(
         [
-            "helm", "template", "gitea", str(charts_dir / "gitea-12.6.0.tgz"),
+            "helm", "template", "gitea", str(charts_dir / "gitea-12.7.0.tgz"),
             "--namespace", "devtools",
-            "--set", "image.tag=1.26.2",
+            "--set", "image.tag=28.4.0",
             "--set", "postgresql.enabled=false",
             "--set", "postgresql-ha.enabled=false",
             "--set", "redis-cluster.enabled=false",

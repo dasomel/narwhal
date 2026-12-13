@@ -99,7 +99,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "harbor@1.19.1",
+      "artifact": "harbor@1.20.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

@@ -237,7 +237,7 @@ Keycloak은 플랫폼의 SSO/OIDC 아이덴티티 제공자입니다 — SSO가 
 #### Harbor
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `harbor` (helm.goharbor.io) | `1.19.1` | `devtools` |
+| `harbor` (helm.goharbor.io) | `1.20.0` | `devtools` |
 
 플랫폼의 프라이빗 컨테이너 레지스트리로, 이미지 저장, 취약점 스캔 연동, OIDC 기반 접근 제어(Harbor가 내장 `admin` 계정을 예약해 두므로 전용 `harbor_username` 속성으로 Keycloak 사용자를 자동 온보딩)를 제공합니다. 차트에 내장된 DB 대신 CloudNative-PG 기반 외부 PostgreSQL을 사용합니다.
 

@@ -250,8 +250,8 @@
     {
       "component": "Gitea",
       "section": "Git / GitOps",
-      "version": "1.26.2",
-      "chartVersion": "12.6.0"
+      "version": "28.4.0",
+      "chartVersion": "12.7.0"
     },
     {
       "component": "ArgoCD",
@@ -262,8 +262,8 @@
     {
       "component": "Harbor",
       "section": "Registry",
-      "version": "2.15.1",
-      "chartVersion": "1.19.1"
+      "version": "2.16.0",
+      "chartVersion": "1.20.0"
     },
     {
       "component": "skopeo (trivy-db-refresh)",

@@ -106,9 +106,10 @@ emit_header() {
 #
 # :latest TAGS — deliberate vs. pinned:
 #   - ghcr.io/dasomel/goharbor/* used to be an intentional :latest exception here;
-#     the custom multi-arch Harbor rebuild is now republished to immutable v2.15.1
-#     tags for all 7 components, so there is no goharbor :latest reference left to
-#     exempt. Re-add this bullet only if goharbor genuinely goes back to tracking
+#     Harbor v2.16.0 moved to the official multi-arch docker.io/goharbor images
+#     pinned to immutable v2.16.0 tags for all 7 components, so there is no
+#     goharbor :latest reference left to exempt.
+#     Re-add this bullet only if goharbor genuinely goes back to tracking
 #     :latest — do not carry it forward as boilerplate.
 #   - gcr.io/kaniko-project/executor and docker.io/alpine/git are digest-pinned from
 #     image-digests.tsv (narwhal#261) to match narwhal-portal's deploy Job. Update both

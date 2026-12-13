@@ -1159,8 +1159,8 @@ git push origin main || true' \
   # executor and alpine/git build helpers at `:latest` "to match the deploy
   # manifests" -- a comment saying a mutable tag is deliberate is a coupling, not a
   # fix. Both are now pinned to immutable version tags; the only undocumented
-  # `:latest` allowed anywhere in either list is the custom goharbor rebuild
-  # (republished to :latest on purpose) or the in-cluster-built image.
+  # `:latest` allowed anywhere in either list is the in-cluster-built image
+  # (the custom goharbor rebuild was retired for the official images, #1044).
   check R114 "images.txt and TRANSIENT_IMAGES carry no undocumented :latest tag (Narwhal#52, 2026-09-06)" \
     python3 scripts/test/lib/check-no-mutable-transient-images.py
 
@@ -3734,7 +3734,7 @@ PYEOF'
   check R441 "metrics-server and kubelet-csr-approver run in platform-system (GitOps destination + Role, bootstrap installer, serving-TLS rollout, rewritten upstream manifest with the auth-reader RoleBinding kept in kube-system), scripts/ops/move-system-addons.sh dry-run/apply/idempotent/rollback against a stateful kubectl stub; mutations rejected (D-NSA-112-CSR-NS, D-NSA-112-MS-NS)" \
     python3 scripts/test/lib/check-move-system-addons.py --mutation-verify
   # R434 (D-GITEA-ROFS): Gitea init + app containers run with readOnlyRootFilesystem (KSV014); writable /tmp emptyDir and /data PVC unchanged.
-  check R434 "Gitea 12.6.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
+  check R434 "Gitea 12.7.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
     python3 scripts/test/lib/check-gitea-readonly-rootfs.py --mutation-verify
   # R435 (D-ISTIO-CNI-APPARMOR-ACCEPT): istio-cni AppArmor Unconfined stays an honest, documented acceptance; no field-form value that only hides KSV002.
   check R435 "istio-cni keeps the chart AppArmor annotation (Unconfined) with an honest-acceptance comment in GitOps and 09-istio-ambient.sh; useAppArmorAnnotation=false (Trivy-invisible field form) and any KSV002 fix claim are rejected; mutations rejected (D-ISTIO-CNI-APPARMOR-ACCEPT)" \

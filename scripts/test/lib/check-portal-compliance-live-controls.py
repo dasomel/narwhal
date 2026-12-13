@@ -259,9 +259,21 @@ def check(t: dict[str, str]) -> list[str]:
     if not anon_rule or anon_rule.get("roleRef") != {"kind": "Role", "name": "kubeadm:bootstrap-signer-clusterinfo"} or anon_rule.get("subjects") != [{"kind": "User", "name": "system:anonymous"}]:
         errors.append("D-KUBEADM-CLUSTERINFO-ANON must pin exact roleRef Role/kubeadm:bootstrap-signer-clusterinfo and subjects [User/system:anonymous]")
     new_rules = [r for r in rules if r["reviewedAt"] == "2026-12-01"]
-    if len(new_rules) != 40:
-        errors.append(f"expected 40 exact rules reviewed 2026-12-01, found {len(new_rules)}")
-    for r in new_rules:
+    # 6 harbor global-container-context rows were re-reviewed 2026-12-14 (Harbor 1.20.0 owner string), leaving 34.
+    if len(new_rules) != 34:
+        errors.append(f"expected 34 exact rules reviewed 2026-12-01, found {len(new_rules)}")
+    # The re-reviewed rows keep the same shape rules (scope/namespace/owner) as the 2026-12-01 set.
+    harbor_rereviewed_ids = {
+        f"configAudit:devtools:{kind}:{name}:ksv014-chart"
+        for kind, name in (
+            ("ReplicaSet", "harbor-core"), ("ReplicaSet", "harbor-jobservice"), ("ReplicaSet", "harbor-nginx"),
+            ("ReplicaSet", "harbor-portal"), ("ReplicaSet", "harbor-registry"), ("StatefulSet", "harbor-redis"),
+        )
+    }
+    rereviewed = [r for r in rules if r["id"] in harbor_rereviewed_ids and r["reviewedAt"] == "2026-12-14"]
+    if len(rereviewed) != 6:
+        errors.append(f"expected the 6 Harbor KSV014 rows re-reviewed 2026-12-14, found {len(rereviewed)}")
+    for r in new_rules + rereviewed:
         if r["kind"] == "Namespace":
             if r["scope"] != "cluster" or r["namespace"] != "" or r["name"] != "kube-system":
                 errors.append(f"rule {r['id']} must be the cluster-scoped Namespace/kube-system rule")

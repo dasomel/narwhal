@@ -216,7 +216,7 @@ a reader trusts is whichever they hit first.
 | Loki | 3.7.x | Log aggregation |
 | Grafana Alloy | v1.17.x | Log collector (replaces Promtail; Promtail reached EOL 2026-03-02) |
 | Tempo | 3.1.x | Distributed tracing |
-| Harbor | v2.15.x | Container registry. Upstream source rebuilt for ARM64 as `ghcr.io/dasomel/goharbor` — a rebuild, not a fork; no source changes |
+| Harbor | v2.16.x | Container registry. Official multi-arch (amd64+arm64) `docker.io/goharbor` images; the earlier ARM64 rebuild `ghcr.io/dasomel/goharbor` (v2.15.x and older) is retired |
 | OpenBao | v2.5.x | Secret management |
 | Kyverno | v1.18.x | Policy engine |
 | Headlamp | v0.46.x | Kubernetes UI |

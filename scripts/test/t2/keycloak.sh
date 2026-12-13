@@ -53,7 +53,7 @@ render_contract() {
   RENDERED="${rendered}"
   KEYCLOAK_CR="${keycloak_cr}"
   helm template narwhal-platform "${TEMPLATE}" --set baseDomain=t2.narwhal.test > "${rendered}"
-  yq eval 'select(.apiVersion == "k8s.keycloak.org/v2alpha1" and .kind == "Keycloak" and .metadata.name == "keycloak")' \
+  yq eval 'select(.apiVersion == "k8s.keycloak.org/v2beta1" and .kind == "Keycloak" and .metadata.name == "keycloak")' \
     "${rendered}" > "${keycloak_cr}"
   [ -s "${keycloak_cr}" ] || { echo "ERROR: rendered chart has no Keycloak CR" >&2; exit 1; }
 
@@ -83,7 +83,7 @@ render_contract() {
 
   assert_yq '.metadata.namespace' "${catalog_namespace}" "${keycloak_cr}"
   assert_yq '.metadata.name' "${catalog_component}" "${keycloak_cr}"
-  assert_yq '.apiVersion' 'k8s.keycloak.org/v2alpha1' "${keycloak_cr}"
+  assert_yq '.apiVersion' 'k8s.keycloak.org/v2beta1' "${keycloak_cr}"
   assert_yq '.spec.hostname.hostname' 'https://keycloak.t2.narwhal.test' "${keycloak_cr}"
   assert_yq '.spec.db.usernameSecret.name' 'keycloak-db-secret' "${keycloak_cr}"
   assert_yq '.spec.db.passwordSecret.name' 'keycloak-db-secret' "${keycloak_cr}"

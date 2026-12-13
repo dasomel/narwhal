@@ -3709,8 +3709,8 @@ PYEOF'
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
     python3 scripts/test/lib/check-control-plane-static-pods-and-kubelet-defaults.py --mutation-verify
-  # R427 (lane KC): Keycloak 26.5.7 Secret permissions belong in iam Roles, not ClusterRoles.
-  check R427 "Keycloak operator Secret RBAC narrowed to iam while pinned non-Secret rules remain; 6 mutations rejected (lane KC)" \
+  # R427 (lane KC): Keycloak 26.8.2 Secret permissions belong in iam Roles, not ClusterRoles.
+  check R427 "Keycloak operator Secret RBAC narrowed to iam and ConfigMap/Pod rules to iam while pinned non-Secret rules remain; 10 mutations rejected (lane KC)" \
     python3 scripts/test/lib/check-keycloak-operator-rbac.py --mutation-verify
   # 2026-11-28 (lane E1, D-CIS-E1-*): stateless UID/GID > 10000 remediation (R427 is pending in another PR).
   check R428 "CIS 5.7.3 stateless UID/GID > 10000 (ArgoCD 6 stateless workloads, metrics-server, keycloak-operator, waypoint parametersRef 10100:10100; Grafana runAsGroup 10100 keeping UID/fsGroup 472; csi-nfs postrender 0:10100 + KSV105; exact istiod KSV020/021 and ztunnel KSV030/104 acceptances) (lane-e1)" \
@@ -3860,6 +3860,10 @@ PYEOF'
   # R479 (#1018, D-1018-KC-SECRET): no kcadm/admin login credential read hardcodes the retired bootstrap Secret.
   check R479 "Keycloak admin login Secret (#1018, #573): every non-comment mention of the bootstrap Secret under scripts/ and portal/scripts/ is allowlisted with a reason (lib.sh helper fallback, 11-1 bootstrap read, verify-cluster NotFound-only helper, test-sso/show-credentials defaults overridden by keycloak-admin), 13-2 uses lib.sh keycloak_admin_secret, stub-run of the lib.sh and verify-cluster helpers against a fake kubectl under /bin/bash (keycloak-admin exists -> used, NotFound -> the bootstrap Secret, other kubectl error -> no name and rc 1), verify-cluster's login FAIL names the Secret, and (D-1018-KCADM-CONFIG, the measured cause: read-only rootfs, kcadm default HOME/.keycloak unwritable) kcadm_login and kcadm() both carry the same per-run --config under /tmp (stub-run), removed on the normal and the interrupt path (EXIT handler chained), --config pinned as the last args, per-run unique beyond $$; no secret value expanded into any message (the FAIL branch stub-run with a dummy password prints only read|empty); 30 mutations each caught for its expected reason" \
     python3 scripts/test/lib/check-kc-admin-secret.py --mutation-verify
+
+  # R485 (D-KC-INIT-PARITY): the in-place-upgrade init-image parity guard in 11-keycloak.sh behaves (no CR, same image, other image, bypass, API error) and runs after the CRD applies, before the operator manifest.
+  check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
+    python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
 
   # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
   check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \

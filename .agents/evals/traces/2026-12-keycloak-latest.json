@@ -1,0 +1,168 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-keycloak-26-8-2-upgrade-20261214",
+  "task": "Upgrade Keycloak and Keycloak Operator 26.5.7 -> 26.8.2 in three minor steps (26.6.4, 26.7.5, 26.8.2), lift the 26.6 cap (keycloak/keycloak#48030), migrate the Keycloak CR to v2beta1 and narrow the 26.7 operator RBAC, as part of bringing every Narwhal OSS component to its latest version (Refs #26). Scope: static changes plus one live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-keycloak-latest.json",
+      "VERSIONS.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Three commits (26.6.4, 26.7.5, 26.8.2): pins, CR apiVersion v2alpha1 -> v2beta1, operator RBAC narrowing for the 26.7 manifest layout, two new operator CRDs in bootstrap/airgap/license policy, digests and checksums, portal catalog (cap removed) and fixtures, docs and an upgrade runbook. Left untouched: the live cluster, the captured Velero api-resources snapshot (only the two new kinds were added to velero-server-rbac.yaml), realm/client/theme content, lessons-log and CHANGELOG history."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "keycloak/keycloak#48030 is closed by PR #48213 (merged 2026-04-20) and backported to the 26.6 line as d049675a (in 26.6.2 and 26.6.4); 26.7.5 and 26.8.2 get it through main commit 1cf71251, not d049675a; 26.6.0/26.6.1 are affected, 26.6.4 is not. CRD 26.6+ serves v2beta1 (storage) and v2alpha1 with identical schemas and no conversion webhook. Upstream states no Kubernetes 1.36/1.37 support; operator CI uses v1.35.0 (read from operator-ci.yml at 26.6.4, 26.7.5, 26.8.2)."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "With the portal live-facts fixture (status.test.ts) left at the old Keycloak 26.5.7 while VERSIONS.md declares 26.8.2, the test 'reproduces all live facts truthfully: no false drift, real running versions, sibling CVEs, explicit reasons' fails (AssertionError: expected [ ...3 items ] to deeply equal []); measured by running vitest on origin/main's copy of the file against this branch."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "Updated the status.test.ts live-facts fixture (Keycloak and operator images, Trivy rows) and version.test.ts image refs to 26.8.2 as the target running version. No assertion was changed or weakened. The live trial (e8-e10) later confirmed the running images are 26.8.2."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the final tree (no cluster).",
+      "evidence": [
+        "test:make validate -> rc=0",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc=0",
+        "test:check-compatibility-matrix.py, check-compatibility-pins.py, check-portal-oss-updates-truth.py (each --mutation-verify) -> rc=0",
+        "test:check-license-policy.py, check-chart-upstream-sources.py, analyze-upgrade-impact.py --mutation-verify, gen-oss-versions.mjs --check -> rc=0",
+        "test:python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:every scripts/test/lib check mentioning keycloak with --mutation-verify -> rc=0 except check-kisa-node-trust-psa-rbac (timeout under host load, see e4) and test-k8s-upgrade-behavior (timeout, issuer URL fixture only, unrelated to the change)",
+        "test:pnpm test (portal) -> 239 files, 4199 passed, 1 todo, rc=0; pnpm typecheck -> rc=0"
+      ]
+    },
+    {
+      "id": "e3b",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "portal status.test.ts after the fixture update, then the full portal suite once.",
+      "evidence": [
+        "test:pnpm exec vitest run src/lib/oss-updates/status.test.ts -> 28 passed",
+        "test:pnpm test (portal) -> 239 files, 4199 passed, 1 todo, rc=0",
+        "test:pnpm typecheck -> rc=0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "check-kisa-node-trust-psa-rbac.py re-run alone after a 300 s timeout in the batch run caused by shared-host load.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-kisa-node-trust-psa-rbac.py -> rc=0 in 43 s",
+        "test:python3 scripts/test/lib/check-kisa-node-trust-psa-rbac.py --mutation-verify, no timeout -> rc=0 (32 mutations rejected; slow under host load)"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "observation",
+      "summary": "Local single-node cluster (k8s v1.35.7), 2026-12-14. Backup first: CNPG Backup keycloak-pre-26-8 completed and a pg_dump -Fc keycloak of 377523 bytes was stored outside the cluster. Baseline on 26.5.7: Keycloak CR Ready, discovery 200, 61 apps Synced/Healthy, test-sso 144/144."
+    },
+    {
+      "id": "e8",
+      "type": "observation",
+      "summary": "Step 1 (26.6.4), wrong order: the operator was applied first, then the Gitea CR (v2beta1 + init 26.6.4). The pod went CrashLoopBackOff with 'java.lang.RuntimeException: Wrong class path version' (lib/quarkus emptyDir seeded by the 26.5.7 init image), discovery returned 502 and SSO was down for about 30 minutes; the StatefulSet never replaced the never-Ready pod. The database was untouched: the latest databasechangelog was still 26.6.0-45009, so no migration had run."
+    },
+    {
+      "id": "e8r",
+      "type": "bug_fix",
+      "summary": "Recovery: keycloak-0 was deleted once and came back on the matching revision. Ready in about 30 s. The runbook order (docs/runbooks/keycloak-upgrade-26-8.md section 4) is corrected to operator to 0, Gitea CR push and sync with no roll, then operator apply and scale to 1; 11-keycloak.sh gains the D-KC-INIT-PARITY guard that refuses when the existing CR init image is not the pinned version."
+    },
+    {
+      "id": "e8v",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Step 1 after recovery.",
+      "evidence": [
+        "test:kubectl get keycloak -n iam -> Ready, discovery 200, test-sso 144/144"
+      ]
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Steps 2 (26.7.5) and 3 (26.8.2) in the corrected order: operator to 0, Gitea push and sync with no roll (same pod UID and STS generation), then operator applied and scaled to 1; one roll per step, no manual delete. In 26.7.5 the 2 new CRDs were created and the stale keycloak-operator-role and RoleBinding deleted. The model migrated to 26.7.0, then 26.8.0 and 26.8.2.",
+      "evidence": [
+        "test:after each step: Keycloak CR Ready=True HasErrors=False, discovery 200 with an issuer without :9443, 61 apps Synced/Healthy, 0 bad pods, test-sso 144/144",
+        "test:4 transient status-patch conflict lines in a single burst while the old pod terminated, no recurrence"
+      ]
+    },
+    {
+      "id": "e10",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Final state and access checks.",
+      "evidence": [
+        "test:operator and keycloak-0 (init and main) on 26.8.2; CRD served versions v2beta1 and v2alpha1, storedVersions [v2alpha1, v2beta1]",
+        "test:kubectl auth can-i get secrets (operator SA) -> yes only in iam; no in kube-system, default, devtools and cluster-wide list",
+        "test:kcadm login with the permanent iam/keycloak-admin and a per-run --config under /tmp -> rc 0; get realms/narwhal -> {realm: narwhal, enabled: true}; login with keycloak-initial-admin fails as expected (admin retired, #573)"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "observation",
+      "summary": "PR #1042 review (REQUEST CHANGES, 2026-12-14) found: [HIGH] configmaps/pods/pods-log rules were put in the cluster-wide keycloakcontroller-cluster-role although on 26.5.7 they lived only in the iam Role keycloak-operator-role; [HIGH] the runbook order breaks on the first hop 26.5.7 -> 26.6.4 (the 26.5.7 CRD serves only v2alpha1, so the v2beta1 CR cannot sync before the CRD update) and the D-KC-INIT-PARITY guard ran before the CRD apply; [MEDIUM] the guard had no test; [MEDIUM] the stale keycloak-operator-role was not removed by the script; [LOW] the guard swallowed kubectl errors; [LOW] #48030 backport wording. The e10 live check (get secrets only in iam) did not cover configmaps and pods, which is how finding 1 was missed."
+    },
+    {
+      "id": "e11a",
+      "type": "bug_fix",
+      "summary": "RBAC: configmaps get/list/watch, pods list and pods/log get moved out of keycloakcontroller-cluster-role (back to the 6 non-Secret upstream rules) into a new iam Role and RoleBinding keycloakcontroller-workload-read. R427 (check-keycloak-operator-rbac.py) expects 6 ClusterRole rules, rejects any secrets/configmaps/pods rule in a ClusterRole, requires the workload-read Role and binding, and gains 3 mutations (configmaps back to cluster-wide, pods back to cluster-wide, workload Role dropped)."
+    },
+    {
+      "id": "e11b",
+      "type": "bug_fix",
+      "summary": "Order and guard: 11-keycloak.sh now applies all four CRDs first, then the D-KC-INIT-PARITY guard, then the operator manifest. The guard reads the CR with --ignore-not-found and no error suppression so API errors fail closed; the script deletes role/keycloak-operator-role and rolebinding/keycloak-operator-role-binding in iam with --ignore-not-found after applying the upstream manifest. The runbook section 4 is rewritten as (0) apply CRDs, (1) operator to 0, (2) push and sync the CR, (3) confirm no roll, (4) apply operator and RBAC, scale to 1; the #48030 wording is corrected."
+    },
+    {
+      "id": "e11c",
+      "type": "bug_fix",
+      "summary": "New static check R485 (scripts/test/lib/check-keycloak-init-parity.py, registered in scripts/test/regression-check-kakao.sh) runs the extracted guard under bash with a stub kubectl (no CR, same image, other image, bypass var, API error) and asserts the order CRD apply, then guard, then operator apply; 7 mutations."
+    },
+    {
+      "id": "e11v",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks after the review fixes and the merge of origin/main (no cluster, no full make test).",
+      "evidence": [
+        "test:check-keycloak-operator-rbac.py (R427) --mutation-verify -> rc=0, 10 mutations rejected",
+        "test:check-keycloak-init-parity.py (R485) --mutation-verify -> rc=0, 7 mutations rejected",
+        "test:check-image-pin-policy.py (R461) --mutation-verify -> rc=0; every scripts/test/lib check mentioning keycloak -> rc=0 (36 checks)",
+        "test:check-velero-rbac.py and gen-velero-rbac.py --check as registered (R204-R209, R442) -> rc=0",
+        "test:make validate, check-version-consistency.sh, check-compatibility-matrix.py and check-compatibility-pins.py --mutation-verify, gen-oss-versions.mjs --check -> rc=0",
+        "test:markdownlint-changed.py -> rc=0; pnpm test (portal) 239 files, 4199 passed, 1 todo -> rc=0; pnpm typecheck -> rc=0",
+        "test:check-agent-trace-requirement, check-agent-trace-evidence and gate.py on this trace -> rc=0, 0 regressions"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Keycloak 26.8.2 change set complete, statically verified (e3, e4) and live-trialled on the local single-node cluster (e7-e10), including the step-1 outage and its recovery (e8, e8r, e8v). The review fixes (e11a-e11c) are verified statically only (e11v); the narrowed ClusterRole and the new iam Role are NOT yet applied or checked live (the live cluster still carries the trial's widened ClusterRole), and the corrected runbook order was not re-run live. NOT verified: browser logins, kubectl oidc-login, the login theme render in light and dark, HA, the airgap mirror, full make test, Kubernetes 1.36/1.37."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static checks pass and the live upgrade reached 26.8.2 with the gates above; the step-1 outage was recovered and the runbook order corrected."
+    }
+  ]
+}

@@ -165,7 +165,7 @@ Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket fami
 #### k8s-monitoring (Grafana Alloy)
 | Chart | Version | Namespace |
 |---|---|---|
-| `k8s-monitoring` (grafana.github.io) | `4.2.0` | (chart default) |
+| `k8s-monitoring` (grafana.github.io) | `4.6.3` | (chart default) |
 
 Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Promtail (EOL 2026-03-02). Collects container logs cluster-wide and pushes them to Loki via `podLogsViaLoki`.
 

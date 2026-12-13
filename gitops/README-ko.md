@@ -165,7 +165,7 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### k8s-monitoring (Grafana Alloy)
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `k8s-monitoring` (grafana.github.io) | `4.2.0` | (차트 기본값) |
+| `k8s-monitoring` (grafana.github.io) | `4.6.3` | (차트 기본값) |
 
 Grafana Alloy를 로그 수집용 DaemonSet으로 배포하며, 지원 종료된(EOL 2026-03-02) Promtail을 대체합니다. 클러스터 전역의 컨테이너 로그를 수집하여 `podLogsViaLoki`를 통해 Loki로 전송합니다.
 

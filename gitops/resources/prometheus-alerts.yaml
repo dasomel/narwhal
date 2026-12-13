@@ -819,7 +819,8 @@ spec:
     # -------------------------------------------------------------------------
     # audit-evidence (#357, D-357-AUDIT-ALERTS): apiserver audit evidence loss in the
     # alloy-logs -> Loki pipeline (R457 pins the pipeline, R458 these rules).
-    # Metric names were read from a live alloy-logs /metrics on 2026-12-06 (Alloy v1.17.0):
+    # Metric names were read from a live alloy-logs /metrics on 2026-12-06 (Alloy v1.17.0) and re-read
+    # from a local `alloy run` of the rendered audit pipeline on Alloy v1.22.1 (2026-12-14, names unchanged):
     # loki_process_dropped_lines_total{reason} (stage.drop drop_counter_reason) and
     # loki_source_file_read_lines_total{component_id,path}. Prometheus did NOT scrape alloy-logs
     # before this change; the PodMonitor `alloy-logs` (k8s-monitoring extraObjects) adds it, the

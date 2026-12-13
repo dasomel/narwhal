@@ -259,11 +259,15 @@ collectors:
     presets: [small, daemonset, filesystem-log-reader]
     includeDestinations:
       - tempo
+    # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0);
+    # same block as gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml.
+    image:
+      tag: v1.22.1
     service:
       internalTrafficPolicy: Local
       labels:
         istio.io/use-waypoint: "none"
-    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.2.0 upstream default
+    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.3 upstream default (same 9 rules as 4.2.0)
     # (collectors/upstream/alloy-values.yaml) grants core [configmaps, secrets] get/list/watch cluster-wide
     # "for remote.kubernetes.*". This collector has no remote.kubernetes.*, remoteConfig or Secret-backed
     # destination auth (rendered and live config.alloy contain none; loki.secretfilter only redacts log
@@ -373,7 +377,7 @@ collectors:
       // body drops key off the TOP-LEVEL requestObject/responseObject JSON keys (stage.json + stage.drop on the
       // extracted value), so a nested key such as an impersonation user-extra named requestObject cannot hide a
       // line; a body-carrying line is dropped whole, fail closed, never partially rewritten. A non-JSON line is dropped
-      // too (stage.json drop_malformed, Alloy v1.17.0), so it cannot skip the body drops. A lease line is dropped
+      // too (stage.json drop_malformed, Alloy v1.22.1), so it cannot skip the body drops. A lease line is dropped
       // (audit_lease_noise) ONLY when verb = update AND resource = leases AND the exact (namespace, username) pair is an
       // allowlisted heartbeat writer (joined source verb;resource;namespace;username, anchored RE2, every service
       // account named in full, no wildcard); kube-vip's plndr-cp-lock (kubernetes-admin) is a second stage that also pins
@@ -577,7 +581,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install k8s-monitoring "$(chart k8s-monitoring)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 4.2.0 \
+    --version 4.6.3 \
     -f /tmp/k8s-monitoring-values.yaml; then
     K8S_MONITORING_OK=true; break
   fi

@@ -48,7 +48,7 @@ docker.io/alpine/k8s:1.31.4	sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45
 docker.io/aquasec/kube-bench:v0.16.0	sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679	2026-11-24T11:51:59Z	crane digest
 docker.io/falcosecurity/falco:0.45.1	sha256:69e957f91b3a6beb5c82e2afae33ec3e4479dab2d4421475d288d0cd113cedf6	2026-10-27T15:36:48Z	crane digest
 docker.io/falcosecurity/falcosidekick:2.35.0	sha256:216ddb75229dcbf78cf57b1cf2140bd1b9092fcd72e4fd20b4d3057395d6765b	2026-10-27T16:49:49Z	crane digest
-docker.io/grafana/alloy:v1.17.0	sha256:41c41849989b7e054ccbadc17938ee1e5592fe26bfbc56ef3ffc109c0b0b2739	2026-09-28T12:06:18Z	crane digest
+docker.io/grafana/alloy:v1.22.1	sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9	2026-12-13T19:40:00Z	crane digest
 docker.io/grafana/grafana:13.4.0-distroless	sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c	2026-12-13T19:19:02Z	crane digest
 docker.io/grafana/loki-canary:3.7.3	sha256:8073c4a5cb70191f4ebf5481704b3a665a92c764de3f03e7f42578aa3b8c2e6a	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/loki:3.7.3	sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8	2026-09-28T12:06:18Z	crane digest
@@ -86,7 +86,7 @@ ghcr.io/dasomel/goharbor/registry-photon:v2.15.1	sha256:baedda128bb9e7eb9df72fa9
 ghcr.io/dasomel/narwhal-portal:1.1.43	sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8	2026-12-06T05:06:28Z	crane digest
 ghcr.io/dasomel/nfs-quota-agent:v0.5.0	sha256:090901b68cfe6842816783eefd29f19397151c27a12292b262571ade4a6d34de	2026-09-28T12:06:18Z	crane digest
 ghcr.io/dexidp/dex:v2.46.0	sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777	2026-12-13T12:17:21Z	crane digest
-ghcr.io/grafana/alloy-operator:1.10.0	sha256:6ee05ccf3b25850aed95392b4d12e8ae80dd76e235d31fd525639a3356ad8b13	2026-09-28T12:06:18Z	crane digest
+ghcr.io/grafana/alloy-operator:1.16.0	sha256:825d6372eeac23d16d23b5addb534b30d4303bdafa0b7e31fe336cd6fd483ec6	2026-12-13T19:40:00Z	crane digest
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.11.2	sha256:37829ee2ea964422ab07eaac6b33d81245918173e69f0db9396724f48895672d	2026-12-13T19:19:02Z	crane digest
 ghcr.io/kube-vip/kube-vip:v1.3.2	sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade	2026-12-13T16:25:13Z	crane digest
@@ -116,7 +116,7 @@ quay.io/metallb/controller:v0.16.2	sha256:34a6f107f29c4fc6e9d084a7f3bdb781aae7b5
 quay.io/metallb/frr-k8s:v0.0.25	sha256:1cb06fb2d5538c9f9b20d3adf00da8d1e6cb0166bc15df8add0d9efe578641a4	2026-09-28T12:06:18Z	crane digest
 quay.io/metallb/speaker:v0.16.2	sha256:01666518b091a6651d68891c802db84b2219495d7e0e41c2e61c46f9976be231	2026-12-13T16:25:13Z	crane digest
 quay.io/openbao/openbao:2.7.3	sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9	2026-12-13T13:46:54Z	crane digest
-quay.io/prometheus-operator/prometheus-config-reloader:v0.91.0	sha256:7d9e4eea5f1139e602508871f422b0116c60e87c662f3dcd234d5ab60cd0d8c1	2026-09-28T12:06:18Z	crane digest
+quay.io/prometheus-operator/prometheus-config-reloader:v0.94.2	sha256:a1897c67478bc23434534e91ad3855280771196b1daf17144db9dbcb655bef71	2026-12-13T19:40:00Z	crane digest
 quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2	sha256:cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304	2026-12-13T19:19:02Z	crane digest
 quay.io/prometheus-operator/prometheus-operator:v0.95.2	sha256:7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29	2026-12-13T19:19:02Z	crane digest
 quay.io/prometheus/alertmanager:v0.35.1-distroless	sha256:5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983	2026-12-13T19:19:02Z	crane digest
@@ -140,6 +140,7 @@ registry.k8s.io/kube-proxy:v1.35.7	sha256:9c095bdbaa0ccdfd6484e5bec68e57a1cb1890
 registry.k8s.io/kube-scheduler:v1.35.6	sha256:51a32afb3c6966c974cd3b351042b1cb1b15af0619cb25e006c409d91367ea2e	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/kube-scheduler:v1.35.7	sha256:e3ad7e716accdcaed277e825df70b162478adc40cc0dd482046c9edb219ff3ec	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0	sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47	2026-12-13T19:19:02Z	crane digest
+registry.k8s.io/kubectl:v1.34.13	sha256:d37c8db864ce28de6969879a16e6b28cc25d36fb669cdba9e2c69e17c7fb597b	2026-12-13T19:40:00Z	crane digest
 registry.k8s.io/metrics-server/metrics-server:v0.8.1	sha256:b2d2efaf5ac3b366ed0f839d2412a2c4279d4fc2a2a733f12c52133faed36c41	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/pause:3.10.1	sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0	sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad	2026-12-13T16:25:13Z	crane digest

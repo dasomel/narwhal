@@ -247,7 +247,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyLogsAccept",
-      "owner": "k8s-monitoring 4.2.0 / alloy v1.17.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
+      "owner": "k8s-monitoring 4.6.3 / alloy v1.22.1 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -262,7 +262,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyOperatorUid4242",
-      "owner": "k8s-monitoring 4.2.0 / alloy-operator 0.5.11 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
+      "owner": "k8s-monitoring 4.6.3 / alloy-operator 0.10.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2474,7 +2474,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyOperatorClusterRoleFailure",
-      "owner": "Alloy Operator 0.5.11 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; live trial 2026-11-28)",
+      "owner": "Alloy Operator 0.10.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; live trial 2026-11-28)",
       "reviewedAt": "2026-11-28"
     }
   ],

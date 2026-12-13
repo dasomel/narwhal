@@ -98,21 +98,6 @@ fi
 echo "=== Installing Keycloak Operator ${KEYCLOAK_VERSION} ==="
 
 
-# D-KC-INIT-PARITY: on an in-place upgrade the operator rolls the pod with the init image taken from
-# the existing Keycloak CR. If that image is not already the pinned version, the server and the
-# lib/quarkus seed differ and the pod crashes with "Wrong class path version" and is never replaced
-# (measured 2026-12-14). Refuse until the CR was pushed first with the operator scaled to 0
-# (docs/runbooks/keycloak-upgrade-26-8.md section 4). Absent CR (fresh install): no check.
-# Escape hatch: KEYCLOAK_SKIP_INIT_PARITY=1.
-EXISTING_INIT_IMAGE="$(kubectl get keycloak keycloak -n iam \
-  -o jsonpath='{.spec.unsupported.podTemplate.spec.initContainers[0].image}' 2>/dev/null || true)"
-if [ -n "${EXISTING_INIT_IMAGE}" ] && [ "${EXISTING_INIT_IMAGE}" != "quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}" ] \
-  && [ "${KEYCLOAK_SKIP_INIT_PARITY:-0}" != "1" ]; then
-  echo "ERROR: existing Keycloak CR init image ${EXISTING_INIT_IMAGE} != quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}." >&2
-  echo "       Scale keycloak-operator to 0, push and sync the Gitea CR first, then rerun (see runbook section 4)." >&2
-  exit 1
-fi
-
 # 1. CRDs (cluster-scoped, no namespace)
 kubectl apply -f "$(manifest keycloak-keycloaks.k8s.keycloak.org-v1.yml)"
 kubectl apply -f "$(manifest keycloak-keycloakrealmimports.k8s.keycloak.org-v1.yml)"
@@ -121,8 +106,28 @@ kubectl apply -f "$(manifest keycloak-keycloakrealmimports.k8s.keycloak.org-v1.y
 kubectl apply -f "$(manifest keycloak-keycloakoidcclients.k8s.keycloak.org-v1.yml)"
 kubectl apply -f "$(manifest keycloak-keycloaksamlclients.k8s.keycloak.org-v1.yml)"
 
+# D-KC-INIT-PARITY: on an in-place upgrade the operator rolls the pod with the init image taken from
+# the existing Keycloak CR. If that image is not already the pinned version, the server and the
+# lib/quarkus seed differ and the pod crashes with "Wrong class path version" and is never replaced
+# (measured 2026-12-14). Refuse until the CR was pushed first with the operator scaled to 0
+# (docs/runbooks/keycloak-upgrade-26-8.md section 4). Absent CR (fresh install): no check.
+# Escape hatch: KEYCLOAK_SKIP_INIT_PARITY=1.
+# Runs after the CRD apply (the 26.5.7 CRD serves only v2alpha1, the CR may already be v2beta1,
+# and 26.6+ CRDs serve both; applying CRDs is safe with the operator at 0) and before any operator
+# manifest. No error suppression: a failed API read must fail closed.
+EXISTING_INIT_IMAGE="$(kubectl get keycloak keycloak -n iam --ignore-not-found \
+  -o jsonpath='{.spec.unsupported.podTemplate.spec.initContainers[0].image}')"
+if [ -n "${EXISTING_INIT_IMAGE}" ] && [ "${EXISTING_INIT_IMAGE}" != "quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}" ] \
+  && [ "${KEYCLOAK_SKIP_INIT_PARITY:-0}" != "1" ]; then
+  echo "ERROR: existing Keycloak CR init image ${EXISTING_INIT_IMAGE} != quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}." >&2
+  echo "       Scale keycloak-operator to 0, push and sync the Gitea CR first, then rerun (see runbook section 4)." >&2
+  exit 1
+fi
+
 # 2. Operator RBAC + Deployment (namespaced to iam)
 kubectl apply -n iam -f "$(manifest keycloak-kubernetes.yml)"
+# 26.7+ dropped the namespaced operator Role; remove the leftover from older installs so re-runs converge.
+kubectl delete role/keycloak-operator-role rolebinding/keycloak-operator-role-binding -n iam --ignore-not-found
 
 # D-KC-RBAC-NARROW: both controllers watch only their own namespace, so keep
 # Secret access in iam Roles while preserving the upstream cluster-scoped rules.

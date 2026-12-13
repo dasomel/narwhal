@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "scripts/cluster/keycloak-operator-rbac.yaml"
 BOOTSTRAP = ROOT / "scripts/cluster/11-keycloak.sh"
 SECRET_ROLES = {"keycloakrealmimportcontroller-secret-access", "keycloakcontroller-secret-access"}
+WORKLOAD_ROLE = "keycloakcontroller-workload-read"
+NAMESPACED_ONLY = {"secrets", "configmaps", "pods", "pods/log"}
 
 
 def parse(text):
@@ -20,7 +22,7 @@ def check(text, bootstrap=None):
     docs = parse(text)
     roles = {obj["metadata"]["name"]: obj for obj in docs if obj.get("kind") == "ClusterRole"}
     expected = {
-        "keycloakcontroller-cluster-role": 9,
+        "keycloakcontroller-cluster-role": 6,
         "keycloakrealmimportcontroller-cluster-role": 2,
     }
     if set(roles) != set(expected):
@@ -32,8 +34,8 @@ def check(text, bootstrap=None):
         rules = role.get("rules", [])
         if len(rules) != rule_count:
             errors.append(f"{name}: non-Secret upstream rule set changed")
-        if any("secrets" in rule.get("resources", []) for rule in rules):
-            errors.append(f"{name}: cluster-wide Secret rule remains")
+        if any(NAMESPACED_ONLY & set(rule.get("resources", [])) for rule in rules):
+            errors.append(f"{name}: cluster-wide Secret/ConfigMap/Pod rule remains")
     ns_roles = [o for o in docs if o.get("kind") == "Role" and o["metadata"].get("namespace") == "iam"]
     secret_roles = {
         r["metadata"]["name"] for r in ns_roles
@@ -42,7 +44,12 @@ def check(text, bootstrap=None):
     if secret_roles != SECRET_ROLES:
         errors.append("iam Secret Roles must be exactly the RealmImport and main-controller Roles")
     bindings = [o for o in docs if o.get("kind") == "RoleBinding" and o["metadata"].get("namespace") == "iam"]
-    for role_name in sorted(SECRET_ROLES):
+    workload = next((r for r in ns_roles if r["metadata"]["name"] == WORKLOAD_ROLE), None)
+    if workload is None:
+        errors.append(f"{WORKLOAD_ROLE} iam Role (ConfigMaps/Pods) missing")
+    elif {res for rule in workload.get("rules", []) for res in rule.get("resources", [])} != {"configmaps", "pods", "pods/log"}:
+        errors.append(f"{WORKLOAD_ROLE} must grant exactly configmaps, pods and pods/log")
+    for role_name in sorted(SECRET_ROLES | {WORKLOAD_ROLE}):
         if not any(
             b.get("roleRef", {}).get("kind") == "Role"
             and b.get("roleRef", {}).get("name") == role_name
@@ -83,6 +90,14 @@ def main():
         role = next(o for o in docs if o.get("kind") == "ClusterRole" and o["metadata"]["name"] == name)
         role["rules"].append({"apiGroups": [""], "resources": ["secrets"], "verbs": ["get", "list", "watch"]})
         mutations.append((f"restore cluster-wide secrets on {name}", yaml.safe_dump_all(docs, sort_keys=False)))
+    for res, verbs in (("configmaps", ["get", "list", "watch"]), ("pods", ["list"])):
+        docs = parse(manifest)
+        role = next(o for o in docs if o.get("kind") == "ClusterRole" and o["metadata"]["name"] == "keycloakcontroller-cluster-role")
+        role["rules"].append({"apiGroups": [""], "resources": [res], "verbs": verbs})
+        mutations.append((f"move {res} back to cluster-wide on the main controller", yaml.safe_dump_all(docs, sort_keys=False)))
+    docs = parse(manifest)
+    docs = [o for o in docs if o["metadata"].get("name") != WORKLOAD_ROLE]
+    mutations.append(("drop the workload-read Role and binding", yaml.safe_dump_all(docs, sort_keys=False)))
     docs = parse(manifest)
     docs = [o for o in docs if not (o.get("kind") == "RoleBinding" and o["metadata"].get("namespace") == "iam")]
     mutations.append(("drop the iam RoleBinding", yaml.safe_dump_all(docs, sort_keys=False)))

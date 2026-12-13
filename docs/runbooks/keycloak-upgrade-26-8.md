@@ -11,7 +11,7 @@ gate before the next step.
 |---|---|---|---|---|
 | Keycloak CRD versions | `v2alpha1` (stored) | `v2beta1` stored, `v2alpha1` served and deprecated | same | same |
 | Operator CRDs | Keycloak, RealmImport | same | plus KeycloakOIDCClient, KeycloakSAMLClient | same |
-| Operator RBAC | `keycloak-operator-role` holds Secrets | same | Role removed; Secrets/ConfigMaps/Pods in `keycloakcontroller-cluster-role` | same as 26.7 |
+| Operator RBAC | `keycloak-operator-role` (iam) holds Secrets, ConfigMaps, Pods | same | Role removed; the same rules move into upstream `keycloakcontroller-cluster-role` | same as 26.7 |
 | DB schema | | `OFFLINE_CLIENT_SESSION` indexes and `REALM_ID` backfill (downtime) | `displayName` search, parameterized scopes migrated | offline session index rebuild, login failures stored in DB |
 
 Sources: upgrade guide pages `changes-26_6_0` through `changes-26_8_1` in `docs/documentation/upgrading/topics/changes/`
@@ -21,9 +21,10 @@ of `github.com/keycloak/keycloak` at tag 26.8.2, and the `kubernetes/` manifests
 
 The regression: from 26.6.0 the operator creates resources with `v2beta1` owner references while
 existing ones carry `v2alpha1`, so every PATCH returns 409 and the instance cannot be updated.
-Fix: PR #48213 (closes #48030), merged to `main` 2026-04-20, backported as commit `d049675a` (#48281)
-and contained in the 26.6.2 tag and everything after it; 26.6.0 and 26.6.1 are affected. Narwhal
-jumps straight to 26.6.4, so the fix is present. If a stuck reconcile still appears, the issue
+Fix: PR #48213 (closes #48030), merged to `main` 2026-04-20. The 26.6 line carries it as backport
+commit `d049675a` (#48281), contained in 26.6.2 and 26.6.4; 26.6.0 and 26.6.1 are affected. 26.7.5 and
+26.8.2 do not contain `d049675a`; they get the fix through the `main` commit `1cf71251`. Narwhal's first
+hop lands on 26.6.4, so the fix is present at every step. If a stuck reconcile still appears, the issue
 thread's workaround is to rewrite the five owner references (`service/keycloak-service`,
 `service/keycloak-discovery`, `secret/keycloak-initial-admin`, `networkpolicy/keycloak-network-policy`,
 `statefulset/keycloak`) to `k8s.keycloak.org/v2beta1`.
@@ -106,24 +107,34 @@ the operator roll the pod with a seed init image that does not match the server.
 crashed with `java.lang.RuntimeException: Wrong class path version` (`lib/quarkus` emptyDir seeded by the
 26.5.7 init), the StatefulSet never replaced the never-Ready pod, and SSO was down for about 30 minutes.
 
+The CRDs come first because the 26.5.7 CRD serves only `v2alpha1`: pushing the `v2beta1` CR before the
+CRD is updated fails the Argo CD sync with "no matches for kind". Applying CRDs is safe with the operator
+at 0, and the 26.6+ CRDs serve both versions.
+
+0. Apply the new CRDs from the new bundle: Keycloak and RealmImport, plus (26.7+) KeycloakOIDCClient and
+   KeycloakSAMLClient. Confirm
+   `kubectl get crd keycloaks.k8s.keycloak.org -o jsonpath='{.spec.versions[*].name}'` shows `v2beta1 v2alpha1`
+   (from 26.6.4 on). `scripts/cluster/11-keycloak.sh` does this before its parity guard, but it stops at the
+   guard until step 2 is done, so run the CRD applies by hand here (the `kubectl apply -f` lines of
+   section "1. CRDs" in the script).
 1. Scale the operator to 0: `kubectl -n iam scale deployment/keycloak-operator --replicas=0`.
-2. GitOps first: push the chart and template changes to Gitea `narwhal-gitops` (init image, plus the
+2. GitOps: push the chart and template changes to Gitea `narwhal-gitops` (init image, plus the
    `apiVersion: v2beta1` change on the first step) and let `narwhal-platform` sync. The image is set by the
-   operator from `RELATED_IMAGE_KEYCLOAK`; the CR sets no `spec.image`. Confirm the pod did not roll: the
-   `keycloak-0` pod UID and `statefulset/keycloak` `.metadata.generation` are unchanged.
-3. Bootstrap objects, from the new bundle:
-   - CRDs: Keycloak and RealmImport, plus (26.7+) KeycloakOIDCClient and KeycloakSAMLClient. Confirm
-     `kubectl get crd keycloaks.k8s.keycloak.org -o jsonpath='{.spec.versions[*].name}'` shows `v2beta1 v2alpha1`.
-   - Operator: `kubectl apply -n iam -f` the new `kubernetes.yml`, then `scripts/cluster/keycloak-operator-rbac.yaml`
-     (the narrowing manifest must come second; R427), then the operator liveness patch (R348), all as
-     `scripts/cluster/11-keycloak.sh` does. Simplest and equivalent: rerun it with the new pins. It refuses
-     (D-KC-INIT-PARITY) when the existing CR init image is not the pinned version, i.e. when step 2 was skipped.
-   - From 26.7: delete the stale `Role/keycloak-operator-role` and `RoleBinding/keycloak-operator-role-binding`
-     in `iam`; `kubectl apply` never prunes them.
-4. Scale the operator to 1: `kubectl -n iam scale deployment/keycloak-operator --replicas=1`. The pod rolls
-   once and the schema migration runs at its first start (watch `kubectl -n iam logs keycloak-0 -c keycloak`).
-   Read the operator log for 409 or CRD errors (#48030 signature). A short burst of status-patch conflict
-   lines while the old pod terminates is expected (seen once in 26.7.5, no recurrence).
+   operator from `RELATED_IMAGE_KEYCLOAK`; the CR sets no `spec.image`.
+3. Confirm the pod did not roll: the `keycloak-0` pod UID and `statefulset/keycloak`
+   `.metadata.generation` are unchanged.
+4. Apply the operator and RBAC from the new bundle by rerunning `scripts/cluster/11-keycloak.sh` with the
+   step's `KEYCLOAK_VERSION`. In order it applies the CRDs again, checks the parity guard
+   (D-KC-INIT-PARITY: refuses when the existing CR init image is not the pinned version, i.e. when step 2
+   was skipped; `KEYCLOAK_SKIP_INIT_PARITY=1` bypasses it and recreates the outage order, so do not use it),
+   applies `kubernetes.yml`, deletes the stale `Role/keycloak-operator-role` and
+   `RoleBinding/keycloak-operator-role-binding` in `iam` (`--ignore-not-found`), applies
+   `scripts/cluster/keycloak-operator-rbac.yaml` (narrowing manifest second; R427), and patches the operator
+   liveness probe (R348). Then scale the operator to 1 if it is still at 0:
+   `kubectl -n iam scale deployment/keycloak-operator --replicas=1`. The pod rolls once and the schema
+   migration runs at its first start (watch `kubectl -n iam logs keycloak-0 -c keycloak`). Read the operator
+   log for 409 or CRD errors (#48030 signature). A short burst of status-patch conflict lines while the old
+   pod terminates is expected (seen once in 26.7.5, no recurrence).
 
 Recovery if the order was violated and the pod is stuck CrashLoopBackOff with `Wrong class path version`:
 delete `keycloak-0` once (`kubectl -n iam delete pod keycloak-0`) so the StatefulSet recreates it on the
@@ -141,7 +152,9 @@ matching revision. The database is untouched in that state (no migration ran).
 - kcadm: `13-2` and the `11-x` config scripts exec into the pod with the stdin password form; run a
   read-only `kcadm.sh get realms/narwhal` through that path.
 - `python3 scripts/test/lib/check-keycloak-operator-rbac.py` is static; confirm live that
-  `kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:iam:keycloak-operator` is `no`.
+  `kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:iam:keycloak-operator` and the same
+  for `configmaps` and `pods` in `kube-system` are `no`, and that `get secrets`, `get configmaps` and `list pods`
+  in `iam` are `yes`.
 - The Velero server RBAC (`gitops/resources/velero-server-rbac.yaml`) lists the two new kinds
   `keycloakoidcclients` and `keycloaksamlclients` in its read and write rules.
 

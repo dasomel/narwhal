@@ -25,7 +25,7 @@
     {
       "id": "e2",
       "type": "observation",
-      "summary": "keycloak/keycloak#48030 is closed by PR #48213 (merged 2026-04-20) and backported as d049675a in the 26.6.2 tag; 26.6.0/26.6.1 are affected, 26.6.4 is not. CRD 26.6+ serves v2beta1 (storage) and v2alpha1 with identical schemas and no conversion webhook. Upstream states no Kubernetes 1.36/1.37 support; operator CI uses v1.35.0 (read from operator-ci.yml at 26.6.4, 26.7.5, 26.8.2)."
+      "summary": "keycloak/keycloak#48030 is closed by PR #48213 (merged 2026-04-20) and backported to the 26.6 line as d049675a (in 26.6.2 and 26.6.4); 26.7.5 and 26.8.2 get it through main commit 1cf71251, not d049675a; 26.6.0/26.6.1 are affected, 26.6.4 is not. CRD 26.6+ serves v2beta1 (storage) and v2alpha1 with identical schemas and no conversion webhook. Upstream states no Kubernetes 1.36/1.37 support; operator CI uses v1.35.0 (read from operator-ci.yml at 26.6.4, 26.7.5, 26.8.2)."
     },
     {
       "id": "e2r",
@@ -119,9 +119,44 @@
       ]
     },
     {
+      "id": "e11",
+      "type": "observation",
+      "summary": "PR #1042 review (REQUEST CHANGES, 2026-12-14) found: [HIGH] configmaps/pods/pods-log rules were put in the cluster-wide keycloakcontroller-cluster-role although on 26.5.7 they lived only in the iam Role keycloak-operator-role; [HIGH] the runbook order breaks on the first hop 26.5.7 -> 26.6.4 (the 26.5.7 CRD serves only v2alpha1, so the v2beta1 CR cannot sync before the CRD update) and the D-KC-INIT-PARITY guard ran before the CRD apply; [MEDIUM] the guard had no test; [MEDIUM] the stale keycloak-operator-role was not removed by the script; [LOW] the guard swallowed kubectl errors; [LOW] #48030 backport wording. The e10 live check (get secrets only in iam) did not cover configmaps and pods, which is how finding 1 was missed."
+    },
+    {
+      "id": "e11a",
+      "type": "bug_fix",
+      "summary": "RBAC: configmaps get/list/watch, pods list and pods/log get moved out of keycloakcontroller-cluster-role (back to the 6 non-Secret upstream rules) into a new iam Role and RoleBinding keycloakcontroller-workload-read. R427 (check-keycloak-operator-rbac.py) expects 6 ClusterRole rules, rejects any secrets/configmaps/pods rule in a ClusterRole, requires the workload-read Role and binding, and gains 3 mutations (configmaps back to cluster-wide, pods back to cluster-wide, workload Role dropped)."
+    },
+    {
+      "id": "e11b",
+      "type": "bug_fix",
+      "summary": "Order and guard: 11-keycloak.sh now applies all four CRDs first, then the D-KC-INIT-PARITY guard, then the operator manifest. The guard reads the CR with --ignore-not-found and no error suppression so API errors fail closed; the script deletes role/keycloak-operator-role and rolebinding/keycloak-operator-role-binding in iam with --ignore-not-found after applying the upstream manifest. The runbook section 4 is rewritten as (0) apply CRDs, (1) operator to 0, (2) push and sync the CR, (3) confirm no roll, (4) apply operator and RBAC, scale to 1; the #48030 wording is corrected."
+    },
+    {
+      "id": "e11c",
+      "type": "bug_fix",
+      "summary": "New static check R485 (scripts/test/lib/check-keycloak-init-parity.py, registered in scripts/test/regression-check-kakao.sh) runs the extracted guard under bash with a stub kubectl (no CR, same image, other image, bypass var, API error) and asserts the order CRD apply, then guard, then operator apply; 7 mutations."
+    },
+    {
+      "id": "e11v",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks after the review fixes and the merge of origin/main (no cluster, no full make test).",
+      "evidence": [
+        "test:check-keycloak-operator-rbac.py (R427) --mutation-verify -> rc=0, 10 mutations rejected",
+        "test:check-keycloak-init-parity.py (R485) --mutation-verify -> rc=0, 7 mutations rejected",
+        "test:check-image-pin-policy.py (R461) --mutation-verify -> rc=0; every scripts/test/lib check mentioning keycloak -> rc=0 (36 checks)",
+        "test:check-velero-rbac.py and gen-velero-rbac.py --check as registered (R204-R209, R442) -> rc=0",
+        "test:make validate, check-version-consistency.sh, check-compatibility-matrix.py and check-compatibility-pins.py --mutation-verify, gen-oss-versions.mjs --check -> rc=0",
+        "test:markdownlint-changed.py -> rc=0; pnpm test (portal) 239 files, 4199 passed, 1 todo -> rc=0; pnpm typecheck -> rc=0",
+        "test:check-agent-trace-requirement, check-agent-trace-evidence and gate.py on this trace -> rc=0, 0 regressions"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "Keycloak 26.8.2 change set complete, statically verified (e3, e4) and live-trialled on the local single-node cluster (e7-e10), including the step-1 outage and its recovery (e8, e8r, e8v). NOT verified: browser logins, kubectl oidc-login, the login theme render in light and dark, HA, the airgap mirror, full make test, Kubernetes 1.36/1.37."
+      "summary": "Keycloak 26.8.2 change set complete, statically verified (e3, e4) and live-trialled on the local single-node cluster (e7-e10), including the step-1 outage and its recovery (e8, e8r, e8v). The review fixes (e11a-e11c) are verified statically only (e11v); the narrowed ClusterRole and the new iam Role are NOT yet applied or checked live (the live cluster still carries the trial's widened ClusterRole), and the corrected runbook order was not re-run live. NOT verified: browser logins, kubectl oidc-login, the login theme render in light and dark, HA, the airgap mirror, full make test, Kubernetes 1.36/1.37."
     },
     {
       "id": "e6",

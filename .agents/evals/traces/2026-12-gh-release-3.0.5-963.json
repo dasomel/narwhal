@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-gh-release-3.0.5-963",
+  "task": "Bump softprops/action-gh-release 3.0.4 -> 3.0.5 in the Platform and Portal release workflows (replaces Dependabot #963)",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/release.yml",
+      ".github/workflows/portal-release.yml",
+      ".agents/evals/traces/2026-12-gh-release-3.0.5-963.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: the two `uses: softprops/action-gh-release@...` lines move to the exact SHA Dependabot proposed in #963; no other workflow input, step or permission changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Dependabot #963 failed R443 because check-release-fail-closed.py hardcoded the old action SHA in the blocks it mutates; #1013 (merged b1e5bcb7) derives them from the workflow. #963's branch predates that fix and Dependabot does not act on rebase requests, so the same change is applied from current main.",
+      "evidence": [
+        "test:origin/main~1 check-release-fail-closed.py --mutation-verify with the v3.0.5 pin -> FAIL: mutation survived: duplicate release guard runs after create (rc=1)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "release.yml and portal-release.yml now pin softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Pin provenance against the upstream tag and the R443 release fail-closed check on the changed workflows; CI static suite and independent review run on the PR head.",
+      "summary": "The v3.0.5 annotated tag dereferences to the pinned commit and R443 passes with all 23 mutations rejected.",
+      "evidence": [
+        "test:gh api repos/softprops/action-gh-release/git/ref/tags/v3.0.5 -> tag bf086daee56da7ada83549cda7cd1bdfa0780815; gh api .../git/tags/bf086dae... -> commit 88b783939ccdbabad21b9a37510aed7fad5f2e60",
+        "test:python3 scripts/test/lib/check-release-fail-closed.py --mutation-verify -> PASS: release routing and fail-closed contract; 23 mutations rejected (also with a bumped softprops pin)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The pin bump is committed on the PR branch with R443 passing locally. No release has been cut with v3.0.5 yet, so the action's runtime behaviour in a real release run is not observed here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin bump; first real release run with v3.0.5 not yet observed)."
+    }
+  ]
+}

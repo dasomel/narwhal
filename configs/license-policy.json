@@ -59,7 +59,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "base@1.30.1",
+      "artifact": "base@1.32.1",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -67,7 +67,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "cert-manager@v1.20.2",
+      "artifact": "cert-manager@v1.21.3",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -83,7 +83,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "cni@1.30.1",
+      "artifact": "cni@1.32.1",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -115,7 +115,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "istiod@1.30.1",
+      "artifact": "istiod@1.32.1",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -163,7 +163,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "openbao@0.28.3",
+      "artifact": "openbao@0.30.8",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -211,7 +211,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "ztunnel@1.30.1",
+      "artifact": "ztunnel@1.32.1",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

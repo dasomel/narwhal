@@ -44,6 +44,10 @@ docker.io/grafana/loki	grafana/loki	AGPL-3.0
 docker.io/grafana/loki-canary	grafana/loki	AGPL-3.0	
 docker.io/grafana/tempo	grafana/tempo	AGPL-3.0	
 docker.io/hashicorp/vault-k8s	hashicorp/vault-k8s	MPL-2.0	
+docker.io/istio/install-cni	istio/istio	Apache-2.0	
+docker.io/istio/pilot	istio/istio	Apache-2.0	
+docker.io/istio/proxyv2	istio/istio	Apache-2.0	
+docker.io/istio/ztunnel	istio/ztunnel	Apache-2.0	
 docker.io/kiwigrid/k8s-sidecar	kiwigrid/k8s-sidecar	MIT	
 docker.io/kubernetesui/dashboard-api	kubernetes/dashboard	Apache-2.0	
 docker.io/kubernetesui/dashboard-auth	kubernetes/dashboard	Apache-2.0	
@@ -120,10 +124,6 @@ reg.kyverno.io/kyverno/kyverno	kyverno/kyverno	Apache-2.0
 reg.kyverno.io/kyverno/kyverno-cli	kyverno/kyverno	Apache-2.0	
 reg.kyverno.io/kyverno/kyvernopre	kyverno/kyverno	Apache-2.0	
 reg.kyverno.io/kyverno/reports-controller	kyverno/kyverno	Apache-2.0	
-registry.istio.io/release/install-cni	istio/istio	Apache-2.0	
-registry.istio.io/release/pilot	istio/istio	Apache-2.0	
-registry.istio.io/release/proxyv2	istio/istio	Apache-2.0	
-registry.istio.io/release/ztunnel	istio/ztunnel	Apache-2.0	
 registry.k8s.io/coredns/coredns	coredns/coredns	Apache-2.0	
 registry.k8s.io/etcd	etcd-io/etcd	Apache-2.0	
 registry.k8s.io/kube-apiserver	kubernetes/kubernetes	Apache-2.0	

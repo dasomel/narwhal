@@ -143,14 +143,14 @@ EXPECTED_SYSTEM_IMAGES = (
     "quay.io/cilium/hubble-ui:v0.13.6",
     "quay.io/cilium/hubble-ui-backend:v0.13.6",
     "quay.io/cilium/operator-generic:v1.20.5",
-    "registry.istio.io/release/install-cni:1.30.1-distroless",
-    "registry.istio.io/release/pilot:1.30.1-distroless",
-    "registry.istio.io/release/ztunnel:1.30.1",
+    "docker.io/istio/install-cni:1.32.1-distroless",
+    "docker.io/istio/pilot:1.32.1-distroless",
+    "docker.io/istio/ztunnel:1.32.1",
 )
 
 MUST_NOT_EXCLUDE_IMAGES = (
     "registry.k8s.io/etcd:3.5.31-0",
-    "registry.istio.io/release/proxyv2:1.30.1-distroless",
+    "docker.io/istio/proxyv2:1.32.1-distroless",
     "ghcr.io/dasomel/narwhal-portal:1.1.43",
     "docker.io/alpine/k8s:1.31.4",
     "quay.io/cilium/tetragon:v1.0.0",
@@ -740,7 +740,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("broad cilium/* wildcard in excludeImages", "trivy", "quay.io/cilium/cilium:*,quay.io/cilium/cilium-envoy:*,quay.io/cilium/hubble-relay:*,quay.io/cilium/hubble-ui:*,quay.io/cilium/hubble-ui-backend:*,quay.io/cilium/operator-generic:*", "quay.io/cilium/*"),
     ("broad sig-storage/* wildcard in excludeImages", "trivy", "registry.k8s.io/sig-storage/csi-node-driver-registrar:*,registry.k8s.io/sig-storage/csi-provisioner:*,registry.k8s.io/sig-storage/csi-resizer:*,registry.k8s.io/sig-storage/csi-snapshotter:*,registry.k8s.io/sig-storage/livenessprobe:*,registry.k8s.io/sig-storage/nfsplugin:*", "registry.k8s.io/sig-storage/*"),
     ("exclude shared registry.k8s.io/etcd repo", "trivy", "registry.k8s.io/kube-scheduler:*", "registry.k8s.io/kube-scheduler:*,registry.k8s.io/etcd:*"),
-    ("over-broad istio excludeImages matching proxyv2", "trivy", "registry.istio.io/release/install-cni:*,registry.istio.io/release/pilot:*,registry.istio.io/release/ztunnel:*", "registry.istio.io/release/*"),
+    ("over-broad istio excludeImages matching proxyv2", "trivy", "docker.io/istio/pilot:*,docker.io/istio/ztunnel:*", "docker.io/istio/*"),
     ("drop live system image from excludeImages", "trivy", "registry.k8s.io/kube-apiserver:*", "registry.k8s.io/unused:*"),
     ("drop ghost-pod-reaper skip label", "trivy", ",narwhal.dasomel.io/skip-ephemeral-job-scan", ""),
     ("drop RoleBinding from supportedConfigAuditKinds", "trivy", "Role,ClusterRole,RoleBinding,ClusterRoleBinding,NetworkPolicy", "Role,ClusterRole,ClusterRoleBinding,NetworkPolicy"),

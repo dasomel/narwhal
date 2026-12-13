@@ -47,7 +47,7 @@ def make_bundle(root: pathlib.Path, packages=("libacl1", "zlib1g", "libonig5"), 
         "--platform", "linux/amd64",
     ], check=True, capture_output=True)
     (bundle / "charts").mkdir()
-    (bundle / "charts" / "cert-manager-v1.20.2.tgz").write_bytes(b"chart-bytes")
+    (bundle / "charts" / "cert-manager-v1.21.3.tgz").write_bytes(b"chart-bytes")
     (bundle / "bin").mkdir()
     (bundle / "bin" / "helm").write_bytes(b"binary-bytes")
     apt = bundle / "apt"
@@ -297,7 +297,7 @@ class BundleDigestRecomputationTests(unittest.TestCase):
         self.assertEqual(verify(self.bundle).returncode, 0)
 
     def test_artifacts_changed_after_the_sbom_was_written_are_rejected(self):
-        for rel, needle in (("charts/cert-manager-v1.20.2.tgz", "chart cert-manager-v1.20.2.tgz"),
+        for rel, needle in (("charts/cert-manager-v1.21.3.tgz", "chart cert-manager-v1.21.3.tgz"),
                             ("bin/helm", "bin/helm"),
                             (f"apt/{DEBS['zlib1g']}.deb", "zlib1g")):
             with self.subTest(file=rel):
@@ -319,7 +319,7 @@ class BundleDigestRecomputationTests(unittest.TestCase):
 
     def test_sbom_component_without_a_bundled_artifact_is_rejected(self):
         """D23 (narwhal#953): the SBOM -> disk direction; a listed chart/deb/binary that is gone fails."""
-        for rel in ("charts/cert-manager-v1.20.2.tgz", "bin/helm", f"apt/{DEBS['zlib1g']}.deb"):
+        for rel in ("charts/cert-manager-v1.21.3.tgz", "bin/helm", f"apt/{DEBS['zlib1g']}.deb"):
             with self.subTest(file=rel):
                 path = self.bundle / rel
                 original = path.read_bytes()
@@ -782,7 +782,7 @@ class VerifierMutationTests(unittest.TestCase):
 
     def test_bundle_digest_recomputation_is_load_bearing(self):
         bundle, args = self.bundle_case()
-        (bundle / "charts" / "cert-manager-v1.20.2.tgz").write_bytes(b"tampered")
+        (bundle / "charts" / "cert-manager-v1.21.3.tgz").write_bytes(b"tampered")
         self.run_pair("elif cdx_by_nv[key] != _sha256_file(path):", "elif False:", args, "does not match the file on disk")
 
     def test_sbom_to_disk_check_is_load_bearing(self):

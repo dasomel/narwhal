@@ -88,5 +88,5 @@ k -n storage logs openbao-0 -c openbao --tail=20
 
 ```bash
 yq '.spec.source.helm.valuesObject' gitops/charts/narwhal-apps/templates/openbao.yaml > /tmp/openbao-tls-values.yaml
-helm template openbao openbao --repo https://openbao.github.io/openbao-helm --version 0.28.3 --namespace storage -f /tmp/openbao-tls-values.yaml > /tmp/openbao-tls-rendered.yaml
+helm template openbao openbao --repo https://openbao.github.io/openbao-helm --version 0.30.8 --namespace storage -f /tmp/openbao-tls-values.yaml > /tmp/openbao-tls-rendered.yaml
 ```

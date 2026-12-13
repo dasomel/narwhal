@@ -110,7 +110,7 @@ def mutation_verify(root: pathlib.Path, me: pathlib.Path, rels: tuple[str, str, 
                doc=full("no-such-component", "1.0.0", "1.1.0"))
         # Verdict logic.
         reject("target above the istio max still upgradable", lambda rc, p: p["upgradable"] is not False,
-               doc=full("istiod", "1.30.1", "1.31.0"))
+               doc=full("istiod", "1.32.1", "1.33.0"))
         reject("target below the cilium min still upgradable", lambda rc, p: p["upgradable"] is not False,
                doc=full("cilium", "1.17.2", "1.18.9"))
         reject("kubernetes target outside the matrix still upgradable", lambda rc, p: p["upgradable"] is not False,

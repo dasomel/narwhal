@@ -9,12 +9,12 @@ its chart refuses to install while they exist (D-KYV-CEL). This check holds thre
    `<name>-ephemeral` companion repeats its base policy's check, and the image-signature
    matchConditions stay in step with matchImageReferences.
 2. Behaviour: when a Kyverno CLI >= 1.19 is on PATH (KYVERNO_BIN overrides), `kyverno test` runs the
-   fixtures in scripts/test/kyverno/ (allowed/denied pods and pod controllers, mutations, the
+   fixtures in scripts/test/fixtures/kyverno/ (allowed/denied pods and pod controllers, mutations, the
    node guard with a mocked Node). The pods/ephemeralcontainers companions cannot be reached by the
    CLI (it never matches a subresource policy to a plain Pod), so a temp copy rewrites their
    resource rule to `pods` and replays the base policy's Pod expectations. Without the CLI the
    behaviour half is skipped and said so. KYVERNO_ONLINE=1 also runs the registry test
-   (scripts/test/kyverno/online/) that verifies a real signed portal image.
+   (scripts/test/fixtures/kyverno/online/) that verifies a real signed portal image.
 3. --mutation-verify: each broken policy/fixture below must be rejected (CLI-dependent ones only
    when the CLI is available).
 """
@@ -30,7 +30,7 @@ import yaml
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 POLICY_FILES = ["gitops/resources/kyverno-policies.yaml", "gitops/resources/headlamp-policy.yaml",
                 "gitops/resources/narwhal-portal-policy.yaml"]
-TEST_DIR = "scripts/test/kyverno"
+TEST_DIR = "scripts/test/fixtures/kyverno"
 MIN_CLI = (1, 19, 0)
 
 SYSTEM5 = ["kube-system", "istio-system", "platform-system", "devtools", "security-system"]
@@ -60,6 +60,8 @@ COMPANIONS = {
 NO_AUTOGEN = {"disallow-host-namespaces", "disallow-host-ports", "tuning-job-control-plane-node-guard"}
 # Not delivered by any Application today (check-gitops-resource-ownership.py); still a CEL type.
 UNDEPLOYED = {"narwhal-portal-job-restrictions"}
+# Legacy add-default-securitycontext matched CREATE only; every other policy matched CREATE and UPDATE.
+CREATE_ONLY = {"add-default-securitycontext"}
 
 
 def load(root, rel):
@@ -105,6 +107,19 @@ def static_check(root):
         if d.get("apiVersion") != "policies.kyverno.io/v1" or d.get("kind") not in (
                 "ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy"):
             errors.append(f"{name}: {d.get('apiVersion')}/{d.get('kind')} is not a policies.kyverno.io/v1 CEL policy")
+    # A Deny policy must not be silently narrowed: objectSelector, failurePolicy Ignore or a dropped UPDATE all bypass it.
+    for name, d in pols.items():
+        spec = d["spec"]
+        mc = spec.get("matchConstraints") or {}
+        if "objectSelector" in mc:
+            errors.append(f"{name}: matchConstraints.objectSelector narrows the policy (legacy matched every object)")
+        if spec.get("failurePolicy", "Fail") != "Fail":
+            errors.append(f"{name}: failurePolicy {spec.get('failurePolicy')} must be absent or Fail")
+        want_ops = ["CREATE"] if name in CREATE_ONLY else ["CREATE", "UPDATE"]
+        for rule in mc.get("resourceRules", []):
+            ops = rule.get("operations") or []
+            if not set(want_ops) <= set(ops):
+                errors.append(f"{name}: operations {ops} must include {want_ops}")
     for name in sorted(set(EXPECTED) - set(pols)):
         errors.append(f"missing policy {name}")
     for name in sorted(set(pols) - set(EXPECTED) - UNDEPLOYED):
@@ -285,6 +300,9 @@ def mutations(root, cli):
         "signature scope widened": edit_policy(kp, lambda ds: find(ds, "verify-image-signatures")["spec"].__setitem__("matchImageReferences", [{"glob": "ghcr.io/*"}])),
         "signature policy mutates digests": edit_policy(kp, lambda ds: find(ds, "verify-image-signatures")["spec"]["validationConfigurations"].__setitem__("mutateDigest", True)),
         "signature matchConditions lose the portal prefix": edit_policy(kp, lambda ds: find(ds, "verify-image-signatures")["spec"].__setitem__("matchConditions", [{"name": "x", "expression": "true"}])),
+        "objectSelector narrows a Deny policy": edit_policy(kp, lambda ds: find(ds, "disallow-privileged-containers")["spec"]["matchConstraints"].__setitem__("objectSelector", {"matchLabels": {"enforce": "yes"}})),
+        "failurePolicy Ignore on a Deny policy": edit_policy(kp, lambda ds: find(ds, "disallow-latest-tag")["spec"].__setitem__("failurePolicy", "Ignore")),
+        "Deny policy drops UPDATE": edit_policy(kp, lambda ds: find(ds, "disallow-host-ports")["spec"]["matchConstraints"]["resourceRules"][0].__setitem__("operations", ["CREATE"])),
         "background scan disabled": edit_policy(kp, lambda ds: find(ds, "disallow-host-ports")["spec"]["evaluation"]["background"].__setitem__("enabled", False)),
     }
     behaviour = {

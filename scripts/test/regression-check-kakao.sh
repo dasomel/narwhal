@@ -158,7 +158,7 @@ run_static() {
     python3 -c '
 import re
 import subprocess
-result = subprocess.run(["git", "grep", "-h", "-E", r"ghcr\.io/dasomel/narwhal-portal:[0-9]+\.[0-9]+\.[0-9]+", "--", ".", ":!CHANGELOG*", ":!docs/common/lessons-log.md", ":!scripts/test/regression-check-kakao.sh", ":!.agents/evals/traces", ":!portal/CHANGELOG*", ":!portal/SECURITY.md", ":!docs/adr"], capture_output=True, text=True)
+result = subprocess.run(["git", "grep", "-h", "-E", r"ghcr\.io/dasomel/narwhal-portal:[0-9]+\.[0-9]+\.[0-9]+", "--", ".", ":!CHANGELOG*", ":!docs/common/lessons-log.md", ":!scripts/test/regression-check-kakao.sh", ":!.agents/evals/traces", ":!portal/CHANGELOG*", ":!portal/SECURITY.md", ":!docs/adr", ":!scripts/test/fixtures/kyverno"], capture_output=True, text=True)
 if result.returncode not in (0, 1):
     raise SystemExit(result.stderr)
 versions = set(re.findall(r"ghcr\.io/dasomel/narwhal-portal:([0-9]+\.[0-9]+\.[0-9]+)", result.stdout))
@@ -3504,7 +3504,7 @@ PYEOF'
   check R312 "the Kyverno policy Applications (kyverno-policies, headlamp-policy, narwhal-platform) carry no ignoreDifferences for the kyverno groups, and every validating policy keeps validationActions and evaluation.background explicit in git (the CEL types get no webhook defaults); 8 mutations caught (D-KYV-CEL-NO-IGNORE, supersedes D-KYV-IGNORE-NARROW)" \
     python3 scripts/test/lib/check-kyverno-ignorediff.py --mutation-verify
   # 2026-12-13 (chore/kyverno-1.20-cel): Kyverno 1.20 stops executing the legacy kyverno.io policies; the CEL policies must behave like the ClusterPolicies they replaced.
-  check R480 "Kyverno policies are policies.kyverno.io/v1 CEL types with the legacy names, Enforce/Audit modes, background flags and namespace scopes, ephemeral-container companions repeat their base check, and (Kyverno CLI >= 1.19 on PATH) scripts/test/kyverno allowed/denied/mutate fixtures pass; 12 static + 11 CLI mutations caught (D-KYV-CEL)" \
+  check R480 "Kyverno policies are policies.kyverno.io/v1 CEL types with the legacy names, Enforce/Audit modes, background flags and namespace scopes, ephemeral-container companions repeat their base check, and (Kyverno CLI >= 1.19 on PATH) scripts/test/fixtures/kyverno allowed/denied/mutate fixtures pass; 12 static + 11 CLI mutations caught (D-KYV-CEL)" \
     python3 scripts/test/lib/check-kyverno-cel-policies.py --mutation-verify
   # 2026-11-06 (#585): a stale Harbor trivy-db:2 mirror made trivy-server re-download the same DB hourly (~38 GiB/day to NFS).
   check R316 "TrivyServerDbRedownloading alerts on >6e9 trivy-server container writes in 3h (container_fs_writes_bytes_total; no trivy_* series exist), its runbook anchor resolves and lists fetch -> promote --approved-by -> push --ca-cert --kube-context narwhal; promtool cases (stale fires, healthy/idle do not); 6 mutations caught (D-SECDB-STALE)" \
@@ -3618,7 +3618,7 @@ PYEOF'
   check R397 "Portal Compliance > KISA live controls (D-KISA-CLOSED-WORLD: no STATIC_STATUS/post-call overrides, IMG-02/ADM-01 canonical spec SHA-256 baseline + Ready=True + no semantic Kyverno rule helpers + partial inventory non-caching, ETCD-02 rollout + canonical {spec, specs} + podSelector/workload match + CCNP parity + no unreviewed etcd policies, CP-01/ETCD-01 exact container isolation + non-empty flags + readyReplicas/Ready=True, OBS-01 Ready=True + label-only Falco match + Alertmanager integration validator, NET-01 canonical default-deny + {spec, specs} + CCNP parity + unreviewed policy guard + Cilium RBAC gate, RBAC-01/02 no name exclusions + exact role & bootstrap ClusterRoleBinding checks/subjects/metadata acceptance, sweep invariants, v4 cache, ko/en reasons); 74 mutations caught" \
     python3 scripts/test/lib/check-portal-kisa-live-controls.py --mutation-verify
   # D-KISA-CLOSED-WORLD baseline sync (R399; R398 reserved on sibling ingress default-deny branch)
-  check R399 "Portal Compliance > KISA Kyverno & NetworkPolicy/CiliumNetworkPolicy/CCNP baseline digest sync (kisa-policy-baseline.json <-> kyverno-policies.yaml & gitops/chart NetworkPolicies/CCNPs, Kyverno 1.18 & NetworkPolicy/Cilium canonicalization covering all non-metadata/status top-level fields + empty default-deny podSelector assertion + security-field sensitivity + enforceEligible invariant); 13 mutations + 16 behavioral checks rejected" \
+  check R399 "Portal Compliance > KISA Kyverno & NetworkPolicy/CiliumNetworkPolicy/CCNP baseline digest sync (kisa-policy-baseline.json <-> kyverno-policies.yaml & gitops/chart NetworkPolicies/CCNPs, Kyverno 1.20 CEL & NetworkPolicy/Cilium canonicalization covering all non-metadata/status top-level fields + empty default-deny podSelector assertion + security-field sensitivity + enforceEligible invariant); 13 mutations + 16 behavioral checks rejected" \
     python3 scripts/test/lib/check-portal-kisa-policy-baseline.py --mutation-verify
   # D-KUBE-BENCH-CIS (2026-11-24): kube-bench ConfigMap test records integrated into k8s-cis-1.23 (R400/R401 taken by sibling branches)
   check R402 "Portal Compliance > CIS kube-bench test records (fail-closed schema/age<=26h/totals/node/dup-node/size/403 validation, section-scoped cluster coverage incl. 4.x workers, one-source-of-truth summary counters, failure-first cross-source precedence with sourceDisagreement, reviewed exact node-scoped benchmark acceptance schema, v4 cache keys, separate tested vs no-failure-recorded UI without raw CCR passCount/passRate, and KISA CFG-01); 24 mutations rejected" \
@@ -3699,7 +3699,7 @@ PYEOF'
   check R424 "Lane D six exact ClusterRole Secret and wildcard RBAC acceptances; 12 mutations rejected" \
     python3 scripts/test/lib/check-lane-d-rbac-acceptance.py --mutation-verify
   # 2026-11-27: ArgoCD privilege split Stage 1 (D-OWN-ARGO-STAGED, D-ARGO-SERVER-RO, D-ARGO-PROJECT-WHITELIST)
-  check R420 "ArgoCD privilege split Stage 1: read-only argocd-server (no secrets, no workload writes, no '*' resources), exact 12-kind AppProject/platform clusterResourceWhitelist with empty tenants, and exact argocd-application-controller KSV044/KSV046 acceptance; 16 mutations caught" \
+  check R420 "ArgoCD privilege split Stage 1: read-only argocd-server (no secrets, no workload writes, no '*' resources), exact 14-kind AppProject/platform clusterResourceWhitelist with empty tenants, and exact argocd-application-controller KSV044/KSV046 acceptance; 16 mutations caught" \
     python3 scripts/test/lib/check-argocd-privilege-split-stage1.py --mutation-verify
   # 2026-11-28 (D-CILIUM-BPFFS-SELINUX, D-CILIUM-HARDENING): Cilium 1.20.5 bpffs/seLinux/seccomp/UID hardening and CoreDNS kubeadm acceptance (lane A)
   check R425 "Cilium 1.20.5 hardening (systemd-mounted bpffs verified + bpf.autoMount=false, envoy bpf-maps/RuntimeDefault/runAsGroup 10100, operator 10100:10100, hubble-ui drop ALL/seccomp/runAsNonRoot), reconcile overlay equal to the installer ambient keys, D-CILIUM-ROUTING-GUARD (live routing drift refused without --allow-routing-change) and exact Cilium/CoreDNS acceptance" \

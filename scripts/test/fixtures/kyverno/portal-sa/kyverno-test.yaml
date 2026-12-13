@@ -3,7 +3,7 @@ kind: Test
 metadata:
   name: narwhal-portal-job-restrictions
 policies:
-- ../../../../gitops/resources/narwhal-portal-policy.yaml
+- ../../../../../gitops/resources/narwhal-portal-policy.yaml
 resources:
 - resources.yaml
 userinfo: userinfo.yaml

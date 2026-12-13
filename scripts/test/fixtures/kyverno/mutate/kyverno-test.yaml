@@ -3,8 +3,8 @@ kind: Test
 metadata:
   name: kyverno-mutating-policies
 policies:
-- ../../../../gitops/resources/kyverno-policies.yaml
-- ../../../../gitops/resources/headlamp-policy.yaml
+- ../../../../../gitops/resources/kyverno-policies.yaml
+- ../../../../../gitops/resources/headlamp-policy.yaml
 resources:
 - resources.yaml
 values:

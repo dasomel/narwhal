@@ -4,7 +4,7 @@
 # here is a ValidatingPolicy, MutatingPolicy or ImageValidatingPolicy with the same names,
 # namespace scope, Enforce/Audit mode and background behaviour as the ClusterPolicy it
 # replaced (D-KYV-CEL, narwhal chore/kyverno-1.20-cel). Equivalence is proven by the Kyverno CLI
-# fixtures in scripts/test/kyverno/ (scripts/test/lib/check-kyverno-cel-policies.py).
+# fixtures in scripts/test/fixtures/kyverno/ (scripts/test/lib/check-kyverno-cel-policies.py).
 #
 # Conversion decisions that apply to every policy below:
 # - exclude.namespaces -> matchConstraints.namespaceSelector (kubernetes.io/metadata.name NotIn).

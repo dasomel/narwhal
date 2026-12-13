@@ -2,7 +2,7 @@ apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata: {name: verify-image-signatures-online}
 policies:
-  - ../../../../gitops/resources/kyverno-policies.yaml
+  - ../../../../../gitops/resources/kyverno-policies.yaml
 resources:
   - resources.yaml
 values:

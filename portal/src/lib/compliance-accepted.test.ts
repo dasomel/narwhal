@@ -803,7 +803,7 @@ describe("Lane E2/E3 stateful UID/GID and Harbor exact acceptances (R429)", () =
   ] as const)("accepts exact KSV020/KSV021 for %s/%s/%s and fails closed", (ns, kind, name, owners, expectedId) => {
     for (const checkId of ["KSV020", "KSV021"]) {
       const rule = matchConfigAuditException(ns, kind, name, checkId, [...owners])
-      expect(rule, `${name} ${checkId}`).toMatchObject({ ruleId: expectedId, reviewedAt: "2026-11-28" })
+      expect(rule, `${name} ${checkId}`).toMatchObject({ ruleId: expectedId, reviewedAt: name === "openbao" ? "2026-12-13" : "2026-11-28" })
     }
     expect(matchConfigAuditException(ns, kind, name, "KSV012", [...owners])).toBeNull()
     expect(matchConfigAuditException("default", kind, name, "KSV020", [...owners])).toBeNull()

@@ -34,7 +34,7 @@ def make_deployment(containers):
 def default_operator_container(name='keycloak-operator'):
     return {
         'name': name,
-        'image': 'quay.io/keycloak/keycloak-operator:26.6.4',
+        'image': 'quay.io/keycloak/keycloak-operator:26.7.5',
         'livenessProbe': {
             'failureThreshold': 3,
             'httpGet': {'path': '/q/health/live', 'port': 8080, 'scheme': 'HTTP'},

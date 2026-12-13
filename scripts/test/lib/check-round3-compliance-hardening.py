@@ -161,7 +161,7 @@ def _upstream_keycloak_deployment(root: Path) -> dict:
         "kind": "Deployment",
         "metadata": {"name": "keycloak-operator", "namespace": "iam"},
         "spec": {"template": {"spec": {"containers": [
-            {"name": "keycloak-operator", "image": "quay.io/keycloak/keycloak-operator:26.6.4",
+            {"name": "keycloak-operator", "image": "quay.io/keycloak/keycloak-operator:26.7.5",
              "livenessProbe": {"httpGet": {"path": "/q/health/live", "port": 8080, "scheme": "HTTP"}}},
         ]}}},
     }

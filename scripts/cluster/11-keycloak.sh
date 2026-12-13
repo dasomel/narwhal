@@ -16,7 +16,7 @@ source /home/vagrant/scripts/common/lib.sh
 #   GitOps ApisixUpstream/ApisixRoute template.
 # Depends on: 07-cnpg.sh (narwhal-db ready), 08-6-tls-routes.sh (APISIX route ready)
 
-KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.6.4}"
+KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.7.5}"
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 export KUBECONFIG=/home/vagrant/.kube/config-local
 
@@ -101,6 +101,10 @@ echo "=== Installing Keycloak Operator ${KEYCLOAK_VERSION} ==="
 # 1. CRDs (cluster-scoped, no namespace)
 kubectl apply -f "$(manifest keycloak-keycloaks.k8s.keycloak.org-v1.yml)"
 kubectl apply -f "$(manifest keycloak-keycloakrealmimports.k8s.keycloak.org-v1.yml)"
+# The 26.7+ operator registers KeycloakOIDCClient and KeycloakSAMLClient controllers, and upstream
+# installs all four CRDs together. Narwhal creates no such CRs; the CRDs only satisfy the operator.
+kubectl apply -f "$(manifest keycloak-keycloakoidcclients.k8s.keycloak.org-v1.yml)"
+kubectl apply -f "$(manifest keycloak-keycloaksamlclients.k8s.keycloak.org-v1.yml)"
 
 # 2. Operator RBAC + Deployment (namespaced to iam)
 kubectl apply -n iam -f "$(manifest keycloak-kubernetes.yml)"

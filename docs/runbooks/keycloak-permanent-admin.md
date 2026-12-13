@@ -68,7 +68,7 @@ unset NEWPW
 
 # 3. One-off Pod: same image and database as Keycloak, password only through the environment.
 IMG=$(kubectl --context narwhal -n iam get keycloak keycloak -o jsonpath='{.status.image}' 2>/dev/null)
-[ -n "$IMG" ] || IMG=quay.io/keycloak/keycloak:26.6.4   # match KEYCLOAK_VERSION in scripts/cluster/11-keycloak.sh
+[ -n "$IMG" ] || IMG=quay.io/keycloak/keycloak:26.7.5   # match KEYCLOAK_VERSION in scripts/cluster/11-keycloak.sh
 kubectl --context narwhal -n iam apply -f - <<EOF
 apiVersion: v1
 kind: Pod

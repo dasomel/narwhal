@@ -95,8 +95,8 @@ quay.io/jetstack/cert-manager-cainjector:v1.21.3
 quay.io/jetstack/cert-manager-controller:v1.21.3
 quay.io/jetstack/cert-manager-webhook:v1.21.3
 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
-quay.io/keycloak/keycloak-operator:26.6.4
-quay.io/keycloak/keycloak:26.6.4
+quay.io/keycloak/keycloak-operator:26.7.5
+quay.io/keycloak/keycloak:26.7.5
 quay.io/kiwigrid/k8s-sidecar:2.7.3
 quay.io/metallb/controller:v0.16.1
 quay.io/metallb/frr-k8s:v0.0.25

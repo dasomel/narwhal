@@ -1,6 +1,10 @@
-# D-KC-RBAC-NARROW: Keycloak 26.6.4 sets both controllers to JOSDK_WATCH_CURRENT.
-# Retain their non-Secret upstream ClusterRole rules, and scope Secret operations
-# to iam. Main-controller Secret access is already in keycloak-operator-role.
+# D-KC-RBAC-NARROW: Keycloak 26.7.5 sets every controller to JOSDK_WATCH_CURRENT.
+# Retain the non-Secret upstream ClusterRole rules of the two controllers that carry Secret
+# rules (main, RealmImport) and scope their Secret operations to iam. Up to 26.6 the main
+# controller's Secret access sat in the namespaced keycloak-operator-role; 26.7 dropped that
+# Role and moved Secrets, ConfigMaps and Pods into keycloakcontroller-cluster-role, so the main
+# controller needs its own iam Role here. The SAML/OIDC client controllers carry no Secret rule
+# and keep the upstream ClusterRoles.
 # Cost: reconciling resources outside iam remains unsupported by upstream config.
 # Escape hatch: restore the pinned upstream ClusterRole Secret rules only if a
 # measured controller requirement expands beyond iam.
@@ -10,7 +14,7 @@ metadata:
   name: keycloakrealmimportcontroller-cluster-role
   labels:
     app.kubernetes.io/name: keycloak-operator
-    app.kubernetes.io/version: 26.6.4
+    app.kubernetes.io/version: 26.7.5
 rules:
   - apiGroups: [k8s.keycloak.org]
     resources: [keycloakrealmimports, keycloakrealmimports/status, keycloakrealmimports/finalizers]
@@ -25,7 +29,7 @@ metadata:
   name: keycloakcontroller-cluster-role
   labels:
     app.kubernetes.io/name: keycloak-operator
-    app.kubernetes.io/version: 26.6.4
+    app.kubernetes.io/version: 26.7.5
 rules:
   - apiGroups: [k8s.keycloak.org]
     resources: [keycloaks, keycloaks/status, keycloaks/finalizers]
@@ -45,6 +49,39 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: keycloakcontroller-secret-access
+  namespace: iam
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete, get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: keycloakcontroller-secret-access
+  namespace: iam
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: keycloakcontroller-secret-access
+subjects:
+  - kind: ServiceAccount
+    name: keycloak-operator
+    namespace: iam
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

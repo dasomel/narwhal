@@ -8,6 +8,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "scripts/cluster/keycloak-operator-rbac.yaml"
 BOOTSTRAP = ROOT / "scripts/cluster/11-keycloak.sh"
+SECRET_ROLES = {"keycloakrealmimportcontroller-secret-access", "keycloakcontroller-secret-access"}
 
 
 def parse(text):
@@ -19,7 +20,7 @@ def check(text, bootstrap=None):
     docs = parse(text)
     roles = {obj["metadata"]["name"]: obj for obj in docs if obj.get("kind") == "ClusterRole"}
     expected = {
-        "keycloakcontroller-cluster-role": 6,
+        "keycloakcontroller-cluster-role": 9,
         "keycloakrealmimportcontroller-cluster-role": 2,
     }
     if set(roles) != set(expected):
@@ -34,18 +35,22 @@ def check(text, bootstrap=None):
         if any("secrets" in rule.get("resources", []) for rule in rules):
             errors.append(f"{name}: cluster-wide Secret rule remains")
     ns_roles = [o for o in docs if o.get("kind") == "Role" and o["metadata"].get("namespace") == "iam"]
-    secret_roles = [r for r in ns_roles if any("secrets" in rule.get("resources", []) for rule in r.get("rules", []))]
-    if len(secret_roles) != 1:
-        errors.append("RealmImport Secret Role missing or duplicated in iam")
+    secret_roles = {
+        r["metadata"]["name"] for r in ns_roles
+        if any("secrets" in rule.get("resources", []) for rule in r.get("rules", []))
+    }
+    if secret_roles != SECRET_ROLES:
+        errors.append("iam Secret Roles must be exactly the RealmImport and main-controller Roles")
     bindings = [o for o in docs if o.get("kind") == "RoleBinding" and o["metadata"].get("namespace") == "iam"]
-    if not any(
-        b.get("roleRef", {}).get("kind") == "Role"
-        and b.get("roleRef", {}).get("name") == "keycloakrealmimportcontroller-secret-access"
-        and {"kind": s.get("kind"), "name": s.get("name"), "namespace": s.get("namespace")} ==
-            {"kind": "ServiceAccount", "name": "keycloak-operator", "namespace": "iam"}
-        for b in bindings for s in b.get("subjects", [])
-    ):
-        errors.append("RealmImport Secret RoleBinding must bind the iam operator ServiceAccount")
+    for role_name in sorted(SECRET_ROLES):
+        if not any(
+            b.get("roleRef", {}).get("kind") == "Role"
+            and b.get("roleRef", {}).get("name") == role_name
+            and {"kind": s.get("kind"), "name": s.get("name"), "namespace": s.get("namespace")} ==
+                {"kind": "ServiceAccount", "name": "keycloak-operator", "namespace": "iam"}
+            for b in bindings for s in b.get("subjects", [])
+        ):
+            errors.append(f"{role_name} RoleBinding must bind the iam operator ServiceAccount")
     if bootstrap is not None:
         up_line = 'kubectl apply -n iam -f "$(manifest keycloak-kubernetes.yml)"'
         narrow_line = 'kubectl apply -n iam -f /home/vagrant/scripts/cluster/keycloak-operator-rbac.yaml'
@@ -81,6 +86,9 @@ def main():
     docs = parse(manifest)
     docs = [o for o in docs if not (o.get("kind") == "RoleBinding" and o["metadata"].get("namespace") == "iam")]
     mutations.append(("drop the iam RoleBinding", yaml.safe_dump_all(docs, sort_keys=False)))
+    docs = parse(manifest)
+    docs = [o for o in docs if o["metadata"].get("name") != "keycloakcontroller-secret-access"]
+    mutations.append(("drop the main-controller Secret Role and binding", yaml.safe_dump_all(docs, sort_keys=False)))
     up = 'kubectl apply -n iam -f "$(manifest keycloak-kubernetes.yml)"'
     narrow = "kubectl apply -n iam -f /home/vagrant/scripts/cluster/keycloak-operator-rbac.yaml"
     boot_mutations = [

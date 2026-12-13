@@ -1074,9 +1074,23 @@ if should_run "keycloak"; then
   # client would issue to admin, without a login. kcadm runs inside the pod, so
   # this works from a workstation too.
   if ! ${QUICK_MODE}; then
-    # D-KC-ADMIN-573: permanent admin when 11-1 has created it, else the bootstrap admin.
-    KC_ADMIN_SECRET=keycloak-initial-admin
-    kubectl get secret keycloak-admin -n iam >/dev/null 2>&1 && KC_ADMIN_SECRET=keycloak-admin
+    # D-KC-ADMIN-573 / D-1018-KC-SECRET: permanent admin (iam/keycloak-admin) once 11-1 has created it, else the
+    # bootstrap admin. Same shape as lib.sh keycloak_admin_secret (this script runs on a workstation and cannot
+    # source it), including its fail-closed rule: a kubectl error that is not NotFound must not silently fall
+    # back to the retired temp-admin (invalid_grant), it is reported as a FAIL naming the cause.
+    kc_admin_secret() {
+      local err
+      if err=$(kubectl get secret keycloak-admin -n iam -o name 2>&1 >/dev/null); then
+        echo keycloak-admin
+      else
+        case "${err}" in
+          *"Error from server (NotFound)"*) echo keycloak-initial-admin ;;
+          *) return 1 ;;
+        esac
+      fi
+    }
+    KC_ADMIN_SECRET=""
+    KC_ADMIN_SECRET=$(kc_admin_secret) || KC_ADMIN_SECRET=""
     KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.username}' 2>/dev/null | base64 -d || echo "")
     KC_ADMIN_PASS=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || echo "")
     kcadm() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" 2>/dev/null; }
@@ -1089,7 +1103,7 @@ if should_run "keycloak"; then
     }
     first_id() { python3 -c 'import sys,json; d=json.load(sys.stdin); print(d[0]["id"] if d else "")' 2>/dev/null || echo ""; }
     GROUPS_CLAIM=""
-    if [ -n "${KC_ADMIN_PASS}" ] && kcadm_login config credentials --server http://localhost:8080 \
+    if [ -n "${KC_ADMIN_SECRET}" ] && [ -n "${KC_ADMIN_PASS}" ] && kcadm_login config credentials --server http://localhost:8080 \
          --realm master --user "${KC_ADMIN_USER}" >/dev/null; then
       K8S_CLIENT_UUID=$(kcadm get clients -r narwhal -q clientId=kubernetes --fields id | first_id)
       KC_ADMIN_UID=$(kcadm get users -r narwhal -q username=admin -q exact=true --fields id | first_id)
@@ -1106,7 +1120,7 @@ if should_run "keycloak"; then
         fail "OIDC groups claim: kubernetes client or admin user missing in realm 'narwhal'"
       fi
     else
-      fail "OIDC groups claim: Keycloak admin CLI login failed"
+      fail "OIDC groups claim: Keycloak admin CLI login failed (admin secret iam/${KC_ADMIN_SECRET:-<undetermined: kubectl error>}, password ${KC_ADMIN_PASS:+read}${KC_ADMIN_PASS:-empty})"
     fi
   fi
 

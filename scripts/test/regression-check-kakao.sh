@@ -3851,6 +3851,10 @@ PYEOF'
   # R478 (#1006, D-1006-SECRET-STDIN): no Secret value reaches a kubectl argv through --from-literal.
   check R478 "secret values never on kubectl argv (#1006): no scripts/**/*.sh or portal/scripts/*.sh uses --from-literal (continuations joined, array assignments and the space form included) or 'kubectl patch secret -p/--patch' (only a value-less JSON remove op in 13-2 is allowed) except the allowlisted public values (Corefile, CA bundles, issuer URL/realm, etcd probe marker), each with a reason, its exact argument expression pinned and a staleness check; lib.sh secret_manifest/secret_create/secret_apply/secret_patch (--patch-file /dev/stdin) stay base64 + stdin-only (stub-run with quote/newline/dollar/leading-dash/colon/equals/empty/unicode/long values: no value on any kubectl/base64/tr argv, manifest decodes to the exact bytes, type/labels/namespace kept, unsafe input refused without echo), every caller sources common/lib.sh, and each converted call site keeps its namespace, name, keys, labels and create/apply mode; 70 mutations each for its expected reason (D-1006-SECRET-STDIN)" \
     python3 scripts/test/lib/check-secret-from-literal.py --mutation-verify
+
+  # R479 (#1018, D-1018-KC-SECRET): no kcadm/admin login credential read hardcodes the retired bootstrap Secret.
+  check R479 "Keycloak admin login Secret (#1018, #573): every non-comment mention of the bootstrap Secret under scripts/ and portal/scripts/ is allowlisted with a reason (lib.sh helper fallback, 11-1 bootstrap read, verify-cluster NotFound-only helper, test-sso/show-credentials defaults overridden by keycloak-admin), 13-2 uses lib.sh keycloak_admin_secret, stub-run of the lib.sh and verify-cluster helpers against a fake kubectl under /bin/bash (keycloak-admin exists -> used, NotFound -> the bootstrap Secret, other kubectl error -> no name and rc 1), verify-cluster's login FAIL names the Secret; 12 mutations caught for their reason (D-1018-KC-SECRET)" \
+    python3 scripts/test/lib/check-kc-admin-secret.py --mutation-verify
 }
 
 #=========================================

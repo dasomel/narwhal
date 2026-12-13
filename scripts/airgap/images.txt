@@ -74,8 +74,8 @@ ghcr.io/grafana/alloy-operator:1.10.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
 ghcr.io/kube-vip/kube-vip:v1.1.2
 kong:3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e
-mirror.gcr.io/aquasec/trivy-operator:0.36.1
-mirror.gcr.io/aquasec/trivy:0.76.1
+mirror.gcr.io/aquasec/trivy-operator:0.37.0
+mirror.gcr.io/aquasec/trivy:0.77.0
 mirror.gcr.io/chrislusf/seaweedfs:4.40
 mirror.gcr.io/curlimages/curl:8.21.0
 # (public.ecr.aws/docker/library/redis intentionally absent — see EXCLUDED at the top)

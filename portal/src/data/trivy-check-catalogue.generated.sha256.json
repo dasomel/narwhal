@@ -1,11 +1,11 @@
 {
   "algorithm": "sha256",
-  "canonicalDigest": "48bfdb43fbfa0ef31fe41cd28416ddbae361cb8489d16f9bdaa06a5b55f6936d",
+  "canonicalDigest": "886db2810222d9d4ee052bf1cd79839aa1010ca095c0d5d8898fe0f17a287568",
   "source": {
-    "trivyOperatorVersion": "0.36.1",
-    "trivyOperatorChartVersion": "0.38.1",
+    "trivyOperatorVersion": "0.37.0",
+    "trivyOperatorChartVersion": "0.39.0",
     "trivyChecksModule": "github.com/aquasecurity/trivy-checks",
-    "trivyChecksVersion": "v1.12.2-0.20261012053351-ac85645895ed",
+    "trivyChecksVersion": "v1.12.2-0.20261130103318-671ed08f30d4",
     "policyMode": "embedded",
     "excludedPaths": [
       "checks/kubernetes/advanced/optional"

@@ -59,7 +59,7 @@ gcr.io/kaniko-project/executor:v1.24.0
 docker.io/alpine/git:v2.54.0
 docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036
 velero/velero-plugin-for-aws:v1.14.1
-mirror.gcr.io/aquasec/trivy:0.76.1
+mirror.gcr.io/aquasec/trivy:0.77.0
 ghcr.io/aquasecurity/node-collector:0.3.1
 docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6

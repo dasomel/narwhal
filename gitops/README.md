@@ -181,7 +181,7 @@ An S3-compatible distributed object store, self-hosted as the platform's storage
 #### OpenBao
 | Chart | Version | Namespace |
 |---|---|---|
-| `openbao` (openbao.github.io) | `0.28.3` | `storage` |
+| `openbao` (openbao.github.io) | `0.30.8` | `storage` |
 
 OpenBao (the open-source HashiCorp Vault fork) is the platform's central secrets manager — dynamic secrets, Kubernetes-auth-based injection, and a UI for platform operators. Runs single-instance (`ha.enabled: false`) with TLS enabled on the HTTPS listener; a companion `openbao-unseal` support app handles automatic unsealing after restarts.
 

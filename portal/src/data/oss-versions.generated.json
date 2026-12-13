@@ -160,8 +160,8 @@
     {
       "component": "OpenBao",
       "section": "Security",
-      "version": "2.5.4",
-      "chartVersion": "0.28.3"
+      "version": "2.7.3",
+      "chartVersion": "0.30.8"
     },
     {
       "component": "kube-bench",

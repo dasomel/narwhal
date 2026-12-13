@@ -117,9 +117,9 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1"]]),
     wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.5.7"]]),
-    wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.20.2"]]),
-    wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.20.2"]]),
-    wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.20.2"]]),
+    wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.21.3"]]),
+    wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]]),
+    wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
     wl("platform-system", "kyverno-admission-controller", [["kyverno", "reg.kyverno.io/kyverno/kyverno:v1.18.1"]], [["kyverno-pre", "reg.kyverno.io/kyverno/kyvernopre:v1.18.1"]]),
     wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.0"]]),
     wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.18.1"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.14.1"]]),
@@ -207,7 +207,7 @@ function liveArgoApps() {
     ["metallb", "0.16.1"],
     ["istiod", "1.32.1"],
     ["seaweedfs", "4.34.0"],
-    ["cert-manager", "v1.20.2"],
+    ["cert-manager", "v1.21.3"],
     ["openbao", "0.28.3"],
     ["kyverno", "3.8.1"],
     ["falco", "9.2.1"],
@@ -230,7 +230,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1", 0, 52, "platform-system"),
     vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
     vuln("quay.io/keycloak/keycloak-operator:26.5.7", 2, 51, "iam"),
-    vuln("quay.io/jetstack/cert-manager-controller:v1.20.2", 0, 43, "platform-system"),
+    vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
     vuln("quay.io/openbao/openbao:2.5.4", 1, 52, "storage"),
     vuln("reg.kyverno.io/kyverno/kyverno:v1.18.1", 1, 50, "platform-system"),
     vuln("index.docker.io/falcosecurity/falco:0.45.1", 1, 1, "security-system"),
@@ -320,7 +320,7 @@ describe("summarizeCvesForArtifacts / computeDrift", () => {
     expect(computeDrift(d, "9.2.1", ["latest"])).toBe("unknown")
     expect(computeDrift({ version: "latest", chartVersion: null }, null, ["latest"])).toBe("unknown")
     // K1: chart alone must NEVER yield in-sync when running tags are empty
-    expect(computeDrift({ version: "1.20.2", chartVersion: null }, "v1.20.2", [])).toBe("unknown")
+    expect(computeDrift({ version: "1.21.3", chartVersion: null }, "v1.21.3", [])).toBe("unknown")
     expect(computeDrift(d, "9.2.1", [])).toBe("unknown")
     // K2: mixed rollout is always drift
     expect(computeDrift(d, "9.2.1", ["0.45.1", "0.45.0"], undefined, true)).toBe("drift")

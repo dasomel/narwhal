@@ -346,7 +346,7 @@ def build_mutations(texts: dict[str, str]) -> list[tuple[str, str, str]]:
         "checks": ["KSV041"],
         "class": "accept",
         "reasonKey": "compliance.acceptedReason.rbacArgocdApplicationController",
-        "owner": "narwhal / argocd v3.4.4 (gitops/charts/narwhal-apps/templates/argocd-server-rbac.yaml)",
+        "owner": "narwhal / argocd v3.6.6 (gitops/charts/narwhal-apps/templates/argocd-server-rbac.yaml)",
         "reviewedAt": "2026-11-27",
     })
     muts.append(("re-accept ClusterRole/argocd-server", "rules", json.dumps(reaccept)))

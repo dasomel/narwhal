@@ -99,12 +99,12 @@ class UpgradeLicenseCliTests(unittest.TestCase):
         # D13: kind comes from the purl; a library component is a chart only if it is pkg:helm.
         def bom(*components):
             return {'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'components': list(components)}
-        chart = {'type': 'library', 'name': 'cert-manager', 'version': 'v1.20.2', 'purl': 'pkg:helm/cert-manager@v1.20.2'}
+        chart = {'type': 'library', 'name': 'cert-manager', 'version': 'v1.21.3', 'purl': 'pkg:helm/cert-manager@v1.21.3'}
         binary = {'type': 'application', 'name': 'helm', 'version': 'v3', 'purl': 'pkg:generic/narwhal-airgap/helm@v3'}
         diff = upgrade_diff.generate_diff(bom(), bom(chart, binary))
         # Both carry approved NOASSERTION exceptions in configs/license-policy.json.
         self.assertEqual(diff['counts']['new_unreviewed_licenses'], 0, diff['license_impact'])
-        deb = {'type': 'library', 'name': 'cert-manager', 'version': 'v1.20.2', 'purl': 'pkg:deb/ubuntu/cert-manager@v1.20.2'}
+        deb = {'type': 'library', 'name': 'cert-manager', 'version': 'v1.21.3', 'purl': 'pkg:deb/ubuntu/cert-manager@v1.21.3'}
         diff = upgrade_diff.generate_diff(bom(), bom(deb))
         self.assertEqual(diff['counts']['new_unreviewed_licenses'], 1)
 

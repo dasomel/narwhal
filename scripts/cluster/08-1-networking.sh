@@ -96,7 +96,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace platform-system \
     --create-namespace \
-    --version v1.20.2 \
+    --version v1.21.3 \
     --set crds.enabled=true \
     --set securityContext.runAsUser=65532 \
     --set securityContext.runAsGroup=65532 \

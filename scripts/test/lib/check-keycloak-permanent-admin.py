@@ -23,9 +23,12 @@ from pathlib import Path
 NEW = "scripts/cluster/11-1-keycloak-admin.sh"
 PHASE2 = "scripts/cluster/06-phase2-start.sh"
 LIB = "scripts/common/lib.sh"
-LIB_CONSUMERS = ["scripts/cluster/11-2-keycloak-config.sh", "scripts/cluster/11-3-keycloak-clients.sh"]
+LIB_CONSUMERS = [
+    "scripts/cluster/11-2-keycloak-config.sh",
+    "scripts/cluster/11-3-keycloak-clients.sh",
+    "scripts/cluster/13-2-narwhal-portal-bindings.sh",  # D-1018-KC-SECRET: was an inline copy
+]
 INLINE_CONSUMERS = [
-    "scripts/cluster/13-2-narwhal-portal-bindings.sh",
     "scripts/test/test-sso.sh",
     "scripts/test/verify-cluster.sh",
     "scripts/test/show-credentials.sh",
@@ -196,8 +199,8 @@ def mutations():
         "lib helper removed": rep(LIB, "keycloak_admin_secret()", "keycloak_admin_secret_x()"),
         "11-2 reads the bootstrap secret": rep(LIB_CONSUMERS[0], 'kubectl get secret "${KC_ADMIN_SECRET}" -n iam', "kubectl get secret keycloak-initial-admin -n iam"),
         "11-3 drops the helper": rep(LIB_CONSUMERS[1], "$(keycloak_admin_secret)", "keycloak-initial-admin"),
-        "test-sso reads the bootstrap secret": rep(INLINE_CONSUMERS[1], 'get secret "${secret}" -n iam -o jsonpath=\'{.data.username}\'', "get secret keycloak-initial-admin -n iam -o jsonpath='{.data.username}'"),
-        "show-credentials drops the preference": rep(INLINE_CONSUMERS[3], "get secret keycloak-admin -n iam", "get secret keycloak-xx -n iam"),
+        "test-sso reads the bootstrap secret": rep(INLINE_CONSUMERS[0], 'get secret "${secret}" -n iam -o jsonpath=\'{.data.username}\'', "get secret keycloak-initial-admin -n iam -o jsonpath='{.data.username}'"),
+        "show-credentials drops the preference": rep(INLINE_CONSUMERS[2], "get secret keycloak-admin -n iam", "get secret keycloak-xx -n iam"),
     }
 
 

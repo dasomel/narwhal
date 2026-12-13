@@ -103,39 +103,39 @@ Apache APISIX is the platform's single API gateway / ingress controller. Every e
 #### cert-manager
 | Chart | Version | Namespace |
 |---|---|---|
-| `cert-manager` (charts.jetstack.io) | `v1.20.2` | `platform-system` |
+| `cert-manager` (charts.jetstack.io) | `v1.21.3` | `platform-system` |
 
 cert-manager automates issuance and renewal of TLS certificates cluster-wide via `ClusterIssuer`/`Certificate` CRDs, backing the internal Narwhal root CA and the wildcard certificate used for `*.local.narwhal.internal`. It's deployed with CRDs enabled and Prometheus metrics on; ArgoCD is configured to ignore drift on its webhook `caBundle` fields since `cainjector` mutates those at runtime.
 
 ### Service Mesh
 
-All four components below are pinned to Istio **1.30.1** and share the `istio-system` namespace, running in **ambient mode** (no sidecars).
+All four components below are pinned to Istio **1.32.1** and share the `istio-system` namespace, running in **ambient mode** (no sidecars).
 
 #### Istio Base
 | Chart | Version | Namespace |
 |---|---|---|
-| `base` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `base` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 Installs Istio's CRDs (VirtualService, PeerAuthentication, etc.) and cluster-wide RBAC — a prerequisite for every other Istio component. Synced first (`sync-wave: -10`).
 
 #### Istiod
 | Chart | Version | Namespace |
 |---|---|---|
-| `istiod` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `istiod` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 The Istio control plane — configuration distribution, certificate issuance for mTLS, and service discovery for the mesh. Runs the `ambient` profile with 2 replicas and pod anti-affinity for HA, tolerating control-plane taints so it can run on the (tainted) masters.
 
 #### Istio CNI
 | Chart | Version | Namespace |
 |---|---|---|
-| `cni` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `cni` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 A CNI plugin (chained after Cilium) that redirects pod traffic into the ambient mesh data plane without sidecar injection. Configured with `cni.exclusive=false` so it coexists with Cilium instead of overwriting its CNI config.
 
 #### ztunnel
 | Chart | Version | Namespace |
 |---|---|---|
-| `ztunnel` (istio-release GCS charts) | `1.30.1` | `istio-system` |
+| `ztunnel` (blob.istio.io istio-release charts) | `1.32.1` | `istio-system` |
 
 The per-node ambient dataplane proxy (DaemonSet) that transparently secures pod-to-pod traffic over mTLS/HBONE (port 15008) for every mesh-enrolled namespace — the actual traffic-handling component of Istio ambient mode, as opposed to sidecar Envoy.
 

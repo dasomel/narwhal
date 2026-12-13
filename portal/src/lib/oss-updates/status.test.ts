@@ -110,7 +110,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
       ["liveness-probe", "registry.k8s.io/sig-storage/livenessprobe:v2.19.0"],
       ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.6"],
     ]),
-    wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.8.1"]]),
+    wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.9.1"]]),
     wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
     wl("platform-system", "apisix-ingress-controller", [["apisix-ingress-controller", "apache/apisix-ingress-controller:1.8.0"]], [["wait-apisix-admin", "busybox:1.28"]]),
     wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.2"]]),
@@ -139,7 +139,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]]),
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
-    wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.34"]]),
+    wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.57"]]),
     wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.2"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
     wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.11"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.14.3"]]),
@@ -206,7 +206,7 @@ function liveArgoApps() {
     ["apisix", "2.13.0"],
     ["metallb", "0.16.2"],
     ["istiod", "1.32.1"],
-    ["seaweedfs", "4.34.0"],
+    ["seaweedfs", "4.57.0"],
     ["cert-manager", "v1.21.3"],
     ["openbao", "0.30.8"],
     ["kyverno", "3.10.0"],
@@ -226,7 +226,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.0", 3, 56, "platform-system"),
     vuln("quay.io/metallb/controller:v0.16.2", 1, 32, "platform-system"),
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
-    vuln("index.docker.io/chrislusf/seaweedfs:4.34", 1, 53, "storage"),
+    vuln("index.docker.io/chrislusf/seaweedfs:4.57", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0", 0, 52, "platform-system"),
     vuln("quay.io/keycloak/keycloak:26.8.2", 8, 75, "iam"),
     vuln("quay.io/keycloak/keycloak-operator:26.8.2", 2, 51, "iam"),
@@ -357,7 +357,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       cves: { critical: 6, high: 99 },
     })
     expect(byName.get("metrics-server")).toMatchObject({
-      running: { version: "0.8.1", rawTag: "v0.8.1", source: "deploy/platform-system/metrics-server (metrics-server)", reason: null },
+      running: { version: "0.9.1", rawTag: "v0.9.1", source: "deploy/platform-system/metrics-server (metrics-server)", reason: null },
       drift: "in-sync",
       cves: null,
       cveReason: "no-scan-for-running",

@@ -118,14 +118,14 @@
     {
       "component": "nfs-quota-agent",
       "section": "Storage",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "chartVersion": null
     },
     {
       "component": "SeaweedFS",
       "section": "Storage",
-      "version": "4.34",
-      "chartVersion": "4.34.0"
+      "version": "4.57",
+      "chartVersion": "4.57.0"
     },
     {
       "component": "CloudNative-PG",
@@ -268,7 +268,7 @@
     {
       "component": "skopeo (trivy-db-refresh)",
       "section": "Registry",
-      "version": "1.22.2",
+      "version": "1.25.1",
       "chartVersion": null
     },
     {
@@ -304,14 +304,14 @@
     {
       "component": "Helm",
       "section": "Addons",
-      "version": "4.2.1",
+      "version": "4.3.3",
       "chartVersion": null
     },
     {
       "component": "metrics-server",
       "section": "Addons",
-      "version": "0.8.1",
-      "chartVersion": "3.13.1"
+      "version": "0.9.1",
+      "chartVersion": "3.14.0"
     },
     {
       "component": "Vagrant",

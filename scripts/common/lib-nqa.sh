@@ -14,12 +14,14 @@
 # --default-quota / --enforce-max-quota do not exist in any release here (removed in v0.4.0).
 NQA_FLAGS_V040="audit-log-path cleanup-dry-run cleanup-interval enable-audit enable-auto-cleanup enable-history enable-policy enable-quota-policy enable-ui ha-active-file history-interval history-path history-retention kubeconfig metrics-addr nfs-base-path nfs-server-path orphan-grace-period process-all-nfs provisioner-name quota-policy-single-writer state-dir sync-interval ui-addr"
 NQA_FLAGS_V050="${NQA_FLAGS_V040} enable-events"
+NQA_FLAGS_V060="${NQA_FLAGS_V050} kube-api-qps kube-api-burst"
 
 # nqa_known_flags <image-tag> -- prints the supported flags, rc 1 for a tag not in the table.
 nqa_known_flags() {
   case "$1" in
     v0.4.0 | v0.4.1 | v0.4.2 | v0.4.3) echo "${NQA_FLAGS_V040}" ;;
     v0.5.0) echo "${NQA_FLAGS_V050}" ;;
+    v0.6.0) echo "${NQA_FLAGS_V060}" ;;
     *) return 1 ;;
   esac
 }

@@ -16,6 +16,7 @@ base='spec:
 printf '%s\n' "${base}" >"${T}/good"                              # flags of the v0.5.0 chart
 printf '%s\n            - --default-quota=1Gi\n' "${base}" >"${T}/stale"  # the live Kakao bundle (387b057)
 printf '%s\n            - --enable-events\n' "${base}" >"${T}/events"
+printf '%s\n            - --kube-api-qps=50\n' "${base}" >"${T}/kubeapi"
 printf '%s\n' "${base}" | grep -v state-dir >"${T}/nostate"
 
 # helm fake: `helm template <rel> <chart-file> ...` prints the fixture; chart "broken" fails.
@@ -39,6 +40,9 @@ expect 1 stale v0.5.0    # the live Kakao crash: --default-quota is in no releas
 expect 1 stale v0.4.3
 expect 1 events v0.4.3   # --enable-events is v0.5.0+
 expect 0 events v0.5.0
+expect 0 events v0.6.0
+expect 1 kubeapi v0.5.0  # --kube-api-qps is v0.6.0+
+expect 0 kubeapi v0.6.0
 expect 1 good v0.3.0     # not in the table: fail closed
 expect 1 good v0.10.0
 expect 1 good main

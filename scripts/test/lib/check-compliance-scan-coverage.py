@@ -79,14 +79,14 @@ FILES = {
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
 }
 
-PINNED_TRIVY_CHART_VERSION = "0.38.1"
-PINNED_TRIVY_APP_VERSION = "0.36.1"
+PINNED_TRIVY_CHART_VERSION = "0.39.0"
+PINNED_TRIVY_APP_VERSION = "0.37.0"
 
-# Offline pinned snapshot of trivy-operator chart 0.38.1 templates/specs/k8s-pss-*.yaml
-# (extracted from trivy-operator-0.38.1.tgz; raw template SHA-256 recorded for auditability).
+# Offline pinned snapshot of trivy-operator chart 0.39.0 templates/specs/k8s-pss-*.yaml
+# (extracted from trivy-operator-0.39.0.tgz; raw template SHA-256 recorded for auditability).
 UPSTREAM_PSS_RAW_SHA256 = {
-    "k8s-pss-baseline-0.1": "47d403250cb2f8d2bfc6fb6f63bf28556bcb8d1cff17304b41068de9b0c9f63e",
-    "k8s-pss-restricted-0.1": "4d0f5cf71517785d7c5dbcc6d32a6a38625a2d64ebb0a089b65aecff3ebce08e",
+    "k8s-pss-baseline-0.1": "023645d07eaa45f04f00664b73f4799653c62b50285b9a3f219057f6ee954b3d",
+    "k8s-pss-restricted-0.1": "c5bf807d173dfac948b287a3b233ba2b51be0a553e6798d7080ab23176ecdcad",
 }
 
 UPSTREAM_PSS_CONTROLS: dict[str, tuple[tuple[str, str, str, tuple[str, ...]], ...]] = {
@@ -746,7 +746,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("drop RoleBinding from supportedConfigAuditKinds", "trivy", "Role,ClusterRole,RoleBinding,ClusterRoleBinding,NetworkPolicy", "Role,ClusterRole,ClusterRoleBinding,NetworkPolicy"),
     ("drop ClusterRoleBinding from supportedConfigAuditKinds", "trivy", "Role,ClusterRole,RoleBinding,ClusterRoleBinding,NetworkPolicy", "Role,ClusterRole,RoleBinding,NetworkPolicy"),
     ("re-enable broken chart PSS specs", "trivy", "            - k8s-nsa-1.0\n", "            - k8s-nsa-1.0\n            - k8s-pss-restricted-0.1\n"),
-    ("unreviewed trivy-operator chart version bump", "trivy", "    targetRevision: 0.38.1\n", "    targetRevision: 0.39.0\n"),
+    ("unreviewed trivy-operator chart version bump", "trivy", "    targetRevision: 0.39.0\n", "    targetRevision: 0.40.0\n"),
     ("drop ghost-pod-reaper jobTemplate label", "reaper", 'narwhal.dasomel.io/skip-ephemeral-job-scan: "true"', 'other-label: "true"'),
     ("remove PSS HostProcess check AVD-KSV-0103", "pss_res", "        checks:\n          - id: AVD-KSV-0103\n", "        checks: []\n"),
     ("lowercase PSS check id", "pss_res", "id: AVD-KSV-0001", "id: avd-ksv-0001"),

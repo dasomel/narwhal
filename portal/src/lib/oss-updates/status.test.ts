@@ -121,7 +121,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]]),
     wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
     wl("platform-system", "kyverno-admission-controller", [["kyverno", "reg.kyverno.io/kyverno/kyverno:v1.20.0"]], [["kyverno-pre", "reg.kyverno.io/kyverno/kyvernopre:v1.20.0"]]),
-    wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.0"]]),
+    wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.1"]]),
     wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.18.1"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.14.1"]]),
     wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.10.1"]]),
     wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:1.26.2-rootless"]]),
@@ -136,7 +136,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.2"]]),
     wl("istio-system", "istio-cni-node", [["install-cni", "docker.io/istio/install-cni:1.32.1-distroless"]]),
     wl("istio-system", "ztunnel", [["istio-proxy", "docker.io/istio/ztunnel:1.32.1"]]),
-    wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]]),
+    wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]]),
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
     wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.57"]]),
@@ -210,7 +210,7 @@ function liveArgoApps() {
     ["cert-manager", "v1.21.3"],
     ["openbao", "0.30.8"],
     ["kyverno", "3.10.0"],
-    ["falco", "9.2.1"],
+    ["falco", "9.2.2"],
     ["velero", "12.0.3"],
     ["loki", "18.4.0"],
     ["tempo", "2.2.3"],
@@ -233,8 +233,8 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
     vuln("quay.io/openbao/openbao:2.7.3", 1, 52, "storage"),
     vuln("reg.kyverno.io/kyverno/kyverno:v1.20.0", 1, 50, "platform-system"),
-    vuln("index.docker.io/falcosecurity/falco:0.45.1", 1, 1, "security-system"),
-    vuln("index.docker.io/falcosecurity/falcosidekick:2.35.0", 3, 25, "security-system"),
+    vuln("index.docker.io/falcosecurity/falco:0.45.2", 1, 1, "security-system"),
+    vuln("index.docker.io/falcosecurity/falcosidekick:2.35.1", 3, 25, "security-system"),
     vuln("index.docker.io/velero/velero:v1.18.1", 0, 109, "storage"),
     vuln("index.docker.io/velero/velero-plugin-for-aws:v1.14.1", 0, 40, "storage"),
     vuln("index.docker.io/otwld/velero-ui:0.10.1", 11, 126, "storage"),
@@ -279,23 +279,23 @@ describe("summarizeCvesForArtifacts / computeDrift", () => {
   it("attributes CVEs strictly by exact repo + tag (or digest), never counting older tags", () => {
     const rows = [
       vuln("index.docker.io/falcosecurity/falco:0.45.0", 9, 9, "security-system"),
-      vuln("index.docker.io/falcosecurity/falco:0.45.1", 1, 2, "security-system"),
-      vuln("index.docker.io/falcosecurity/falco:0.45.1", 1, 2, "security-system"),
-      vuln("index.docker.io/falcosecurity/falcosidekick:2.35.0", 5, 5, "security-system"),
+      vuln("index.docker.io/falcosecurity/falco:0.45.2", 1, 2, "security-system"),
+      vuln("index.docker.io/falcosecurity/falco:0.45.2", 1, 2, "security-system"),
+      vuln("index.docker.io/falcosecurity/falcosidekick:2.35.1", 5, 5, "security-system"),
     ]
     expect(
       summarizeCvesForArtifacts(
         rows,
-        [{ repo: "docker.io/falcosecurity/falco", rawTag: "0.45.1", pinnedDigest: null, effectiveDigest: null }],
+        [{ repo: "docker.io/falcosecurity/falco", rawTag: "0.45.2", pinnedDigest: null, effectiveDigest: null }],
         "security-system",
       ),
     ).toEqual({ critical: 1, high: 2 })
 
-    // Running 0.45.2 which has no report: older 0.45.0 / 0.45.1 reports must NOT match!
+    // Running 0.45.3 which has no report: older 0.45.0 / 0.45.2 reports must NOT match!
     expect(
       summarizeCvesForArtifacts(
         rows,
-        [{ repo: "docker.io/falcosecurity/falco", rawTag: "0.45.2", pinnedDigest: null, effectiveDigest: null }],
+        [{ repo: "docker.io/falcosecurity/falco", rawTag: "0.45.3", pinnedDigest: null, effectiveDigest: null }],
         "security-system",
       ),
     ).toBeNull()
@@ -312,18 +312,18 @@ describe("summarizeCvesForArtifacts / computeDrift", () => {
   })
 
   it("drift: never returns in-sync from chart alone, mixed rollout, or disallowed suffix", () => {
-    const d = { version: "0.45.1", chartVersion: "9.2.1" }
-    expect(computeDrift(d, "9.2.1", ["0.45.1"])).toBe("in-sync")
-    expect(computeDrift(d, "9.2.0", ["0.45.1"])).toBe("drift")
+    const d = { version: "0.45.2", chartVersion: "9.2.2" }
+    expect(computeDrift(d, "9.2.2", ["0.45.2"])).toBe("in-sync")
+    expect(computeDrift(d, "9.2.0", ["0.45.2"])).toBe("drift")
     expect(computeDrift(d, null, ["0.45.0"])).toBe("drift")
     expect(computeDrift(d, "HEAD", [])).toBe("unknown")
-    expect(computeDrift(d, "9.2.1", ["latest"])).toBe("unknown")
+    expect(computeDrift(d, "9.2.2", ["latest"])).toBe("unknown")
     expect(computeDrift({ version: "latest", chartVersion: null }, null, ["latest"])).toBe("unknown")
     // K1: chart alone must NEVER yield in-sync when running tags are empty
     expect(computeDrift({ version: "1.21.3", chartVersion: null }, "v1.21.3", [])).toBe("unknown")
-    expect(computeDrift(d, "9.2.1", [])).toBe("unknown")
+    expect(computeDrift(d, "9.2.2", [])).toBe("unknown")
     // K2: mixed rollout is always drift
-    expect(computeDrift(d, "9.2.1", ["0.45.1", "0.45.0"], undefined, true)).toBe("drift")
+    expect(computeDrift(d, "9.2.2", ["0.45.2", "0.45.0"], undefined, true)).toBe("drift")
     // K3: component suffix allow-list
     const apisix = { version: "3.15.0", chartVersion: "2.13.0" }
     expect(computeDrift(apisix, "2.13.0", ["3.15.0-ubuntu"], ["-ubuntu"])).toBe("in-sync")
@@ -435,14 +435,14 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     ])
 
     expect(byName.get("Falco")).toMatchObject({
-      running: { version: "0.45.1", rawTag: "0.45.1", chartVersion: "9.2.1", source: "ds/security-system/falco (falco)" },
+      running: { version: "0.45.2", rawTag: "0.45.2", chartVersion: "9.2.2", source: "ds/security-system/falco (falco)" },
       drift: "in-sync",
       cves: { critical: 1, high: 1 },
     })
     expect(byName.get("Falco")!.running.siblings[0]).toMatchObject({
       label: "falcosidekick",
-      rawTag: "2.35.0",
-      version: "2.35.0",
+      rawTag: "2.35.1",
+      version: "2.35.1",
       cves: { critical: 3, high: 25 },
       cveReason: null,
     })
@@ -471,8 +471,8 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(res.rows.filter((r) => r.drift === "drift")).toEqual([])
   })
 
-  it("K1 reproduction 1: Falco workload absent with matching chart 9.2.1 is unknown, never in-sync", async () => {
-    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "falco" }, spec: { source: { targetRevision: "9.2.1" } } }])
+  it("K1 reproduction 1: Falco workload absent with matching chart 9.2.2 is unknown, never in-sync", async () => {
+    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "falco" }, spec: { source: { targetRevision: "9.2.2" } } }])
     const inv = liveClusterInventoryFixture()
     if (inv.daemonsets.status === "ok") {
       inv.daemonsets.data = inv.daemonsets.data.filter((w) => w.name !== "falco")
@@ -482,7 +482,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const res = await getOssUpdateStatus(NOW)
     const falco = res.rows.find((r) => r.component === "Falco")!
     expect(falco).toMatchObject({
-      running: { version: null, chartVersion: "9.2.1", reason: "workload-not-found" },
+      running: { version: null, chartVersion: "9.2.2", reason: "workload-not-found" },
       drift: "unknown",
       driftReason: "workload-not-found",
       cves: null,
@@ -491,12 +491,12 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
   })
 
   it("K1 reproduction 2: container renamed/absent with matching chart is unknown (container-not-found)", async () => {
-    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "falco" }, spec: { source: { targetRevision: "9.2.1" } } }])
+    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "falco" }, spec: { source: { targetRevision: "9.2.2" } } }])
     const inv = liveClusterInventoryFixture()
     if (inv.pods.status === "ok") {
       inv.pods.data = inv.pods.data.map((p) =>
         p.namespace === "security-system" && p.labels.app === "falco"
-          ? { ...p, containers: [{ name: "renamed-falco", image: "docker.io/falcosecurity/falco:0.45.1", running: true }] }
+          ? { ...p, containers: [{ name: "renamed-falco", image: "docker.io/falcosecurity/falco:0.45.2", running: true }] }
           : p,
       )
     }
@@ -511,16 +511,16 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
   })
 
   it("K1 reproduction 3: K8s list failure with Trivy tag present stays unknown (never substitutes Trivy for in-sync)", async () => {
-    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "falco" }, spec: { source: { targetRevision: "9.2.1" } } }])
+    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "falco" }, spec: { source: { targetRevision: "9.2.2" } } }])
     getWorkloadVulnerabilitiesWithMeta.mockResolvedValue({
-      rows: [vuln("docker.io/falcosecurity/falco:0.45.1", 0, 3, "security-system")],
+      rows: [vuln("docker.io/falcosecurity/falco:0.45.2", 0, 3, "security-system")],
       partial: false,
     })
     // emptyUnavailableInventory() -> all K8s reads fail
     const res = await getOssUpdateStatus(NOW)
     const falco = res.rows.find((r) => r.component === "Falco")!
     expect(falco).toMatchObject({
-      running: { version: null, rawTag: null, reason: "k8s-unavailable", trivyHint: "0.45.1" },
+      running: { version: null, rawTag: null, reason: "k8s-unavailable", trivyHint: "0.45.2" },
       drift: "unknown",
       driftReason: "k8s-unavailable",
       cves: null,
@@ -536,7 +536,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-pod-2",
           { app: "falco" },
-          [["falco", "docker.io/falcosecurity/falco:0.45.2"]],
+          [["falco", "docker.io/falcosecurity/falco:0.45.3"]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -549,9 +549,9 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(res.rows.find((r) => r.component === "Falco")).toMatchObject({
       running: {
         version: null,
-        imageTags: ["0.45.1", "0.45.2"],
+        imageTags: ["0.45.2", "0.45.3"],
         reason: "rollout-mixed",
-        reasonDetail: "0.45.1, 0.45.2",
+        reasonDetail: "0.45.2, 0.45.3",
       },
       drift: "drift",
       driftReason: "rollout-mixed",
@@ -746,7 +746,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const inv = emptyUnavailableInventory()
     inv.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]])] }
     inv.replicasets = { status: "ok", data: [rs("devtools", "gitea-rs", "gitea", "devtools-gitea-uid")] }
-    inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
+    inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]])] }
     inv.pods = {
       status: "ok",
       data: [
@@ -760,7 +760,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           { ownerReferences: [{ kind: "Job", name: "gitea-smoke", controller: true }] },
         ),
         // Unowned pod carrying { app: "falco" }
-        pod("security-system", "falco-stray-pod", { app: "falco" }, [["falco", "docker.io/falcosecurity/falco:0.45.1"]]),
+        pod("security-system", "falco-stray-pod", { app: "falco" }, [["falco", "docker.io/falcosecurity/falco:0.45.2"]]),
         // Non-mirror pod pretending to be kube-vip
         pod("kube-system", "kube-vip-spoof", { "k8s-app": "kube-vip" }, [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.3.2"]]),
       ],
@@ -835,7 +835,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const digA = "sha256:aaaaaaaaaaaa" + "0".repeat(52)
     const digB = "sha256:bbbbbbbbbbbb" + "1".repeat(52)
     const inv = emptyUnavailableInventory()
-    inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
+    inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]])] }
     inv.pods = {
       status: "ok",
       data: [
@@ -843,7 +843,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-1",
           { app: "falco" },
-          [["falco", "docker.io/falcosecurity/falco:0.45.1", digA, true]],
+          [["falco", "docker.io/falcosecurity/falco:0.45.2", digA, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -851,7 +851,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-2",
           { app: "falco" },
-          [["falco", "docker.io/falcosecurity/falco:0.45.1", digB, true]],
+          [["falco", "docker.io/falcosecurity/falco:0.45.2", digB, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -863,9 +863,9 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(res.rows.find((r) => r.component === "Falco")).toMatchObject({
       running: {
         version: null,
-        imageTags: ["0.45.1 (sha256:aaaaaaaaaaaa)", "0.45.1 (sha256:bbbbbbbbbbbb)"],
+        imageTags: ["0.45.2 (sha256:aaaaaaaaaaaa)", "0.45.2 (sha256:bbbbbbbbbbbb)"],
         reason: "rollout-mixed",
-        reasonDetail: "0.45.1 (sha256:aaaaaaaaaaaa), 0.45.1 (sha256:bbbbbbbbbbbb)",
+        reasonDetail: "0.45.2 (sha256:aaaaaaaaaaaa), 0.45.2 (sha256:bbbbbbbbbbbb)",
       },
       drift: "drift",
       driftReason: "rollout-mixed",
@@ -874,7 +874,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
 
   it("L3 reproduction: CrashLoopBackOff (running: false) is not a running pod; running status-old image contributes its status image", async () => {
     const invCrash = emptyUnavailableInventory()
-    invCrash.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
+    invCrash.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]])] }
     invCrash.pods = {
       status: "ok",
       data: [
@@ -915,7 +915,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       { phase: "Failed" },
     ]) {
       const inv = emptyUnavailableInventory()
-      inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
+      inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]])] }
       inv.pods = {
         status: "ok",
         data: [
@@ -923,7 +923,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
             "security-system",
             "falco-0",
             { app: "falco" },
-            [["falco", "docker.io/falcosecurity/falco:0.45.1"]],
+            [["falco", "docker.io/falcosecurity/falco:0.45.2"]],
             [],
             { ...opts, ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
           ),
@@ -942,7 +942,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
   it("L3 healthy single-pod and multi-replica (same tag + same imageID digest) matches return in-sync", async () => {
     const dig = "sha256:cccccccccccc" + "2".repeat(52)
     const inv = emptyUnavailableInventory()
-    inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
+    inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]])] }
     inv.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]])] }
     inv.replicasets = { status: "ok", data: [rs("devtools", "gitea-rs", "gitea", "devtools-gitea-uid")] }
     inv.pods = {
@@ -962,7 +962,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-1",
           { app: "falco" },
-          [["falco", "docker.io/falcosecurity/falco:0.45.1", dig, true]],
+          [["falco", "docker.io/falcosecurity/falco:0.45.2", dig, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -970,7 +970,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-2",
           { app: "falco" },
-          [["falco", "docker.io/falcosecurity/falco:0.45.1", dig, true]],
+          [["falco", "docker.io/falcosecurity/falco:0.45.2", dig, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -984,7 +984,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       drift: "in-sync",
     })
     expect(res.rows.find((r) => r.component === "Falco")).toMatchObject({
-      running: { version: "0.45.1", rawTag: "0.45.1", reason: null },
+      running: { version: "0.45.2", rawTag: "0.45.2", reason: null },
       drift: "in-sync",
     })
   })
@@ -996,7 +996,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
 
     // 1. Two pods with identical status.image "repo:tag@digestA" but different imageID digests -> drift (rollout-mixed)
     const invMixedDigest = emptyUnavailableInventory()
-    invMixedDigest.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`]])] }
+    invMixedDigest.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`]])] }
     invMixedDigest.pods = {
       status: "ok",
       data: [
@@ -1004,7 +1004,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-1",
           { app: "falco" },
-          [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`, digB, true]],
+          [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`, digB, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -1012,7 +1012,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-2",
           { app: "falco" },
-          [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`, digC, true]],
+          [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`, digC, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -1023,7 +1023,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(resMixedDigest.rows.find((r) => r.component === "Falco")).toMatchObject({
       running: {
         version: null,
-        imageTags: ["0.45.1 (sha256:bbbbbbbbbbbb)", "0.45.1 (sha256:cccccccccccc)"],
+        imageTags: ["0.45.2 (sha256:bbbbbbbbbbbb)", "0.45.2 (sha256:cccccccccccc)"],
         reason: "rollout-mixed",
       },
       drift: "drift",
@@ -1032,7 +1032,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
 
     // 2. Two pods with identical status.image "repo:tag@digestA" but different raw non-digest imageIDs -> drift (rollout-mixed)
     const invMixedRaw = emptyUnavailableInventory()
-    invMixedRaw.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`]])] }
+    invMixedRaw.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`]])] }
     invMixedRaw.pods = {
       status: "ok",
       data: [
@@ -1040,7 +1040,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-1",
           { app: "falco" },
-          [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`, undefined, true, "cri-o://raw-1"]],
+          [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`, undefined, true, "cri-o://raw-1"]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -1048,7 +1048,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-2",
           { app: "falco" },
-          [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`, undefined, true, "cri-o://raw-2"]],
+          [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`, undefined, true, "cri-o://raw-2"]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -1059,7 +1059,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(resMixedRaw.rows.find((r) => r.component === "Falco")).toMatchObject({
       running: {
         version: null,
-        imageTags: ["0.45.1 (cri-o://raw-1)", "0.45.1 (cri-o://raw-2)"],
+        imageTags: ["0.45.2 (cri-o://raw-1)", "0.45.2 (cri-o://raw-2)"],
         reason: "rollout-mixed",
       },
       drift: "drift",
@@ -1068,7 +1068,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
 
     // 3. Empty imageID falls back to status.image @digest (matching -> in-sync, single pod -> in-sync)
     const invFallback = emptyUnavailableInventory()
-    invFallback.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`]])] }
+    invFallback.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`]])] }
     invFallback.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", `docker.gitea.com/gitea:1.26.2-rootless@${digA}`]])] }
     invFallback.replicasets = { status: "ok", data: [rs("devtools", "gitea-rs", "gitea", "devtools-gitea-uid")] }
     invFallback.pods = {
@@ -1086,7 +1086,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "security-system",
           "falco-1",
           { app: "falco" },
-          [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`, undefined, true]],
+          [["falco", `docker.io/falcosecurity/falco:0.45.2@${digA}`, undefined, true]],
           [],
           { ownerReferences: [{ kind: "DaemonSet", name: "falco", uid: "security-system-falco-uid", controller: true }] },
         ),
@@ -1099,7 +1099,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       drift: "in-sync",
     })
     expect(resFallback.rows.find((r) => r.component === "Falco")).toMatchObject({
-      running: { version: "0.45.1", rawTag: "0.45.1", reason: null },
+      running: { version: "0.45.2", rawTag: "0.45.2", reason: null },
       drift: "in-sync",
     })
   })

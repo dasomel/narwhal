@@ -34,8 +34,8 @@ chrislusf/seaweedfs:4.57
 docker.gitea.com/gitea:1.26.2-rootless
 docker.io/alpine/git:v2.54.0@sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464
 docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036
-docker.io/falcosecurity/falco:0.45.1
-docker.io/falcosecurity/falcosidekick:2.35.0
+docker.io/falcosecurity/falco:0.45.2
+docker.io/falcosecurity/falcosidekick:2.35.1
 docker.io/grafana/alloy:v1.17.0
 docker.io/grafana/grafana:13.0.2
 docker.io/grafana/loki-canary:3.7.3
@@ -78,8 +78,8 @@ ghcr.io/grafana/alloy-operator:1.10.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
 ghcr.io/kube-vip/kube-vip:v1.3.2
 kong:3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e
-mirror.gcr.io/aquasec/trivy-operator:0.36.1
-mirror.gcr.io/aquasec/trivy:0.76.1
+mirror.gcr.io/aquasec/trivy-operator:0.37.0
+mirror.gcr.io/aquasec/trivy:0.77.0
 mirror.gcr.io/chrislusf/seaweedfs:4.40
 mirror.gcr.io/curlimages/curl:8.21.0
 # (public.ecr.aws/docker/library/redis intentionally absent — see EXCLUDED at the top)
@@ -139,4 +139,4 @@ registry.k8s.io/sig-storage/nfsplugin:v4.13.6
 velero/velero-plugin-for-aws:v1.14.1
 
 # CIS benchmark; upstream Docker Hub image measured by orchestrator (amd64/arm64).
-docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679
+docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea

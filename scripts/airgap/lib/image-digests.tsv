@@ -39,7 +39,7 @@
 #
 # image_ref	index_digest	resolved_at	source
 apache/apisix-ingress-controller:1.8.0	sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943	2026-09-28T12:06:18Z	crane digest
-apache/apisix:3.15.0-ubuntu	sha256:142dde6b11d7dd2a4e1440906910595aad04f05d6d39a6591b5845ac4707bc6e	2026-09-28T12:06:18Z	crane digest
+apache/apisix:3.21.0-ubuntu	sha256:398ded33cde36b60ca7f5dd58e8d8132b41afffaf7ac4bb72db8491fc316fe55	2026-12-14T00:00:00Z	crane digest
 busybox:1.28	sha256:141c253bc4c3fd0a201d32dc1f493bcf3fff003b6df416dea4f41046e0f37d47	2026-09-28T12:06:18Z	crane digest
 chrislusf/seaweedfs:4.57	sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f	2026-12-14T01:30:00Z	crane digest
 docker.gitea.com/gitea:28.4.0-rootless	sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a	2026-12-13T17:43:04Z	crane digest

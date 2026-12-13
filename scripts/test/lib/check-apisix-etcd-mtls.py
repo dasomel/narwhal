@@ -19,7 +19,7 @@ Pins:
      * Secret apisix-etcd-tls mounted readOnly: true at /etc/etcd/tls (not optional).
      * readinessProbe uses etcdctl over https://127.0.0.1:2379 with --cacert/--cert/--key.
 2. gitops/charts/narwhal-apps/templates/apisix.yaml (rendered for vagrant & kakao, plus
-   bundled apisix-2.13.0.tgz when present):
+   bundled apisix-3.1.0.tgz when present):
    - deployment.etcd.host and externalEtcd.host use https://apisix-etcd.platform-system.svc.cluster.local:2379
      (cross-checked against apisix-etcd-tls dnsNames; no http://).
    - deployment.etcd.tls sets cert/key under /etc/apisix/etcd-tls, verify: true (never false),
@@ -496,7 +496,7 @@ def check(texts: dict[str, str]) -> list[str]:
 
 def _find_apisix_chart() -> Path | None:
     for base in (ROOT, ROOT.parent / "narwhal", ROOT.parents[2]):
-        matches = sorted(glob.glob(str(base / "narwhal-airgap-bundle-*/charts/apisix-2.13.0.tgz")))
+        matches = sorted(glob.glob(str(base / "narwhal-airgap-bundle-*/charts/apisix-3.1.0.tgz")))
         if matches:
             return Path(matches[0])
     return None
@@ -570,7 +570,7 @@ def verify_helm_renders() -> str:
             assert mounts["/etc/apisix/etcd-tls"]["readOnly"] is True
             assert mounts["/usr/local/apisix/conf/cert/narwhal"]["readOnly"] is True
 
-    return "helm renders (vagrant+kakao" + ("+apisix-2.13.0.tgz)" if chart_tgz else ")")
+    return "helm renders (vagrant+kakao" + ("+apisix-3.1.0.tgz)" if chart_tgz else ")")
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [

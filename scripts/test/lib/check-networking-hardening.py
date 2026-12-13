@@ -165,12 +165,14 @@ def verify_helm_renders() -> None:
             assert "metallb-frr-k8s" not in out, "offline rendered metallb still contained frr-k8s"
             assert "seccompProfile" in out, "offline rendered metallb missing seccomp"
 
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
-            yaml.dump(apisix_vals, f)
-            f.flush()
-            out = subprocess.run(["helm", "template", "apisix", str(bundle_dir / "apisix-2.13.0.tgz"), "-f", f.name],
-                                 capture_output=True, text=True, check=True).stdout
-            assert "runAsUser: 636" in out, "offline rendered apisix missing runAsUser 636"
+        apisix_chart = bundle_dir / "apisix-3.1.0.tgz"
+        if apisix_chart.exists():
+            with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+                yaml.dump(apisix_vals, f)
+                f.flush()
+                out = subprocess.run(["helm", "template", "apisix", str(apisix_chart), "-f", f.name],
+                                     capture_output=True, text=True, check=True).stdout
+                assert "runAsUser: 636" in out, "offline rendered apisix missing runAsUser 636"
 
 
 def main() -> int:

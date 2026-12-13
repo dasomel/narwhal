@@ -7,7 +7,7 @@
 `strategy.type: Recreate`; #714) so ordinary pod restarts keep routing state. Previously it
 used an `emptyDir` volume, and on an empty store (such as first PVC migration on an existing
 cluster or a lost PVC) resync is **not reliable** in the current version combination
-(apisix chart 2.13.0 / etcd 3.5.31 / apisix-ingress-controller 0.14.1) — an empty etcd can
+(apisix chart 3.1.0 / etcd 3.5.31 / apisix-ingress-controller 0.14.1) — an empty etcd can
 leave routing config empty and stuck without intervention.
 
 For automated divergence recovery (when APISIX routes/stream_routes/upstreams/ssls fall behind

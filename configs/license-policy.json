@@ -51,7 +51,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "apisix@2.13.0",
+      "artifact": "apisix@3.1.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

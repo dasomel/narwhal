@@ -11,7 +11,7 @@
 
 ## 적용 범위와 실제 의존 순서
 
-APISIX는 chart `2.13.0`으로 설치되며, 현재 값은 앱 `3.15.0`과 Ingress Controller
+APISIX는 chart `3.1.0`으로 설치되며, 현재 값은 앱 `3.21.0`과 Ingress Controller
 `1.8.0`을 사용한다. APISIX는 `apisix-etcd.platform-system.svc.cluster.local:2379`의
 etcd를 설정 저장소로 사용하고, Controller는 `ApisixRoute` CRD를 감시한다
 ([`apisix.yaml`](../../gitops/charts/narwhal-apps/templates/apisix.yaml),

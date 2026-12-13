@@ -25,7 +25,7 @@ Components and versions used in this project.
 |-----------|---------|-------------|
 | Cilium | v1.20.5 | CNI plugin (default), kube-proxy replacement |
 | Cilium CLI | v0.20.3 | Cilium command-line tool |
-| APISIX | 3.15.0 (app) / 2.13.0 (chart) | API Gateway, OIDC authentication (NOT 3.16: openid-connect ssl_verify default flip breaks airgap private-CA OIDC) |
+| APISIX | 3.21.0 (app) / 3.1.0 (chart) | API Gateway, OIDC authentication. Cap lifted 2026-12-14: 3.16+ openid-connect `ssl_verify: true` default works with `apisix.ssl.ssl_trusted_certificate: /usr/local/apisix/conf/cert/narwhal/tls.crt` (`lua_ssl_trusted_certificate`, `lua_ssl_verify_depth 5`, mounted readOnly from `narwhal-root-ca-secret`). Chart 3.0+ auto-generates Admin API keys only when `apisix.admin.credentials.secretName` is unset (Narwhal supplies `apisix-admin-key` with explicit `admin`/`viewer` roles required by 3.21); chart 3.1.0 renders top-level `podLabels`. APISIX Runtime 1.4.3 / NGINX 1.31.9 (10 CVEs fixed); 3.21 `$ENC$v1$` encryption marker requires etcd backup before upgrade. Upstream chart 3.1.0 e2e CI runs on Kubernetes v1.37.0 (`apache/apisix-helm-chart` `.github/workflows/ci.yaml` at `apisix-3.1.0`); Narwhal 1.36/1.37 untested |
 | APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.x is a major break) |
 | etcd (APISIX) | 3.5.31 (`registry.k8s.io/etcd:3.5.31-0`) | APISIX configuration store (stay on 3.5.x) |
 | MetalLB | v0.16.2 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2; CVE-2026-33186 / GO-2026-5856 fixed) |

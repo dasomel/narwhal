@@ -12,7 +12,7 @@ configuration resynchronization can stall after it is recreated
 
 ## Scope and actual dependency order
 
-APISIX is installed with chart `2.13.0`, and the current values use app `3.15.0` and Ingress
+APISIX is installed with chart `3.1.0`, and the current values use app `3.21.0` and Ingress
 Controller `1.8.0`. APISIX uses the etcd at `apisix-etcd.platform-system.svc.cluster.local:2379`
 as its configuration store, and the Controller watches the `ApisixRoute` CRD
 ([`apisix.yaml`](../../gitops/charts/narwhal-apps/templates/apisix.yaml),

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-net-storage-latest-20261214",
+  "task": "Bring the networking and storage bundle to the latest supported versions: MetalLB 0.16.1 -> 0.16.2, csi-driver-nfs 4.13.2 -> 4.13.6 (CVE-driven, plus five sidecar images), Gateway API CRDs v1.5.1 -> v1.6.3 and kube-vip v1.1.2 -> v1.3.2, one commit per component.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-net-storage-latest.json",
+      "VERSIONS.md",
+      "README.md",
+      "README-ko.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/src/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/lib/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Four version bumps in four commits: pins, VERSIONS.md, compatibility matrix, airgap images/digests/licenses/checksums, install scripts, portal catalog data and live-facts fixture. Left untouched: Cilium and Istio, the kube-vip manifest env vars written by 02-init-cluster.sh and 02-join-control-plane.sh, CHANGELOG and lessons-log history."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Gateway API v1.7.0 was ruled out on evidence: Cilium 1.20.5 pins sigs.k8s.io/gateway-api v1.6.3 (go.mod and Documentation/conf.py gateway_api_version) while Istio 1.32.1 pins v1.7.0 (go.mod), so the newest version both support is v1.6.3. kube-vip: v1.2.0 removed external iptables egress SNAT; the repo manifest runs vip_arp with cp_enable=true and svc_enable=false and sets no egress annotations, so the removal does not apply."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Applied the four bumps, including the CVE fixes in MetalLB 0.16.2 and csi-driver-nfs 4.13.6 and its five sidecar image bumps. Gateway API stops at v1.6.3 and kube-vip needs no manifest change."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and portal unit suite only. NOT covered: live trial on the cluster, HA topologies, the airgap bundle build with the new digests, a kube-vip static Pod restart and VIP failover.",
+      "evidence": [
+        "test:make validate rc 0; bash scripts/ci/check-version-consistency.sh rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py, each with and without --mutation-verify, rc 0; check-compliance-scan-coverage.py --mutation-verify rc 0",
+        "test:check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py rc 0; analyze-upgrade-impact.py --mutation-verify rc 0; pytest scripts/airgap/tests rc 0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check rc 0; cd portal && pnpm test 239 files, 4199 passed, 1 todo; pnpm typecheck rc 0",
+        "test:markdownlint-changed.py --base origin/main rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The repository state is consistent for all four components and passes the targeted static checks. Not applied live; the orchestrator runs the live trial before any PR. Gateway API stays at v1.6.3 until Cilium supports v1.7."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within repository scope (static only, live trial pending); live rollout and independent review remain."
+    }
+  ]
+}

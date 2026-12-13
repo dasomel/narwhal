@@ -12,7 +12,7 @@ FORBIDDEN_EVENT_GROUPS = {"", "events.k8s.io"}
 def check_fsbackup_role(path: Path, role: dict) -> list[str]:
     problems = []
 
-    # (a) the union of verbs on ("", "nodes") across ClusterRole rules must equal exactly {"get"}
+    # (a) the union of verbs on ("", "nodes") across ClusterRole rules must equal exactly {"get", "list"}
     node_verbs = set()
     for rule in role.get("rules", []):
         groups = rule.get("apiGroups", [])
@@ -20,24 +20,29 @@ def check_fsbackup_role(path: Path, role: dict) -> list[str]:
         verbs = rule.get("verbs", [])
         if "" in groups and "nodes" in resources:
             node_verbs.update(verbs)
-    if node_verbs != {"get"}:
-        problems.append(f"{path}: nodes verbs across ClusterRole rules must equal exactly {{'get'}}, got {node_verbs}")
+    if node_verbs != {"get", "list"}:
+        problems.append(f"{path}: nodes verbs across ClusterRole rules must equal exactly {{'get', 'list'}}, got {node_verbs}")
 
-    # (b) no ClusterRole rule may mention resource "events" in group "" or "events.k8s.io"
+    # (b) no ClusterRole rule may mention resource "events" in group "" or "events.k8s.io",
+    # nor grant deletecollection cluster-wide (D-VELERO-RBAC-119 scopes deletecollection to storage)
     for rule in role.get("rules", []):
         groups = set(rule.get("apiGroups", []))
         resources = set(rule.get("resources", []))
+        verbs = set(rule.get("verbs", []))
         if "events" in resources and (groups & FORBIDDEN_EVENT_GROUPS):
             problems.append(f"{path}: cluster-wide events rule is forbidden (groups: {sorted(groups)})")
+        if "deletecollection" in verbs and groups != {"velero.io"}:
+            problems.append(f"{path}: cluster-wide deletecollection is forbidden outside velero.io (groups: {sorted(groups)}, resources: {sorted(resources)})")
 
-    # (c) Role and RoleBinding velero-node-agent-events in namespace storage
+    # (c) Role and RoleBinding velero-node-agent-events and velero-dataupload-configmaps in namespace storage
     try:
         docs = list(yaml.safe_load_all(path.read_text()))
     except (yaml.YAMLError, OSError) as exc:
         return [f"{path}: failed to read documents for fsbackup check: {exc}"]
 
-    # velero-pod-logs (pods/log get, D-pvb-log, #431) is the one other namespaced grant; check-velero-pvb-excludes.py pins its exact shape.
-    roles = [d for d in docs if isinstance(d, dict) and d.get("kind") == "Role" and d.get("metadata", {}).get("name") != "velero-pod-logs"]
+    # velero-pod-logs (pods/log get, D-pvb-log, #431) is checked by check-velero-pvb-excludes.py.
+    other_roles = {"velero-pod-logs", "velero-dataupload-configmaps"}
+    roles = [d for d in docs if isinstance(d, dict) and d.get("kind") == "Role" and d.get("metadata", {}).get("name") not in other_roles]
     matching_roles = [r for r in roles if r.get("metadata", {}).get("name") == "velero-node-agent-events"]
     if len(matching_roles) != 1 or len(roles) != 1:
         problems.append(f"{path}: expected exactly one Role named velero-node-agent-events, found {len(matching_roles)} matching out of {len(roles)} Roles")
@@ -58,7 +63,7 @@ def check_fsbackup_role(path: Path, role: dict) -> list[str]:
             if verbs != {"get", "list", "watch"} or len(r0.get("verbs", [])) != 3:
                 problems.append(f"{path}: Role velero-node-agent-events verbs must be get, list, watch; got {r0.get('verbs')}")
 
-    bindings = [d for d in docs if isinstance(d, dict) and d.get("kind") == "RoleBinding" and d.get("metadata", {}).get("name") != "velero-pod-logs"]
+    bindings = [d for d in docs if isinstance(d, dict) and d.get("kind") == "RoleBinding" and d.get("metadata", {}).get("name") not in other_roles]
     matching_bindings = [b for b in bindings if b.get("metadata", {}).get("name") == "velero-node-agent-events"]
     if len(matching_bindings) != 1 or len(bindings) != 1:
         problems.append(f"{path}: expected exactly one RoleBinding named velero-node-agent-events, found {len(matching_bindings)} matching out of {len(bindings)} RoleBindings")
@@ -76,28 +81,57 @@ def check_fsbackup_role(path: Path, role: dict) -> list[str]:
         if len(subjects) != 1 or subjects[0] != expected_subject:
             problems.append(f"{path}: RoleBinding subjects must be exactly [{expected_subject}], got {subjects}")
 
+    # (d) Role and RoleBinding velero-dataupload-configmaps in namespace storage (D-VELERO-RBAC-119, #1040)
+    du_roles = [d for d in docs if isinstance(d, dict) and d.get("kind") == "Role" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps"]
+    if len(du_roles) != 1:
+        problems.append(f"{path}: expected exactly one Role named velero-dataupload-configmaps, found {len(du_roles)}")
+    else:
+        du_role = du_roles[0]
+        if du_role.get("metadata", {}).get("namespace") != "storage":
+            problems.append(f"{path}: Role velero-dataupload-configmaps namespace must be storage, got {du_role.get('metadata', {}).get('namespace')}")
+        du_rules = du_role.get("rules", [])
+        if du_rules != [{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["deletecollection"]}]:
+            problems.append(f"{path}: Role velero-dataupload-configmaps rules must be exactly configmaps deletecollection, got {du_rules}")
+
+    du_bindings = [d for d in docs if isinstance(d, dict) and d.get("kind") == "RoleBinding" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps"]
+    if len(du_bindings) != 1:
+        problems.append(f"{path}: expected exactly one RoleBinding named velero-dataupload-configmaps, found {len(du_bindings)}")
+    else:
+        du_binding = du_bindings[0]
+        if du_binding.get("metadata", {}).get("namespace") != "storage":
+            problems.append(f"{path}: RoleBinding velero-dataupload-configmaps namespace must be storage, got {du_binding.get('metadata', {}).get('namespace')}")
+        du_ref = du_binding.get("roleRef", {})
+        if (du_ref.get("apiGroup") != "rbac.authorization.k8s.io" or
+                du_ref.get("kind") != "Role" or
+                du_ref.get("name") != "velero-dataupload-configmaps"):
+            problems.append(f"{path}: RoleBinding velero-dataupload-configmaps roleRef must be Role velero-dataupload-configmaps")
+        du_subjects = du_binding.get("subjects", [])
+        expected_subject = {"kind": "ServiceAccount", "name": "velero-server", "namespace": "storage"}
+        if du_subjects != [expected_subject]:
+            problems.append(f"{path}: RoleBinding velero-dataupload-configmaps subjects must be exactly [{expected_subject}], got {du_subjects}")
+
     return problems
 
 
-def _mut_nodes_list(docs: list[dict]) -> None:
+def _mut_remove_nodes_list(docs: list[dict]) -> None:
     role = next(d for d in docs if d.get("kind") == "ClusterRole")
     for r in role["rules"]:
         if "" in r.get("apiGroups", []) and "nodes" in r.get("resources", []):
-            r["verbs"] = ["get", "list"]
+            r["verbs"] = ["get"]
 
 
 def _mut_nodes_watch(docs: list[dict]) -> None:
     role = next(d for d in docs if d.get("kind") == "ClusterRole")
     for r in role["rules"]:
         if "" in r.get("apiGroups", []) and "nodes" in r.get("resources", []):
-            r["verbs"] = ["get", "watch"]
+            r["verbs"] = ["get", "list", "watch"]
 
 
 def _mut_nodes_delete(docs: list[dict]) -> None:
     role = next(d for d in docs if d.get("kind") == "ClusterRole")
     for r in role["rules"]:
         if "" in r.get("apiGroups", []) and "nodes" in r.get("resources", []):
-            r["verbs"] = ["get", "delete"]
+            r["verbs"] = ["get", "list", "delete"]
 
 
 def _mut_remove_nodes_get(docs: list[dict]) -> None:
@@ -153,12 +187,52 @@ def _mut_rb_namespace_default(docs: list[dict]) -> None:
     rb["metadata"]["namespace"] = "default"
 
 
+def _mut_cluster_wide_deletecollection(docs: list[dict]) -> None:
+    role = next(d for d in docs if d.get("kind") == "ClusterRole")
+    role["rules"].append({"apiGroups": [""], "resources": ["configmaps"], "verbs": ["deletecollection"]})
+
+
+def _mut_du_role_missing(docs: list[dict]) -> None:
+    docs[:] = [d for d in docs if not (d.get("kind") == "Role" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")]
+
+
+def _mut_du_role_extra_verb(docs: list[dict]) -> None:
+    role = next(d for d in docs if d.get("kind") == "Role" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")
+    role["rules"][0]["verbs"] = ["deletecollection", "delete"]
+
+
+def _mut_du_role_extra_resource(docs: list[dict]) -> None:
+    role = next(d for d in docs if d.get("kind") == "Role" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")
+    role["rules"][0]["resources"] = ["configmaps", "secrets"]
+
+
+def _mut_du_role_namespace_default(docs: list[dict]) -> None:
+    role = next(d for d in docs if d.get("kind") == "Role" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")
+    role["metadata"]["namespace"] = "default"
+
+
+def _mut_du_rb_another_subject(docs: list[dict]) -> None:
+    rb = next(d for d in docs if d.get("kind") == "RoleBinding" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")
+    rb["subjects"] = [{"kind": "ServiceAccount", "name": "another-sa", "namespace": "storage"}]
+
+
+def _mut_du_rb_another_role(docs: list[dict]) -> None:
+    rb = next(d for d in docs if d.get("kind") == "RoleBinding" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")
+    rb["roleRef"]["name"] = "another-role"
+
+
+def _mut_du_rb_namespace_default(docs: list[dict]) -> None:
+    rb = next(d for d in docs if d.get("kind") == "RoleBinding" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")
+    rb["metadata"]["namespace"] = "default"
+
+
 FSBACKUP_MUTATIONS = [
-    ("nodes+list", _mut_nodes_list),
+    ("remove nodes list", _mut_remove_nodes_list),
     ("nodes+watch", _mut_nodes_watch),
     ("nodes+delete", _mut_nodes_delete),
     ("remove nodes get", _mut_remove_nodes_get),
     ("cluster-wide events rule", _mut_cluster_wide_events),
+    ("cluster-wide configmaps deletecollection", _mut_cluster_wide_deletecollection),
     ("Role missing", _mut_role_missing),
     ("Role events+create", _mut_role_events_create),
     ("Role with extra resource secrets", _mut_role_extra_secrets),
@@ -167,6 +241,13 @@ FSBACKUP_MUTATIONS = [
     ("RoleBinding to another Role", _mut_rb_another_role),
     ("Role in another API group", _mut_role_api_group),
     ("RoleBinding in namespace default", _mut_rb_namespace_default),
+    ("DataUpload Role missing", _mut_du_role_missing),
+    ("DataUpload Role extra verb", _mut_du_role_extra_verb),
+    ("DataUpload Role extra resource", _mut_du_role_extra_resource),
+    ("DataUpload Role namespace default", _mut_du_role_namespace_default),
+    ("DataUpload RoleBinding another subject", _mut_du_rb_another_subject),
+    ("DataUpload RoleBinding another Role", _mut_du_rb_another_role),
+    ("DataUpload RoleBinding namespace default", _mut_du_rb_namespace_default),
 ]
 
 

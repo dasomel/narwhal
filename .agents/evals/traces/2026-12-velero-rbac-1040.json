@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-velero-rbac-1040-20261214",
+  "task": "Resolve Velero 1.19 RBAC gaps in issue #1040 under least privilege (D-VELERO-RBAC-119): grant nodes get/list and storage-scoped configmaps deletecollection, update RBAC mutation checks, and document whole-namespace PartiallyFailed behavior (static only, live trial pending).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-velero-rbac-1040.json",
+      "docs/common/lessons-log.md",
+      "docs/common/storage-protection-policy.md",
+      "gitops/resources/velero-server-rbac.yaml",
+      "scripts/ops/gen-velero-rbac.py",
+      "scripts/test/lib/velero_rbac_fsbackup.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: GitHub issue #1040 (Velero 1.19.0 RBAC follow-ups). Changed: scripts/ops/gen-velero-rbac.py, gitops/resources/velero-server-rbac.yaml, scripts/test/lib/velero_rbac_fsbackup.py, docs/common/storage-protection-policy.md, docs/common/lessons-log.md, and this operational trace. Untouched: scripts/ops/velero-rbac-api-resources.snapshot.txt (live cluster not touched; un-snapshotted CRDs remain excluded from ClusterRole/velero-server and documented for ad-hoc whole-namespace backups), VERSIONS.md, compat matrices, airgap inventory, and portal/."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Measured upstream Velero v1.19.0 source (tag v1.19.0): (1) pkg/restore/restore.go:932-945 calls ctx.kbClient.DeleteAllOf(&corev1api.ConfigMap{}, InNamespace(ctx.restore.Namespace), MatchingLabels{RestoreUIDLabel, ResourceUsageLabel: DataUpload}) to clean DataUploadResult ConfigMaps after restores; this issues DELETE /api/v1/namespaces/storage/configmaps?labelSelector=... (verb deletecollection on configmaps in namespace storage). Kubernetes RBAC does not support resourceNames or label constraints on deletecollection, so scoping to a Role/RoleBinding in namespace storage is the narrowest bound. (2) pkg/cmd/server/server.go:508,516 calls kube.WithLinuxNode/WithWindowsNode -> pkg/util/kube/node.go:69 via uncached s.crClient.List(ctx, nodeList), and data_upload_controller.go:972 / data_download_controller.go:907 call HasNodeWithOS -> node.go:112 Nodes().List(), while GetNodeOS (node.go:95) calls Nodes().Get(). Only get and list on nodes are needed; watch and write verbs are not used. (3) Whole-namespace ad-hoc backups without --include-resources fail with 84 errors on chaos-mesh.org, aquasecurity.github.io, and configuration.konghq.com CRDs because they are outside scripts/ops/velero-rbac-api-resources.snapshot.txt (162 READ resources); scheduled backups use includedResources: *velero_included (D2) and are unaffected.",
+      "evidence": [
+        "artifact:https://github.com/vmware-tanzu/velero/blob/v1.19.0/pkg/restore/restore.go#L932-L945",
+        "artifact:https://github.com/vmware-tanzu/velero/blob/v1.19.0/pkg/util/kube/node.go#L59-L129",
+        "artifact:https://github.com/vmware-tanzu/velero/blob/v1.19.0/pkg/cmd/server/server.go#L506-L523"
+      ]
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Reproduced statically before the fix: gitops/resources/velero-server-rbac.yaml granted ClusterRole/velero-server only get on nodes (lacking list) and had no Role granting deletecollection on configmaps in namespace storage, matching the live #1040 logs ('Failed to list nodes' and post-restore deletecollection refusal)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Recorded D-VELERO-RBAC-119 in scripts/ops/gen-velero-rbac.py, docs/common/storage-protection-policy.md, and docs/common/lessons-log.md: updated EXTRA_CLUSTER_RULES for nodes to [get, list], added storage-namespaced Role/RoleBinding velero-dataupload-configmaps (configmaps deletecollection only), and regenerated gitops/resources/velero-server-rbac.yaml. Updated scripts/test/lib/velero_rbac_fsbackup.py to require nodes {get, list}, forbid cluster-wide deletecollection outside velero.io, pin velero-dataupload-configmaps in namespace storage, and verify 21 RBAC mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static only, live trial pending; full make test NOT run.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-velero-rbac.py --mutation-verify --role gitops/resources/velero-server-rbac.yaml --script scripts/cluster/08-4-storage.sh --chart gitops/charts/narwhal-apps/templates/velero.yaml --schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh -> rc 0",
+        "test:python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml --check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh -> rc 0",
+        "test:python3 scripts/test/lib/check-velero-pvb-excludes.py -> rc 0",
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc 0; check-compatibility-pins.py --mutation-verify -> rc 0",
+        "test:python3 scripts/airgap/lib/check-license-policy.py -> rc 0; check-chart-upstream-sources.py -> rc 0; check-portal-oss-updates-truth.py -> rc 0",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:check-velero-crds.py, check-velero-alerts.py, check-velero-volume-policy.py, check-storage-protection-policy.py, check-rbac-compliance-hardening.py, check-velero-ui-endpoints.py, check-velero-ui-login-gate.py --mutation-verify -> all rc 0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0",
+        "test:portal pnpm test -> 240 files, 4207 passed, 1 todo; pnpm typecheck -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "follow_up",
+      "status": "pending",
+      "summary": "Live trial pending on the single-node cluster: push/sync gitops/resources/velero-server-rbac.yaml via ArgoCD (or apply velero-server-rbac-app), verify velero-server startup no longer logs 'Failed to list nodes, cannot decide existence of nodes of OS linux', and run a Restore to verify post-restore DataUploadResult ConfigMap DeleteAllOf succeeds without RBAC errors."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Static scope complete for #1040 (D-VELERO-RBAC-119): upstream v1.19.0 RBAC calls verified, narrowest ClusterRole/Role rules generated, 21 RBAC mutations and all targeted static checks plus portal test/typecheck pass. Live cluster verification is pending (see e5)."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static scope in e4; live cluster trial of the updated RBAC is pending (e5)."
+    }
+  ]
+}

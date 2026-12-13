@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cert-manager-1-21-3-upgrade-20261213",
+  "task": "Upgrade cert-manager v1.20.2 -> v1.21.3 (VERSIONS.md, airgap images/digests, narwhal-apps template, compatibility matrix and admission-webhook docs, license policy, portal catalog data) as part of bringing every Narwhal OSS component to its latest version (Refs #26).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cert-manager-1.21.3-upgrade.json",
+      "VERSIONS.md",
+      "gitops/**",
+      "scripts/airgap/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Version bump of cert-manager to v1.21.3 across VERSIONS.md, the narwhal-apps cert-manager Application template, airgap image list and digest table, airgap test fixtures, compatibility matrix docs, admission-webhook continuity doc, license policy and portal catalog data. Left untouched: other components, HA (2 replicas/PDB) settings and the untracked research/evidence/2026-12.jsonl."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13).",
+      "evidence": [
+        "runtime:chart v1.21.3 was published to the in-cluster Gitea and only the version strings were pushed to narwhal-gitops; Argo synced in about 30 s and controller, cainjector and webhook all moved to v1.21.3",
+        "runtime:all 6 Certificates stayed Ready=True; the CRD gained the renewal field; a server dry-run Certificate create went through the webhook",
+        "runtime:0 bad pods, all apps Synced/Healthy"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "failed",
+      "scope": "Full make test on 58078dc4.",
+      "evidence": [
+        "test:make test -> 585 PASS, 1 FAIL (R226)",
+        "analysis:R226 is a path artifact: its cert-manager guard matches the absolute path and the worktree is named oss-w3-cert-manager; the same commit passes R226 from a neutral checkout path (rc=0); tracked in #1024"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "completion_claim",
+      "summary": "cert-manager v1.21.3 upgrade verified on the local single-node cluster; the only static failure is the R226 path artifact (#1024). Not verified: HA (2 replicas/PDB) behaviour, the Kakao/airgap mirror, and Kubernetes 1.37 (upstream states 1.33-1.36 for cert-manager 1.21)."
+    },
+    {
+      "id": "e5",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope for the local single-node cluster."
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-kyverno-1-20-cel-upgrade-20261213",
+  "task": "Upgrade Kyverno 1.18.1 -> 1.20.0 in three steps (1.19.2, convert all ClusterPolicies to policies.kyverno.io CEL policies, 1.20.0) as part of bringing every Narwhal OSS component to its latest version (Refs #26).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-kyverno-1.20-cel-upgrade.json",
+      ".github/workflows/**",
+      "VERSIONS.md",
+      "gitops/**",
+      "scripts/airgap/**",
+      "scripts/test/**",
+      "schemas/crds/**",
+      "portal/**",
+      "docs/**",
+      "configs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Three commits, one per step: Kyverno 1.18.1 -> 1.19.2 (chart 3.9.2); conversion of all 11 ClusterPolicies to policies.kyverno.io CEL policies (D-KYV-CEL: 11 ValidatingPolicy, 2 MutatingPolicy, 1 ImageValidatingPolicy), with the static and CLI fixture check; 1.19.2 -> 1.20.0 (chart 3.10.0). Touches the Kyverno Application and policy charts, the airgap image, digest and license tables, VERSIONS.md, the compatibility matrix, the regression check (renumbered R480 after R479 was taken on main), the portal policy readers (portal/src/lib/kyverno-cel.ts) and the portal OSS version data. Left untouched: other components, HA and airgap mirror topologies."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Merging origin/main into the branch reproduced an R-id collision (R479 was registered twice in scripts/test/regression-check-kakao.sh, once for the Kyverno CEL check and once for main's Keycloak admin login Secret check), plus three textual conflicts in scripts/airgap/images.txt, scripts/airgap/lib/image-digests.tsv and docs/common/lessons-log.md. The markdownlint changed-line gate reported a bare URL (MD034) in CHANGELOG.md and CHANGELOG-ko.md."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Merging origin/main exposed an R-id collision: main had taken R479 for the Keycloak admin login Secret check (#1018), so the Kyverno CEL policy check was renumbered R480 in scripts/test/regression-check-kakao.sh, CHANGELOG.md, CHANGELOG-ko.md and docs/common/lessons-log.md. The merge also conflicted in scripts/airgap/images.txt, scripts/airgap/lib/image-digests.tsv and docs/common/lessons-log.md: both lessons rows were kept, the Kyverno 1.20.0 images and digests were kept, and the registry.istio.io 1.30.1 lines that main removed in the Istio upgrade were dropped. The markdownlint changed-line gate then flagged a bare URL in the CHANGELOG entries, which was wrapped in a link."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13), step 1: Kyverno 1.19.2.",
+      "evidence": [
+        "runtime:chart published to Gitea, version-only push; the 4 controllers and the migrate job moved to v1.19.2, all 11 ClusterPolicies stayed Ready",
+        "runtime:a random-namespace server dry-run still denied hostNetwork and privileged pods; 0 bad pods, all apps Synced/Healthy, test-sso PASS"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13), step 2: CEL policy conversion.",
+      "evidence": [
+        "runtime:9 gitops files pushed; Gitea's drifted portal-k8s ClusterRole file was patched with the diff only",
+        "runtime:in about 30 s 14 policies were Ready (11 ValidatingPolicy, 2 MutatingPolicy, 1 ImageValidatingPolicy) and Argo pruned the legacy ClusterPolicies to 0",
+        "runtime:server dry-runs denied :latest, privileged, privileged Deployment, hostNetwork and hostPort; the seccomp RuntimeDefault mutation applied; node-exporter in monitoring and kube-system was allowed as excluded; a privileged kubectl debug was denied by disallow-privileged-containers-ephemeral",
+        "runtime:PolicyReports show Audit-only fails (waypoint labels, seaweedfs registries) that pre-existed as legacy audit warnings; test-sso PASS"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13), step 3: Kyverno 1.20.0.",
+      "evidence": [
+        "runtime:the legacy-policy hook passed and the 4 controllers moved to v1.20.0",
+        "runtime:14 policies stayed Ready, the same enforcement and mutation results held, test-sso PASS"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static and portal verification on the merged tree (no full make test).",
+      "evidence": [
+        "test:check-kyverno-cel-policies --mutation-verify rc 0 (23 mutations caught, kyverno test with CLI 1.20.0 passed); check-kyverno-signed-image-policy rc 0 and its R75 negative fixtures rejected; R312, R379, R397, R399, R420 and check-admission-selflock --mutation-verify rc 0",
+        "test:cd portal && pnpm test 240 files, 4207 passed, 1 todo; pnpm typecheck rc 0; gen-oss-versions --check in sync",
+        "test:markdownlint-changed.py --base origin/main rc 0 and the full docs lint rc 0 after the fix; make validate, check-version-consistency, compatibility matrix and pins, license policy, chart upstream sources and portal OSS truth checks rc 0; analyze-upgrade-impact --mutation-verify rc 0; pytest scripts/airgap/tests 209 passed"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "completion_claim",
+      "summary": "Kyverno 1.20.0 with CEL policies verified on the local single-node cluster. Known gap: the live portal 1.1.43 still reads the legacy kinds, so its policy view is empty until a portal release; the fix is in this branch (portal/src/lib/kyverno-cel.ts). Not identical in CEL: no allowExistingViolations equivalent; the node guard now fires (the legacy policy never did) but the admission controller lacks node get RBAC, so it reports error; webhook timeout is 10 s instead of 5 s; ReplicationController autogen is dropped. Not verified: HA topologies, the airgap mirror, and a full make test on the final merged tree."
+    },
+    {
+      "id": "e9",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope: verified live on the local single-node cluster and by the targeted static and portal checks; the not-verified items are stated in the completion claim."
+    }
+  ]
+}

@@ -102,7 +102,7 @@ function emptyUnavailableInventory(): OssClusterInventory {
 
 function liveClusterInventoryFixture(): OssClusterInventory {
   const deployments: OssWorkloadSpecItem[] = [
-    wl("kube-system", "cilium-operator", [["cilium-operator", "quay.io/cilium/operator-generic:v1.19.4"]]),
+    wl("kube-system", "cilium-operator", [["cilium-operator", "quay.io/cilium/operator-generic:v1.20.5"]]),
     wl("kube-system", "csi-nfs-controller", [
       ["csi-provisioner", "registry.k8s.io/sig-storage/csi-provisioner:v6.1.0"],
       ["csi-resizer", "registry.k8s.io/sig-storage/csi-resizer:v2.0.0"],
@@ -114,7 +114,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
     wl("platform-system", "apisix-ingress-controller", [["apisix-ingress-controller", "apache/apisix-ingress-controller:1.8.0"]], [["wait-apisix-admin", "busybox:1.28"]]),
     wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.1"]]),
-    wl("istio-system", "istiod", [["discovery", "registry.istio.io/release/pilot:1.30.1-distroless"]]),
+    wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1"]]),
     wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.5.7"]]),
     wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.20.2"]]),
@@ -131,11 +131,11 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   ]
   const replicasets: OssReplicaSetItem[] = deployments.map((d) => rs(d.namespace, `${d.name}-rs`, d.name, d.uid))
   const daemonsets: OssWorkloadSpecItem[] = [
-    wl("kube-system", "cilium", [["cilium-agent", "quay.io/cilium/cilium:v1.19.4"]]),
+    wl("kube-system", "cilium", [["cilium-agent", "quay.io/cilium/cilium:v1.20.5"]]),
     wl("kube-system", "cilium-envoy", [["cilium-envoy", "quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496"]]),
     wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.1"]]),
-    wl("istio-system", "istio-cni-node", [["install-cni", "registry.istio.io/release/install-cni:1.30.1-distroless"]]),
-    wl("istio-system", "ztunnel", [["istio-proxy", "registry.istio.io/release/ztunnel:1.30.1"]]),
+    wl("istio-system", "istio-cni-node", [["install-cni", "docker.io/istio/install-cni:1.32.1-distroless"]]),
+    wl("istio-system", "ztunnel", [["istio-proxy", "docker.io/istio/ztunnel:1.32.1"]]),
     wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]]),
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
@@ -205,7 +205,7 @@ function liveArgoApps() {
   return [
     ["apisix", "2.13.0"],
     ["metallb", "0.16.1"],
-    ["istiod", "1.30.1"],
+    ["istiod", "1.32.1"],
     ["seaweedfs", "4.34.0"],
     ["cert-manager", "v1.20.2"],
     ["openbao", "0.28.3"],
@@ -225,7 +225,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/apache/apisix:3.15.0-ubuntu", 0, 6, "platform-system"),
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.0", 3, 56, "platform-system"),
     vuln("quay.io/metallb/controller:v0.16.1", 1, 32, "platform-system"),
-    vuln("registry.istio.io/release/pilot:1.30.1-distroless", 0, 42, "istio-system"),
+    vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
     vuln("index.docker.io/chrislusf/seaweedfs:4.34", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1", 0, 52, "platform-system"),
     vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
@@ -385,7 +385,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("Cilium")).toMatchObject({
-      running: { version: "1.19.4", rawTag: "v1.19.4", source: "ds/kube-system/cilium (cilium-agent)" },
+      running: { version: "1.20.5", rawTag: "v1.20.5", source: "ds/kube-system/cilium (cilium-agent)" },
       drift: "in-sync",
       cves: null,
       cveReason: "no-scan-for-running",
@@ -405,9 +405,9 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       {
         label: "cilium-operator",
         source: "deploy/kube-system/cilium-operator (cilium-operator)",
-        rawTag: "v1.19.4",
-        version: "1.19.4",
-        imageTags: ["1.19.4"],
+        rawTag: "v1.20.5",
+        version: "1.20.5",
+        imageTags: ["1.20.5"],
         reason: null,
         reasonDetail: null,
         cves: null,
@@ -458,7 +458,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     ])
 
     expect(byName.get("Istio")).toMatchObject({
-      running: { version: "1.30.1", rawTag: "1.30.1-distroless", chartVersion: "1.30.1", source: "deploy/istio-system/istiod (discovery)" },
+      running: { version: "1.32.1", rawTag: "1.32.1-distroless", chartVersion: "1.32.1", source: "deploy/istio-system/istiod (discovery)" },
       drift: "in-sync",
       cves: { critical: 0, high: 42 },
     })

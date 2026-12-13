@@ -502,7 +502,11 @@ echo "  jq: $(jq --version 2>/dev/null || echo MISSING)"
 # It must be mikefarah/yq (Go), NOT the `yq` in apt, which is a Python wrapper around jq
 # with different semantics — `yq -i "(.spec.containers[] | select(...)).env += [...]"`
 # is v4 syntax and the wrapper cannot do in-place edits at all.
-YQ_VERSION="${YQ_VERSION:-v4.44.6}"
+# D-YQ-NODE-MIN (#1035): v4.54.1 is the first yq that parses `if ... then ... else ... end`, which
+# csi-nfs-postrender.sh uses; older releases (incl. the former v4.44.6 pin) fail with `invalid input
+# text "if ..."`. Bump this with 07-save-binaries.sh, refresh-binary-checksums.sh, binary-checksums.tsv
+# and VERSIONS.md together; R493 enforces agreement and the minimum. Cost: none beyond a newer binary.
+YQ_VERSION="${YQ_VERSION:-v4.54.3}"
 if ! command -v yq >/dev/null 2>&1; then
   echo "Installing yq ${YQ_VERSION} from the airgap bundle..."
   install_bin yq

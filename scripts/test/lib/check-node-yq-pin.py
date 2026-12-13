@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""R493: the node-side yq pin is new enough for the yq syntax the node-side scripts use (#1035, D-YQ-NODE-MIN).
+
+The node installs yq from the airgap bundle (01-prerequisites.sh YQ_VERSION -> 07-save-binaries.sh ->
+binary-checksums.tsv). csi-nfs-postrender.sh (#856) uses yq `if ... then ... else ... end`, which
+yq v4.44.6 rejects (`1:1: invalid input text "if ((.kind == ..."`) and so does every release up to
+v4.53.6 (measured 2026-12-14 with the real darwin binaries); the jq-style
+`if-then-elif-else-end` operator arrived in v4.54.1 (release notes, 2026-09-29: "Added jq style
+`if-then-elif-else-end` conditional operator (#2871)").
+
+Checks (run from the repo root):
+1. YQ_VERSION in 01-prerequisites.sh, 07-save-binaries.sh and refresh-binary-checksums.sh, both
+   binary-checksums.tsv yq rows (amd64 + arm64, URL tag included) and the VERSIONS.md yq row agree;
+2. that version is >= MIN_YQ whenever a node-side script (scripts/cluster, scripts/common) puts
+   `if ... then` inside a yq expression;
+3. when a yq binary of exactly the pinned version is available (env YQ_BIN, or .review/bin/yq-<ver> in
+   the repo or a parent directory), the real post-renderer runs against a fixture render with rc=0 and
+   sets pod-level runAsUser/runAsGroup; otherwise this part is skipped and the static part still runs;
+4. R493 is wired into regression-check-kakao.sh with --mutation-verify.
+--mutation-verify proves each rule fires (and that the minimum rule is what catches an old pin)."""
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+
+# D-YQ-NODE-MIN: lowest yq with `if ... then ... else ... end`. Raise it when a node-side script starts
+# using a newer yq feature; never lower it without re-measuring against a real binary.
+MIN_YQ = (4, 54, 1)
+
+NODE_SIDE_DIRS = ("scripts/cluster", "scripts/common")  # run on the nodes; scripts/ops runs on the operator host
+FILES = {
+    "prereq": "scripts/common/01-prerequisites.sh",
+    "save": "scripts/airgap/07-save-binaries.sh",
+    "refresh": "scripts/airgap/lib/refresh-binary-checksums.sh",
+    "tsv": "scripts/airgap/lib/binary-checksums.tsv",
+    "versions": "VERSIONS.md",
+    "reg": "scripts/test/regression-check-kakao.sh",
+    "postrender": "scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh",
+}
+SEMVER = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+YQ_IF_THEN = re.compile(r"""\byq\b[^\n]*?'([^']*)'""")
+IF_THEN = re.compile(r"(?:^|[\s(|])if\b.*?\bthen\b", re.S)
+
+FIXTURE = (
+    "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: csi-nfs-node\nspec:\n  template:\n    spec:\n"
+    "      securityContext:\n        seccompProfile:\n          type: RuntimeDefault\n"
+    "      containers:\n      - name: nfs\n      - name: liveness-probe\n      - name: node-driver-registrar\n"
+    "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: csi-nfs-controller\nspec:\n  template:\n    spec:\n"
+    "      securityContext:\n        seccompProfile:\n          type: RuntimeDefault\n"
+    "      containers:\n      - name: nfs\n      - name: csi-provisioner\n      - name: csi-resizer\n"
+    "      - name: csi-snapshotter\n      - name: liveness-probe\n"
+)
+
+
+def semver(tag):
+    m = SEMVER.fullmatch(tag)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def uses_yq_if_then(text):
+    """True when a (non-comment) yq invocation carries `if ... then` inside a single-quoted expression."""
+    body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    return any(IF_THEN.search(m.group(1)) for m in YQ_IF_THEN.finditer(body))
+
+
+def pinned_versions(t):
+    """(label -> version tag or None) for every place the node yq version lives."""
+    out = {}
+    for key, label in (("prereq", "01-prerequisites.sh"), ("save", "07-save-binaries.sh"),
+                       ("refresh", "refresh-binary-checksums.sh")):
+        m = re.search(r'^YQ_VERSION="\$\{YQ_VERSION:-(v[^}]+)\}"', t[key], re.M)
+        out[label] = m.group(1) if m else None
+    for arch in ("amd64", "arm64"):
+        m = re.search(rf"^yq\t{arch}\t(v[^\t]+)\t[0-9a-f]{{64}}\thttps://[^\t]*/download/(v[^/]+)/yq_linux_{arch}$", t["tsv"], re.M)
+        out[f"binary-checksums.tsv {arch}"] = m.group(1) if m and m.group(1) == m.group(2) else None
+    row = next((l for l in t["versions"].splitlines() if l.startswith("| yq |")), "")
+    cells = [c.strip() for c in row.split("|")]
+    m = SEMVER.fullmatch(cells[2]) if len(cells) > 2 else None  # the Version cell only, not the note
+    out["VERSIONS.md"] = m.group(0) if m else None
+    return out
+
+
+def check_static(t, min_yq=MIN_YQ):
+    errs = []
+    pins = pinned_versions(t)
+    for label, v in pins.items():
+        if v is None:
+            errs.append(f"{label}: no pinned yq version found (or tsv version and URL tag differ)")
+    found = {v for v in pins.values() if v}
+    if len(found) > 1:
+        errs.append("yq pins disagree: " + ", ".join(f"{k}={v}" for k, v in pins.items()))
+    node_users = []
+    for d in NODE_SIDE_DIRS:
+        for p in sorted((ROOT / d).rglob("*.sh")):
+            rel = str(p.relative_to(ROOT))
+            text = t["postrender"] if rel == FILES["postrender"] else p.read_text()
+            if uses_yq_if_then(text):
+                node_users.append(rel)
+    if node_users and found:
+        ver = semver(sorted(found)[0])
+        if ver is None or ver < min_yq:
+            errs.append(f"pinned yq {sorted(found)[0]} is below minimum v{'.'.join(map(str, min_yq))} required by "
+                        f"node-side yq if/then in: {', '.join(node_users)}")
+    if "check R493 " not in t["reg"] or "check-node-yq-pin.py --mutation-verify" not in t["reg"]:
+        errs.append("regression-check-kakao.sh must wire R493 with check-node-yq-pin.py --mutation-verify")
+    return errs
+
+
+def find_yq(version):
+    env = os.environ.get("YQ_BIN")
+    if env:
+        return Path(env)
+    for base in (ROOT, *ROOT.parents[:4]):
+        cand = base / ".review" / "bin" / f"yq-{version}"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def run_postrender(yq_bin, postrender_text, version):
+    """Returns (errors, ran). Runs the real post-renderer with exactly `yq_bin` first on PATH."""
+    errs = []
+    got = subprocess.run([str(yq_bin), "--version"], capture_output=True, text=True).stdout.strip()
+    if not got.endswith(version):
+        return [f"yq binary {yq_bin} reports {got!r}, not the pinned {version}"], False
+    with tempfile.TemporaryDirectory() as d:
+        shim = Path(d) / "bin"
+        shim.mkdir()
+        os.symlink(yq_bin, shim / "yq")
+        script = Path(d) / "csi-nfs-postrender.sh"
+        script.write_text(postrender_text)
+        env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}"}
+        proc = subprocess.run(["bash", str(script)], input=FIXTURE, text=True, capture_output=True, env=env)
+    if proc.returncode != 0:
+        return [f"csi-nfs-postrender.sh failed with yq {version}: rc={proc.returncode} {proc.stderr.strip()[:200]}"], True
+    for kind in ("DaemonSet", "Deployment"):
+        if proc.stdout.count("runAsGroup: 10100") < 2:
+            errs.append(f"post-renderer output with yq {version} lacks runAsGroup 10100 on both workloads ({kind})")
+            break
+    return errs, True
+
+
+def load(root=ROOT):
+    return {k: (root / v).read_text() for k, v in FILES.items()}
+
+
+def self_tests():
+    """Detector and runtime-rule canaries (no repo files involved)."""
+    errs = []
+    pos = "x=\"$(yq eval-all 'if (.a == 1) then .b = 2 else . end' - <<<\"$m\")\""
+    neg = "# yq 'if .a then 1 else 2 end'\nyq eval '.a = 1' f.yaml\ngrep 'if x then y' f"
+    if not uses_yq_if_then(pos):
+        errs.append("detector missed yq if/then")
+    if uses_yq_if_then(neg):
+        errs.append("detector flagged a comment, a plain yq call or a non-yq grep")
+    with tempfile.TemporaryDirectory() as d:
+        stub = Path(d) / "yq"
+        stub.write_text("#!/bin/bash\n[ \"$1\" = --version ] && { echo 'yq version v9.9.9'; exit 0; }\n"
+                        "echo 'Error: 1:1: invalid input text' >&2; exit 1\n")
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+        post = (ROOT / FILES["postrender"]).read_text().replace("grep -q 'version v4\\.'", "grep -q 'version v9\\.'")
+        runtime_errs, ran = run_postrender(stub, post, "v9.9.9")
+        if not ran or not any("rc=1" in e for e in runtime_errs):
+            errs.append("a yq that cannot parse the expressions must fail the runtime check")
+        _, ran = run_postrender(stub, post, "v1.0.0")
+        if ran:
+            errs.append("a yq whose version differs from the pin must not be accepted")
+    return errs
+
+
+def rule_is_load_bearing(t):
+    """Execute this file with MIN_YQ removed: an old pin must then slip through, proving the rule catches it."""
+    src = Path(__file__).read_text().replace("MIN_YQ = (4, 54, 1)", "MIN_YQ = (0, 0, 0)", 1)
+    ns = {"__file__": __file__, "__name__": "mutated"}
+    exec(compile(src, "mutated-check", "exec"), ns)
+    return ns["check_static"](t, ns["MIN_YQ"])
+
+
+def mutate(t, key, old, new):
+    assert old in t[key], f"mutation anchor missing in {key}: {old!r}"
+    return {**t, key: t[key].replace(old, new)}
+
+
+def pin_back(t):
+    old = "v4.54.3"
+    for key in ("prereq", "save", "refresh", "tsv", "versions"):
+        t = {**t, key: t[key].replace(old, "v4.44.6")}
+    return t
+
+
+MUTATIONS = [
+    ("pin back to v4.44.6 everywhere", pin_back, "below minimum"),
+    ("01-prerequisites.sh alone back to v4.44.6", lambda t: mutate(t, "prereq", "v4.54.3", "v4.44.6"), "disagree"),
+    ("07-save-binaries.sh alone differs", lambda t: mutate(t, "save", "v4.54.3", "v4.54.2"), "disagree"),
+    ("tsv arm64 row (version and URL) differs",
+     lambda t: mutate(mutate(t, "tsv", "yq\tarm64\tv4.54.3", "yq\tarm64\tv4.54.2"), "tsv", "download/v4.54.3/yq_linux_arm64", "download/v4.54.2/yq_linux_arm64"), "disagree"),
+    ("tsv amd64 URL tag differs from its version column",
+     lambda t: mutate(t, "tsv", "download/v4.54.3/yq_linux_amd64", "download/v4.44.6/yq_linux_amd64"), "no pinned yq version"),
+    ("VERSIONS.md differs", lambda t: mutate(t, "versions", "| yq | v4.54.3 |", "| yq | v4.54.2 |"), "disagree"),
+    ("VERSIONS.md yq row back to apt package", lambda t: mutate(t, "versions", "| yq | v4.54.3 |", "| yq | apt package |"), "no pinned yq version"),
+    ("registry wiring dropped", lambda t: mutate(t, "reg", "check-node-yq-pin.py --mutation-verify", "check-node-yq-pin.py"), "must wire R493"),
+]
+
+
+def mutation_verify(t):
+    bad = []
+    for name, fn, reason in MUTATIONS:
+        errs = check_static(fn(t))
+        if not any(reason in e for e in errs):
+            bad.append(f"mutation not rejected with {reason!r}: {name} (got {errs})")
+    if rule_is_load_bearing(pin_back(t)):
+        bad.append("minimum-version rule removed: an old pin still fails, so the rule is not what enforces it")
+    if not check_static(pin_back(t)):
+        bad.append("old pin passed the real rule")
+    if "MIN_YQ = (4, 54, 1)" not in Path(__file__).read_text():
+        bad.append("MIN_YQ declaration changed; re-measure against a real binary and update this guard")
+    return bad
+
+
+def main():
+    t = load()
+    errs = check_static(t) + self_tests()
+    pin = next(iter(pinned_versions(t).values()))
+    yq = find_yq(pin) if pin else None
+    if yq:
+        runtime_errs, _ = run_postrender(yq, t["postrender"], pin)
+        errs += runtime_errs
+    if "--mutation-verify" in sys.argv:
+        errs += mutation_verify(t)
+    if errs:
+        for e in errs:
+            print(f"FAIL: {e}")
+        sys.exit(1)
+    suffix = f" ({len(MUTATIONS) + 2} mutations rejected)" if "--mutation-verify" in sys.argv else ""
+    print(f"PASS: R493 node yq pin {pin} >= v{'.'.join(map(str, MIN_YQ))}, pins agree; "
+          f"post-renderer {'ran with ' + str(yq) if yq else 'not run (no yq ' + str(pin) + ' binary; set YQ_BIN)'}{suffix}")
+
+
+if __name__ == "__main__":
+    main()

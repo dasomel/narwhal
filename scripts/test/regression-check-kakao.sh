@@ -1159,8 +1159,8 @@ git push origin main || true' \
   # executor and alpine/git build helpers at `:latest` "to match the deploy
   # manifests" -- a comment saying a mutable tag is deliberate is a coupling, not a
   # fix. Both are now pinned to immutable version tags; the only undocumented
-  # `:latest` allowed anywhere in either list is the custom goharbor rebuild
-  # (republished to :latest on purpose) or the in-cluster-built image.
+  # `:latest` allowed anywhere in either list is the in-cluster-built image
+  # (the custom goharbor rebuild was retired for the official images, #1044).
   check R114 "images.txt and TRANSIENT_IMAGES carry no undocumented :latest tag (Narwhal#52, 2026-09-06)" \
     python3 scripts/test/lib/check-no-mutable-transient-images.py
 
@@ -3734,7 +3734,7 @@ PYEOF'
   check R441 "metrics-server and kubelet-csr-approver run in platform-system (GitOps destination + Role, bootstrap installer, serving-TLS rollout, rewritten upstream manifest with the auth-reader RoleBinding kept in kube-system), scripts/ops/move-system-addons.sh dry-run/apply/idempotent/rollback against a stateful kubectl stub; mutations rejected (D-NSA-112-CSR-NS, D-NSA-112-MS-NS)" \
     python3 scripts/test/lib/check-move-system-addons.py --mutation-verify
   # R434 (D-GITEA-ROFS): Gitea init + app containers run with readOnlyRootFilesystem (KSV014); writable /tmp emptyDir and /data PVC unchanged.
-  check R434 "Gitea 12.6.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
+  check R434 "Gitea 12.7.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
     python3 scripts/test/lib/check-gitea-readonly-rootfs.py --mutation-verify
   # R435 (D-ISTIO-CNI-APPARMOR-ACCEPT): istio-cni AppArmor Unconfined stays an honest, documented acceptance; no field-form value that only hides KSV002.
   check R435 "istio-cni keeps the chart AppArmor annotation (Unconfined) with an honest-acceptance comment in GitOps and 09-istio-ambient.sh; useAppArmorAnnotation=false (Trivy-invisible field form) and any KSV002 fix claim are rejected; mutations rejected (D-ISTIO-CNI-APPARMOR-ACCEPT)" \
@@ -3861,6 +3861,10 @@ PYEOF'
   check R479 "Keycloak admin login Secret (#1018, #573): every non-comment mention of the bootstrap Secret under scripts/ and portal/scripts/ is allowlisted with a reason (lib.sh helper fallback, 11-1 bootstrap read, verify-cluster NotFound-only helper, test-sso/show-credentials defaults overridden by keycloak-admin), 13-2 uses lib.sh keycloak_admin_secret, stub-run of the lib.sh and verify-cluster helpers against a fake kubectl under /bin/bash (keycloak-admin exists -> used, NotFound -> the bootstrap Secret, other kubectl error -> no name and rc 1), verify-cluster's login FAIL names the Secret, and (D-1018-KCADM-CONFIG, the measured cause: read-only rootfs, kcadm default HOME/.keycloak unwritable) kcadm_login and kcadm() both carry the same per-run --config under /tmp (stub-run), removed on the normal and the interrupt path (EXIT handler chained), --config pinned as the last args, per-run unique beyond $$; no secret value expanded into any message (the FAIL branch stub-run with a dummy password prints only read|empty); 30 mutations each caught for its expected reason" \
     python3 scripts/test/lib/check-kc-admin-secret.py --mutation-verify
 
+  # R481 (#1023, D-1023-MINOR-GUARD): reconcile-cilium-hardening.sh --apply refuses an unprepared Cilium minor upgrade.
+  check R481 "Cilium reconcile minor-upgrade guard (#1023, #1022): reconcile-cilium-hardening.sh stub-run under /bin/bash with a fake helm that asserts and records its arguments, fake kubectl and the real yq: same minor proceeds (a stored upgradeCompatibility is preserved, --preflight-done/--upgrade-compatibility refused); a minor upgrade must be exactly live+1 (skips and downgrades refused even with flags) and needs --preflight-done; upgradeCompatibility is the initial installed minor: stored in the live values -> preserved (conflicting flag refused), not stored -> --upgrade-compatibility required and <= live minor; malformed/unparsable values and an undeterminable live chart refused before any helm upgrade; dry-run only warns; the header pre-flight command carries the whole tokens preflight.image.useDigest=false and preflight.envoy.image.useDigest=false (never the agent key envoy.image.useDigest=false) and, when helm and the 1.20.5 chart are available, renders with no digest-pinned image; 22 mutations each caught for its expected reason (D-1023-MINOR-GUARD)" \
+    python3 scripts/test/lib/check-cilium-minor-guard.py --mutation-verify
+
   # R485 (D-KC-INIT-PARITY): the in-place-upgrade init-image parity guard in 11-keycloak.sh behaves (no CR, same image, other image, bypass, API error) and runs after the CRD applies, before the operator manifest.
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
@@ -3868,6 +3872,13 @@ PYEOF'
   # R486 (D-VELERO-CRDS): chart 12.2.5 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
   check R486 "Velero CRDs match the server tag (D-VELERO-CRDS): gitops/resources/velero-crds.yaml is byte for byte the 13 upstream v1.19.0 CRDs pinned by sha256 in binary-checksums.tsv (DownloadRequest Failed phase, PVR restoreType required, Restore/PVB 1.19 fields), image tag in velero.yaml, 08-4 and 07-save-binaries/refresh agree with the pinned CRD version and URLs, helm skipCrds/--skip-crds, 08-4 applies them server-side before helm, Application velero-crds (wave below velero, no prune, no finalizer, SSA); 25 mutations rejected" \
     python3 scripts/test/lib/check-velero-crds.py --mutation-verify
+  # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
+  check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-block-audit.py --mutation-verify
+
+  # R491 (D-vparquet2, D-ballast): Tempo 3.2.2/3.1.2 values migration (no 2.x keys, GOMEMLIMIT below the limit, OTLP/HTTP off) with GitOps/bootstrap/images/digests/VERSIONS parity, the upgrade runbook and the R490 wiring.
+  check R491 "Tempo 3.x values migration: chart 3.2.2 / tag 3.1.2 identical in tempo.yaml, 08-2, images.txt, image-digests.tsv and VERSIONS.md; memBallastSizeMbs/ingester/compactor gone; GOMEMLIMIT < limit; OTLP/HTTP disabled; upgrade runbook and R490 wired; offline helm render when the chart exists; 16 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-3-values.py --mutation-verify
 }
 
 #=========================================

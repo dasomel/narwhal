@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-loki-tempo-latest-20261214",
+  "task": "Upgrade Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11) and Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2) with the vParquet2 pin lifted behind a read-only block-format audit, as part of bringing every Narwhal OSS component to its latest version. Scope: static preparation plus an in-place live trial on the local single-node cluster.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-loki-tempo-latest.json",
+      "README.md",
+      "README-ko.md",
+      "VERSIONS.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/**",
+      "scripts/verify/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Two component commits (Loki 22.0.1, Tempo 3.2.2) across the GitOps Application templates, the 08-2 bootstrap install, VERSIONS.md, compat matrix md/ko, airgap images/digests, license policy, portal generated versions and the status.test.ts live-facts fixture, docs and READMEs. New: scripts/verify/tempo-block-version-audit.py (read-only pre-upgrade guard), docs/runbooks/tempo-3-upgrade.md, R490 and R491. Left untouched: other components, the live cluster, CHANGELOG and lessons-log history, remote pushes. Static only: no pin was pushed to Gitea and nothing was applied to a cluster, so the live trial is pending."
+    },
+    {
+      "id": "e1r",
+      "type": "reproduction",
+      "summary": "With the new pins and the generated versions but the status.test.ts live-facts fixture still at the old images (loki 3.7.3, k8s-sidecar 2.8.1, tempo 2.9.0) and Argo chart pins (18.4.0, 2.2.3), vitest run src/lib/oss-updates/status.test.ts failed: 'reproduces all live facts truthfully' got drift rows for Loki and Tempo instead of [] (1 failed, 27 passed). The status correctly reported drift against the old fixture."
+    },
+    {
+      "id": "e1f",
+      "type": "bug_fix",
+      "summary": "Updated the status.test.ts fixture to the new images and chart pins (loki 3.7.11, loki-sc-rules 2.14.3, tempo 3.1.2, Argo loki 22.0.1, tempo 3.2.2). No assertion was changed or weakened. The trivy row counts are the old counts: the new images were not scanned."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the branch, run from the worktree (helm template old vs new with the repo values, offline chart renders from copies of loki-22.0.1, tempo-3.2.2, kube-prometheus-stack-86.2.3 and k8s-monitoring-4.2.0).",
+      "evidence": [
+        "test:helm template loki 18.4.0 vs 22.0.1 with the GitOps and bootstrap values -> rc=0 each; diff = chart/app labels, pod-template labels, loki image 3.7.3 -> 3.7.11 and loki-sc-rules 2.8.1 -> 2.14.3 only",
+        "test:helm template tempo 2.2.3 vs 3.2.2 with the GitOps values, and 3.2.2 with the 08-2 flags -> rc=0 each; diff = compactor/ingester -> backend_scheduler/backend_worker (24h), -mem-ballast arg gone, new Service/tempo-headless, image 3.1.2",
+        "test:check-rbac-monitoring-secrets.py --mutation-verify (R418) -> rc=0, 23 mutations; its helm-render branch run through the module against the real loki-22.0.1 and kube-prometheus-stack-86.2.3 charts -> verified True",
+        "test:check-tempo-block-audit.py --mutation-verify (R490) -> rc=0, 8 mutations; check-tempo-3-values.py --mutation-verify (R491) -> rc=0, 16 mutations, offline render of tempo-3.2.2 verified True",
+        "test:check-trace-k8s-attributes.py (R373) offline render with tempo-3.2.2 and k8s-monitoring-4.2.0 -> True; check-round2-compliance-hardening.py (R366) tempo sections rendered against tempo-3.2.2 -> pass",
+        "test:check-version-consistency.sh, make validate, check-compatibility-matrix.py and check-compatibility-pins.py (each --mutation-verify), check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py, analyze-upgrade-impact.py --mutation-verify (52 mutations), gen-oss-versions.mjs --check, markdownlint-changed.py --base origin/main -> rc=0 each",
+        "test:python3 -m pytest scripts/airgap/tests -> 209 passed, 206 subtests passed",
+        "test:31-script sweep of monitoring-related checks under scripts/test/lib (spread, canary, round2-5, trace-k8s, datasource, audit-retention, image-pin, sbom-inventory, upgrade-waves, gitops ownership, bootstrap-helm-drift and others) -> rc=0 each"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "CI-equivalent portal unit suite and typecheck after updating the live-facts fixture in status.test.ts (static version strings; the trivy row counts are the old counts, not re-measured).",
+      "evidence": [
+        "test:pnpm test (portal) -> 240 files, 4207 passed, 1 todo, rc=0",
+        "test:pnpm typecheck (portal) -> rc=0",
+        "test:vitest run src/lib/oss-updates/status.test.ts with the updated fixture -> 28 passed (the same file failed 1 of 28 with the old fixture, e1r)"
+      ]
+    },
+    {
+      "id": "e3b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14 ~04:20-04:36 KST, by the orchestrator: charts published to the in-cluster Gitea Helm registry (loki 22.0.1 -> 201, tempo 3.2.2 -> 201) and only the targetRevision (loki) / the branch tempo.yaml pushed to the Gitea GitOps copy (which matched origin/main for tempo.yaml). Loki: loki-0 rolled once, both containers Ready on grafana/loki:3.7.11 + kiwigrid/k8s-sidecar:2.14.3, /ready ok, retention_enabled true / retention_period 30d in /config, kube-apiserver-audit stream 2544 lines in the latest 5m bucket, no Loki or audit-pipeline alert firing. Tempo: block audit BEFORE the push read 28 blocks, all vParquet4 (25 live + 3 compacted pending delete), PASS rc 0; after the push tempo-0 runs grafana/tempo:3.1.2 (v3.1.2), Ready in ~30s with restartCount 0, Service tempo-headless created, /ready ok, two trace IDs recorded before the upgrade still return 200, 19 new traces searchable within a minute, Grafana pod reaches tempo:3200 /api/search, Alloy otlp.tempo export failures only between 19:34:17Z and 19:34:50Z (the pod restart), none after; memory 22Mi right after start. Log warnings only about single-binary worker auto-configuration, metrics-generator disabled and 'no jobs found' from the backend scheduler.",
+      "evidence": [
+        "test:live cluster: tempo-block-version-audit.py via narwhal-db-1 stdin -> format vParquet4: 25, compacted vParquet4: 3, PASS 28 block(s), rc 0",
+        "test:live cluster: loki 22.0.1 Synced/Healthy, loki-0 2/2 Ready images loki:3.7.11 + k8s-sidecar:2.14.3, /ready, audit stream count_over_time 2544/5m",
+        "test:live cluster: tempo 3.2.2 Synced/Healthy, tempo-0 v3.1.2 Ready restartCount 0, pre-upgrade traces 3e179cc3780d26aad3f84c74ed74c6 and 132ce6421187f65a9d4190883af8a3 -> HTTP 200, 19 new traces after rollout",
+        "test:live cluster: Prometheus alerts after rollout: no Loki/Tempo/AuditLogIngestStalled alert (VeleroBackupValidationFailed is from a deliberate Velero trial backup)"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "completion_claim",
+      "summary": "Loki 22.0.1 and Tempo 3.2.2 are prepared on the branch and pass the static checks and portal suite (e2, e3). Live trial passed on the local cluster (e3b). Not verified: Tempo 3 monolithic memory over a day against the 1536Mi limit, the Kakao/airgap mirror, full make test (orchestrator), and Kubernetes 1.36/1.37 (neither Loki nor Tempo states support; the Loki chart declares kubeVersion >=1.25.0-0, the Tempo chart none). The live trial procedure is in docs/runbooks/tempo-3-upgrade.md and the lane report."
+    },
+    {
+      "id": "e5",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation (e2, e3) and the in-place live trial (e3b) passed."
+    }
+  ]
+}

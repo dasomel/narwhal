@@ -151,16 +151,16 @@ The metrics backbone — Prometheus (7-day retention, `nfs-csi`-backed PVC), Ale
 #### Loki
 | Chart | Version | Namespace |
 |---|---|---|
-| `loki` (grafana-community) | `18.4.0` | `monitoring` |
+| `loki` (grafana-community) | `22.0.1` | `monitoring` |
 
 Log aggregation backend, running in `Monolithic` deployment mode with S3-compatible object storage (SeaweedFS, bucket `loki`) as its chunk/ruler/admin store. Ingests logs from Grafana Alloy and Falcosidekick runtime-security events (JSON lines, read back by the portal's Runtime Events tab).
 
 #### Tempo
 | Chart | Version | Namespace |
 |---|---|---|
-| `tempo` (grafana-community) | `2.2.3` (app pinned to `2.9.0`) | `monitoring` |
+| `tempo` (grafana-community) | `3.2.2` (app image `3.1.2`) | `monitoring` |
 
-Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket family. The container image tag is explicitly pinned to `2.9.0` (overriding the chart's default `2.10.7`) because newer Tempo builds dropped vParquet2 block-encoding support that the SeaweedFS `tempo` bucket may still contain.
+Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket family. Tempo 3.x cannot read vParquet2 blocks and has no migration for them, so a cluster that already holds Tempo data must pass `scripts/verify/tempo-block-version-audit.py` before the pin reaches it (`docs/runbooks/tempo-3-upgrade.md`).
 
 #### k8s-monitoring (Grafana Alloy)
 | Chart | Version | Namespace |
@@ -174,7 +174,7 @@ Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Prom
 #### SeaweedFS
 | Chart | Version | Namespace |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.34.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
 
 An S3-compatible distributed object store, self-hosted as the platform's storage backend for everything that needs a bucket — Loki chunks, Tempo traces, Velero backups, and CNPG WAL archives. The master and filer keep state on `nfs-csi`-backed PVCs; the volume server keeps object data on node-local hostPath `/ssd/object_store` and is pinned to the node labelled `narwhal.io/seaweedfs-volume=true`.
 
@@ -238,7 +238,7 @@ Keycloak is the platform's Single Sign-On / OIDC Identity Provider — every SSO
 #### Harbor
 | Chart | Version | Namespace |
 |---|---|---|
-| `harbor` (helm.goharbor.io) | `1.19.1` | `devtools` |
+| `harbor` (helm.goharbor.io) | `1.20.0` | `devtools` |
 
 The platform's private container registry — image storage, vulnerability scanning integration, and OIDC-based access control (auto-onboards Keycloak users via a dedicated `harbor_username` attribute, since Harbor reserves its built-in `admin` account). Uses an external CloudNative-PG-backed PostgreSQL database rather than the chart's bundled one.
 

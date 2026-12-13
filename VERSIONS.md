@@ -72,7 +72,7 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| cert-manager | v1.20.2 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check) |
+| cert-manager | v1.21.3 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports Kubernetes 1.33-1.36, no 1.37 statement) |
 | OpenBao | v2.5.4 (chart 0.28.3) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true |
 | kube-bench | v0.16.0 | Explicit `cis-1.23` benchmark (automatic K8s mapping differs); upstream Docker Hub multi-arch image measured by orchestrator 2026-11-24. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |
@@ -107,7 +107,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Gitea | v1.26.2 (chart 12.6.0) | Git server (env_to_ini → config edit-ini) |
-| ArgoCD | v3.4.4 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were all patched at v3.4.2 — v3.4.3+ already safe; v3.4.4 is bugfix-only (RBAC regression, SSD error handling) |
+| ArgoCD | v3.6.6 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). 3.5 moved the bundled Helm 3.19 -> 4.2 (one-time OutOfSync possible; charts come from the in-cluster Gitea `type: helm` HTTP repo, so the Helm 4 plain-HTTP OCI break does not apply); 3.6.6 bundles Helm 4.3.3, which rejects `values.schema.json` `$ref`s to external URLs/files (none of the 17 helm-repo charts pulled and scanned has one; the 4 Istio charts and velero-ui were not scanned; workaround `helm.skipSchemaValidation: true`). 3.6 also makes `ServerSideApply=true` Applications use Server-Side Diff (extra kube-apiserver dry-run load; webhooks, e.g. Kyverno, take part in the diff). Upstream 3.6 adds `*/finalizers update` to the argocd-server ClusterRole (CronJob-to-Job from the UI, argo-cd#26009); Narwhal replaces that role with the read-only `argocd-server-rbac.yaml` and deliberately does not adopt it (D-ARGO-SERVER-RO). Upstream docs list Kubernetes 1.34-1.37 as tested for 3.6 [tested Kubernetes versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/), so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were patched at v3.4.2 and are included |
 
 ## Registry
 

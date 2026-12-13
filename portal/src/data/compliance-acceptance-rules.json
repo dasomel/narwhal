@@ -38,7 +38,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.valkey8Uid999",
-      "owner": "argocd v3.4.4 / valkey:8-alpine (scripts/cluster/13-argocd.sh)",
+      "owner": "argocd v3.6.6 / valkey:8-alpine (scripts/cluster/13-argocd.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1764,7 +1764,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.rbacArgocdApplicationController",
-      "owner": "narwhal / argocd v3.4.4 (scripts/cluster/13-argocd.sh)",
+      "owner": "narwhal / argocd v3.6.6 (scripts/cluster/13-argocd.sh)",
       "reviewedAt": "2026-11-27"
     },
     {
@@ -1826,7 +1826,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcert-manager-cainjector",
-      "owner": "cert-manager v1.20.2 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
+      "owner": "cert-manager v1.21.3 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1840,7 +1840,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcert-manager-controller-certificates",
-      "owner": "cert-manager v1.20.2 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
+      "owner": "cert-manager v1.21.3 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1856,7 +1856,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcert-manager-controller-challenges",
-      "owner": "cert-manager v1.20.2 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
+      "owner": "cert-manager v1.21.3 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1870,7 +1870,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcert-manager-controller-clusterissuers",
-      "owner": "cert-manager v1.20.2 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
+      "owner": "cert-manager v1.21.3 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1884,7 +1884,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcert-manager-controller-issuers",
-      "owner": "cert-manager v1.20.2 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
+      "owner": "cert-manager v1.21.3 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1898,7 +1898,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcert-manager-controller-orders",
-      "owner": "cert-manager v1.20.2 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
+      "owner": "cert-manager v1.21.3 (gitops/charts/narwhal-apps/templates/cert-manager.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

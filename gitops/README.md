@@ -103,7 +103,7 @@ Apache APISIX is the platform's single API gateway / ingress controller. Every e
 #### cert-manager
 | Chart | Version | Namespace |
 |---|---|---|
-| `cert-manager` (charts.jetstack.io) | `v1.20.2` | `platform-system` |
+| `cert-manager` (charts.jetstack.io) | `v1.21.3` | `platform-system` |
 
 cert-manager automates issuance and renewal of TLS certificates cluster-wide via `ClusterIssuer`/`Certificate` CRDs, backing the internal Narwhal root CA and the wildcard certificate used for `*.local.narwhal.internal`. It's deployed with CRDs enabled and Prometheus metrics on; ArgoCD is configured to ignore drift on its webhook `caBundle` fields since `cainjector` mutates those at runtime.
 

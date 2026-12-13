@@ -117,15 +117,15 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1"]]),
     wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.5.7"]]),
-    wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.20.2"]]),
-    wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.20.2"]]),
-    wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.20.2"]]),
+    wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.21.3"]]),
+    wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]]),
+    wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
     wl("platform-system", "kyverno-admission-controller", [["kyverno", "reg.kyverno.io/kyverno/kyverno:v1.20.0"]], [["kyverno-pre", "reg.kyverno.io/kyverno/kyvernopre:v1.20.0"]]),
     wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.0"]]),
     wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.18.1"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.14.1"]]),
     wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.10.1"]]),
     wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:1.26.2-rootless"]]),
-    wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.4.4"]]),
+    wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.6.6"]]),
     wl("devtools", "harbor-core", [["core", "ghcr.io/dasomel/goharbor/harbor-core:v2.15.1"]]),
     wl("devtools", "headlamp", [["headlamp", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]], [["ca-bundle", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]]),
   ]
@@ -207,7 +207,7 @@ function liveArgoApps() {
     ["metallb", "0.16.1"],
     ["istiod", "1.32.1"],
     ["seaweedfs", "4.34.0"],
-    ["cert-manager", "v1.20.2"],
+    ["cert-manager", "v1.21.3"],
     ["openbao", "0.28.3"],
     ["kyverno", "3.10.0"],
     ["falco", "9.2.1"],
@@ -230,7 +230,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1", 0, 52, "platform-system"),
     vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
     vuln("quay.io/keycloak/keycloak-operator:26.5.7", 2, 51, "iam"),
-    vuln("quay.io/jetstack/cert-manager-controller:v1.20.2", 0, 43, "platform-system"),
+    vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
     vuln("quay.io/openbao/openbao:2.5.4", 1, 52, "storage"),
     vuln("reg.kyverno.io/kyverno/kyverno:v1.20.0", 1, 50, "platform-system"),
     vuln("index.docker.io/falcosecurity/falco:0.45.1", 1, 1, "security-system"),
@@ -241,7 +241,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/grafana/loki:3.7.3", 0, 26, "monitoring"),
     vuln("index.docker.io/grafana/tempo:2.9.0", 2, 63, "monitoring"),
     vuln("docker.gitea.com/gitea:1.26.2-rootless", 6, 99, "devtools"),
-    vuln("quay.io/argoproj/argocd:v3.4.4", 5, 183, "devtools"),
+    vuln("quay.io/argoproj/argocd:v3.6.6", 5, 183, "devtools"),
     vuln("ghcr.io/dasomel/goharbor/harbor-core:v2.15.1", 7, 94, "devtools"),
     vuln("ghcr.io/headlamp-k8s/headlamp:v0.46.0", 0, 11, "devtools"),
   ]
@@ -320,7 +320,7 @@ describe("summarizeCvesForArtifacts / computeDrift", () => {
     expect(computeDrift(d, "9.2.1", ["latest"])).toBe("unknown")
     expect(computeDrift({ version: "latest", chartVersion: null }, null, ["latest"])).toBe("unknown")
     // K1: chart alone must NEVER yield in-sync when running tags are empty
-    expect(computeDrift({ version: "1.20.2", chartVersion: null }, "v1.20.2", [])).toBe("unknown")
+    expect(computeDrift({ version: "1.21.3", chartVersion: null }, "v1.21.3", [])).toBe("unknown")
     expect(computeDrift(d, "9.2.1", [])).toBe("unknown")
     // K2: mixed rollout is always drift
     expect(computeDrift(d, "9.2.1", ["0.45.1", "0.45.0"], undefined, true)).toBe("drift")

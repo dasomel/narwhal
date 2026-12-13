@@ -85,7 +85,7 @@ helm/apisix-ingress-controller@0.14.1	apache/apisix-helm-chart	Apache-2.0	Chart 
 helm/cilium@1.20.5	cilium/cilium	Apache-2.0	Chart lives in cilium/cilium install/kubernetes/cilium; gh api repos/cilium/cilium/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/cloudnative-pg@0.30.0	cloudnative-pg/charts	Apache-2.0	gh api repos/cloudnative-pg/charts/license -> Apache-2.0 (LICENSE, 2026-12-13)
 helm/csi-driver-nfs@4.13.2	kubernetes-csi/csi-driver-nfs	Apache-2.0	Chart lives in kubernetes-csi/csi-driver-nfs charts/; gh api repos/kubernetes-csi/csi-driver-nfs/license -> Apache-2.0 (LICENSE, 2026-12-07)
-helm/gitea@12.6.0	gitea/helm-gitea	MIT	Chart source gitea.com/gitea/helm-gitea (not on GitHub, so no gh API); upstream LICENSE read directly: MIT License, Copyright The Gitea Authors (2026-12-07)
+helm/gitea@12.7.0	gitea/helm-gitea	MIT	Chart source gitea.com/gitea/helm-gitea (not on GitHub, so no gh API); upstream LICENSE read directly: MIT License, Copyright The Gitea Authors (chart 12.6.0 on 2026-12-07; 12.7.0 LICENSE re-read 2026-12-14, unchanged MIT)
 helm/nfs-quota-agent@0.0.0-main	dasomel/nfs-quota-agent	Apache-2.0	Chart packaged from dasomel/nfs-quota-agent source tarball (07-save-binaries.sh); gh api repos/dasomel/nfs-quota-agent/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/kubelet-csr-approver@1.2.16	postfinance/kubelet-csr-approver	MIT	Upstream source declared in Chart.yaml; gh api repos/postfinance/kubelet-csr-approver/license -> MIT (LICENSE, 2026-11-26); some source files carry Apache-2.0 headers
 kong	Kong/kong	Apache-2.0	

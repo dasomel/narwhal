@@ -124,7 +124,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.0"]]),
     wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.18.1"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.14.1"]]),
     wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.10.1"]]),
-    wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:1.26.2-rootless"]]),
+    wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:28.4.0-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:28.4.0-rootless"]]),
     wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.6.6"]]),
     wl("devtools", "harbor-core", [["core", "docker.io/goharbor/harbor-core:v2.16.0"]]),
     wl("devtools", "headlamp", [["headlamp", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]], [["ca-bundle", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]]),
@@ -240,7 +240,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/otwld/velero-ui:0.10.1", 11, 126, "storage"),
     vuln("index.docker.io/grafana/loki:3.7.3", 0, 26, "monitoring"),
     vuln("index.docker.io/grafana/tempo:2.9.0", 2, 63, "monitoring"),
-    vuln("docker.gitea.com/gitea:1.26.2-rootless", 6, 99, "devtools"),
+    vuln("docker.gitea.com/gitea:28.4.0-rootless", 6, 99, "devtools"),
     vuln("quay.io/argoproj/argocd:v3.6.6", 5, 183, "devtools"),
     vuln("docker.io/goharbor/harbor-core:v2.16.0", 7, 94, "devtools"),
     vuln("ghcr.io/headlamp-k8s/headlamp:v0.46.0", 0, 11, "devtools"),
@@ -352,7 +352,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       upstreamReason: "upstream-off",
     })
     expect(byName.get("Gitea")).toMatchObject({
-      running: { version: "1.26.2", rawTag: "1.26.2-rootless", source: "deploy/devtools/gitea (gitea)", reason: null },
+      running: { version: "28.4.0", rawTag: "28.4.0-rootless", source: "deploy/devtools/gitea (gitea)", reason: null },
       drift: "in-sync",
       cves: { critical: 6, high: 99 },
     })
@@ -744,7 +744,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
 
   it("L1 reproduction: ignores Job pod with overlapping labels when no workload-owned pod exists (and for static pods without mirror annotation)", async () => {
     const inv = emptyUnavailableInventory()
-    inv.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]])] }
+    inv.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:28.4.0-rootless"]])] }
     inv.replicasets = { status: "ok", data: [rs("devtools", "gitea-rs", "gitea", "devtools-gitea-uid")] }
     inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
     inv.pods = {
@@ -755,7 +755,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "devtools",
           "gitea-smoke-job-xyz",
           { app: "gitea" },
-          [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]],
+          [["gitea", "docker.gitea.com/gitea:28.4.0-rootless"]],
           [],
           { ownerReferences: [{ kind: "Job", name: "gitea-smoke", controller: true }] },
         ),
@@ -943,7 +943,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const dig = "sha256:cccccccccccc" + "2".repeat(52)
     const inv = emptyUnavailableInventory()
     inv.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]])] }
-    inv.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]])] }
+    inv.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:28.4.0-rootless"]])] }
     inv.replicasets = { status: "ok", data: [rs("devtools", "gitea-rs", "gitea", "devtools-gitea-uid")] }
     inv.pods = {
       status: "ok",
@@ -953,7 +953,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "devtools",
           "gitea-0",
           { app: "gitea" },
-          [["gitea", "docker.gitea.com/gitea:1.26.2-rootless", dig, true]],
+          [["gitea", "docker.gitea.com/gitea:28.4.0-rootless", dig, true]],
           [],
           { ownerReferences: [{ kind: "ReplicaSet", name: "gitea-rs", uid: "devtools-gitea-rs-uid", controller: true }] },
         ),
@@ -980,7 +980,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
 
     const res = await getOssUpdateStatus(NOW)
     expect(res.rows.find((r) => r.component === "Gitea")).toMatchObject({
-      running: { version: "1.26.2", rawTag: "1.26.2-rootless", reason: null },
+      running: { version: "28.4.0", rawTag: "28.4.0-rootless", reason: null },
       drift: "in-sync",
     })
     expect(res.rows.find((r) => r.component === "Falco")).toMatchObject({
@@ -1069,7 +1069,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     // 3. Empty imageID falls back to status.image @digest (matching -> in-sync, single pod -> in-sync)
     const invFallback = emptyUnavailableInventory()
     invFallback.daemonsets = { status: "ok", data: [wl("security-system", "falco", [["falco", `docker.io/falcosecurity/falco:0.45.1@${digA}`]])] }
-    invFallback.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", `docker.gitea.com/gitea:1.26.2-rootless@${digA}`]])] }
+    invFallback.deployments = { status: "ok", data: [wl("devtools", "gitea", [["gitea", `docker.gitea.com/gitea:28.4.0-rootless@${digA}`]])] }
     invFallback.replicasets = { status: "ok", data: [rs("devtools", "gitea-rs", "gitea", "devtools-gitea-uid")] }
     invFallback.pods = {
       status: "ok",
@@ -1078,7 +1078,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
           "devtools",
           "gitea-0",
           { app: "gitea" },
-          [["gitea", `docker.gitea.com/gitea:1.26.2-rootless@${digA}`, undefined, true]],
+          [["gitea", `docker.gitea.com/gitea:28.4.0-rootless@${digA}`, undefined, true]],
           [],
           { ownerReferences: [{ kind: "ReplicaSet", name: "gitea-rs", uid: "devtools-gitea-rs-uid", controller: true }] },
         ),
@@ -1095,7 +1095,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     getOssClusterInventory.mockResolvedValue(invFallback)
     const resFallback = await getOssUpdateStatus(NOW)
     expect(resFallback.rows.find((r) => r.component === "Gitea")).toMatchObject({
-      running: { version: "1.26.2", rawTag: "1.26.2-rootless", reason: null },
+      running: { version: "28.4.0", rawTag: "28.4.0-rootless", reason: null },
       drift: "in-sync",
     })
     expect(resFallback.rows.find((r) => r.component === "Falco")).toMatchObject({

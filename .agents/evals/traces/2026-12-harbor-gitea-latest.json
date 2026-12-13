@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-harbor-gitea-latest-20261214",
+  "task": "Upgrade Harbor v2.15.1 (chart 1.19.1) to v2.16.0 (chart 1.20.0) on the official multi-arch docker.io/goharbor images, and Gitea v1.26.2 (chart 12.6.0) to v28.4.0 (chart 12.7.0), as part of bringing every Narwhal OSS component to its latest version (Refs #26). Scope: static only, live trial pending.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-harbor-gitea-latest.json",
+      "README-ko.md",
+      "README.md",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/architecture.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/supply-chain-policy.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/harbor.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/compliance-acceptance.ts",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/01-generate-image-list.sh",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/component-licenses.tsv",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/manual-chart-sources.tsv",
+      "scripts/cluster/08-5-registry.sh",
+      "scripts/cluster/12-gitea.sh",
+      "scripts/test/lib/check-pod-security-batch-b.py",
+      "scripts/test/lib/check-round2-compliance-hardening.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: Harbor and Gitea pins in the GitOps Application, both bootstrap scripts (08-5-registry.sh, 12-gitea.sh), airgap inventory, digests, licenses and chart sources, VERSIONS.md, compatibility matrix md/ko, compliance acceptance owner strings and i18n wording, portal generated data and the live-facts test fixture. Untouched: the live cluster, the bastion mirror, harbor-exporter (stays disabled), lessons-log and CHANGELOG history, compliance reviewedAt dates, the ARM64 rebuild pipeline (not in this repo). Static only, live trial pending."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Harbor: crane ls shows the dasomel rebuild stops at v2.15.4 and never published 2.16.0, while the official docker.io/goharbor v2.16.0 index carries linux/amd64 and linux/arm64 for core, jobservice, portal, registryctl, nginx-photon, registry-photon and valkey-photon (crane config per platform confirmed; official v2.15.5 is amd64 only). The lifted ARM64 freeze is therefore resolved by switching to the official images, not by extending the rebuild. Chart 1.20.0 swaps redis-photon for valkey-photon (v2.16.0 has no redis-photon tag); the image keeps redis-server and redis-cli and uid 999. helm template old vs new with the repo values differs only in image refs and checksum annotations (randomised secrets aside). Kubernetes: the harbor-helm integration workflow at v1.20.0 lists v1.37.0, v1.36.4 and v1.35.8. Gitea: upstream renumbered to 28.x after v1.27.3 (v28.4.0 2026-11-15); docker.gitea.com/gitea:28.4.0-rootless is multi-arch (amd64, arm64); chart 12.7.0 is the latest stable (13.0.0 exists only as release candidates, rc7 renders 28.0.0) and defaults to image 1.27.0, so image.tag overrides it; helm template 12.6.0 with 1.26.2 vs 12.7.0 with 28.4.0 differs only in labels, image tag, checksum/config and renamed service template files. Breaking notes read: 1.27.0 (reusable workflows, CSP script nonce) and 28.0.0 (git egress proxy, RUN_RETENTION_DAYS default 400); Narwhal sets none of the affected keys. Neither Gitea nor its chart states a Kubernetes version support: 1.36/1.37 untested.",
+      "evidence": [
+        "artifact:https://github.com/goharbor/harbor/releases/tag/v2.16.0",
+        "artifact:https://github.com/goharbor/harbor-helm/releases/tag/v1.20.0",
+        "artifact:https://github.com/goharbor/harbor-helm/blob/v1.20.0/.github/workflows/integration.yaml",
+        "artifact:https://github.com/go-gitea/gitea/releases/tag/v28.4.0",
+        "artifact:https://github.com/go-gitea/gitea/releases/tag/v28.0.0",
+        "artifact:https://github.com/go-gitea/gitea/releases/tag/v1.27.0"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "The first full portal pnpm test run on the changed tree had two failures in src/lib/oss-updates/status.test.ts (the L3 and Round-3 Gitea scenarios): their fixtures still carried Gitea 1.26.2 while portal/src/data/oss-versions.generated.json now declares 28.4.0, so the in-sync drift expectation no longer held."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Updated the remaining Gitea 1.26.2 occurrences in status.test.ts to 28.4.0 (same fixtures, no assertion weakened); the live-facts fixture rows for Gitea and Harbor had already moved to the new versions."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static repository checks for the Harbor and Gitea pins, airgap inventory, portal data and every check under scripts/test/lib that names harbor or gitea, run on the tree merged with origin/main; the portal suite re-run after the fix in e4. Full make test NOT run; no cluster contacted.",
+      "evidence": [
+        "test:make validate -> rc=0",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc=0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py and check-compatibility-pins.py (each with --mutation-verify) -> rc=0",
+        "test:python3 scripts/airgap/lib/check-license-policy.py and check-chart-upstream-sources.py -> rc=0; scripts/test/lib/check-portal-oss-updates-truth.py -> rc=0",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc=0",
+        "test:55 harbor/gitea-naming checks under scripts/test/lib (mutation-verify where supported, including check-image-pin-policy, check-mirror-pins, check-pod-security-batch-b, check-gitea-readonly-rootfs, check-bootstrap-helm-drift) -> rc=0; check-kisa-node-trust-psa-rbac.py hit the 300s timeout with --mutation-verify under host load and passed plain -> rc=0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync",
+        "test:python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0",
+        "test:cd portal && pnpm test 239 files, 4199 passed, 1 todo; pnpm typecheck rc 0"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Harbor 2.16.0 (chart 1.20.0) and Gitea 28.4.0 (chart 12.7.0) are prepared and statically verified in two commits (one per component). Not verified: any live behavior (valkey-photon over the existing harbor-redis PVC, Harbor DB migration, Gitea 1.26 to 28 DB migration, OAuth login, Argo chart fetch), the bastion mirror of the new image digests, HA, and the full make test on the final tree. Live trial pending."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the static lane scope; the live trial on the single-node cluster remains the open step."
+    }
+  ]
+}

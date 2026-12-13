@@ -53,7 +53,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.giteaUid1000",
-      "owner": "gitea 12.6.0 / v1.26.2 (scripts/cluster/12-gitea.sh)",
+      "owner": "gitea 12.7.0 / v28.4.0 (scripts/cluster/12-gitea.sh)",
       "reviewedAt": "2026-11-23"
     },
     {

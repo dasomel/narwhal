@@ -250,8 +250,8 @@
     {
       "component": "Gitea",
       "section": "Git / GitOps",
-      "version": "1.26.2",
-      "chartVersion": "12.6.0"
+      "version": "28.4.0",
+      "chartVersion": "12.7.0"
     },
     {
       "component": "ArgoCD",

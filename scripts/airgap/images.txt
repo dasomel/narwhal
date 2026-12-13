@@ -76,7 +76,7 @@ ghcr.io/dasomel/nfs-quota-agent:v0.5.0
 ghcr.io/dexidp/dex:v2.46.0
 ghcr.io/grafana/alloy-operator:1.10.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
-ghcr.io/kube-vip/kube-vip:v1.1.2
+ghcr.io/kube-vip/kube-vip:v1.3.2
 kong:3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e
 mirror.gcr.io/aquasec/trivy-operator:0.36.1
 mirror.gcr.io/aquasec/trivy:0.76.1
@@ -98,9 +98,9 @@ quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
 quay.io/keycloak/keycloak-operator:26.5.7
 quay.io/keycloak/keycloak:26.5.7
 quay.io/kiwigrid/k8s-sidecar:2.7.3
-quay.io/metallb/controller:v0.16.1
+quay.io/metallb/controller:v0.16.2
 quay.io/metallb/frr-k8s:v0.0.25
-quay.io/metallb/speaker:v0.16.1
+quay.io/metallb/speaker:v0.16.2
 quay.io/openbao/openbao:2.7.3
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3
 quay.io/prometheus-operator/prometheus-config-reloader:v0.91.0
@@ -130,12 +130,12 @@ registry.k8s.io/kube-scheduler:v1.35.7
 registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.19.1
 registry.k8s.io/metrics-server/metrics-server:v0.8.1
 registry.k8s.io/pause:3.10.1
-registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.15.0
-registry.k8s.io/sig-storage/csi-provisioner:v6.1.0
-registry.k8s.io/sig-storage/csi-resizer:v2.0.0
-registry.k8s.io/sig-storage/csi-snapshotter:v8.4.0
-registry.k8s.io/sig-storage/livenessprobe:v2.17.0
-registry.k8s.io/sig-storage/nfsplugin:v4.13.2
+registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0
+registry.k8s.io/sig-storage/csi-provisioner:v6.3.0
+registry.k8s.io/sig-storage/csi-resizer:v2.2.1
+registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0
+registry.k8s.io/sig-storage/livenessprobe:v2.19.0
+registry.k8s.io/sig-storage/nfsplugin:v4.13.6
 velero/velero-plugin-for-aws:v1.15.0
 
 # CIS benchmark; upstream Docker Hub image measured by orchestrator (amd64/arm64).

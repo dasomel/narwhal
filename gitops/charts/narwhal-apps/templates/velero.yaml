@@ -16,13 +16,22 @@ spec:
     chart: velero
     targetRevision: 12.2.5
     helm:
+      skipCrds: true
       valuesObject:
         # D-VELERO-IMAGE-TAG (2026-12-14): the newest vmware-tanzu chart (12.2.5) still ships appVersion
         # 1.18.2, so the server/node-agent image tag is pinned over it to v1.19.0 (the chart renders
         # `image.repository:image.tag` for both; helm template 12.0.3 -> 12.2.5 differs only by chart label,
-        # an optional PDB, a POD_NAME env, BSL caCertRef and the 1.18.2 tag). The chart's crds/ stay at the
-        # 1.18.2 schema: 1.19 only adds optional fields (backupType, parallelBlocksUpload, shortNames, print
-        # columns, PVB/PVR status.activities) that nothing here sets; upgradeCRDs stays false (ARM64).
+        # an optional PDB, a POD_NAME env, BSL caCertRef and the 1.18.2 tag). The chart's crds/ hold the 1.18.2
+        # schema and 1.19 is NOT optional-fields-only: the 1.19 server writes DownloadRequest status.phase=Failed
+        # (the 1.18 enum allows only New/Processed, so viewing the logs of a FailedValidation backup leaves
+        # DownloadRequests that error-loop and are never collected, and velero-ui fails), PodVolumeRestore
+        # spec.restoreType is now required (empty string when not an in-place restore), and new optional
+        # fields appear (PVB parentSnapshot; Restore resourcePolicy, existingVolumeDataPolicy, deleteExtraFiles,
+        # backupType, parallelBlocksUpload, shortNames, print columns, PVB/PVR status.activities).
+        # D-VELERO-CRDS: the 1.19.0 CRDs are therefore shipped by Application velero-crds
+        # (gitops/resources/velero-crds.yaml, upstream files sha256-pinned in binary-checksums.tsv) and this
+        # chart renders with skipCrds so its 1.18 copies never overwrite them; upgradeCRDs stays false (ARM64).
+        # Escape hatch: drop skipCrds and velero-crds once a chart ships the 1.19 CRDs.
         # Cost: the chart's app.kubernetes.io/version label reads 1.18.2. Escape hatch: drop this key once
         # a chart ships 1.19 and bump targetRevision with it (strict plugin pairing: plugin v1.15.x = Velero 1.19.x).
         image:

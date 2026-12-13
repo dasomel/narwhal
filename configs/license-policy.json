@@ -331,6 +331,110 @@
     },
     {
       "kind": "binary",
+      "artifact": "velero-crd-backuprepositories.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-backups.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-backupstoragelocations.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-datadownloads.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-datauploads.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-deletebackuprequests.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-downloadrequests.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-podvolumebackups.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-podvolumerestores.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-restores.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-schedules.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-serverstatusrequests.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-volumesnapshotlocations.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
       "artifact": "yq",
       "license": "NOASSERTION",
       "reason": "Pinned binary has checksum but no SBOM/license inventory row",

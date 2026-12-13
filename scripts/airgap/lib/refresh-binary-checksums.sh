@@ -31,6 +31,7 @@ METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.8.1}"
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
 ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.6}"
 KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.5.7}"
+VELERO_VERSION="${VELERO_VERSION:-v1.19.0}"
 NFS_QUOTA_AGENT_COMMIT="${NFS_QUOTA_AGENT_COMMIT:-386ac455d5f9e609d39e8e42c295db6a362917cc}"
 
 calc_sha256() {
@@ -70,6 +71,18 @@ artifacts+=(
 for kc in keycloaks.k8s.keycloak.org-v1.yml keycloakrealmimports.k8s.keycloak.org-v1.yml kubernetes.yml; do
   artifacts+=(
     "keycloak-${kc}	-	${KEYCLOAK_VERSION}	https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/refs/tags/${KEYCLOAK_VERSION}/kubernetes/${kc}"
+  )
+done
+
+for crd in backuprepositories backups backupstoragelocations deletebackuprequests downloadrequests \
+           podvolumebackups podvolumerestores restores schedules serverstatusrequests volumesnapshotlocations; do
+  artifacts+=(
+    "velero-crd-${crd}.yaml	-	${VELERO_VERSION}	https://raw.githubusercontent.com/vmware-tanzu/velero/${VELERO_VERSION}/config/crd/v1/bases/velero.io_${crd}.yaml"
+  )
+done
+for crd in datadownloads datauploads; do
+  artifacts+=(
+    "velero-crd-${crd}.yaml	-	${VELERO_VERSION}	https://raw.githubusercontent.com/vmware-tanzu/velero/${VELERO_VERSION}/config/crd/v2alpha1/bases/velero.io_${crd}.yaml"
   )
 done
 

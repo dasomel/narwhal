@@ -362,7 +362,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.falcoAccept",
-      "owner": "falco 9.2.1 / v0.45.1 (gitops/charts/narwhal-apps/templates/falco.yaml)",
+      "owner": "falco 9.2.2 / v0.45.2 (gitops/charts/narwhal-apps/templates/falco.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -377,7 +377,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.falcosidekickUid",
-      "owner": "falco 9.2.1 / falcosidekick 0.14.1 (gitops/charts/narwhal-apps/templates/falco.yaml)",
+      "owner": "falco 9.2.2 / falcosidekick 0.14.1 (gitops/charts/narwhal-apps/templates/falco.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

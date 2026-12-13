@@ -196,13 +196,13 @@
     {
       "component": "Falco",
       "section": "Security",
-      "version": "0.45.1",
-      "chartVersion": "9.2.1"
+      "version": "0.45.2",
+      "chartVersion": "9.2.2"
     },
     {
       "component": "Falcosidekick",
       "section": "Security",
-      "version": "2.35.0",
+      "version": "2.35.1",
       "chartVersion": "0.14.1"
     },
     {

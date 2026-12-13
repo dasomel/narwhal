@@ -91,7 +91,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "falco@9.2.1",
+      "artifact": "falco@9.2.2",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

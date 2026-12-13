@@ -178,8 +178,8 @@
     {
       "component": "Kyverno",
       "section": "Security",
-      "version": "1.18.1",
-      "chartVersion": "3.8.1"
+      "version": "1.19.2",
+      "chartVersion": "3.9.2"
     },
     {
       "component": "trivy-operator",

@@ -139,7 +139,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "kyverno@3.8.1",
+      "artifact": "kyverno@3.9.2",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

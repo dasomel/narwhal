@@ -19,7 +19,7 @@ cat > /tmp/kyverno-values.yaml << 'EOF'
 admissionController:
   replicas: 1
   webhookTimeout: 5
-  # chart 3.8.1 only applies the timeout via the container CLI flag, not the top-level key
+  # chart 3.9.2 only applies the timeout via the container CLI flag, not the top-level key
   container:
     extraArgs:
       webhookTimeout: 5
@@ -59,7 +59,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace platform-system \
     --create-namespace \
-    --version 3.8.1 \
+    --version 3.9.2 \
     -f /tmp/kyverno-values.yaml; then
     KYVERNO_OK=true; break
   fi

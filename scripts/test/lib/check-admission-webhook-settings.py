@@ -171,6 +171,17 @@ def check_paths(paths: list[Path], root: Path = ROOT) -> tuple[list[str], list[s
     return errors, warnings, configs, entries
 
 
+TEMPLATED_HOOK = """apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ .Release.Name }}
+webhooks:
+  - name: a.example.org
+    failurePolicy: Fail
+    timeoutSeconds: {{ .Values.t }}
+"""
+
+
 def mutation_verify() -> int:
     """Same verdict from a checkout path containing "cert-manager" (#1024), and Ignore on cert-manager still fails."""
     cm_tpl = "gitops/charts/kubernetes-dashboard/charts/cert-manager/templates/webhook-mutating-webhook.yaml"
@@ -201,7 +212,26 @@ def mutation_verify() -> int:
             if any("cert-manager webhook" in e for e in other_errors):
                 print("FAIL mutation-verify: non-cert-manager template classified as cert-manager")
                 return 1
-    print("PASS mutation-verify: verdict identical under a cert-manager checkout path; Ignore on cert-manager webhook rejected")
+    # D-1024: `/templates/` and `/narwhal-apps/templates/` are also relative-path tests. A
+    # templated webhook outside templates/ and an APP_TEMPLATES name outside
+    # narwhal-apps/templates/ must get the same verdict from a neutral root and
+    # from roots whose own path contains those segments.
+    verdicts = []
+    for label in ("neutral", "templates", "narwhal-apps/templates"):
+        with tempfile.TemporaryDirectory(prefix="narwhal-seg-") as tmp:
+            root = Path(tmp) / label / "checkout"
+            (root / "gitops/plain").mkdir(parents=True)
+            hook = root / "gitops/plain/hook.yaml"
+            hook.write_text(TEMPLATED_HOOK)
+            app = root / "gitops/plain/istiod.yaml"
+            app.write_text("kind: Application\n")
+            errors, warnings, configs, entries = check_paths([hook, app], root)
+            norm = lambda lines: sorted(line.replace(str(root), "") for line in lines)
+            verdicts.append((norm(errors), norm(warnings), configs, entries))
+    if verdicts[1] != verdicts[0] or verdicts[2] != verdicts[0]:
+        print(f"FAIL mutation-verify: checkout path segments changed the verdict: {verdicts}")
+        return 1
+    print("PASS mutation-verify: verdict identical under cert-manager, templates and narwhal-apps/templates checkout paths; Ignore on cert-manager webhook rejected")
     return 0
 
 

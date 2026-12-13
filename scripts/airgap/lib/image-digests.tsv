@@ -54,6 +54,10 @@ docker.io/grafana/loki-canary:3.7.3	sha256:8073c4a5cb70191f4ebf5481704b3a665a92c
 docker.io/grafana/loki:3.7.3	sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/tempo:2.9.0	sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4	2026-09-28T12:06:18Z	crane digest
 docker.io/hashicorp/vault-k8s:1.7.2	sha256:ae3d307658b72a1cf35dab9bdf92c995d45cdc7183af0516857714b5bd0ba84d	2026-09-28T12:06:18Z	crane digest
+docker.io/istio/install-cni:1.32.1-distroless	sha256:ffe623c9d4742a4694fa248b03341f533ad9e038debe78e289213d1bcbe9cd3a	2026-12-13T11:17:33Z	crane digest
+docker.io/istio/pilot:1.32.1-distroless	sha256:15caa91e49ec980a1af89548969ca910463b4741a8877577eb4505e431dd03a5	2026-12-13T11:17:33Z	crane digest
+docker.io/istio/proxyv2:1.32.1-distroless	sha256:5976dcf69ffe7e8881d940e26ff9db8d7f293db1beb9a97ad29c64956a40ca67	2026-12-13T11:17:33Z	crane digest
+docker.io/istio/ztunnel:1.32.1	sha256:3198862415adf48452464d5516b6ca47cf0a7f6cbe3ea384d4b9367635ebcab8	2026-12-13T11:17:33Z	crane digest
 docker.io/kiwigrid/k8s-sidecar:2.8.1	sha256:abb55b2165c60e8f97e473862c7a3123df6f67d44f592949577c29b8fb2df9d6	2026-09-28T12:06:18Z	crane digest
 docker.io/kubernetesui/dashboard-api:1.14.0	sha256:96a702cfd3399d9eba23b3d37b09f798a4f51fcd8c8dfa8552c7829ade9c4aff	2026-09-28T12:06:18Z	crane digest
 docker.io/kubernetesui/dashboard-auth:1.4.0	sha256:53e9917898bf98ff2de91f7f9bdedd3545780eb3ac72158889ae031136e9eeff	2026-09-28T12:06:18Z	crane digest
@@ -124,10 +128,6 @@ reg.kyverno.io/kyverno/kyverno-cli:v1.18.1	sha256:b7e272572d244ddec0b83469f7200b
 reg.kyverno.io/kyverno/kyverno:v1.18.1	sha256:dcd8cf6de2158cd8334fc728f9c4eb521e2c006320a59d69a9b91af87ac8f41c	2026-09-28T12:06:18Z	crane digest
 reg.kyverno.io/kyverno/kyvernopre:v1.18.1	sha256:e72b2309cde1d77de494c17e519dfe1dff9c1ee4d64327e80298a018bb612628	2026-09-28T12:06:18Z	crane digest
 reg.kyverno.io/kyverno/reports-controller:v1.18.1	sha256:4972c80bccbafecc65406ec938abf029f0a428c56ea86f4e5cd11f63d951aad9	2026-09-28T12:06:18Z	crane digest
-registry.istio.io/release/install-cni:1.30.1-distroless	sha256:77e5a27b2da2e17e5846d8ce604aaa2cf189e0e1932e6fd2292ad7826fd1761a	2026-09-28T12:06:18Z	crane digest
-registry.istio.io/release/pilot:1.30.1-distroless	sha256:cfa22e95f3943a1be95bf06d6e2cecf2ce9a3bc34a1570acabaa175ece4f501d	2026-09-28T12:06:18Z	crane digest
-registry.istio.io/release/proxyv2:1.30.1-distroless	sha256:a784f99d59902316df49c20844b231524ef4c4775176021e361ebb9e21b0890a	2026-09-28T12:06:18Z	crane digest
-registry.istio.io/release/ztunnel:1.30.1	sha256:e908d25223d866ecbe336fafbb62cdb468431784565a5cc0790d1a1c9565f6f6	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/coredns/coredns:v1.13.1	sha256:9b9128672209474da07c91439bf15ed704ae05ad918dd6454e5b6ae14e35fee6	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/etcd:3.5.31-0	sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/etcd:3.6.6-0	sha256:60a30b5d81b2217555e2cfb9537f655b7ba97220b99c39ee2e162a7127225890	2026-09-28T12:06:18Z	crane digest

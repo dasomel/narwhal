@@ -272,7 +272,7 @@ failure/rollback injection and alert storm/notification failure are not implemen
   R19/R20/R33/R58-R60 (§3.1).
 - **Missing**: canary/staged upgrade automation, a preflight gate, zero/minimal-disruption
   verdicts, storing rollback evidence after an upgrade, and automatic verification of "combinations" in the version matrix (e.g. whether K8s
-  1.35.7 + Cilium 1.20.5 + Istio 1.30.1 run together) — today there are only per-component
+  1.35.7 + Cilium 1.20.5 + Istio 1.32.1 run together) — today there are only per-component
   1:1 version comparisons, and the concept of combination compatibility does not exist at all.
 
 ### 3.7 T7 — zero coverage

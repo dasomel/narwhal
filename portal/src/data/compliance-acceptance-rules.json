@@ -650,7 +650,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedistioCniHost",
-      "owner": "istio-cni 1.30.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
+      "owner": "istio-cni 1.32.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -673,7 +673,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedztunnelHost",
-      "owner": "ztunnel 1.30.1 (gitops/charts/narwhal-apps/templates/ztunnel.yaml)",
+      "owner": "ztunnel 1.32.1 (gitops/charts/narwhal-apps/templates/ztunnel.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -961,7 +961,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.istiodUid1337",
-      "owner": "istiod 1.30.1 (gitops/charts/narwhal-apps/templates/istiod.yaml, scripts/cluster/09-istio-ambient.sh)",
+      "owner": "istiod 1.32.1 (gitops/charts/narwhal-apps/templates/istiod.yaml, scripts/cluster/09-istio-ambient.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -976,7 +976,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.ztunnelSeccompUpstream",
-      "owner": "ztunnel 1.30.1 (gitops/charts/narwhal-apps/templates/ztunnel.yaml, scripts/cluster/09-istio-ambient.sh)",
+      "owner": "ztunnel 1.32.1 (gitops/charts/narwhal-apps/templates/ztunnel.yaml, scripts/cluster/09-istio-ambient.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1251,7 +1251,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.istioCniChartContext",
-      "owner": "istio-cni 1.30.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
+      "owner": "istio-cni 1.32.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1626,7 +1626,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.istioCniApparmorUnconfined",
-      "owner": "istio-cni 1.30.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
+      "owner": "istio-cni 1.32.1 (gitops/charts/narwhal-apps/templates/istio-cni.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1948,7 +1948,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedistiod-clusterrole-istio-system",
-      "owner": "istiod 1.30.1 (gitops/charts/narwhal-apps/templates/istiod.yaml)",
+      "owner": "istiod 1.32.1 (gitops/charts/narwhal-apps/templates/istiod.yaml)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1963,7 +1963,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedistiod-gateway-controller-istio-system",
-      "owner": "istiod 1.30.1 (gitops/charts/narwhal-apps/templates/istiod.yaml)",
+      "owner": "istiod 1.32.1 (gitops/charts/narwhal-apps/templates/istiod.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

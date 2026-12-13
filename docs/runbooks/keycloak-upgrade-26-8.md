@@ -1,7 +1,8 @@
 # Runbook: Keycloak 26.5.7 to 26.8.2 live upgrade (local single-node cluster)
 
-Status: static changes only. Nothing below has been run against a cluster. Run it only with the
-cluster owner's approval (`AGENTS.md` Boundaries), one step at a time, and record the result of each
+Status: live-trialled once on the local single-node cluster (2026-12-14, see
+`.agents/evals/traces/2026-12-keycloak-latest.json`); the order in section 4 is the corrected one from that
+trial. Run it only with the cluster owner's approval (`AGENTS.md` Boundaries), one step at a time, and record the result of each
 gate before the next step.
 
 ## 1. What changes
@@ -99,21 +100,34 @@ Argo CD does not own the operator or CRDs, so a Gitea push alone does not upgrad
 
 ## 4. Order, per minor step (26.6.4, then 26.7.5, then 26.8.2)
 
-Each step is one commit; stop and gate after each.
+Each step is one commit; stop and gate after each. The order below is mandatory. Measured live
+2026-12-14: applying the operator before the Gitea CR push (or the reverse, with the operator running) lets
+the operator roll the pod with a seed init image that does not match the server. The 26.6.4 server then
+crashed with `java.lang.RuntimeException: Wrong class path version` (`lib/quarkus` emptyDir seeded by the
+26.5.7 init), the StatefulSet never replaced the never-Ready pod, and SSO was down for about 30 minutes.
 
-1. CRDs first, from the new bundle: Keycloak and RealmImport, plus (26.7+) KeycloakOIDCClient and
-   KeycloakSAMLClient. `kubectl apply` the CRDs only; confirm
-   `kubectl get crd keycloaks.k8s.keycloak.org -o jsonpath='{.spec.versions[*].name}'` shows `v2beta1 v2alpha1`.
-2. Operator: `kubectl apply -n iam -f` the new `kubernetes.yml`, then `scripts/cluster/keycloak-operator-rbac.yaml`
-   (the narrowing manifest must come second; R427), then the operator liveness patch (R348) as
-   `11-keycloak.sh` does. Simplest and equivalent: rerun `scripts/cluster/11-keycloak.sh` with the new pins.
-3. From 26.7: delete the stale `Role/keycloak-operator-role` and `RoleBinding/keycloak-operator-role-binding`
-   in `iam`; `kubectl apply` never prunes them.
-4. Wait for `deployment/keycloak-operator` to be Available and read its log for 409 or CRD errors (#48030 signature).
-5. GitOps: push the chart and template changes to Gitea `narwhal-gitops`
-   (Keycloak CR `v2beta1`, init image, theme checksum) and let `narwhal-platform` sync. The image is set by the
-   operator from `RELATED_IMAGE_KEYCLOAK`; the CR sets no `spec.image`. The pod rolls once; the schema
-   migration runs at its first start (watch `kubectl -n iam logs keycloak-0 -c keycloak`).
+1. Scale the operator to 0: `kubectl -n iam scale deployment/keycloak-operator --replicas=0`.
+2. GitOps first: push the chart and template changes to Gitea `narwhal-gitops` (init image, plus the
+   `apiVersion: v2beta1` change on the first step) and let `narwhal-platform` sync. The image is set by the
+   operator from `RELATED_IMAGE_KEYCLOAK`; the CR sets no `spec.image`. Confirm the pod did not roll: the
+   `keycloak-0` pod UID and `statefulset/keycloak` `.metadata.generation` are unchanged.
+3. Bootstrap objects, from the new bundle:
+   - CRDs: Keycloak and RealmImport, plus (26.7+) KeycloakOIDCClient and KeycloakSAMLClient. Confirm
+     `kubectl get crd keycloaks.k8s.keycloak.org -o jsonpath='{.spec.versions[*].name}'` shows `v2beta1 v2alpha1`.
+   - Operator: `kubectl apply -n iam -f` the new `kubernetes.yml`, then `scripts/cluster/keycloak-operator-rbac.yaml`
+     (the narrowing manifest must come second; R427), then the operator liveness patch (R348), all as
+     `scripts/cluster/11-keycloak.sh` does. Simplest and equivalent: rerun it with the new pins. It refuses
+     (D-KC-INIT-PARITY) when the existing CR init image is not the pinned version, i.e. when step 2 was skipped.
+   - From 26.7: delete the stale `Role/keycloak-operator-role` and `RoleBinding/keycloak-operator-role-binding`
+     in `iam`; `kubectl apply` never prunes them.
+4. Scale the operator to 1: `kubectl -n iam scale deployment/keycloak-operator --replicas=1`. The pod rolls
+   once and the schema migration runs at its first start (watch `kubectl -n iam logs keycloak-0 -c keycloak`).
+   Read the operator log for 409 or CRD errors (#48030 signature). A short burst of status-patch conflict
+   lines while the old pod terminates is expected (seen once in 26.7.5, no recurrence).
+
+Recovery if the order was violated and the pod is stuck CrashLoopBackOff with `Wrong class path version`:
+delete `keycloak-0` once (`kubectl -n iam delete pod keycloak-0`) so the StatefulSet recreates it on the
+matching revision. The database is untouched in that state (no migration ran).
 
 ## 5. Gates after each step
 
@@ -128,8 +142,8 @@ Each step is one commit; stop and gate after each.
   read-only `kcadm.sh get realms/narwhal` through that path.
 - `python3 scripts/test/lib/check-keycloak-operator-rbac.py` is static; confirm live that
   `kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:iam:keycloak-operator` is `no`.
-- After 26.8.2: regenerate the Velero RBAC snapshot (`scripts/ops/gen-velero-rbac.py`) from a live
-  `kubectl api-resources` capture, because the OIDC/SAML client CRDs and the `v2beta1` preferred version are new.
+- The Velero server RBAC (`gitops/resources/velero-server-rbac.yaml`) lists the two new kinds
+  `keycloakoidcclients` and `keycloaksamlclients` in its read and write rules.
 
 ## 6. Rollback
 

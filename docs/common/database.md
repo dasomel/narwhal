@@ -15,7 +15,7 @@ Narwhal 프로젝트는 CloudNative-PG Operator를 사용하여 단일 통합 Po
 - **클러스터명**: `narwhal-db`
 - **네임스페이스**: `database`
 - **인스턴스 수**: 2개 (Primary 1개 + Replica 1개)
-- **PostgreSQL 버전**: 18.3
+- **PostgreSQL 버전**: 18.7 (`18.7-system-trixie`, digest 고정)
 - **커넥션 풀러**: PgBouncer (transaction mode)
 
 ### HA 구성

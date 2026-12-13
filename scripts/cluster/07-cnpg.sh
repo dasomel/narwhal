@@ -8,7 +8,8 @@ source /home/vagrant/scripts/common/lib-charts.sh
 source /home/vagrant/scripts/common/lib.sh
 
 CNPG_CHART_VERSION="${CNPG_CHART_VERSION:-0.30.0}"  # app: v1.31.0
-POSTGRES_VERSION="${POSTGRES_VERSION:-18}"
+# D-CNPG-OPERAND-PIN: tag@digest, same value as gitops/resources/narwhal-db.yaml and scripts/airgap/images.txt (R461)
+POSTGRES_VERSION="${POSTGRES_VERSION:-18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28}"
 
 echo "=== Installing CloudNative-PG v1.31.0 (chart: ${CNPG_CHART_VERSION}) ==="
 

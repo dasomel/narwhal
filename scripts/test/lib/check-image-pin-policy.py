@@ -30,6 +30,8 @@ F = {
     "portal": "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
     "argocd": "scripts/cluster/13-argocd.sh",
     "backup": "gitops/resources/openbao-backup.yaml",
+    "db": "gitops/resources/narwhal-db.yaml",
+    "cnpg": "scripts/cluster/07-cnpg.sh",
 }
 # Release-line tags that existed before #955. Each stays gated by its `crane digest` tsv row;
 # tightening them to patch tags + digests is a separate change (one image family per PR).
@@ -39,7 +41,6 @@ LEGACY_LINE_TAGS = {
     "mirror.gcr.io/chrislusf/seaweedfs:4.40": "SeaweedFS releases are major.minor only, so this is the full version",
     "docker.io/library/busybox:1.36": "pre-#955 release-line tag, drift still gated by its crane-digest row",
     "docker.io/library/registry:2": "pre-#955 major-line tag, drift still gated by its crane-digest row",
-    "ghcr.io/cloudnative-pg/postgresql:18": "pre-#955 major-line tag, drift still gated by its crane-digest row",
 }
 # A tag is pinned-enough only when it is a full x.y.z release (optionally v-prefixed, with a
 # suffix such as -alpine); anything else (`3.9`, `8`, `stable`, `alpine`, `lts`, `edge`,
@@ -99,6 +100,19 @@ def check(t):
         used = re.findall(r"docker\.io/valkey/valkey:[^\s\"'`]+", code)
         if not used or (d and any(r != f"docker.io/valkey/valkey:8.1.12-alpine@{d}" for r in used)):
             p.append(f"[E] {F[key]} valkey reference must be docker.io/valkey/valkey:8.1.12-alpine@<images.txt digest>, found {used}")
+    pg = [r for r in refs if r.startswith("ghcr.io/cloudnative-pg/postgresql:")]
+    m = re.fullmatch(rf"(ghcr\.io/cloudnative-pg/postgresql:18\.7-system-trixie)@({DIGEST})", pg[0]) if len(pg) == 1 else None
+    if not m:
+        p.append(f"[H] images.txt must list exactly ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:<digest>, found {pg}")
+    else:
+        row = tsv.get(m[1])
+        if not row or len(row) != 4 or row[1] != m[2] or row[3] != "manifest-pin":
+            p.append(f"[H] image-digests.tsv row {m[1]} must carry {m[2]} with source manifest-pin, found {row}")
+        if not re.search(rf"^  imageName: {re.escape(pg[0])}$", t["db"], re.M):
+            p.append("[H] narwhal-db.yaml spec.imageName must equal the images.txt postgresql operand tag@digest")
+        tail = pg[0].split("postgresql:", 1)[1]
+        if f'POSTGRES_VERSION="${{POSTGRES_VERSION:-{tail}}}"' not in t["cnpg"]:
+            p.append("[H] 07-cnpg.sh POSTGRES_VERSION default must equal the images.txt postgresql operand tag@digest")
     p += frozen_behavior(t["refresh"])
     return p
 
@@ -180,6 +194,12 @@ MUTATIONS = (
     ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nexample/app:alpine\n"),
     ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nexample/app:1.2\n"),
     ("dash", "repository: kong\n", "repository: kong-gateway\n"),
+    ("images", "postgresql:18.7-system-trixie@", "postgresql:18@"),
+    ("images", "postgresql:18.7-system-trixie@", "postgresql:18.7-system-trixie\n#"),
+    ("tsv", "postgresql:18.7-system-trixie\t", "postgresql:18\t"),
+    ("tsv", "sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28\t", "sha256:" + "0" * 64 + "\t"),
+    ("db", "  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@", "  imageName: ghcr.io/cloudnative-pg/postgresql:18@"),
+    ("cnpg", "POSTGRES_VERSION:-18.7-system-trixie@", "POSTGRES_VERSION:-18@"),
 )
 
 

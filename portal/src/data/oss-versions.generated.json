@@ -136,7 +136,7 @@
     {
       "component": "PostgreSQL",
       "section": "Database",
-      "version": "18.3",
+      "version": "18.7",
       "chartVersion": null
     },
     {

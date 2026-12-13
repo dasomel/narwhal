@@ -6,7 +6,7 @@
 # portal-pin rows are deliberately frozen to the digest consumed by narwhal-portal
 # and are skipped by the drift check, so upstream re-publishing the same tag does
 # not move the bundle. manifest-pin rows (D-955-PIN) are frozen the same way for
-# images whose deployed manifest pins `<patch tag>@<digest>` (kong, valkey): even
+# images whose deployed manifest pins `<tag>@<digest>` (kong, valkey, the CNPG postgresql operand): even
 # patch tags are rebuilt upstream, so a floating or tag-only ref made the weekly
 # gate fail repeatedly (#955). Bump a manifest-pin by editing every deployed
 # manifest, images.txt, this row, the R461 PINS and MUTATIONS literals in
@@ -71,7 +71,7 @@ ghcr.io/chaos-mesh/chaos-daemon:v2.8.3	sha256:69b1d3c09cfa58df94f5be7e498591f88f
 ghcr.io/chaos-mesh/chaos-mesh:v2.8.3	sha256:bdb31f3121a2979361c2a12cfb2a7845b7e66dc7589dcde5f9457473b50c707f	2026-09-28T12:06:18Z	crane digest
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0	sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e	2026-12-13T13:58:38Z	crane digest
 ghcr.io/cloudnative-pg/pgbouncer:1.26.1	sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b	2026-12-13T13:47:54Z	crane digest
-ghcr.io/cloudnative-pg/postgresql:18	sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533	2026-09-28T12:06:18Z	crane digest
+ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie	sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28	2026-12-13T14:07:10Z	manifest-pin
 ghcr.io/dasomel/goharbor/harbor-core:v2.15.1	sha256:6ebd8d5414882f6ed124e660ab254da0ee8a925bf54a8f21ae8c609ed11867ad	2026-09-28T12:06:18Z	crane digest
 ghcr.io/dasomel/goharbor/harbor-jobservice:v2.15.1	sha256:168e2f6d4446c804096d478348f2fc80c78b93c4d0e575a8c6e8bdfaf62fd9f9	2026-09-28T12:06:18Z	crane digest
 ghcr.io/dasomel/goharbor/harbor-portal:v2.15.1	sha256:afff28bf9cc371eea270fcb79df283e90fab93a2d31c67fa9505da88abfec20f	2026-09-28T12:06:18Z	crane digest

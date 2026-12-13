@@ -49,7 +49,7 @@ jobs:
     steps:
       - name: Harden Runner (audit)
         # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -111,7 +111,7 @@ jobs:
       # Same allowlist rationale as portal-build-check.yml: block egress before checkout so
       # a malicious install/build script cannot reach anything outside package
       # registries and GitHub itself.
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -158,7 +158,7 @@ jobs:
       run:
         working-directory: portal
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -198,7 +198,7 @@ jobs:
     steps:
       - name: Harden Runner (audit)
         # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -236,7 +236,7 @@ jobs:
     steps:
       - name: Harden Runner (audit)
         # D-RUNNER-EGRESS-PHASED (#164, R453): phase 1 audit only; phase 2 switches to block + allowed-endpoints.
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

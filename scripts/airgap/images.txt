@@ -118,7 +118,7 @@ reg.kyverno.io/kyverno/kyverno:v1.20.0
 reg.kyverno.io/kyverno/kyvernopre:v1.20.0
 reg.kyverno.io/kyverno/reports-controller:v1.20.0
 registry.k8s.io/coredns/coredns:v1.13.1
-registry.k8s.io/etcd:3.5.31-0
+registry.k8s.io/etcd:3.5.36-0
 registry.k8s.io/etcd:3.6.6-0
 registry.k8s.io/kube-apiserver:v1.35.6
 registry.k8s.io/kube-apiserver:v1.35.7

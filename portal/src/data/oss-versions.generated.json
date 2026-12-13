@@ -58,7 +58,7 @@
     {
       "component": "etcd (APISIX)",
       "section": "Networking",
-      "version": "3.5.31",
+      "version": "3.5.36",
       "chartVersion": null
     },
     {

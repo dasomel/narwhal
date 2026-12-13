@@ -5,7 +5,7 @@ Pins:
 1. gitops/charts/narwhal-platform/templates/apisix-infra.yaml:
    - Certificate/platform-system/apisix-etcd-tls (narwhal-ca-issuer, duration 8760h,
      renewBefore 720h, sync-wave -1, usages include server auth + client auth for etcd
-     v3.5.31 internal gRPC-gateway self-dial, dnsNames includes dialed service FQDN,
+     v3.5.x internal gRPC-gateway self-dial, dnsNames includes dialed service FQDN,
      ipAddresses includes 127.0.0.1 for loopback probe).
    - Certificate/platform-system/apisix-etcd-client-tls (separate client-only cert,
      narwhal-ca-issuer, duration 8760h, renewBefore 720h, sync-wave -1, client auth

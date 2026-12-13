@@ -129,7 +129,7 @@ reg.kyverno.io/kyverno/kyverno:v1.20.0	sha256:9de49c5416ea536f00a205527197ac048a
 reg.kyverno.io/kyverno/kyvernopre:v1.20.0	sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b	2026-12-13T12:53:29Z	crane digest
 reg.kyverno.io/kyverno/reports-controller:v1.20.0	sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03	2026-12-13T12:53:29Z	crane digest
 registry.k8s.io/coredns/coredns:v1.13.1	sha256:9b9128672209474da07c91439bf15ed704ae05ad918dd6454e5b6ae14e35fee6	2026-09-28T12:06:18Z	crane digest
-registry.k8s.io/etcd:3.5.31-0	sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39	2026-09-28T12:06:18Z	crane digest
+registry.k8s.io/etcd:3.5.36-0	sha256:134632eca07999d6e642a3ef115ccc253c34d9d93be04f85be074f72aa8ac406	2026-12-14T00:00:00Z	crane digest
 registry.k8s.io/etcd:3.6.6-0	sha256:60a30b5d81b2217555e2cfb9537f655b7ba97220b99c39ee2e162a7127225890	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/kube-apiserver:v1.35.6	sha256:5bb9700f458af4d1cea5f7bbd080f2c66140fb000d9840a436569f16978489d8	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/kube-apiserver:v1.35.7	sha256:ff4a56901bb9a71c450e2adfb1a439d3543a76aa4877225039330479ac596146	2026-09-28T12:06:18Z	crane digest

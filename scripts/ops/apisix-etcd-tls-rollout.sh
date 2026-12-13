@@ -7,13 +7,13 @@
 # Ownership & runtime facts (verified read-only against live cluster & image config 2026-11-24):
 #   - ArgoCD App devtools/narwhal-platform (git path charts/narwhal-platform)
 #       -> Deployment/platform-system/apisix-etcd (container: etcd,
-#          registry.k8s.io/etcd:3.5.31-0 — distroless, verified via crane config/export:
+#          registry.k8s.io/etcd:3.5.36-0 — distroless, verified via crane config/export:
 #          /usr/local/bin/{etcd,etcdctl,etcdutl} ONLY; NO /bin/sh, cat, wc, stat, tar, sha256sum)
 #       -> Certificate/platform-system/apisix-etcd-tls & apisix-etcd-client-tls
 #   - ArgoCD App devtools/idp-apps (git path charts/narwhal-apps)
-#       -> Application/devtools/apisix (Helm chart apisix 2.13.0)
+#       -> Application/devtools/apisix (Helm chart apisix 3.1.0)
 #       -> Deployment/platform-system/apisix (container: apisix,
-#          apache/apisix:3.15.0-ubuntu — has resty + /usr/local/apisix/deps/share/lua/5.1/resty/http.lua,
+#          apache/apisix:3.21.0-ubuntu — has resty + /usr/local/apisix/deps/share/lua/5.1/resty/http.lua,
 #          openssl, cat, ls, grep, sha256sum; NO curl/wget/python3)
 #
 # Usage:
@@ -809,7 +809,7 @@ wait_rollout_settled() {
   die "Deployment/${NS_PLATFORM}/${deploy} did not settle (last: gen=${gen} obs=${obs} rep=${rep} upd=${upd} rdy=${rdy} avail=${avail})"
 }
 
-# Helper: run OpenResty resty.http inside container 'apisix' (apache/apisix:3.15.0-ubuntu
+# Helper: run OpenResty resty.http inside container 'apisix' (apache/apisix:3.21.0-ubuntu
 # has /usr/bin/resty + /usr/local/apisix/deps/share/lua/5.1/resty/http.lua, NOT curl).
 apisix_resty_etcd_request() {
   local apisix_pod="$1" mode="$2"
@@ -1488,9 +1488,9 @@ print(h, k, s)
 ')
   log "PASS: in-PVC snapshot verified (${ETCD_SNAPSHOT_IN_POD}: hash=${snap_hash} keys=${total_keys} db_totalSize=${total_size} bytes)"
 
-  # 3. Single-artifact stream-out check (ONLY if container has 'cat'; live registry.k8s.io/etcd:3.5.31-0
+  # 3. Single-artifact stream-out check (ONLY if container has 'cat'; live registry.k8s.io/etcd:3.5.36-0
   #    verified via crane config/export contains ONLY /usr/local/bin/{etcd,etcdctl,etcdutl} — no cat,
-  #    wc, stat, tar, or sha256sum). Per etcd v3.5.31 etcdutl/snapshot/v3_snapshot.go, a saved snapshot
+  #    wc, stat, tar, or sha256sum). Per etcd v3.5 etcdutl/snapshot/v3_snapshot.go, a saved snapshot
   #    file appends a 32-byte SHA-256 trailer after the bbolt DB (file_size = totalSize + 32), so we
   #    NEVER equate local file byte length with DB totalSize.
   local local_snap="${STATE_DIR}/apisix-etcd-pre-tls-backup.db"
@@ -1557,7 +1557,7 @@ print(h, k, s)
     log "SECURITY NOTICE: ${local_snap} (mode 0600) contains the APISIX wildcard TLS private key and route secrets; store encrypted/restricted and securely remove it once migration is verified."
   else
     rm -f "${local_snap_tmp}" "${local_snap}"
-    log "INFO: container '${ETCD_CONTAINER}' lacks 'cat' (distroless registry.k8s.io/etcd:3.5.31-0 contains only etcd/etcdctl/etcdutl); single verified snapshot remains on persistent nfs-csi PVC at ${ETCD_SNAPSHOT_IN_POD}"
+    log "INFO: container '${ETCD_CONTAINER}' lacks 'cat' (distroless registry.k8s.io/etcd:3.5.36-0 contains only etcd/etcdctl/etcdutl); single verified snapshot remains on persistent nfs-csi PVC at ${ETCD_SNAPSHOT_IN_POD}"
     log "SECURITY NOTICE: in-PVC snapshot ${ETCD_SNAPSHOT_IN_POD} contains the APISIX wildcard TLS private key; restrict PVC access and overwrite/clean up when no longer needed."
   fi
 

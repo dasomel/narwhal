@@ -65,7 +65,7 @@ spec:
           # images were not in the list; decision: add exact repo entries for kube-vip and istio
           # install-cni (same control-plane/mesh class as listed ones; does not change hashed mounts).
           # Intentionally NOT excluded: registry.k8s.io/etcd (shared with platform-system/apisix-etcd
-          # 3.5.31-0), docker.io/alpine/k8s (ghost-pod-reaper CronJob stays scanned; child Jobs
+          # 3.5.36-0), docker.io/alpine/k8s (ghost-pod-reaper CronJob stays scanned; child Jobs
           # skipped by label), and docker.io/istio/proxyv2 (app waypoints stay scanned).
           # Cost: no Trivy CVE scan Jobs for these exact system image repos (if a tenant ever
           # deploys one of these exact repos it would also skip CVE scanning).

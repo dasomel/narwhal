@@ -1,0 +1,144 @@
+# Runbook: Keycloak 26.5.7 to 26.8.2 live upgrade (local single-node cluster)
+
+Status: static changes only. Nothing below has been run against a cluster. Run it only with the
+cluster owner's approval (`AGENTS.md` Boundaries), one step at a time, and record the result of each
+gate before the next step.
+
+## 1. What changes
+
+| Item | 26.5.7 | 26.6.4 | 26.7.5 | 26.8.2 |
+|---|---|---|---|---|
+| Keycloak CRD versions | `v2alpha1` (stored) | `v2beta1` stored, `v2alpha1` served and deprecated | same | same |
+| Operator CRDs | Keycloak, RealmImport | same | plus KeycloakOIDCClient, KeycloakSAMLClient | same |
+| Operator RBAC | `keycloak-operator-role` holds Secrets | same | Role removed; Secrets/ConfigMaps/Pods in `keycloakcontroller-cluster-role` | same as 26.7 |
+| DB schema | | `OFFLINE_CLIENT_SESSION` indexes and `REALM_ID` backfill (downtime) | `displayName` search, parameterized scopes migrated | offline session index rebuild, login failures stored in DB |
+
+Sources: upgrade guide pages `changes-26_6_0` through `changes-26_8_1` in `docs/documentation/upgrading/topics/changes/`
+of `github.com/keycloak/keycloak` at tag 26.8.2, and the `kubernetes/` manifests of `keycloak-k8s-resources`.
+
+### keycloak/keycloak#48030
+
+The regression: from 26.6.0 the operator creates resources with `v2beta1` owner references while
+existing ones carry `v2alpha1`, so every PATCH returns 409 and the instance cannot be updated.
+Fix: PR #48213 (closes #48030), merged to `main` 2026-04-20, backported as commit `d049675a` (#48281)
+and contained in the 26.6.2 tag and everything after it; 26.6.0 and 26.6.1 are affected. Narwhal
+jumps straight to 26.6.4, so the fix is present. If a stuck reconcile still appears, the issue
+thread's workaround is to rewrite the five owner references (`service/keycloak-service`,
+`service/keycloak-discovery`, `secret/keycloak-initial-admin`, `networkpolicy/keycloak-network-policy`,
+`statefulset/keycloak`) to `k8s.keycloak.org/v2beta1`.
+
+### CR migration v2alpha1 to v2beta1
+
+The 26.6+ CRD has identical schemas for both versions and no conversion webhook, so the migration is
+an `apiVersion` change only. Done in `gitops/charts/narwhal-platform/templates/keycloak-cr.yaml` and in
+the bootstrap heredoc of `scripts/cluster/11-keycloak.sh`. Applying the new CRD makes `v2beta1` the
+storage version; the stored object keeps its old encoding until it is rewritten, and
+`status.storedVersions` lists both. Do not remove `v2alpha1` from `storedVersions` in this change.
+Velero backups taken earlier contain `v2alpha1` objects, which the new CRD still serves.
+
+### Other upgrade-guide items checked
+
+- 26.6.2 introspection audience check and UserInfo rejecting lightweight tokens: no Narwhal client
+  uses lightweight access tokens or token introspection (grep of `scripts/cluster`).
+- 26.6 truststore auto-discovery, zero-downtime rolling updates: no custom truststore, one instance.
+- 26.7 FreeMarker 2.3.32 defaults and login theme changes: the Narwhal theme overrides only
+  `info.ftl` (plain constructs, no `?api`) plus CSS/JS. Rendering against 26.8.2 is untested.
+- 26.8 login-failure storage in the database, client secret rotation and SCIM defaults, the
+  `stateless` cluster-name rule (feature not enabled), the OIDC client Secret label (no
+  KeycloakOIDCClient CRs): no config change needed.
+- Kubernetes support: upstream `docs/guides/server/supported-configurations.adoc` (26.8.2) lists
+  OpenShift 4.18-4.21 (Kubernetes API 1.31-1.34) and treats other distributions as best effort; the
+  operator CI (`.github/workflows/operator-ci.yml`, 26.6.4 / 26.7.5 / 26.8.2) tests Kubernetes v1.35.0.
+  No statement covers 1.36 or 1.37, so those stay untested.
+
+## 2. Ownership
+
+| Object | Owner | Applied by |
+|---|---|---|
+| Keycloak CRDs, operator Deployment, operator RBAC | bootstrap | `scripts/cluster/11-keycloak.sh` (manifests from the airgap bundle) |
+| Keycloak CR, theme ConfigMap | GitOps | Gitea chart `narwhal-platform`, Argo CD |
+| Realm, clients, mappers | scripts | `11-1`, `11-2`, `11-3`, `13-2` through kcadm |
+
+Argo CD does not own the operator or CRDs, so a Gitea push alone does not upgrade the operator.
+
+## 3. Before you start
+
+1. Back up the database first. Keycloak state lives only in the `keycloak` database of CNPG `narwhal-db`
+   (namespace `database`). The schema migration is one-way; a rollback of the image does not undo it.
+
+   ```bash
+   kubectl --context narwhal -n database apply -f - <<'EOF'
+   apiVersion: postgresql.cnpg.io/v1
+   kind: Backup
+   metadata:
+     name: keycloak-pre-26-8
+   spec:
+     cluster:
+       name: narwhal-db
+   EOF
+   kubectl --context narwhal -n database wait backups.postgresql.cnpg.io/keycloak-pre-26-8 \
+     --for=jsonpath='{.status.phase}'=completed --timeout=15m
+   ```
+
+   Also take a logical dump of the one database, kept outside the cluster:
+
+   ```bash
+   P=$(kubectl --context narwhal -n database get pod -l cnpg.io/cluster=narwhal-db,role=primary -o name | head -1)
+   kubectl --context narwhal -n database exec "${P}" -- pg_dump -U postgres -Fc keycloak > keycloak-pre-26-8.dump
+   ```
+
+   Use `backups.postgresql.cnpg.io`, never the bare `backup` resource name.
+2. Record the running versions and the realm baseline:
+   `kubectl -n iam get keycloak keycloak -o jsonpath='{.status.image}'`, the operator image, and
+   `bash scripts/test/test-sso.sh` output (or the sections that apply) as the pre-upgrade baseline.
+3. Check `OFFLINE_CLIENT_SESSION` row count. Above 300000 rows 26.6 skips the new indexes during migration
+   and logs the SQL; below that the migration runs inline. The 26.6 `REALM_ID` backfill needs downtime and
+   must not run next to an old Keycloak, which is satisfied by the single-instance StatefulSet.
+4. Mirror the new images (`quay.io/keycloak/keycloak` and `keycloak-operator` for the step's version) to the
+   airgap registry by the digests in `scripts/airgap/lib/image-digests.tsv` and refresh the manifest bundle.
+
+## 4. Order, per minor step (26.6.4, then 26.7.5, then 26.8.2)
+
+Each step is one commit; stop and gate after each.
+
+1. CRDs first, from the new bundle: Keycloak and RealmImport, plus (26.7+) KeycloakOIDCClient and
+   KeycloakSAMLClient. `kubectl apply` the CRDs only; confirm
+   `kubectl get crd keycloaks.k8s.keycloak.org -o jsonpath='{.spec.versions[*].name}'` shows `v2beta1 v2alpha1`.
+2. Operator: `kubectl apply -n iam -f` the new `kubernetes.yml`, then `scripts/cluster/keycloak-operator-rbac.yaml`
+   (the narrowing manifest must come second; R427), then the operator liveness patch (R348) as
+   `11-keycloak.sh` does. Simplest and equivalent: rerun `scripts/cluster/11-keycloak.sh` with the new pins.
+3. From 26.7: delete the stale `Role/keycloak-operator-role` and `RoleBinding/keycloak-operator-role-binding`
+   in `iam`; `kubectl apply` never prunes them.
+4. Wait for `deployment/keycloak-operator` to be Available and read its log for 409 or CRD errors (#48030 signature).
+5. GitOps: push the chart and template changes to Gitea `narwhal-gitops`
+   (Keycloak CR `v2beta1`, init image, theme checksum) and let `narwhal-platform` sync. The image is set by the
+   operator from `RELATED_IMAGE_KEYCLOAK`; the CR sets no `spec.image`. The pod rolls once; the schema
+   migration runs at its first start (watch `kubectl -n iam logs keycloak-0 -c keycloak`).
+
+## 5. Gates after each step
+
+- `kubectl -n iam get keycloak keycloak` reports Ready, `statefulset/keycloak` 1/1, `keycloak-initial-admin`
+  and `keycloak-service` still owned by the CR.
+- Issuer and discovery: `https://keycloak.<domain>/realms/narwhal/.well-known/openid-configuration` returns
+  the expected `issuer` (no `:9443`), `/health/ready` on 9000 is 200.
+- Realm and SSO: `bash scripts/test/test-sso.sh` (realm `narwhal`, clients for kube-apiserver, Argo CD,
+  Grafana, Portal), a real browser login to Portal and to the apiserver `kubectl oidc-login` path,
+  the Narwhal login theme rendering (light and dark) and the logout-success redirect page.
+- kcadm: `13-2` and the `11-x` config scripts exec into the pod with the stdin password form; run a
+  read-only `kcadm.sh get realms/narwhal` through that path.
+- `python3 scripts/test/lib/check-keycloak-operator-rbac.py` is static; confirm live that
+  `kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:iam:keycloak-operator` is `no`.
+- After 26.8.2: regenerate the Velero RBAC snapshot (`scripts/ops/gen-velero-rbac.py`) from a live
+  `kubectl api-resources` capture, because the OIDC/SAML client CRDs and the `v2beta1` preferred version are new.
+
+## 6. Rollback
+
+- Before the pod rolls (CRD and operator steps only): revert the Gitea push and re-apply the previous
+  operator manifest. Keep the 26.6 CRDs once applied: they serve both versions, and the 26.5.7 CRD serves only
+  `v2alpha1`, so going back past 26.6 is untested and not planned.
+- After the schema migration has run: restore, do not downgrade the image. Scale the operator to 0, delete the
+  Keycloak CR (the database is external, so state is not lost with it), restore the `keycloak` database from
+  the CNPG backup (`Cluster.spec.bootstrap.recovery` into a new cluster, or `pg_restore -c` of the dump into the
+  existing database) and reinstall the previous operator and CR.
+- Each step's pod is stateless, so a failed rollout that did not reach the migration is undone by reverting the
+  chart commit and the operator manifest.

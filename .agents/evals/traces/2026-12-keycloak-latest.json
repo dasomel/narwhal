@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-keycloak-26-8-2-upgrade-20261214",
+  "task": "Upgrade Keycloak and Keycloak Operator 26.5.7 -> 26.8.2 in three minor steps (26.6.4, 26.7.5, 26.8.2), lift the 26.6 cap (keycloak/keycloak#48030), migrate the Keycloak CR to v2beta1 and narrow the 26.7 operator RBAC, as part of bringing every Narwhal OSS component to its latest version (Refs #26). Scope: static only, live trial pending.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-keycloak-latest.json",
+      "VERSIONS.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Three commits (26.6.4, 26.7.5, 26.8.2): pins, CR apiVersion v2alpha1 -> v2beta1, operator RBAC narrowing for the 26.7 manifest layout, two new operator CRDs in bootstrap/airgap/license policy, digests and checksums, portal catalog (cap removed) and fixtures, docs and an upgrade runbook. Left untouched: the live cluster, the captured Velero api-resources snapshot, realm/client/theme content, lessons-log and CHANGELOG history."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "keycloak/keycloak#48030 is closed by PR #48213 (merged 2026-04-20) and backported as d049675a in the 26.6.2 tag; 26.6.0/26.6.1 are affected, 26.6.4 is not. CRD 26.6+ serves v2beta1 (storage) and v2alpha1 with identical schemas and no conversion webhook. Upstream states no Kubernetes 1.36/1.37 support; operator CI uses v1.35.0 (read from operator-ci.yml at 26.6.4, 26.7.5, 26.8.2)."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "With the portal live-facts fixture (status.test.ts) left at the old Keycloak 26.5.7 while VERSIONS.md declares 26.8.2, the test 'reproduces all live facts truthfully: no false drift, real running versions, sibling CVEs, explicit reasons' fails (AssertionError: expected [ ...3 items ] to deeply equal []); measured by running vitest on origin/main's copy of the file against this branch."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "Updated the status.test.ts live-facts fixture (Keycloak and operator images, Trivy rows) and version.test.ts image refs to 26.8.2 as the target running version. No assertion was changed or weakened. The fixture models the intended post-upgrade state, not a measured live cluster."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the final tree (no cluster).",
+      "evidence": [
+        "test:make validate -> rc=0",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc=0",
+        "test:check-compatibility-matrix.py, check-compatibility-pins.py, check-portal-oss-updates-truth.py (each --mutation-verify) -> rc=0",
+        "test:check-license-policy.py, check-chart-upstream-sources.py, analyze-upgrade-impact.py --mutation-verify, gen-oss-versions.mjs --check -> rc=0",
+        "test:python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:every scripts/test/lib check mentioning keycloak with --mutation-verify -> rc=0 except check-kisa-node-trust-psa-rbac (timeout under host load, see e4) and test-k8s-upgrade-behavior (timeout, issuer URL fixture only, unrelated to the change)",
+        "test:pnpm test (portal) -> 239 files, 4199 passed, 1 todo, rc=0; pnpm typecheck -> rc=0"
+      ]
+    },
+    {
+      "id": "e3b",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "portal status.test.ts after the fixture update, then the full portal suite once.",
+      "evidence": [
+        "test:pnpm exec vitest run src/lib/oss-updates/status.test.ts -> 28 passed",
+        "test:pnpm test (portal) -> 239 files, 4199 passed, 1 todo, rc=0",
+        "test:pnpm typecheck -> rc=0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "check-kisa-node-trust-psa-rbac.py re-run alone after a 300 s timeout in the batch run caused by shared-host load.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-kisa-node-trust-psa-rbac.py -> rc=0 in 43 s",
+        "test:python3 scripts/test/lib/check-kisa-node-trust-psa-rbac.py --mutation-verify, no timeout -> rc=0 (32 mutations rejected; slow under host load)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static change set for Keycloak 26.8.2 complete and statically verified (e3, e4). NOT verified: any live run (CRD/operator order, schema migration on narwhal-db, realm/SSO login, theme rendering against 26.8.2, kcadm scripts), Kubernetes 1.36/1.37, and the regenerated Velero RBAC snapshot. Live trial pending; the procedure is in docs/runbooks/keycloak-upgrade-26-8.md."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the static-only lane scope; live trial pending."
+    }
+  ]
+}

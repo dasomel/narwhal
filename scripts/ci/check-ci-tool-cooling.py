@@ -30,7 +30,12 @@ PIP_REQUIREMENTS = ".github/requirements/research-evidence.txt"
 
 # D1: Delta-only cooling exceptions keyed by (ecosystem, package_name, version).
 # Cost: bypasses cooling for that single version; escape: delete entry once matured.
-COOLING_EXCEPTIONS: dict[tuple[str, str, str], str] = {}
+COOLING_EXCEPTIONS: dict[tuple[str, str, str], str] = {
+  ("github-release", "helm/helm", "v4.3.3"): (
+    "owner decision 2026-12-13: no cooling window applies to OSS upgrades; "
+    "v4.3.3 is a security release fixing 7 GHSAs"
+  ),
+}
 
 # D-BINARY-TABLE (#164): the only place a pinned CI binary is mapped to its upstream
 # GitHub repo. Release tag == the *_VERSION value, which must fullmatch tag_re (no

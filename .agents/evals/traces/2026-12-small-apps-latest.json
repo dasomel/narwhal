@@ -7,14 +7,15 @@
     "paths": [
       ".agents/evals/traces/2026-12-small-apps-latest.json",
       ".github/workflows/lint.yml",
-      "README.md",
       "README-ko.md",
+      "README.md",
       "VERSIONS.md",
       "configs/**",
       "docs/**",
       "gitops/**",
       "portal/**",
       "scripts/airgap/**",
+      "scripts/ci/**",
       "scripts/cluster/**",
       "scripts/common/**",
       "scripts/test/**"
@@ -24,7 +25,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Five version bumps, one commit each, across pins, VERSIONS.md, airgap images/digests/binary checksums, compatibility matrix, portal oss-versions data and the status.test.ts live-facts fixture, and the static checks that hard-code versions. Left untouched: the live cluster, other components, the kubernetes-dashboard vendored metrics-server subchart, and the R445 cooling-gate allowlist. Scope is static only: the live trial on the single-node cluster is pending and not claimed."
+      "summary": "Five version bumps, one commit each, across pins, VERSIONS.md, airgap images/digests/binary checksums, compatibility matrix, portal oss-versions data and the status.test.ts live-facts fixture, and the static checks that hard-code versions, plus one narrow COOLING_EXCEPTIONS entry for helm v4.3.3 in scripts/ci/check-ci-tool-cooling.py. Left untouched: other components, the kubernetes-dashboard vendored metrics-server subchart, and the cooling gate for every other tool. A live trial on the local single-node cluster (k8s v1.35.7) was run on 2026-12-14 (e5l)."
     },
     {
       "id": "e2",
@@ -34,7 +35,7 @@
     {
       "id": "e3",
       "type": "observation",
-      "summary": "scripts/ci/check-ci-tool-cooling.py (R445) rejects Helm v4.3.3 until 2026-12-14T22:37Z (7 days after the 2026-12-06 release); no exception was added to COOLING_EXCEPTIONS, so the pull request gate is expected to pass only after that time."
+      "summary": "scripts/ci/check-ci-tool-cooling.py (R445) rejected Helm v4.3.3 as 6 days old (released 2026-12-06). The owner decided on 2026-12-13 that no cooling window applies to OSS upgrades, and v4.3.3 is a security release fixing 7 GHSAs, so a per-version COOLING_EXCEPTIONS entry for (github-release, helm/helm, v4.3.3) was added with that reason. The gate is unchanged for every other tool and the asset digest check still runs."
     },
     {
       "id": "e3r",
@@ -58,7 +59,8 @@
         "test:check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py -> rc=0 each",
         "test:analyze-upgrade-impact.py --mutation-verify -> rc=0; python3 -m pytest scripts/airgap/tests -> rc=0",
         "test:41 checks under scripts/test/lib and scripts/ci that grep seaweedfs, nfs-quota, metrics-server, skopeo, trivy-db-refresh or helm pins -> all rc=0 (check-trivy-db-auto-refresh.py --mutation-verify: 46 mutations rejected)",
-        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0; node portal/scripts/gen-oss-versions.mjs --check -> rc=0"
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0; node portal/scripts/gen-oss-versions.mjs --check -> rc=0",
+        "test:python3 scripts/ci/check-ci-tool-cooling.py --base origin/main -> rc=0 with the helm v4.3.3 exemption; check-ci-tool-cooling-policy.py --mutation-verify -> rc=0 (54 mutations rejected)"
       ]
     },
     {
@@ -72,20 +74,38 @@
       ]
     },
     {
+      "id": "e5l",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14.",
+      "evidence": [
+        "test:SeaweedFS: chart 4.57.0 published to in-cluster Gitea and the seaweedfs.yaml version pushed; Argo synced in about 1.5 min; filer, master, s3 and volume run chrislusf/seaweedfs:4.57, 1/1 Running, 0 restarts; the s3 pod uses 31Mi and loki-0 is Running",
+        "test:skopeo: trivy-db-refresh.yaml pushed and the CronJob pins v1.25.1@sha256:c5902f01...; a manual job created from the CronJob ran on v1.25.1 and completed, trivy-db and trivy-java-db both reported skipped-current",
+        "test:metrics-server: kubectl set image to v0.9.1, rollout succeeded, apiservice v1beta1.metrics.k8s.io Available=True, kubectl top node and kubectl top pod work",
+        "test:nfs-quota-agent: helm upgrade from the macOS host using the chart from archive commit 0b136533 (sha256 268c86c9..., chart 0.6.0) with the live values plus image.tag=v0.6.0 -> rev 2, the DaemonSet pod is Running on v0.6.0 with 0 restarts and no error or panic lines in its logs",
+        "test:Helm v4.3.3 is client-side only and was not live-tested against the cluster"
+      ]
+    },
+    {
+      "id": "e5o",
+      "type": "observation",
+      "summary": "An earlier trivy-db-refresh job created seconds before the Argo sync still ran on skopeo v1.22.2 and reported trivy-db promoted. It was not a v1.25.1 test; the v1.25.1 result is the later manual job in e5l."
+    },
+    {
       "id": "e6",
       "type": "limitation",
-      "summary": "Not verified: any live behaviour. The nfs-quota-agent v0.6.0 rollout on the NFS node, the metrics-server v0.9.1 APIService and the 04-addons.sh patch against the new manifest, the SeaweedFS 4.57 volume server on the labelled worker, the skopeo v1.25.1 CronJob run against Harbor, the offline helm template of the full chart set under Helm v4.3.3, and Kubernetes 1.36/1.37 for every component (upstream states no 1.36/1.37 matrix except Helm n-3 policy and metrics-server 0.9.x 1.34+). Live trial pending."
+      "summary": "Not verified: SeaweedFS S3 put/get round-trip, Helm template diff of all GitOps charts with Helm v4.3.3, the airgap bundle rebuild, full make test, and Kubernetes 1.36/1.37 for every component (upstream states no 1.36/1.37 matrix except Helm n-3 policy and metrics-server 0.9.x 1.34+)."
     },
     {
       "id": "e7",
       "type": "completion_claim",
-      "summary": "The five static version bumps are consistent across pins, digests, checksums, docs, portal data and fixtures, and the targeted static checks and the portal suite pass (e4, e5). Live trial pending; the skopeo target is v1.25.1 (e2) and the CI Helm pin waits for the cooling window (e3)."
+      "summary": "The five version bumps are consistent across pins, digests, checksums, docs, portal data and fixtures, the targeted static checks and the portal suite pass (e4, e5), and the live trial on the single-node cluster passed for SeaweedFS, skopeo, metrics-server and nfs-quota-agent (e5l). Helm v4.3.3 is client-side only. The skopeo target is v1.25.1 (e2) and the helm cooling exception is recorded in e3."
     },
     {
       "id": "e8",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the static scope only; live trial on the single-node cluster pending."
+      "summary": "Complete: static scope and the live trial on the single-node cluster passed; the items in e6 are not verified."
     }
   ]
 }

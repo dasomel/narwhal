@@ -955,7 +955,7 @@ python3 scripts/ops/render-cis-benchmark.py --check-nodes /tmp/cis-nodes.json --
 
 D7 (retention): the CIS Application has `automated.prune: false`. Every generated
 object carries `argocd.argoproj.io/sync-options: Prune=false,Delete=false`, matching
-the existing OpenBao backup PVC syntax for the pinned ArgoCD v3.5.12
+the existing OpenBao backup PVC syntax for the pinned ArgoCD v3.6.6
 (`scripts/cluster/13-argocd.sh`). Thus inventory shrinkage and Application deletion
 retain node objects and records. This does not prevent an explicit Kubernetes delete.
 Cost: removed-node objects remain until manual cleanup. After removing the node,

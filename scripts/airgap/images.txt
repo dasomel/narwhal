@@ -69,7 +69,7 @@ ghcr.io/dasomel/goharbor/redis-photon:v2.15.1
 ghcr.io/dasomel/goharbor/registry-photon:v2.15.1
 ghcr.io/dasomel/narwhal-portal:1.1.43
 ghcr.io/dasomel/nfs-quota-agent:v0.5.0
-ghcr.io/dexidp/dex:v2.45.1
+ghcr.io/dexidp/dex:v2.46.0
 ghcr.io/grafana/alloy-operator:1.10.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
 ghcr.io/kube-vip/kube-vip:v1.1.2
@@ -79,7 +79,7 @@ mirror.gcr.io/aquasec/trivy:0.76.1
 mirror.gcr.io/chrislusf/seaweedfs:4.40
 mirror.gcr.io/curlimages/curl:8.21.0
 # (public.ecr.aws/docker/library/redis intentionally absent — see EXCLUDED at the top)
-quay.io/argoproj/argocd:v3.5.12
+quay.io/argoproj/argocd:v3.6.6
 quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496
 quay.io/cilium/cilium:v1.19.4
 quay.io/cilium/hubble-relay:v1.19.4

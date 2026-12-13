@@ -256,7 +256,7 @@
     {
       "component": "ArgoCD",
       "section": "Git / GitOps",
-      "version": "3.5.12",
+      "version": "3.6.6",
       "chartVersion": null
     },
     {

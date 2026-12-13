@@ -33,7 +33,7 @@ source /home/vagrant/scripts/common/lib.sh
 # shellcheck source=/dev/null
 source /home/vagrant/scripts/common/lib-charts.sh
 
-ARGOCD_VERSION="${ARGOCD_VERSION:-v3.5.12}"
+ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.6}"
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 
 # D-authmig: Keycloak OIDC (Authentik removed)

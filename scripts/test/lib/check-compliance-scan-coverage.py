@@ -136,7 +136,7 @@ EXPECTED_SYSTEM_IMAGES = (
     "registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0",
     "registry.k8s.io/sig-storage/livenessprobe:v2.19.0",
     "registry.k8s.io/sig-storage/nfsplugin:v4.13.6",
-    "ghcr.io/kube-vip/kube-vip:v1.1.2",
+    "ghcr.io/kube-vip/kube-vip:v1.3.2",
     "quay.io/cilium/cilium:v1.20.5",
     "quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359",
     "quay.io/cilium/hubble-relay:v1.20.5",

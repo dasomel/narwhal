@@ -786,7 +786,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedkubeVipHost",
-      "owner": "kube-vip v1.1.2 (scripts/cluster/00-kube-vip.sh)",
+      "owner": "kube-vip v1.3.2 (scripts/cluster/00-kube-vip.sh)",
       "reviewedAt": "2026-11-26"
     },
     {

@@ -89,7 +89,7 @@ ghcr.io/dexidp/dex:v2.46.0	sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f084
 ghcr.io/grafana/alloy-operator:1.10.0	sha256:6ee05ccf3b25850aed95392b4d12e8ae80dd76e235d31fd525639a3356ad8b13	2026-09-28T12:06:18Z	crane digest
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3	sha256:8ce13c365c8e9ced0aad5ef350a53c50b7ca5817f99d856b9eec895db1056728	2026-09-28T12:06:18Z	crane digest
-ghcr.io/kube-vip/kube-vip:v1.1.2	sha256:840305b94ef2a89abb3b7fd2b09edfbde690d90052020da4dff90679fe892da2	2026-09-28T12:06:18Z	crane digest
+ghcr.io/kube-vip/kube-vip:v1.3.2	sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade	2026-12-13T16:25:13Z	crane digest
 ghcr.io/kyverno/readiness-checker:v1.18.1	sha256:455400758235cf448dd9be3374ecb9e8bf543ee0c39adc880d25ed28cc7eb69d	2026-09-28T12:06:18Z	crane digest
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16	sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6	2026-11-26T05:11:22Z	crane digest
 kong:3.9.5	sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e	2026-12-07T16:36:16Z	manifest-pin

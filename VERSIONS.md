@@ -32,7 +32,7 @@ Components and versions used in this project.
 | Gateway API CRDs | v1.6.3 (standard) | Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe) |
 | Hubble | v1.20.5 | Cilium observability (UI + Relay) |
 | Hubble CLI | v1.20.5 | Hubble command-line tool |
-| kube-vip | v1.1.2 | Control plane VIP (ARP, leader election) (avoid v1.2.0 — iptables egress SNAT removed) |
+| kube-vip | v1.3.2 | Control plane VIP (ARP, leader election; svc_enable=false so v1.2+ removal of external iptables egress SNAT for LoadBalancer Services does not apply) |
 
 ## Service Mesh
 

@@ -180,7 +180,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
       "kube-system",
       "kube-vip-narwhal-master-1",
       { "k8s-app": "kube-vip" },
-      [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.1.2"]],
+      [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.3.2"]],
       [],
       {
         nodeName: "narwhal-master-1",
@@ -363,7 +363,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       cveReason: "no-scan-for-running",
     })
     expect(byName.get("kube-vip")).toMatchObject({
-      running: { version: "1.1.2", rawTag: "v1.1.2", source: "pod/kube-system/kube-vip-narwhal-master-1 (kube-vip)", reason: null },
+      running: { version: "1.3.2", rawTag: "v1.3.2", source: "pod/kube-system/kube-vip-narwhal-master-1 (kube-vip)", reason: null },
       drift: "in-sync",
       cveReason: "no-scan-for-running",
     })
@@ -587,9 +587,9 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(res.rows.find((r) => r.component === "kube-vip")).toMatchObject({
       running: {
         version: null,
-        imageTags: ["1.1.2", "1.1.1"],
+        imageTags: ["1.3.2", "1.1.1"],
         reason: "rollout-mixed",
-        reasonDetail: "1.1.2, 1.1.1",
+        reasonDetail: "1.3.2, 1.1.1",
       },
       drift: "drift",
       driftReason: "rollout-mixed",
@@ -762,7 +762,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
         // Unowned pod carrying { app: "falco" }
         pod("security-system", "falco-stray-pod", { app: "falco" }, [["falco", "docker.io/falcosecurity/falco:0.45.1"]]),
         // Non-mirror pod pretending to be kube-vip
-        pod("kube-system", "kube-vip-spoof", { "k8s-app": "kube-vip" }, [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.1.2"]]),
+        pod("kube-system", "kube-vip-spoof", { "k8s-app": "kube-vip" }, [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.3.2"]]),
       ],
     }
     getOssClusterInventory.mockResolvedValue(inv)

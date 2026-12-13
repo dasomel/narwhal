@@ -1108,12 +1108,12 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const inv = emptyUnavailableInventory()
     inv.gatewayApiCrdAnnotations = {
       status: "ok",
-      data: { "gateway.networking.k8s.io/bundle-version": "v1.5.1" },
+      data: { "gateway.networking.k8s.io/bundle-version": "v1.6.3" },
     }
     getOssClusterInventory.mockResolvedValue(inv)
     const res = await getOssUpdateStatus(NOW)
     expect(res.rows.find((r) => r.component === "Gateway API CRDs")).toMatchObject({
-      running: { version: "1.5.1", rawTag: "v1.5.1", reason: null },
+      running: { version: "1.6.3", rawTag: "v1.6.3", reason: null },
       drift: "in-sync",
       cveReason: "not-applicable",
     })

@@ -41,7 +41,7 @@ export COPYFILE_DISABLE=1
 
 # Versions must track the scripts that consume them. Kept here rather than sourced from
 # those scripts because they are spread across four files and several are literals.
-HELM_VERSION="${HELM_VERSION:-v4.2.1}"
+HELM_VERSION="${HELM_VERSION:-v4.3.3}"
 CILIUM_CLI_VERSION="${CILIUM_CLI_VERSION:-v0.20.3}"
 HUBBLE_CLI_VERSION="${HUBBLE_CLI_VERSION:-v1.20.5}"
 YQ_VERSION="${YQ_VERSION:-v4.44.6}"

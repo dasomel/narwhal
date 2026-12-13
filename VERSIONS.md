@@ -136,7 +136,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Helm | v4.2.1 | Package manager |
+| Helm | v4.3.3 | Package manager |
 | metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics |
 
 ## Utilities

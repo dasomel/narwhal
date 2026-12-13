@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-apisix-latest-20261214",
+  "task": "Upgrade the APISIX gateway stack on branch chore/apisix-latest: APISIX 3.15.0 -> 3.21.0 (chart 2.13.0 -> 3.1.0) with the 3.16+ openid-connect CA-trust cap lifted, APISIX etcd 3.5.31-0 -> 3.5.36-0 (latest 3.5 patch, staying on 3.5 until upstream APISIX documents etcd 3.6/3.7 support), and APISIX Ingress Controller 1.8.0 freeze retained with a full 2.x migration design in docs/runbooks/apisix-ingress-2x-migration.md. Scope: static only, live trial pending.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-apisix-latest.json",
+      "VERSIONS.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/ops/**",
+      "scripts/test/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Three component commits plus this trace: (1) APISIX 3.15.0 -> 3.21.0 / chart 2.13.0 -> 3.1.0 across gitops/charts/narwhal-apps/templates/apisix.yaml, scripts/cluster/08-1-networking.sh, VERSIONS.md, compatibility-matrix{,-ko}.md, configs/license-policy.json, scripts/airgap/{images.txt,lib/image-digests.tsv}, portal generated versions, compliance-acceptance-rules.json, status.test.ts, docs, static checks, and new R487; (2) APISIX etcd 3.5.31-0 -> 3.5.36-0 across apisix-infra.yaml, VERSIONS.md, airgap inventory, portal generated versions, docs, rollout comments, and static checks; (3) APISIX Ingress Controller kept at 1.8.0 with updated freeze evidence and docs/runbooks/apisix-ingress-2x-migration.md. Left untouched: live cluster, Gitea/remote pushes, CHANGELOG and lessons-log history, apisix-routes.yaml (session.cookie.lifetime kept for 3.15/3.21 rollout compatibility; zero ssl_verify: false). Static only, live trial pending."
+    },
+    {
+      "id": "e1r",
+      "type": "reproduction",
+      "summary": "After updating scripts/airgap/images.txt and image-digests.tsv to apache/apisix:3.21.0-ubuntu, scripts/test/lib/check-mirror-pins.py failed on its hardcoded assertion matching '^PRESENT apache/apisix:3\\.15\\.0-ubuntu '."
+    },
+    {
+      "id": "e1f",
+      "type": "bug_fix",
+      "summary": "Updated the regex in scripts/test/lib/check-mirror-pins.py line 95 to match '^PRESENT apache/apisix:3\\.21\\.0-ubuntu ' without weakening the assertion."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static repository checks, helm template diffs (2.13.0 vs 3.1.0 for GitOps and bootstrap values), crane multi-arch digest/layer verification, mutation-verified regression checks, airgap pytest suite, and markdownlint on changed active docs. Static only, live trial pending; full make test not run.",
+      "evidence": [
+        "test:helm template diff apisix 2.13.0 vs 3.1.0 (GitOps and 08-1 bootstrap values) -> rc=0, zero generated admin Secret, Deployment image apache/apisix:3.21.0-ubuntu, top-level podLabels istio.io/dataplane-mode=none rendered",
+        "test:crane digest + crane manifest verified multi-arch amd64+arm64 for apache/apisix:3.21.0-ubuntu (sha256:398ded33...) and registry.k8s.io/etcd:3.5.36-0 (sha256:134632ec...); crane export confirmed etcd:3.5.36-0 distroless (/usr/local/bin/{etcd,etcdctl,etcdutl} only)",
+        "test:make validate -> rc=0; bash scripts/ci/check-version-consistency.sh -> rc=0; node portal/scripts/gen-oss-versions.mjs --check -> rc=0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc=0; python3 scripts/test/lib/check-compatibility-pins.py --mutation-verify -> rc=0",
+        "test:python3 scripts/airgap/lib/check-license-policy.py -> rc=0 (118 licenses); python3 scripts/airgap/lib/check-chart-upstream-sources.py -> rc=0 (22 charts); python3 scripts/test/lib/check-portal-oss-updates-truth.py --mutation-verify -> rc=0 (28 mutations)",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc=0 (52 mutations, 11 valid variants); python3 -m pytest scripts/airgap/tests -> rc=0 (209 passed)",
+        "test:R487 check-apisix-321-ca-trust.py --mutation-verify --chart /tmp/apisix-charts-diff/3.1.0/apisix -> rc=0 (17 mutations + offline helm render); R375 check-round5-compliance-hardening.py --mutation-verify -> rc=0 (10 mutations); R400 check-apisix-etcd-mtls.py --mutation-verify -> rc=0 (45 mutations + 19 rollout suites + 3 self-checks)",
+        "test:R475 check-kubeadm-image-tags.py --mutation-verify -> rc=0 (33 mutations); R388 check-compliance-scan-coverage.py --mutation-verify -> rc=0 (40 mutations); R452 check-ambient-cilium-baseline.py --mutation-verify -> rc=0 (37 mutations); check-networking-hardening.py -> rc=0 (13 mutations)",
+        "test:APISIX/etcd/SSO/KISA sweep (check-mirror-pins, check-bootstrap-helm-drift, check-apisix-admin-values-nesting, check-apisix-admin-cidr, check-apisix-key-wiring, check-apisix-no-default-key, check-gateway-admin-group, check-apisix-etcd-persistence, check-etcd-operations, check-kisa-etcd-openbao-hardening, check-apisix-admin-ingress-policy, check-apisix-key-parse, check-apisix-rotate, check-gitea-oauth-login, check-gitea-portal-api-route, check-sso-direct-entry, check-velero-ui-endpoints, check-round2-compliance-hardening, check-pod-security-batch-a, check-platform-manifest-hardening, check-portal-compliance-live-controls, check-portal-kisa-live-controls, check-portal-kisa-policy-baseline, check-upgrade-waves, check-alert-runbook-links) -> rc=0 each",
+        "test:shellcheck -S warning scripts/cluster/08-1-networking.sh -> rc=0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0 (0 violations across 39 files)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Portal unit suite and TypeScript typecheck run once from portal/ after updating oss-versions.generated.json, compliance-acceptance-rules.json, and status.test.ts live-facts fixture (static only; Trivy CVE counts in the fixture are not live-remeasured).",
+      "evidence": [
+        "test:cd portal && pnpm test -> rc=0 (240 test files passed, 4207 passed, 1 todo)",
+        "test:cd portal && pnpm typecheck -> rc=0 (tsc --noEmit)"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "completion_claim",
+      "summary": "Static preparation for APISIX 3.21.0 (chart 3.1.0), APISIX etcd 3.5.36-0, and the APISIX Ingress Controller 1.8.0 freeze + 2.x migration design is complete on chore/apisix-latest and passes every targeted static check, airgap pytest suite, markdownlint, and the full portal test/typecheck suite (e2, e3). Scope is strictly static only, live trial pending: no live cluster was touched, no chart was published to Gitea, no full make test was run, and Kubernetes 1.36/1.37 remains untested on Narwhal (upstream chart 3.1.0 e2e CI runs on Kubernetes v1.37.0). Live-trial procedure and rollback steps are documented in the lane report."
+    },
+    {
+      "id": "e5",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the requested static-only preparation scope (e2, e3); live trial pending."
+    }
+  ]
+}

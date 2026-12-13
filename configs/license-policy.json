@@ -291,6 +291,14 @@
     },
     {
       "kind": "binary",
+      "artifact": "keycloak-keycloakoidcclients.k8s.keycloak.org-v1.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
       "artifact": "keycloak-keycloakrealmimports.k8s.keycloak.org-v1.yml",
       "license": "NOASSERTION",
       "reason": "Pinned binary has checksum but no SBOM/license inventory row",
@@ -300,6 +308,14 @@
     {
       "kind": "binary",
       "artifact": "keycloak-keycloaks.k8s.keycloak.org-v1.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "keycloak-keycloaksamlclients.k8s.keycloak.org-v1.yml",
       "license": "NOASSERTION",
       "reason": "Pinned binary has checksum but no SBOM/license inventory row",
       "reviewer": "supply-chain",

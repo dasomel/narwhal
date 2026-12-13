@@ -94,7 +94,7 @@ rules:
     verbs: ["get", "list", "watch"]
 
   - apiGroups: ["k8s.keycloak.org"]
-    resources: ["keycloakrealmimports", "keycloaks"]
+    resources: ["keycloakoidcclients", "keycloakrealmimports", "keycloaks", "keycloaksamlclients"]
     verbs: ["get", "list", "watch"]
 
   - apiGroups: ["kyverno.io"]
@@ -226,7 +226,7 @@ rules:
     verbs: ["create", "update", "patch", "delete"]
 
   - apiGroups: ["k8s.keycloak.org"]
-    resources: ["keycloakrealmimports", "keycloaks"]
+    resources: ["keycloakoidcclients", "keycloakrealmimports", "keycloaks", "keycloaksamlclients"]
     verbs: ["create", "update", "patch", "delete"]
 
   - apiGroups: ["kyverno.io"]

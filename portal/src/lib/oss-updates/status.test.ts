@@ -116,7 +116,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.2"]]),
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"]]),
-    wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.5.7"]]),
+    wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.8.2"]]),
     wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.21.3"]]),
     wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]]),
     wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
@@ -140,7 +140,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
     wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.34"]]),
-    wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.5.7"]]),
+    wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.2"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
     wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.3"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.8.1"]]),
     wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:2.9.0"]]),
@@ -228,8 +228,8 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
     vuln("index.docker.io/chrislusf/seaweedfs:4.34", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0", 0, 52, "platform-system"),
-    vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
-    vuln("quay.io/keycloak/keycloak-operator:26.5.7", 2, 51, "iam"),
+    vuln("quay.io/keycloak/keycloak:26.8.2", 8, 75, "iam"),
+    vuln("quay.io/keycloak/keycloak-operator:26.8.2", 2, 51, "iam"),
     vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
     vuln("quay.io/openbao/openbao:2.7.3", 1, 52, "storage"),
     vuln("reg.kyverno.io/kyverno/kyverno:v1.20.0", 1, 50, "platform-system"),

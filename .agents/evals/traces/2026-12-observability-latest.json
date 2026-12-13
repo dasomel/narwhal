@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-observability-latest-20261214",
+  "task": "Bring the metrics and log-collection bundle to the latest versions, one commit per component: kube-prometheus-stack chart 86.2.3 -> 96.2.1 (ten chart majors, Grafana image 13.0.2 -> 13.4.0-distroless) and k8s-monitoring chart 4.2.0 -> 4.6.3 with alloy-operator 0.5.11 -> 0.10.0 and Grafana Alloy v1.17.0 -> v1.22.1. Static only, live trial pending.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-observability-latest.json",
+      "VERSIONS.md",
+      "README.md",
+      "README-ko.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/src/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/lib/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Two version bumps in two commits: pins, VERSIONS.md, compatibility matrix, license policy, airgap images/digests/licenses, bootstrap script parity, portal catalog data and acceptance-rule owner strings. Left untouched: the Loki and Tempo pins, CHANGELOG and lessons-log history, the portal live-facts fixture (it lists none of these components), the 2026-11-28 live-trial wording of the alloy-operator KSV041 acceptance."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm template of the repo values on 86.2.3 vs 96.2.1 reproduced three defects that a plain version bump would have shipped: (1) the Grafana pod renders a duplicate `tmp` volume and /tmp mount because grafana chart 13 mounts /tmp itself while the repo still set extraEmptyDirMounts tmp; (2) the etcd ServiceMonitor gains an `authorization` block that sends the Prometheus ServiceAccount token over etcd's plain-HTTP :2381 scrape (chart 90 removed bearerTokenFile, so the old `bearerTokenFile: \"\"` opt-out no longer works); (3) alloy-operator 1.16.0 bundles Alloy v1.22.0, so without an image tag the collector would not match the v1.22.1 inventory. The live cluster (read-only kubectl get) confirmed the baseline: Grafana 13.0.2, operator v0.91.0, Alloy v1.17.0, admission Secret type Opaque with keys ca/cert/key."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed grafana.extraEmptyDirMounts (gitops and bootstrap) and made the monitoring-hardening check reject it; set kubeEtcd.serviceMonitor.authorization null in gitops and bootstrap with two new R334 mutations; pinned collectors.alloy-logs.image.tag v1.22.1 (D-ALLOY-IMAGE-PIN) in gitops and bootstrap. Upgrade-guide items handled by inspection: Alertmanager automountServiceAccountToken false, nodeSelector kubernetes.io/os, operator RBAC without wildcard verbs, certgen secret-type tls migration, Grafana chart 15 sidecar reload without admin credentials, ksm 2.21 and Alertmanager 0.34/0.35 metric and flag changes (none used in the repo)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and portal unit suite only. NOT covered: any live cluster trial of either component, the airgap bundle build and mirror push with the new digests, Grafana database migration 13.0.2 -> 13.4.0, the CRD apply of operator v0.95.2, a fresh install through 08-2-monitoring.sh, a full make test on the final tree.",
+      "evidence": [
+        "test:make validate rc 0; bash scripts/ci/check-version-consistency.sh rc 0; node portal/scripts/gen-oss-versions.mjs --check rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py, each with and without --mutation-verify, rc 0; check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py rc 0; analyze-upgrade-impact.py --mutation-verify rc 0; pytest scripts/airgap/tests rc 0",
+        "test:51 targeted scripts/test/lib checks that mention these components, run as wired in regression-check-kakao.sh (R334, R373, R376, R408, R418, R457, R458, hardening, spread, mirror pins, image pin policy, scan coverage and others), rc 0 for all",
+        "test:helm template offline renders: R418 verify_helm_renders on kube-prometheus-stack 96.2.1 for gitops and bootstrap, and check-trace-k8s-attributes verify_helm_renders on k8s-monitoring 4.6.3 with tempo 2.2.3, both true",
+        "test:alloy validate of the rendered k8s-monitoring config.alloy on Alloy v1.22.1 rc 0; a local alloy run of the rendered kube_apiserver_audit pipeline dropped the body, malformed, node-lease and kube-vip lines and kept a normal read and a non-allowlisted lease write",
+        "test:promtool check rules --lint=none on the rendered chart rules: 248 rules; on gitops/resources/prometheus-alerts.yaml: 55 rules",
+        "test:cd portal && pnpm test 240 files, 4207 passed, 1 todo; pnpm typecheck rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "scope_check",
+      "summary": "Kubernetes 1.36/1.37 support, read from upstream and left untested: kube-prometheus-stack 96.2.1 Chart.yaml kubeVersion >=1.25.0-0 and the prometheus-operator README (Kubernetes 1.19+) name no upper bound and no 1.36/1.37 test; k8s-monitoring 4.6.3 and alloy-operator 0.10.0 declare no kubeVersion and no support range. Grafana 13.4.0 and Alloy v1.22.1 publish none either. Not recorded as supported."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Claim limited to the static scope of e4: the repository state is consistent for both components, passes the targeted static checks and the portal unit suite, and all upgrade-guide items were handled or ruled out in the repository. Not verified: any live trial (single-node cluster), airgap mirror push, Grafana database migration, fresh install, full make test on the final tree. Live trial pending."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the static repository scope only; live trial of both components, airgap mirror push and independent review remain (next steps are in the lane report: kube-prometheus-stack 96.2.1 first, then k8s-monitoring 4.6.3; re-run test-sso.sh and the verify-cluster.sh monitoring section; re-read alloy-logs /metrics for the R458 alerts)."
+    }
+  ]
+}

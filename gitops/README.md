@@ -89,7 +89,7 @@ All Applications use `syncPolicy.automated` with `prune: true` and `selfHeal: tr
 #### MetalLB
 | Chart | Version | Namespace |
 |---|---|---|
-| `metallb` (metallb.github.io) | `0.16.1` | `platform-system` |
+| `metallb` (metallb.github.io) | `0.16.2` | `platform-system` |
 
 MetalLB provides bare-metal LoadBalancer IP address allocation (LB IPAM) for a Vagrant/on-prem cluster that has no cloud provider to hand out external IPs. It assigns the platform's single external VIP (`192.168.56.200`) to the APISIX gateway Service, which is how every `*.local.narwhal.internal` hostname becomes reachable from outside the cluster. Without it, `type: LoadBalancer` Services would stay `<pending>` forever.
 

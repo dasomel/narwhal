@@ -911,7 +911,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.metallbSpeakerHost",
-      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "owner": "metallb 0.16.2 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -1584,7 +1584,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.metallbSpeakerNetRaw",
-      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "owner": "metallb 0.16.2 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1977,7 +1977,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedmetallb-controller",
-      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "owner": "metallb 0.16.2 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

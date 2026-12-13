@@ -112,9 +112,9 @@ quay.io/jetstack/cert-manager-webhook:v1.21.3	sha256:055ac8e9de6a0ba6763794838fe
 quay.io/keycloak/keycloak-operator:26.5.7	sha256:4aaa52610f9427ef0eebbf120b24bb22cf99b7197f125b140887e2add407edce	2026-09-28T12:06:18Z	crane digest
 quay.io/keycloak/keycloak:26.5.7	sha256:45ae20191531eb608ddb0b775d012b40d3e4f942697f3214694887dd7c108d13	2026-09-28T12:06:18Z	crane digest
 quay.io/kiwigrid/k8s-sidecar:2.7.3	sha256:694950d736c8b532eba4006527ccbdac98fefc9f30b3346ba2de50b6cad91c94	2026-09-28T12:06:18Z	crane digest
-quay.io/metallb/controller:v0.16.1	sha256:f51ab515de9ccd20dc3dccb093e48df8adddac019326c456f449e55ba91b6420	2026-09-28T12:06:18Z	crane digest
+quay.io/metallb/controller:v0.16.2	sha256:34a6f107f29c4fc6e9d084a7f3bdb781aae7b5ee2b534195a2775ab68c09c503	2026-12-13T16:25:13Z	crane digest
 quay.io/metallb/frr-k8s:v0.0.25	sha256:1cb06fb2d5538c9f9b20d3adf00da8d1e6cb0166bc15df8add0d9efe578641a4	2026-09-28T12:06:18Z	crane digest
-quay.io/metallb/speaker:v0.16.1	sha256:16561e96531e1852d5c229ad7fae6e994dcfa983ff7f4de6b6208b34a4e2ddbc	2026-09-28T12:06:18Z	crane digest
+quay.io/metallb/speaker:v0.16.2	sha256:01666518b091a6651d68891c802db84b2219495d7e0e41c2e61c46f9976be231	2026-12-13T16:25:13Z	crane digest
 quay.io/openbao/openbao:2.5.4	sha256:436eaf9778cad75507ff70ea26ace30dcbe15606e619ac3823495663d7f7c115	2026-09-28T12:06:18Z	crane digest
 quay.io/prometheus-operator/prometheus-config-reloader:v0.91.0	sha256:7d9e4eea5f1139e602508871f422b0116c60e87c662f3dcd234d5ab60cd0d8c1	2026-09-28T12:06:18Z	crane digest
 quay.io/prometheus-operator/prometheus-operator:v0.91.0	sha256:9e53e13139218aca79ee000172de73355e9174ef2904585bfad9497fc71aae2d	2026-09-28T12:06:18Z	crane digest

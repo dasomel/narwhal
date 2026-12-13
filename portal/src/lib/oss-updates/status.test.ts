@@ -113,7 +113,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.8.1"]]),
     wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
     wl("platform-system", "apisix-ingress-controller", [["apisix-ingress-controller", "apache/apisix-ingress-controller:1.8.0"]], [["wait-apisix-admin", "busybox:1.28"]]),
-    wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.1"]]),
+    wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.2"]]),
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1"]]),
     wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.5.7"]]),
@@ -133,7 +133,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   const daemonsets: OssWorkloadSpecItem[] = [
     wl("kube-system", "cilium", [["cilium-agent", "quay.io/cilium/cilium:v1.20.5"]]),
     wl("kube-system", "cilium-envoy", [["cilium-envoy", "quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496"]]),
-    wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.1"]]),
+    wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.2"]]),
     wl("istio-system", "istio-cni-node", [["install-cni", "docker.io/istio/install-cni:1.32.1-distroless"]]),
     wl("istio-system", "ztunnel", [["istio-proxy", "docker.io/istio/ztunnel:1.32.1"]]),
     wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.1"]]),
@@ -204,7 +204,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
 function liveArgoApps() {
   return [
     ["apisix", "2.13.0"],
-    ["metallb", "0.16.1"],
+    ["metallb", "0.16.2"],
     ["istiod", "1.32.1"],
     ["seaweedfs", "4.34.0"],
     ["cert-manager", "v1.21.3"],
@@ -224,7 +224,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496", 0, 6, "kube-system"),
     vuln("index.docker.io/apache/apisix:3.15.0-ubuntu", 0, 6, "platform-system"),
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.0", 3, 56, "platform-system"),
-    vuln("quay.io/metallb/controller:v0.16.1", 1, 32, "platform-system"),
+    vuln("quay.io/metallb/controller:v0.16.2", 1, 32, "platform-system"),
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
     vuln("index.docker.io/chrislusf/seaweedfs:4.34", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1", 0, 52, "platform-system"),

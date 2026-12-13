@@ -98,9 +98,9 @@ quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
 quay.io/keycloak/keycloak-operator:26.5.7
 quay.io/keycloak/keycloak:26.5.7
 quay.io/kiwigrid/k8s-sidecar:2.7.3
-quay.io/metallb/controller:v0.16.1
+quay.io/metallb/controller:v0.16.2
 quay.io/metallb/frr-k8s:v0.0.25
-quay.io/metallb/speaker:v0.16.1
+quay.io/metallb/speaker:v0.16.2
 quay.io/openbao/openbao:2.5.4
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3
 quay.io/prometheus-operator/prometheus-config-reloader:v0.91.0

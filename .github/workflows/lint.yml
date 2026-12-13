@@ -220,6 +220,8 @@ jobs:
           sudo tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
 
       - name: Validate K8s manifests in gitops/resources
+        # CustomResourceDefinition is skipped: kubeconform has no schema for it, and the only CRD file
+        # (velero-crds.yaml, D-VELERO-CRDS) is a byte-for-byte upstream copy pinned by R486.
         run: |
           kubeconform \
             -strict \
@@ -227,6 +229,7 @@ jobs:
             -kubernetes-version 1.31.0 \
             -schema-location default \
             -schema-location 'schemas/crds/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -skip CustomResourceDefinition \
             gitops/resources/*.yaml
 
   vagrantfile-syntax:

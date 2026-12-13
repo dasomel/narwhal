@@ -46,7 +46,8 @@
       "scripts/test/lib/check-round4-compliance-hardening.py",
       "scripts/test/lib/check-velero-alerts.py",
       "scripts/test/lib/check-velero-crds.py",
-      "scripts/test/regression-check-kakao.sh"
+      "scripts/test/regression-check-kakao.sh",
+      ".github/workflows/lint.yml"
     ]
   },
   "events": [

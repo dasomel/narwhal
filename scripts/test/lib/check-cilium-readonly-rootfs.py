@@ -50,8 +50,8 @@ TARGETS = (
 
 def _find_cilium_chart() -> Path | None:
     candidates = [
-        ROOT / ".review/charts/cilium-1.19.4.tgz",
-        *sorted((ROOT.parent / "narwhal").glob("narwhal-airgap-bundle-*/charts/cilium-1.19.4.tgz")),
+        ROOT / ".review/charts/cilium-1.20.5.tgz",
+        *sorted((ROOT.parent / "narwhal").glob("narwhal-airgap-bundle-*/charts/cilium-1.20.5.tgz")),
     ]
     return next((p for p in candidates if p.is_file()), None)
 
@@ -204,8 +204,8 @@ def main() -> int:
     errors = check(texts, render=True)
     rendered = _find_cilium_chart() is not None and shutil.which("helm") is not None
     if not rendered and os.environ.get("R436_REQUIRE_RENDER") == "1":
-        errors.append("chart render required (R436_REQUIRE_RENDER=1) but cilium-1.19.4.tgz or helm is missing")
-    note = "" if rendered else " [chart render skipped: cilium-1.19.4.tgz or helm not found]"
+        errors.append("chart render required (R436_REQUIRE_RENDER=1) but cilium-1.20.5.tgz or helm is missing")
+    note = "" if rendered else " [chart render skipped: cilium-1.20.5.tgz or helm not found]"
     if errors:
         print("FAIL: " + "; ".join(errors), file=sys.stderr)
         return 1

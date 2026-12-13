@@ -51,7 +51,7 @@ other waves remain outside that script.
 
 The source of truth is
 [`gitops/charts/narwhal-apps/templates/cert-manager.yaml`](../../gitops/charts/narwhal-apps/templates/cert-manager.yaml).
-It deploys chart `cert-manager` at `targetRevision: v1.20.2` into
+It deploys chart `cert-manager` at `targetRevision: v1.21.3` into
 `platform-system`, with CRDs enabled and Argo CD automated sync/self-heal. The
 chart values now declare the following topology for controller, webhook, and
 cainjector:

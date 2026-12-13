@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-istio-1-32-1-upgrade-20261213",
+  "task": "Upgrade Istio 1.30.1 -> 1.32.1 (istio-base, istio-cni, istiod and ztunnel Applications, airgap images/digests, install script, compatibility matrix, portal catalog data) as part of bringing every Narwhal OSS component to its latest version (PR #1021).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-istio-1.32.1-upgrade.json",
+      "VERSIONS.md",
+      "gitops/**",
+      "scripts/airgap/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Version bump of Istio to 1.32.1 across the istio-base, istio-cni, istiod and ztunnel Application templates, scripts/cluster/09-istio-ambient.sh, VERSIONS.md, airgap image/digest/license tables, compatibility matrix docs and the portal OSS catalog data. Review nits fixed in the same push without behaviour change: a duplicated docker.io/istio/install-cni:* entry in the Trivy excludeImages list, the compatibility-matrix wording, the istiod chart line reference, and a restored negative repoMatches case. Left untouched: other components and the untracked research/evidence/2026-12.jsonl."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The first full make test failed R467: the upgrade-impact mutation fixture (istiod 1.30.1 -> 1.31.0) became in-range once the Kubernetes 1.35 Istio max in the compatibility matrix rose to 1.32, so the analyzer no longer rejected it. The reviewer then found the PR carried no operational trace for the high-risk paths."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Commit 2e70efcf adjusted the R467 mutation fixture in analyze-upgrade-impact-mutations.py to stay out of range after the max rose. This change adds the operational trace and deduplicates the Trivy excludeImages entry; the R388 mutation target in check-compliance-scan-coverage.py was re-anchored on the remaining istio/pilot and ztunnel entries and still rejects the over-broad istio/* wildcard."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13), full static regression suite, portal unit suite and the pin, matrix and scan-coverage checks.",
+      "evidence": [
+        "runtime:charts published to the in-cluster Gitea and only the version strings pushed to narwhal-gitops; 1.31.5 stepping stone: 4 apps Synced/Healthy in ~2.5 min, 3 waypoints moved to proxyv2 1.31.5, 0 bad pods, test-sso.sh PASS",
+        "runtime:1.32.1: 4 apps Synced/Healthy in ~2 min, 0 bad pods, test-sso PASS, verify-cluster 126/127 (the one FAIL is the pre-existing #1018 kcadm config on a read-only rootfs)",
+        "test:make test -> 586 passed, 0 failed on 2e70efcf",
+        "test:check-compatibility-matrix, check-compatibility-pins and check-compliance-scan-coverage (including --mutation-verify, 40 mutations rejected) rc 0; cd portal && pnpm test 239 files, 4199 passed, 1 todo, pnpm typecheck rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Istio 1.32.1 upgrade verified on the local single-node cluster and by the static and portal suites. Not verified: multi-node or HA topologies, the Kakao cloud cluster, and the airgap bundle build with the new image digests. The portal's Istio CVE matching (catalog.ts imageMatch docker.io/istio/pilot) only takes effect after a portal release and pin bump; the live portal 1.1.43 still matches registry.istio.io."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope for the local single-node cluster."
+    }
+  ]
+}

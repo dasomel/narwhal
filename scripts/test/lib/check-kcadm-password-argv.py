@@ -195,7 +195,7 @@ def check(src):
         stub_run(lib + "\nkc_exec_pw \"${KC_ADMIN_PASS}\" config credentials --user u", errs, "kc_exec_pw")
         empty_password_run(lib, errs)
     if ver and not errs:
-        stub_run(ver + "\nkcadm_login config credentials --user u", errs, "verify-cluster kcadm_login")
+        stub_run("KC_CFG=/tmp/kcadm-stub.config\n" + ver + "\nkcadm_login config credentials --user u", errs, "verify-cluster kcadm_login")
     if LOGINS_13_2 in src:
         login_function_run(src[LOGINS_13_2], errs)
     return errs

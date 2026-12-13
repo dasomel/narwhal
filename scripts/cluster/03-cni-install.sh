@@ -6,8 +6,8 @@ set -euo pipefail
 source /home/vagrant/scripts/common/lib-charts.sh
 
 CNI_PLUGIN="${CNI_PLUGIN:-cilium}"
-CILIUM_VERSION="${CILIUM_VERSION:-1.19.4}"
-CILIUM_CLI_VERSION="${CILIUM_CLI_VERSION:-v0.19.4}"
+CILIUM_VERSION="${CILIUM_VERSION:-1.20.5}"
+CILIUM_CLI_VERSION="${CILIUM_CLI_VERSION:-v0.20.3}"
 CALICO_VERSION="${CALICO_VERSION:-v3.31.3}"
 POD_NETWORK_CIDR="${POD_NETWORK_CIDR:-10.244.0.0/16}"
 
@@ -59,7 +59,7 @@ case "${CNI_PLUGIN}" in
 
     # Install Cilium with kube-proxy replacement, Hubble, and Gateway API CRD awareness
     # Note: APISIX is the actual Gateway Controller (GatewayClass: apisix)
-    # D-CA-CILIUM-GW-OFF (owner decision 2026-11-28, CIS 5.1.2 KSV041): chart 1.19.4
+    # D-CA-CILIUM-GW-OFF (owner decision 2026-11-28, CIS 5.1.2 KSV041): chart 1.20.5
     # templates/cilium-operator/clusterrole.yaml grants cluster-wide Secret read whenever
     # gatewayAPI.enabled is true. Cilium's Gateway API controller is unused (measured: 0
     # HTTPRoutes/GRPCRoutes, only istio-waypoint Gateways, no cilium-gateway Service), so it
@@ -114,11 +114,11 @@ case "${CNI_PLUGIN}" in
       if [ "${NARWHAL_TOPOLOGY:-ha}" = "single" ]; then
         topology_args=(--set operator.replicas=1)
       fi
-      # D-CILIUM-HARDENING: harden cilium, cilium-envoy, cilium-operator, and hubble-ui via chart 1.19.4 values.
+      # D-CILIUM-HARDENING: harden cilium, cilium-envoy, cilium-operator, and hubble-ui via chart 1.20.5 values.
       # Cost: envoy keeps explicit /sys/fs/bpf hostPath mount because upstream cilium-envoy/daemonset.yaml
       # gates bpf-maps on bpf.autoMount.enabled; envoy sets runAsUser=0 alongside runAsGroup=10100 because
       # containerd rejects runAsGroup without runAsUser. Escape: revert the securityContext/autoMount flags.
-      # D-CILIUM-OP-RUNDIR: chart 1.19.4 omits /var/run/cilium on cilium-operator; scratch image
+      # D-CILIUM-OP-RUNDIR: chart 1.20.5 omits /var/run/cilium on cilium-operator; scratch image
       # rootfs has 0:0 0755 /var/run so non-root 10100 silently fails os.MkdirAll("/var/run/cilium")
       # and shell.listener fails bind(shell.sock) with ENOENT. Mount a bounded emptyDir via chart
       # extraVolumes/extraVolumeMounts instead of extraArgs --shell-sock-path="" (no chart value
@@ -235,7 +235,7 @@ case "${CNI_PLUGIN}" in
     fi
 
     # Install Hubble CLI
-    HUBBLE_CLI_VERSION="${HUBBLE_CLI_VERSION:-v1.19.4}"
+    HUBBLE_CLI_VERSION="${HUBBLE_CLI_VERSION:-v1.20.5}"
     install_bin hubble
 
     echo "Hubble CLI installed: ${HUBBLE_CLI_VERSION}"

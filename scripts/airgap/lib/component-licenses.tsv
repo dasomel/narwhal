@@ -44,6 +44,10 @@ docker.io/grafana/loki	grafana/loki	AGPL-3.0
 docker.io/grafana/loki-canary	grafana/loki	AGPL-3.0	
 docker.io/grafana/tempo	grafana/tempo	AGPL-3.0	
 docker.io/hashicorp/vault-k8s	hashicorp/vault-k8s	MPL-2.0	
+docker.io/istio/install-cni	istio/istio	Apache-2.0	
+docker.io/istio/pilot	istio/istio	Apache-2.0	
+docker.io/istio/proxyv2	istio/istio	Apache-2.0	
+docker.io/istio/ztunnel	istio/ztunnel	Apache-2.0	
 docker.io/kiwigrid/k8s-sidecar	kiwigrid/k8s-sidecar	MIT	
 docker.io/kubernetesui/dashboard-api	kubernetes/dashboard	Apache-2.0	
 docker.io/kubernetesui/dashboard-auth	kubernetes/dashboard	Apache-2.0	
@@ -78,7 +82,7 @@ ghcr.io/kube-vip/kube-vip	kube-vip/kube-vip	Apache-2.0
 ghcr.io/kyverno/readiness-checker	kyverno/kyverno	Apache-2.0	
 ghcr.io/postfinance/kubelet-csr-approver	postfinance/kubelet-csr-approver	MIT	gh api repos/postfinance/kubelet-csr-approver/license -> MIT (LICENSE, 2026-11-26); some source files carry Apache-2.0 headers
 helm/apisix-ingress-controller@0.14.1	apache/apisix-helm-chart	Apache-2.0	Chart source apache/apisix-helm-chart; gh api repos/apache/apisix-helm-chart/license -> Apache-2.0 (LICENSE, 2026-12-07)
-helm/cilium@1.19.4	cilium/cilium	Apache-2.0	Chart lives in cilium/cilium install/kubernetes/cilium; gh api repos/cilium/cilium/license -> Apache-2.0 (LICENSE, 2026-12-07)
+helm/cilium@1.20.5	cilium/cilium	Apache-2.0	Chart lives in cilium/cilium install/kubernetes/cilium; gh api repos/cilium/cilium/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/cloudnative-pg@0.28.3	cloudnative-pg/charts	Apache-2.0	gh api repos/cloudnative-pg/charts/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/csi-driver-nfs@4.13.2	kubernetes-csi/csi-driver-nfs	Apache-2.0	Chart lives in kubernetes-csi/csi-driver-nfs charts/; gh api repos/kubernetes-csi/csi-driver-nfs/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/gitea@12.6.0	gitea/helm-gitea	MIT	Chart source gitea.com/gitea/helm-gitea (not on GitHub, so no gh API); upstream LICENSE read directly: MIT License, Copyright The Gitea Authors (2026-12-07)
@@ -120,10 +124,6 @@ reg.kyverno.io/kyverno/kyverno	kyverno/kyverno	Apache-2.0
 reg.kyverno.io/kyverno/kyverno-cli	kyverno/kyverno	Apache-2.0	
 reg.kyverno.io/kyverno/kyvernopre	kyverno/kyverno	Apache-2.0	
 reg.kyverno.io/kyverno/reports-controller	kyverno/kyverno	Apache-2.0	
-registry.istio.io/release/install-cni	istio/istio	Apache-2.0	
-registry.istio.io/release/pilot	istio/istio	Apache-2.0	
-registry.istio.io/release/proxyv2	istio/istio	Apache-2.0	
-registry.istio.io/release/ztunnel	istio/ztunnel	Apache-2.0	
 registry.k8s.io/coredns/coredns	coredns/coredns	Apache-2.0	
 registry.k8s.io/etcd	etcd-io/etcd	Apache-2.0	
 registry.k8s.io/kube-apiserver	kubernetes/kubernetes	Apache-2.0	

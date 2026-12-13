@@ -1159,8 +1159,8 @@ git push origin main || true' \
   # executor and alpine/git build helpers at `:latest` "to match the deploy
   # manifests" -- a comment saying a mutable tag is deliberate is a coupling, not a
   # fix. Both are now pinned to immutable version tags; the only undocumented
-  # `:latest` allowed anywhere in either list is the custom goharbor rebuild
-  # (republished to :latest on purpose) or the in-cluster-built image.
+  # `:latest` allowed anywhere in either list is the in-cluster-built image
+  # (the custom goharbor rebuild was retired for the official images, #1044).
   check R114 "images.txt and TRANSIENT_IMAGES carry no undocumented :latest tag (Narwhal#52, 2026-09-06)" \
     python3 scripts/test/lib/check-no-mutable-transient-images.py
 

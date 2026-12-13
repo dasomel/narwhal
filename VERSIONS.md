@@ -57,7 +57,7 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| CloudNative-PG | v1.29.1 (chart 0.28.3) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477) |
+| CloudNative-PG | v1.30.2 (chart 0.29.2) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.34-1.36 (cluster 1.35.7); default pgbouncer image 1.26.1 |
 | PostgreSQL | 18.3 | Database (HA, unified narwhal-db) |
 
 ## Identity & Access

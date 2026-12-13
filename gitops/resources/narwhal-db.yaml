@@ -21,7 +21,7 @@ metadata:
 spec:
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:18
-  # D-CNPG-TOKEN-ACCEPT (R423): CNPG 1.29.1 needs the Pod token for instance-manager API calls
+  # D-CNPG-TOKEN-ACCEPT (R423): CNPG 1.30.2 needs the Pod token for instance-manager API calls
   # and lacks the 1.31 automount override. Cost: retain token exposure; escape: on supported
   # CNPG upgrade, disable automount and verify projected-token API calls before removing acceptance.
 
@@ -89,7 +89,7 @@ spec:
   # D-CNPG-RESTART-AMP (#600 incident, 2026-11-08): with master-1 etcd/NFS I/O stalled the apiserver timed
   # out; the default liveness (3 failures x 10s, isolationCheck 1s) restarted healthy postgres containers
   # and failed the DB over, which amplified a storage stall into an outage. Kept in sync with
-  # scripts/cluster/07-cnpg.sh. Fields: spec.probes.liveness (CNPG 1.29 CRD; it supersedes the older
+  # scripts/cluster/07-cnpg.sh. Fields: spec.probes.liveness (CNPG 1.29+ CRD; it supersedes the older
   # livenessProbeTimeout, so that one is not set). Docs: https://cloudnative-pg.io/documentation/current/instance_manager/
   # Liveness tolerates ~120s (12 x 10s, 10s timeout, isolationCheck 5s) instead of ~30s. Readiness and
   # startup stay default, so a slow instance still leaves the -rw/-ro Services quickly.

@@ -11,7 +11,7 @@ Narwhal 프로젝트는 CloudNative-PG Operator를 사용하여 단일 통합 Po
 
 ### 클러스터 정보
 
-- **Operator**: CloudNative-PG v1.29.1 (Helm chart 0.28.3)
+- **Operator**: CloudNative-PG v1.30.2 (Helm chart 0.29.2)
 - **클러스터명**: `narwhal-db`
 - **네임스페이스**: `database`
 - **인스턴스 수**: 2개 (Primary 1개 + Replica 1개)

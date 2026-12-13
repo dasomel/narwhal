@@ -878,7 +878,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.cnpgServiceAccountToken",
-      "owner": "CloudNativePG 1.29.1 (gitops/resources/narwhal-db.yaml)",
+      "owner": "CloudNativePG 1.30.2 (gitops/resources/narwhal-db.yaml)",
       "reviewedAt": "2026-11-28"
     },
     {

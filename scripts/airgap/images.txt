@@ -57,8 +57,8 @@ gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8d
 ghcr.io/aquasecurity/node-collector:0.3.1
 ghcr.io/chaos-mesh/chaos-daemon:v2.8.3
 ghcr.io/chaos-mesh/chaos-mesh:v2.8.3
-ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1
-ghcr.io/cloudnative-pg/pgbouncer:1.25.1
+ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2
+ghcr.io/cloudnative-pg/pgbouncer:1.26.1
 ghcr.io/cloudnative-pg/postgresql:18
 ghcr.io/dasomel/goharbor/harbor-core:v2.15.1
 ghcr.io/dasomel/goharbor/harbor-jobservice:v2.15.1

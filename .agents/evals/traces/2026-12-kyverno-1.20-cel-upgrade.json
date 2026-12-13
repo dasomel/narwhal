@@ -78,11 +78,27 @@
     },
     {
       "id": "e8",
+      "type": "bug_fix",
+      "summary": "Review of PR #1028 found CI Clean-install regression (static) failing 586/2: R210 counted the unsigned fixture image ghcr.io/dasomel/narwhal-portal:1.0.0 in scripts/test/kyverno/online/resources.yaml as a second portal pin, and R234 counted the deliberately violating fixture pods in scripts/test/kyverno/resources.yaml as real workload gaps (it excludes only /fixtures/ paths). Fix: moved scripts/test/kyverno/ to scripts/test/fixtures/kyverno/ (R234 now skips it), updated TEST_DIR, the fixtures' relative gitops/ paths, R480, the policy header comment and the CHANGELOG mentions; R210 had no fixtures exclusion, so the narrowest pathspec :!scripts/test/fixtures/kyverno was added. Also hardened check-kyverno-cel-policies.py: every policy now must have no matchConstraints.objectSelector, failurePolicy absent or Fail, and CREATE+UPDATE operations (CREATE only for add-default-securitycontext, as in the legacy policy); three new mutations (objectSelector, failurePolicy Ignore, dropped UPDATE) must be caught. Fixed doc nits (11 live ValidatingPolicy, 12 with the undeployed one; R420 14-kind; R399 Kyverno 1.20) and merged origin/main (cert-manager v1.21.3, Argo CD 3.6.6): conflicts in the compatibility matrix en/ko, admission-webhook-continuity.md and status.test.ts were resolved keeping Kyverno 1.20.0 / chart 3.10.0 together with cert-manager v1.21.3, and portal/src/data/oss-versions.generated.json was regenerated."
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static and portal verification on the final merged tree after the review fixes (no full make test).",
+      "evidence": [
+        "test:R210 git grep check rc 0 (one portal pin); check-workload-runtime-posture --mutation-verify rc 0 (R234); check-kyverno-cel-policies --mutation-verify rc 0 (26 mutations caught, kyverno test with CLI 1.20.0 passed on the moved fixtures)",
+        "test:check-kyverno-ignorediff, check-kyverno-signed-image-policy, check-portal-sbom-attest (R379), check-portal-kisa-live-controls (R397), check-portal-kisa-policy-baseline (R399), check-argocd-privilege-split-stage1 (R420) and check-admission-selflock, each with --mutation-verify where supported, rc 0",
+        "test:make validate, check-version-consistency, check-compatibility-matrix and check-compatibility-pins --mutation-verify, check-portal-oss-updates-truth, analyze-upgrade-impact --mutation-verify rc 0; cd portal && pnpm test and pnpm typecheck rc 0; gen-oss-versions --check in sync"
+      ]
+    },
+    {
+      "id": "e10",
       "type": "completion_claim",
       "summary": "Kyverno 1.20.0 with CEL policies verified on the local single-node cluster. Known gap: the live portal 1.1.43 still reads the legacy kinds, so its policy view is empty until a portal release; the fix is in this branch (portal/src/lib/kyverno-cel.ts). Not identical in CEL: no allowExistingViolations equivalent; the node guard now fires (the legacy policy never did) but the admission controller lacks node get RBAC, so it reports error; webhook timeout is 10 s instead of 5 s; ReplicationController autogen is dropped. Not verified: HA topologies, the airgap mirror, and a full make test on the final merged tree."
     },
     {
-      "id": "e9",
+      "id": "e11",
       "type": "task_outcome",
       "state": "A",
       "summary": "Complete within the lane scope: verified live on the local single-node cluster and by the targeted static and portal checks; the not-verified items are stated in the completion claim."

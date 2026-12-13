@@ -68,7 +68,7 @@ docker.io/library/busybox:1.38.0	sha256:a46257e06c82ad85242d0d38077d0a52d9896389
 docker.io/library/registry:2	sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373	2026-09-28T12:06:18Z	crane digest
 docker.io/otwld/velero-ui:0.10.1	sha256:d52893e4a4976ccc7e4c6830cf8b1d4e5125a1bdcac38f7c1f65f201479bffc3	2026-09-28T12:06:18Z	crane digest
 docker.io/valkey/valkey:8.1.12-alpine	sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7	2026-12-07T16:36:16Z	manifest-pin
-docker.io/velero/velero:v1.18.1	sha256:11459094b1b21ec7c817b08f8067d9e89380835547915cac9c4132ff05b55b90	2026-09-28T12:06:18Z	crane digest
+docker.io/velero/velero:v1.19.0	sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f	2026-12-13T17:43:16Z	crane digest
 gcr.io/kaniko-project/executor:v1.24.0	sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698	2026-09-28T12:06:18Z	portal-pin
 ghcr.io/aquasecurity/node-collector:0.3.1	sha256:f4702ce4667388f0219d6248d623a7e816231c2d4561d6af01c3ae053e524025	2026-10-26T15:20:00Z	crane digest
 ghcr.io/chaos-mesh/chaos-daemon:v2.8.3	sha256:69b1d3c09cfa58df94f5be7e498591f88f5007f6d22ebeeeda1731cb37acd377	2026-09-28T12:06:18Z	crane digest
@@ -147,4 +147,4 @@ registry.k8s.io/sig-storage/csi-resizer:v2.0.0	sha256:4a95d94e57ad82f6977cd8d4fd
 registry.k8s.io/sig-storage/csi-snapshotter:v8.4.0	sha256:c7e0a3718832b6197ce8b29fefb3fed3d84f4fbcdf08f4606140dbec2566501d	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/sig-storage/livenessprobe:v2.17.0	sha256:9b75b9ade162136291d5e8f13a1dfc3dec71ee61419b1bfc112e0796ff8a6aa9	2026-09-28T12:06:18Z	crane digest
 registry.k8s.io/sig-storage/nfsplugin:v4.13.2	sha256:4d36099293d06ede941876e6166573830eac41d6d23cd6f86d21257fb29cdb98	2026-09-28T12:06:18Z	crane digest
-velero/velero-plugin-for-aws:v1.14.1	sha256:1493a0039cd5cb31004cfbb52f8a1990bc0ed81497ce72516bc76fa9e21506c1	2026-09-28T12:06:18Z	crane digest
+velero/velero-plugin-for-aws:v1.15.0	sha256:cb8fdbefc54e2d99b124f6611bc8cad31a1e546689dfb2a32c9307339c492750	2026-12-13T17:43:16Z	crane digest

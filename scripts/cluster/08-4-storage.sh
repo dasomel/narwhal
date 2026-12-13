@@ -626,6 +626,9 @@ echo "=== Installing Velero ==="
 kubectl create namespace storage --dry-run=client -o yaml | kubectl apply -f -
 
 cat > /tmp/velero-values.yaml << EOF
+# D-VELERO-IMAGE-TAG: chart 12.2.5 ships appVersion 1.18.2; pin v1.19.0 (see velero.yaml).
+image:
+  tag: v1.19.0
 rbac:
   create: false
   clusterAdministrator: false
@@ -659,7 +662,7 @@ resources:
     memory: 512Mi
 initContainers:
   - name: velero-plugin-for-aws
-    image: velero/velero-plugin-for-aws:v1.14.1
+    image: velero/velero-plugin-for-aws:v1.15.0
     securityContext:
       runAsNonRoot: true
       runAsUser: 65532
@@ -1030,7 +1033,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace storage \
     --create-namespace \
-    --version 12.0.3 \
+    --version 12.2.5 \
     -f /tmp/velero-values.yaml; then
     VELERO_OK=true; break
   fi

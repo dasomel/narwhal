@@ -288,7 +288,7 @@ def verify_helm_renders(root: Path) -> bool:
         yaml.dump(velero_vals, f)
         f.flush()
         out = subprocess.run(
-            ["helm", "template", "velero", str(charts_dir / "velero-12.0.3.tgz"), "-n", "storage", "-f", f.name, "--show-only", "templates/deployment.yaml"],
+            ["helm", "template", "velero", str(charts_dir / "velero-12.2.5.tgz"), "-n", "storage", "-f", f.name, "--show-only", "templates/deployment.yaml"],
             capture_output=True, text=True, check=True,
         ).stdout
     vdep = yaml.safe_load(out)

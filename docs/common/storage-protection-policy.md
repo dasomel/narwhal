@@ -76,7 +76,7 @@
 ### Velero 진단 메시지 (#422, #431)
 
 - 스케줄 실행 시 `storage/velero-volume-policy` ConfigMap이 없거나 읽을 수 없으면 당일 백업은 `FailedValidation`으로 끝나며 다음 cron까지 재시도하지 않는다. `kubectl -n storage get backups.velero.io`의 phase와 `velero backup describe`로 확인한다. **#456의 VeleroBackupValidationFailed가 이 실패를 감지한다. 아래 Velero backup alerts 참조(라이브 검증 전).**
-- 정책이 있으면 Velero v1.18.1의 `internal/volumehelper/volume_policy_helper.go` `ShouldPerformFSBackup`은 모든 PVC 볼륨의 PV를 조회한다. 정책에 매칭되지 않는 PVC에 사용 가능한 PV가 없으면(Pending 또는 PV 삭제) 해당 볼륨은 오류가 된다. 기존 경로는 PV를 조회하지 않았다. 2026-10-23 확인 당시 kakao-narwhal의 PVC는 모두 Bound였다.
+- 정책이 있으면 Velero v1.18.1의 `internal/volumehelper/volume_policy_helper.go` `ShouldPerformFSBackup`(v1.19.0에서 같은 로직을 다시 확인)은 모든 PVC 볼륨의 PV를 조회한다. 정책에 매칭되지 않는 PVC에 사용 가능한 PV가 없으면(Pending 또는 PV 삭제) 해당 볼륨은 오류가 된다. 기존 경로는 PV를 조회하지 않았다. 2026-10-23 확인 당시 kakao-narwhal의 PVC는 모두 Bound였다.
 
 - `No present log retrieved ... cannot get resource "pods/log"`: velero-server가 PodVolumeBackup 실패 원인을 `storage` 네임스페이스의 node-agent 호스팅 파드 로그에서 읽지 못할 때 남는다. `gitops/resources/velero-server-rbac.yaml`의 `Role/velero-pod-logs`(+ RoleBinding)가 `storage` 한 네임스페이스에서 `pods/log`의 `get`만 `velero-server`에 부여한다(PR #434). 적용 후에도 이 메시지가 남으면 해당 Role/RoleBinding의 sync 상태를 먼저 확인한다. 이 grant는 읽기 전용 진단용이며 백업 대상·쓰기 권한을 넓히지 않는다.
 - `Server rejected event`: velero-server는 `events` `create`/`patch`를 받지 못한다. 의도적으로 부여하지 않았으며(쓰기 verb 확대 회피) 잃는 것은 Event 기록뿐이다. 백업 결과는 Backup/PodVolumeBackup 상태로 판단한다.
@@ -166,7 +166,7 @@ rg -n 'local-path|local PV|kind: PersistentVolume' scripts gitops/resources gito
 | `VeleroBackupValidationFailed` | 최근 1시간 validation failure counter 증가, 5분 지속 / warning |
 | `VeleroMetricsUnavailable` | Velero target이 없거나 전부 down, 15분 지속 / warning |
 
-차트 키는 [Velero chart 12.0.3 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.0.3/charts/velero/values.yaml)의
+차트 키는 [Velero chart 12.2.5 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.2.5/charts/velero/values.yaml)의
 `metrics.enabled`, `metrics.serviceMonitor.enabled`, `autodetect`, `additionalLabels`를 확인했다.
 `autodetect: false`는 Argo 렌더 시 CRD discovery 여부와 관계없이 ServiceMonitor를 생성한다. 설치에는 ServiceMonitor CRD가 필요하다.
 `release: prometheus-stack`은 [kube-prometheus-stack 86.2.3 selector](https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-86.2.3/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)에 맞춘다.
@@ -180,7 +180,7 @@ Deployment·Service·ServiceMonitor 템플릿을 upstream tag에서 가져와 �
 `name: velero`까지 선택해 공통 app label을 가진 `name: node-agent` 파드는 제외한다. 기존 ambient kubelet probe CCNP와 노드 probe 경로는 유지한다.
 다른 storage 워크로드의 mTLS 설정과 Velero의 outbound mesh 연결은 바꾸지 않는다.
 
-메트릭 이름과 `schedule` 라벨은 [Velero v1.18.1 metrics.go](https://github.com/vmware-tanzu/velero/blob/v1.18.1/pkg/metrics/metrics.go)를 확인했다.
+메트릭 이름과 `schedule` 라벨은 [Velero v1.19.0 metrics.go](https://github.com/velero-io/velero/blob/v1.19.0/pkg/metrics/metrics.go)를 확인했다(v1.18.1 대비 `schedule_expected_interval_seconds` 추가뿐이며 알림이 쓰는 시리즈는 그대로다).
 `InitSchedule`은 counter만 초기화하므로 `attempt_total unless last_successful_timestamp > 0`으로 성공 이력이 없는 스케줄을 감지한다.
 InProgress 전용 gauge는 추가하지 않았다. items 개수나 누적 attempt-success 차이는 실행 상태·시작 시각을 보장하지 않으므로 staleness를 시간 상한으로 쓴다.
 초기 설치의 첫 성공 전에는 26시간 유예한다. Prometheus 재시작·수집 공백으로 pending 시간이 초기화될 수 있고,

@@ -14,10 +14,20 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: velero
-    targetRevision: 12.0.3
+    targetRevision: 12.2.5
     helm:
       valuesObject:
-        # Chart 12.0.3: additionalLabels selects this monitor in prometheus-stack.
+        # D-VELERO-IMAGE-TAG (2026-12-14): the newest vmware-tanzu chart (12.2.5) still ships appVersion
+        # 1.18.2, so the server/node-agent image tag is pinned over it to v1.19.0 (the chart renders
+        # `image.repository:image.tag` for both; helm template 12.0.3 -> 12.2.5 differs only by chart label,
+        # an optional PDB, a POD_NAME env, BSL caCertRef and the 1.18.2 tag). The chart's crds/ stay at the
+        # 1.18.2 schema: 1.19 only adds optional fields (backupType, parallelBlocksUpload, shortNames, print
+        # columns, PVB/PVR status.activities) that nothing here sets; upgradeCRDs stays false (ARM64).
+        # Cost: the chart's app.kubernetes.io/version label reads 1.18.2. Escape hatch: drop this key once
+        # a chart ships 1.19 and bump targetRevision with it (strict plugin pairing: plugin v1.15.x = Velero 1.19.x).
+        image:
+          tag: v1.19.0
+        # Chart 12.2.5: additionalLabels selects this monitor in prometheus-stack.
         metrics:
           enabled: true
           serviceMonitor:
@@ -25,8 +35,10 @@ spec:
             autodetect: false
             additionalLabels:
               release: prometheus-stack
-        # Image USER `cnb:cnb` resolves to UID 1002 / GID 1000 in docker.io/velero/velero:v1.18.1
-        # (/etc/passwd: cnb:x:1002:1000::/home/cnb:/sbin/nologin; /home/cnb owned 1002:1000).
+        # Image USER `cnb:cnb` resolves to UID 1002 in docker.io/velero/velero:v1.19.0
+        # (/etc/passwd: cnb:x:1002:1001::/home/cnb:/sbin/nologin; /home/cnb owned 1002:1001; it was GID 1000 in
+        # v1.18). runAsGroup stays 1000: the UID matches the /home/cnb owner and /home/cnb is shadowed by the
+        # velero-home emptyDir below, so the group id carries no access.
         # Setting numeric runAsUser/runAsGroup satisfies kubelet's runAsNonRoot check (KSV012)
         # without fsGroup so initContainer velero-plugin-for-aws (UID 65532) can still write /target.
         podSecurityContext:
@@ -66,7 +78,7 @@ spec:
             memory: 512Mi
         initContainers:
           - name: velero-plugin-for-aws
-            image: velero/velero-plugin-for-aws:v1.14.1
+            image: velero/velero-plugin-for-aws:v1.15.0
             # Trivy also flags this initContainer (KSV001/003/012/014) separately.
             # Image USER is numeric 65532:65532 (verified via crane config) and only writes /target.
             securityContext:
@@ -190,7 +202,7 @@ spec:
           # FailedValidation for that day's backup; no retry until the next cron.
           # Detect: kubectl -n storage get backups.velero.io; velero backup describe.
           # VeleroBackupValidationFailed in prometheus-alerts.yaml detects this (#456).
-          # v1.18.1 internal/volumehelper/volume_policy_helper.go ShouldPerformFSBackup
+          # v1.18.1 internal/volumehelper/volume_policy_helper.go ShouldPerformFSBackup (same logic re-read in v1.19.0)
           # looks up every PVC's PV with a policy present, unlike legacy selection:
           # a Pending PVC or deleted PV matching no policy now errors for that volume.
           # All kakao-narwhal PVCs were Bound on 2026-10-23. Available unmatched PVCs

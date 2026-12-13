@@ -208,13 +208,13 @@
     {
       "component": "Velero",
       "section": "Backup",
-      "version": "1.18.1",
-      "chartVersion": "12.0.3"
+      "version": "1.19.0",
+      "chartVersion": "12.2.5"
     },
     {
       "component": "velero-plugin-for-aws",
       "section": "Backup",
-      "version": "1.14.1",
+      "version": "1.15.0",
       "chartVersion": null
     },
     {

@@ -54,7 +54,7 @@
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.giteaUid1000",
       "owner": "gitea 12.7.0 / v28.4.0 (scripts/cluster/12-gitea.sh)",
-      "reviewedAt": "2026-11-23"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-core:accept",
@@ -68,7 +68,7 @@
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.harborCoreProbes",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-23"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-jobservice:accept",
@@ -82,7 +82,7 @@
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.harborJobserviceProbes",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-23"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-registry:accept",
@@ -96,7 +96,7 @@
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.harborRegistryProbes",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-23"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:headlamp:accept",
@@ -1020,7 +1020,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborChartUid10000",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-28"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-jobservice:uid-accept",
@@ -1035,7 +1035,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborJobserviceUid10000",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-28"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-registry:uid-accept",
@@ -1050,7 +1050,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborRegistryUid10000",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-28"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-nginx:accept",
@@ -1065,7 +1065,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborChartUid10000",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-28"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:harbor-portal:accept",
@@ -1080,7 +1080,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborChartUid10000",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-28"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:StatefulSet:harbor-redis:accept",
@@ -1095,7 +1095,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborRedisUid999",
       "owner": "harbor 1.20.0 / v2.16.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-11-28"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:iam:StatefulSet:keycloak:accept",
@@ -1167,7 +1167,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
       "owner": "harbor 1.20.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-12-01"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "configAudit:devtools:ReplicaSet:harbor-jobservice:ksv014-chart",
@@ -1181,7 +1181,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
       "owner": "harbor 1.20.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-12-01"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "configAudit:devtools:ReplicaSet:harbor-nginx:ksv014-chart",
@@ -1195,7 +1195,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
       "owner": "harbor 1.20.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-12-01"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "configAudit:devtools:ReplicaSet:harbor-portal:ksv014-chart",
@@ -1209,7 +1209,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
       "owner": "harbor 1.20.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-12-01"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "configAudit:devtools:ReplicaSet:harbor-registry:ksv014-chart",
@@ -1223,7 +1223,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
       "owner": "harbor 1.20.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-12-01"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "configAudit:devtools:StatefulSet:harbor-redis:ksv014-chart",
@@ -1237,7 +1237,7 @@
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.harborGlobalContainerContext",
       "owner": "harbor 1.20.0 (gitops/charts/narwhal-apps/templates/harbor.yaml)",
-      "reviewedAt": "2026-12-01"
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "configAudit:istio-system:DaemonSet:istio-cni-node:chart-context",

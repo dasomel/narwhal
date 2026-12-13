@@ -23,15 +23,15 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Cilium | v1.19.4 | CNI plugin (default), kube-proxy replacement |
-| Cilium CLI | v0.19.4 | Cilium command-line tool (0.19.3 has no binaries — skip) |
+| Cilium | v1.20.5 | CNI plugin (default), kube-proxy replacement |
+| Cilium CLI | v0.20.3 | Cilium command-line tool (0.19.3 has no binaries — skip) |
 | APISIX | 3.15.0 (app) / 2.13.0 (chart) | API Gateway, OIDC authentication (NOT 3.16: openid-connect ssl_verify default flip breaks airgap private-CA OIDC) |
 | APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.x is a major break) |
 | etcd (APISIX) | 3.5.31 (`registry.k8s.io/etcd:3.5.31-0`) | APISIX configuration store (stay on 3.5.x) |
 | MetalLB | v0.16.1 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2) |
 | Gateway API CRDs | v1.5.1 (standard) | Kubernetes Gateway API standard (no TLSRoutes in repo → standard channel safe) |
-| Hubble | v1.19.4 | Cilium observability (UI + Relay) |
-| Hubble CLI | v1.19.4 | Hubble command-line tool |
+| Hubble | v1.20.5 | Cilium observability (UI + Relay) |
+| Hubble CLI | v1.20.5 | Hubble command-line tool |
 | kube-vip | v1.1.2 | Control plane VIP (ARP, leader election) (avoid v1.2.0 — iptables egress SNAT removed) |
 
 ## Service Mesh
@@ -226,3 +226,5 @@ auto-migration for any block that used it).
 | v1.35 | v1.19+ | v4.13+ | v1.29–v1.30 |
 | v1.34 | v1.17+ | v4.11+ | v1.28–v1.30 |
 | v1.33 | v1.16+ | v4.10+ | v1.27–v1.29 |
+
+Cilium 1.20 is tested upstream on Kubernetes 1.33-1.36 only; Kubernetes 1.37 is untested for Cilium (not supported-by-evidence).

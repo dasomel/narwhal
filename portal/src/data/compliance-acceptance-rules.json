@@ -554,7 +554,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedciliumHost",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -577,7 +577,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedciliumEnvoyHost",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -592,7 +592,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.ciliumOperatorHost",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -607,7 +607,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.hubbleUiUid1001",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1265,7 +1265,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.ciliumAgentNoRofsKey",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1279,7 +1279,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.ciliumAgentNoRofsKey",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1293,7 +1293,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1307,7 +1307,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1321,7 +1321,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1335,7 +1335,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1349,7 +1349,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1363,7 +1363,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1377,7 +1377,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1391,7 +1391,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1405,7 +1405,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCiliumRelease",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1598,7 +1598,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.ciliumAppArmorUnconfined",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1612,7 +1612,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.ciliumAppArmorUnconfined",
-      "owner": "cilium 1.19.4 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
+      "owner": "cilium 1.20.5 (scripts/cluster/03-cni-install.sh, scripts/ops/reconcile-cilium-hardening.sh)",
       "reviewedAt": "2026-12-01"
     },
     {

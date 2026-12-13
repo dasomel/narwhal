@@ -1,12 +1,19 @@
 #!/bin/bash
 # reconcile-cilium-hardening.sh
-# Existing-cluster upgrade helper for Cilium 1.19.4 pod-security & bpffs hardening
+# Existing-cluster upgrade helper for Cilium 1.20.5 pod-security & bpffs hardening
 # (D-CILIUM-BPFFS-SELINUX, D-CILIUM-HARDENING, D-CILIUM-RECONCILE-BASE).
 #
 # Run on master-1 with sudo. Supports --dry-run (default)
 # and --apply. Reads live user-supplied Helm values and deep-merges only the hardening
 # overlay via yq v4 without using helm --reuse-values. --allow-routing-change is the explicit
 # opt-in for D-CILIUM-ROUTING-GUARD (a datapath-changing overlay value); it changes neither mode.
+# D-CILIUM-1.20-UPGRADE (1.19 -> 1.20, upstream upgrade guide): upstream marks the pre-flight check as required.
+# The pre-flight chart pre-pulls the new images so the agent restarts without an ErrImagePull gap; run
+# `helm install cilium-preflight cilium/cilium --version 1.20.5 -n kube-system --set preflight.enabled=true
+# --set agent=false --set operator.enabled=false --set k8sServiceHost=<API> --set k8sServicePort=6443`
+# (kube-proxy replacement needs the API server address), wait until cilium-pre-flight-check is READY on every
+# node, then `helm delete cilium-preflight -n kube-system`. Pass `--set upgradeCompatibility=<initial minor>`
+# on a manual `helm upgrade`; this script does not set it. Rollback stays `helm rollback cilium <rev>`.
 set -euo pipefail
 
 export PATH="${PATH}:/usr/local/bin"
@@ -18,7 +25,7 @@ KUBECTL="${KUBECTL:-kubectl}"
 HELM="${HELM:-helm}"
 YQ="${YQ:-yq}"
 CILIUM_CLI="${CILIUM_CLI:-cilium}"
-CILIUM_VERSION="${CILIUM_VERSION:-1.19.4}"
+CILIUM_VERSION="${CILIUM_VERSION:-1.20.5}"
 CILIUM_CHART_TGZ="${CILIUM_CHART_TGZ:-}"
 
 while [ "$#" -gt 0 ]; do
@@ -147,7 +154,7 @@ operator:
     runAsUser: 10100
     runAsGroup: 10100
   # D-CILIUM-OP-RUNDIR: match 03-cni-install.sh — mount writable /var/run/cilium for non-root
-  # 10100 operator Hive shell.sock (chart 1.19.4 omits it; scratch /var/run is 0:0 0755).
+  # 10100 operator Hive shell.sock (chart 1.20.5 omits it; scratch /var/run is 0:0 0755).
   # Cost: 16Mi-bounded pod-local emptyDir; escape hatch: remove extraVolumes/extraVolumeMounts.
   extraVolumes:
     - name: cilium-run

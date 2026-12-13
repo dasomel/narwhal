@@ -483,7 +483,7 @@ def mutation_verify():
     source_script = Path("scripts/cluster/03-cni-install.sh")
     source_text = (ROOT / source_script).read_text()
     source_mutation = source_text.replace(
-        'CILIUM_VERSION="${CILIUM_VERSION:-1.19.4}"',
+        'CILIUM_VERSION="${CILIUM_VERSION:-1.20.5}"',
         'CILIUM_VERSION="${CILIUM_VERSION:-1.18.4}"',
         1,
     )

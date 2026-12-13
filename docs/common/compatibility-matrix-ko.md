@@ -25,7 +25,7 @@
 | Kubernetes | `v1.35.7`; kubeadm/kubelet/kubectl도 `K8S_PATCH_VERSION`(`v1.35.7`)으로 설치됨 (`VERSIONS.md`의 kubeadm/kubelet/kubectl 행도 v1.35.7로 정정되었고 `check-version-consistency.sh`가 함께 검사한다) | `Vagrantfile`의 `K8S_PATCH_VERSION`, `scripts/common/03-k8s-install.sh`, `scripts/cluster/02-init-cluster.sh`. control plane과 node 도구 patch가 서로 다르게 선언됨 | pinned; skew 별도 gate 필요 |
 | OS | Ubuntu `26.04 LTS`; Vagrant box `v0.3.1` (vmware_desktop arm64, GitHub Pages catalog) | `Vagrantfile`의 box 및 `box_version` pin; Kakao 노드 OS가 이 값과 같다는 보장은 없음. 지원 OS는 Ubuntu `24.04`/`26.04`뿐이며 `scripts/common/lib.sh`의 `require_supported_os`(D-959-OS-GUARD, R462)가 노드 apt 스크립트 5개(Vagrant)와 Kakao ssh 사전점검(`scripts/cloud/lib-ssh.sh`)에서 노드를 바꾸기 전에 그 밖의 OS를 거부한다. 다른 Ubuntu 릴리스를 일부러 시험하려면 운영자 호스트에서 `NARWHAL_ALLOW_UNSUPPORTED_OS=1`을 export(노드로 전달, 경고 출력, 미지원). Rocky/RHEL 지원은 범위 밖(#299) | pinned (Vagrant) |
 | containerd | Ubuntu 24.04/26.04 모두 distro default `2.x` (1.7 계열 pin 없음) | `scripts/common/02-containerd.sh`는 `CONTAINERD_VERSION` 미설정 시 저장소 기본값을 설치하고 실제 설치 버전을 출력. 고정 patch가 아님 | unpinned runtime version |
-| CNI | Cilium `v1.19.4`; CLI `v0.19.4`; Hubble `v1.19.4` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN`은 기본 `cilium`, 스크립트에는 Calico 대체 pin도 존재 | pinned (기본 경로) |
+| CNI | Cilium `v1.20.5`; CLI `v0.20.3`; Hubble `v1.20.5` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN`은 기본 `cilium`, 스크립트에는 Calico 대체 pin도 존재 | pinned (기본 경로) |
 | APISIX / ingress | APISIX app `3.15.0`, chart `2.13.0`; Ingress Controller `1.8.0` | GitOps `apisix.yaml`, ingress controller 세부는 `VERSIONS.md` 및 관련 manifests | pinned; controller 2.x는 major break 사유로 frozen |
 | Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.30.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; 순서: istiod → istio-cni → ztunnel | pinned |
 | CSI / storage | NFS CSI chart `4.13.2`; SeaweedFS chart `4.34.0` / app `v4.34` | `scripts/cluster/04-addons.sh`, `gitops/charts/narwhal-apps/templates/seaweedfs.yaml`, `scripts/cluster/08-4-storage.sh`; NFS CSI `4.13.2` and SeaweedFS `4.34.0` are separate chart pins | pinned |
@@ -50,7 +50,7 @@
 | `v1.34` | `v1.17+` | `v4.11+` | `v1.28–v1.30` |
 | `v1.33` | `v1.16+` | `v4.10+` | `v1.27–v1.29` |
 
-이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.19.4`, CSI `4.13.2`, Istio `1.30.1`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다.
+이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.20.5`, CSI `4.13.2`, Istio `1.30.1`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다. upstream은 Cilium 1.20을 Kubernetes 1.33-1.36에서 시험한 것으로 게시하며(<https://docs.cilium.io/en/stable/network/kubernetes/compatibility/>, 2026-12-13 확인), Kubernetes 1.37은 목록에 없으므로 Cilium 1.20 + Kubernetes 1.37 조합은 지원이 아니라 **untested**다.
 
 Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을 기준으로 해야 한다. 저장소에서 확인되는 사실은 `scripts/common/03-k8s-install.sh`가 kubeadm·kubelet·kubectl을 모두 `K8S_PATCH_VERSION`(`1.35.7`)으로 설치하고 `scripts/cluster/02-init-cluster.sh`도 `v1.35.7`을 기록한다는 것이며, 따라서 설치 pin 사이 skew는 0이다. `VERSIONS.md`의 세 행은 과거 `1.35.5`로 드리프트했으나 정정되었고 `check-version-consistency.sh`가 같은 pin과 비교한다. **PROPOSED:** 사전 검사기는 control-plane, kubeadm, kubelet, kubectl의 minor/patch 관계를 지원 upstream skew 규칙과 비교하고, 정책 근거 버전이 없거나 차이가 허용 범위를 벗어나면 `BLOCKED`로 종료한다. 이 문서는 upstream 허용 범위를 자체적으로 재정의하지 않는다.
 
@@ -115,9 +115,10 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 | `istio` | `1.29` | `unsupported` | 2026-10-15 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
 | `istio` | `1.30` | `supported` | 2026-12-16 | `upgrade-to:1.31` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
 | `istio` | `1.31` | `supported` | unknown | `stay` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
-| `cilium` | `1.16` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
-| `cilium` | `1.17` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
-| `cilium` | `1.19` | `supported` | unknown | `stay` | 2026-12-08 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.16` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.17` | `unsupported` | unknown | `upgrade-to:1.19` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.19` | `supported` | unknown | `upgrade-to:1.20` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
+| `cilium` | `1.20` | `supported` | unknown | `stay` | 2026-12-13 | `https://raw.githubusercontent.com/cilium/cilium/main/README.rst` |
 | `csi-driver-nfs` | `4.10` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
 | `csi-driver-nfs` | `4.11` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |
 | `csi-driver-nfs` | `4.13` | `unknown` | unknown | `no-upstream-policy` | 2026-12-08 | `https://github.com/kubernetes-csi/csi-driver-nfs` |

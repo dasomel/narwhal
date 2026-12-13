@@ -49,7 +49,7 @@
         "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc 0",
         "test:python3 scripts/test/lib/check-compatibility-pins.py --mutation-verify -> rc 0",
         "test:python3 scripts/airgap/lib/check-license-policy.py and check-chart-upstream-sources.py -> rc 0",
-        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> rc 0, R461 ok (30 mutations rejected)",
+        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> rc 0, R461 ok (34 mutations rejected)",
         "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc 0, 52 mutations rejected",
         "test:python3 -m pytest scripts/airgap/tests -q -> 209 passed",
         "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync",
@@ -66,7 +66,7 @@
     {
       "id": "e5",
       "type": "bug_fix",
-      "summary": "Operator error during the operand step, not a defect in the branch content: the orchestrator patched spec.imageName with a value grepped from a YAML comment (a truncated postgresql:18@sha256:899d3ed526b6...8533). The pod went InvalidImageName and the database was unavailable from about 14:32 to about 14:48 UTC (about 16 min). The correct pinned image was then patched in, but the operator kept waiting on the stuck primary; deleting pod narwhal-db-1 made it recreate with the correct image and it became healthy at about 14:48. Result: PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5), all conditions True, all 5 DBs still datcollate=C, 0 bad pods, test-sso PASS; post-upgrade Backup post-cnpg-upgrade-* completed. Lesson: extract values with a YAML parser and assert the full image-ref shape (name:tag@sha256:<64 hex>) before patching."
+      "summary": "Combined operator error and branch-comment defect during the operand step: the orchestrator grepped spec.imageName from a YAML comment instead of parsing YAML, and the comment in gitops/resources/narwhal-db.yaml carried a truncated digest (postgresql:18@sha256:899d3ed526b6...8533). The pod went InvalidImageName and the database was unavailable from about 14:32 to about 14:48 UTC (about 16 min). The correct pinned image was then patched in, but the operator kept waiting on the stuck primary; deleting pod narwhal-db-1 made it recreate with the correct image and it became healthy at about 14:48. Result: PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5), all conditions True, all 5 DBs have datctype=C and datcollate=C (0 user columns/indexes with non-C/POSIX/default collation; 1429 catalog collations in pg_collation differ from the new glibc, none used by user objects), 0 bad pods, test-sso PASS; post-upgrade Backup post-cnpg-upgrade-* completed. Fixed in this branch: narwhal-db.yaml now carries the full pullable digest and R461 blocks truncated/ellipsis digests in gitops/ and scripts/. Lesson: never put truncated digests in repo files, extract values with a YAML parser, and assert the full image-ref shape (name:tag@sha256:<64 hex>) before patching."
     },
     {
       "id": "e6",
@@ -75,7 +75,9 @@
       "scope": "Live end state after the three steps on the local single-node cluster, re-run after the outage in e5 was recovered.",
       "evidence": [
         "test:Cluster narwhal-db -> all conditions True on PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) after narwhal-db-1 was recreated with the correct image",
-        "test:all 5 databases datcollate=C, provider libc -> unchanged after the operand step",
+        "test:all 5 databases (narwhal, harbor, gitea, keycloak, postgres) have datctype=C and datcollate=C (provider libc), measured 2026-12-14",
+        "test:user columns and user indexes using a non-C/POSIX/default collation -> 0 in narwhal, harbor, gitea, and keycloak (measured 2026-12-14)",
+        "test:pg_collation reports 1429 catalog collations whose version differs from the new glibc; none is used by a user column or index (measured 2026-12-14)",
         "test:0 bad pods; test-sso PASS after the final step",
         "test:post-upgrade Backup post-cnpg-upgrade-* completed"
       ]

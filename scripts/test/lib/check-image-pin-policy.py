@@ -47,6 +47,14 @@ LEGACY_LINE_TAGS = {
 # `latest`, no tag) is floating and needs a digest or an allowlist reason.
 FULL_VERSION = re.compile(r"^v?\d+\.\d+\.\d+([-.][A-Za-z0-9.]+)*$")
 DIGEST = r"sha256:[0-9a-f]{64}"
+TRUNCATED_DIGEST = re.compile(
+    r"@sha256:(?:"
+    r"(?=[0-9a-fA-F])(?![0-9a-f]{64}(?![0-9a-fA-F]|\.\.|…))[0-9a-fA-F.…]+"
+    r"|(?<=[A-Za-z0-9._:/-]@sha256:)(?:\.\.\.|…)"
+    r")"
+)
+SCAN_DIRS = ("gitops", "scripts")
+SCAN_SKIP_PREFIXES = ("scripts/test/", "scripts/airgap/tests/")
 PINS = {  # images.txt ref -> (tsv ref, pinned-in text)
     "kong": ("kong", "3.9.5"),
     "valkey": ("docker.io/valkey/valkey", "8.1.12-alpine"),
@@ -57,7 +65,26 @@ def load():
     return {k: (ROOT / v).read_text() for k, v in F.items()}
 
 
-def check(t):
+def load_scan_files():
+    files = {}
+    for d in SCAN_DIRS:
+        base = ROOT / d
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            if any(rel.startswith(prefix) for prefix in SCAN_SKIP_PREFIXES):
+                continue
+            try:
+                files[rel] = path.read_text()
+            except UnicodeDecodeError:
+                continue
+    return files
+
+
+def check(t, scan_files=None):
     p = []
     refs = [l.strip() for l in t["images"].splitlines() if l.strip() and not l.lstrip().startswith("#")]
     for r in refs:
@@ -108,11 +135,21 @@ def check(t):
         row = tsv.get(m[1])
         if not row or len(row) != 4 or row[1] != m[2] or row[3] != "manifest-pin":
             p.append(f"[H] image-digests.tsv row {m[1]} must carry {m[2]} with source manifest-pin, found {row}")
+        if any(k.startswith("ghcr.io/cloudnative-pg/postgresql:") and k != m[1] for k in tsv):
+            p.append("[H] image-digests.tsv still has a stale ghcr.io/cloudnative-pg/postgresql row")
         if not re.search(rf"^  imageName: {re.escape(pg[0])}$", t["db"], re.M):
             p.append("[H] narwhal-db.yaml spec.imageName must equal the images.txt postgresql operand tag@digest")
         tail = pg[0].split("postgresql:", 1)[1]
         if f'POSTGRES_VERSION="${{POSTGRES_VERSION:-{tail}}}"' not in t["cnpg"]:
             p.append("[H] 07-cnpg.sh POSTGRES_VERSION default must equal the images.txt postgresql operand tag@digest")
+    scanned = dict(load_scan_files() if scan_files is None else scan_files)
+    for k, rel in F.items():
+        if k in t:
+            scanned[rel] = t[k]
+    for rel, text in scanned.items():
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for hit in TRUNCATED_DIGEST.finditer(line):
+                p.append(f"[I] truncated or non-64-hex digest in {rel}:{lineno}: {hit.group(0)}")
     p += frozen_behavior(t["refresh"])
     return p
 
@@ -198,29 +235,38 @@ MUTATIONS = (
     ("images", "postgresql:18.7-system-trixie@", "postgresql:18.7-system-trixie\n#"),
     ("tsv", "postgresql:18.7-system-trixie\t", "postgresql:18\t"),
     ("tsv", "sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28\t", "sha256:" + "0" * 64 + "\t"),
+    ("tsv",
+     "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie\tsha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28\t2026-12-13T14:07:10Z\tmanifest-pin\n",
+     "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie\tsha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28\t2026-12-13T14:07:10Z\tmanifest-pin\n"
+     "ghcr.io/cloudnative-pg/postgresql:18\tsha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533\t2026-09-28T00:00:00Z\tcrane digest\n"),
     ("db", "  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@", "  imageName: ghcr.io/cloudnative-pg/postgresql:18@"),
+    ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:899d3ed526b6...8533"),
+    ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:899d3ed526b6"),
+    ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:..."),
     ("cnpg", "POSTGRES_VERSION:-18.7-system-trixie@", "POSTGRES_VERSION:-18@"),
 )
 
 
-def mutation_verify():
+def mutation_verify(scan_files=None):
     survivors = []
     base = load()
+    sf = load_scan_files() if scan_files is None else scan_files
     for key, old, new in MUTATIONS:
         if old not in base[key]:
             survivors.append(f"mutation target not found in {F[key]}: {old!r}")
             continue
         t = dict(base)
         t[key] = base[key].replace(old, new)
-        if not check(t):
+        if not check(t, sf):
             survivors.append(f"mutation survived in {F[key]}: {old!r} -> {new!r}")
     return survivors
 
 
 if __name__ == "__main__":
-    found = check(load())
+    sf = load_scan_files()
+    found = check(load(), sf)
     if "--mutation-verify" in sys.argv:
-        found += mutation_verify()
+        found += mutation_verify(sf)
     for line in found:
         print(line, file=sys.stderr)
     if not found:

@@ -170,117 +170,138 @@ def main() -> int:
             print(f"FAIL: {error}")
         return 1
 
-    dup_block = (
-        "      - name: Reject existing release for this tag\n"
-        "        env:\n"
-        "          GH_TOKEN: ${{ github.token }}\n"
-        "        run: |\n"
-        "          set -euo pipefail\n"
-        "          tag=\"${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}\"\n"
-        "          existing_tags=\"$(gh api --paginate \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" --jq '.[].tag_name')\"\n"
-        "          if grep -Fx -- \"${tag}\" <<< \"${existing_tags}\" >/dev/null; then\n"
-        "            echo \"::error::Release for tag '${tag}' already exists. Refusing to overwrite or duplicate.\" >&2\n"
-        "            exit 1\n"
-        "          fi"
-    )
-    create_block = (
-        "      - name: Create GitHub Release\n"
-        "        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4\n"
-        "        with:\n"
-        "          body_path: release_notes.md\n"
-        "          generate_release_notes: true"
-    )
+    # D-R443-DERIVE (#963): the step blocks are cut out of the real workflow, not copied
+    # as literals, so a Dependabot bump of the softprops pin keeps every mutation live.
+    # Cost: a renamed step name fails closed here and the check is updated with it.
+    # Escape hatch: the --mutation-verify pin-rewrite pass below proves the bump case.
+    def step_block(text: str, header: str) -> str | None:
+        lines = text.split("\n")
+        starts = [i for i, line in enumerate(lines) if line == header]
+        if len(starts) != 1:
+            return None
+        end = len(lines)
+        for i in range(starts[0] + 1, len(lines)):
+            if lines[i].startswith("      - ") or (lines[i].strip() and not lines[i].startswith("       ")):
+                end = i
+                break
+        return "\n".join(lines[starts[0]:end]).rstrip("\n")
 
-    mutations = {
-        "placeholder fallback": original.replace(
-            "echo \"::error::CHANGELOG.md has no '## [${VERSION}]' section. Add the entry before tagging.\" >&2\n            exit 1",
-            "echo \"No changelog entry found for version ${VERSION}.\" > release_notes.md",
-        ),
-        "missing section succeeds": original.replace(
-            "echo \"::error::CHANGELOG.md has no '## [${VERSION}]' section. Add the entry before tagging.\" >&2\n            exit 1",
-            "echo \"::error::CHANGELOG.md has no '## [${VERSION}]' section. Add the entry before tagging.\" >&2\n            true",
-        ),
-        "flipped empty-notes guard": original.replace(
-            "[ ! -s release_notes.md ]",
-            "[ -s /nonexistent ]",
-        ),
-        "Platform workflow uses Portal changelog": original.replace(
-            "CHANGELOG.md", "portal/CHANGELOG.md"
-        ),
-        "widened tag trigger includes portal": original.replace(
-            "tags: ['v*']",
-            "tags: ['v*', 'portal/v*.*.*']",
-        ),
-        "widened tag trigger includes **": original.replace(
-            "tags: ['v*']",
-            "tags: ['v*', '**']",
-        ),
-        "duplicate release allowed": original.replace(
-            "echo \"::error::Release for tag '${tag}' already exists. Refusing to overwrite or duplicate.\" >&2\n            exit 1",
-            "echo \"::error::Release for tag '${tag}' already exists. Refusing to overwrite or duplicate.\" >&2\n            true",
-        ),
-        "duplicate release guard ignores API error": original.replace(
-            "existing_tags=\"$(gh api --paginate \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" --jq '.[].tag_name')\"",
-            "existing_tags=\"$(gh api --paginate \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" --jq '.[].tag_name' || true)\"",
-        ),
-        "duplicate release guard runs after create": original.replace(
-            f"{dup_block}\n\n{create_block}",
-            f"{create_block}\n\n{dup_block}",
-        ),
-        "changelog guard continue-on-error": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: true"), "changelog guard has continue-on-error enabled"),
-        "duplicate guard continue-on-error": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: true"), "duplicate release guard has continue-on-error enabled"),
-        "changelog guard conditional": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        if: always()"), "changelog guard has a step-level if condition"),
-        "duplicate guard conditional": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        if: always()"), "duplicate release guard has a step-level if condition"),
-        "second release create step": (original.replace(create_block, create_block + "\n\n" + create_block), "expected exactly one softprops release create step"),
-        "duplicate guard token changed": (original.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.OTHER_TOKEN }}"), "duplicate release guard token must use"),
-        "changelog continue-on-error expression": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: ${{ true }}"), "changelog guard has continue-on-error enabled"),
-        "duplicate continue-on-error string": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: 'true'"), "duplicate release guard has continue-on-error enabled"),
-        "second release creator in another job": (original + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: softprops/action-gh-release@8a0\n", "expected exactly one softprops release create step in jobs.release"),
-        "gh release create command": (original + "\n      - run: gh release create v1 --notes x\n", "additional release create path found"),
-        "gh release create in another job": (original + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh release create v1 --notes x\n", "additional release create path found"),
-        "gh api release POST command": (original + "\n      - run: gh api --method POST /repos/o/r/releases\n", "additional release create path found"),
-        "release job conditional": (original.replace("    runs-on: ubuntu-latest\n    steps", "    runs-on: ubuntu-latest\n    if: false\n    steps"), "release job has a job-level if condition"),
-        "release job continue-on-error": (original.replace("    runs-on: ubuntu-latest\n    steps", "    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps"), "release job has continue-on-error enabled"),
-    }
-    expected_errors = {
-        "placeholder fallback": "placeholder fallback was re-added",
-        "missing section succeeds": "missing changelog section guard does not fail closed",
-        "flipped empty-notes guard": "missing changelog section guard does not fail closed",
-        "Platform workflow uses Portal changelog": "Portal tag is routed through the Platform workflow",
-        "widened tag trigger includes portal": "Platform tag trigger must be exactly",
-        "widened tag trigger includes **": "Platform tag trigger must be exactly",
-        "duplicate release allowed": "duplicate release guard does not fail closed on existing tag",
-        "duplicate release guard ignores API error": "duplicate release guard ignores API errors",
-        "duplicate release guard runs after create": "duplicate release guard runs after release creation",
-        "changelog guard continue-on-error": "changelog guard has continue-on-error enabled",
-        "duplicate guard continue-on-error": "duplicate release guard has continue-on-error enabled",
-        "changelog guard conditional": "changelog guard has a step-level if condition",
-        "duplicate guard conditional": "duplicate release guard has a step-level if condition",
-        "second release create step": "expected exactly one softprops release create step in jobs.release",
-        "duplicate guard token changed": "duplicate release guard token must use",
-        "changelog continue-on-error expression": "changelog guard has continue-on-error enabled",
-        "duplicate continue-on-error string": "duplicate release guard has continue-on-error enabled",
-        "second release creator in another job": "expected exactly one softprops release create step in jobs.release",
-        "gh release create command": "additional release create path found",
-        "gh release create in another job": "additional release create path found",
-        "gh api release POST command": "additional release create path found",
-        "release job conditional": "release job has a job-level if condition",
-        "release job continue-on-error": "release job has continue-on-error enabled",
-    }
-    mutations = {name: (mutation if isinstance(mutation, tuple) else (mutation, expected_errors[name])) for name, mutation in mutations.items()}
+    def build_mutations(original: str, dup_block: str, create_block: str):
+        mutations = {
+            "placeholder fallback": original.replace(
+                "echo \"::error::CHANGELOG.md has no '## [${VERSION}]' section. Add the entry before tagging.\" >&2\n            exit 1",
+                "echo \"No changelog entry found for version ${VERSION}.\" > release_notes.md",
+            ),
+            "missing section succeeds": original.replace(
+                "echo \"::error::CHANGELOG.md has no '## [${VERSION}]' section. Add the entry before tagging.\" >&2\n            exit 1",
+                "echo \"::error::CHANGELOG.md has no '## [${VERSION}]' section. Add the entry before tagging.\" >&2\n            true",
+            ),
+            "flipped empty-notes guard": original.replace(
+                "[ ! -s release_notes.md ]",
+                "[ -s /nonexistent ]",
+            ),
+            "Platform workflow uses Portal changelog": original.replace(
+                "CHANGELOG.md", "portal/CHANGELOG.md"
+            ),
+            "widened tag trigger includes portal": original.replace(
+                "tags: ['v*']",
+                "tags: ['v*', 'portal/v*.*.*']",
+            ),
+            "widened tag trigger includes **": original.replace(
+                "tags: ['v*']",
+                "tags: ['v*', '**']",
+            ),
+            "duplicate release allowed": original.replace(
+                "echo \"::error::Release for tag '${tag}' already exists. Refusing to overwrite or duplicate.\" >&2\n            exit 1",
+                "echo \"::error::Release for tag '${tag}' already exists. Refusing to overwrite or duplicate.\" >&2\n            true",
+            ),
+            "duplicate release guard ignores API error": original.replace(
+                "existing_tags=\"$(gh api --paginate \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" --jq '.[].tag_name')\"",
+                "existing_tags=\"$(gh api --paginate \"repos/${GITHUB_REPOSITORY}/releases?per_page=100\" --jq '.[].tag_name' || true)\"",
+            ),
+            "duplicate release guard runs after create": original.replace(
+                f"{dup_block}\n\n{create_block}",
+                f"{create_block}\n\n{dup_block}",
+            ),
+            "changelog guard continue-on-error": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: true"), "changelog guard has continue-on-error enabled"),
+            "duplicate guard continue-on-error": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: true"), "duplicate release guard has continue-on-error enabled"),
+            "changelog guard conditional": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        if: always()"), "changelog guard has a step-level if condition"),
+            "duplicate guard conditional": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        if: always()"), "duplicate release guard has a step-level if condition"),
+            "second release create step": (original.replace(create_block, create_block + "\n\n" + create_block), "expected exactly one softprops release create step"),
+            "duplicate guard token changed": (original.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.OTHER_TOKEN }}"), "duplicate release guard token must use"),
+            "changelog continue-on-error expression": (original.replace("      - name: Extract changelog for this version", "      - name: Extract changelog for this version\n        continue-on-error: ${{ true }}"), "changelog guard has continue-on-error enabled"),
+            "duplicate continue-on-error string": (original.replace("      - name: Reject existing release for this tag", "      - name: Reject existing release for this tag\n        continue-on-error: 'true'"), "duplicate release guard has continue-on-error enabled"),
+            "second release creator in another job": (original + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: softprops/action-gh-release@8a0\n", "expected exactly one softprops release create step in jobs.release"),
+            "gh release create command": (original + "\n      - run: gh release create v1 --notes x\n", "additional release create path found"),
+            "gh release create in another job": (original + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh release create v1 --notes x\n", "additional release create path found"),
+            "gh api release POST command": (original + "\n      - run: gh api --method POST /repos/o/r/releases\n", "additional release create path found"),
+            "release job conditional": (original.replace("    runs-on: ubuntu-latest\n    steps", "    runs-on: ubuntu-latest\n    if: false\n    steps"), "release job has a job-level if condition"),
+            "release job continue-on-error": (original.replace("    runs-on: ubuntu-latest\n    steps", "    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps"), "release job has continue-on-error enabled"),
+        }
+        expected_errors = {
+            "placeholder fallback": "placeholder fallback was re-added",
+            "missing section succeeds": "missing changelog section guard does not fail closed",
+            "flipped empty-notes guard": "missing changelog section guard does not fail closed",
+            "Platform workflow uses Portal changelog": "Portal tag is routed through the Platform workflow",
+            "widened tag trigger includes portal": "Platform tag trigger must be exactly",
+            "widened tag trigger includes **": "Platform tag trigger must be exactly",
+            "duplicate release allowed": "duplicate release guard does not fail closed on existing tag",
+            "duplicate release guard ignores API error": "duplicate release guard ignores API errors",
+            "duplicate release guard runs after create": "duplicate release guard runs after release creation",
+            "changelog guard continue-on-error": "changelog guard has continue-on-error enabled",
+            "duplicate guard continue-on-error": "duplicate release guard has continue-on-error enabled",
+            "changelog guard conditional": "changelog guard has a step-level if condition",
+            "duplicate guard conditional": "duplicate release guard has a step-level if condition",
+            "second release create step": "expected exactly one softprops release create step in jobs.release",
+            "duplicate guard token changed": "duplicate release guard token must use",
+            "changelog continue-on-error expression": "changelog guard has continue-on-error enabled",
+            "duplicate continue-on-error string": "duplicate release guard has continue-on-error enabled",
+            "second release creator in another job": "expected exactly one softprops release create step in jobs.release",
+            "gh release create command": "additional release create path found",
+            "gh release create in another job": "additional release create path found",
+            "gh api release POST command": "additional release create path found",
+            "release job conditional": "release job has a job-level if condition",
+            "release job continue-on-error": "release job has continue-on-error enabled",
+        }
+        return {name: (mutation if isinstance(mutation, tuple) else (mutation, expected_errors[name])) for name, mutation in mutations.items()}
+
+    dup_block = step_block(original, "      - name: Reject existing release for this tag")
+    create_block = step_block(original, "      - name: Create GitHub Release")
+    if dup_block is None or create_block is None:
+        print("FAIL: duplicate-release guard or Create GitHub Release step missing or not unique")
+        return 1
+    mutations = build_mutations(original, dup_block, create_block)
 
     if args.mutation_verify:
         compact_token = original.replace("${{ github.token }}", "${{github.token}}")
         if check(compact_token, policy):
             print("FAIL: valid compact github.token expression was rejected")
             return 1
-        for name, mutation in mutations.items():
-            mutated, expected_error = mutation
-            errors = check(mutated, policy)
-            if mutated == original or not errors or (expected_error and not any(expected_error in error for error in errors)):
-                print(f"FAIL: mutation survived: {name}")
+        # The pin-bump case that broke R443 on #963: same workflow, different softprops SHA/version.
+        # Rewrite to whichever of two distinct pins the workflow does not already carry.
+        for sha, ver in (("88b783939ccdbabad21b9a37510aed7fad5f2e60", "3.0.5"), ("8a0cd651e5b2365bd640854a3fa5dfc70e4875f3", "3.0.4")):
+            bumped = re.sub(r"(softprops/action-gh-release@)[0-9a-f]{40}( # v)[0-9.]+", rf"\g<1>{sha}\g<2>{ver}", original)
+            if bumped != original:
+                break
+        if bumped == original:
+            print("FAIL: softprops pin rewrite did not apply")
+            return 1
+        bumped_dup = step_block(bumped, "      - name: Reject existing release for this tag")
+        bumped_create = step_block(bumped, "      - name: Create GitHub Release")
+        if bumped_dup is None or bumped_create is None:
+            print("FAIL: bumped workflow lost a release step")
+            return 1
+        runs = {"": (original, mutations), "bumped softprops pin: ": (bumped, build_mutations(bumped, bumped_dup, bumped_create))}
+        for label, (base, muts) in runs.items():
+            if check(base, policy):
+                print(f"FAIL: {label}unmutated workflow rejected")
                 return 1
-        print(f"PASS: release routing and fail-closed contract; {len(mutations)} mutations rejected")
+            for name, (mutated, expected_error) in muts.items():
+                errors = check(mutated, policy)
+                if mutated == base or not errors or (expected_error and not any(expected_error in error for error in errors)):
+                    print(f"FAIL: mutation survived: {label}{name}")
+                    return 1
+        print(f"PASS: release routing and fail-closed contract; {len(mutations)} mutations rejected (also with a bumped softprops pin)")
     else:
         print("PASS: release routing and fail-closed contract")
     return 0

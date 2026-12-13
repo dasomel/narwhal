@@ -182,7 +182,7 @@ vagrant destroy -f
 | MetalLB | v0.16.x | 베어메탈 LoadBalancer |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC, openid-connect plugin) |
 | cert-manager | v1.20.x | TLS 자동화 |
-| CloudNative-PG | v1.29.x | PostgreSQL Operator |
+| CloudNative-PG | v1.31.x | PostgreSQL Operator |
 | Keycloak | 26.5.x | IAM / SSO (Operator) |
 | Gitea | v1.26.x | Git 서버 |
 | ArgoCD | v3.4.x | GitOps CD |

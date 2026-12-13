@@ -7,10 +7,11 @@ source /home/vagrant/scripts/common/lib-charts.sh
 # shellcheck source=scripts/common/lib.sh
 source /home/vagrant/scripts/common/lib.sh
 
-CNPG_CHART_VERSION="${CNPG_CHART_VERSION:-0.28.3}"  # app: v1.29.1
-POSTGRES_VERSION="${POSTGRES_VERSION:-18}"
+CNPG_CHART_VERSION="${CNPG_CHART_VERSION:-0.30.0}"  # app: v1.31.0
+# D-CNPG-OPERAND-PIN: tag@digest, same value as gitops/resources/narwhal-db.yaml and scripts/airgap/images.txt (R461)
+POSTGRES_VERSION="${POSTGRES_VERSION:-18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28}"
 
-echo "=== Installing CloudNative-PG v1.29.1 (chart: ${CNPG_CHART_VERSION}) ==="
+echo "=== Installing CloudNative-PG v1.31.0 (chart: ${CNPG_CHART_VERSION}) ==="
 
 # Retry wrapper for transient DNS/network failures (mirrors 03-k8s-install.sh pattern)
 retry() {
@@ -42,7 +43,7 @@ done
 # Add CNPG Helm repo (retry for transient DNS timeouts, e.g. cloudnative-pg.github.io lookup failure)
 
 # Install CNPG Operator (no --wait: avoids atomic rollback on timeout)
-# D1: Bound operator resources (chart 0.28.3 resources -> manager); cost: 50m/128Mi
+# D1: Bound operator resources (chart 0.30.0 resources -> manager); cost: 50m/128Mi
 # reserved, 300m/256Mi ceiling. Escape: tune these values if reconciliation is throttled.
 retry helm upgrade --install cnpg "$(chart cloudnative-pg)" \
   --force-conflicts \

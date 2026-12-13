@@ -57,8 +57,8 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| CloudNative-PG | v1.29.1 (chart 0.28.3) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477) |
-| PostgreSQL | 18.3 | Database (HA, unified narwhal-db) |
+| CloudNative-PG | v1.31.0 (chart 0.30.0) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.35-1.37 (cluster 1.35.7); default pgbouncer image 1.26.1; in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it) |
+| PostgreSQL | 18.7 (`18.7-system-trixie`, digest-pinned) | Database (HA, unified narwhal-db) |
 
 ## Identity & Access
 
@@ -73,7 +73,7 @@ Components and versions used in this project.
 | Component | Version | Description |
 |-----------|---------|-------------|
 | cert-manager | v1.21.3 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports Kubernetes 1.33-1.36, no 1.37 statement) |
-| OpenBao | v2.5.4 (chart 0.28.3) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true |
+| OpenBao | v2.7.3 (chart 0.30.8) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true (since 2.5.0). Chart 0.30.8 injector image vault-k8s 1.7.6 |
 | kube-bench | v0.16.0 | Explicit `cis-1.23` benchmark (automatic K8s mapping differs); upstream Docker Hub multi-arch image measured by orchestrator 2026-11-24. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |
 | Kyverno | v1.18.1 (chart 3.8.1) | Policy management (CVE-2026-4789 / -41323 fixed) |

@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-openbao-upgrade-2-7-3-20261213",
+  "task": "Upgrade OpenBao v2.5.4 (chart 0.28.3) to v2.7.3 (chart 0.30.8) with vault-k8s 1.7.6, as part of bringing every Narwhal OSS component to its latest version (Refs #26).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-openbao-upgrade-2-7-3.json",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/runbooks/openbao-tls.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/openbao.yaml",
+      "gitops/resources/openbao-backup.yaml",
+      "gitops/resources/openbao-unseal.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/compliance-accepted.test.ts",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/test/lib/check-pod-security-batch-b.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: chart/app pins (GitOps Application, 08-4-storage.sh bootstrap, unseal and backup resources), airgap inventory and digests, VERSIONS.md, compatibility matrix md/ko, portal generated data and fixtures, compliance acceptance owner strings. Untouched: bastion mirror, D-BAO-HUP watcher (2.7 tls_auto_reload is a separate design change), snapshot job Valkey image, CHANGELOG history. The portal compliance-accepted.test.ts reviewedAt expectation for the openbao StatefulSet acceptance follows the 2026-12-13 review date already set in compliance-acceptance-rules.json."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Upstream release notes 2.6.0 and 2.7.0-2.7.3 and the upgrade guide (large jumps supported, no per-minor migration step, downgrade unsupported without restoring the data store) give no reason for a 2.6 intermediate step; config keys in use (ui, disable_mlock, tcp listener cert/key, raft path) are still valid, only the file backend was removed. helm template old vs new differs in: ClusterRoleBinding names now storage-prefixed (old ones pruned), injector image vault-k8s 1.7.2 -> 1.7.6 (new image in airgap list), helm-test pod securityContext. Server and injector securityContext (100:1000 server, 10100 injector) unchanged. Upstream Kubernetes statement: chart kubeVersion >= 1.30.0-0, README Kubernetes 1.30+ earliest tested; 1.36/1.37 not stated.",
+      "evidence": [
+        "artifact:https://github.com/openbao/openbao/releases/tag/v2.7.3",
+        "artifact:https://github.com/openbao/openbao-helm/blob/main/README.md"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "After merging origin/main, the first full portal pnpm test run had one failure: compliance-accepted.test.ts expected reviewedAt 2026-11-28 for the storage/StatefulSet/openbao KSV020/KSV021 acceptance, but the upgrade commit had moved that rule's owner string and reviewedAt to openbao 0.30.8 / 2.7.3 and 2026-12-13."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Updated the test expectation for the openbao row to the 2026-12-13 review date (other rows keep 2026-11-28); no rule or acceptance scope was changed."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static repository checks for the OpenBao pins, airgap inventory, portal data and OpenBao-related R-checks, re-run on the tree merged with origin/main (full make test NOT run).",
+      "evidence": [
+        "test:bash scripts/ci/check-version-consistency.sh -> rc=0",
+        "test:make validate -> rc=0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py and check-compatibility-pins.py (each with --mutation-verify) -> rc=0",
+        "test:python3 scripts/test/lib/check-pod-security-batch-b.py --mutation-verify -> 21 mutations rejected",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> 52 mutations rejected",
+        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> R461 ok, 24 mutations rejected",
+        "test:python3 scripts/test/lib/check-openbao-tls.py --mutation-verify -> R390 13 mutations rejected; check-openbao-snapshot-backup.py --mutation-verify and check-openbao-backup-activation.py --mutation-verify (17 mutations) -> rc=0",
+        "test:bash -n and shellcheck scripts/test/verify-openbao-tls.sh -> rc=0",
+        "test:python3 scripts/airgap/lib/check-license-policy.py and check-chart-upstream-sources.py -> rc=0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync",
+        "test:pytest scripts/airgap/tests -> 209 passed",
+        "test:cd portal && pnpm test 239 files, 4199 passed, 1 todo; pnpm typecheck rc 0"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13): pre-upgrade snapshot, GitOps rollout of the version strings, OnDelete pod roll, auto-unseal, post-upgrade snapshot, TLS and SSO checks.",
+      "evidence": [
+        "runtime:before the upgrade bao status showed 2.5.4, Sealed=false, raft, HA active; a manual pre-upgrade snapshot job succeeded (snapshot OK: openbao-20261213T135300Z.snap.cms, 30721 bytes, CMS/AES-256-CBC)",
+        "runtime:chart published to Gitea and only the version strings pushed (openbao.yaml, openbao-unseal.yaml, openbao-backup.yaml); Argo synced; the StatefulSet uses OnDelete so openbao-0 was deleted; the pod came back on 2.7.3 and auto-unsealed through the openbao-auto-unseal CronJob/job (openbao already unsealed)",
+        "runtime:bao status (TLS skip-verify inside the pod) after the roll: 2.7.3, Sealed=false, raft, HA active; injector on vault-k8s 1.7.6; snapshot-holder and auto-unseal job images on 2.7.3; the old ClusterRoleBindings replaced by storage-openbao-*-binding",
+        "runtime:post-upgrade snapshot succeeded (40185 bytes); scripts/test/verify-openbao-tls.sh with an explicit kubeconfig -> PASS (served cert equals the Secret); test-sso PASS; all apps Synced/Healthy except velero (pre-existing Backup health, #1027)"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "analysis",
+      "summary": "The first in-pod bao status attempt after the roll failed with tls: bad certificate. Cause: the probe ran without the CA or skip-verify, not OpenBao; the probe was re-run with TLS skip-verify and passed (recorded in e4). Known artifact of the probe, no product defect."
+    },
+    {
+      "id": "e8",
+      "type": "completion_claim",
+      "summary": "OpenBao 2.7.3 upgrade verified on the local single-node cluster and by the targeted static and portal suites. Rollback is a snapshot restore (upstream does not support downgrades). Not verified: HA rollout, the airgap mirror, a downgrade, and the full make test on the final tree."
+    },
+    {
+      "id": "e9",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope for the local single-node cluster."
+    }
+  ]
+}

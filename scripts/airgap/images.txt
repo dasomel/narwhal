@@ -41,7 +41,7 @@ docker.io/grafana/grafana:13.0.2
 docker.io/grafana/loki-canary:3.7.3
 docker.io/grafana/loki:3.7.3
 docker.io/grafana/tempo:2.9.0
-docker.io/hashicorp/vault-k8s:1.7.2
+docker.io/hashicorp/vault-k8s:1.7.6
 docker.io/istio/install-cni:1.32.1-distroless
 docker.io/istio/pilot:1.32.1-distroless
 docker.io/istio/proxyv2:1.32.1-distroless
@@ -61,9 +61,9 @@ gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8d
 ghcr.io/aquasecurity/node-collector:0.3.1
 ghcr.io/chaos-mesh/chaos-daemon:v2.8.3
 ghcr.io/chaos-mesh/chaos-mesh:v2.8.3
-ghcr.io/cloudnative-pg/cloudnative-pg:1.29.1
-ghcr.io/cloudnative-pg/pgbouncer:1.25.1
-ghcr.io/cloudnative-pg/postgresql:18
+ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0
+ghcr.io/cloudnative-pg/pgbouncer:1.26.1
+ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
 ghcr.io/dasomel/goharbor/harbor-core:v2.15.1
 ghcr.io/dasomel/goharbor/harbor-jobservice:v2.15.1
 ghcr.io/dasomel/goharbor/harbor-portal:v2.15.1
@@ -101,7 +101,7 @@ quay.io/kiwigrid/k8s-sidecar:2.7.3
 quay.io/metallb/controller:v0.16.2
 quay.io/metallb/frr-k8s:v0.0.25
 quay.io/metallb/speaker:v0.16.2
-quay.io/openbao/openbao:2.5.4
+quay.io/openbao/openbao:2.7.3
 ghcr.io/jkroepke/kube-webhook-certgen:1.8.3
 quay.io/prometheus-operator/prometheus-config-reloader:v0.91.0
 quay.io/prometheus-operator/prometheus-operator:v0.91.0

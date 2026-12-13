@@ -38,7 +38,7 @@
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Static checks and portal unit suite only. NOT covered: live trial on the cluster, HA topologies, the airgap bundle build with the new digests, a kube-vip static Pod restart and VIP failover.",
+      "scope": "Static checks and portal unit suite only. NOT covered: HA topologies, the airgap bundle build with the new digests, multi-node kube-vip VIP failover, a full make test on the final tree, a fresh install.",
       "evidence": [
         "test:make validate rc 0; bash scripts/ci/check-version-consistency.sh rc 0",
         "test:check-compatibility-matrix.py and check-compatibility-pins.py, each with and without --mutation-verify, rc 0; check-compliance-scan-coverage.py --mutation-verify rc 0",
@@ -48,15 +48,57 @@
       ]
     },
     {
+      "id": "e4a",
+      "type": "reproduction",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-14) found a known artifact for csi-driver-nfs: the node-side 04-addons.sh path FAILED because the guest's pinned yq v4.44.6 cannot parse the post-renderer's if/then expression (invalid input text), and the guest's airgap bundle still held chart 4.13.2. This is pre-existing since #856 and filed as issue #1035; it is not caused by this change. The upgrade was therefore applied from the macOS host, recorded as its own passed event e4c."
+    },
+    {
+      "id": "e4b",
+      "type": "verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14: MetalLB 0.16.2 via GitOps, Gateway API v1.6.3 CRDs, kube-vip v1.3.2 static Pod.",
+      "evidence": [
+        "test:MetalLB: chart published to in-cluster Gitea with the version string pushed; Argo synced in about 30 s; controller and speaker both on v0.16.2; apisix-gateway kept LB IP 192.168.56.200 and an HTTPS OIDC discovery request through it returned 200",
+        "test:Gateway API: the 5 standard CRDs were downloaded and their sha256 matched binary-checksums.tsv; kubectl apply --server-side; bundle-version is v1.6.3; the 3 istio GatewayClasses and the waypoint Gateways in devtools, monitoring and platform-system stayed Accepted/Programmed/ResolvedRefs=True",
+        "test:kube-vip: /etc/kubernetes/manifests/kube-vip.yaml backed up to /var/lib/narwhal/kube-vip-trial/, image swapped v1.1.2 -> v1.3.2 via a staged file and mv; the pod Running on v1.3.2 re-acquired lease plndr-cp-lock (holder narwhal-master-1); VIP 192.168.56.100 is on the node and VIP /healthz returned ok throughout"
+      ]
+    },
+    {
+      "id": "e4c",
+      "type": "verification",
+      "status": "passed",
+      "scope": "Live trial of csi-driver-nfs 4.13.6 on the local single-node cluster, upgraded from the macOS host after the node-side path failed (e4a).",
+      "evidence": [
+        "test:helm 4.3.3 with yq v4.54.3, the same --set flags plus --post-renderer csi-nfs-postrender (plugin installed from the branch, then uninstalled), --wait, rc 0",
+        "test:controller sidecars csi-provisioner v6.3.0, csi-resizer v2.2.1, csi-snapshotter v8.6.0, livenessprobe v2.19.0; node csi-node-driver-registrar v2.17.0; nfsplugin v4.13.6",
+        "test:CSIDriver fsGroupPolicy stayed ReadWriteOnceWithFSType; post-render hardening present: pod runAsUser 0 / runAsGroup 10100, nfs container readOnlyRootFilesystem true",
+        "test:a PVC on StorageClass nfs-csi was Bound, a non-root pod wrote and read a file (ok) and Succeeded, and the namespace was cleaned up"
+      ]
+    },
+    {
+      "id": "e4d",
+      "type": "verification",
+      "status": "passed",
+      "scope": "Cluster health after all four components were applied on the local single-node cluster.",
+      "evidence": [
+        "test:0 bad pods, all Argo apps Synced/Healthy, test-sso PASS"
+      ]
+    },
+    {
+      "id": "e4e",
+      "type": "scope_check",
+      "summary": "Follow-ups recorded, not changed here: issue #1035 (node-side csi-driver-nfs install path, yq v4.44.6 vs the post-renderer if/then expression); the kube-vip manifest's vip_leaderelect* env names are not read by kube-vip (it reads vip_leaseduration, vip_renewdeadline, vip_retryperiod), so they are no-ops in both v1.1.2 and v1.3.2."
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The repository state is consistent for all four components and passes the targeted static checks. Not applied live; the orchestrator runs the live trial before any PR. Gateway API stays at v1.6.3 until Cilium supports v1.7."
+      "summary": "The repository state is consistent for all four components, passes the targeted static checks, and the four components were live-trialled on the local single-node cluster (csi-driver-nfs from the host, see e4a and e4c). Not verified: multi-node VIP failover, airgap mirror, full make test on the final tree, fresh install (blocked by #1035 for csi-driver-nfs). Gateway API stays at v1.6.3 until Cilium supports v1.7."
     },
     {
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete within repository scope (static only, live trial pending); live rollout and independent review remain."
+      "summary": "Complete within repository scope and live-trialled on the single-node cluster; the listed Not verified items and independent review remain."
     }
   ]
 }

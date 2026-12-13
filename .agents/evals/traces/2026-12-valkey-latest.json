@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-valkey-9-2-2-upgrade-20261214",
+  "task": "Upgrade Valkey 8.1.12-alpine -> 9.2.2-alpine across every Narwhal-pinned reference (portal cache narwhal-portal-valkey, argocd-redis in 13-argocd.sh, and OpenBao snapshot job openbao-backup.yaml), airgap inventory, VERSIONS.md, compatibility matrix docs, and portal compliance/catalog metadata while keeping Harbor's chart-owned valkey-photon:v2.16.0 untouched.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-valkey-latest.json",
+      "NOTICE",
+      "VERSIONS.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/runbooks/openbao-snapshot-backup.md",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/resources/openbao-backup.yaml",
+      "portal/docs/security-clean-install.md",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/i18n.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/cluster/13-argocd.sh",
+      "scripts/test/lib/check-image-pin-policy.py",
+      "scripts/test/lib/check-openbao-snapshot-backup.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: bump docker.io/valkey/valkey from 8.1.12-alpine@sha256:c3b7a10e... to 9.2.2-alpine@sha256:ae04a502... everywhere Narwhal pins it (narwhal-portal-k8s.yaml, 13-argocd.sh, openbao-backup.yaml, images.txt, image-digests.tsv, VERSIONS.md, compatibility-matrix docs, compliance acceptance owner/reason strings, oss-versions.generated.json, and static check pin assertions R461/R279). Harbor's docker.io/goharbor/valkey-photon:v2.16.0 is owned by Harbor chart 1.20.0 and left untouched. Live cluster, CHANGELOG history, and lessons-log history are untouched."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Upstream valkey-io/valkey reached 9.2.2 (2026-12-09 SECURITY release fixing CVE-2026-125939 through CVE-2026-125947). Inspecting 9.2.2-alpine via crane digest/manifest/config/export confirmed multi-arch amd64+arm64 OCI index sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a, Alpine 3.25.0, unchanged valkey UID 999 (GID 1000), unchanged docker-entrypoint.sh, valkey-cli (plus redis-cli symlink), and /usr/bin/openssl with CMS support. Release notes and src/rdb.h + src/rdb.c across 9.0, 9.1, and 9.2 show RDB format moved from REDIS0011 (v11) to VALKEY080 (9.0/9.1) and VALKEY081 (v81 in 9.2), which Valkey 8.1 rejects under default rdb-version-check strict; Narwhal's portal cache and argocd-redis both run --save '' --appendonly no without PVCs and openbao-snapshot executes openssl cms only. Updating deployed manifests without updating R461 (check-image-pin-policy.py), R279 (check-openbao-snapshot-backup.py), and oss-versions.generated.json fails static pin and sync checks.",
+      "evidence": [
+        "artifact:crane digest docker.io/valkey/valkey:9.2.2-alpine -> sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a (amd64 sha256:f5b61579..., arm64 sha256:b55a23fb...)",
+        "artifact:valkey-io/valkey releases 9.0.0, 9.1.0, 9.2.0, 9.2.1, 9.2.2 and src/rdb.h + src/rdb.c (RDB_VERSION 11 -> 80 -> 81)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Updated narwhal-portal-k8s.yaml, 13-argocd.sh, openbao-backup.yaml, scripts/airgap/images.txt, and scripts/airgap/lib/image-digests.tsv (manifest-pin) to docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a; updated VERSIONS.md, NOTICE, compatibility-matrix.md/-ko.md, storage/backup docs, compliance-hardening.md, compliance-acceptance-rules.json, i18n.ts, and regenerated portal/src/data/oss-versions.generated.json; updated R461 and R279 pin literals and mutation anchors to 9.2.2-alpine without weakening any assertion. helm template diff of narwhal-platform shows only the Valkey image tag@digest and D5 comment update."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static only, live trial pending",
+      "evidence": [
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc 0; check-compatibility-pins.py --mutation-verify -> rc 0",
+        "test:python3 scripts/airgap/lib/check-license-policy.py -> rc 0; check-chart-upstream-sources.py -> rc 0; scripts/test/lib/check-portal-oss-updates-truth.py --mutation-verify -> rc 0",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); python3 -m pytest scripts/airgap/tests -> rc 0",
+        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> rc 0 (34 mutations rejected); check-openbao-snapshot-backup.py --mutation-verify -> rc 0; check-valkey-security-contract.py -> rc 0",
+        "test:check-platform-manifest-hardening.py --mutation-verify, check-cis-e1-stateless-uid.py --mutation-verify, check-devtools-compliance-hardening.py --mutation-verify, check-portal-exact-acceptance.py --mutation-verify, check-secret-from-literal.py --mutation-verify, check-mirror-pins.py, check-round2-compliance-hardening.py --mutation-verify, check-openbao-tls.py -> all rc 0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0; portal pnpm test (240 files, 4207 passed, 1 todo) and pnpm typecheck -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Static only, live trial pending: bastion mirror seeding (skopeo copy --all --preserve-digests), GitOps push for narwhal-platform and openbao-backup, kubectl set image on devtools/argocd-redis, live portal TLS/ACL cache/pub-sub verification, OpenBao manual snapshot encrypt Job run, and Kubernetes 1.36/1.37 runtime testing are not executed in this lane."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Valkey 9.2.2-alpine upgrade is complete within static-only repository scope with all pin, security-contract, airgap, compatibility-matrix, and portal unit/typecheck verifications passing; live cluster trial is pending."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within static-only lane scope; live trial procedure documented for orchestrator execution."
+    }
+  ]
+}

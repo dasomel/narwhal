@@ -419,7 +419,7 @@ Stage 1 resolves the `argocd-server` ClusterRole findings (`KSV041`, `KSV046`, `
 
 ### Lane E1: Stateless UID/GID > 10000 remediation (`D-CIS-E1-*`, 2026-11-28, R428)
 
-- **ArgoCD stateless components (`scripts/cluster/13-argocd.sh`):** `argocd-application-controller`, `argocd-repo-server`, `argocd-server`, `argocd-applicationset-controller`, `argocd-notifications-controller`, and `argocd-dex-server` (including `copyutil` initContainers) are patched after apply to `10100:10100` (`fsGroup: 10100`), replacing `dex`'s `runAsUser: 1001`. `argocd-redis` (`valkey:8-alpine`, 999:999) is untouched.
+- **ArgoCD stateless components (`scripts/cluster/13-argocd.sh`):** `argocd-application-controller`, `argocd-repo-server`, `argocd-server`, `argocd-applicationset-controller`, `argocd-notifications-controller`, and `argocd-dex-server` (including `copyutil` initContainers) are patched after apply to `10100:10100` (`fsGroup: 10100`), replacing `dex`'s `runAsUser: 1001`. `argocd-redis` (`valkey:9.2.2-alpine`, 999:999) is untouched.
 - **`platform-system/metrics-server` (`scripts/cluster/04-addons.sh`):** single D10 JSON patch moves `runAsUser` from `1000` to `10100` and adds `runAsGroup: 10100` + pod `securityContext` (`10100:10100`, `fsGroup: 10100`).
 - **`iam/keycloak-operator` (`scripts/cluster/11-keycloak.sh`):** strategic patch updates `keycloak-operator` from `runAsUser: 1000` (no `runAsGroup`) to `10100:10100` (`fsGroup: 10100`), keeping `readOnlyRootFilesystem: true`, `/tmp` `emptyDir`, and `/q/health/ready` probe (R359/R370 updated). `Keycloak` StatefulSet CR (`iam/StatefulSet/keycloak`) stays `runAsUser: 1000`.
 - **`monitoring/prometheus-stack-grafana` (`prometheus-stack.yaml`, `08-2-monitoring.sh`):** sets `grafana.securityContext` (`runAsNonRoot: true`, `runAsUser: 472`, `runAsGroup: 10100`, `fsGroup: 472`), fixing `KSV021` while keeping UID `472` and `fsGroup: 472` for NFS PVC ownership (`grafana:13.0.2` has zero `gid=472` files; `KSV020` stays accepted).
@@ -559,7 +559,7 @@ Invariants: a failed, forbidden or truncated list is `not_evaluated` (`coverage_
 | namespace | workload | checks | class | reason |
 | --- | --- | --- | --- | --- |
 | chaos-testing | DaemonSet/chaos-daemon | KSV001, KSV003, KSV004, KSV010, KSV012, KSV017, KSV020, KSV021, KSV022, KSV023, KSV106, KSV121 | accept | Requires privileged, hostPID, /sys and containerd.sock hostPath, root UID 0, and capabilities to inject pod netns and I/O faults Measured live 2026-11-26: privileged container with CapEff 000001ffffffffff (all capabilities), so a capabilities.drop list changes nothing (KSV004). |
-| devtools | ReplicaSet/argocd-redis | KSV020, KSV021 | accept | Uses upstream Valkey 8 Alpine image default UID/GID 999 |
+| devtools | ReplicaSet/argocd-redis | KSV020, KSV021 | accept | Uses upstream Valkey 9 Alpine image default UID/GID 999 |
 | devtools | ReplicaSet/gitea | KSV020, KSV021 | accept | Uses upstream Gitea rootless image default git UID/GID 1000 |
 | devtools | ReplicaSet/harbor-core | KSV011 | accept | harbor.yaml D-HARBOR-PROBES omits CPU limits to avoid probe timeouts/502 during scan bursts |
 | devtools | ReplicaSet/harbor-jobservice | KSV011 | accept | harbor.yaml D-HARBOR-PROBES omits CPU limits to avoid job execution throttling |
@@ -571,7 +571,7 @@ Invariants: a failed, forbidden or truncated list is `not_evaluated` (`coverage_
 | devtools | ReplicaSet/kubernetes-dashboard-metrics-scraper | KSV020, KSV021 | accept | Uses Kubernetes Dashboard 7.14.0 chart default UID 1001/GID 2001 |
 | devtools | ReplicaSet/kubernetes-dashboard-web | KSV020, KSV021 | accept | Uses Kubernetes Dashboard 7.14.0 chart default UID 1001/GID 2001 |
 | devtools | ReplicaSet/narwhal-portal | KSV020, KSV021 | accept | Portal image fixes non-root nextjs:nodejs UID/GID 1001 in portal/Dockerfile |
-| devtools | ReplicaSet/narwhal-portal-valkey | KSV020, KSV021 | accept | Relies on upstream valkey:8-alpine default non-root UID/GID 999 |
+| devtools | ReplicaSet/narwhal-portal-valkey | KSV020, KSV021 | accept | Relies on upstream valkey:9.2.2-alpine default non-root UID/GID 999 |
 | kube-system | CronJob/ghost-pod-reaper | KSV020, KSV021, KSV037 | accept | ghost-pod-reaper.yaml calls the Kubernetes API to clean orphaned pods and explicitly sets numeric UID/GID 1000 |
 | monitoring | DaemonSet/k8s-monitoring-alloy-logs | KSV012, KSV020, KSV021, KSV023 | accept | Requires root UID 0, recommended UID/GID ownership, and root-owned /var/log (/var/log/pods) hostPath to collect node and pod logs |
 | monitoring | ReplicaSet/k8s-monitoring-alloy-operator | KSV020, KSV021 | accept | Relies on upstream image fixed non-root UID/GID 4242 |

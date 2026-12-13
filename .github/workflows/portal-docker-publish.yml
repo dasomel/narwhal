@@ -421,7 +421,7 @@ jobs:
     # `sign` skipped (and leave the workflow green) if `sbom` were ever skipped. Step 1 below fails
     # closed on any non-success `sbom` result before touching the artifact or any signing secret.
     if: ${{ !cancelled() && (needs.merge.result == 'success' || (inputs.sign_digest != '' && needs.merge.result == 'skipped')) }}
-    # WHY THIS EXISTS (narwhal#35): narwhal's Kyverno verify-image-signatures ClusterPolicy
+    # WHY THIS EXISTS (narwhal#35): narwhal's Kyverno verify-image-signatures ImageValidatingPolicy
     # expects a Cosign signature and CycloneDX attestation made with a static key pair — narwhal's
     # own docs (docs/common/supply-chain-policy.md §6) chose key-based verification specifically to
     # avoid a runtime dependency on the public Sigstore Rekor log in an air-gapped cluster.
@@ -620,7 +620,7 @@ jobs:
           cosign sign --yes --key env://COSIGN_PRIVATE_KEY --new-bundle-format=false --use-signing-config=false "${IMAGE}@${DIGEST}"
 
       # D-dual-attestation (narwhal#684 / narwhal#750): Kyverno's verify-image-signatures
-      # ClusterPolicy requires a Cosign CycloneDX SBOM attestation
+      # The ImageValidatingPolicy requires a Cosign CycloneDX SBOM attestation
       # (`predicateType: https://cyclonedx.org/bom`) signed by the same key; buildx `sbom: true`
       # writes an unsigned BuildKit SPDX attestation inside the image index that Kyverno does not
       # read. The CycloneDX SBOM was generated in the isolated `sbom` job and verified above.

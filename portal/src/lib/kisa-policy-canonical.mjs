@@ -54,7 +54,23 @@ export const POLICY_TOP_LEVEL_ALLOWLIST_BY_KIND = {
     nonSemantic: NON_SEMANTIC_TOP_LEVEL_FIELDS,
     knownPolicyFields: ["spec"],
   },
+  // policies.kyverno.io/v1 CEL types (D-KYV-CEL). The Kyverno webhook defaults nothing into them, so the
+  // spec is hashed exactly as served: no admission-default stripping applies.
+  ValidatingPolicy: {
+    nonSemantic: NON_SEMANTIC_TOP_LEVEL_FIELDS,
+    knownPolicyFields: ["spec"],
+  },
+  MutatingPolicy: {
+    nonSemantic: NON_SEMANTIC_TOP_LEVEL_FIELDS,
+    knownPolicyFields: ["spec"],
+  },
+  ImageValidatingPolicy: {
+    nonSemantic: NON_SEMANTIC_TOP_LEVEL_FIELDS,
+    knownPolicyFields: ["spec"],
+  },
 }
+
+export const KYVERNO_CEL_POLICY_KINDS = ["ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy"]
 
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -180,6 +196,7 @@ export function canonicalizeNetworkPolicySpec(kind, spec) {
  * - CiliumNetworkPolicy / CiliumClusterwideNetworkPolicy: hashes `{ spec?, specs?, ...anyUnknownTopLevelFields }`
  *   (stripping only Go `omitempty` empty `specs: []` or `undefined`/`null` `spec`/`specs`).
  * - ClusterPolicy / Policy: hashes `{ spec, ...anyUnknownTopLevelFields }` (canonicalizing Kyverno `spec`).
+ * - ValidatingPolicy / MutatingPolicy / ImageValidatingPolicy: hashes `{ spec, ...anyUnknownTopLevelFields }` as served.
  */
 export function canonicalizePolicyObject(kind, policyObj) {
   if (!isRecord(policyObj)) return {}

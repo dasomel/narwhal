@@ -49,7 +49,7 @@ TRIVY_IMG_RE = re.compile(r"^(?:.+/)?trivy:([0-9]+\.[0-9]+\.[0-9]+)(?:@sha256:[0
 # D-SECDB-COMPAT (#48): scanner version <-> per-artifact schema_version, size floor, and rolling SLO.
 # Cost: update alongside security-db.txt / Trivy version bumps. Escape hatch: --max-age-days or --skip-age-check.
 COMPATIBILITY_MATRIX: dict[tuple[str, str], dict[str, dict[str, Any]]] = {
-    ("trivy", "0.76.1"): {
+    ("trivy", "0.77.0"): {
         "trivy-db": {"schema_version": 2, "min_size_bytes": 20_000_000, "rolling_slo": True},
         "trivy-java-db": {"schema_version": 1, "min_size_bytes": 100_000_000, "rolling_slo": True},
         "trivy-checks": {"schema_version": 1, "min_size_bytes": 10_000, "rolling_slo": False},

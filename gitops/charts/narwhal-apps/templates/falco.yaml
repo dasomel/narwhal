@@ -1,5 +1,8 @@
 {{- /*
-D-FALCO-045 (2026-10-28, owner decision) — Falco 0.45.1 (chart 9.2.1) is ENABLED on every provider.
+D-FALCO-045 (2026-10-28, owner decision) — Falco 0.45.2 (chart 9.2.2) is ENABLED on every provider.
+Upgraded 2026-12-13 from 0.45.1 (chart 9.2.1): same libs 0.26.1 / driver 11.0.1 and byte-identical bundled rules and
+config.d (measured, arm64 image export diff); 0.45.2 refreshes the image CA trust stores, bundles OpenSSL 3.5.9
+(TLS security level 2; http_output to falcosidekick is plain HTTP, so unaffected) and container plugin 0.7.6.
 
 History: disabled 2026-07-08 because Falco 0.39.2 (libs 0.18.2) modern_ebpf failed `scap_init` on the
 Ubuntu 26.04 / kernel 7.0 Vagrant box (docs/common/lessons-log.md 2026-07-08).
@@ -22,45 +25,47 @@ warning only because its log now starts mid-stream (startup lines rotated out); 
 
 Cost: a least-privileged modern_ebpf DaemonSet on every node, masters included (~300Mi each, see
 docs/common/master-memory-pressure.md). falcoctl is OFF (airgap), so the rules (falco-rules 5.2.0) and the
-container plugin (0.7.5) are the ones baked into the image and change only with an image bump.
+container plugin (0.7.6, was 0.7.5 on 0.45.1) are the ones baked into the image and change only with an image bump.
 
 Escape hatch: wrap the manifest below in a Helm "if false" guard again and push; ArgoCD prunes the app.
 03-save-helm-charts.sh and check-chart-upstream-sources.py skip a template that carries that guard,
 and they match the guard text ANYWHERE in the file, so never spell it out in a comment here.
 There is no per-OS exclusion any more: 14-gitops-bootstrap.sh used to `rm` this file on Ubuntu 26.04.
 
-Chart 4.16.0 -> 9.2.1 breaking changes handled here (falcosecurity/charts BREAKING-CHANGES.md):
+Chart 4.16.0 -> 9.2.2 breaking changes handled here (falcosecurity/charts BREAKING-CHANGES.md):
   - 7.0.0 collectors.containerd/cri/docker removed  -> collectors.containerEngine (container plugin)
   - 9.0.0 gRPC output + server dropped             -> falco.grpc / falco.grpc_output removed; the chart FAILS
                                                       TO RENDER if either key is present. falcosidekick now
                                                       receives events over http_output (set by the chart).
   - 9.0.0 legacy eBPF + gVisor dropped             -> modern_ebpf only (unchanged here)
-  - k8s_audit_rules.yaml is not in the 0.45.1 image (listed /etc/falco) -> dropped from rules_files
+  - k8s_audit_rules.yaml is not in the 0.45.1/0.45.2 images (listed /etc/falco) -> dropped from rules_files
 
 Images come from docker.io: ghcr.io/falcosecurity/{falco,falcosidekick,falcoctl} do not exist (`crane ls`
 -> NAME_UNKNOWN), quay.io answers UNAUTHORIZED, and the only other publisher is public.ecr.aws, which is
 outside the repo's registry order (ghcr.io > registry.k8s.io > quay.io > docker.io).
 Tags are pinned here, not left to chart defaults: falcosidekick's subchart 0.14.1 declares appVersion
-2.31.1 in Chart.yaml, ships image 2.32.0 in values.yaml, and is overridden to 2.35.0 (D-FALCO-SIDEKICK).
+2.31.1 in Chart.yaml, ships image 2.32.0 in values.yaml, and is overridden to 2.35.1 (D-FALCO-SIDEKICK).
 
-D-FALCO-SIDEKICK (2026-10-28) — falcosidekick runs 2.35.0, not the 2.32.0 that subchart 0.14.1 ships.
+D-FALCO-SIDEKICK (2026-10-28, moved to 2.35.1 on 2026-12-13) — falcosidekick runs 2.35.1, not the 2.32.0 that subchart 0.14.1 ships.
 Reason: 2.32.0 predates falcosecurity/falcosidekick#1366 (vulnerable Go modules, released in 2.34.0) and
 falcosecurity/falcosidekick#1390 (data race when several outputs are configured, 2.35.0; Loki and
 Alertmanager both are here). trivy
 on the images, 2026-10-28, CRITICAL/HIGH: 2.32.0 9/80, 2.35.0 3/19, 2.35.1 0/1; the 3 CRITICAL left in
-2.35.0 are in github.com/rabbitmq/amqp091-go, whose output is not enabled. 2.35.0 (2026-08-31) is the
-newest release past the 7-day cooling window; 2.35.1 (2026-10-26) becomes eligible on 2026-11-02.
+2.35.0 are in github.com/rabbitmq/amqp091-go, whose output is not enabled. 2.35.0 was chosen on 2026-10-28 as the
+newest release past the then 7-day cooling window; 2.35.1 (2026-10-26) is taken on 2026-12-13 (no cooling any more).
+2.35.1 vs 2.35.0 (compare, 2026-12-13): only the CA trust bundle, OTLP exporter fixes, dependency bumps and
+outputs/syslog.go changed; outputs/loki.go, outputs/alertmanager.go, types/, config.go, handlers.go and main.go are untouched.
 Contract diffed 2.32.0 -> 2.35.0 (config.go, main.go, handlers.go, types/, outputs/): the Loki output and
 the priority casing are identical, /ping and /healthz are unchanged, new config keys are additive; the
 Alertmanager output gains an `alertname` label (the Falco rule) and reads numeric fields as json.Number,
-nothing else. Lab 2026-10-28 (Falco 0.45.1 -> falcosidekick -> Loki stub + Alertmanager v0.33.0) passes on
-2.35.0.
+nothing else. Lab 2026-10-28 (Falco 0.45.1 -> falcosidekick -> Loki stub + Alertmanager v0.33.0) passed on
+2.35.0; not re-run on 2.35.1 (live trial pending).
 Cost: subchart 0.14.1 is released against 2.32.0, so 2.35.0 is an image override without chart-side validation.
 Escape hatch: set falcosidekick.image.tag back to 2.32.0 (alertmanager.endpoint must stay /api/v2/alerts),
-or move to 2.35.1 on or after 2026-11-02 after re-running the lab pipeline and R291.
+or move back to 2.35.0 (R291 pins the tag).
 
 D-FALCO-NOISE (2026-10-28) — the bundled rule "Contact K8S API Server From Container" (NOTICE, line 840 of
-/etc/falco/falco_rules.yaml in the 0.45.1 image) gets ONE appended exception for 8 exact (namespace, image) pairs.
+/etc/falco/falco_rules.yaml in the 0.45.1 and 0.45.2 images, byte-identical) gets ONE appended exception for 8 exact (namespace, image) pairs.
 Reason: live Loki on Kakao, the 20 hours after the 0.45.1 rollout (DaemonSet 6/6, 0 restarts, 41-68Mi; numbers
 supplied with the decision, not re-queried by this change): 47,180 events, 47,178 of them from this rule (all but two),
 every one from a platform component whose job is to call the API. Counts per (k8s.ns.name, container.image.repository):
@@ -90,7 +95,7 @@ rules and this file is re-run and NOISE_VERIFIED_FALCO is updated. Re-validation
 as ./narwhal-api-noise.yaml, then both files must print Ok and the exit code must be 0:
   docker run --rm -v "$PWD":/work:ro --entrypoint /usr/bin/falco docker.io/falcosecurity/falco:<tag> \
     -V /etc/falco/falco_rules.yaml -V /work/narwhal-api-noise.yaml
-Checked 2026-10-28 on the real falco:0.45.1 image in a local lab: `falco -V` accepts the bundled rules plus this file; a
+Checked 2026-10-28 on the real falco:0.45.1 image in a local lab (0.45.2: the bundled rules are byte-identical; on 2026-12-14 the reviewer ran `falco -V` read-only in the live falco 0.45.2 pod with container plugin 0.7.6 loaded and both the bundled rules and narwhal-api-noise.yaml reported `successful: true` with no errors): `falco -V` accepts the bundled rules plus this file; a
 wrong rule-name case, a missing override, an unknown field or a short tuple is rejected; with the file loaded, clients in
 the 5 pairs whose registry the lab's docker engine reports (ghcr.io, quay.io, reg.kyverno.io) produce no event, while a
 different namespace, a different image, a mixed pair and a pod without k8s labels each still produce one. The 3 docker.io
@@ -110,14 +115,14 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: falco
-    targetRevision: 9.2.1
+    targetRevision: 9.2.2
     helm:
       valuesObject:
         image:
           # docker.io: none of ghcr.io, registry.k8s.io or quay.io hosts this image (see header).
           registry: docker.io
           repository: falcosecurity/falco
-          tag: "0.45.1"
+          tag: "0.45.2"
 
         # modern_ebpf: Cilium(eBPF CNI)와 공존 검증된 모드.
         # CO-RE 기반 — 커널 헤더 의존성 없음, kernel module 빌드 불필요.
@@ -128,7 +133,7 @@ spec:
           modernEbpf:
             # D-FALCO-LEAST-PRIV (2026-11-26): run modern_ebpf with the 4 least-privileged
             # capabilities instead of privileged: true (resolves KSV001, KSV003, KSV004, KSV017,
-            # KSV030, KSV104). Chart 9.2.1 (templates/pod-template.tpl:15-21) renders the pod
+            # KSV030, KSV104). Chart 9.2.2 (templates/pod-template.tpl:15-21) renders the pod
             # annotation container.apparmor.security.beta.kubernetes.io/falco: unconfined when
             # this is true so containerd's default AppArmor profile does not block /host/proc
             # ptrace reads needed for container/K8s metadata (falcosecurity/falco#3256, charts#769).
@@ -144,7 +149,7 @@ spec:
         # pod-level RuntimeDefault seccomp and least-privileged containerSecurityContext with
         # read-only root. With modern_ebpf nothing is built or written on the root filesystem;
         # the chart already mounts /root/.falco as an emptyDir volume. Setting
-        # containerSecurityContext REPLACES chart 9.2.1's computed context
+        # containerSecurityContext REPLACES chart 9.2.2's computed context
         # (templates/pod-template.tpl:378-397), so the 4 capabilities the chart computes for
         # driver.modernEbpf.leastPrivileged=true (BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE) must be
         # repeated here alongside drop:[ALL], allowPrivilegeEscalation:false, and
@@ -303,7 +308,7 @@ spec:
             registry: docker.io
             repository: falcosecurity/falcosidekick
             # D-FALCO-SIDEKICK (header): the subchart default is 2.32.0.
-            tag: "2.35.0"
+            tag: "2.35.1"
           # Web UI 비활성 (portal에서 자체 UI 제공)
           webui:
             enabled: false

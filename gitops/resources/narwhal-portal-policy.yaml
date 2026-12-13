@@ -1,5 +1,5 @@
 ---
-# Vuln 1 defense-in-depth: Kyverno ClusterPolicy denies privileged / hostPID / hostNetwork /
+# Vuln 1 defense-in-depth: Kyverno ValidatingPolicy denies privileged / hostPID / hostNetwork /
 # hostIPC / hostPath pods created by the narwhal-portal ServiceAccount.
 #
 # Why per-SA instead of namespace-wide?
@@ -8,11 +8,15 @@
 #   set securityContext. Restricting by request.userInfo.username narrowly targets the
 #   compromised actor identified in the security review.
 #
-# Why ClusterPolicy not Policy?
-#   Pod admission interception happens cluster-wide regardless of namespace; preconditions
-#   filter the SA. Kyverno auto-generates rules for Pod controllers (Job, Deployment, etc.).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Why a cluster-scoped ValidatingPolicy and not a NamespacedValidatingPolicy?
+#   Pod admission interception happens cluster-wide regardless of namespace; a matchCondition
+#   filters the SA. Kyverno auto-generates policies for Pod controllers (Job, Deployment, etc.).
+#
+# Converted from the legacy kyverno.io/v1 ClusterPolicy (Kyverno 1.20 stops executing it). This
+# manifest is not owned by any Argo CD Application (scripts/test/lib/check-gitops-resource-ownership.py
+# lists it as an exclusion), so it was never live; the conversion keeps the intent only.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: narwhal-portal-job-restrictions
   annotations:
@@ -24,45 +28,32 @@ metadata:
       may not request privileged mode, host namespaces, host paths, or privilege escalation.
       Closes the cluster-admin escape path described in the 2026-05 security review (Vuln 1).
 spec:
-  validationFailureAction: Enforce
-  # background: false — required because preconditions use request.userInfo.username
+  validationActions:
+    - Deny
+  # background disabled — required because the match condition uses request.userInfo.username
   # which is only available at admission time, not during background scans.
-  background: false
-  rules:
-    - name: deny-privileged-from-narwhal-portal
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-      preconditions:
-        all:
-          - key: "{{ request.userInfo.username }}"
-            operator: Equals
-            value: "system:serviceaccount:devtools:narwhal-portal"
-      validate:
-        message: "narwhal-portal SA may not create privileged or host-namespaced pods."
-        pattern:
-          spec:
-            =(hostPID): false
-            =(hostNetwork): false
-            =(hostIPC): false
-            containers:
-              - =(securityContext):
-                  =(privileged): false
-                  =(allowPrivilegeEscalation): false
-    - name: deny-hostpath-from-narwhal-portal
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-      preconditions:
-        all:
-          - key: "{{ request.userInfo.username }}"
-            operator: Equals
-            value: "system:serviceaccount:devtools:narwhal-portal"
-      validate:
-        message: "narwhal-portal SA may not mount hostPath volumes."
-        pattern:
-          spec:
-            =(volumes):
-              - X(hostPath): null
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: created-by-narwhal-portal
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:devtools:narwhal-portal'
+  validations:
+    - expression: >-
+        object.spec.?hostPID.orValue(false) == false &&
+        object.spec.?hostNetwork.orValue(false) == false &&
+        object.spec.?hostIPC.orValue(false) == false &&
+        object.spec.containers.all(c,
+          c.?securityContext.?privileged.orValue(false) == false &&
+          c.?securityContext.?allowPrivilegeEscalation.orValue(false) == false)
+      message: "narwhal-portal SA may not create privileged or host-namespaced pods."
+    - expression: >-
+        !object.spec.?volumes.orValue([]).exists(v, has(v.hostPath))
+      message: "narwhal-portal SA may not mount hostPath volumes."

@@ -142,13 +142,13 @@
     {
       "component": "Keycloak",
       "section": "Identity & Access",
-      "version": "26.5.7",
+      "version": "26.8.2",
       "chartVersion": null
     },
     {
       "component": "Keycloak Operator",
       "section": "Identity & Access",
-      "version": "26.5.7",
+      "version": "26.8.2",
       "chartVersion": null
     },
     {
@@ -166,7 +166,7 @@
     {
       "component": "kube-bench",
       "section": "Security",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "chartVersion": null
     },
     {
@@ -178,31 +178,31 @@
     {
       "component": "Kyverno",
       "section": "Security",
-      "version": "1.18.1",
-      "chartVersion": "3.8.1"
+      "version": "1.20.0",
+      "chartVersion": "3.10.0"
     },
     {
       "component": "trivy-operator",
       "section": "Security",
-      "version": "0.36.1",
-      "chartVersion": "0.38.1"
+      "version": "0.37.0",
+      "chartVersion": "0.39.0"
     },
     {
       "component": "Trivy",
       "section": "Security",
-      "version": "0.76.1",
+      "version": "0.77.0",
       "chartVersion": null
     },
     {
       "component": "Falco",
       "section": "Security",
-      "version": "0.45.1",
-      "chartVersion": "9.2.1"
+      "version": "0.45.2",
+      "chartVersion": "9.2.2"
     },
     {
       "component": "Falcosidekick",
       "section": "Security",
-      "version": "2.35.0",
+      "version": "2.35.1",
       "chartVersion": "0.14.1"
     },
     {

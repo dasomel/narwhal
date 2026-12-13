@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R291: Falco 0.45.1 (chart 9.2.1) is enabled, airgap-safe and consistent with the portal reader.
+"""R291: Falco 0.45.2 (chart 9.2.2) is enabled, airgap-safe and consistent with the portal reader.
 
 2026-10-28 (D-FALCO-045): Falco was re-enabled on every provider after the 0.39.2 -> 0.45.1 migration.
 The failure modes this pins are the ones found while migrating, each of which is silent:
@@ -58,12 +58,12 @@ FILES = {
     "bootstrap": ROOT / "scripts/cluster/14-gitops-bootstrap.sh",
 }
 
-# falco chart version -> image tags pinned for it. falco: the chart's `appVersion: 0.45.1` (Chart.yaml of
-# falco 9.2.1). falcosidekick: NOT the subchart default (0.14.1 values.yaml says image.tag 2.32.0 and its
-# Chart.yaml still says appVersion 2.31.1) but the D-FALCO-SIDEKICK override 2.35.0, which carries
+# falco chart version -> image tags pinned for it. falco: the chart's `appVersion: 0.45.2` (Chart.yaml of
+# falco 9.2.2). falcosidekick: NOT the subchart default (0.14.1 values.yaml says image.tag 2.32.0 and its
+# Chart.yaml still says appVersion 2.31.1) but the D-FALCO-SIDEKICK override 2.35.1, which carries
 # falcosecurity/falcosidekick#1366 (vulnerable Go modules) and falcosecurity/falcosidekick#1390
 # (multi-output race).
-CHART_PINS = {"9.2.1": {"falco": "0.45.1", "falcosidekick": "2.35.0"}}
+CHART_PINS = {"9.2.2": {"falco": "0.45.2", "falcosidekick": "2.35.1"}}
 FALCO_IMAGE = ("docker.io", "falcosecurity/falco")
 SIDEKICK_IMAGE = ("docker.io", "falcosecurity/falcosidekick")
 CHART_SOURCE = "falco\thelm-repo\thttps://falcosecurity.github.io/charts"
@@ -72,8 +72,10 @@ ALERTMANAGER_ENDPOINT = "/api/v2/alerts"
 ALERTMANAGER_HOSTPORT = "http://prometheus-stack-kube-prom-alertmanager.monitoring.svc.cluster.local:9093"
 CRI_SOCKET = "/run/containerd/containerd.sock"
 # D-FALCO-NOISE. NOISE_RULE is the rule name in /etc/falco/falco_rules.yaml of docker.io/falcosecurity/falco:0.45.1
-# (line 840); Falco matches it case-sensitively. NOISE_VERIFIED_FALCO is the image the exception was validated
-# against with `falco -V /etc/falco/falco_rules.yaml -V <rules.d file>`. The pairs are the exact
+# and 0.45.2 (line 840, byte-identical files); Falco matches it case-sensitively. NOISE_VERIFIED_FALCO is the image the
+# exception was validated against with `falco -V /etc/falco/falco_rules.yaml -V <rules.d file>` (0.45.1 run; for 0.45.2
+# the bundled rules are byte-identical, and on 2026-12-14 the reviewer ran `falco -V` read-only in the live 0.45.2 pod with
+# container plugin 0.7.6: bundled rules and this file both `successful: true`, no errors). The pairs are the exact
 # (k8s.ns.name, container.image.repository) values seen in live Loki on Kakao (CRI reports docker.io images
 # WITH the docker.io prefix).
 NOISE_RULE = "Contact K8S API Server From Container"
@@ -81,7 +83,7 @@ NOISE_FILE = "narwhal-api-noise.yaml"
 NOISE_EXCEPTION = "narwhal_platform_api_clients"
 NOISE_FIELDS = ["k8s.ns.name", "container.image.repository"]
 NOISE_COMPS = ["=", "="]
-NOISE_VERIFIED_FALCO = "0.45.1"
+NOISE_VERIFIED_FALCO = "0.45.2"
 NOISE_PAIRS = {
     ("storage", "docker.io/otwld/velero-ui"),
     ("devtools", "ghcr.io/dasomel/narwhal-portal"),
@@ -371,11 +373,17 @@ def problems(texts):
         out.append(f"[A8] expected exactly one disallow-privileged-containers policy, found {len(privileged)}")
     else:
         policy = privileged[0]
+        pspec = policy.get("spec") or {}
         excluded = set()
-        for rule in (policy.get("spec") or {}).get("rules") or []:
+        # D-KYV-CEL: the exclusion is a NotIn selector on the namespace name; a legacy ClusterPolicy used exclude.namespaces.
+        for expr in ((pspec.get("matchConstraints") or {}).get("namespaceSelector") or {}).get("matchExpressions") or []:
+            if expr.get("key") == "kubernetes.io/metadata.name" and expr.get("operator") == "NotIn":
+                excluded.update(expr.get("values") or [])
+        for rule in pspec.get("rules") or []:
             for clause in ((rule.get("exclude") or {}).get("any") or []):
                 excluded.update((clause.get("resources") or {}).get("namespaces") or [])
-        if (policy.get("spec") or {}).get("validationFailureAction") == "Enforce" and namespace not in excluded:
+        enforced = "Deny" in (pspec.get("validationActions") or []) or pspec.get("validationFailureAction") == "Enforce"
+        if enforced and namespace not in excluded:
             out.append(f"[A8] disallow-privileged-containers is Enforce and does not exclude {namespace}: the privileged Falco DaemonSet would be denied on its next recreation")
 
     # ---- A9 bootstrap
@@ -542,12 +550,12 @@ def mutate_line(text, old_line, new_line):
 
 def mutants(texts):
     app, portal = texts["app"], texts["portal"]
-    ref_falco = "docker.io/falcosecurity/falco:0.45.1"
-    ref_sidekick = "docker.io/falcosecurity/falcosidekick:2.35.0"
+    ref_falco = "docker.io/falcosecurity/falco:0.45.2"
+    ref_sidekick = "docker.io/falcosecurity/falcosidekick:2.35.1"
     digest_lines = texts["digests"].split("\n")
     sidekick_digest = next(l for l in digest_lines if l.startswith(ref_sidekick + "\t"))
     falco_digest = next(l for l in digest_lines if l.startswith(ref_falco + "\t"))
-    kyverno_excl = "                - security-system\n"
+    kyverno_excl = "            - security-system\n"
     noise = "        customRules:"
     noise_override = "              override:\n                exceptions: append\n"
     noise_pair_indent = "                    "
@@ -557,7 +565,7 @@ def mutants(texts):
         ("A1", "falco.yaml wrapped in an if-false guard again", "app",
          "{{- if false }}\n" + app + "\n{{- end }}\n"),
         ("A1", "chart back to 4.16.0", "app",
-         mutate_block(app, "  source:", "targetRevision: 9.2.1", "targetRevision: 4.16.0")),
+         mutate_block(app, "  source:", "targetRevision: 9.2.2", "targetRevision: 4.16.0")),
         ("A1", "destination namespace changed", "app",
          mutate_block(app, "  destination:", "namespace: security-system", "namespace: monitoring")),
         # A2
@@ -572,15 +580,15 @@ def mutants(texts):
         ("A2", "image-digests.tsv digest truncated", "digests",
          mutate_line(texts["digests"], falco_digest, falco_digest.replace(falco_digest.split("\t")[1], falco_digest.split("\t")[1][:-4]))),
         ("A2", "image-digests.tsv stale falco row", "digests",
-         mutate_line(texts["digests"], falco_digest, falco_digest.replace(":0.45.1", ":0.39.2"))),
+         mutate_line(texts["digests"], falco_digest, falco_digest.replace(":0.45.2", ":0.39.2"))),
         ("A2", "falco image tag differs from the chart's appVersion", "app",
-         mutate_block(app, "        image:", 'tag: "0.45.1"', 'tag: "0.45.0"')),
+         mutate_block(app, "        image:", 'tag: "0.45.2"', 'tag: "0.45.0"')),
         ("A2", "falcosidekick tag back to the subchart default 2.32.0", "app",
-         mutate_block(app, "          image:", 'tag: "2.35.0"', 'tag: "2.32.0"')),
+         mutate_block(app, "          image:", 'tag: "2.35.1"', 'tag: "2.32.0"')),
         ("A2", "falcosidekick tag back to the Chart.yaml appVersion", "app",
-         mutate_block(app, "          image:", 'tag: "2.35.0"', 'tag: "2.31.1"')),
+         mutate_block(app, "          image:", 'tag: "2.35.1"', 'tag: "2.31.1"')),
         ("A2", "falco image tag becomes latest", "app",
-         mutate_block(app, "        image:", 'tag: "0.45.1"', 'tag: "latest"')),
+         mutate_block(app, "        image:", 'tag: "0.45.2"', 'tag: "latest"')),
         # A3
         ("A3", "driver kind ebpf", "app",
          mutate_block(app, "        driver:", "kind: modern_ebpf", "kind: ebpf")),
@@ -666,9 +674,9 @@ def mutants(texts):
         ("A10", "chart source row removed", "sources",
          mutate_line(texts["sources"], CHART_SOURCE, "")),
         ("A10", "VERSIONS.md Falco chart drifts", "versions",
-         texts["versions"].replace("| Falco | v0.45.1 (chart 9.2.1) |", "| Falco | v0.45.1 (chart 9.2.0) |", 1)),
+         texts["versions"].replace("| Falco | v0.45.2 (chart 9.2.2) |", "| Falco | v0.45.2 (chart 9.2.1) |", 1)),
         ("A10", "VERSIONS.md Falcosidekick drifts", "versions",
-         texts["versions"].replace("| Falcosidekick | 2.35.0 (subchart", "| Falcosidekick | 2.32.0 (subchart", 1)),
+         texts["versions"].replace("| Falcosidekick | 2.35.1 (subchart", "| Falcosidekick | 2.32.0 (subchart", 1)),
         # A11
         ("A11", "exception override replaces instead of appends", "app",
          mutate_block(app, noise, "exceptions: append", "exceptions: replace")),
@@ -711,7 +719,7 @@ def mutants(texts):
                       "            - /etc/falco/falco_rules.yaml\n            - /etc/falco/falco_rules.local.yaml\n            - /etc/falco/rules.d\n",
                       "            - /etc/falco/rules.d\n            - /etc/falco/falco_rules.yaml\n            - /etc/falco/falco_rules.local.yaml\n")),
         ("A11", "falco image bumped without re-validating the exception", "app",
-         mutate_block(app, "        image:", 'tag: "0.45.1"', 'tag: "0.45.2"')),
+         mutate_block(app, "        image:", 'tag: "0.45.2"', 'tag: "0.45.3"')),
     ]
 
 
@@ -722,7 +730,7 @@ def main(argv):
         print(f"FAIL {line}")
     if found:
         return 1
-    print("OK Falco 0.45.1 + falcosidekick 2.35.0 / chart 9.2.1: rendered Application, pins agree across "
+    print("OK Falco 0.45.2 + falcosidekick 2.35.1 / chart 9.2.2: rendered Application, pins agree across "
           "falco.yaml, images.txt and image-digests.tsv, modern_ebpf, no runtime pull, CRI-only container "
           "metadata, JSON Loki + source:falco Alertmanager on the v2 API, portal seam (priority casing, runtime "
           "tab not gated on the node OS), Kyverno exclusion and the appended API-server exception (8 exact "

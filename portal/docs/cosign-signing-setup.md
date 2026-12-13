@@ -9,7 +9,7 @@ in an isolated `sbom` job (no signing secrets, read-only permissions) and hands 
 job-output SHA-256 to the `sign` job. The `sign` job verifies the artifact SHA-256 and target
 digest, signs every portal image (tags `portal/v*.*.*`), and attaches the signed CycloneDX SBOM
 attestation (`predicateType: https://cyclonedx.org/bom`) so narwhal's Kyverno
-`verify-image-signatures` ClusterPolicy (and manual offline `cosign` commands in section 5) can
+`verify-image-signatures` ImageValidatingPolicy (and manual offline `cosign` commands in section 5) can
 verify them. (`scripts/airgap/10-verify-image-signatures.sh` is a static bundle preflight that only
 checks local file existence — `manifest.txt`, `sbom.cdx.json`, and an optional `--key` file — and
 does not run `cosign verify` or `cosign verify-attestation`.) Kyverno consumes a **static Cosign
@@ -78,9 +78,9 @@ of this repo):
 
 - `scripts/airgap/keys/cosign.pub` — file form for the air-gap bundle; pass
   `--key scripts/airgap/keys/cosign.pub` to `scripts/airgap/10-verify-image-signatures.sh`.
-- `gitops/resources/kyverno-policies.yaml`'s `verify-image-signatures` ClusterPolicy — the PEM is
-  **inlined** in both `publicKeys:` blocks (signature attestor and CycloneDX attestation attestor),
-  because Kyverno takes key material inline, not as a file path.
+- `gitops/resources/kyverno-policies.yaml`'s `verify-image-signatures` ImageValidatingPolicy (`attestors[0].cosign.key.data`) — the PEM is
+  **inlined** once, in the `cosign` attestor's `key.data` (the signature check and the CycloneDX attestation
+  check both use `attestors.cosign`), because Kyverno takes key material inline, not as a file path.
 
 Verification never depends on a live network call (the reason for a static key instead of
 keyless/Rekor), so the key is a versioned file both consumers already have offline. Both copies are
@@ -125,7 +125,7 @@ gh workflow run portal-docker-publish.yml -f sign_digest=sha256:<64-hex-digest>
 
 **D-REKOR.** The `sign` job keeps uploading to the public Rekor log (the image is public, so
 online consumers get transparency). Every *offline* verifier skips the tlog instead: Kyverno's key
-attestors set `rekor.ignoreTlog: true` and `ctlog.ignoreSCT: true`, and offline `cosign verify`
+attestor sets `ctlog.insecureIgnoreTlog: true` and `ctlog.insecureIgnoreSCT: true`, and offline `cosign verify`
 uses `--insecure-ignore-tlog=true`. Cost: offline verification relies solely on the static key (no
 transparency-log cross-check). Escape hatch: drop the ignore flags if the cluster ever gains Rekor
 reachability. `scripts/test/lib/check-kyverno-signed-image-policy.py` (R74/R75d) enforces the flags.
@@ -143,7 +143,7 @@ cosign sign-blob --key cosign.key --use-signing-config=false --tlog-upload=false
 
 ## Key rotation
 
-Repeat steps 1–4 with a new key pair, update both `publicKeys:` blocks in
+Repeat steps 1–4 with a new key pair, update `key.data` in
 `gitops/resources/kyverno-policies.yaml` and `scripts/airgap/keys/cosign.pub`, and overwrite the two
 GitHub secrets (`gh secret set` on an existing name replaces it). Old signatures made with the
 retired key stop verifying the moment narwhal's key is swapped — there is no overlap window in

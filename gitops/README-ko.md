@@ -146,7 +146,7 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 |---|---|---|
 | `kube-prometheus-stack` (prometheus-community) | `96.2.1` | `monitoring` |
 
-메트릭의 근간이 되는 스택으로 Prometheus(7일 보존, `nfs-csi` 기반 PVC), Alertmanager, Grafana, 그리고 ServiceMonitor/PrometheusRule CRD 전체를 포함합니다. `kubeProxy`/`kubeEtcd` 컴포넌트 모니터는 비활성화되어 있으며(Cilium이 kube-proxy를 대체, 이 클러스터에서는 etcd 메트릭 미노출), `ruleSelector`/`ruleNamespaceSelector`가 전체 개방되어 있어 어떤 네임스페이스든 자체 `PrometheusRule`을 배포할 수 있습니다.
+메트릭의 근간이 되는 스택으로 Prometheus(7일 보존, `nfs-csi` 기반 PVC), Alertmanager, Grafana, 그리고 ServiceMonitor/PrometheusRule CRD 전체를 포함합니다. `kubeProxy` 모니터는 비활성화되어 있고(Cilium이 kube-proxy를 대체), `kubeEtcd` 모니터는 활성화되어 etcd의 평문 HTTP 메트릭 포트 2381을 토큰 없이 수집하며(D-ETCD-NOAUTH), 나머지 컨트롤 플레인 모니터는 Prometheus 파드의 projected 토큰으로 인증하므로 장기 유효 ServiceAccount 토큰 Secret이 없습니다(D-NO-SA-TOKEN-SECRET), `ruleSelector`/`ruleNamespaceSelector`가 전체 개방되어 있어 어떤 네임스페이스든 자체 `PrometheusRule`을 배포할 수 있습니다.
 
 #### Loki
 | 차트 | 버전 | 네임스페이스 |

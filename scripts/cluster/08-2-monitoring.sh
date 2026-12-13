@@ -33,6 +33,11 @@ else
   echo "Grafana admin secret already exists, reusing"
 fi
 
+# D-NO-SA-TOKEN-SECRET (review MEDIUM, chart 90+): same decision as gitops prometheus-stack.yaml. No
+# non-expiring SA-token Secret; the control-plane class reads the Prometheus pod's projected token, the
+# operator excludes token Secrets again, and plain-HTTP etcd :2381 / coredns :9153 use the no-token class
+# `narwhal-no-auth` (D-ETCD-NOAUTH). Cost: a new control-plane ServiceMonitor must pick a class explicitly.
+# Escape hatch: createTokenSecret=true and drop the class/secretFieldSelector settings.
 PROMETHEUS_STACK_OK=false
 for attempt in 1 2 3 4 5; do
   if helm upgrade --install prometheus-stack "$(chart kube-prometheus-stack)" \
@@ -47,6 +52,14 @@ for attempt in 1 2 3 4 5; do
     --set kubeEtcd.service.selector.component=etcd \
     --set kubeEtcd.serviceMonitor.scheme=http \
     --set kubeEtcd.serviceMonitor.authorization=null \
+    --set kubeEtcd.serviceMonitor.scrapeClass=narwhal-no-auth \
+    --set coreDns.serviceMonitor.authorization=null \
+    --set coreDns.serviceMonitor.scrapeClass=narwhal-no-auth \
+    --set prometheus.serviceAccount.createTokenSecret=false \
+    --set prometheus.controlPlaneScrapeClass.enabled=true \
+    --set-json 'prometheus.prometheusSpec.scrapeClasses=[{"name":"narwhal-no-auth"}]' \
+    --set 'prometheusOperator.secretFieldSelector=type!=kubernetes.io/dockercfg\,type!=helm.sh/release.v1\,type!=kubernetes.io/service-account-token' \
+    --set grafana.testFramework.enabled=false \
     --set-json 'alertmanager.alertmanagerSpec.alertmanagerConfigSelector={"matchLabels":{"narwhal.io/notification-channels":"true"}}' \
     --set-json 'alertmanager.alertmanagerSpec.alertmanagerConfigNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}' \
     --set alertmanager.alertmanagerSpec.alertmanagerConfigMatcherStrategy.type=None \

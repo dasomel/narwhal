@@ -31,6 +31,21 @@ spec:
             # drop the default `authorization` that would send the Prometheus ServiceAccount token over
             # cleartext to every control-plane node. Escape hatch: delete this key (token is then sent).
             authorization: null
+            scrapeClass: narwhal-no-auth
+        # D-ETCD-NOAUTH (coredns): :9153 is plain HTTP too, so it gets the same no-token scrape class.
+        coreDns:
+          serviceMonitor:
+            authorization: null
+            scrapeClass: narwhal-no-auth
+        # D-NO-SA-TOKEN-SECRET (review MEDIUM, chart 90+): the chart's default creates a non-expiring
+        # `kubernetes.io/service-account-token` Secret (monitoring/prometheus-stack-kube-prom-prometheus-token)
+        # for the control-plane ServiceMonitors and drops the operator's token-Secret exclusion. Instead the
+        # control-plane class reads the Prometheus pod's projected (kubelet-rotated) token from a file, so no
+        # long-lived credential exists, and the operator exclusion is restored. Plain-HTTP targets (etcd :2381,
+        # coredns :9153) use the `narwhal-no-auth` class (no token). Cost: Alloy cannot read scrape classes
+        # (it scrapes no ServiceMonitors here); a new control-plane ServiceMonitor must pick a class explicitly.
+        # Pinned by check-monitoring-hardening.py mutations. Escape hatch: createTokenSecret true, drop the class
+        # (removes the exclusion too: secretFieldSelector back to the chart default).
         # D-COST-LABELS: kube-state-metrics ships metricLabelsAllowlist: [] so kube_pod_labels had
         # no label_* series. The portal Cost page attributes pods by instance -> name -> app ->
         # k8s-app before falling back to the owner workload; export only those four pod labels
@@ -81,6 +96,7 @@ spec:
             - validatingwebhookconfigurations
             - volumeattachments
         prometheusOperator:
+          secretFieldSelector: "type!=kubernetes.io/dockercfg,type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token"
           resources:
             requests:
               cpu: 50m
@@ -97,7 +113,13 @@ spec:
                 cpu: 100m
                 memory: 64Mi
         prometheus:
+          serviceAccount:
+            createTokenSecret: false
+          controlPlaneScrapeClass:
+            enabled: true
           prometheusSpec:
+            scrapeClasses:
+              - name: narwhal-no-auth
             # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): chart 96.2.1 defaults pod securityContext to
             # 1000:2000 (fsGroup 2000); prometheus-operator v0.95.2 sets no container-level UID/GID on
             # prometheus or config-reloader, so pod-level 10100:10100 moves all containers above 10000.
@@ -188,6 +210,9 @@ spec:
                     requests:
                       storage: 10Gi
         grafana:
+          # D-GRAFANA-NO-TESTPOD: chart 15 helm-test Pod uses docker.io/bats/bats (not in images.txt, airgap).
+          testFramework:
+            enabled: false
           # D-CIS-E1-GRAFANA-GID (KSV021): keep UID 472 and fsGroup 472 for NFS PVC ownership
           # (compliance.acceptedReason.grafanaUid472), while moving runAsGroup to 10100 across
           # grafana and its sidecars (grafana:13.4.0-distroless has no gid-472 files). Escape hatch: revert runAsGroup to 472.

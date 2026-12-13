@@ -44,7 +44,7 @@
         "test:make validate rc 0; bash scripts/ci/check-version-consistency.sh rc 0; node portal/scripts/gen-oss-versions.mjs --check rc 0",
         "test:check-compatibility-matrix.py and check-compatibility-pins.py, each with and without --mutation-verify, rc 0; check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py rc 0; analyze-upgrade-impact.py --mutation-verify rc 0; pytest scripts/airgap/tests rc 0",
         "test:51 targeted scripts/test/lib checks that mention these components, run as wired in regression-check-kakao.sh (R334, R373, R376, R408, R418, R457, R458, hardening, spread, mirror pins, image pin policy, scan coverage and others), rc 0 for all",
-        "test:helm template offline renders: R418 verify_helm_renders on kube-prometheus-stack 96.2.1 for gitops and bootstrap, and check-trace-k8s-attributes verify_helm_renders on k8s-monitoring 4.6.3 with tempo 2.2.3, both true",
+        "test:helm template offline renders: R418 verify_helm_renders on kube-prometheus-stack 96.2.1 for gitops and bootstrap, and check-trace-k8s-attributes verify_helm_renders on k8s-monitoring 4.6.3 with tempo 3.2.2, both true",
         "test:alloy validate of the rendered k8s-monitoring config.alloy on Alloy v1.22.1 rc 0; a local alloy run of the rendered kube_apiserver_audit pipeline dropped the body, malformed, node-lease and kube-vip lines and kept a normal read and a non-allowlisted lease write",
         "test:promtool check rules --lint=none on the rendered chart rules: 248 rules; on gitops/resources/prometheus-alerts.yaml: 55 rules",
         "test:cd portal && pnpm test 240 files, 4207 passed, 1 todo; pnpm typecheck rc 0"
@@ -77,6 +77,16 @@
         "test:live cluster: k8s-monitoring 4.6.3 Synced/Healthy, alloy v1.22.1, Loki audit 1880 lines/2m",
         "test:bash scripts/test/test-sso.sh on master-1 -> Total 144, PASS 143, FAIL 0, WARN 1 (distroless cat, fixed)"
       ]
+    },
+    {
+      "id": "e5m",
+      "type": "bug_fix",
+      "summary": "Independent-review MEDIUM fixed: chart 90+ created a non-expiring SA-token Secret (monitoring/prometheus-stack-kube-prom-prometheus-token) for the control-plane ServiceMonitors and dropped the operator's token-Secret exclusion. D-NO-SA-TOKEN-SECRET in prometheus-stack.yaml and 08-2-monitoring.sh: prometheus.serviceAccount.createTokenSecret=false, prometheus.controlPlaneScrapeClass.enabled=true (credentialsFile = the pod's projected token), prometheusOperator.secretFieldSelector restores type!=kubernetes.io/service-account-token. etcd (:2381) and coredns (:9153) are plain HTTP, so both get authorization null plus a no-token scrape class narwhal-no-auth (D-ETCD-NOAUTH extended to coredns; the class would otherwise attach the token to them). helm template of gitops values and of the 08-2 flags: no *-prometheus-token Secret, apiserver/kubelet/controller-manager/scheduler on the token class with unchanged tlsConfig, etcd and coredns on narwhal-no-auth with no authorization, operator arg restored. check-monitoring-hardening.py gained 9 mutations (31 total). Not verified live; the orchestrator trials it before push."
+    },
+    {
+      "id": "e5l",
+      "type": "bug_fix",
+      "summary": "Review LOW items: grafana.testFramework.enabled=false (gitops and 08-2; the chart-15 helm-test Pod used docker.io/bats/bats, absent from images.txt) with a check and mutation; monitoring-hardening extraEmptyDirMounts message now matches its reject-all behaviour; compliance-hardening.md Grafana gid evidence re-measured on grafana/grafana:13.4.0-distroless (crane export, arm64: 9301 entries, uid 472 on 2437, gid 0/1000/65532 only, zero gid 472); gitops/README(.md,-ko) no longer claims kubeEtcd is disabled; R334 label says 67 mutations; trace e4 tempo chart 3.2.2."
     },
     {
       "id": "e6",

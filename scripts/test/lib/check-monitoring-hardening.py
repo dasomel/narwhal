@@ -69,7 +69,30 @@ def check(apps, script_text):
     # grafana chart >= 13 (kube-prometheus-stack >= 89) mounts /tmp itself; a second /tmp mount here would
     # render a duplicate `tmp` volume and mountPath and the pod would be rejected.
     if graf.get("extraEmptyDirMounts"):
-        errors.append("grafana: extraEmptyDirMounts must not mount /tmp (chart-managed since grafana chart 13)")
+        errors.append("grafana: extraEmptyDirMounts must be unset (the chart manages /tmp since grafana chart 13; an extra mount duplicates it)")
+
+    # D-GRAFANA-NO-TESTPOD: the chart-15 helm-test Pod pulls docker.io/bats/bats, which is not in images.txt.
+    if (graf.get("testFramework") or {}).get("enabled") is not False:
+        errors.append("grafana: testFramework.enabled must be false (bats image is not in the airgap list)")
+
+    # D-NO-SA-TOKEN-SECRET: no non-expiring SA-token Secret; control-plane scrape uses the projected token
+    # via the scrape class, the operator excludes token Secrets, and plain-HTTP etcd/coredns send no token.
+    prom_p = prom.get("prometheus") or {}
+    if (prom_p.get("serviceAccount") or {}).get("createTokenSecret") is not False:
+        errors.append("prometheus.serviceAccount.createTokenSecret must be false (D-NO-SA-TOKEN-SECRET)")
+    if (prom_p.get("controlPlaneScrapeClass") or {}).get("enabled") is not True:
+        errors.append("prometheus.controlPlaneScrapeClass.enabled must be true (D-NO-SA-TOKEN-SECRET)")
+    if "type!=kubernetes.io/service-account-token" not in (p_op.get("secretFieldSelector") or ""):
+        errors.append("prometheusOperator.secretFieldSelector must exclude kubernetes.io/service-account-token")
+    classes = [c.get("name") for c in (prom_p.get("prometheusSpec") or {}).get("scrapeClasses", [])]
+    if "narwhal-no-auth" not in classes:
+        errors.append("prometheusSpec.scrapeClasses must define narwhal-no-auth")
+    for comp in ("kubeEtcd", "coreDns"):
+        sm = (prom.get(comp) or {}).get("serviceMonitor") or {}
+        if "authorization" not in sm or sm["authorization"] is not None:
+            errors.append(f"{comp}.serviceMonitor.authorization must be null (plain HTTP, D-ETCD-NOAUTH)")
+        if sm.get("scrapeClass") != "narwhal-no-auth":
+            errors.append(f"{comp}.serviceMonitor.scrapeClass must be narwhal-no-auth (the control-plane class carries a token)")
 
     sidecar = graf.get("sidecar") or {}
     check_resources(sidecar.get("resources"), "grafana.sidecar", errors)
@@ -144,6 +167,18 @@ def check(apps, script_text):
     for pat in required_script_patterns:
         if pat not in script_text:
             errors.append(f"08-2-monitoring.sh: missing bootstrap parity pattern {pat!r}")
+    for pat in (
+        "prometheus.serviceAccount.createTokenSecret=false",
+        "prometheus.controlPlaneScrapeClass.enabled=true",
+        "kubeEtcd.serviceMonitor.authorization=null",
+        "kubeEtcd.serviceMonitor.scrapeClass=narwhal-no-auth",
+        "coreDns.serviceMonitor.authorization=null",
+        "coreDns.serviceMonitor.scrapeClass=narwhal-no-auth",
+        "type!=kubernetes.io/service-account-token",
+        "grafana.testFramework.enabled=false",
+    ):
+        if pat not in script_text:
+            errors.append(f"08-2-monitoring.sh: missing D-NO-SA-TOKEN-SECRET parity pattern {pat!r}")
     if "grafana.extraEmptyDirMounts=" in script_text:
         errors.append("08-2-monitoring.sh: grafana.extraEmptyDirMounts must not be set (chart-managed /tmp since grafana chart 13)")
     # D-alloy-caps (KSV022) bootstrap parity: the alloy-logs values in the script must carry
@@ -212,6 +247,25 @@ def mutate(name, apps_in, script_in):
         k8smon["alloy-operator"]["securityContext"]["readOnlyRootFilesystem"] = False
     elif name == "loki sidecar no cpu limit":
         del loki["sidecar"]["resources"]["limits"]["cpu"]
+    elif name == "prom token secret back":
+        prom["prometheus"]["serviceAccount"]["createTokenSecret"] = True
+    elif name == "prom control-plane scrape class off":
+        prom["prometheus"]["controlPlaneScrapeClass"]["enabled"] = False
+    elif name == "prom operator selector drops token exclusion":
+        p_op = prom["prometheusOperator"]
+        p_op["secretFieldSelector"] = "type!=kubernetes.io/dockercfg,type!=helm.sh/release.v1"
+    elif name == "prom etcd gains authorization":
+        del prom["kubeEtcd"]["serviceMonitor"]["authorization"]
+    elif name == "prom etcd on token scrape class":
+        prom["kubeEtcd"]["serviceMonitor"]["scrapeClass"] = "kube-prometheus-stack-control-plane"
+    elif name == "prom coredns gains authorization":
+        del prom["coreDns"]["serviceMonitor"]["authorization"]
+    elif name == "prom grafana test pod enabled":
+        prom["grafana"]["testFramework"]["enabled"] = True
+    elif name == "08-2 script token secret back":
+        script = script.replace("prometheus.serviceAccount.createTokenSecret=false", "prometheus.serviceAccount.createTokenSecret=true")
+    elif name == "08-2 script etcd gains token":
+        script = script.replace("kubeEtcd.serviceMonitor.scrapeClass=narwhal-no-auth", "kubeEtcd.serviceMonitor.scrapeClass=x")
     elif name == "08-2 script missing grafana hardening":
         script = script.replace("grafana.resources=", "grafana.disabled=")
     elif name == "08-2 script duplicate grafana tmp mount":
@@ -244,6 +298,15 @@ MUTATIONS = [
     "k8smon alloy-operator no resources",
     "k8smon alloy-operator no readOnlyRootFilesystem",
     "loki sidecar no cpu limit",
+    "prom token secret back",
+    "prom control-plane scrape class off",
+    "prom operator selector drops token exclusion",
+    "prom etcd gains authorization",
+    "prom etcd on token scrape class",
+    "prom coredns gains authorization",
+    "prom grafana test pod enabled",
+    "08-2 script token secret back",
+    "08-2 script etcd gains token",
     "08-2 script missing grafana hardening",
     "08-2 script duplicate grafana tmp mount",
     "08-2 script missing alloy hardening",

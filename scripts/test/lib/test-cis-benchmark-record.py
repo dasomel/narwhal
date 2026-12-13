@@ -8,8 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 FILTER = ROOT / 'scripts/ops/cis-benchmark-record.jq'
 FIXTURE = ROOT / 'scripts/test/fixtures/cis-benchmark/cis-1.23.json'
-META = {'schemaVersion': 1, 'runId': 'fixture', 'tool': 'kube-bench', 'toolVersion': '0.16.0',
-        'image': 'docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679',
+META = {'schemaVersion': 1, 'runId': 'fixture', 'tool': 'kube-bench', 'toolVersion': '0.17.0',
+        'image': 'docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea',
         'benchmarkId': 'cis-1.23', 'node': 'narwhal-master-1', 'nodeRoles': ['control-plane'],
         'kubernetesVersion': 'fixture-not-a-runtime-version',
         'startedAt': '2026-11-24T01:00:00Z', 'finishedAt': '2026-11-24T01:01:00Z'}

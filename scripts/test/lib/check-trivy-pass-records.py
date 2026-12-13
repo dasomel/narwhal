@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""R404: trivy-operator 0.36.1 (chart 0.38.1) pass-record & CCR summary-mode invariants.
+"""R404: trivy-operator 0.37.0 (chart 0.39.0) pass-record & CCR summary-mode invariants.
 
 Verifies:
 1. gitops/charts/narwhal-apps/templates/trivy-operator.yaml:
-   - targetRevision is 0.38.1
+   - targetRevision is 0.39.0
    - trivyOperator.reportRecordFailedChecksOnly is the exact YAML string "false" (not boolean False,
      which Helm `{{- with ... }}` drops and reverts to Go default "true")
    - compliance.reportType is "summary" with D-CCR-SUMMARY decision comment
@@ -13,7 +13,7 @@ Verifies:
      resources, podSecurityContext, nodeCollector) remain intact
    - `helm template narwhal-apps` renders cleanly when helm is available
 2. Every ClusterComplianceReport in gitops/resources/{pss,kisa}-compliance.yaml sets
-   spec.reportType: summary, app.kubernetes.io/version: 0.36.1, and D-CCR-SUMMARY comment.
+   spec.reportType: summary, app.kubernetes.io/version: 0.37.0, and D-CCR-SUMMARY comment.
 3. Air-gap & version pins agree across scripts/airgap/images.txt, scripts/airgap/lib/image-digests.tsv,
    scripts/verify/security-db-bundle-check.sh, VERSIONS.md, and portal/src/data/oss-versions.generated.json.
 4. --mutation-verify proves broken variants (bool false, omitted key, "true", CCR reportType: all,
@@ -46,13 +46,13 @@ FILES = {
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
 }
 
-EXPECTED_CHART = "0.38.1"
-EXPECTED_APP = "0.36.1"
-EXPECTED_TRIVY = "0.76.1"
+EXPECTED_CHART = "0.39.0"
+EXPECTED_APP = "0.37.0"
+EXPECTED_TRIVY = "0.77.0"
 EXPECTED_NODE_COLLECTOR = "0.3.1"
 EXPECTED_SHA256 = {
-    f"mirror.gcr.io/aquasec/trivy-operator:{EXPECTED_APP}": "sha256:05191a514247ae644dd5cc71306a94f44faff0a6a3fa817235911b911ecebcb9",
-    f"mirror.gcr.io/aquasec/trivy:{EXPECTED_TRIVY}": "sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c",
+    f"mirror.gcr.io/aquasec/trivy-operator:{EXPECTED_APP}": "sha256:4dfe61ed257069e865b695f4bf9b7a03c858507aa14a281358902c7716048a46",
+    f"mirror.gcr.io/aquasec/trivy:{EXPECTED_TRIVY}": "sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
     f"ghcr.io/aquasecurity/node-collector:{EXPECTED_NODE_COLLECTOR}": "sha256:f4702ce4667388f0219d6248d623a7e816231c2d4561d6af01c3ae053e524025",
 }
 
@@ -183,13 +183,13 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("reportRecordFailedChecksOnly set to true", "trivy", 'reportRecordFailedChecksOnly: "false"', 'reportRecordFailedChecksOnly: "true"'),
     ("drop reportRecordFailedChecksOnly", "trivy", '          reportRecordFailedChecksOnly: "false"\n', ""),
     ("trivy-operator.yaml compliance.reportType all", "trivy", "          reportType: summary", "          reportType: all"),
-    ("trivy-operator.yaml chart version reverted", "trivy", "    targetRevision: 0.38.1", "    targetRevision: 0.27.0"),
+    ("trivy-operator.yaml chart version reverted", "trivy", "    targetRevision: 0.39.0", "    targetRevision: 0.27.0"),
     ("pss baseline reportType all", "pss", "spec:\n  cron: \"0 */6 * * *\"\n  reportType: summary", "spec:\n  cron: \"0 */6 * * *\"\n  reportType: all"),
-    ("pss restricted reportType all", "pss", "  name: k8s-pss-restricted-0.1\n  labels:\n    app.kubernetes.io/name: trivy-operator\n    app.kubernetes.io/instance: trivy-operator\n    app.kubernetes.io/version: 0.36.1\n    app.kubernetes.io/managed-by: kubectl\nspec:\n  cron: \"0 */6 * * *\"\n  reportType: summary", "  name: k8s-pss-restricted-0.1\n  labels:\n    app.kubernetes.io/name: trivy-operator\n    app.kubernetes.io/instance: trivy-operator\n    app.kubernetes.io/version: 0.36.1\n    app.kubernetes.io/managed-by: kubectl\nspec:\n  cron: \"0 */6 * * *\"\n  reportType: all"),
+    ("pss restricted reportType all", "pss", "  name: k8s-pss-restricted-0.1\n  labels:\n    app.kubernetes.io/name: trivy-operator\n    app.kubernetes.io/instance: trivy-operator\n    app.kubernetes.io/version: 0.37.0\n    app.kubernetes.io/managed-by: kubectl\nspec:\n  cron: \"0 */6 * * *\"\n  reportType: summary", "  name: k8s-pss-restricted-0.1\n  labels:\n    app.kubernetes.io/name: trivy-operator\n    app.kubernetes.io/instance: trivy-operator\n    app.kubernetes.io/version: 0.37.0\n    app.kubernetes.io/managed-by: kubectl\nspec:\n  cron: \"0 */6 * * *\"\n  reportType: all"),
     ("kisa reportType all", "kisa", "  reportType: summary", "  reportType: all"),
-    ("images.txt trivy 0.60.0", "images", "mirror.gcr.io/aquasec/trivy:0.76.1", "mirror.gcr.io/aquasec/trivy:0.60.0"),
-    ("image-digests.tsv drop trivy 0.76.1", "digests", "mirror.gcr.io/aquasec/trivy:0.76.1\t", "mirror.gcr.io/aquasec/trivy:0.60.0\t"),
-    ("security-db-bundle-check.sh revert to 0.60.0", "db_check", '!= "0.76.1"', '!= "0.60.0"'),
+    ("images.txt trivy 0.60.0", "images", "mirror.gcr.io/aquasec/trivy:0.77.0", "mirror.gcr.io/aquasec/trivy:0.60.0"),
+    ("image-digests.tsv drop trivy 0.77.0", "digests", "mirror.gcr.io/aquasec/trivy:0.77.0\t", "mirror.gcr.io/aquasec/trivy:0.60.0\t"),
+    ("security-db-bundle-check.sh revert to 0.60.0", "db_check", '!= "0.77.0"', '!= "0.60.0"'),
     ("drop R404 wiring", "reg", "check R404 ", "check R9999 "),
 ]
 
@@ -229,10 +229,10 @@ def main() -> int:
             if not check(mutated):
                 print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)
                 return 1
-        print(f"PASS: R404 trivy-operator 0.36.1 pass-records & CCR summary ({len(MUTATIONS)} mutations rejected)")
+        print(f"PASS: R404 trivy-operator 0.37.0 pass-records & CCR summary ({len(MUTATIONS)} mutations rejected)")
         return 0
 
-    print("PASS: R404 trivy-operator 0.36.1 pass-records & CCR summary")
+    print("PASS: R404 trivy-operator 0.37.0 pass-records & CCR summary")
     return 0
 
 

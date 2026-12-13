@@ -40,7 +40,7 @@ gitops/
 │   │       ├── seaweedfs.yaml, openbao.yaml, velero.yaml, velero-ui.yaml  # 스토리지/백업
 │   │       ├── trivy-operator.yaml, kyverno.yaml                  # 보안
 │   │       ├── harbor.yaml, headlamp.yaml                         # 레지스트리/UI
-│   │       ├── falco.yaml                                         # 런타임 보안 (Falco 0.45.1 + falcosidekick)
+│   │       ├── falco.yaml                                         # 런타임 보안 (Falco 0.45.2 + falcosidekick)
 │   │       ├── narwhal-platform.yaml                               # 메타 앱 -> charts/narwhal-platform
 │   │       └── ghost-pod-reaper.yaml, openbao-unseal.yaml, istiod-pdb.yaml,
 │   │           istio-telemetry-monitors.yaml, headlamp-policy.yaml # 소규모 지원 Application들
@@ -204,7 +204,7 @@ kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 
 #### Trivy Operator
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `trivy-operator` (aquasecurity) | `0.38.1` | `security-system` |
+| `trivy-operator` (aquasecurity) | `0.39.0` | `security-system` |
 
 클러스터의 모든 워크로드와 이미지에 대해 취약점, 설정 오류, 노출된 시크릿, 컴플라이언스를 지속적으로 스캔합니다. `ClientServer` 모드(내장 `trivy-server` 파드 + `nfs-csi` 캐시 PVC)와 `reportRecordFailedChecksOnly: "false"` 설정으로 리소스별 리포트에 통과·실패 체크를 모두 기록하며(`ClusterComplianceReport`는 `D-CCR-SUMMARY`에 따라 `reportType: summary` 유지), `VulnerabilityReport`/`ConfigAuditReport` 등의 CRD를 통해 포털의 Cluster Security 페이지에 데이터를 제공합니다.
 
@@ -212,7 +212,7 @@ kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 
 
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `falco` (falcosecurity) | `9.2.1` (Falco `0.45.1`, falcosidekick `2.35.0`) | `security-system` |
+| `falco` (falcosecurity) | `9.2.2` (Falco `0.45.2`, falcosidekick `2.35.1`) | `security-system` |
 
 모든 노드(마스터 포함)에서 `modern_ebpf` 드라이버를 쓰는 privileged DaemonSet으로 런타임 보안(시스템콜 수준 위협 탐지)을 수행합니다. Falcosidekick이 이벤트를 Loki(`format: json`, 포털 Runtime Events 탭이 이 형식을 파싱)로, `critical` 이상은 Alertmanager로 전달합니다. 에어갭에서 안전하도록 룰(falco-rules)과 `container` 플러그인을 이미지에 내장하고 falcoctl을 비활성화해 런타임에 아무것도 내려받지 않으며, 룰 갱신은 이미지 교체와 함께 이루어집니다. 번들 룰 `Contact K8S API Server From Container`에는 `customRules`로 추가한 예외 하나(D-FALCO-NOISE)가 있어 정확한 플랫폼 (네임스페이스, 이미지) 쌍 8개만 조용하고 그 밖의 파드는 그대로 탐지합니다. D-FALCO-045(2026-10-28)로 모든 프로바이더에서 활성화되었고, 커널 7.0(Ubuntu 26.04 Vagrant)은 업스트림 보고로만 뒷받침될 뿐 이 저장소의 노드에서는 아직 관측되지 않았습니다. `templates/falco.yaml` 헤더와 `docs/common/lessons-log.md`(2026-07-08, 2026-10-28)를 참고하세요.
 

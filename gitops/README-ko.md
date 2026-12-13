@@ -144,7 +144,7 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### Prometheus Stack
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `kube-prometheus-stack` (prometheus-community) | `86.2.3` | `monitoring` |
+| `kube-prometheus-stack` (prometheus-community) | `96.2.1` | `monitoring` |
 
 메트릭의 근간이 되는 스택으로 Prometheus(7일 보존, `nfs-csi` 기반 PVC), Alertmanager, Grafana, 그리고 ServiceMonitor/PrometheusRule CRD 전체를 포함합니다. `kubeProxy`/`kubeEtcd` 컴포넌트 모니터는 비활성화되어 있으며(Cilium이 kube-proxy를 대체, 이 클러스터에서는 etcd 메트릭 미노출), `ruleSelector`/`ruleNamespaceSelector`가 전체 개방되어 있어 어떤 네임스페이스든 자체 `PrometheusRule`을 배포할 수 있습니다.
 

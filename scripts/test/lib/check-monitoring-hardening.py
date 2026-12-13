@@ -66,9 +66,10 @@ def check(apps, script_text):
     graf_sec = graf.get("containerSecurityContext") or {}
     if not graf_sec.get("readOnlyRootFilesystem"):
         errors.append("grafana: containerSecurityContext.readOnlyRootFilesystem must be true")
-    extra_dirs = [m.get("mountPath") for m in graf.get("extraEmptyDirMounts", [])]
-    if "/tmp" not in extra_dirs:
-        errors.append("grafana: extraEmptyDirMounts must mount /tmp")
+    # grafana chart >= 13 (kube-prometheus-stack >= 89) mounts /tmp itself; a second /tmp mount here would
+    # render a duplicate `tmp` volume and mountPath and the pod would be rejected.
+    if graf.get("extraEmptyDirMounts"):
+        errors.append("grafana: extraEmptyDirMounts must not mount /tmp (chart-managed since grafana chart 13)")
 
     sidecar = graf.get("sidecar") or {}
     check_resources(sidecar.get("resources"), "grafana.sidecar", errors)
@@ -134,7 +135,6 @@ def check(apps, script_text):
         "alertmanager.alertmanagerSpec.resources=",
         "grafana.resources=",
         "grafana.containerSecurityContext=",
-        "grafana.extraEmptyDirMounts=",
         "grafana.sidecar.resources=",
         "sidecar:\n  resources:\n    requests:\n      cpu: 10m",
         "alloy-operator:\n  podSecurityContext:",
@@ -144,6 +144,8 @@ def check(apps, script_text):
     for pat in required_script_patterns:
         if pat not in script_text:
             errors.append(f"08-2-monitoring.sh: missing bootstrap parity pattern {pat!r}")
+    if "grafana.extraEmptyDirMounts=" in script_text:
+        errors.append("08-2-monitoring.sh: grafana.extraEmptyDirMounts must not be set (chart-managed /tmp since grafana chart 13)")
     # D-alloy-caps (KSV022) bootstrap parity: the alloy-logs values in the script must carry
     # an explicit empty capabilities.add and none of the chart's default capabilities.
     if "          add: []\n" not in script_text:
@@ -187,8 +189,8 @@ def mutate(name, apps_in, script_in):
         del prom["grafana"]["resources"]
     elif name == "prom grafana no readOnlyRootFilesystem":
         prom["grafana"]["containerSecurityContext"]["readOnlyRootFilesystem"] = False
-    elif name == "prom grafana no tmp mount":
-        prom["grafana"]["extraEmptyDirMounts"] = []
+    elif name == "prom grafana duplicate tmp mount":
+        prom["grafana"]["extraEmptyDirMounts"] = [{"name": "tmp", "mountPath": "/tmp"}]
     elif name == "prom grafana sidecar no resources":
         del prom["grafana"]["sidecar"]["resources"]
     elif name == "prom grafana sidecar no readOnlyRootFilesystem":
@@ -212,6 +214,8 @@ def mutate(name, apps_in, script_in):
         del loki["sidecar"]["resources"]["limits"]["cpu"]
     elif name == "08-2 script missing grafana hardening":
         script = script.replace("grafana.resources=", "grafana.disabled=")
+    elif name == "08-2 script duplicate grafana tmp mount":
+        script = script.replace("--set-json 'grafana.resources=", "--set-json 'grafana.extraEmptyDirMounts=[{\"name\":\"tmp\",\"mountPath\":\"/tmp\"}]' --set-json 'grafana.resources=", 1)
     elif name == "08-2 script missing alloy hardening":
         script = script.replace("runAsUser: 4242", "runAsUser: 0")
     else:
@@ -229,7 +233,7 @@ MUTATIONS = [
     "prom alertmanager no resources",
     "prom grafana no resources",
     "prom grafana no readOnlyRootFilesystem",
-    "prom grafana no tmp mount",
+    "prom grafana duplicate tmp mount",
     "prom grafana sidecar no resources",
     "prom grafana sidecar no readOnlyRootFilesystem",
     "k8smon alloy-logs no tmp mount",
@@ -241,6 +245,7 @@ MUTATIONS = [
     "k8smon alloy-operator no readOnlyRootFilesystem",
     "loki sidecar no cpu limit",
     "08-2 script missing grafana hardening",
+    "08-2 script duplicate grafana tmp mount",
     "08-2 script missing alloy hardening",
 ]
 

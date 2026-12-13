@@ -212,7 +212,7 @@ a reader trusts is whichever they hit first.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus Stack | v0.91.x | Monitoring (Prometheus + Grafana + Alertmanager) |
+| Prometheus Stack | v0.95.x | Monitoring (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | Log aggregation |
 | Grafana Alloy | v1.17.x | Log collector (replaces Promtail; Promtail reached EOL 2026-03-02) |
 | Tempo | 2.9.x | Distributed tracing |

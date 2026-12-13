@@ -169,7 +169,7 @@ rg -n 'local-path|local PV|kind: PersistentVolume' scripts gitops/resources gito
 차트 키는 [Velero chart 12.0.3 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.0.3/charts/velero/values.yaml)의
 `metrics.enabled`, `metrics.serviceMonitor.enabled`, `autodetect`, `additionalLabels`를 확인했다.
 `autodetect: false`는 Argo 렌더 시 CRD discovery 여부와 관계없이 ServiceMonitor를 생성한다. 설치에는 ServiceMonitor CRD가 필요하다.
-`release: prometheus-stack`은 [kube-prometheus-stack 86.2.3 selector](https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-86.2.3/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)에 맞춘다.
+`release: prometheus-stack`은 [kube-prometheus-stack 96.2.1 selector](https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-96.2.1/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)에 맞춘다.
 Deployment·Service·ServiceMonitor 템플릿을 upstream tag에서 가져와 해당 values로 렌더했다(전체 차트 설치 검증은 아님).
 
 `storage`는 `09-istio-ambient.sh`에서 ambient 등록되고, Prometheus는 `podMetadata`로 mesh를 벗어난다.

@@ -39,14 +39,14 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace monitoring \
     --create-namespace \
-    --version 86.2.3 \
+    --version 96.2.1 \
     --set kubeProxy.enabled=false \
     --set kubeEtcd.enabled=true \
     --set kubeEtcd.service.port=2381 \
     --set kubeEtcd.service.targetPort=2381 \
     --set kubeEtcd.service.selector.component=etcd \
     --set kubeEtcd.serviceMonitor.scheme=http \
-    --set-string kubeEtcd.serviceMonitor.bearerTokenFile= \
+    --set kubeEtcd.serviceMonitor.authorization=null \
     --set-json 'alertmanager.alertmanagerSpec.alertmanagerConfigSelector={"matchLabels":{"narwhal.io/notification-channels":"true"}}' \
     --set-json 'alertmanager.alertmanagerSpec.alertmanagerConfigNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}' \
     --set alertmanager.alertmanagerSpec.alertmanagerConfigMatcherStrategy.type=None \
@@ -76,7 +76,6 @@ for attempt in 1 2 3 4 5; do
     --set-json 'grafana.securityContext={"runAsNonRoot":true,"runAsUser":472,"runAsGroup":10100,"fsGroup":472}' \
     --set-json 'grafana.resources={"requests":{"cpu":"50m","memory":"128Mi"},"limits":{"cpu":"250m","memory":"512Mi"}}' \
     --set-json 'grafana.containerSecurityContext={"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}' \
-    --set-json 'grafana.extraEmptyDirMounts=[{"name":"tmp","mountPath":"/tmp"}]' \
     --set-json 'grafana.sidecar.resources={"requests":{"cpu":"25m","memory":"64Mi"},"limits":{"cpu":"100m","memory":"128Mi"}}' \
     --set-json 'grafana.sidecar.securityContext={"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}' \
     --set grafana.sidecar.dashboards.resource=configmap \

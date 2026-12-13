@@ -192,7 +192,7 @@ vagrant destroy -f
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus Stack | v0.91.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
+| Prometheus Stack | v0.95.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | 로그 집계 |
 | Grafana Alloy | v1.17.x | 로그 수집기 (Promtail 대체; Promtail은 2026-03-02 EOL) |
 | Tempo | 2.9.x | 분산 트레이싱 |

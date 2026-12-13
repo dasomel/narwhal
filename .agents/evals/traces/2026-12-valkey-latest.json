@@ -65,7 +65,18 @@
     {
       "id": "e5",
       "type": "limitation",
-      "summary": "Static only, live trial pending: bastion mirror seeding (skopeo copy --all --preserve-digests), GitOps push for narwhal-platform and openbao-backup, kubectl set image on devtools/argocd-redis, live portal TLS/ACL cache/pub-sub verification, OpenBao manual snapshot encrypt Job run, and Kubernetes 1.36/1.37 runtime testing are not executed in this lane."
+      "summary": "Not executed: bastion mirror seeding (skopeo copy --all --preserve-digests) for airgap/Kakao, portal TLS/ACL cache and pub-sub behaviour beyond the client reconnect, and Kubernetes 1.36/1.37 runtime testing. The GitOps push, argocd-redis repoint and OpenBao snapshot Job ran live in e5b."
+    },
+    {
+      "id": "e5b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14 ~08:45-08:51 KST, by the orchestrator. The Gitea GitOps copy had drifted (portal Valkey on valkey:8-alpine, snapshot job on 8-alpine@digest), so only the two image fields were set to docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a502... and pushed. Portal cache: Deployment narwhal-portal-valkey rolled to 9.2.2, Running/Ready, the portal logged '[Valkey] Connected to cache server.' after the roll (cache-only, no persistence). argocd-redis: repointed with the exact `kubectl set image` line from 13-argocd.sh, rolled out Ready, argocd-server log has 0 redis error lines, 62/62 Applications Synced/Healthy. OpenBao snapshot: CronJob openbao-snapshot picked up 9.2.2; a one-off Job from it succeeded and logged 'snapshot OK: openbao-20261213T235033Z.snap.cms (37623 bytes, CMS/AES-256-CBC)' (the openssl cms guard passed on the 9.2.2 Alpine base). Not done: valkey-cli INFO from inside the portal Valkey pod (connection reset; the portal client connected normally).",
+      "evidence": [
+        "test:live cluster: narwhal-portal-valkey on valkey:9.2.2-alpine Ready; portal log '[Valkey] Connected to cache server.'",
+        "test:live cluster: argocd-redis on valkey:9.2.2-alpine Ready; 62/62 Applications Synced/Healthy",
+        "test:live cluster: openbao-snapshot one-off Job succeeded=1, snapshot OK 37623 bytes CMS/AES-256-CBC"
+      ]
     },
     {
       "id": "e6",

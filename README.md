@@ -198,11 +198,11 @@ a reader trusts is whichever they hit first.
 | Kubernetes | v1.35.x | Container orchestration |
 | Cilium | v1.19.x | CNI + kube-proxy replacement |
 | Hubble | v1.19.x | Network observability |
-| kube-vip | v1.1.x | Control plane VIP HA |
+| kube-vip | v1.3.x | Control plane VIP HA |
 | MetalLB | v0.16.x | Bare-metal LoadBalancer |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC via openid-connect plugin) |
 | cert-manager | v1.20.x | TLS automation |
-| CloudNative-PG | v1.29.x | PostgreSQL Operator |
+| CloudNative-PG | v1.31.x | PostgreSQL Operator |
 | Keycloak | 26.5.x | IAM / SSO (Operator) |
 | Gitea | v1.26.x | Git server |
 | ArgoCD | v3.4.x | GitOps CD |

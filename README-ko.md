@@ -178,11 +178,11 @@ vagrant destroy -f
 | Kubernetes | v1.35.x | 컨테이너 오케스트레이션 |
 | Cilium | v1.19.x | CNI + kube-proxy 대체 |
 | Hubble | v1.19.x | 네트워크 관측성 |
-| kube-vip | v1.1.x | 컨트롤 플레인 VIP HA |
+| kube-vip | v1.3.x | 컨트롤 플레인 VIP HA |
 | MetalLB | v0.16.x | 베어메탈 LoadBalancer |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC, openid-connect plugin) |
 | cert-manager | v1.20.x | TLS 자동화 |
-| CloudNative-PG | v1.29.x | PostgreSQL Operator |
+| CloudNative-PG | v1.31.x | PostgreSQL Operator |
 | Keycloak | 26.5.x | IAM / SSO (Operator) |
 | Gitea | v1.26.x | Git 서버 |
 | ArgoCD | v3.4.x | GitOps CD |

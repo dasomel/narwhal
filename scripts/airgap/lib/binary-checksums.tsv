@@ -20,11 +20,11 @@
 argocd-install.yaml	-	v3.6.6	5c6cc5d6f5ceb096106c593680ef0b99c49e70a0186bc8cd6f8c8ea868025d5e	https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.6/manifests/install.yaml
 cilium	amd64	v0.20.3	b987ad0d195310d3fc96553aa7bcd41d1e97b64713ecdfee3eb48dd27e1ec7d7	https://github.com/cilium/cilium-cli/releases/download/v0.20.3/cilium-linux-amd64.tar.gz
 cilium	arm64	v0.20.3	fa1bd66b407ec205e88746fc0b17590a247f255bf71bb9dfb0008b14d158f68d	https://github.com/cilium/cilium-cli/releases/download/v0.20.3/cilium-linux-arm64.tar.gz
-gateway-api-gatewayclasses.yaml	-	v1.5.1	234ad4b2757ee1b3596a4187bb98df071c5bbdd9e1806f692f2dbf8387e6bef4	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.5.1/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
-gateway-api-gateways.yaml	-	v1.5.1	7416e8300eb4d8c0a71a23445609075bbacbe8bc80104584b019cfe1ebe77c31	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.5.1/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
-gateway-api-grpcroutes.yaml	-	v1.5.1	979f4125d44d3df24659ba00d1d04ff8e76c45423193e8aae82dd5810d7827df	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.5.1/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
-gateway-api-httproutes.yaml	-	v1.5.1	682203b109baecb18d38073a578f7bc2c17d22fe9b0c27bf030850abe014c370	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.5.1/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
-gateway-api-referencegrants.yaml	-	v1.5.1	a8902c486eed0b7339f5bb8a476ccaba0918eb038048402bdc01cbb69b0fbb51	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.5.1/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
+gateway-api-gatewayclasses.yaml	-	v1.6.3	d32070cb6930273a07c5ca183135712b1918cc140c6d9b6cef441cdf0e562345	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.3/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
+gateway-api-gateways.yaml	-	v1.6.3	905c89d8fefaab9088bf9d0a8d47ebd7ec4e653a914d4bfaa575a7716f07a828	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.3/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
+gateway-api-grpcroutes.yaml	-	v1.6.3	a96b307008290c194ad346f9bb9346dd560c12e4d4e7dfbdbe7d2fb5e812d62e	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.3/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
+gateway-api-httproutes.yaml	-	v1.6.3	a89d17ff5ed060fa0eac015524f9252bb291f616412c13ac8cb952ed9c25c5ad	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.3/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
+gateway-api-referencegrants.yaml	-	v1.6.3	ff8db85aaacc91fb4096975afb5782540572bf2f04842a258094cd7f50c7f38a	https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.3/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
 helm	amd64	v4.2.1	479dca836e5b45e8bd222400c5591b0e3a647378f03ff96597180db97c17fdae	https://get.helm.sh/helm-v4.2.1-linux-amd64.tar.gz
 helm	arm64	v4.2.1	596b9a73d366c1e72ce67d595c22805480e30914593aafbc9f547694e72814db	https://get.helm.sh/helm-v4.2.1-linux-arm64.tar.gz
 hubble	amd64	v1.20.5	d69b44afe87cb66d10c6e45b03c0c8e2996d78f1c41b7b968d7d96c03ea4b12f	https://github.com/cilium/hubble/releases/download/v1.20.5/hubble-linux-amd64.tar.gz

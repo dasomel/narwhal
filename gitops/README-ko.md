@@ -89,7 +89,7 @@ idp-apps (루트, apps/app-of-apps.yaml)
 #### MetalLB
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `metallb` (metallb.github.io) | `0.16.1` | `platform-system` |
+| `metallb` (metallb.github.io) | `0.16.2` | `platform-system` |
 
 MetalLB는 외부 IP를 자동 할당해줄 클라우드 프로바이더가 없는 베어메탈(Vagrant/온프레미스) 클러스터를 위한 LoadBalancer IP 할당(LB IPAM) 기능을 제공합니다. 플랫폼의 단일 외부 VIP(`192.168.56.200`)를 APISIX 게이트웨이 Service에 할당하며, 이를 통해 모든 `*.local.narwhal.internal` 호스트가 클러스터 외부에서 접근 가능해집니다. 없으면 `type: LoadBalancer` Service는 영원히 `<pending>` 상태로 남습니다.
 

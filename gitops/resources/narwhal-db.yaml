@@ -20,10 +20,18 @@ metadata:
   namespace: database
 spec:
   instances: 2
-  imageName: ghcr.io/cloudnative-pg/postgresql:18
-  # D-CNPG-TOKEN-ACCEPT (R423): CNPG 1.29.1 needs the Pod token for instance-manager API calls
-  # and lacks the 1.31 automount override. Cost: retain token exposure; escape: on supported
-  # CNPG upgrade, disable automount and verify projected-token API calls before removing acceptance.
+  # D-CNPG-OPERAND-PIN: PostgreSQL 18.7 (system, Debian trixie) pinned tag@digest like kong/valkey (R461), because the
+  # CNPG operand tags are rebuilt weekly and the old floating `:18` tag was frozen on 18.6/bullseye. Same value in
+  # scripts/cluster/07-cnpg.sh and scripts/airgap/images.txt. Cost: a security rebuild needs a deliberate bump.
+  # Rollout: the image change rolls replicas first, the primary restarts in place (primaryUpdateMethod restart).
+  # Escape hatch: set imageName back to the previous 18.6 image ghcr.io/cloudnative-pg/postgresql:18@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533
+  # (same major, so a minor-version rollback; the old `:18` was
+  # debian bullseye, this one is trixie) or, if the data directory misbehaves, restore from the barman base backup + WAL.
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
+  # D-CNPG-TOKEN-ACCEPT (R423): CNPG 1.31.0 always sets automountServiceAccountToken: false on instance
+  # Pods and mounts an explicit projected token for the instance manager's API calls (a one-time rolling
+  # update). The KSV036 acceptance stays until a live scan of the rolled pod confirms it cleared; then
+  # remove it with its R423 entry. Escape: none needed, the setting is operator-managed.
 
   # D-pvb-exclude (#431): exclude the volume from Velero fs-backup. NFS root_squash maps kopia (uid 0) to
   # nobody, which cannot read owner-only files, so the PodVolumeBackup is Canceled and leaves the whole Backup
@@ -89,7 +97,7 @@ spec:
   # D-CNPG-RESTART-AMP (#600 incident, 2026-11-08): with master-1 etcd/NFS I/O stalled the apiserver timed
   # out; the default liveness (3 failures x 10s, isolationCheck 1s) restarted healthy postgres containers
   # and failed the DB over, which amplified a storage stall into an outage. Kept in sync with
-  # scripts/cluster/07-cnpg.sh. Fields: spec.probes.liveness (CNPG 1.29 CRD; it supersedes the older
+  # scripts/cluster/07-cnpg.sh. Fields: spec.probes.liveness (CNPG 1.29+ CRD; it supersedes the older
   # livenessProbeTimeout, so that one is not set). Docs: https://cloudnative-pg.io/documentation/current/instance_manager/
   # Liveness tolerates ~120s (12 x 10s, 10s timeout, isolationCheck 5s) instead of ~30s. Readiness and
   # startup stay default, so a slow instance still leaves the -rw/-ro Services quickly.

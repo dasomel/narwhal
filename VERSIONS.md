@@ -28,11 +28,11 @@ Components and versions used in this project.
 | APISIX | 3.15.0 (app) / 2.13.0 (chart) | API Gateway, OIDC authentication (NOT 3.16: openid-connect ssl_verify default flip breaks airgap private-CA OIDC) |
 | APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.x is a major break) |
 | etcd (APISIX) | 3.5.31 (`registry.k8s.io/etcd:3.5.31-0`) | APISIX configuration store (stay on 3.5.x) |
-| MetalLB | v0.16.1 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2) |
-| Gateway API CRDs | v1.5.1 (standard) | Kubernetes Gateway API standard (no TLSRoutes in repo → standard channel safe) |
+| MetalLB | v0.16.2 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2; CVE-2026-33186 / GO-2026-5856 fixed) |
+| Gateway API CRDs | v1.6.3 (standard) | Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe) |
 | Hubble | v1.20.5 | Cilium observability (UI + Relay) |
 | Hubble CLI | v1.20.5 | Hubble command-line tool |
-| kube-vip | v1.1.2 | Control plane VIP (ARP, leader election) (avoid v1.2.0 — iptables egress SNAT removed) |
+| kube-vip | v1.3.2 | Control plane VIP (ARP, leader election; svc_enable=false so v1.2+ removal of external iptables egress SNAT for LoadBalancer Services does not apply) |
 
 ## Service Mesh
 
@@ -49,7 +49,7 @@ Components and versions used in this project.
 | NFS Server | apt package | nfs-kernel-server |
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
-| csi-driver-nfs | 4.13.2 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864 path traversal fixed; chart drops `v` prefix) |
+| csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
 | nfs-quota-agent | v0.5.0 | NFS project quota enforcement |
 | SeaweedFS | v4.34 (chart 4.34.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.34"); ARM64 needs nodeSelector override |
 
@@ -57,8 +57,8 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| CloudNative-PG | v1.29.1 (chart 0.28.3) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477) |
-| PostgreSQL | 18.3 | Database (HA, unified narwhal-db) |
+| CloudNative-PG | v1.31.0 (chart 0.30.0) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.35-1.37 (cluster 1.35.7); default pgbouncer image 1.26.1; in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it) |
+| PostgreSQL | 18.7 (`18.7-system-trixie`, digest-pinned) | Database (HA, unified narwhal-db) |
 
 ## Identity & Access
 

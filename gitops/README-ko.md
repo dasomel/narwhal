@@ -181,7 +181,7 @@ S3 호환 분산 오브젝트 스토어로, 버킷이 필요한 모든 컴포넌
 #### OpenBao
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `openbao` (openbao.github.io) | `0.28.3` | `storage` |
+| `openbao` (openbao.github.io) | `0.30.8` | `storage` |
 
 OpenBao(오픈소스 HashiCorp Vault 포크)는 플랫폼의 중앙 시크릿 관리자로, 동적 시크릿 발급, Kubernetes 인증 기반 주입, 플랫폼 운영자용 UI를 제공합니다. 단일 인스턴스(`ha.enabled: false`)로 동작하며 HTTPS 리스너에 TLS가 활성화되어 있고, 재시작 후 자동 언씰(unseal)을 처리하는 별도의 `openbao-unseal` 지원 앱이 함께 있습니다.
 

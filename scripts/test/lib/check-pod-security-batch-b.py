@@ -2,7 +2,7 @@
 """R410: pod-security Batch B (OpenBao injector, Headlamp) UID/GID > 10000 invariants (CIS 5.7.3 KSV020/KSV021).
 
 Both workloads are stateless, so the identity moves to 10100 (the same UID as the openbao-unseal Job); the
-chart keys were confirmed by `helm template` of the pinned charts (openbao 0.28.3 `injector.uid/gid`, headlamp 0.46.0
+chart keys were confirmed by `helm template` of the pinned charts (openbao 0.30.8 `injector.uid/gid`, headlamp 0.46.0
 `securityContext` + initContainers). Verified for the GitOps Application (valuesObject) AND the bootstrap install:
 1. OpenBao: injector.uid == injector.gid == 10100 in openbao.yaml and in the 08-4-storage.sh values heredoc, while the
    server keeps the chart default (no server.uid/gid, no server.statefulSet.securityContext.pod): its Raft PVC is
@@ -107,7 +107,7 @@ def check(texts: dict[str, str]) -> list[str]:
     if "check R410 " not in texts["reg"] or "check-pod-security-batch-b.py --mutation-verify" not in texts["reg"]:
         errors.append("scripts/test/regression-check-kakao.sh must wire R410 with --mutation-verify")
     # D1: Pin the charts whose UID/GID keys were verified. To bump either chart, re-render and update both pins.
-    for key, ver in (("openbao", "0.28.3"), ("headlamp", "0.46.0")):
+    for key, ver in (("openbao", "0.30.8"), ("headlamp", "0.46.0")):
         revision = re.search(r"^[ \t]*targetRevision:[ \t]*(\S+)[ \t]*$", texts[key], re.M)
         if not revision or revision.group(1) != ver:
             errors.append(f"{key}.yaml targetRevision changed from {ver}: re-render and re-verify the uid/gid keys")
@@ -124,9 +124,9 @@ def check(texts: dict[str, str]) -> list[str]:
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
-    ("openbao chart bumped without re-verify", "openbao", "targetRevision: 0.28.3", "targetRevision: 0.29.0"),
+    ("openbao chart bumped without re-verify", "openbao", "targetRevision: 0.30.8", "targetRevision: 0.31.0"),
     ("headlamp chart bumped without re-verify", "headlamp", "targetRevision: 0.46.0", "targetRevision: 0.47.0"),
-    ("openbao bootstrap chart bumped", "openbao-boot", "--version 0.28.3", "--version 0.29.0"),
+    ("openbao bootstrap chart bumped", "openbao-boot", "--version 0.30.8", "--version 0.31.0"),
     ("headlamp bootstrap chart bumped", "headlamp-boot", "--version 0.46.0", "--version 0.47.0"),
     ("openbao injector uid dropped", "openbao", "          uid: 10100\n", ""),
     ("openbao injector gid left at chart default", "openbao", "          gid: 10100\n", "          gid: 1000\n"),

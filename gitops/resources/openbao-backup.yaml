@@ -120,7 +120,7 @@ spec:
             # Step 1 (bao): log in with the projected SA token and save the raft snapshot into the
             # memory-backed `work` volume. This container never sees the recipient certificate.
             - name: snapshot
-              image: quay.io/openbao/openbao:2.5.4
+              image: quay.io/openbao/openbao:2.7.3
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -348,7 +348,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: holder
-          image: quay.io/openbao/openbao:2.5.4
+          image: quay.io/openbao/openbao:2.7.3
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

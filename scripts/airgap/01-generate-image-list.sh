@@ -58,10 +58,10 @@ TRANSIENT_IMAGES=$(cat <<'EOF'
 gcr.io/kaniko-project/executor:v1.24.0
 docker.io/alpine/git:v2.54.0
 docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036
-velero/velero-plugin-for-aws:v1.14.1
-mirror.gcr.io/aquasec/trivy:0.76.1
+velero/velero-plugin-for-aws:v1.15.0
+mirror.gcr.io/aquasec/trivy:0.77.0
 ghcr.io/aquasecurity/node-collector:0.3.1
-docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679
+docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea
 ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6
 EOF
 )
@@ -106,9 +106,10 @@ emit_header() {
 #
 # :latest TAGS — deliberate vs. pinned:
 #   - ghcr.io/dasomel/goharbor/* used to be an intentional :latest exception here;
-#     the custom multi-arch Harbor rebuild is now republished to immutable v2.15.1
-#     tags for all 7 components, so there is no goharbor :latest reference left to
-#     exempt. Re-add this bullet only if goharbor genuinely goes back to tracking
+#     Harbor v2.16.0 moved to the official multi-arch docker.io/goharbor images
+#     pinned to immutable v2.16.0 tags for all 7 components, so there is no
+#     goharbor :latest reference left to exempt.
+#     Re-add this bullet only if goharbor genuinely goes back to tracking
 #     :latest — do not carry it forward as boilerplate.
 #   - gcr.io/kaniko-project/executor and docker.io/alpine/git are digest-pinned from
 #     image-digests.tsv (narwhal#261) to match narwhal-portal's deploy Job. Update both

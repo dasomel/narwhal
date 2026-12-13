@@ -198,7 +198,7 @@ chunksCache:
   enabled: false
 resultsCache:
   enabled: false
-# D-LOKI-CANARY-DISABLE: top-level key in chart 18.4.0 (not under monitoring)
+# D-LOKI-CANARY-DISABLE: top-level key in chart 22.0.1 (not under monitoring)
 lokiCanary:
   enabled: false
 test:
@@ -210,7 +210,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install loki "$(chart loki)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 18.4.0 \
+    --version 22.0.1 \
     -f /tmp/loki-values.yaml; then
     LOKI_OK=true; break
   fi
@@ -602,15 +602,15 @@ echo "Grafana Alloy (k8s-monitoring) installed"
 echo "=== Installing Tempo ==="
 TEMPO_OK=false
 for attempt in 1 2 3 4 5; do
-  # D-vparquet2: chart 2.2.3's default appVersion (2.10.7) removes vParquet2
-  # block-encoding support entirely. Pin image.tag=2.9.0 until a live audit
-  # of the SeaweedFS `tempo` bucket confirms no vParquet2-encoded blocks
-  # exist (see VERSIONS.md). Lift this pin once confirmed safe.
+  # D-vparquet2 (lifted): Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration; this
+  # bootstrap installs onto an empty `local` backend, so there is nothing to audit here. An existing
+  # cluster's S3 bucket is audited by scripts/verify/tempo-block-version-audit.py before the GitOps pin
+  # moves (docs/runbooks/tempo-3-upgrade.md). tag mirrors gitops/charts/narwhal-apps/templates/tempo.yaml.
   if helm upgrade --install tempo "$(chart tempo)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 2.2.3 \
-    --set tempo.tag=2.9.0 \
+    --version 3.2.2 \
+    --set tempo.tag=3.1.2 \
     --set tempo.receivers.otlp.protocols.http=null \
     --set 'service.labels.istio\.io/use-waypoint=none' \
     --set tempo.storage.trace.backend=local \

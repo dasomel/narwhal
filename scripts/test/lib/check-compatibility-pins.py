@@ -25,7 +25,7 @@ VERSIONS_ALIASES = {
 # Other rows intentionally use union semantics because their sources differ.
 EACH_SOURCE_ROWS = {
     "Istio ambient": ("1.32.1",),
-    "Backup": ("12.0.3", "1.14.1"),
+    "Backup": ("12.2.5", "1.15.0"),
 }
 
 
@@ -189,12 +189,12 @@ def mutation_verify(root):
 
     try:
         mutate([
-            (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "targetRevision: 12.0.3", "targetRevision: 99.0.0"),
-            (Path("scripts/cluster/08-4-storage.sh"), "--version 12.0.3", "--version 99.0.0"),
+            (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "targetRevision: 12.2.5", "targetRevision: 99.0.0"),
+            (Path("scripts/cluster/08-4-storage.sh"), "--version 12.2.5", "--version 99.0.0"),
         ], "Velero chart pin mutation")
         mutate([
-            (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "velero-plugin-for-aws:v1.14.1", "velero-plugin-for-aws:v9.9.9"),
-            (Path("scripts/cluster/08-4-storage.sh"), "velero-plugin-for-aws:v1.14.1", "velero-plugin-for-aws:v9.9.9"),
+            (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "velero-plugin-for-aws:v1.15.0", "velero-plugin-for-aws:v9.9.9"),
+            (Path("scripts/cluster/08-4-storage.sh"), "velero-plugin-for-aws:v1.15.0", "velero-plugin-for-aws:v9.9.9"),
         ], "Velero plugin app pin mutation")
         mutate([(Path("scripts/cluster/03-cni-install.sh"), "CILIUM_VERSION:-1.20.5", "CILIUM_VERSION:-9.9.9")], "Cilium source mutation")
         mutate_in_memory(Path("gitops/charts/narwhal-apps/templates/ztunnel.yaml"), "targetRevision: 1.32.1", "targetRevision: 1.29.0", "single Istio template mutation")

@@ -91,7 +91,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "falco@9.2.1",
+      "artifact": "falco@9.2.2",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -99,7 +99,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "harbor@1.19.1",
+      "artifact": "harbor@1.20.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -147,7 +147,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "loki@18.4.0",
+      "artifact": "loki@22.0.1",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -171,7 +171,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "seaweedfs@4.34.0",
+      "artifact": "seaweedfs@4.57.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -179,7 +179,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "tempo@2.2.3",
+      "artifact": "tempo@3.2.2",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -187,7 +187,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "trivy-operator@0.38.1",
+      "artifact": "trivy-operator@0.39.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -195,7 +195,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "velero-ui@0.14.0",
+      "artifact": "velero-ui@1.1.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -203,7 +203,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "velero@12.0.3",
+      "artifact": "velero@12.2.5",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",
@@ -291,6 +291,14 @@
     },
     {
       "kind": "binary",
+      "artifact": "keycloak-keycloakoidcclients.k8s.keycloak.org-v1.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
       "artifact": "keycloak-keycloakrealmimports.k8s.keycloak.org-v1.yml",
       "license": "NOASSERTION",
       "reason": "Pinned binary has checksum but no SBOM/license inventory row",
@@ -300,6 +308,14 @@
     {
       "kind": "binary",
       "artifact": "keycloak-keycloaks.k8s.keycloak.org-v1.yml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "keycloak-keycloaksamlclients.k8s.keycloak.org-v1.yml",
       "license": "NOASSERTION",
       "reason": "Pinned binary has checksum but no SBOM/license inventory row",
       "reviewer": "supply-chain",
@@ -324,6 +340,110 @@
     {
       "kind": "binary",
       "artifact": "nfs-quota-agent",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-backuprepositories.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-backups.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-backupstoragelocations.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-datadownloads.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-datauploads.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-deletebackuprequests.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-downloadrequests.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-podvolumebackups.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-podvolumerestores.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-restores.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-schedules.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-serverstatusrequests.yaml",
+      "license": "NOASSERTION",
+      "reason": "Pinned binary has checksum but no SBOM/license inventory row",
+      "reviewer": "supply-chain",
+      "status": "approved"
+    },
+    {
+      "kind": "binary",
+      "artifact": "velero-crd-volumesnapshotlocations.yaml",
       "license": "NOASSERTION",
       "reason": "Pinned binary has checksum but no SBOM/license inventory row",
       "reviewer": "supply-chain",

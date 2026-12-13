@@ -1159,8 +1159,8 @@ git push origin main || true' \
   # executor and alpine/git build helpers at `:latest` "to match the deploy
   # manifests" -- a comment saying a mutable tag is deliberate is a coupling, not a
   # fix. Both are now pinned to immutable version tags; the only undocumented
-  # `:latest` allowed anywhere in either list is the custom goharbor rebuild
-  # (republished to :latest on purpose) or the in-cluster-built image.
+  # `:latest` allowed anywhere in either list is the in-cluster-built image
+  # (the custom goharbor rebuild was retired for the official images, #1044).
   check R114 "images.txt and TRANSIENT_IMAGES carry no undocumented :latest tag (Narwhal#52, 2026-09-06)" \
     python3 scripts/test/lib/check-no-mutable-transient-images.py
 
@@ -3238,10 +3238,10 @@ assert re.search(r"ARGOCD_TOKEN 없이 완료[^\n]*\n\s*exit 3\b", b), "13-2 mus
 code = [l for l in b.splitlines() if not l.lstrip().startswith("#")]
 assert sum(1 for l in code if re.search(r"\bexit 3\b", l)) == 1, "exit 3 must appear exactly once in non-comment 13-2 code"
 '
-  # 2026-10-28 (D-FALCO-045): Falco 0.45.1 (chart 9.2.1) re-enabled on every provider. Every failure mode
+  # 2026-10-28 (D-FALCO-045): Falco 0.45.2 (chart 9.2.2) re-enabled on every provider. Every failure mode
   # found while migrating is silent (JSON vs text Loki lines, Capitalized priority label, removed
   # collectors keys ignored by the chart, falcoctl pulling from ghcr.io), so each one is pinned here.
-  check R291 "Falco 0.45.1 / chart 9.2.1: Application rendered (no if-false guard), tags agree across falco.yaml, images.txt and image-digests.tsv, modern_ebpf, falcoctl/k8smeta/web UI off and every declared image mirrored, CRI-only container engine, JSON Loki lines + source:falco Alertmanager posted to /api/v2/alerts (v1 is 410 Gone on Alertmanager >= 0.27), portal Loki selector and output_fields keys match falcosidekick/Falco and the security page shows the Runtime Events tab on every node OS, security-system excluded from the Enforce privileged policy, no bootstrap rm on 26.04, the appended API-server exception for 8 exact (namespace, image) pairs with the priority floor unchanged; 69 mutations caught (D-FALCO-045, D-FALCO-SIDEKICK, D-FALCO-NOISE)" \
+  check R291 "Falco 0.45.2 / chart 9.2.2: Application rendered (no if-false guard), tags agree across falco.yaml, images.txt and image-digests.tsv, modern_ebpf, falcoctl/k8smeta/web UI off and every declared image mirrored, CRI-only container engine, JSON Loki lines + source:falco Alertmanager posted to /api/v2/alerts (v1 is 410 Gone on Alertmanager >= 0.27), portal Loki selector and output_fields keys match falcosidekick/Falco and the security page shows the Runtime Events tab on every node OS, security-system excluded from the Enforce privileged policy, no bootstrap rm on 26.04, the appended API-server exception for 8 exact (namespace, image) pairs with the priority floor unchanged; 69 mutations caught (D-FALCO-045, D-FALCO-SIDEKICK, D-FALCO-NOISE)" \
     python3 scripts/test/lib/check-falco.py --mutation-verify
   # 2026-10-27 (#491): since #478, 11-3 fails closed on an empty client-secret read; as a
   # non-critical step that failure only warned and later steps consumed empty Secrets.
@@ -3314,7 +3314,7 @@ assert sum(1 for l in code if re.search(r"\bexit 3\b", l)) == 1, "exit 3 must ap
   # 2026-10-29 (D-KAKAO-TEARDOWN): full Kakao teardown releases the six prevent_destroy guards,
   # runs tofu destroy and must restore them on every exit path.
   check R293 "live suite false-failure guards (#505): TLS, ambient, credentials, retired client, probe, provider and the #519 gateway group login (4 hosts, NOFORM fails); Dashboard forbidden-in-200 verdict (HTTP 200 with errors[].ErrStatus 403 is DENIED, status-only mutation caught, #551)" \
-    python3 scripts/test/lib/check-live-suite-false-failures.py
+    python3 scripts/test/lib/check-live-suite-false-failures.py --mutation-verify
 
   # 2026-10-31 (#468, D-MIRROR-PATH): a pin bump needs the image on the bastion mirror first; the live
   # check scripts/test/check-mirror-pins.py maps refs to /v2/<repo>/manifests/<tag> like 05-load-images.sh.
@@ -3511,7 +3511,7 @@ PYEOF'
   # 2026-11-06 (#585): a stale Harbor trivy-db:2 mirror made trivy-server re-download the same DB hourly (~38 GiB/day to NFS).
   check R316 "TrivyServerDbRedownloading alerts on >6e9 trivy-server container writes in 3h (container_fs_writes_bytes_total; no trivy_* series exist), its runbook anchor resolves and lists fetch -> promote --approved-by -> push --ca-cert --kube-context narwhal; promtool cases (stale fires, healthy/idle do not); 6 mutations caught (D-SECDB-STALE)" \
     python3 scripts/test/lib/check-trivy-db-redownload-alert.py --mutation-verify
-  # 2026-11-06 (#563): velero-ui 0.10.1 endpoints with no upstream policy check, reachable by any logged-in user.
+  # 2026-11-06 (#563): velero-ui 0.10.1 endpoints with no upstream policy check, reachable by any logged-in user (0.12.0 guards most of them; the gateway rules stay as defense in depth until a non-admin 403 on the guarded routes is verified live).
   check R319 "velero-ui gateway: DELETE /api/settings/velero/plugins/:name (unused upstream stub) is closed for everyone (case-insensitive regex, slash variants, priority 10), POST bulk download rule kept, and no rule closes the paths the UI needs (/api/stats*, /api/form/*, /api/settings/velero/server|ui|plugins, /api/config); permission matrix records the decision; 9 mutations caught (D-VELERO-UI-563)" \
     python3 scripts/test/lib/check-velero-ui-endpoints.py --mutation-verify
   # 2026-11-08 (#585): owner decision: refresh the Trivy DB mirror automatically where the cluster has egress, and bound Harbor/PVC/workstation storage.
@@ -3648,8 +3648,8 @@ PYEOF'
   # 2026-11-24: KISA-NET-01 namespace-level ingress default-deny for iam, storage, and monitoring (and KISA-TLS-01 monitoring-permissive compensation)
   check R398 "KISA-NET-01: namespace ingress default-deny + required caller matrix for iam, storage, and monitoring (wave 2), per-rule CNP webhook ports, zero repo/script allow-alls + Keycloak CR spec.networkPolicy.enabled=false, HBONE 15008, R244 monitoring-permissive removed, devtools untouched; 29 mutations caught" \
     python3 scripts/test/lib/check-kisa-ingress-default-deny.py --mutation-verify
-  # 2026-11-25: Phase 2 trivy-operator 0.36.1 (chart 0.38.1) pass-record generation + CCR reportType summary
-  check R404 "trivy-operator 0.36.1 (chart 0.38.1) sets string reportRecordFailedChecksOnly 'false', switches all ClusterComplianceReports (CIS/NSA/PSS/KISA) to reportType summary (D-CCR-SUMMARY), and syncs trivy/airgap/SBOM/version pins; 12 mutations caught" \
+  # 2026-11-25: Phase 2 trivy-operator 0.37.0 (chart 0.39.0) pass-record generation + CCR reportType summary
+  check R404 "trivy-operator 0.37.0 (chart 0.39.0) sets string reportRecordFailedChecksOnly 'false', switches all ClusterComplianceReports (CIS/NSA/PSS/KISA) to reportType summary (D-CCR-SUMMARY), and syncs trivy/airgap/SBOM/version pins; 12 mutations caught" \
     python3 scripts/test/lib/check-trivy-pass-records.py --mutation-verify
   # 2026-11-25: pod-security Batch A (CIS KSV020/021/030/104) for cert-manager, MetalLB controller, trivy-server and istiod
   check R405 "Pod-security Batch A: cert-manager (3 pods) runAsUser/runAsGroup 65532, MetalLB controller + trivy-server runAsGroup 65534 with seccomp kept, istiod top-level seccompProfile RuntimeDefault; GitOps and bootstrap identical and the istiod install consumes its values file, trivy-server builtInServerRegistryInsecure true with Harbor-only DB registries and a config-rev roll annotation; 22 mutations caught" \
@@ -3689,7 +3689,7 @@ PYEOF'
   check R418 "Monitoring RBAC secrets access removed (CIS 5.1.2 KSV041): loki-clusterrole and prometheus-stack-grafana-clusterrole narrowed to configmaps with sidecar RESOURCE=configmap, prometheus-stack-kube-state-metrics drops the secrets collector across GitOps and 08-2-monitoring.sh; 23 mutations caught (D-LOKI-RBAC, D-GRAFANA-RBAC, D-KSM-RBAC)" \
     python3 scripts/test/lib/check-rbac-monitoring-secrets.py --mutation-verify
   # 2026-11-26 (D-FALCO-LEAST-PRIV): Falco modern_ebpf switches from privileged=true to leastPrivileged=true with explicit 4 capabilities, RuntimeDefault seccomp, allowPrivilegeEscalation=false, and narrowed CIS acceptance
-  check R421 "Falco least-privileged modern_ebpf (D-FALCO-LEAST-PRIV): leastPrivileged=true, pod RuntimeDefault seccomp, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL + add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], offline chart 9.2.1 render (AppArmor unconfined annotation + mounts), and narrowed Config Audit acceptance (KSV001/KSV003/KSV017 removed, KSV002/KSV022 accepted with preserved+appended reason); 21 mutations caught" \
+  check R421 "Falco least-privileged modern_ebpf (D-FALCO-LEAST-PRIV): leastPrivileged=true, pod RuntimeDefault seccomp, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, drop ALL + add [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE], offline chart 9.2.2 render (AppArmor unconfined annotation + mounts), and narrowed Config Audit acceptance (KSV001/KSV003/KSV017 removed, KSV002/KSV022 accepted with preserved+appended reason); 21 mutations caught" \
     python3 scripts/test/lib/check-falco-least-privileged.py --mutation-verify
   # 2026-11-27 (D-ERL): CIS 1.2.10 / AVD-KCV-0010 EventRateLimit admission plugin, config staging, and existing-cluster rollout
   check R422 "EventRateLimit API server admission (CIS 1.2.10 / AVD-KCV-0010, D-ERL)" \
@@ -3709,8 +3709,8 @@ PYEOF'
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
     python3 scripts/test/lib/check-control-plane-static-pods-and-kubelet-defaults.py --mutation-verify
-  # R427 (lane KC): Keycloak 26.5.7 Secret permissions belong in iam Roles, not ClusterRoles.
-  check R427 "Keycloak operator Secret RBAC narrowed to iam while pinned non-Secret rules remain; 6 mutations rejected (lane KC)" \
+  # R427 (lane KC): Keycloak 26.8.2 Secret permissions belong in iam Roles, not ClusterRoles.
+  check R427 "Keycloak operator Secret RBAC narrowed to iam and ConfigMap/Pod rules to iam while pinned non-Secret rules remain; 10 mutations rejected (lane KC)" \
     python3 scripts/test/lib/check-keycloak-operator-rbac.py --mutation-verify
   # 2026-11-28 (lane E1, D-CIS-E1-*): stateless UID/GID > 10000 remediation (R427 is pending in another PR).
   check R428 "CIS 5.7.3 stateless UID/GID > 10000 (ArgoCD 6 stateless workloads, metrics-server, keycloak-operator, waypoint parametersRef 10100:10100; Grafana runAsGroup 10100 keeping UID/fsGroup 472; csi-nfs postrender 0:10100 + KSV105; exact istiod KSV020/021 and ztunnel KSV030/104 acceptances) (lane-e1)" \
@@ -3734,7 +3734,7 @@ PYEOF'
   check R441 "metrics-server and kubelet-csr-approver run in platform-system (GitOps destination + Role, bootstrap installer, serving-TLS rollout, rewritten upstream manifest with the auth-reader RoleBinding kept in kube-system), scripts/ops/move-system-addons.sh dry-run/apply/idempotent/rollback against a stateful kubectl stub; mutations rejected (D-NSA-112-CSR-NS, D-NSA-112-MS-NS)" \
     python3 scripts/test/lib/check-move-system-addons.py --mutation-verify
   # R434 (D-GITEA-ROFS): Gitea init + app containers run with readOnlyRootFilesystem (KSV014); writable /tmp emptyDir and /data PVC unchanged.
-  check R434 "Gitea 12.6.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
+  check R434 "Gitea 12.7.0 bootstrap sets containerSecurityContext.readOnlyRootFilesystem=true; rendered 4 containers keep /tmp emptyDir and /data PVC writable; mutations rejected (D-GITEA-ROFS)" \
     python3 scripts/test/lib/check-gitea-readonly-rootfs.py --mutation-verify
   # R435 (D-ISTIO-CNI-APPARMOR-ACCEPT): istio-cni AppArmor Unconfined stays an honest, documented acceptance; no field-form value that only hides KSV002.
   check R435 "istio-cni keeps the chart AppArmor annotation (Unconfined) with an honest-acceptance comment in GitOps and 09-istio-ambient.sh; useAppArmorAnnotation=false (Trivy-invisible field form) and any KSV002 fix claim are rejected; mutations rejected (D-ISTIO-CNI-APPARMOR-ACCEPT)" \
@@ -3860,6 +3860,25 @@ PYEOF'
   # R479 (#1018, D-1018-KC-SECRET): no kcadm/admin login credential read hardcodes the retired bootstrap Secret.
   check R479 "Keycloak admin login Secret (#1018, #573): every non-comment mention of the bootstrap Secret under scripts/ and portal/scripts/ is allowlisted with a reason (lib.sh helper fallback, 11-1 bootstrap read, verify-cluster NotFound-only helper, test-sso/show-credentials defaults overridden by keycloak-admin), 13-2 uses lib.sh keycloak_admin_secret, stub-run of the lib.sh and verify-cluster helpers against a fake kubectl under /bin/bash (keycloak-admin exists -> used, NotFound -> the bootstrap Secret, other kubectl error -> no name and rc 1), verify-cluster's login FAIL names the Secret, and (D-1018-KCADM-CONFIG, the measured cause: read-only rootfs, kcadm default HOME/.keycloak unwritable) kcadm_login and kcadm() both carry the same per-run --config under /tmp (stub-run), removed on the normal and the interrupt path (EXIT handler chained), --config pinned as the last args, per-run unique beyond $$; no secret value expanded into any message (the FAIL branch stub-run with a dummy password prints only read|empty); 30 mutations each caught for its expected reason" \
     python3 scripts/test/lib/check-kc-admin-secret.py --mutation-verify
+
+  # R481 (#1023, D-1023-MINOR-GUARD): reconcile-cilium-hardening.sh --apply refuses an unprepared Cilium minor upgrade.
+  check R481 "Cilium reconcile minor-upgrade guard (#1023, #1022): reconcile-cilium-hardening.sh stub-run under /bin/bash with a fake helm that asserts and records its arguments, fake kubectl and the real yq: same minor proceeds (a stored upgradeCompatibility is preserved, --preflight-done/--upgrade-compatibility refused); a minor upgrade must be exactly live+1 (skips and downgrades refused even with flags) and needs --preflight-done; upgradeCompatibility is the initial installed minor: stored in the live values -> preserved (conflicting flag refused), not stored -> --upgrade-compatibility required and <= live minor; malformed/unparsable values and an undeterminable live chart refused before any helm upgrade; dry-run only warns; the header pre-flight command carries the whole tokens preflight.image.useDigest=false and preflight.envoy.image.useDigest=false (never the agent key envoy.image.useDigest=false) and, when helm and the 1.20.5 chart are available, renders with no digest-pinned image; 22 mutations each caught for its expected reason (D-1023-MINOR-GUARD)" \
+    python3 scripts/test/lib/check-cilium-minor-guard.py --mutation-verify
+
+  # R485 (D-KC-INIT-PARITY): the in-place-upgrade init-image parity guard in 11-keycloak.sh behaves (no CR, same image, other image, bypass, API error) and runs after the CRD applies, before the operator manifest.
+  check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
+    python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
+
+  # R486 (D-VELERO-CRDS): chart 12.2.5 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
+  check R486 "Velero CRDs match the server tag (D-VELERO-CRDS): gitops/resources/velero-crds.yaml is byte for byte the 13 upstream v1.19.0 CRDs pinned by sha256 in binary-checksums.tsv (DownloadRequest Failed phase, PVR restoreType required, Restore/PVB 1.19 fields), image tag in velero.yaml, 08-4 and 07-save-binaries/refresh agree with the pinned CRD version and URLs, helm skipCrds/--skip-crds, 08-4 applies them server-side before helm, Application velero-crds (wave below velero, no prune, no finalizer, SSA); 25 mutations rejected" \
+    python3 scripts/test/lib/check-velero-crds.py --mutation-verify
+  # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
+  check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-block-audit.py --mutation-verify
+
+  # R491 (D-vparquet2, D-ballast): Tempo 3.2.2/3.1.2 values migration (no 2.x keys, GOMEMLIMIT below the limit, OTLP/HTTP off) with GitOps/bootstrap/images/digests/VERSIONS parity, the upgrade runbook and the R490 wiring.
+  check R491 "Tempo 3.x values migration: chart 3.2.2 / tag 3.1.2 identical in tempo.yaml, 08-2, images.txt, image-digests.tsv and VERSIONS.md; memBallastSizeMbs/ingester/compactor gone; GOMEMLIMIT < limit; OTLP/HTTP disabled; upgrade runbook and R490 wired; offline helm render when the chart exists; 16 mutations rejected" \
+    python3 scripts/test/lib/check-tempo-3-values.py --mutation-verify
 }
 
 #=========================================

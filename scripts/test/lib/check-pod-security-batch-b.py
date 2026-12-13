@@ -9,7 +9,7 @@ chart keys were confirmed by `helm template` of the pinned charts (openbao 0.30.
    owned by 100:1000 and a changed UID would lock it out.
 2. Headlamp: the main container securityContext AND the ca-bundle initContainer carry runAsUser == runAsGroup == 10100
    in headlamp.yaml and in the 08-3-security.sh values heredoc, keeping the readOnlyRootFilesystem hardening.
-3. Harbor is deliberately NOT changed: chart 1.19.1 hardcodes pod runAsUser 10000 and its only knob,
+3. Harbor is deliberately NOT changed: chart 1.20.0 hardcodes pod runAsUser 10000 and its only knob,
    containerSecurityContext, is one value shared by core/jobservice/registry/redis (their PVC data is owned by
    10000/999), so harbor.yaml and 08-5-registry.sh must not set containerSecurityContext.runAsUser/runAsGroup.
 4. R410 is wired into scripts/test/regression-check-kakao.sh with --mutation-verify.

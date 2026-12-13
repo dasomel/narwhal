@@ -60,7 +60,7 @@ esac
       # A compromised scanner can forge everything under /work, but not tmp metadata.
       (base / 'work/meta.json').write_text(json.dumps({'node': 'forged', 'runId': 'forged', 'benchmarkId': 'forged'}))
       (base / 'work/record.json').write_text('{}')
-      (base / 'work/version').write_text('v0.15.0\n' if name == 'version-mismatch' else 'v0.16.0\n')
+      (base / 'work/version').write_text('v0.15.0\n' if name == 'version-mismatch' else 'v0.17.0\n')
       (base / 'work/raw.json').write_text(data)
       exit_file = base / 'work/exit-code'
       if code is None:

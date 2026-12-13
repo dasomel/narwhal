@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: loki
-    targetRevision: 18.4.0
+    targetRevision: 22.0.1
     helm:
       valuesObject:
         deploymentMode: Monolithic
@@ -54,7 +54,7 @@ spec:
           # D-357-LOKI-MARKERS: the compactor keeps its delete markers on local disk (/var/loki/compactor,
           # an emptyDir in this release), so a restart inside retention_delete_delay would forget which
           # chunks were marked and orphan them in S3. deletion_marker_object_store_prefix (valid in Loki
-          # 3.7.3, must end with "/") stores the markers in the bucket instead. Cost: a few small marker
+          # 3.7.x, must end with "/") stores the markers in the bucket instead. Cost: a few small marker
           # objects under __markers__/ in the loki bucket. Escape hatch: remove the key (markers return to
           # local disk). Pinned by R458.
           limits_config:
@@ -134,7 +134,7 @@ spec:
         # D-MON-QOS-LOKI: loki-sc-rules sidecar (chart top-level `sidecar.resources`, applies to the
         # single-binary pod) used ~72Mi; same BestEffort problem. Request ~= use, limit ~2.5x.
         # CPU limit 100m added to satisfy Trivy KSV011 on sidecar.
-        # D-LOKI-RBAC (KSV041): no Secret in the repo carries `loki_rule`, and chart 18.4.0 hardcodes
+        # D-LOKI-RBAC (KSV041): no Secret in the repo carries `loki_rule`, and chart 22.0.1 hardcodes
         # `resources: ["configmaps", "secrets"]` in templates/backend/clusterrole.yaml whenever
         # sidecar.rules.enabled is true. Restrict the sidecar to RESOURCE=configmap and replace
         # loki-clusterrole in-release via rbac.useExistingRole + extraObjects so loki-sc-rules stays
@@ -177,7 +177,7 @@ spec:
           enabled: false
         resultsCache:
           enabled: false
-        # D-LOKI-CANARY-DISABLE: in chart 18.4.0 (grafana-community/loki), lokiCanary is a top-level key;
+        # D-LOKI-CANARY-DISABLE: in chart 22.0.1 (grafana-community/loki; unchanged since 18.4.0), lokiCanary is a top-level key;
         # nesting under monitoring caused Helm to default enabled: true and deploy the canary DaemonSet to every node.
         # Cost: no synthetic log push/query canary testing Loki ingestion latency.
         # Escape hatch: set lokiCanary.enabled: true.

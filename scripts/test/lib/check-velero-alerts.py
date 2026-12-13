@@ -17,7 +17,7 @@ def read(path):
 
 def check():
     app = read('gitops/charts/narwhal-apps/templates/velero.yaml')
-    assert app['spec']['source']['targetRevision'] == '12.0.3'
+    assert app['spec']['source']['targetRevision'] == '12.2.5'
     values = app['spec']['source']['helm']['valuesObject']
     assert values['metrics']['enabled'] is True
     assert values['metrics']['serviceMonitor'] == {

@@ -17,7 +17,7 @@ Verifies that:
   - gitops/resources/network-policies.yaml defines tempo-ingress-policy restricting
     Tempo ingest (4317 + HBONE 15008) strictly to alloy-logs pods and query/metrics
     (3200 + HBONE 15008) to Grafana, Prometheus, narwhal-portal, and Tempo itself.
-  - Offline `helm template` of k8s-monitoring-4.6.3.tgz and tempo-2.2.3.tgz
+  - Offline `helm template` of k8s-monitoring-4.6.3.tgz and tempo-3.2.2.tgz
     verifies rendered Alloy pipeline order/security and Tempo Service/ConfigMap.
 """
 import argparse
@@ -359,7 +359,7 @@ def _find_chart(root: Path, pattern: str) -> str | None:
 
 def verify_helm_renders(root: Path, chart_tgz: str | None = None, tempo_tgz: str | None = None) -> bool:
     chart_tgz = chart_tgz or _find_chart(root, "k8s-monitoring-4.6.3.tgz")
-    tempo_tgz = tempo_tgz or _find_chart(root, "tempo-2.2.3.tgz")
+    tempo_tgz = tempo_tgz or _find_chart(root, "tempo-3.2.2.tgz")
     if not chart_tgz:
         return False
 
@@ -442,7 +442,7 @@ def mutation_verify(root: Path) -> int:
         for rel in (K8SMON_YAML, TEMPO_YAML, PROM_YAML, NETPOL_YAML, MON_SH)
     }
     chart_tgz = _find_chart(root, "k8s-monitoring-4.6.3.tgz")
-    tempo_tgz = _find_chart(root, "tempo-2.2.3.tgz")
+    tempo_tgz = _find_chart(root, "tempo-3.2.2.tgz")
     mutations = [
         (K8SMON_YAML, '                    `delete_matching_keys(attributes, "^k8s[.]")`,\n', ""),
         (K8SMON_YAML, '                    `delete_key(attributes, "service.namespace")`,\n', ""),

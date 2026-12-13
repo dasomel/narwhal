@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/instance: trivy-operator
     app.kubernetes.io/managed-by: kubectl
     app.kubernetes.io/name: trivy-operator
-    app.kubernetes.io/version: 0.36.1
+    app.kubernetes.io/version: 0.37.0
 spec:
   cron: "0 */6 * * *"
   reportType: summary

@@ -50,8 +50,8 @@ Components and versions used in this project.
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
 | csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
-| nfs-quota-agent | v0.5.0 | NFS project quota enforcement |
-| SeaweedFS | v4.34 (chart 4.34.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.34"); ARM64 needs nodeSelector override |
+| nfs-quota-agent | v0.6.0 | NFS project quota enforcement |
+| SeaweedFS | v4.57 (chart 4.57.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
 
 ## Database
 
@@ -64,8 +64,8 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Keycloak | 26.5.7 | IAM / SSO (Operator, kcadm.sh 구성). Capped below 26.6.x (regression #48030 + v2beta1 CRD migration); stays v2alpha1 |
-| Keycloak Operator | 26.5.7 | Keycloak CR lifecycle management |
+| Keycloak | 26.8.2 | IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR migrated to v2beta1 |
+| Keycloak Operator | 26.8.2 | Keycloak CR lifecycle management |
 | K8s OIDC | - | API Server OIDC integration (Keycloak issuer) |
 
 ## Security
@@ -74,21 +74,21 @@ Components and versions used in this project.
 |-----------|---------|-------------|
 | cert-manager | v1.21.3 (chart) | TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports Kubernetes 1.33-1.36, no 1.37 statement) |
 | OpenBao | v2.7.3 (chart 0.30.8) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true (since 2.5.0). Chart 0.30.8 injector image vault-k8s 1.7.6 |
-| kube-bench | v0.16.0 | Explicit `cis-1.23` benchmark (automatic K8s mapping differs); upstream Docker Hub multi-arch image measured by orchestrator 2026-11-24. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
+| kube-bench | v0.17.0 | Explicit `cis-1.23` benchmark kept (automatic K8s mapping differs; v0.17.0 maps K8s 1.34/1.35 to the new `cis-2.0`, nothing for 1.36/1.37, and left `cis-1.23` unchanged); upstream Docker Hub multi-arch image (amd64+arm64) digest measured 2026-12-13. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |
 | Kyverno | v1.20.0 (chart 3.10.0) | Policy management (CVE-2026-4789 / -41323 fixed). 1.20 no longer executes the legacy `kyverno.io` ClusterPolicy/Policy/CleanupPolicy/PolicyException (the repo ships `policies.kyverno.io/v1` CEL policies, D-KYV-CEL); the chart blocks install/upgrade while legacy policy objects exist. Upstream tests Kubernetes v1.34-v1.37 (kyverno.io/docs/installation/releases) |
-| trivy-operator | 0.36.1 (chart 0.38.1) | Kubernetes vulnerability, config-audit, RBAC, and infra scanner (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports; ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY) |
-| Trivy | 0.76.1 | Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`, `node-collector:0.3.1`, embedded `trivy-checks`) |
-| Falco | v0.45.1 (chart 9.2.1) | Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045; was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.1` pinned in `falco.yaml`; the rules (falco-rules 5.2.0) and `container` plugin 0.7.5 are baked into the image and falcoctl is off (airgap), so rule updates arrive with an image bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel 7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`) |
-| Falcosidekick | 2.35.0 (subchart 0.14.1 of the falco chart) | Falco events → Loki (`format: json`, read by the portal) and Alertmanager (`endpoint: /api/v2/alerts`: the chart's default `/api/v1/alerts` gets 410 Gone from Alertmanager >= 0.27, ours is v0.33.0, so every Critical alert would be dropped). Image `docker.io/falcosecurity/falcosidekick:2.35.0` is pinned in `falco.yaml` over the subchart's 2.32.0 default (D-FALCO-SIDEKICK): 2.32.0 predates the vulnerable Go-module fix (falcosecurity/falcosidekick#1366, in 2.34.0) and the multi-output race fix (falcosecurity/falcosidekick#1390, in 2.35.0); trivy 2026-10-28 CRITICAL/HIGH 9/80 → 3/19 (the 3 left are in amqp091-go, whose RabbitMQ output is unused). 2.35.1 (2026-10-26, 0/1) is still inside the 7-day cooling window until 2026-11-02. The subchart's Chart.yaml still says appVersion 2.31.1 |
+| trivy-operator | 0.37.0 (chart 0.39.0) | Kubernetes vulnerability, config-audit, RBAC, and infra scanner (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports; ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY) |
+| Trivy | 0.77.0 | Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`, `node-collector:0.3.1`, embedded `trivy-checks`) |
+| Falco | v0.45.2 (chart 9.2.2) | Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045; was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.2` pinned in `falco.yaml`; the rules (falco-rules 5.2.0, byte-identical to 0.45.1) and `container` plugin 0.7.6 are baked into the image and falcoctl is off (airgap), so rule updates arrive with an image bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel 7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`) |
+| Falcosidekick | 2.35.1 (subchart 0.14.1 of the falco chart) | Falco events → Loki (`format: json`, read by the portal) and Alertmanager (`endpoint: /api/v2/alerts`: the chart's default `/api/v1/alerts` gets 410 Gone from Alertmanager >= 0.27, ours is v0.33.0, so every Critical alert would be dropped). Image `docker.io/falcosecurity/falcosidekick:2.35.1` is pinned in `falco.yaml` over the subchart's 2.32.0 default (D-FALCO-SIDEKICK): 2.32.0 predates the vulnerable Go-module fix (falcosecurity/falcosidekick#1366, in 2.34.0) and the multi-output race fix (falcosecurity/falcosidekick#1390, in 2.35.0); trivy 2026-10-28 CRITICAL/HIGH 9/80 → 3/19 (the 3 left are in amqp091-go, whose RabbitMQ output is unused). 2.35.1 (2026-10-26, 0/1; touches only the CA trust bundle, OTLP and syslog, not the Loki/Alertmanager outputs) replaced 2.35.0 on 2026-12-13; live trial pending. The subchart's Chart.yaml still says appVersion 2.31.1 |
 
 ## Backup
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Velero | v1.18.1 (chart 12.0.3) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl) |
-| velero-plugin-for-aws | v1.14.1 | S3-compatible storage plugin (strict pairing w/ Velero 1.18) |
-| velero-ui | v0.10.1 (chart 0.14.0) | Velero Web UI (otwld/velero-ui, ARM64). **Frozen** — no newer upstream (inactive since 2024-10) |
+| Velero | v1.19.0 (chart 12.2.5) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS) |
+| velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
+| velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
 
 Velero schedule `includedResources` is the generated readable API inventory; new CRDs are excluded until deliberately added. To add a kind, update the API discovery snapshot, regenerate RBAC with `python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml`, then run it with `--check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh` to verify every schedule still matches. Review the new read/write privileges, run the static regressions, and test a backup and restore. Events and coordination Leases remain excluded.
 
@@ -98,23 +98,23 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 |-----------|---------|-------------|
 | Prometheus | chart 96.2.1 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
 | Grafana | 13.x (bundled with prometheus-stack) | Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.0.0). Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell; dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar env since chart 15) |
-| Loki | v3.7.3 (chart 18.4.0, grafana-community) | Log aggregation. In-place `helm upgrade` from grafana/loki — no data migration needed, S3/TSDB storage read as-is |
+| Loki | v3.7.11 (chart 22.0.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
 | Grafana Alloy (k8s-monitoring) | chart 4.6.3 / alloy-operator 0.10.0 / Alloy app v1.22.1 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
-| Tempo | v2.9.0 (chart 2.2.3, grafana-community) | Distributed tracing. Chart source moved; app version pinned at 2.9.0 pending a live vParquet2 block audit before allowing the chart's default 2.10.7 |
+| Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 
 ## Git / GitOps
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Gitea | v1.26.2 (chart 12.6.0) | Git server (env_to_ini → config edit-ini) |
+| Gitea | v28.4.0 (chart 12.7.0) | Git server (env_to_ini → config edit-ini). Upstream moved from 1.x to 28.x numbering after v1.27.3 (v28.0.0 2026-09-29, v28.4.0 2026-11-15); the chart 12.7.0 default image is 1.27.0, so `image.tag=28.4.0` overrides it (`docker.gitea.com/gitea:28.4.0-rootless`, amd64+arm64). The chart line 13.0.0 exists only as release candidates (rc7 renders Gitea 28.0.0), so 12.7.0 is the latest stable chart. 28.0 adds the git egress proxy (`[security] ALLOWED_HOST_LIST` no longer restricts public hosts in the default lax mode; Narwhal sets none of the egress, webhook or migration allow-list keys) and `RUN_RETENTION_DAYS` (default 400; Narwhal does not use Actions). The chart init still merges into the PVC `app.ini`. Upstream states no Kubernetes version support for the chart or image: 1.36/1.37 untested. DB migration is automatic and one-way: take a CNPG backup before the roll |
 | ArgoCD | v3.6.6 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). 3.5 moved the bundled Helm 3.19 -> 4.2 (one-time OutOfSync possible; charts come from the in-cluster Gitea `type: helm` HTTP repo, so the Helm 4 plain-HTTP OCI break does not apply); 3.6.6 bundles Helm 4.3.3, which rejects `values.schema.json` `$ref`s to external URLs/files (none of the 17 helm-repo charts pulled and scanned has one; the 4 Istio charts and velero-ui were not scanned; workaround `helm.skipSchemaValidation: true`). 3.6 also makes `ServerSideApply=true` Applications use Server-Side Diff (extra kube-apiserver dry-run load; webhooks, e.g. Kyverno, take part in the diff). Upstream 3.6 adds `*/finalizers update` to the argocd-server ClusterRole (CronJob-to-Job from the UI, argo-cd#26009); Narwhal replaces that role with the read-only `argocd-server-rbac.yaml` and deliberately does not adopt it (D-ARGO-SERVER-RO). Upstream docs list Kubernetes 1.34-1.37 as tested for 3.6 [tested Kubernetes versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/), so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were patched at v3.4.2 and are included |
 
 ## Registry
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Harbor | v2.15.1 (chart 1.19.1) — pinned by immutable tag since 2026-07-07 (an earlier `:latest`-tracking policy caused a stale-layer ARM64 exec-format bug on a pre-baked Vagrant box; see lessons-log) | Container registry (ARM64: ghcr.io/dasomel/goharbor, multi-arch amd64+arm64). `gitops/charts/narwhal-apps/templates/harbor.yaml` and `scripts/airgap/lib/image-digests.tsv` both pin the 6 versioned components (core, jobservice, registry-photon, registryctl, portal, nginx-photon) to `v2.15.1`; redis-photon has no v2.15.2 (stays v2.15.1) and harbor-exporter has no clean multi-arch v2.15.x tag, so it stays disabled rather than pinned to `:latest` |
-| skopeo (trivy-db-refresh) | v1.22.2 | `quay.io/skopeo/stable:v1.22.2` (tag + index digest) in `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and coreutils present (layers listed 2026-11-08). v1.22.2 is from 2026-09-18; v1.22.3 (2026-11-04) was still inside the 7-day cooling window |
+| Harbor | v2.16.0 (chart 1.20.0) — official multi-arch images `docker.io/goharbor/*` pinned by immutable tag since 2026-12-14 (from 2026-07-07 until v2.15.1 the custom `ghcr.io/dasomel/goharbor` ARM64 rebuild was pinned the same way; see lessons-log) | Container registry. v2.16.0 is the first Harbor release that publishes amd64+arm64 for every image (upstream "Full Multi-Architecture Enablement", goharbor/harbor#22311), so the ARM64 rebuild is retired and `gitops/charts/narwhal-apps/templates/harbor.yaml`, `scripts/cluster/08-5-registry.sh` and `scripts/airgap/lib/image-digests.tsv` pin the 7 components (core, jobservice, registry-photon, registryctl, portal, nginx-photon, valkey-photon) to `docker.io/goharbor/*:v2.16.0`. The internal cache image changed from `redis-photon` to `valkey-photon` (chart 1.20.0 default; harbor-helm#2367, the image still ships `redis-server` and `redis-cli`, data PVC unchanged). harbor-exporter stays disabled (`metrics.enabled=false`). The chart 1.20.0 integration CI matrix lists Kubernetes v1.37.0, v1.36.4 and v1.35.8 (harbor-helm `.github/workflows/integration.yaml` at v1.20.0); Narwhal itself has not run 1.36/1.37, so those stay untested here. v2.15.5 (2026-11-12) exists upstream but its official images are amd64 only, so 2.16.0 is the first official line usable on arm64 |
+| skopeo (trivy-db-refresh) | v1.25.1 | `quay.io/skopeo/stable:v1.25.1` (tag + index digest) in `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and coreutils present (layers listed 2026-12-14). v1.25.2 (2026-11-16) is a git tag only; no `quay.io/skopeo/stable:v1.25.2` image exists yet |
 
 ## IDP Portal
 
@@ -136,8 +136,8 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Helm | v4.2.1 | Package manager |
-| metrics-server | v0.8.1 (chart 3.13.1) | Resource metrics (app already latest) |
+| Helm | v4.3.3 | Package manager |
+| metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics (chart 3.14.0 carries app 0.9.0; no chart ships 0.9.1 yet; the install uses the v0.9.1 manifest, so the chart version has no effect) |
 
 ## Utilities
 
@@ -163,7 +163,6 @@ These were intentionally NOT upgraded — each needs dedicated migration work, n
 | Component | Held at | Reason |
 |-----------|---------|--------|
 | APISIX Ingress Controller | 1.8.0 | v2.x major break: etcd-free arch, new CRD schema, annotation overhaul |
-| velero-ui | app v0.10.1 / chart 0.14.0 | no newer upstream release (consider seriohub/vui) |
 
 **Resolved this cycle:** APISIX Dashboard (standalone chart, app 3.0.0 / chart 0.9.0) removed
 2026-07-05 — upstream deprecated it in favor of a console built directly into APISIX itself,
@@ -172,6 +171,8 @@ exposed via an external route (would require exposing the Admin API, a separate 
 tradeoff) — access locally via `kubectl port-forward svc/apisix-admin 9180:9180` if ever needed.
 Routes are managed via GitOps `ApisixRoute`/`ApisixUpstream` CRDs, so `kubectl get apisixroute -A`
 covers day-to-day inspection without a UI.
+
+**Superseded (2026-12-14):** Harbor v2.16.0 (chart 1.20.0) replaced the `ghcr.io/dasomel/goharbor` rebuild with the official multi-arch `docker.io/goharbor/*` images; the paragraphs below are kept as historical record of the rebuild policy.
 
 Harbor bumped to chart 1.19.1 2026-07-05 — verified via `docker manifest inspect` that all 8
 `ghcr.io/dasomel/goharbor/*:latest` component images now carry both amd64 and arm64 manifests
@@ -210,6 +211,19 @@ notice). Loki: in-place `helm upgrade` to chart 18.4.0 (app v3.7.3), `deployment
 chart 2.2.3, but `image.tag` pinned to 2.9.0 pending a live vParquet2 block audit before allowing
 the chart's default app v2.10.7 (2.10 removes vParquet2 read support entirely, with no
 auto-migration for any block that used it).
+
+2026-12-14: Loki chart 18.4.0 -> 22.0.1 (app v3.7.3 -> v3.7.11). Chart majors 19-22 change
+headless-Service labels (19), drop the MinIO subchart and make the values schema reject unknown
+top-level keys (20), flip `rollout_operator` webhook `failurePolicy` (21, not used here) and trim
+gateway routes (22, gateway disabled here); none touch the Narwhal values, and `helm template`
+old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar image (2.8.1 -> 2.14.3).
+
+2026-12-14: Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2, crossing 2.10 and 3.0/3.1). Values migrated:
+`tempo.tag` 3.1.2 (explicit), `tempo.memBallastSizeMbs` removed (flag dropped in 3.0, GOMEMLIMIT kept);
+the chart now renders `backend_scheduler`/`backend_worker` (24h retention, same as before) instead of
+`compactor`/`ingester`, and adds `Service/tempo-headless`. Tempo 2.10+ cannot read vParquet2 and 3.x has no
+migration: the audit and rollout are in docs/runbooks/tempo-3-upgrade.md. 3.1 writes vParquet5 (2.9 cannot read
+it), so rollback after the switch loses what 3.x wrote.
 
 ## Version Update Policy
 

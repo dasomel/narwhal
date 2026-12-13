@@ -13,7 +13,7 @@
 // Escape hatch: add verified rules to src/data/compliance-acceptance-rules.json.
 //
 // D-P2-3: False/stale rules removed after repo/snapshot review (no live measurement):
-// Harbor KSV014 (6 workloads, chart 1.19.1 exposes containerSecurityContext),
+// Harbor KSV014 (6 workloads, chart 1.20.0 exposes containerSecurityContext),
 // velero KSV012 (runs as numeric 1002:1000 with runAsNonRoot: true),
 // apisix-ingress-controller KSV020/021 (runs as 65532:65532),
 // k8s-monitoring-alloy-logs KSV118 (podSecurityContext sets RuntimeDefault seccomp),

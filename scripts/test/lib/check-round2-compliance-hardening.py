@@ -171,9 +171,9 @@ def verify(root: Path) -> None:
 
 def verify_helm_renders(root: Path) -> bool:
     """Render the bundled charts; False when no chart bundle is present (e.g. CI)."""
-    bundles = sorted(glob.glob(str(root / "narwhal-airgap-bundle-*/charts/tempo-2.2.3.tgz")))
+    bundles = sorted(glob.glob(str(root / "narwhal-airgap-bundle-*/charts/tempo-3.2.2.tgz")))
     if not bundles:
-        bundles = sorted(glob.glob(str(root.parents[2] / "narwhal-airgap-bundle-*/charts/tempo-2.2.3.tgz")))
+        bundles = sorted(glob.glob(str(root.parents[2] / "narwhal-airgap-bundle-*/charts/tempo-3.2.2.tgz")))
     if not bundles:
         return False
     charts_dir = Path(bundles[0]).parent
@@ -181,9 +181,9 @@ def verify_helm_renders(root: Path) -> bool:
     # 1. Gitea offline render
     out = subprocess.run(
         [
-            "helm", "template", "gitea", str(charts_dir / "gitea-12.6.0.tgz"),
+            "helm", "template", "gitea", str(charts_dir / "gitea-12.7.0.tgz"),
             "--namespace", "devtools",
-            "--set", "image.tag=1.26.2",
+            "--set", "image.tag=28.4.0",
             "--set", "postgresql.enabled=false",
             "--set", "postgresql-ha.enabled=false",
             "--set", "redis-cluster.enabled=false",
@@ -215,7 +215,7 @@ def verify_helm_renders(root: Path) -> bool:
         yaml.dump(tempo_vals, f)
         f.flush()
         out = subprocess.run(
-            ["helm", "template", "tempo", str(charts_dir / "tempo-2.2.3.tgz"), "-n", "monitoring", "-f", f.name, "--show-only", "templates/statefulset.yaml"],
+            ["helm", "template", "tempo", str(charts_dir / "tempo-3.2.2.tgz"), "-n", "monitoring", "-f", f.name, "--show-only", "templates/statefulset.yaml"],
             capture_output=True, text=True, check=True,
         ).stdout
     tempo_sts = yaml.safe_load(out)
@@ -232,9 +232,9 @@ def verify_helm_renders(root: Path) -> bool:
     # 2b. Tempo offline render (08-2 bootstrap parity with persistence=true)
     out = subprocess.run(
         [
-            "helm", "template", "tempo", str(charts_dir / "tempo-2.2.3.tgz"),
+            "helm", "template", "tempo", str(charts_dir / "tempo-3.2.2.tgz"),
             "-n", "monitoring",
-            "--set", "tempo.tag=2.9.0",
+            "--set", "tempo.tag=3.1.2",
             "--set", "tempo.storage.trace.backend=local",
             "--set", "persistence.enabled=true",
             "--set", "persistence.storageClassName=nfs-csi",
@@ -288,7 +288,7 @@ def verify_helm_renders(root: Path) -> bool:
         yaml.dump(velero_vals, f)
         f.flush()
         out = subprocess.run(
-            ["helm", "template", "velero", str(charts_dir / "velero-12.0.3.tgz"), "-n", "storage", "-f", f.name, "--show-only", "templates/deployment.yaml"],
+            ["helm", "template", "velero", str(charts_dir / "velero-12.2.5.tgz"), "-n", "storage", "-f", f.name, "--show-only", "templates/deployment.yaml"],
             capture_output=True, text=True, check=True,
         ).stdout
     vdep = yaml.safe_load(out)

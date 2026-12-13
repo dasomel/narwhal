@@ -58,7 +58,7 @@ Search `docs/common/lessons-log.md` Mistakes Log for the symptom before proposin
 | ArgoCD SSA conflict | Helm field manager conflict | `kubectl delete --cascade=orphan` + resync |
 | DB password mismatch | GitOps overwrites narwhal-db-credentials | Remove secret from GitOps, manage via 07-cnpg.sh only |
 | Image exec format error | AMD64-only image | Use ghcr.io/dasomel/ ARM64 build |
-| velero-ui ErrImagePull | Tag has `v` prefix | Use `0.10.1` (NOT `v0.10.1`) |
+| velero-ui ErrImagePull | Tag has `v` prefix | Use `0.12.0` (NOT `v0.12.0`) |
 | Keycloak OIDC token missing `aud` | No audience mapper on client | Add `oidc-audience-mapper` to each Keycloak client: `included.client.audience=<client-id>` |
 | Keycloak exec fails | Keycloak is StatefulSet, not Deployment | Use `kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh` |
 | APISIX IC ResourceSyncAborted | IC 1.8 treats an Admin API 404 on empty etcd as fatal, or an ExternalName backend has no endpoints | Recreate the affected CRs with `scripts/cluster/lib/recover-apisix-resource-sync.sh`; see lessons-log for the discriminator |

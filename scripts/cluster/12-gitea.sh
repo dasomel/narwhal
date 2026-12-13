@@ -7,7 +7,11 @@ source /home/vagrant/scripts/common/lib-charts.sh
 # shellcheck source=scripts/common/lib.sh
 source /home/vagrant/scripts/common/lib.sh
 
-GITEA_VERSION="${GITEA_VERSION:-v1.26.2}"
+# D-GITEA-28 (2026-12-14): upstream renumbered 1.27.x -> 28.x. Chart 12.7.0 (latest stable; 13.0.0 is rc only) defaults
+# to image 1.27.0, so image.tag below overrides it with 28.4.0-rootless (amd64+arm64). The DB migration at first start
+# is one-way: take a CNPG backup before rolling an existing cluster. Escape hatch: restore that backup, then set
+# GITEA_VERSION back; the chart's init keeps MERGING into the PVC app.ini either way.
+GITEA_VERSION="${GITEA_VERSION:-v28.4.0}"
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 
 # D-GITEA-OAUTH (2026-10-27, #491): browser logins use Gitea's own 'keycloak' OAuth2 source
@@ -86,7 +90,7 @@ GITEA_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
 # level (leveldb) queue persisted on the gitea PVC. Trade-off: in-memory sessions
 # drop on a gitea pod restart (users re-login) — acceptable for a dev IDP git
 # server. Re-enable valkey (with a non-Bitnami image) only if gitea goes HA.
-GITEA_CHART_VERSION="${GITEA_CHART_VERSION:-12.6.0}"
+GITEA_CHART_VERSION="${GITEA_CHART_VERSION:-12.7.0}"
 
 # D-GITEA-ROFS (R434, KSV014 / NSA 1.1): readOnlyRootFilesystem=true on all four containers (init-directories,
 # init-app-ini, configure-gitea, gitea). The chart already mounts the only writable paths: an emptyDir at /tmp

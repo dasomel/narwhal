@@ -1,9 +1,9 @@
 {
   "source": {
-    "trivyOperatorVersion": "0.36.1",
-    "trivyOperatorChartVersion": "0.38.1",
+    "trivyOperatorVersion": "0.37.0",
+    "trivyOperatorChartVersion": "0.39.0",
     "trivyChecksModule": "github.com/aquasecurity/trivy-checks",
-    "trivyChecksVersion": "v1.12.2-0.20261012053351-ac85645895ed",
+    "trivyChecksVersion": "v1.12.2-0.20261130103318-671ed08f30d4",
     "policyMode": "embedded",
     "excludedPaths": [
       "checks/kubernetes/advanced/optional"

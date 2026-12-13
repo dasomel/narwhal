@@ -29,8 +29,10 @@
 #   manifest reads), so the extra runs are cheap. Cost: the mirror can lag upstream by up to 6h.
 # D-SECDB-AUTO-IMAGE: quay.io/skopeo/stable (skopeo is the tool the manual flow uses; the image is
 #   multi-arch amd64+arm64, Fedora based with bash and coreutils, verified by listing its layers).
-#   Pinned by tag AND index digest (scripts/airgap/lib/image-digests.tsv); v1.22.2 is from
-#   2026-09-18, outside the 7-day cooling window (v1.22.3 was 4 days old when written).
+#   Pinned by tag AND index digest (scripts/airgap/lib/image-digests.tsv); v1.25.1 is the newest
+#   published image (the v1.25.2 git tag has no quay.io/skopeo/stable image yet, 2026-12-14). The
+#   cooling window no longer applies (owner decision 2026-12-13). The v1.25 image carries its
+#   policy.json under /usr/share/containers (not /etc/containers), still default insecureAcceptAnything.
 # D-SECDB-AUTO-STORAGE: the push is streamed (no full copy on node disk) and leaves the previous
 #   artifact untagged in Harbor; the retention policy and GC schedule that 08-5 creates for the
 #   project bound that (keep 2 per repository).
@@ -84,7 +86,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: refresh
-              image: quay.io/skopeo/stable:v1.22.2@sha256:2b7d76dde38c5924e1945348840c58786fc192201f2fd545832e58b53d26f7b8
+              image: quay.io/skopeo/stable:v1.25.1@sha256:c5902f010284019d678d13c2b2b191a001681667702d27b2a26cd0413457992d
               imagePullPolicy: IfNotPresent
               securityContext:
                 allowPrivilegeEscalation: false

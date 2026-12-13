@@ -40,7 +40,7 @@ gitops/
 │   │       ├── seaweedfs.yaml, openbao.yaml, velero.yaml, velero-ui.yaml  # storage/backup
 │   │       ├── trivy-operator.yaml, kyverno.yaml                  # security
 │   │       ├── harbor.yaml, headlamp.yaml                         # registry/UI
-│   │       ├── falco.yaml                                         # runtime security (Falco 0.45.1 + falcosidekick)
+│   │       ├── falco.yaml                                         # runtime security (Falco 0.45.2 + falcosidekick)
 │   │       ├── narwhal-platform.yaml                               # meta-app -> charts/narwhal-platform
 │   │       └── ghost-pod-reaper.yaml, openbao-unseal.yaml, istiod-pdb.yaml,
 │   │           istio-telemetry-monitors.yaml, headlamp-policy.yaml # small support Applications
@@ -151,16 +151,16 @@ The metrics backbone — Prometheus (7-day retention, `nfs-csi`-backed PVC), Ale
 #### Loki
 | Chart | Version | Namespace |
 |---|---|---|
-| `loki` (grafana-community) | `18.4.0` | `monitoring` |
+| `loki` (grafana-community) | `22.0.1` | `monitoring` |
 
 Log aggregation backend, running in `Monolithic` deployment mode with S3-compatible object storage (SeaweedFS, bucket `loki`) as its chunk/ruler/admin store. Ingests logs from Grafana Alloy and Falcosidekick runtime-security events (JSON lines, read back by the portal's Runtime Events tab).
 
 #### Tempo
 | Chart | Version | Namespace |
 |---|---|---|
-| `tempo` (grafana-community) | `2.2.3` (app pinned to `2.9.0`) | `monitoring` |
+| `tempo` (grafana-community) | `3.2.2` (app image `3.1.2`) | `monitoring` |
 
-Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket family. The container image tag is explicitly pinned to `2.9.0` (overriding the chart's default `2.10.7`) because newer Tempo builds dropped vParquet2 block-encoding support that the SeaweedFS `tempo` bucket may still contain.
+Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket family. Tempo 3.x cannot read vParquet2 blocks and has no migration for them, so a cluster that already holds Tempo data must pass `scripts/verify/tempo-block-version-audit.py` before the pin reaches it (`docs/runbooks/tempo-3-upgrade.md`).
 
 #### k8s-monitoring (Grafana Alloy)
 | Chart | Version | Namespace |
@@ -174,7 +174,7 @@ Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Prom
 #### SeaweedFS
 | Chart | Version | Namespace |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.34.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
 
 An S3-compatible distributed object store, self-hosted as the platform's storage backend for everything that needs a bucket — Loki chunks, Tempo traces, Velero backups, and CNPG WAL archives. The master and filer keep state on `nfs-csi`-backed PVCs; the volume server keeps object data on node-local hostPath `/ssd/object_store` and is pinned to the node labelled `narwhal.io/seaweedfs-volume=true`.
 
@@ -188,14 +188,14 @@ OpenBao (the open-source HashiCorp Vault fork) is the platform's central secrets
 #### Velero
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.0.3` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
 
 Cluster backup/restore tool. Uses the AWS S3 plugin pointed at the SeaweedFS S3 endpoint (`s3ForcePathStyle`) as its backup storage location, so it needs no real cloud account — SeaweedFS masquerades as S3.
 
 #### Velero UI
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero-ui` (github.com/otwld/velero-ui) | `v0.10.1` | `storage` |
+| `velero-ui` (github.com/otwld/velero-ui) | `v0.12.0` | `storage` |
 
 A web UI/API for triggering and inspecting Velero backups/restores without kubectl, protected by Keycloak OIDC (server-side token exchange trusts the internal CA via `NODE_EXTRA_CA_CERTS`).
 
@@ -204,7 +204,7 @@ A web UI/API for triggering and inspecting Velero backups/restores without kubec
 #### Trivy Operator
 | Chart | Version | Namespace |
 |---|---|---|
-| `trivy-operator` (aquasecurity) | `0.38.1` | `security-system` |
+| `trivy-operator` (aquasecurity) | `0.39.0` | `security-system` |
 
 Continuous vulnerability, misconfiguration, exposed-secret, and compliance scanning for every workload and image on the cluster, running in `ClientServer` mode (built-in `trivy-server` pod backed by an `nfs-csi` cache PVC) with `reportRecordFailedChecksOnly: "false"` so per-resource reports record both passing and failing checks (`ClusterComplianceReport` stays `reportType: summary` per `D-CCR-SUMMARY`). Feeds the portal's Cluster Security page via `VulnerabilityReport`/`ConfigAuditReport`/etc. CRDs.
 
@@ -212,7 +212,7 @@ Continuous vulnerability, misconfiguration, exposed-secret, and compliance scann
 
 | Chart | Version | Namespace |
 |---|---|---|
-| `falco` (falcosecurity) | `9.2.1` (Falco `0.45.1`, falcosidekick `2.35.0`) | `security-system` |
+| `falco` (falcosecurity) | `9.2.2` (Falco `0.45.2`, falcosidekick `2.35.1`) | `security-system` |
 
 Runtime security (syscall-level threat detection) on every node, masters included, through the `modern_ebpf` driver in a privileged DaemonSet. Falcosidekick forwards events to Loki (`format: json`, which the portal's Runtime Events tab parses) and, for `critical` and above, to Alertmanager. Falco is airgap-safe: the rules (falco-rules) and the `container` plugin are baked into the image and falcoctl is disabled, so nothing is pulled at runtime; rule updates arrive with an image bump. One appended exception (`customRules`, D-FALCO-NOISE) keeps the bundled `Contact K8S API Server From Container` rule quiet for 8 exact platform (namespace, image) pairs; every other pod still fires. Enabled on every provider by D-FALCO-045 (2026-10-28); kernel 7.0 (Ubuntu 26.04 Vagrant) is backed by upstream reports only and has not been observed on this repo's nodes. See the header of `templates/falco.yaml` and `docs/common/lessons-log.md` (2026-07-08 and 2026-10-28).
 
@@ -238,7 +238,7 @@ Keycloak is the platform's Single Sign-On / OIDC Identity Provider — every SSO
 #### Harbor
 | Chart | Version | Namespace |
 |---|---|---|
-| `harbor` (helm.goharbor.io) | `1.19.1` | `devtools` |
+| `harbor` (helm.goharbor.io) | `1.20.0` | `devtools` |
 
 The platform's private container registry — image storage, vulnerability scanning integration, and OIDC-based access control (auto-onboards Keycloak users via a dedicated `harbor_username` attribute, since Harbor reserves its built-in `admin` account). Uses an external CloudNative-PG-backed PostgreSQL database rather than the chart's bundled one.
 

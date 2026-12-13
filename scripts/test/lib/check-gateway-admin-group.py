@@ -44,7 +44,9 @@ def render():
 def objects(node):
     """Apisix objects at any depth, so one embedded in an Application's inline values is not missed."""
     if isinstance(node, dict):
-        if node.get("kind") in KINDS and isinstance(node.get("spec"), dict):
+        # isinstance first: a CRD's openAPIV3Schema has a property literally named `kind` whose value is a
+        # dict (gitops/resources/velero-crds.yaml), and a dict is unhashable in the set lookup.
+        if isinstance(node.get("kind"), str) and node["kind"] in KINDS and isinstance(node.get("spec"), dict):
             yield node
         for v in node.values():
             yield from objects(v)

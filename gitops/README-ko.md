@@ -40,7 +40,7 @@ gitops/
 │   │       ├── seaweedfs.yaml, openbao.yaml, velero.yaml, velero-ui.yaml  # 스토리지/백업
 │   │       ├── trivy-operator.yaml, kyverno.yaml                  # 보안
 │   │       ├── harbor.yaml, headlamp.yaml                         # 레지스트리/UI
-│   │       ├── falco.yaml                                         # 런타임 보안 (Falco 0.45.1 + falcosidekick)
+│   │       ├── falco.yaml                                         # 런타임 보안 (Falco 0.45.2 + falcosidekick)
 │   │       ├── narwhal-platform.yaml                               # 메타 앱 -> charts/narwhal-platform
 │   │       └── ghost-pod-reaper.yaml, openbao-unseal.yaml, istiod-pdb.yaml,
 │   │           istio-telemetry-monitors.yaml, headlamp-policy.yaml # 소규모 지원 Application들
@@ -151,16 +151,16 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### Loki
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `loki` (grafana-community) | `18.4.0` | `monitoring` |
+| `loki` (grafana-community) | `22.0.1` | `monitoring` |
 
 로그 집계 백엔드로 `Monolithic` 배포 모드로 동작하며, S3 호환 오브젝트 스토리지(SeaweedFS, `loki` 버킷)를 청크/룰러/어드민 저장소로 사용합니다. Grafana Alloy와 Falcosidekick 런타임 보안 이벤트(JSON 라인, 포털의 Runtime Events 탭이 읽어 감)로부터 로그를 수집합니다.
 
 #### Tempo
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `tempo` (grafana-community) | `2.2.3` (앱 이미지는 `2.9.0` 고정) | `monitoring` |
+| `tempo` (grafana-community) | `3.2.2` (앱 이미지 `3.1.2`) | `monitoring` |
 
-분산 추적(tracing) 백엔드로, 동일한 SeaweedFS S3 버킷 계열에 트레이스를 저장합니다. 컨테이너 이미지 태그는 명시적으로 `2.9.0`으로 고정되어 있는데(차트 기본값 `2.10.7` 대신), 최신 Tempo 빌드가 vParquet2 블록 인코딩 지원을 제거했고 SeaweedFS `tempo` 버킷에 해당 형식의 데이터가 남아있을 수 있기 때문입니다.
+분산 추적(tracing) 백엔드로, 동일한 SeaweedFS S3 버킷 계열에 트레이스를 저장합니다. Tempo 3.x는 vParquet2 블록을 읽지 못하고 이전(migration) 경로도 없으므로, 이미 Tempo 데이터가 있는 클러스터는 핀이 적용되기 전에 `scripts/verify/tempo-block-version-audit.py`를 통과해야 합니다(`docs/runbooks/tempo-3-upgrade.md`).
 
 #### k8s-monitoring (Grafana Alloy)
 | 차트 | 버전 | 네임스페이스 |
@@ -174,7 +174,7 @@ Grafana Alloy를 로그 수집용 DaemonSet으로 배포하며, 지원 종료된
 #### SeaweedFS
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.34.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
 
 S3 호환 분산 오브젝트 스토어로, 버킷이 필요한 모든 컴포넌트(Loki 청크, Tempo 트레이스, Velero 백업, CNPG WAL 아카이브)를 위한 플랫폼의 자체 호스팅 스토리지 백엔드입니다. master와 filer는 `nfs-csi` 기반 PVC에 상태를 저장하고, volume 서버는 오브젝트 데이터를 노드 로컬 hostPath `/ssd/object_store`에 저장하며 `narwhal.io/seaweedfs-volume=true` 라벨이 붙은 노드에 고정됩니다.
 
@@ -188,14 +188,14 @@ OpenBao(오픈소스 HashiCorp Vault 포크)는 플랫폼의 중앙 시크릿 �
 #### Velero
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.0.3` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
 
 클러스터 백업/복원 도구입니다. AWS S3 플러그인을 SeaweedFS S3 엔드포인트로 향하게 하여(`s3ForcePathStyle`) 백업 저장 위치로 사용하므로 실제 클라우드 계정이 필요 없습니다 — SeaweedFS가 S3 역할을 대신합니다.
 
 #### Velero UI
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `velero-ui` (github.com/otwld/velero-ui) | `v0.10.1` | `storage` |
+| `velero-ui` (github.com/otwld/velero-ui) | `v0.12.0` | `storage` |
 
 kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 UI/API로, Keycloak OIDC로 보호됩니다(서버 측 토큰 교환은 `NODE_EXTRA_CA_CERTS`로 내부 CA를 신뢰).
 
@@ -204,7 +204,7 @@ kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 
 #### Trivy Operator
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `trivy-operator` (aquasecurity) | `0.38.1` | `security-system` |
+| `trivy-operator` (aquasecurity) | `0.39.0` | `security-system` |
 
 클러스터의 모든 워크로드와 이미지에 대해 취약점, 설정 오류, 노출된 시크릿, 컴플라이언스를 지속적으로 스캔합니다. `ClientServer` 모드(내장 `trivy-server` 파드 + `nfs-csi` 캐시 PVC)와 `reportRecordFailedChecksOnly: "false"` 설정으로 리소스별 리포트에 통과·실패 체크를 모두 기록하며(`ClusterComplianceReport`는 `D-CCR-SUMMARY`에 따라 `reportType: summary` 유지), `VulnerabilityReport`/`ConfigAuditReport` 등의 CRD를 통해 포털의 Cluster Security 페이지에 데이터를 제공합니다.
 
@@ -212,7 +212,7 @@ kubectl 없이 Velero 백업/복원을 트리거하고 조회할 수 있는 웹 
 
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `falco` (falcosecurity) | `9.2.1` (Falco `0.45.1`, falcosidekick `2.35.0`) | `security-system` |
+| `falco` (falcosecurity) | `9.2.2` (Falco `0.45.2`, falcosidekick `2.35.1`) | `security-system` |
 
 모든 노드(마스터 포함)에서 `modern_ebpf` 드라이버를 쓰는 privileged DaemonSet으로 런타임 보안(시스템콜 수준 위협 탐지)을 수행합니다. Falcosidekick이 이벤트를 Loki(`format: json`, 포털 Runtime Events 탭이 이 형식을 파싱)로, `critical` 이상은 Alertmanager로 전달합니다. 에어갭에서 안전하도록 룰(falco-rules)과 `container` 플러그인을 이미지에 내장하고 falcoctl을 비활성화해 런타임에 아무것도 내려받지 않으며, 룰 갱신은 이미지 교체와 함께 이루어집니다. 번들 룰 `Contact K8S API Server From Container`에는 `customRules`로 추가한 예외 하나(D-FALCO-NOISE)가 있어 정확한 플랫폼 (네임스페이스, 이미지) 쌍 8개만 조용하고 그 밖의 파드는 그대로 탐지합니다. D-FALCO-045(2026-10-28)로 모든 프로바이더에서 활성화되었고, 커널 7.0(Ubuntu 26.04 Vagrant)은 업스트림 보고로만 뒷받침될 뿐 이 저장소의 노드에서는 아직 관측되지 않았습니다. `templates/falco.yaml` 헤더와 `docs/common/lessons-log.md`(2026-07-08, 2026-10-28)를 참고하세요.
 
@@ -237,7 +237,7 @@ Keycloak은 플랫폼의 SSO/OIDC 아이덴티티 제공자입니다 — SSO가 
 #### Harbor
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `harbor` (helm.goharbor.io) | `1.19.1` | `devtools` |
+| `harbor` (helm.goharbor.io) | `1.20.0` | `devtools` |
 
 플랫폼의 프라이빗 컨테이너 레지스트리로, 이미지 저장, 취약점 스캔 연동, OIDC 기반 접근 제어(Harbor가 내장 `admin` 계정을 예약해 두므로 전용 `harbor_username` 속성으로 Keycloak 사용자를 자동 온보딩)를 제공합니다. 차트에 내장된 DB 대신 CloudNative-PG 기반 외부 PostgreSQL을 사용합니다.
 

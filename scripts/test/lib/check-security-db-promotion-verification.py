@@ -119,7 +119,7 @@ MUTATIONS = [
      "bundle verifier missing required check: duplicate JSON key"),
     ("schema drops required scanner", "schema", '    "scanner",\n    "artifacts"', '    "artifacts"',
      "manifest schema must require top-level schema_version and scanner"),
-    ("matrix lacks pinned trivy", "verifier", '("trivy", "0.76.1")', '("trivy", "0.0.0")',
+    ("matrix lacks pinned trivy", "verifier", '("trivy", "0.77.0")', '("trivy", "0.0.0")',
      "COMPATIBILITY_MATRIX must include the pinned Trivy version from images.txt"),
 ]
 

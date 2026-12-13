@@ -23,15 +23,16 @@ MAP="${HERE}/binary-checksums.tsv"
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
-HELM_VERSION="${HELM_VERSION:-v4.2.1}"
+HELM_VERSION="${HELM_VERSION:-v4.3.3}"
 CILIUM_CLI_VERSION="${CILIUM_CLI_VERSION:-v0.20.3}"
 HUBBLE_CLI_VERSION="${HUBBLE_CLI_VERSION:-v1.20.5}"
 YQ_VERSION="${YQ_VERSION:-v4.44.6}"
-METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.8.1}"
+METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.9.1}"
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
 ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.6}"
-KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.5.7}"
-NFS_QUOTA_AGENT_COMMIT="${NFS_QUOTA_AGENT_COMMIT:-386ac455d5f9e609d39e8e42c295db6a362917cc}"
+KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.8.2}"
+VELERO_VERSION="${VELERO_VERSION:-v1.19.0}"
+NFS_QUOTA_AGENT_COMMIT="${NFS_QUOTA_AGENT_COMMIT:-0b136533a460bbac5b212de353ed46f1750135ba}"
 
 calc_sha256() {
   local file="$1"
@@ -67,9 +68,21 @@ artifacts+=(
   "argocd-install.yaml	-	${ARGOCD_VERSION}	https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
 )
 
-for kc in keycloaks.k8s.keycloak.org-v1.yml keycloakrealmimports.k8s.keycloak.org-v1.yml kubernetes.yml; do
+for kc in keycloaks.k8s.keycloak.org-v1.yml keycloakrealmimports.k8s.keycloak.org-v1.yml keycloakoidcclients.k8s.keycloak.org-v1.yml keycloaksamlclients.k8s.keycloak.org-v1.yml kubernetes.yml; do
   artifacts+=(
     "keycloak-${kc}	-	${KEYCLOAK_VERSION}	https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/refs/tags/${KEYCLOAK_VERSION}/kubernetes/${kc}"
+  )
+done
+
+for crd in backuprepositories backups backupstoragelocations deletebackuprequests downloadrequests \
+           podvolumebackups podvolumerestores restores schedules serverstatusrequests volumesnapshotlocations; do
+  artifacts+=(
+    "velero-crd-${crd}.yaml	-	${VELERO_VERSION}	https://raw.githubusercontent.com/vmware-tanzu/velero/${VELERO_VERSION}/config/crd/v1/bases/velero.io_${crd}.yaml"
+  )
+done
+for crd in datadownloads datauploads; do
+  artifacts+=(
+    "velero-crd-${crd}.yaml	-	${VELERO_VERSION}	https://raw.githubusercontent.com/vmware-tanzu/velero/${VELERO_VERSION}/config/crd/v2alpha1/bases/velero.io_${crd}.yaml"
   )
 done
 

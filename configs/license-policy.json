@@ -67,7 +67,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "cert-manager@v1.20.2",
+      "artifact": "cert-manager@v1.21.3",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

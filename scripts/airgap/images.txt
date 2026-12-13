@@ -91,10 +91,10 @@ quay.io/cilium/hubble-ui-backend:v0.13.6
 quay.io/cilium/hubble-ui:v0.13.6
 quay.io/cilium/operator-generic:v1.20.5
 quay.io/frrouting/frr:10.4.3
-quay.io/jetstack/cert-manager-cainjector:v1.20.2
-quay.io/jetstack/cert-manager-controller:v1.20.2
-quay.io/jetstack/cert-manager-webhook:v1.20.2
-quay.io/jetstack/cert-manager-startupapicheck:v1.20.2
+quay.io/jetstack/cert-manager-cainjector:v1.21.3
+quay.io/jetstack/cert-manager-controller:v1.21.3
+quay.io/jetstack/cert-manager-webhook:v1.21.3
+quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
 quay.io/keycloak/keycloak-operator:26.5.7
 quay.io/keycloak/keycloak:26.5.7
 quay.io/kiwigrid/k8s-sidecar:2.7.3

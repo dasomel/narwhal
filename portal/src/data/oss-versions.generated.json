@@ -154,8 +154,8 @@
     {
       "component": "cert-manager",
       "section": "Security",
-      "version": "1.20.2",
-      "chartVersion": "1.20.2"
+      "version": "1.21.3",
+      "chartVersion": "1.21.3"
     },
     {
       "component": "OpenBao",

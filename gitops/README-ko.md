@@ -103,7 +103,7 @@ Apache APISIX는 플랫폼의 단일 API 게이트웨이/인그레스 컨트롤�
 #### cert-manager
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `cert-manager` (charts.jetstack.io) | `v1.20.2` | `platform-system` |
+| `cert-manager` (charts.jetstack.io) | `v1.21.3` | `platform-system` |
 
 cert-manager는 `ClusterIssuer`/`Certificate` CRD를 통해 클러스터 전역의 TLS 인증서 발급과 갱신을 자동화하며, 내부 Narwhal 루트 CA와 `*.local.narwhal.internal` 와일드카드 인증서를 뒷받침합니다. CRD와 Prometheus 메트릭이 활성화된 채로 배포되며, `cainjector`가 런타임에 webhook의 `caBundle` 필드를 변경하기 때문에 ArgoCD는 해당 필드의 drift를 무시하도록 구성되어 있습니다.
 

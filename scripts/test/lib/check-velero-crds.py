@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R485 (D-VELERO-CRDS): the Velero CRDs shipped by the repo must match the Velero server image tag.
+"""R486 (D-VELERO-CRDS): the Velero CRDs shipped by the repo must match the Velero server image tag.
 
 Chart 12.2.5 bundles the 1.18 CRD schema while the server runs v1.19.0. The 1.18 DownloadRequest enum rejects
 the Failed phase a 1.19 server writes, and PodVolumeRestore spec.restoreType is required from 1.19. So the

@@ -61,7 +61,7 @@ def _extract_nqa_helm_args(text: str) -> list[str]:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     raw = "\n".join(active_lines)
-    raw = raw.replace("${NFS_QUOTA_AGENT_VERSION}", "v0.5.0").replace("${NFS_SHARE_PATH}", "/srv/nfs/k8s")
+    raw = raw.replace("${NFS_QUOTA_AGENT_VERSION}", "v0.6.0").replace("${NFS_SHARE_PATH}", "/srv/nfs/k8s")
     return shlex.split(raw)
 
 

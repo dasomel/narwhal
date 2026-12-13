@@ -118,7 +118,7 @@
     {
       "component": "nfs-quota-agent",
       "section": "Storage",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "chartVersion": null
     },
     {

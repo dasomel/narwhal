@@ -104,23 +104,23 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   const deployments: OssWorkloadSpecItem[] = [
     wl("kube-system", "cilium-operator", [["cilium-operator", "quay.io/cilium/operator-generic:v1.20.5"]]),
     wl("kube-system", "csi-nfs-controller", [
-      ["csi-provisioner", "registry.k8s.io/sig-storage/csi-provisioner:v6.1.0"],
-      ["csi-resizer", "registry.k8s.io/sig-storage/csi-resizer:v2.0.0"],
-      ["csi-snapshotter", "registry.k8s.io/sig-storage/csi-snapshotter:v8.4.0"],
-      ["liveness-probe", "registry.k8s.io/sig-storage/livenessprobe:v2.17.0"],
-      ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.2"],
+      ["csi-provisioner", "registry.k8s.io/sig-storage/csi-provisioner:v6.3.0"],
+      ["csi-resizer", "registry.k8s.io/sig-storage/csi-resizer:v2.2.1"],
+      ["csi-snapshotter", "registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0"],
+      ["liveness-probe", "registry.k8s.io/sig-storage/livenessprobe:v2.19.0"],
+      ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.6"],
     ]),
     wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.8.1"]]),
     wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
     wl("platform-system", "apisix-ingress-controller", [["apisix-ingress-controller", "apache/apisix-ingress-controller:1.8.0"]], [["wait-apisix-admin", "busybox:1.28"]]),
-    wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.1"]]),
+    wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.2"]]),
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"]]),
-    wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.5.7"]]),
+    wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.8.2"]]),
     wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.21.3"]]),
     wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]]),
     wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
-    wl("platform-system", "kyverno-admission-controller", [["kyverno", "reg.kyverno.io/kyverno/kyverno:v1.18.1"]], [["kyverno-pre", "reg.kyverno.io/kyverno/kyvernopre:v1.18.1"]]),
+    wl("platform-system", "kyverno-admission-controller", [["kyverno", "reg.kyverno.io/kyverno/kyverno:v1.20.0"]], [["kyverno-pre", "reg.kyverno.io/kyverno/kyvernopre:v1.20.0"]]),
     wl("security-system", "falco-falcosidekick", [["falcosidekick", "docker.io/falcosecurity/falcosidekick:2.35.1"]]),
     wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.18.1"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.14.1"]]),
     wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.10.1"]]),
@@ -133,14 +133,14 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   const daemonsets: OssWorkloadSpecItem[] = [
     wl("kube-system", "cilium", [["cilium-agent", "quay.io/cilium/cilium:v1.20.5"]]),
     wl("kube-system", "cilium-envoy", [["cilium-envoy", "quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496"]]),
-    wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.1"]]),
+    wl("platform-system", "metallb-speaker", [["speaker", "quay.io/metallb/speaker:v0.16.2"]]),
     wl("istio-system", "istio-cni-node", [["install-cni", "docker.io/istio/install-cni:1.32.1-distroless"]]),
     wl("istio-system", "ztunnel", [["istio-proxy", "docker.io/istio/ztunnel:1.32.1"]]),
     wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]]),
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
     wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.34"]]),
-    wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.5.7"]]),
+    wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.2"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
     wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.3"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.8.1"]]),
     wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:2.9.0"]]),
@@ -180,7 +180,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
       "kube-system",
       "kube-vip-narwhal-master-1",
       { "k8s-app": "kube-vip" },
-      [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.1.2"]],
+      [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.3.2"]],
       [],
       {
         nodeName: "narwhal-master-1",
@@ -204,12 +204,12 @@ function liveClusterInventoryFixture(): OssClusterInventory {
 function liveArgoApps() {
   return [
     ["apisix", "2.13.0"],
-    ["metallb", "0.16.1"],
+    ["metallb", "0.16.2"],
     ["istiod", "1.32.1"],
     ["seaweedfs", "4.34.0"],
     ["cert-manager", "v1.21.3"],
     ["openbao", "0.30.8"],
-    ["kyverno", "3.8.1"],
+    ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
     ["velero", "12.0.3"],
     ["loki", "18.4.0"],
@@ -224,15 +224,15 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496", 0, 6, "kube-system"),
     vuln("index.docker.io/apache/apisix:3.15.0-ubuntu", 0, 6, "platform-system"),
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.0", 3, 56, "platform-system"),
-    vuln("quay.io/metallb/controller:v0.16.1", 1, 32, "platform-system"),
+    vuln("quay.io/metallb/controller:v0.16.2", 1, 32, "platform-system"),
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
     vuln("index.docker.io/chrislusf/seaweedfs:4.34", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0", 0, 52, "platform-system"),
-    vuln("quay.io/keycloak/keycloak:26.5.7", 8, 75, "iam"),
-    vuln("quay.io/keycloak/keycloak-operator:26.5.7", 2, 51, "iam"),
+    vuln("quay.io/keycloak/keycloak:26.8.2", 8, 75, "iam"),
+    vuln("quay.io/keycloak/keycloak-operator:26.8.2", 2, 51, "iam"),
     vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
     vuln("quay.io/openbao/openbao:2.7.3", 1, 52, "storage"),
-    vuln("reg.kyverno.io/kyverno/kyverno:v1.18.1", 1, 50, "platform-system"),
+    vuln("reg.kyverno.io/kyverno/kyverno:v1.20.0", 1, 50, "platform-system"),
     vuln("index.docker.io/falcosecurity/falco:0.45.2", 1, 1, "security-system"),
     vuln("index.docker.io/falcosecurity/falcosidekick:2.35.1", 3, 25, "security-system"),
     vuln("index.docker.io/velero/velero:v1.18.1", 0, 109, "storage"),
@@ -363,7 +363,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
       cveReason: "no-scan-for-running",
     })
     expect(byName.get("kube-vip")).toMatchObject({
-      running: { version: "1.1.2", rawTag: "v1.1.2", source: "pod/kube-system/kube-vip-narwhal-master-1 (kube-vip)", reason: null },
+      running: { version: "1.3.2", rawTag: "v1.3.2", source: "pod/kube-system/kube-vip-narwhal-master-1 (kube-vip)", reason: null },
       drift: "in-sync",
       cveReason: "no-scan-for-running",
     })
@@ -464,7 +464,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("csi-driver-nfs")).toMatchObject({
-      running: { version: "4.13.2", rawTag: "v4.13.2", source: "deploy/kube-system/csi-nfs-controller (nfs)" },
+      running: { version: "4.13.6", rawTag: "v4.13.6", source: "deploy/kube-system/csi-nfs-controller (nfs)" },
       drift: "in-sync",
     })
 
@@ -587,9 +587,9 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     expect(res.rows.find((r) => r.component === "kube-vip")).toMatchObject({
       running: {
         version: null,
-        imageTags: ["1.1.2", "1.1.1"],
+        imageTags: ["1.3.2", "1.1.1"],
         reason: "rollout-mixed",
-        reasonDetail: "1.1.2, 1.1.1",
+        reasonDetail: "1.3.2, 1.1.1",
       },
       drift: "drift",
       driftReason: "rollout-mixed",
@@ -762,7 +762,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
         // Unowned pod carrying { app: "falco" }
         pod("security-system", "falco-stray-pod", { app: "falco" }, [["falco", "docker.io/falcosecurity/falco:0.45.2"]]),
         // Non-mirror pod pretending to be kube-vip
-        pod("kube-system", "kube-vip-spoof", { "k8s-app": "kube-vip" }, [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.1.2"]]),
+        pod("kube-system", "kube-vip-spoof", { "k8s-app": "kube-vip" }, [["kube-vip", "ghcr.io/kube-vip/kube-vip:v1.3.2"]]),
       ],
     }
     getOssClusterInventory.mockResolvedValue(inv)
@@ -1108,12 +1108,12 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const inv = emptyUnavailableInventory()
     inv.gatewayApiCrdAnnotations = {
       status: "ok",
-      data: { "gateway.networking.k8s.io/bundle-version": "v1.5.1" },
+      data: { "gateway.networking.k8s.io/bundle-version": "v1.6.3" },
     }
     getOssClusterInventory.mockResolvedValue(inv)
     const res = await getOssUpdateStatus(NOW)
     expect(res.rows.find((r) => r.component === "Gateway API CRDs")).toMatchObject({
-      running: { version: "1.5.1", rawTag: "v1.5.1", reason: null },
+      running: { version: "1.6.3", rawTag: "v1.6.3", reason: null },
       drift: "in-sync",
       cveReason: "not-applicable",
     })

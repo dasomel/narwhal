@@ -57,6 +57,16 @@ rules:
   - apiGroups: [kyverno.io]
     resources: [clusterpolicies, policies]
     verbs: [get, list, watch]
+  # Kyverno 1.20 CEL policy types (D-KYV-CEL): the Policy page and KISA-IMG-02/ADM-01 read these.
+  - apiGroups: [policies.kyverno.io]
+    resources:
+      - validatingpolicies
+      - mutatingpolicies
+      - imagevalidatingpolicies
+      - namespacedvalidatingpolicies
+      - namespacedmutatingpolicies
+      - namespacedimagevalidatingpolicies
+    verbs: [get, list, watch]
   - apiGroups: [apps]
     # daemonsets: the node "K8s tuning / CNI" panel reads the Cilium version from the
     # cilium DaemonSet image tag; without this it 403s and shows version "unknown".
@@ -119,6 +129,9 @@ rules:
     resources: [clusterpolicyreports]
     verbs: [list]
   - apiGroups: [kyverno.io]
+    resources: [policyexceptions]
+    verbs: [list]
+  - apiGroups: [policies.kyverno.io]
     resources: [policyexceptions]
     verbs: [list]
 ---

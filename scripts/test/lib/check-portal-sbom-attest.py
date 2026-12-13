@@ -525,19 +525,17 @@ def check(workflow: dict, policies: list[dict], doc_text: str) -> list[str]:
 
     # ---- 4. Kyverno policy predicateType ----
     policy = next(
-        (d for d in policies if d.get("kind") == "ClusterPolicy" and (d.get("metadata") or {}).get("name") == "verify-image-signatures"),
+        (d for d in policies if d.get("kind") == "ImageValidatingPolicy" and (d.get("metadata") or {}).get("name") == "verify-image-signatures"),
         None,
     )
     if policy is None:
-        errors.append("ClusterPolicy verify-image-signatures missing")
+        errors.append("ImageValidatingPolicy verify-image-signatures missing")
     else:
-        rules = (policy.get("spec") or {}).get("rules") or []
-        verify_images = (rules[0].get("verifyImages") or []) if rules else []
-        atts = (verify_images[0].get("attestations") or []) if verify_images else []
-        ptypes = [a.get("predicateType") for a in atts if isinstance(a, dict)]
+        atts = (policy.get("spec") or {}).get("attestations") or []
+        ptypes = [(a.get("intoto") or {}).get("type") for a in atts if isinstance(a, dict)]
         if ptypes != [EXPECTED_PREDICATE_TYPE]:
             errors.append(
-                f"verify-image-signatures attestations predicateType must be {[EXPECTED_PREDICATE_TYPE]!r}, got {ptypes!r}"
+                f"verify-image-signatures attestations intoto.type must be {[EXPECTED_PREDICATE_TYPE]!r}, got {ptypes!r}"
             )
 
     # ---- 5. Docs accuracy ----
@@ -710,8 +708,8 @@ def run_mutations(workflow: dict, policies: list[dict], doc_text: str) -> tuple[
     # 25. Revert Kyverno predicateType to broken schema/1.4
     p = copy.deepcopy(policies)
     for doc in p:
-        if doc.get("kind") == "ClusterPolicy" and (doc.get("metadata") or {}).get("name") == "verify-image-signatures":
-            doc["spec"]["rules"][0]["verifyImages"][0]["attestations"][0]["predicateType"] = "https://cyclonedx.org/schema/1.4"
+        if doc.get("kind") == "ImageValidatingPolicy" and (doc.get("metadata") or {}).get("name") == "verify-image-signatures":
+            doc["spec"]["attestations"][0]["intoto"]["type"] = "https://cyclonedx.org/schema/1.4"
     mutations.append(("revert-kyverno-predicate-schema-1-4", workflow, p, doc_text))
 
     # 26. Re-introduce inaccurate preflight claim in docs

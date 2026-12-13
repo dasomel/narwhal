@@ -89,7 +89,7 @@ All Applications use `syncPolicy.automated` with `prune: true` and `selfHeal: tr
 #### MetalLB
 | Chart | Version | Namespace |
 |---|---|---|
-| `metallb` (metallb.github.io) | `0.16.1` | `platform-system` |
+| `metallb` (metallb.github.io) | `0.16.2` | `platform-system` |
 
 MetalLB provides bare-metal LoadBalancer IP address allocation (LB IPAM) for a Vagrant/on-prem cluster that has no cloud provider to hand out external IPs. It assigns the platform's single external VIP (`192.168.56.200`) to the APISIX gateway Service, which is how every `*.local.narwhal.internal` hostname becomes reachable from outside the cluster. Without it, `type: LoadBalancer` Services would stay `<pending>` forever.
 
@@ -219,7 +219,7 @@ Runtime security (syscall-level threat detection) on every node, masters include
 #### Kyverno
 | Chart | Version | Namespace |
 |---|---|---|
-| `kyverno` (kyverno.github.io) | `3.8.1` | `platform-system` |
+| `kyverno` (kyverno.github.io) | `3.10.0` | `platform-system` |
 
 A Kubernetes-native policy engine enforcing admission-time and background policies (e.g. restricting portal-created Jobs, generating NetworkPolicies) across the cluster. Runs with multiple replicas per controller (admission/background/cleanup/reports) for resilience; it is fail-closed, so its own admission webhook availability is on the critical path for all pod scheduling.
 

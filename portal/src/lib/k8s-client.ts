@@ -9,6 +9,15 @@ import { getK8sBearerToken, invalidateK8sBearerToken, K8sTokenError } from "./k8
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, type RetryOptions } from "./http-client"
 import { clusterFetch } from "./cluster-transport"
 import { computeKyvernoPolicyDigest, specHasOverrides } from "./kisa-policy-canonical.mjs"
+import {
+  CEL_CLUSTER_POLICY_PATHS,
+  CEL_KIND_BY_PATH,
+  CEL_NAMESPACED_POLICY_PATHS,
+  CEL_POLICY_EXCEPTION_PATH,
+  celExceptionAsLegacy,
+  celPolicyAsLegacy,
+  type CelPolicyRaw,
+} from "./kyverno-cel"
 
 export type { Localized, MaybeLocalized } from "./i18n-utils"
 export { pick } from "./i18n-utils"
@@ -1028,6 +1037,8 @@ interface PolicyMatchBlock {
 }
 
 interface PolicyItem {
+  /** Set on CEL policies projected by celPolicyAsLegacy: the object the baseline digest is computed from. */
+  rawSource?: unknown
   metadata: { name: string; namespace?: string; annotations?: Record<string, string> }
   spec: {
     admission?: boolean
@@ -1166,7 +1177,7 @@ export function mapPolicy(item: PolicyItem, scope: "cluster" | "namespace"): Kyv
     validationFailureAction: action,
     effectiveEnforcement,
     hasValidateOrVerifyRules,
-    specSha256: computeKyvernoPolicyDigest(item),
+    specSha256: computeKyvernoPolicyDigest(item.rawSource ?? item),
     hasOverrides: specHasOverrides(item.spec ?? {}),
     ready: item.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True") ?? false,
     rulesCount: rules.length,
@@ -1178,6 +1189,14 @@ export function mapPolicy(item: PolicyItem, scope: "cluster" | "namespace"): Kyv
   }
 }
 
+// One policies.kyverno.io/v1 list, projected to the legacy PolicyItem shape. The kind comes from the
+// path (a list response carries no per-item kind).
+async function readCelPolicies(path: string, clusterId: string | undefined): Promise<{ items: PolicyItem[] } | { items: []; notInstalled: true }> {
+  const res = await emptyIfNotInstalled("policies.kyverno.io", k8sFetch<{ items: CelPolicyRaw[] }>(path, undefined, undefined, clusterId), clusterId)
+  if ("notInstalled" in res) return res
+  return { items: res.items.map((i) => celPolicyAsLegacy(i, CEL_KIND_BY_PATH[path]) as unknown as PolicyItem) }
+}
+
 // 360-S4: `clusterId` as on getRbacBindings (resolved before the cache read; default unchanged).
 export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPolicy[]> {
   await assertClusterResolvable(clusterId)
@@ -1187,17 +1206,24 @@ export async function getKyvernoPolicies(clusterId?: string): Promise<KyvernoPol
   if (cached) return cached
 
   try {
-    const [cluster, namespaced] = await Promise.all([
+    // Legacy kyverno.io types (Kyverno < 1.20, still read for clusters that run them) and the
+    // policies.kyverno.io/v1 CEL types that replace them (D-KYV-CEL). A group counts as "not
+    // installed" only when proven absent, so a Kyverno 1.20 cluster without the legacy CRDs reads as empty there.
+    const [cluster, namespaced, celCluster, celNamespaced] = await Promise.all([
       emptyIfNotInstalled("kyverno.io", k8sFetch<PolicyList>("/apis/kyverno.io/v1/clusterpolicies", undefined, undefined, clusterId), clusterId),
       emptyIfNotInstalled("kyverno.io", k8sFetch<PolicyList>("/apis/kyverno.io/v1/policies", undefined, undefined, clusterId), clusterId),
+      Promise.all(CEL_CLUSTER_POLICY_PATHS.map((path) => readCelPolicies(path, clusterId))),
+      Promise.all(CEL_NAMESPACED_POLICY_PATHS.map((path) => readCelPolicies(path, clusterId))),
     ])
 
     const policies: KyvernoPolicy[] = [
+      ...celCluster.flatMap((l) => l.items.map((i) => mapPolicy(i, "cluster"))),
       ...cluster.items.map((i) => mapPolicy(i, "cluster")),
+      ...celNamespaced.flatMap((l) => l.items.map((i) => mapPolicy(i, "namespace"))),
       ...namespaced.items.map((i) => mapPolicy(i, "namespace")),
     ]
     // A proven-absent group is cached briefly (D-NOT-INSTALLED) so a later install is not hidden for the full TTL.
-    const ttl = "notInstalled" in cluster || "notInstalled" in namespaced
+    const ttl = [cluster, namespaced, ...celCluster, ...celNamespaced].every((l) => "notInstalled" in l)
       ? Math.min(cacheTtl(cacheName), NOT_INSTALLED_TTL_SECONDS)
       : cacheTtl(cacheName)
     await cacheSet(cacheKey, policies, ttl)
@@ -1225,15 +1251,17 @@ export async function getKyvernoPolicyEvidence(clusterId?: string): Promise<Kyve
   await assertClusterResolvable(clusterId)
   const list = <T>(path: string) => listBounded<T>(path, { clusterId, maxPages: CLUSTER_WIDE_POD_MAX_PAGES })
   try {
-    const [nsReports, clusterReports, exceptions] = await Promise.all([
+    const [nsReports, clusterReports, exceptions, celExceptions] = await Promise.all([
       emptyIfNotInstalled("wgpolicyk8s.io", list<RawPolicyReport>("/apis/wgpolicyk8s.io/v1alpha2/policyreports"), clusterId),
       emptyIfNotInstalled("wgpolicyk8s.io", list<RawPolicyReport>("/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports"), clusterId),
       emptyIfNotInstalled("kyverno.io", list<RawPolicyException>("/apis/kyverno.io/v2/policyexceptions"), clusterId),
+      // D-KYV-CEL: policies.kyverno.io/v1 PolicyException, the exception type of the CEL policies.
+      emptyIfNotInstalled("policies.kyverno.io", list<Parameters<typeof celExceptionAsLegacy>[0]>(CEL_POLICY_EXCEPTION_PATH), clusterId),
     ])
-    const lists = [nsReports, clusterReports, exceptions]
+    const lists = [nsReports, clusterReports, exceptions, celExceptions]
     return {
       reports: "notInstalled" in nsReports && "notInstalled" in clusterReports ? null : [...nsReports.items, ...clusterReports.items],
-      exceptions: exceptions.items,
+      exceptions: [...exceptions.items, ...celExceptions.items.map(celExceptionAsLegacy)],
       truncated: lists.some((l) => "truncated" in l && l.truncated === true),
     }
   } catch (err) {
@@ -3351,6 +3379,7 @@ export interface KisaRawClusterPolicyRule {
 }
 
 export interface KisaRawClusterPolicy {
+  kind?: string
   metadata?: {
     name?: string
     generation?: number
@@ -3369,6 +3398,8 @@ export interface KisaRawClusterPolicy {
   }
   status?: {
     conditions?: Array<{ type?: string; status?: string }>
+    /** policies.kyverno.io CEL types: readiness is conditionStatus.ready (D-KYV-CEL). */
+    conditionStatus?: { ready?: boolean }
   }
 }
 
@@ -3538,8 +3569,27 @@ export async function getKisaNamespacedPods(namespace: string): Promise<KisaFetc
   return fetchKisaList(`pods/${namespace}`, `/api/v1/namespaces/${safeK8sSegment(namespace)}/pods`)
 }
 
+// D-KYV-CEL: merge lists read from the CEL policy types and the legacy kyverno.io types. A resource that
+// is not served (404) contributes nothing; only when every list is not-found is the result not-found, and any
+// other failure (forbidden, error, truncated) wins so a partial view is never reported as complete.
+function unionKisaLists<T>(lists: KisaFetchResult<T[]>[]): KisaFetchResult<T[]> {
+  const bad = lists.find((l) => l.status !== "ok" && l.status !== "not-found")
+  if (bad) return bad
+  const ok = lists.flatMap((l) => (l.status === "ok" ? [l.data] : []))
+  return ok.length === 0 ? lists[0] : { status: "ok", data: ok.flat() }
+}
+
 export async function getKisaKyvernoClusterPolicies(): Promise<KisaFetchResult<KisaRawClusterPolicy[]>> {
-  return fetchKisaList("clusterpolicies.kyverno.io", "/apis/kyverno.io/v1/clusterpolicies")
+  // The CEL policy types first (their digest is computed from the object as served), then the legacy
+  // ClusterPolicy for clusters still on Kyverno < 1.20.
+  const lists = await Promise.all([
+    ...CEL_CLUSTER_POLICY_PATHS.map(async (path): Promise<KisaFetchResult<KisaRawClusterPolicy[]>> => {
+      const res = await fetchKisaList<KisaRawClusterPolicy>(`${path.slice(path.lastIndexOf("/") + 1)}.policies.kyverno.io`, path)
+      return res.status === "ok" ? { status: "ok", data: res.data.map((p) => ({ ...p, kind: p.kind ?? CEL_KIND_BY_PATH[path] })) } : res
+    }),
+    fetchKisaList<KisaRawClusterPolicy>("clusterpolicies.kyverno.io", "/apis/kyverno.io/v1/clusterpolicies"),
+  ])
+  return unionKisaLists(lists)
 }
 
 export async function getKisaPolicyReports(): Promise<KisaFetchResult<KisaRawPolicyReport[]>> {
@@ -3620,17 +3670,24 @@ export async function getKisaCertificates(): Promise<KisaFetchResult<Certificate
 }
 
 export async function getKisaKyvernoPolicies(): Promise<KisaFetchResult<KyvernoPolicy[]>> {
-  const [cluster, namespaced] = await Promise.all([
+  const [celCluster, celNamespaced, cluster, namespaced] = await Promise.all([
+    Promise.all(CEL_CLUSTER_POLICY_PATHS.map((path) => fetchKisaList<CelPolicyRaw>(`${path.slice(path.lastIndexOf("/") + 1)}.policies.kyverno.io`, path))),
+    Promise.all(CEL_NAMESPACED_POLICY_PATHS.map((path) => fetchKisaList<CelPolicyRaw>(`${path.slice(path.lastIndexOf("/") + 1)}.policies.kyverno.io`, path))),
     fetchKisaList<PolicyItem>("clusterpolicies.kyverno.io", "/apis/kyverno.io/v1/clusterpolicies"),
     fetchKisaList<PolicyItem>("policies.kyverno.io", "/apis/kyverno.io/v1/policies"),
   ])
-  if (cluster.status !== "ok") return cluster
-  if (namespaced.status !== "ok") return namespaced
+  const project = (paths: readonly string[], lists: KisaFetchResult<CelPolicyRaw[]>[]) =>
+    lists.map((l, i): KisaFetchResult<PolicyItem[]> =>
+      l.status === "ok" ? { status: "ok", data: l.data.map((p) => celPolicyAsLegacy(p, CEL_KIND_BY_PATH[paths[i]]) as unknown as PolicyItem) } : l)
+  const clusterAll = unionKisaLists([...project(CEL_CLUSTER_POLICY_PATHS, celCluster), cluster])
+  const namespacedAll = unionKisaLists([...project(CEL_NAMESPACED_POLICY_PATHS, celNamespaced), namespaced])
+  if (clusterAll.status !== "ok") return clusterAll
+  if (namespacedAll.status !== "ok") return namespacedAll
   return {
     status: "ok",
     data: [
-      ...cluster.data.map((i) => mapPolicy(i, "cluster")),
-      ...namespaced.data.map((i) => mapPolicy(i, "namespace")),
+      ...clusterAll.data.map((i) => mapPolicy(i, "cluster")),
+      ...namespacedAll.data.map((i) => mapPolicy(i, "namespace")),
     ],
   }
 }

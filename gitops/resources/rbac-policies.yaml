@@ -512,6 +512,9 @@ rules:
   - apiGroups: ["kyverno.io"]
     resources: ["policies", "cleanuppolicies", "updaterequests"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["namespaceddeletingpolicies", "namespacedgeneratingpolicies", "namespacedimagevalidatingpolicies", "namespacedmutatingpolicies", "namespacedvalidatingpolicies", "policyexceptions"]
+    verbs: ["get", "list", "watch"]
 
 ---
 # RoleBinding: developer-dev-access (dev 네임스페이스)

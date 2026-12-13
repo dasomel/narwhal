@@ -28,11 +28,11 @@ Components and versions used in this project.
 | APISIX | 3.15.0 (app) / 2.13.0 (chart) | API Gateway, OIDC authentication (NOT 3.16: openid-connect ssl_verify default flip breaks airgap private-CA OIDC) |
 | APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.x is a major break) |
 | etcd (APISIX) | 3.5.31 (`registry.k8s.io/etcd:3.5.31-0`) | APISIX configuration store (stay on 3.5.x) |
-| MetalLB | v0.16.1 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2) |
-| Gateway API CRDs | v1.5.1 (standard) | Kubernetes Gateway API standard (no TLSRoutes in repo → standard channel safe) |
+| MetalLB | v0.16.2 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2; CVE-2026-33186 / GO-2026-5856 fixed) |
+| Gateway API CRDs | v1.6.3 (standard) | Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe) |
 | Hubble | v1.20.5 | Cilium observability (UI + Relay) |
 | Hubble CLI | v1.20.5 | Hubble command-line tool |
-| kube-vip | v1.1.2 | Control plane VIP (ARP, leader election) (avoid v1.2.0 — iptables egress SNAT removed) |
+| kube-vip | v1.3.2 | Control plane VIP (ARP, leader election; svc_enable=false so v1.2+ removal of external iptables egress SNAT for LoadBalancer Services does not apply) |
 
 ## Service Mesh
 
@@ -49,7 +49,7 @@ Components and versions used in this project.
 | NFS Server | apt package | nfs-kernel-server |
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
-| csi-driver-nfs | 4.13.2 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864 path traversal fixed; chart drops `v` prefix) |
+| csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
 | nfs-quota-agent | v0.5.0 | NFS project quota enforcement |
 | SeaweedFS | v4.34 (chart 4.34.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.34"); ARM64 needs nodeSelector override |
 
@@ -64,8 +64,8 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Keycloak | 26.5.7 | IAM / SSO (Operator, kcadm.sh 구성). Capped below 26.6.x (regression #48030 + v2beta1 CRD migration); stays v2alpha1 |
-| Keycloak Operator | 26.5.7 | Keycloak CR lifecycle management |
+| Keycloak | 26.8.2 | IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR migrated to v2beta1 |
+| Keycloak Operator | 26.8.2 | Keycloak CR lifecycle management |
 | K8s OIDC | - | API Server OIDC integration (Keycloak issuer) |
 
 ## Security
@@ -76,7 +76,7 @@ Components and versions used in this project.
 | OpenBao | v2.7.3 (chart 0.30.8) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true (since 2.5.0). Chart 0.30.8 injector image vault-k8s 1.7.6 |
 | kube-bench | v0.17.0 | Explicit `cis-1.23` benchmark kept (automatic K8s mapping differs; v0.17.0 maps K8s 1.34/1.35 to the new `cis-2.0`, nothing for 1.36/1.37, and left `cis-1.23` unchanged); upstream Docker Hub multi-arch image (amd64+arm64) digest measured 2026-12-13. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |
-| Kyverno | v1.18.1 (chart 3.8.1) | Policy management (CVE-2026-4789 / -41323 fixed) |
+| Kyverno | v1.20.0 (chart 3.10.0) | Policy management (CVE-2026-4789 / -41323 fixed). 1.20 no longer executes the legacy `kyverno.io` ClusterPolicy/Policy/CleanupPolicy/PolicyException (the repo ships `policies.kyverno.io/v1` CEL policies, D-KYV-CEL); the chart blocks install/upgrade while legacy policy objects exist. Upstream tests Kubernetes v1.34-v1.37 (kyverno.io/docs/installation/releases) |
 | trivy-operator | 0.37.0 (chart 0.39.0) | Kubernetes vulnerability, config-audit, RBAC, and infra scanner (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports; ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY) |
 | Trivy | 0.77.0 | Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`, `node-collector:0.3.1`, embedded `trivy-checks`) |
 | Falco | v0.45.2 (chart 9.2.2) | Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045; was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.2` pinned in `falco.yaml`; the rules (falco-rules 5.2.0, byte-identical to 0.45.1) and `container` plugin 0.7.6 are baked into the image and falcoctl is off (airgap), so rule updates arrive with an image bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel 7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`) |

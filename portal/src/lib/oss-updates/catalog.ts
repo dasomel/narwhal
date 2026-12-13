@@ -41,7 +41,7 @@ export interface OssComponent {
   imageMatch?: string
   /** Optional namespace constraint when joining Trivy VulnerabilityReports for CVEs. */
   cveNamespace?: string
-  /** Declared minor line is deliberate (VERSIONS.md "NOT 3.16", "capped below 26.6.x", ...): the
+  /** Declared minor line is deliberate (VERSIONS.md "NOT 3.16", ...): the
    * "latest" shown is the newest release on the same major.minor, not the newest overall. */
   trackMinor?: boolean
   /** Upgrade needs a mandatory ordering/migration step: shown as a warning in the request. */
@@ -161,7 +161,6 @@ export const OSS_COMPONENTS: readonly OssComponent[] = [
     ],
     imageMatch: "keycloak/keycloak",
     cveNamespace: "iam",
-    trackMinor: true,
     highRisk: true,
   },
   {

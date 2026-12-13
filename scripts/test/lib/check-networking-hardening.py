@@ -154,13 +154,13 @@ def verify_helm_renders() -> None:
     assert cm_vals["cainjector"]["resources"]["requests"]["cpu"] == "25m"
 
     # If offline bundle is present, verify helm template against upstream charts
-    bundle_matches = glob.glob(str(ROOT / "narwhal-airgap-bundle-*/charts/metallb-0.16.1.tgz"))
+    bundle_matches = glob.glob(str(ROOT / "narwhal-airgap-bundle-*/charts/metallb-0.16.2.tgz"))
     if bundle_matches:
         bundle_dir = pathlib.Path(bundle_matches[0]).parent
         with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
             yaml.dump(metallb_vals, f)
             f.flush()
-            out = subprocess.run(["helm", "template", "metallb", str(bundle_dir / "metallb-0.16.1.tgz"), "-f", f.name],
+            out = subprocess.run(["helm", "template", "metallb", str(bundle_dir / "metallb-0.16.2.tgz"), "-f", f.name],
                                  capture_output=True, text=True, check=True).stdout
             assert "metallb-frr-k8s" not in out, "offline rendered metallb still contained frr-k8s"
             assert "seccompProfile" in out, "offline rendered metallb missing seccomp"

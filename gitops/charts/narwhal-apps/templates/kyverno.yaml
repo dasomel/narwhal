@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: kyverno
-    targetRevision: 3.8.1
+    targetRevision: 3.10.0
     helm:
       valuesObject:
         admissionController:

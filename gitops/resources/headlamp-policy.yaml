@@ -10,8 +10,8 @@
 # Chart 0.43.0+ exposes probes.* values (0.46.0 renders timeoutSeconds=1, failureThreshold=3
 # by default); this policy stays the one place the tuning lives, because it also covers the
 # direct helm install in 08-3-security.sh.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: headlamp-probe-tuning
   annotations:
@@ -25,30 +25,50 @@ metadata:
       readiness timeoutSeconds 5, periodSeconds 10, failureThreshold 6. Works around the
       chart hardcoding 1 s probe timeouts that make the pod restart under VM load.
 spec:
-  background: false
-  rules:
-    - name: relax-probe-timeouts
-      match:
-        any:
-          - resources:
-              kinds:
-                - Deployment
-              namespaces:
-                - devtools
-              names:
-                - headlamp
-      mutate:
-        patchStrategicMerge:
-          spec:
-            template:
-              spec:
-                containers:
-                  - (name): headlamp
-                    livenessProbe:
-                      timeoutSeconds: 5
-                      periodSeconds: 15
-                      failureThreshold: 6
-                    readinessProbe:
-                      timeoutSeconds: 5
-                      periodSeconds: 10
-                      failureThreshold: 6
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - devtools
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+        resourceNames: ["headlamp"]
+  # The legacy strategic merge used the conditional anchor (name): headlamp, i.e. it only
+  # touched a container called headlamp. An apply-configuration would otherwise add a
+  # nameless-probe container if the Deployment ever dropped it.
+  matchConditions:
+    - name: has-headlamp-container
+      expression: >-
+        object.spec.template.spec.containers.exists(c, c.name == 'headlamp')
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            spec: Object.spec{
+              template: Object.spec.template{
+                spec: Object.spec.template.spec{
+                  containers: [
+                    Object.spec.template.spec.containers{
+                      name: "headlamp",
+                      livenessProbe: Object.spec.template.spec.containers.livenessProbe{
+                        timeoutSeconds: 5,
+                        periodSeconds: 15,
+                        failureThreshold: 6
+                      },
+                      readinessProbe: Object.spec.template.spec.containers.readinessProbe{
+                        timeoutSeconds: 5,
+                        periodSeconds: 10,
+                        failureThreshold: 6
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }

@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: nodes
+spec:
+  resources:
+  - apiVersion: v1
+    kind: Node
+    metadata:
+      name: node-master
+      labels:
+        kubernetes.io/hostname: node-master
+        node-role.kubernetes.io/control-plane: ''
+  - apiVersion: v1
+    kind: Node
+    metadata:
+      name: node-worker
+      labels:
+        kubernetes.io/hostname: node-worker

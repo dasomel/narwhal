@@ -314,7 +314,8 @@ interface BaselinePolicyEval {
 }
 
 function isPolicyReady(pol: KisaRawClusterPolicy): boolean {
-  return (pol.status?.conditions ?? []).some((c) => c.type === "Ready" && c.status === "True")
+  return pol.status?.conditionStatus?.ready === true ||
+    (pol.status?.conditions ?? []).some((c) => c.type === "Ready" && c.status === "True")
 }
 
 function evaluatePolicyAgainstBaseline(
@@ -387,7 +388,7 @@ export async function checkImg02(baseline: KisaPolicyBaseline = KISA_POLICY_BASE
   ])
 
   if (polRes.status !== "ok") {
-    return fetchErrorOutcome(polRes, "Kyverno ClusterPolicy", "Kyverno ClusterPolicies")
+    return fetchErrorOutcome(polRes, "Kyverno 정책", "Kyverno policies")
   }
   if (inv.pods.status !== "ok") {
     return fetchErrorOutcome(inv.pods, "클러스터 Pod 목록", "Cluster Pod list")

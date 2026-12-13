@@ -1,0 +1,99 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: m-plain
+  namespace: apps
+spec:
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: m-with-sc
+  namespace: apps
+spec:
+  securityContext:
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: c
+    image: ghcr.io/example/app:1.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: m-deploy
+  namespace: apps
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: c
+        image: ghcr.io/example/app:1.0
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: m-cron
+  namespace: apps
+spec:
+  schedule: '* * * * *'
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: c
+            image: ghcr.io/example/app:1.0
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp
+  namespace: devtools
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: sidecar
+        image: ghcr.io/example/side:1.0
+      - name: headlamp
+        image: ghcr.io/example/headlamp:1.0
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 4466
+          timeoutSeconds: 5
+          periodSeconds: 15
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 4466
+          timeoutSeconds: 5
+          periodSeconds: 10
+          failureThreshold: 6

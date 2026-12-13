@@ -786,7 +786,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedkubeVipHost",
-      "owner": "kube-vip v1.1.2 (scripts/cluster/00-kube-vip.sh)",
+      "owner": "kube-vip v1.3.2 (scripts/cluster/00-kube-vip.sh)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -809,7 +809,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcsiNfsNodeHost",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -832,7 +832,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedcsiNfsHost",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -911,7 +911,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.metallbSpeakerHost",
-      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "owner": "metallb 0.16.2 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -990,7 +990,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.csiNfsNodeRunAsUser0",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1004,7 +1004,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.csiNfsControllerRunAsUser0",
-      "owner": "csi-driver-nfs 4.13.2 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
+      "owner": "csi-driver-nfs 4.13.6 (scripts/cluster/04-addons.sh, scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1108,7 +1108,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.keycloakUid1000",
-      "owner": "keycloak 26.5.7 (gitops/charts/narwhal-platform/templates/keycloak-cr.yaml, scripts/cluster/11-keycloak.sh)",
+      "owner": "keycloak 26.8.2 (gitops/charts/narwhal-platform/templates/keycloak-cr.yaml, scripts/cluster/11-keycloak.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1584,7 +1584,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.metallbSpeakerNetRaw",
-      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "owner": "metallb 0.16.2 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1977,7 +1977,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedmetallb-controller",
-      "owner": "metallb 0.16.1 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
+      "owner": "metallb 0.16.2 (gitops/charts/narwhal-apps/templates/metallb.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

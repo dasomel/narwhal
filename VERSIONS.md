@@ -64,8 +64,8 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Keycloak | 26.5.7 | IAM / SSO (Operator, kcadm.sh 구성). Capped below 26.6.x (regression #48030 + v2beta1 CRD migration); stays v2alpha1 |
-| Keycloak Operator | 26.5.7 | Keycloak CR lifecycle management |
+| Keycloak | 26.8.2 | IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR migrated to v2beta1 |
+| Keycloak Operator | 26.8.2 | Keycloak CR lifecycle management |
 | K8s OIDC | - | API Server OIDC integration (Keycloak issuer) |
 
 ## Security
@@ -76,7 +76,7 @@ Components and versions used in this project.
 | OpenBao | v2.7.3 (chart 0.30.8) | Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config: disable_unauthed_rekey_endpoints default→true (since 2.5.0). Chart 0.30.8 injector image vault-k8s 1.7.6 |
 | kube-bench | v0.16.0 | Explicit `cis-1.23` benchmark (automatic K8s mapping differs); upstream Docker Hub multi-arch image measured by orchestrator 2026-11-24. Digest in `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not yet trialled live. |
 | kubelet-csr-approver | v1.2.16 (chart 1.2.16) | PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle preserves that index. Stage 1–2 live trial pending. |
-| Kyverno | v1.18.1 (chart 3.8.1) | Policy management (CVE-2026-4789 / -41323 fixed) |
+| Kyverno | v1.20.0 (chart 3.10.0) | Policy management (CVE-2026-4789 / -41323 fixed). 1.20 no longer executes the legacy `kyverno.io` ClusterPolicy/Policy/CleanupPolicy/PolicyException (the repo ships `policies.kyverno.io/v1` CEL policies, D-KYV-CEL); the chart blocks install/upgrade while legacy policy objects exist. Upstream tests Kubernetes v1.34-v1.37 (kyverno.io/docs/installation/releases) |
 | trivy-operator | 0.36.1 (chart 0.38.1) | Kubernetes vulnerability, config-audit, RBAC, and infra scanner (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports; ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY) |
 | Trivy | 0.76.1 | Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`, `node-collector:0.3.1`, embedded `trivy-checks`) |
 | Falco | v0.45.1 (chart 9.2.1) | Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045; was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.1` pinned in `falco.yaml`; the rules (falco-rules 5.2.0) and `container` plugin 0.7.5 are baked into the image and falcoctl is off (airgap), so rule updates arrive with an image bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel 7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`) |

@@ -1,0 +1,92 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kyverno-mutating-policies
+policies:
+- ../../../../../gitops/resources/kyverno-policies.yaml
+- ../../../../../gitops/resources/headlamp-policy.yaml
+resources:
+- resources.yaml
+values:
+  namespaceSelector:
+  - name: apps
+    labels:
+      kubernetes.io/metadata.name: apps
+  - name: kube-system
+    labels:
+      kubernetes.io/metadata.name: kube-system
+  - name: istio-system
+    labels:
+      kubernetes.io/metadata.name: istio-system
+  - name: platform-system
+    labels:
+      kubernetes.io/metadata.name: platform-system
+  - name: devtools
+    labels:
+      kubernetes.io/metadata.name: devtools
+  - name: security-system
+    labels:
+      kubernetes.io/metadata.name: security-system
+  - name: chaos-testing
+    labels:
+      kubernetes.io/metadata.name: chaos-testing
+  - name: nfs-quota-agent
+    labels:
+      kubernetes.io/metadata.name: nfs-quota-agent
+  - name: monitoring
+    labels:
+      kubernetes.io/metadata.name: monitoring
+results:
+- policy: add-default-securitycontext
+  kind: Pod
+  resources:
+  - m-plain
+  - m-with-sc
+  result: pass
+  isMutatingPolicy: true
+  patchedResources: patched.yaml
+- policy: add-default-securitycontext
+  kind: Deployment
+  resources:
+  - m-deploy
+  result: pass
+  isMutatingPolicy: true
+  patchedResources: patched.yaml
+- policy: add-default-securitycontext
+  kind: CronJob
+  resources:
+  - m-cron
+  result: pass
+  isMutatingPolicy: true
+  patchedResources: patched.yaml
+- policy: headlamp-probe-tuning
+  kind: Deployment
+  resources:
+  - headlamp
+  result: pass
+  isMutatingPolicy: true
+  patchedResources: patched.yaml
+- policy: add-default-securitycontext
+  kind: Pod
+  resources:
+  - m-localhost
+  - m-unconfined
+  result: skip
+  isMutatingPolicy: true
+  patchedResources: unchanged.yaml
+- policy: add-default-securitycontext
+  kind: Pod
+  resources:
+  - m-kube-system
+  result: skip
+  isMutatingPolicy: true
+  patchedResources: unchanged.yaml
+- policy: headlamp-probe-tuning
+  kind: Deployment
+  resources:
+  - headlamp-wrong-ns
+  - other
+  - headlamp-no-container
+  result: skip
+  isMutatingPolicy: true
+  patchedResources: unchanged.yaml

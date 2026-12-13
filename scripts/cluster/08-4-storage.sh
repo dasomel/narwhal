@@ -861,8 +861,10 @@ schedules:
       - ipaddresspools.metallb.io
       - issuers.cert-manager.io
       - jobs.batch
+      - keycloakoidcclients.k8s.keycloak.org
       - keycloakrealmimports.k8s.keycloak.org
       - keycloaks.k8s.keycloak.org
+      - keycloaksamlclients.k8s.keycloak.org
       - l2advertisements.metallb.io
       - limitranges
       - mutatingpolicies.policies.kyverno.io

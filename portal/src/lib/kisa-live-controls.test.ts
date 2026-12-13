@@ -926,7 +926,7 @@ describe("KISA-IMG-02 live evaluation", () => {
   const repoPolicies = yaml
     .loadAll(fs.readFileSync(repoManifestPath, "utf8"))
     .filter((d): d is KisaRawClusterPolicy & { metadata: { name: string } } =>
-      Boolean(d && typeof d === "object" && (d as { kind?: string }).kind === "ClusterPolicy"),
+      Boolean(d && typeof d === "object" && ["ClusterPolicy", "ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy"].includes((d as { kind?: string }).kind ?? "")),
     )
 
   function clonePolicy(name: string, ready = true): KisaRawClusterPolicy {
@@ -934,14 +934,16 @@ describe("KISA-IMG-02 live evaluation", () => {
     if (!found) throw new Error(`Missing ${name} in repo manifest`)
     const cloned = JSON.parse(JSON.stringify(found)) as KisaRawClusterPolicy
     if (ready) {
-      cloned.status = { conditions: [{ type: "Ready", status: "True" }] }
+      // policies.kyverno.io CEL types report readiness as status.conditionStatus.ready (D-KYV-CEL).
+      cloned.status = { conditionStatus: { ready: true } }
     }
     return cloned
   }
 
+  // The Kyverno webhook defaults fields into a legacy ClusterPolicy only; the CEL policy types are served as written.
   function withKyvernoAdmissionDefaults(pol: KisaRawClusterPolicy): KisaRawClusterPolicy {
     const cloned = JSON.parse(JSON.stringify(pol)) as KisaRawClusterPolicy
-    if (cloned.spec) {
+    if (cloned.spec && cloned.kind === "ClusterPolicy") {
       cloned.spec.admission = true
       cloned.spec.emitWarning = false
       for (const r of cloned.spec.rules ?? []) {
@@ -1130,64 +1132,39 @@ describe("KISA-IMG-02 live evaluation", () => {
           },
         },
       ],
-      [
-        "match.namespaces=['dev'] scoping out prod",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          p.spec!.rules![0].match = { any: [{ resources: { kinds: ["Pod"], namespaces: ["dev"] } }] }
-          return p
-        })(),
-      ],
-      [
-        "exclude.namespaces=['*'] excluding all pods",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          p.spec!.rules![0].exclude = { any: [{ resources: { namespaces: ["*"] } }] }
-          return p
-        })(),
-      ],
-      [
-        "false precondition disabling rule",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          ;(p.spec!.rules![0] as Record<string, unknown>).preconditions = {
-            all: [{ key: "1", operator: "Equals", value: "2" }],
-          }
-          return p
-        })(),
-      ],
-      [
-        "single-field deviation: spec.admission=false",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          p.spec!.admission = false
-          return p
-        })(),
-      ],
-      [
-        "single-field deviation: validationFailureActionOverrides Audit",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          p.spec!.validationFailureActionOverrides = [{ action: "Audit", namespaceSelector: {} }]
-          return p
-        })(),
-      ],
-      [
-        "single-field deviation: validate.failureAction=Audit",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          p.spec!.rules![0].validate!.failureAction = "Audit"
-          return p
-        })(),
-      ],
-      [
-        "single-field deviation: validate.allowExistingViolations=false",
-        (() => {
-          const p = clonePolicy("disallow-latest-tag", true)
-          ;(p.spec!.rules![0].validate as Record<string, unknown>).allowExistingViolations = false
-          return p
-        })(),
-      ],
+      // D-KYV-CEL: single-field deviations of the CEL policy as served (the baseline digest hashes the spec as written).
+      ...(
+        [
+          ["namespaceSelector narrowed to dev", (s: Record<string, unknown>) => {
+            ;(s.matchConstraints as Record<string, unknown>).namespaceSelector = {
+              matchExpressions: [{ key: "kubernetes.io/metadata.name", operator: "In", values: ["dev"] }],
+            }
+          }],
+          ["extra namespace excluded", (s: Record<string, unknown>) => {
+            const sel = (s.matchConstraints as { namespaceSelector: { matchExpressions: Array<{ values: string[] }> } }).namespaceSelector
+            sel.matchExpressions[0].values.push("prod")
+          }],
+          ["false matchCondition disabling the policy", (s: Record<string, unknown>) => {
+            s.matchConditions = [{ name: "never", expression: "false" }]
+          }],
+          ["validationActions Audit", (s: Record<string, unknown>) => {
+            s.validationActions = ["Audit"]
+          }],
+          ["evaluation.admission.enabled=false", (s: Record<string, unknown>) => {
+            ;(s.evaluation as Record<string, unknown>).admission = { enabled: false }
+          }],
+          ["validation expression always true", (s: Record<string, unknown>) => {
+            ;(s.validations as Array<Record<string, unknown>>)[0].expression = "true"
+          }],
+          ["failurePolicy Ignore", (s: Record<string, unknown>) => {
+            s.failurePolicy = "Ignore"
+          }],
+        ] as Array<[string, (s: Record<string, unknown>) => void]>
+      ).map(([label, edit]): [string, KisaRawClusterPolicy] => {
+        const p = clonePolicy("disallow-latest-tag", true)
+        edit(p.spec as Record<string, unknown>)
+        return [`single-field deviation: ${label}`, p]
+      }),
     ]
 
     for (const [label, pol] of deviantSpecs) {
@@ -2122,7 +2099,7 @@ describe("kisa-policy-canonical cross-check against KISA_POLICY_BASELINE", () =>
     const kyvernoDocs = yaml
       .loadAll(fs.readFileSync(kyvernoPath, "utf8"))
       .filter((d): d is KisaRawClusterPolicy & { kind: string; metadata: { name: string } } =>
-        Boolean(d && typeof d === "object" && (d as { kind?: string }).kind === "ClusterPolicy"),
+        Boolean(d && typeof d === "object" && ["ClusterPolicy", "ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy"].includes((d as { kind?: string }).kind ?? "")),
       )
 
     expect(kyvernoDocs.length).toBe(Object.keys(KISA_POLICY_BASELINE.policies).length)

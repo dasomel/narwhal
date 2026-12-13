@@ -4,6 +4,11 @@ Source: https://github.com/datreeio/CRDs-catalog
 Pinned commit: `866b2653a5334db9aed20ad74701e20fd464471b`
 Fetch date: 2026-09-06
 
+The three `policies.kyverno.io/*_v1.json` schemas (Kyverno 1.20 CEL policies, D-KYV-CEL) are newer than that
+commit: fetched 2026-12-13 from `datreeio/CRDs-catalog` commit `d2e317b7e8745be8edec578f8fab731be1a4a345`
+(same path layout and download recipe). `kyverno.io/clusterpolicy_v1.json` was removed with the last
+legacy ClusterPolicy under `gitops/resources/`.
+
 These schemas back the `kubeconform` CRD validation step in
 `.github/workflows/lint.yml` (job `kubeconform`). They replace fetching from the
 mutable `main` branch at CI runtime with a vendored, integrity-checked copy, and
@@ -32,7 +37,9 @@ need no vendored file).
 | `argoproj.io/appproject_v1alpha1.json` | `5b3f7b75f59e5821d06cedc6b0667b3f5a0d5efd2c9b6cb606cd4da40755a121` |
 | `postgresql.cnpg.io/scheduledbackup_v1.json` | `975bdd33e518a9bf45c50703cff4c6843daa62d68fc5ea164f69c4618d344657` |
 | `postgresql.cnpg.io/cluster_v1.json` | `b58695a447c9be7cc5e49faeba0280ec13a34a7b067ce26ed9f8d616717df960` |
-| `kyverno.io/clusterpolicy_v1.json` | `c9909052d5f3f48972d1b3474c482a59b074721452c1f82494e149703e6de7c1` |
+| `policies.kyverno.io/validatingpolicy_v1.json` | `4c8275acb9fa98a04e75ad0a9c4b84b5782e3f6db23e9f728c4272734c786773` |
+| `policies.kyverno.io/mutatingpolicy_v1.json` | `ce30dcd521f907e13687968ddb5eaecb7c6b794e9f41222cc51e304a99d67ca7` |
+| `policies.kyverno.io/imagevalidatingpolicy_v1.json` | `d220be7a646c8970838085884970da407d57f152081cf14aa8594eb5ba3eab88` |
 | `aquasecurity.github.io/clustercompliancereport_v1alpha1.json` | `595a939e9cc33872e04f8555c383152e3198c9ed3eeb3384f7ce4ba03d5b12e6` |
 | `metallb.io/ipaddresspool_v1beta1.json` | `af960060185517d3478fd46103709e8864885f06ab97e6bb34ce103b25fd5c41` |
 | `metallb.io/l2advertisement_v1beta1.json` | `b46a5b24012be1d5486efc25d75fefed39b40b325a11c178708538fca0dac27f` |

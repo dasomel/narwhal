@@ -266,6 +266,19 @@ describe("aggregatePolicyReports sources (D-REPORT-SOURCE)", () => {
     expect(ev.sample.map((x) => x.name)).toEqual(["a", "b"])
   })
 
+  it("counts the policies.kyverno.io CEL engines (D-KYV-CEL) but not generating policies or admission policies", () => {
+    const reports: RawPolicyReport[] = [{ metadata: { namespace: "ns" }, results: [
+      { ...result("p", "r", "fail", ["Pod", "ns", "a"]), source: "KyvernoValidatingPolicy" },
+      { ...result("p", "r", "fail", ["Pod", "ns", "b"]), source: "KyvernoImageValidatingPolicy" },
+      { ...result("p", "r", "fail", ["Pod", "ns", "c"]), source: "KyvernoMutatingPolicy" },
+      { ...result("p", "r", "fail", ["Pod", "ns", "d"]), source: "KyvernoGeneratingPolicy" },
+      { ...result("p", "r", "fail", ["Pod", "ns", "e"]), source: "MutatingAdmissionPolicy" },
+    ] }]
+    const ev = aggregatePolicyReports(reports).get("cluster/p")!
+    expect(ev.fail).toBe(3)
+    expect(ev.sample.map((x) => x.name)).toEqual(["a", "b", "c"])
+  })
+
   it("a source-only-foreign policy does not appear at all", () => {
     const m = aggregatePolicyReports([{ results: [{ ...result("vap", "r", "fail", ["Pod", "ns", "a"]), source: "ValidatingAdmissionPolicy" }] }])
     expect(m.size).toBe(0)

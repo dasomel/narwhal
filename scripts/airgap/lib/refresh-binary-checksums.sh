@@ -30,7 +30,7 @@ YQ_VERSION="${YQ_VERSION:-v4.44.6}"
 METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.9.1}"
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
 ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.6}"
-KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.5.7}"
+KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.8.2}"
 NFS_QUOTA_AGENT_COMMIT="${NFS_QUOTA_AGENT_COMMIT:-0b136533a460bbac5b212de353ed46f1750135ba}"
 
 calc_sha256() {
@@ -67,7 +67,7 @@ artifacts+=(
   "argocd-install.yaml	-	${ARGOCD_VERSION}	https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
 )
 
-for kc in keycloaks.k8s.keycloak.org-v1.yml keycloakrealmimports.k8s.keycloak.org-v1.yml kubernetes.yml; do
+for kc in keycloaks.k8s.keycloak.org-v1.yml keycloakrealmimports.k8s.keycloak.org-v1.yml keycloakoidcclients.k8s.keycloak.org-v1.yml keycloaksamlclients.k8s.keycloak.org-v1.yml kubernetes.yml; do
   artifacts+=(
     "keycloak-${kc}	-	${KEYCLOAK_VERSION}	https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/refs/tags/${KEYCLOAK_VERSION}/kubernetes/${kc}"
   )

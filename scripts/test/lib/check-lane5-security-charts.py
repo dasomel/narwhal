@@ -111,10 +111,10 @@ def check_texts(texts: dict[str, str]) -> list[str]:
             errs.append(f"istiod ({label}): gateways.seccompProfile.type must be RuntimeDefault, got {gw_seccomp!r}")
 
     # 5. Kyverno policies: add-waypoint-seccomp must NOT be present
-    pols = [d for d in yaml.safe_load_all(texts["policies"]) if isinstance(d, dict) and d.get("kind") == "ClusterPolicy"]
+    pols = [d for d in yaml.safe_load_all(texts["policies"]) if isinstance(d, dict) and d.get("kind") in ("ValidatingPolicy", "MutatingPolicy", "ImageValidatingPolicy")]
     wp_pols = [p for p in pols if (p.get("metadata") or {}).get("name") == "add-waypoint-seccomp"]
     if wp_pols:
-        errs.append(f"kyverno-policies.yaml: add-waypoint-seccomp ClusterPolicy must be removed, found {len(wp_pols)}")
+        errs.append(f"kyverno-policies.yaml: add-waypoint-seccomp policy must be removed, found {len(wp_pols)}")
 
     return errs
 
@@ -154,7 +154,7 @@ def main() -> int:
             ("kyverno_script", "            - platform-system", "            # - platform-system"),
             ("istiod", "        gateways:\n          seccompProfile:\n            type: RuntimeDefault", "        gateways:\n          seccompProfile:\n            type: Unconfined"),
             ("istio_script", "gateways:\n  seccompProfile:\n    type: RuntimeDefault", "gateways:\n  seccompProfile:\n    type: Unconfined"),
-            ("policies", "  name: tuning-job-control-plane-node-guard", "  name: add-waypoint-seccomp\n---\napiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: tuning-job-control-plane-node-guard"),
+            ("policies", "  name: tuning-job-control-plane-node-guard", "  name: add-waypoint-seccomp\n---\napiVersion: policies.kyverno.io/v1\nkind: MutatingPolicy\nmetadata:\n  name: tuning-job-control-plane-node-guard"),
         ]
         caught = 0
         for key, old, new in mutations:

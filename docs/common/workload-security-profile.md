@@ -87,7 +87,7 @@ evidence: [<offline bundle-relative paths>]
 
 | Check | 실행/입력 | 통과 기준 |
 |---|---|---|
-| 선언 정적 검사 | GitOps namespace/Pod/RuntimeClass/ClusterPolicy YAML 및 profile record를 오프라인 bundle에 고정 | 모든 대상에 profile mapping; PSA level/version과 policy 예외가 파싱 가능; 없는 RuntimeClass 참조 없음 |
+| 선언 정적 검사 | GitOps namespace/Pod/RuntimeClass/Kyverno 정책(ValidatingPolicy 등) YAML 및 profile record를 오프라인 bundle에 고정 | 모든 대상에 profile mapping; PSA level/version과 policy 예외가 파싱 가능; 없는 RuntimeClass 참조 없음 |
 | PSA admission | 테스트 namespace에서 profile별 허용/위반 Pod를 API server에 제출 | 허용 케이스 통과, 위반 케이스는 지정 `enforce`에서 거부; audit/warn 결과는 각각 증거로 수집 |
 | Kyverno | `gitops/resources/kyverno-policies.yaml` 정책으로 정상 및 privileged/host namespace/port/예외 범위 사례 replay | Enforce 정책은 부적합 사례 거부; Audit 정책은 거부했다고 오판하지 않고 report 기록; namespace 제외가 영향 범위로 기록 |
 | RuntimeClass placement | 각 handler가 존재하는 node 집합과 RuntimeClass selector/overhead, workload requests 및 ResourceQuota 입력 비교 | 적어도 한 적격 node가 있고 overhead 반영 후 quota/placement 가능; 지원되지 않는 node는 배치되지 않음 |

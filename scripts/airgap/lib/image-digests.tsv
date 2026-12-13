@@ -54,10 +54,10 @@ docker.io/grafana/loki-canary:3.7.3	sha256:8073c4a5cb70191f4ebf5481704b3a665a92c
 docker.io/grafana/loki:3.7.3	sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/tempo:2.9.0	sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4	2026-09-28T12:06:18Z	crane digest
 docker.io/hashicorp/vault-k8s:1.7.2	sha256:ae3d307658b72a1cf35dab9bdf92c995d45cdc7183af0516857714b5bd0ba84d	2026-09-28T12:06:18Z	crane digest
-docker.io/istio/install-cni:1.31.5-distroless	sha256:07d2acdc8551e1e56b68c77fea32793096f85f2793894d11ca7809687712bef5	2026-12-13T10:59:12Z	crane digest
-docker.io/istio/pilot:1.31.5-distroless	sha256:b3d290737ee7ef8544996c1a6ff4af9bc5820e65e261bfbaa3ef22cda1e4caa9	2026-12-13T10:59:12Z	crane digest
-docker.io/istio/proxyv2:1.31.5-distroless	sha256:5c753ad862d8f1f8a22951c88d7a1056f87c824086cfb19fb41f200c713e1eb1	2026-12-13T10:59:12Z	crane digest
-docker.io/istio/ztunnel:1.31.5	sha256:706a9a638199d743f13c5d4916d657bb1d4e3f80f4708f82703af810bf15f974	2026-12-13T10:59:12Z	crane digest
+docker.io/istio/install-cni:1.32.1-distroless	sha256:ffe623c9d4742a4694fa248b03341f533ad9e038debe78e289213d1bcbe9cd3a	2026-12-13T11:17:33Z	crane digest
+docker.io/istio/pilot:1.32.1-distroless	sha256:15caa91e49ec980a1af89548969ca910463b4741a8877577eb4505e431dd03a5	2026-12-13T11:17:33Z	crane digest
+docker.io/istio/proxyv2:1.32.1-distroless	sha256:5976dcf69ffe7e8881d940e26ff9db8d7f293db1beb9a97ad29c64956a40ca67	2026-12-13T11:17:33Z	crane digest
+docker.io/istio/ztunnel:1.32.1	sha256:3198862415adf48452464d5516b6ca47cf0a7f6cbe3ea384d4b9367635ebcab8	2026-12-13T11:17:33Z	crane digest
 docker.io/kiwigrid/k8s-sidecar:2.8.1	sha256:abb55b2165c60e8f97e473862c7a3123df6f67d44f592949577c29b8fb2df9d6	2026-09-28T12:06:18Z	crane digest
 docker.io/kubernetesui/dashboard-api:1.14.0	sha256:96a702cfd3399d9eba23b3d37b09f798a4f51fcd8c8dfa8552c7829ade9c4aff	2026-09-28T12:06:18Z	crane digest
 docker.io/kubernetesui/dashboard-auth:1.4.0	sha256:53e9917898bf98ff2de91f7f9bdedd3545780eb3ac72158889ae031136e9eeff	2026-09-28T12:06:18Z	crane digest

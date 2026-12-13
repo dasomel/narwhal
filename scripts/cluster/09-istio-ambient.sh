@@ -7,7 +7,7 @@ source /home/vagrant/scripts/common/lib-charts.sh
 
 echo "=== Installing Istio Ambient Mesh ==="
 
-ISTIO_VERSION="${ISTIO_VERSION:-1.31.5}"
+ISTIO_VERSION="${ISTIO_VERSION:-1.32.1}"
 
 # Use local kubeconfig (bypasses VIP) to avoid disruption during master-2 join
 export KUBECONFIG=/home/vagrant/.kube/config-local
@@ -283,7 +283,7 @@ WAYPOINT_NAMESPACES=(
 echo "Deploying waypoint proxies for L7 telemetry..."
 for ns in "${WAYPOINT_NAMESPACES[@]}"; do
   if kubectl get namespace "${ns}" &>/dev/null; then
-    # D-CIS-E1-WAYPOINT-UID (CIS 5.7.3 KSV020/KSV021): istiod 1.31.5 files/waypoint.yaml
+    # D-CIS-E1-WAYPOINT-UID (CIS 5.7.3 KSV020/KSV021): istiod 1.32.1 files/waypoint.yaml
     # hardcodes 1337:1337 with no Helm value; use Istio Gateway parametersRef to patch
     # the generated waypoint Deployment to 10100:10100. Escape hatch: remove parametersRef.
     cat <<EOF | kubectl apply -f -

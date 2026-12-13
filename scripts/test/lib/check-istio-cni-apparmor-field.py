@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R435: istio-cni AppArmor Unconfined is an honest acceptance, not a hidden finding (D-ISTIO-CNI-APPARMOR-ACCEPT, KSV002).
 
-Chart cni 1.31.5 only toggles between the Unconfined annotation and a hardcoded securityContext.appArmorProfile
+Chart cni 1.32.1 only toggles between the Unconfined annotation and a hardcoded securityContext.appArmorProfile
 Unconfined field. Trivy KSV-0002 fires on the annotation and ignores the field, so flipping
 `cni.useAppArmorAnnotation: false` would make the finding vanish while the runtime profile stays Unconfined. This
 check keeps that toggle off, keeps the explanatory comments, and refuses any changelog claim that KSV002 was fixed

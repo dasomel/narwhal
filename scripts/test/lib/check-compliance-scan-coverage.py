@@ -143,14 +143,14 @@ EXPECTED_SYSTEM_IMAGES = (
     "quay.io/cilium/hubble-ui:v0.13.5",
     "quay.io/cilium/hubble-ui-backend:v0.13.5",
     "quay.io/cilium/operator-generic:v1.19.4",
-    "docker.io/istio/install-cni:1.31.5-distroless",
-    "docker.io/istio/pilot:1.31.5-distroless",
-    "docker.io/istio/ztunnel:1.31.5",
+    "docker.io/istio/install-cni:1.32.1-distroless",
+    "docker.io/istio/pilot:1.32.1-distroless",
+    "docker.io/istio/ztunnel:1.32.1",
 )
 
 MUST_NOT_EXCLUDE_IMAGES = (
     "registry.k8s.io/etcd:3.5.31-0",
-    "docker.io/istio/proxyv2:1.31.5-distroless",
+    "docker.io/istio/proxyv2:1.32.1-distroless",
     "ghcr.io/dasomel/narwhal-portal:1.1.43",
     "docker.io/alpine/k8s:1.31.4",
     "quay.io/cilium/tetragon:v1.0.0",

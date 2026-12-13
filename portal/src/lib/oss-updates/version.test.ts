@@ -149,7 +149,7 @@ describe("extractImageRef / normalizeImageRepo / repoMatches / normalizeTag", ()
     expect(repoMatches("quay.io/keycloak/keycloak:26.5.7", "keycloak/keycloak")).toBe(true)
     expect(repoMatches("quay.io/keycloak/keycloak-operator:26.5.7", "keycloak/keycloak")).toBe(false)
 
-    expect(repoMatches("docker.io/istio/pilot:1.31.5-distroless", "docker.io/istio/pilot")).toBe(true)
+    expect(repoMatches("docker.io/istio/pilot:1.32.1-distroless", "docker.io/istio/pilot")).toBe(true)
     expect(repoMatches("registry.istio.io/release/pilot:1.30.1-distroless", "docker.io/istio/pilot")).toBe(false)
   })
 })

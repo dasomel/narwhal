@@ -4,7 +4,7 @@
     "1.35": {
       "cilium": {"min": "1.19"},
       "csi-driver-nfs": {"min": "4.13"},
-      "istio": {"min": "1.29", "max": "1.31"}
+      "istio": {"min": "1.29", "max": "1.32"}
     },
     "1.34": {
       "cilium": {"min": "1.17"},
@@ -21,7 +21,7 @@
     "kubernetes": "1.35.7",
     "cilium": "1.19.4",
     "csi-driver-nfs": "4.13.2",
-    "istio": "1.31.5"
+    "istio": "1.32.1"
   },
   "supportPolicy": {
     "asOf": "2026-12-08",
@@ -58,29 +58,34 @@
       "istio": {
         "source": "https://istio.io/latest/docs/releases/supported-releases/",
         "checkedAt": "2026-12-08",
-        "policy": "Supported-releases table; the 1.30 EOL (16 Dec 2026) is marked Expected upstream; 1.31 gives only '~Mar 2027 (Expected)', so its date stays null.",
+        "policy": "Supported-releases table; the 1.30 EOL (16 Dec 2026) is marked Expected upstream; 1.31 and 1.32 give only '~Mar 2027 (Expected)' and '~Jun 2027 (Expected)', so their dates stay null.",
         "releases": {
           "1.27": {
             "status": "unsupported",
             "eol": "2026-04-07",
-            "recommendation": "upgrade-to:1.31"
+            "recommendation": "upgrade-to:1.32"
           },
           "1.28": {
             "status": "unsupported",
             "eol": "2026-07-01",
-            "recommendation": "upgrade-to:1.31"
+            "recommendation": "upgrade-to:1.32"
           },
           "1.29": {
             "status": "unsupported",
             "eol": "2026-10-15",
-            "recommendation": "upgrade-to:1.31"
+            "recommendation": "upgrade-to:1.32"
           },
           "1.30": {
             "status": "supported",
             "eol": "2026-12-16",
-            "recommendation": "upgrade-to:1.31"
+            "recommendation": "upgrade-to:1.32"
           },
           "1.31": {
+            "status": "supported",
+            "eol": null,
+            "recommendation": "upgrade-to:1.32"
+          },
+          "1.32": {
             "status": "supported",
             "eol": null,
             "recommendation": "stay"

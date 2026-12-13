@@ -38,9 +38,9 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Istio | v1.31.5 | Service mesh (ambient mode, zero sidecars). Upgrade order: istiod→istio-cni→ztunnel. XDS debug auth default-on |
-| ztunnel | v1.31.5 | Node proxy DaemonSet (HBONE mTLS) |
-| istio-cni | v1.31.5 | CNI node agent (ambient traffic redirect) |
+| Istio | v1.32.1 | Service mesh (ambient mode, zero sidecars). Upgrade order: istiod→istio-cni→ztunnel. XDS debug auth default-on |
+| ztunnel | v1.32.1 | Node proxy DaemonSet (HBONE mTLS) |
+| istio-cni | v1.32.1 | CNI node agent (ambient traffic redirect) |
 
 ## Storage
 

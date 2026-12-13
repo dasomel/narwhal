@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: harbor
-    targetRevision: 1.19.1
+    targetRevision: 1.20.0
     helm:
       valuesObject:
         expose:
@@ -42,7 +42,7 @@ spec:
             existingSecret: harbor-db-credentials
             coreDatabase: harbor
         # D-PSB-UID (2026-11-26): nginx/portal stay at UID 10000 (CIS 5.7.3 KSV020/KSV021 accepted upstream). Chart
-        # 1.19.1 hardcodes the pod runAsUser 10000 and its only knob, containerSecurityContext, is ONE value shared by
+        # 1.20.0 hardcodes the pod runAsUser 10000 and its only knob, containerSecurityContext, is ONE value shared by
         # core/jobservice/registry/redis, whose PVC data is owned by 10000/999: never set runAsUser/runAsGroup there (R410).
         persistence:
           enabled: true
@@ -58,8 +58,8 @@ spec:
           type: internal
           internal:
             image:
-              repository: ghcr.io/dasomel/goharbor/redis-photon
-              tag: v2.15.1
+              repository: docker.io/goharbor/valkey-photon
+              tag: v2.16.0
             resources:
               requests:
                 cpu: 50m
@@ -77,8 +77,8 @@ spec:
         core:
           existingSecret: harbor-shared-secrets
           image:
-            repository: ghcr.io/dasomel/goharbor/harbor-core
-            tag: v2.15.1
+            repository: docker.io/goharbor/harbor-core
+            tag: v2.16.0
           podLabels:
             istio.io/dataplane-mode: "none"
           # D-HARBOR-PROBES (2026-11-04): chart 1.19.1 defaults (timeoutSeconds 1, liveness/readiness
@@ -113,8 +113,8 @@ spec:
           podAnnotations:
             backup.velero.io/backup-volumes-excludes: job-logs
           image:
-            repository: ghcr.io/dasomel/goharbor/harbor-jobservice
-            tag: v2.15.1
+            repository: docker.io/goharbor/harbor-jobservice
+            tag: v2.16.0
           resources:
             requests:
               cpu: 50m
@@ -124,8 +124,8 @@ spec:
         registry:
           registry:
             image:
-              repository: ghcr.io/dasomel/goharbor/registry-photon
-              tag: v2.15.1
+              repository: docker.io/goharbor/registry-photon
+              tag: v2.16.0
             # D-HARBOR-PROBES: same starvation as harbor-core (registry probes failed at the same
             # time on the same node; NFS 8MB fsync writes measured 3-15ms, so storage is not the cause).
             livenessProbe:
@@ -142,8 +142,8 @@ spec:
                 memory: 512Mi
           controller:
             image:
-              repository: ghcr.io/dasomel/goharbor/harbor-registryctl
-              tag: v2.15.1
+              repository: docker.io/goharbor/harbor-registryctl
+              tag: v2.16.0
             livenessProbe:
               timeoutSeconds: 5
               failureThreshold: 6
@@ -158,8 +158,8 @@ spec:
                 memory: 256Mi
         portal:
           image:
-            repository: ghcr.io/dasomel/goharbor/harbor-portal
-            tag: v2.15.1
+            repository: docker.io/goharbor/harbor-portal
+            tag: v2.16.0
           podLabels:
             istio.io/dataplane-mode: "none"
           resources:
@@ -171,8 +171,8 @@ spec:
               memory: 64Mi
         nginx:
           image:
-            repository: ghcr.io/dasomel/goharbor/nginx-photon
-            tag: v2.15.1
+            repository: docker.io/goharbor/nginx-photon
+            tag: v2.16.0
           podLabels:
             istio.io/dataplane-mode: "none"
           resources:
@@ -182,18 +182,12 @@ spec:
             limits:
               cpu: 200m
               memory: 128Mi
-        # Metrics/exporter kept OFF: harbor-exporter has NO clean multi-arch v2.15.x tag in
-        # ghcr.io/dasomel/goharbor (only :latest + :v2.15.0-build.NN). :latest is the stale-amd64
-        # trap that crashlooped every harbor pod on arm64 (exec format error) — see
-        # docs/common/lessons-log.md 2026-07-07. Disabling metrics means the exporter Deployment is never
-        # created, so the arch issue can't bite. The override below is pinned to the newest
-        # arm64 build purely for hygiene (not pulled while metrics.enabled=false).
+        # Metrics/exporter kept OFF (unchanged since 2026-07): no ServiceMonitor consumes it. Since v2.16.0 the
+        # official docker.io/goharbor images are multi-arch (amd64+arm64), so the ghcr.io/dasomel/goharbor ARM64 rebuild
+        # and the exporter override that only existed for it are gone; the chart default would be
+        # docker.io/goharbor/harbor-exporter:v2.16.0 if metrics are ever enabled.
         metrics:
           enabled: false
-        exporter:
-          image:
-            repository: ghcr.io/dasomel/goharbor/harbor-exporter
-            tag: v2.15.0-build.32
   destination:
     server: https://kubernetes.default.svc
     namespace: devtools

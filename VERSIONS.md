@@ -113,7 +113,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Harbor | v2.15.1 (chart 1.19.1) — pinned by immutable tag since 2026-07-07 (an earlier `:latest`-tracking policy caused a stale-layer ARM64 exec-format bug on a pre-baked Vagrant box; see lessons-log) | Container registry (ARM64: ghcr.io/dasomel/goharbor, multi-arch amd64+arm64). `gitops/charts/narwhal-apps/templates/harbor.yaml` and `scripts/airgap/lib/image-digests.tsv` both pin the 6 versioned components (core, jobservice, registry-photon, registryctl, portal, nginx-photon) to `v2.15.1`; redis-photon has no v2.15.2 (stays v2.15.1) and harbor-exporter has no clean multi-arch v2.15.x tag, so it stays disabled rather than pinned to `:latest` |
+| Harbor | v2.16.0 (chart 1.20.0) — official multi-arch images `docker.io/goharbor/*` pinned by immutable tag since 2026-12-14 (from 2026-07-07 until v2.15.1 the custom `ghcr.io/dasomel/goharbor` ARM64 rebuild was pinned the same way; see lessons-log) | Container registry. v2.16.0 is the first Harbor release that publishes amd64+arm64 for every image (upstream "Full Multi-Architecture Enablement", goharbor/harbor#22311), so the ARM64 rebuild is retired and `gitops/charts/narwhal-apps/templates/harbor.yaml`, `scripts/cluster/08-5-registry.sh` and `scripts/airgap/lib/image-digests.tsv` pin the 7 components (core, jobservice, registry-photon, registryctl, portal, nginx-photon, valkey-photon) to `docker.io/goharbor/*:v2.16.0`. The internal cache image changed from `redis-photon` to `valkey-photon` (chart 1.20.0 default; harbor-helm#2367, the image still ships `redis-server` and `redis-cli`, data PVC unchanged). harbor-exporter stays disabled (`metrics.enabled=false`). The chart 1.20.0 integration CI matrix lists Kubernetes v1.37.0, v1.36.4 and v1.35.8 (harbor-helm `.github/workflows/integration.yaml` at v1.20.0); Narwhal itself has not run 1.36/1.37, so those stay untested here. v2.15.5 (2026-11-12) exists upstream but its official images are amd64 only, so 2.16.0 is the first official line usable on arm64 |
 | skopeo (trivy-db-refresh) | v1.22.2 | `quay.io/skopeo/stable:v1.22.2` (tag + index digest) in `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and coreutils present (layers listed 2026-11-08). v1.22.2 is from 2026-09-18; v1.22.3 (2026-11-04) was still inside the 7-day cooling window |
 
 ## IDP Portal
@@ -172,6 +172,8 @@ exposed via an external route (would require exposing the Admin API, a separate 
 tradeoff) — access locally via `kubectl port-forward svc/apisix-admin 9180:9180` if ever needed.
 Routes are managed via GitOps `ApisixRoute`/`ApisixUpstream` CRDs, so `kubectl get apisixroute -A`
 covers day-to-day inspection without a UI.
+
+**Superseded (2026-12-14):** Harbor v2.16.0 (chart 1.20.0) replaced the `ghcr.io/dasomel/goharbor` rebuild with the official multi-arch `docker.io/goharbor/*` images; the paragraphs below are kept as historical record of the rebuild policy.
 
 Harbor bumped to chart 1.19.1 2026-07-05 — verified via `docker manifest inspect` that all 8
 `ghcr.io/dasomel/goharbor/*:latest` component images now carry both amd64 and arm64 manifests

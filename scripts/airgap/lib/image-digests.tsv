@@ -48,6 +48,13 @@ docker.io/alpine/k8s:1.31.4	sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45
 docker.io/aquasec/kube-bench:v0.16.0	sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679	2026-11-24T11:51:59Z	crane digest
 docker.io/falcosecurity/falco:0.45.1	sha256:69e957f91b3a6beb5c82e2afae33ec3e4479dab2d4421475d288d0cd113cedf6	2026-10-27T15:36:48Z	crane digest
 docker.io/falcosecurity/falcosidekick:2.35.0	sha256:216ddb75229dcbf78cf57b1cf2140bd1b9092fcd72e4fd20b4d3057395d6765b	2026-10-27T16:49:49Z	crane digest
+docker.io/goharbor/harbor-core:v2.16.0	sha256:0cf4b2269955cb88b0617518573426383705cc9ed54af2801a0a26afc95a3a71	2026-12-13T17:43:04Z	crane digest
+docker.io/goharbor/harbor-jobservice:v2.16.0	sha256:72f2ea2daf9f4279be54775090d2dcb6834e111ac635df8f6a88d13536785f60	2026-12-13T17:43:04Z	crane digest
+docker.io/goharbor/harbor-portal:v2.16.0	sha256:58f6b3f0e2a1ba17c1305e76a817421647fba10671030b8b5aa1cf7819d5eecd	2026-12-13T17:43:04Z	crane digest
+docker.io/goharbor/harbor-registryctl:v2.16.0	sha256:6763c946ced0434b3c98f051003a25ed38724c8187a46a3917e1ded6826d3c12	2026-12-13T17:43:04Z	crane digest
+docker.io/goharbor/nginx-photon:v2.16.0	sha256:fab6398dc28d952572f3dcc3feceec69a7e6c9d8282bee8a0f27302d7127d289	2026-12-13T17:43:04Z	crane digest
+docker.io/goharbor/registry-photon:v2.16.0	sha256:e345b0283d520a567c2fdaf91497d8928e0453f2880c14541e13330e6ba16c9a	2026-12-13T17:43:04Z	crane digest
+docker.io/goharbor/valkey-photon:v2.16.0	sha256:33fcd8ecfc10d44c9037f4398adf9f79cee22c6053f03e71abac227037f2f4a5	2026-12-13T17:43:04Z	crane digest
 docker.io/grafana/alloy:v1.17.0	sha256:41c41849989b7e054ccbadc17938ee1e5592fe26bfbc56ef3ffc109c0b0b2739	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/grafana:13.0.2	sha256:5dad0df181cb644a14e13617b913b261a54f7d4fd4510721dba420929f35bea2	2026-09-28T12:06:18Z	crane digest
 docker.io/grafana/loki-canary:3.7.3	sha256:8073c4a5cb70191f4ebf5481704b3a665a92c764de3f03e7f42578aa3b8c2e6a	2026-09-28T12:06:18Z	crane digest
@@ -76,13 +83,6 @@ ghcr.io/chaos-mesh/chaos-mesh:v2.8.3	sha256:bdb31f3121a2979361c2a12cfb2a7845b7e6
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0	sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e	2026-12-13T13:58:38Z	crane digest
 ghcr.io/cloudnative-pg/pgbouncer:1.26.1	sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b	2026-12-13T13:47:54Z	crane digest
 ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie	sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28	2026-12-13T14:07:10Z	manifest-pin
-ghcr.io/dasomel/goharbor/harbor-core:v2.15.1	sha256:6ebd8d5414882f6ed124e660ab254da0ee8a925bf54a8f21ae8c609ed11867ad	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dasomel/goharbor/harbor-jobservice:v2.15.1	sha256:168e2f6d4446c804096d478348f2fc80c78b93c4d0e575a8c6e8bdfaf62fd9f9	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dasomel/goharbor/harbor-portal:v2.15.1	sha256:afff28bf9cc371eea270fcb79df283e90fab93a2d31c67fa9505da88abfec20f	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dasomel/goharbor/harbor-registryctl:v2.15.1	sha256:1fdf3a1de4b1683da05aa63d4e6f4a5b57bebed522add76d146ecabc0e6039f6	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dasomel/goharbor/nginx-photon:v2.15.1	sha256:1060a7ef51152c061415cde866c9657f1f74e758d374b08bc9871735096eb7ef	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dasomel/goharbor/redis-photon:v2.15.1	sha256:4e9f77d2c5c0e6f8ae70acc45f8db7c719710333952ffcaecf6883de4fbb0e25	2026-09-28T12:06:18Z	crane digest
-ghcr.io/dasomel/goharbor/registry-photon:v2.15.1	sha256:baedda128bb9e7eb9df72fa904e4d17d162004b0a2bb12090c682161b4d7e348	2026-09-28T12:06:18Z	crane digest
 ghcr.io/dasomel/narwhal-portal:1.1.43	sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8	2026-12-06T05:06:28Z	crane digest
 ghcr.io/dasomel/nfs-quota-agent:v0.5.0	sha256:090901b68cfe6842816783eefd29f19397151c27a12292b262571ade4a6d34de	2026-09-28T12:06:18Z	crane digest
 ghcr.io/dexidp/dex:v2.46.0	sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777	2026-12-13T12:17:21Z	crane digest

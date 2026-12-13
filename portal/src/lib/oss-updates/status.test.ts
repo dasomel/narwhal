@@ -126,7 +126,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.10.1"]]),
     wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:1.26.2-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:1.26.2-rootless"]]),
     wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.6.6"]]),
-    wl("devtools", "harbor-core", [["core", "ghcr.io/dasomel/goharbor/harbor-core:v2.15.1"]]),
+    wl("devtools", "harbor-core", [["core", "docker.io/goharbor/harbor-core:v2.16.0"]]),
     wl("devtools", "headlamp", [["headlamp", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]], [["ca-bundle", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]]),
   ]
   const replicasets: OssReplicaSetItem[] = deployments.map((d) => rs(d.namespace, `${d.name}-rs`, d.name, d.uid))
@@ -214,7 +214,7 @@ function liveArgoApps() {
     ["velero", "12.0.3"],
     ["loki", "18.4.0"],
     ["tempo", "2.2.3"],
-    ["harbor", "1.19.1"],
+    ["harbor", "1.20.0"],
     ["headlamp", "0.46.0"],
   ].map(([name, targetRevision]) => ({ metadata: { name }, spec: { source: { targetRevision } } }))
 }
@@ -242,7 +242,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/grafana/tempo:2.9.0", 2, 63, "monitoring"),
     vuln("docker.gitea.com/gitea:1.26.2-rootless", 6, 99, "devtools"),
     vuln("quay.io/argoproj/argocd:v3.6.6", 5, 183, "devtools"),
-    vuln("ghcr.io/dasomel/goharbor/harbor-core:v2.15.1", 7, 94, "devtools"),
+    vuln("docker.io/goharbor/harbor-core:v2.16.0", 7, 94, "devtools"),
     vuln("ghcr.io/headlamp-k8s/headlamp:v0.46.0", 0, 11, "devtools"),
   ]
 }

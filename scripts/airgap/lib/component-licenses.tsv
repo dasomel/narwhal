@@ -38,6 +38,13 @@ docker.io/alpine/git	alpinelinux/docker-alpine	MIT
 docker.io/alpine/k8s	alpinelinux/docker-alpine	MIT	
 docker.io/falcosecurity/falco	falcosecurity/falco	Apache-2.0	
 docker.io/falcosecurity/falcosidekick	falcosecurity/falcosidekick	Apache-2.0	
+docker.io/goharbor/harbor-core	goharbor/harbor	Apache-2.0	
+docker.io/goharbor/harbor-jobservice	goharbor/harbor	Apache-2.0	
+docker.io/goharbor/harbor-portal	goharbor/harbor	Apache-2.0	
+docker.io/goharbor/harbor-registryctl	goharbor/harbor	Apache-2.0	
+docker.io/goharbor/nginx-photon	goharbor/harbor	Apache-2.0	
+docker.io/goharbor/registry-photon	goharbor/harbor	Apache-2.0	
+docker.io/goharbor/valkey-photon	goharbor/harbor	Apache-2.0	Image built from goharbor/harbor (Apache-2.0, read via gh api 2026-12-14); the Valkey server it packages is valkey-io/valkey, BSD-3-Clause (gh api 2026-12-14)
 docker.io/grafana/alloy	grafana/alloy	Apache-2.0	
 docker.io/grafana/grafana	grafana/grafana	AGPL-3.0	
 docker.io/grafana/loki	grafana/loki	AGPL-3.0	
@@ -65,13 +72,6 @@ ghcr.io/chaos-mesh/chaos-mesh	chaos-mesh/chaos-mesh	Apache-2.0
 ghcr.io/cloudnative-pg/cloudnative-pg	cloudnative-pg/cloudnative-pg	Apache-2.0	
 ghcr.io/cloudnative-pg/pgbouncer	cloudnative-pg/pgbouncer-containers	Apache-2.0	
 ghcr.io/cloudnative-pg/postgresql	cloudnative-pg/postgres-containers	Apache-2.0	
-ghcr.io/dasomel/goharbor/harbor-core	goharbor/harbor	Apache-2.0	
-ghcr.io/dasomel/goharbor/harbor-jobservice	goharbor/harbor	Apache-2.0	
-ghcr.io/dasomel/goharbor/harbor-portal	goharbor/harbor	Apache-2.0	
-ghcr.io/dasomel/goharbor/harbor-registryctl	goharbor/harbor	Apache-2.0	
-ghcr.io/dasomel/goharbor/nginx-photon	goharbor/harbor	Apache-2.0	
-ghcr.io/dasomel/goharbor/redis-photon	goharbor/harbor	Apache-2.0	
-ghcr.io/dasomel/goharbor/registry-photon	goharbor/harbor	Apache-2.0	
 ghcr.io/dasomel/narwhal-portal	dasomel/narwhal-portal	Apache-2.0	this project's portal
 ghcr.io/dasomel/nfs-quota-agent	dasomel/narwhal	Apache-2.0	
 ghcr.io/dexidp/dex	dexidp/dex	Apache-2.0	

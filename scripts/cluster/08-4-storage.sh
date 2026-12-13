@@ -335,7 +335,7 @@ global:
   tlsDisable: false
 server:
   image:
-    tag: "2.5.4"
+    tag: "2.7.3"
   extraLabels:
     istio.io/dataplane-mode: none
   extraEnvironmentVars:
@@ -406,7 +406,7 @@ server:
   updateStrategyType: OnDelete
   # D-BAO-HUP: same-container hash watcher; no shared PID namespace or extra image.
   # Cost: one hash/30s; escape hatch: remove extraArgs and HUP the server manually.
-  # Fold to one line: chart 0.28.3 interpolates extraArgs without indenting newlines.
+  # Fold to one line: chart 0.30.8 interpolates extraArgs without indenting newlines.
   # Wait only for the original entrypoint: watcher failure must not stop the server.
   extraArgs: >-
     & bao_server_pid=$!; (
@@ -469,7 +469,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace storage \
     --create-namespace \
-    --version 0.28.3 \
+    --version 0.30.8 \
     -f /tmp/openbao-values.yaml; then
     OPENBAO_OK=true; break
   fi

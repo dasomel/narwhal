@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: openbao
-    targetRevision: 0.28.3
+    targetRevision: 0.30.8
     helm:
       valuesObject:
         global:
@@ -23,7 +23,7 @@ spec:
           tlsDisable: false
         server:
           image:
-            tag: "2.5.4"
+            tag: "2.7.3"
           # D-pvb-exclude (#431): exclude the volume from Velero fs-backup. NFS root_squash maps kopia (uid 0) to
           # nobody, which cannot read owner-only files, so the PodVolumeBackup is Canceled and leaves the whole Backup
           # InProgress, queueing every later schedule. This volume is NOT protected by Velero; see CHANGELOG.
@@ -112,7 +112,7 @@ spec:
           updateStrategyType: OnDelete
           # D-BAO-HUP: same-container hash watcher; no shared PID namespace or extra image.
           # Cost: one hash/30s; escape hatch: remove extraArgs and HUP the server manually.
-          # Fold to one line: chart 0.28.3 interpolates extraArgs without indenting newlines.
+          # Fold to one line: chart 0.30.8 interpolates extraArgs without indenting newlines.
           # Wait only for the original entrypoint: watcher failure must not stop the server.
           extraArgs: >-
             & bao_server_pid=$!; (

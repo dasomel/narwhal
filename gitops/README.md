@@ -158,9 +158,9 @@ Log aggregation backend, running in `Monolithic` deployment mode with S3-compati
 #### Tempo
 | Chart | Version | Namespace |
 |---|---|---|
-| `tempo` (grafana-community) | `2.2.3` (app pinned to `2.9.0`) | `monitoring` |
+| `tempo` (grafana-community) | `3.2.2` (app image `3.1.2`) | `monitoring` |
 
-Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket family. The container image tag is explicitly pinned to `2.9.0` (overriding the chart's default `2.10.7`) because newer Tempo builds dropped vParquet2 block-encoding support that the SeaweedFS `tempo` bucket may still contain.
+Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket family. Tempo 3.x cannot read vParquet2 blocks and has no migration for them, so a cluster that already holds Tempo data must pass `scripts/verify/tempo-block-version-audit.py` before the pin reaches it (`docs/runbooks/tempo-3-upgrade.md`).
 
 #### k8s-monitoring (Grafana Alloy)
 | Chart | Version | Namespace |

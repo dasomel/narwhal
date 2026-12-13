@@ -40,7 +40,7 @@ docker.io/grafana/alloy:v1.17.0
 docker.io/grafana/grafana:13.0.2
 docker.io/grafana/loki-canary:3.7.11
 docker.io/grafana/loki:3.7.11
-docker.io/grafana/tempo:2.9.0
+docker.io/grafana/tempo:3.1.2
 docker.io/hashicorp/vault-k8s:1.7.6
 docker.io/istio/install-cni:1.32.1-distroless
 docker.io/istio/pilot:1.32.1-distroless

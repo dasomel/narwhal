@@ -179,7 +179,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "tempo@2.2.3",
+      "artifact": "tempo@3.2.2",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

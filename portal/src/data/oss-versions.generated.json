@@ -244,8 +244,8 @@
     {
       "component": "Tempo",
       "section": "Observability",
-      "version": "2.9.0",
-      "chartVersion": "2.2.3"
+      "version": "3.1.2",
+      "chartVersion": "3.2.2"
     },
     {
       "component": "Gitea",

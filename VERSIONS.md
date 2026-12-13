@@ -100,7 +100,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Grafana | 12.x (bundled with prometheus-stack) | Visualization / Dashboard (major bump — review dashboards/auth) |
 | Loki | v3.7.11 (chart 22.0.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
 | Grafana Alloy (k8s-monitoring) | chart 4.2.0 / alloy-operator 0.5.11 / Alloy app v1.17.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
-| Tempo | v2.9.0 (chart 2.2.3, grafana-community) | Distributed tracing. Chart source moved; app version pinned at 2.9.0 pending a live vParquet2 block audit before allowing the chart's default 2.10.7 |
+| Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 
 ## Git / GitOps
 
@@ -216,6 +216,13 @@ headless-Service labels (19), drop the MinIO subchart and make the values schema
 top-level keys (20), flip `rollout_operator` webhook `failurePolicy` (21, not used here) and trim
 gateway routes (22, gateway disabled here); none touch the Narwhal values, and `helm template`
 old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar image (2.8.1 -> 2.14.3).
+
+2026-12-14: Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2, crossing 2.10 and 3.0/3.1). Values migrated:
+`tempo.tag` 3.1.2 (explicit), `tempo.memBallastSizeMbs` removed (flag dropped in 3.0, GOMEMLIMIT kept);
+the chart now renders `backend_scheduler`/`backend_worker` (24h retention, same as before) instead of
+`compactor`/`ingester`, and adds `Service/tempo-headless`. Tempo 2.10+ cannot read vParquet2 and 3.x has no
+migration: the audit and rollout are in docs/runbooks/tempo-3-upgrade.md. 3.1 writes vParquet5 (2.9 cannot read
+it), so rollback after the switch loses what 3.x wrote.
 
 ## Version Update Policy
 

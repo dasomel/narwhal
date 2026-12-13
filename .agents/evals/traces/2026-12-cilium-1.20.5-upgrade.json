@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cilium-1-20-5-upgrade-20261213",
+  "task": "Upgrade Cilium 1.19.4 -> 1.20.5 (VERSIONS.md, airgap images/digests/checksums, CNI install and hardening scripts, compatibility matrix, portal catalog data) as part of bringing every Narwhal OSS component to its latest version (PR #1022).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cilium-1.20.5-upgrade.json",
+      "VERSIONS.md",
+      "scripts/airgap/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Version bump of Cilium to 1.20.5 and Cilium CLI to v0.20.3 across VERSIONS.md, airgap image/digest/checksum tables, the CNI install script, the Cilium hardening reconcile script, compatibility matrix docs and the portal OSS catalog data. Left untouched: other components, the MEDIUM guard review finding (tracked separately), and the untracked research/evidence/2026-12.jsonl."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "After the bump, the portal oss-updates unit tests 'reproduces all live facts truthfully: no false drift, real running versions, sibling CVEs, explicit reasons' and 'never produces drift from sibling/init images even when sibling tag differs wildly' failed: the fixture still modelled a running Cilium 1.19.4 against a 1.20.5 target, so the status correctly reported drift."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Updated the portal status.test.ts fixture so the running cilium agent and operator images are 1.20.5, matching the new target. Assertions were not weakened. Also dropped the stale '(0.19.3 has no binaries - skip)' remark next to Cilium CLI v0.20.3 in VERSIONS.md."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Live trial on the local single-node cluster (k8s v1.35.7, 2026-12-13), portal unit suite and full static regression suite.",
+      "evidence": [
+        "runtime:cilium-preflight chart became Ready, then was deleted; helm upgrade --version 1.20.5 -f live-values --set upgradeCompatibility=1.19 --wait rolled out in 40 s (helm rev 8; rollback: helm rollback cilium 7)",
+        "runtime:cilium-dbg reported 1.20.5 OK, KubeProxyReplacement True, 469/469 controllers, health 1/1; all apps Synced/Healthy, 0 bad pods, test-sso.sh PASS, verify-cluster 126/127 (the one FAIL is the pre-existing #1018 kcadm config on a read-only rootfs)",
+        "test:make test -> 586 passed, 0 failed on a6ef712e",
+        "test:cd portal && pnpm test -> 239 files, 4199 passed, 1 todo; pnpm typecheck rc 0 (after the fixture fix)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Cilium 1.20.5 upgrade verified on the local single-node cluster and by the static and portal suites. Not verified: multi-node or HA topologies, the Kakao cloud cluster, and the airgap bundle build with the new binaries and image digests. The portal pin to a release containing the new catalog data is separate."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the lane scope for the local single-node cluster."
+    }
+  ]
+}

@@ -1074,22 +1074,52 @@ if should_run "keycloak"; then
   # client would issue to admin, without a login. kcadm runs inside the pod, so
   # this works from a workstation too.
   if ! ${QUICK_MODE}; then
-    # D-KC-ADMIN-573: permanent admin when 11-1 has created it, else the bootstrap admin.
-    KC_ADMIN_SECRET=keycloak-initial-admin
-    kubectl get secret keycloak-admin -n iam >/dev/null 2>&1 && KC_ADMIN_SECRET=keycloak-admin
+    # D-1018-KC-SECRET (hardening, NOT the cause of #1018; see D-1018-KCADM-CONFIG below). D-KC-ADMIN-573:
+    # permanent admin (iam/keycloak-admin) once 11-1 has created it, else the
+    # bootstrap admin. Same shape as lib.sh keycloak_admin_secret (this script runs on a workstation and cannot
+    # source it), including its fail-closed rule: a kubectl error that is not NotFound must not silently fall
+    # back to the retired temp-admin (invalid_grant), it is reported as a FAIL naming the cause.
+    kc_admin_secret() {
+      local err
+      if err=$(kubectl get secret keycloak-admin -n iam -o name 2>&1 >/dev/null); then
+        echo keycloak-admin
+      else
+        case "${err}" in
+          *"Error from server (NotFound)"*) echo keycloak-initial-admin ;;
+          *) return 1 ;;
+        esac
+      fi
+    }
+    KC_ADMIN_SECRET=""
+    KC_ADMIN_SECRET=$(kc_admin_secret) || KC_ADMIN_SECRET=""
     KC_ADMIN_USER=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.username}' 2>/dev/null | base64 -d || echo "")
     KC_ADMIN_PASS=$(kubectl get secret "${KC_ADMIN_SECRET}" -n iam -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || echo "")
-    kcadm() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" 2>/dev/null; }
+    # D-1018-KCADM-CONFIG (#1018): the pod root filesystem is read-only, so kcadm's default session file
+    # (HOME/.keycloak/kcadm.config, /opt/keycloak/.keycloak) cannot be created from a bare `kubectl exec`
+    # ("Failed to create config file", rc=1). Every call carries --config under /tmp (a writable emptyDir),
+    # one path per run (host pid + RANDOM) so concurrent runs cannot clobber each other; removed at the end.
+    KC_CFG="/tmp/kcadm-verify-$$-${RANDOM}.config"
+    kcadm() { kubectl exec -n iam keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh "$@" --config "${KC_CFG}" 2>/dev/null; }
     # D-KC-ADMIN-ARGV (#1005): the password goes over stdin into KC_CLI_PASSWORD, never onto an argv (this
     # script runs on a workstation, so it cannot source lib.sh kc_exec_pw; same form).
     kcadm_login() {
       [ -n "${KC_ADMIN_PASS}" ] || return 1
       printf '%s\n' "${KC_ADMIN_PASS}" | kubectl exec -i -n iam keycloak-0 -c keycloak -- \
-        sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@" 2>/dev/null
+        sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@" --config "${KC_CFG}" 2>/dev/null
     }
+    # Best-effort removal of the per-run config in the pod; also runs on an interrupt/exit through the EXIT handler,
+    # chained onto any handler already set (none today; the previous one is restored after the block).
+    kc_cfg_cleanup() { kubectl exec -n iam keycloak-0 -c keycloak -- rm -f "${KC_CFG}" >/dev/null 2>&1 || true; }
+    kc_prev_exit_cmd() { eval "set -- $(trap -p EXIT)"; printf '%s' "${3-}"; }
+    KC_PREV_EXIT_TRAP=$(trap -p EXIT)
+    KC_PREV_EXIT_CMD=$(kc_prev_exit_cmd)
+    # shellcheck disable=SC2064  # expanded now on purpose: the previous handler's text is fixed at this point
+    trap "kc_cfg_cleanup; ${KC_PREV_EXIT_CMD}" EXIT
     first_id() { python3 -c 'import sys,json; d=json.load(sys.stdin); print(d[0]["id"] if d else "")' 2>/dev/null || echo ""; }
     GROUPS_CLAIM=""
-    if [ -n "${KC_ADMIN_PASS}" ] && kcadm_login config credentials --server http://localhost:8080 \
+    KC_PW_STATE=empty
+    [ -z "${KC_ADMIN_PASS}" ] || KC_PW_STATE="read"
+    if [ -n "${KC_ADMIN_SECRET}" ] && [ -n "${KC_ADMIN_PASS}" ] && kcadm_login config credentials --server http://localhost:8080 \
          --realm master --user "${KC_ADMIN_USER}" >/dev/null; then
       K8S_CLIENT_UUID=$(kcadm get clients -r narwhal -q clientId=kubernetes --fields id | first_id)
       KC_ADMIN_UID=$(kcadm get users -r narwhal -q username=admin -q exact=true --fields id | first_id)
@@ -1106,8 +1136,12 @@ if should_run "keycloak"; then
         fail "OIDC groups claim: kubernetes client or admin user missing in realm 'narwhal'"
       fi
     else
-      fail "OIDC groups claim: Keycloak admin CLI login failed"
+      # KC_PW_STATE is only ever the literal "read" or "empty": the password value is never expanded into a message.
+      fail "OIDC groups claim: Keycloak admin CLI login failed (admin secret iam/${KC_ADMIN_SECRET:-<undetermined: kubectl error>}, password ${KC_PW_STATE})"
     fi
+    # Normal path: remove the config now and put the previous EXIT handler back (the interrupt path is the handler).
+    kc_cfg_cleanup
+    if [ -n "${KC_PREV_EXIT_TRAP}" ]; then eval "${KC_PREV_EXIT_TRAP}"; else trap - EXIT; fi
   fi
 
   # RBAC ClusterRoleBindings for OIDC groups

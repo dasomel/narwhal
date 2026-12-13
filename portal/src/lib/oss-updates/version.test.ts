@@ -151,6 +151,7 @@ describe("extractImageRef / normalizeImageRepo / repoMatches / normalizeTag", ()
 
     expect(repoMatches("docker.io/istio/pilot:1.32.1-distroless", "docker.io/istio/pilot")).toBe(true)
     expect(repoMatches("registry.istio.io/release/pilot:1.30.1-distroless", "docker.io/istio/pilot")).toBe(false)
+    expect(repoMatches("quay.io/istio/pilot:1.32.1-distroless", "docker.io/istio/pilot")).toBe(false)
   })
 })
 

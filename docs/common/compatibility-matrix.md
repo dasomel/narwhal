@@ -130,7 +130,7 @@ Caveats per source:
 - Cilium: the 3 most recent minors (1.18/1.19/1.20) are maintained and anything older is considered EOL. The date column of the README table is the release date, not EOL. 1.16/1.17 are `unsupported` by policy, but no EOL date is published.
 - csi-driver-nfs: the README has no support policy or EOL (the compatibility table states only Kubernetes `1.21+` and GA status). Hence `unknown` / `no-upstream-policy`.
 
-The Istio pin moved from 1.31 to `1.32.1` on 2026-12-13 (supportedRows Kubernetes 1.35 Istio `max` raised to 1.32; upstream lists Kubernetes 1.33-1.37 as supported by 1.32). The 1.30 EOL (2026-12-16, Expected) is therefore no longer a pin warning. Kubernetes 1.35 enters maintenance on 2026-12-28; after that date (`--now`), if the status is still `supported`, the validator emits `WARN` (rc 0). All of the warnings above emit only `WARN`.
+The Istio pin moved to `1.32.1` on 2026-12-13 (supportedRows Kubernetes 1.35 Istio `max` raised to 1.32; upstream lists Kubernetes 1.33-1.37 as supported by 1.32). The 1.30 EOL (2026-12-16, Expected) is therefore no longer a pin warning. Kubernetes 1.35 enters maintenance on 2026-12-28; after that date (`--now`), if the status is still `supported`, the validator emits `WARN` (rc 0). All of the warnings above emit only `WARN`.
 
 The EOL/EOS of the remaining OSS, Ubuntu, containerd, Portal/Next.js and add-ons is not in this table and is `unknown`.
 

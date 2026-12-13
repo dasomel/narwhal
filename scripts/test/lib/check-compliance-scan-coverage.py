@@ -740,7 +740,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("broad cilium/* wildcard in excludeImages", "trivy", "quay.io/cilium/cilium:*,quay.io/cilium/cilium-envoy:*,quay.io/cilium/hubble-relay:*,quay.io/cilium/hubble-ui:*,quay.io/cilium/hubble-ui-backend:*,quay.io/cilium/operator-generic:*", "quay.io/cilium/*"),
     ("broad sig-storage/* wildcard in excludeImages", "trivy", "registry.k8s.io/sig-storage/csi-node-driver-registrar:*,registry.k8s.io/sig-storage/csi-provisioner:*,registry.k8s.io/sig-storage/csi-resizer:*,registry.k8s.io/sig-storage/csi-snapshotter:*,registry.k8s.io/sig-storage/livenessprobe:*,registry.k8s.io/sig-storage/nfsplugin:*", "registry.k8s.io/sig-storage/*"),
     ("exclude shared registry.k8s.io/etcd repo", "trivy", "registry.k8s.io/kube-scheduler:*", "registry.k8s.io/kube-scheduler:*,registry.k8s.io/etcd:*"),
-    ("over-broad istio excludeImages matching proxyv2", "trivy", "docker.io/istio/install-cni:*,docker.io/istio/pilot:*,docker.io/istio/ztunnel:*", "docker.io/istio/*"),
+    ("over-broad istio excludeImages matching proxyv2", "trivy", "docker.io/istio/pilot:*,docker.io/istio/ztunnel:*", "docker.io/istio/*"),
     ("drop live system image from excludeImages", "trivy", "registry.k8s.io/kube-apiserver:*", "registry.k8s.io/unused:*"),
     ("drop ghost-pod-reaper skip label", "trivy", ",narwhal.dasomel.io/skip-ephemeral-job-scan", ""),
     ("drop RoleBinding from supportedConfigAuditKinds", "trivy", "Role,ClusterRole,RoleBinding,ClusterRoleBinding,NetworkPolicy", "Role,ClusterRole,ClusterRoleBinding,NetworkPolicy"),

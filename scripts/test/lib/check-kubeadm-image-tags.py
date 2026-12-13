@@ -209,7 +209,7 @@ def mutation_verify(root, files):
     case("generator ignores the minor", one(GENERATOR, '-v minor="${K8S_VER%.*}"', '-v minor="1.35"'), "must read lib/kubeadm-images.tsv")
     case("generator K8S_VER fallback reintroduced", one(GENERATOR, "/\\1/' || true)", "/\\1/' || echo \"1.35.4\")"), "must not default K8S_VER")
     case("patch version leaves the K8S_VERSION minor", one(VAGRANT, 'K8S_PATCH_VERSION = "1.35.7"', 'K8S_PATCH_VERSION = "1.36.0"'), "is not in K8S_VERSION")
-    case("minor and patch bumped together without a table row", [(VAGRANT, 'K8S_VERSION = "1.35"', 'K8S_VERSION = "1.36"'), (VAGRANT, 'K8S_PATCH_VERSION = "1.35.7"', 'K8S_PATCH_VERSION = "1.36.0"')], "Kubernetes 1.36 needs exactly one pause row", run=True)
+    case("minor and patch bumped together without a table row", [(VAGRANT, 'K8S_VERSION = "1.35"', 'K8S_VERSION = "1.38"'), (VAGRANT, 'K8S_PATCH_VERSION = "1.35.7"', 'K8S_PATCH_VERSION = "1.38.0"')], "Kubernetes 1.38 needs exactly one pause row", run=True)
     # generator behaviour (real run on an overlaid temp tree)
     case("gitops manifest introduces pause:3.10", [], "generator output pause tags", run=True,
          add={"gitops/resources/zz-994-mutation.yaml": "containers:\n  - name: p\n    image: registry.k8s.io/pause:3.10\n"})

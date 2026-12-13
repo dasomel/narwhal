@@ -56,7 +56,8 @@ KUBEADM_TABLE = "scripts/airgap/lib/kubeadm-images.tsv"  # D-994-KUBEADM-TAGS: t
 DIGESTS = "scripts/airgap/lib/image-digests.tsv"
 VERSIONS = "VERSIONS.md"
 MATRIX = "docs/common/compatibility-matrix.md"
-FILES = (SCRIPT, INIT, *JOINS, IMAGES, KUBEADM_TABLE, DIGESTS, VERSIONS, MATRIX)
+VAGRANT = "Vagrantfile"
+FILES = (SCRIPT, INIT, *JOINS, IMAGES, KUBEADM_TABLE, DIGESTS, VERSIONS, MATRIX, VAGRANT)
 CERTS_DIR = "/etc/containerd/certs.d"
 
 # gap id -> (human reason, predicate on files that is True once the gap is CLOSED)
@@ -156,6 +157,19 @@ def pause_ref(text):
     return sorted(set(refs))
 
 
+def kubeadm_pause_ref(text, minor):
+    """Pause tags in kubeadm-images.tsv scoped to the pinned Kubernetes minor."""
+    refs = []
+    for ln in text.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split("\t")
+        if len(parts) == 2 and parts[0] == minor:
+            refs.extend(pause_ref(parts[1]))
+    return sorted(set(refs))
+
+
 def script_pause_image(script):
     """The single PAUSE_IMAGE assignment; None unless there is exactly one."""
     code = re.sub(r"(?m)^\s*#.*$", "", script)
@@ -226,9 +240,11 @@ def evaluate(files, gaps=None, fixtures=FIXTURES):
         errors.append(f"PAUSE_IMAGE {pause} and {IMAGES} pause {img} differ (full tag)")
     if img != dig:
         errors.append(f"pause pins differ: {IMAGES} {img} vs {DIGESTS} {dig}")
-    tbl = pause_ref(files[KUBEADM_TABLE])
+    m_minor = re.search(r'(?m)^K8S_VERSION\s*=\s*"([^"]+)"', files[VAGRANT])
+    minor = m_minor.group(1) if m_minor else ""
+    tbl = kubeadm_pause_ref(files[KUBEADM_TABLE], minor)
     if tbl != img:
-        errors.append(f"pause pins differ: {KUBEADM_TABLE} {tbl} vs {IMAGES} {img}")
+        errors.append(f"pause pins differ: {KUBEADM_TABLE} ({minor or 'unknown'}) {tbl} vs {IMAGES} {img}")
     arg, at = sandbox_call(script)
     lines = script.splitlines()
     gen_at = next((i for i, l in enumerate(lines) if re.match(r"\s*containerd config default\b", l)), -1)

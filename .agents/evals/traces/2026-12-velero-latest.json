@@ -47,7 +47,8 @@
       "scripts/test/lib/check-velero-alerts.py",
       "scripts/test/lib/check-velero-crds.py",
       "scripts/test/regression-check-kakao.sh",
-      ".github/workflows/lint.yml"
+      ".github/workflows/lint.yml",
+      "scripts/test/lib/check-gateway-admin-group.py"
     ]
   },
   "events": [

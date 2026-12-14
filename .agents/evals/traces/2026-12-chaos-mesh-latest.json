@@ -49,13 +49,24 @@
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "static preparation, live trial pending",
+      "scope": "static preparation (the live trial is e4b)",
       "evidence": [
         "test:make validate -> rc 0; yamllint touched YAMLs -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0",
         "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc 0; check-compatibility-pins.py --mutation-verify -> rc 0; check-image-pin-policy.py --mutation-verify -> rc 0 (34 mutations rejected)",
         "test:python3 scripts/airgap/lib/check-license-policy.py -> rc 0; check-chart-upstream-sources.py -> rc 0; check-sbom-inventory-completeness.py -> rc 0; analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); python3 -m pytest scripts/airgap/tests -> rc 0 (209 passed)",
         "test:python3 scripts/test/lib/check-chaos-mesh-scope.py --mutation-verify -> rc 0 (R406, 31 mutations rejected); all 15 additional chaos-referencing checks in scripts/test/lib + scripts/test/t2/cnpg.sh --mode render -> all rc 0",
         "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; check-portal-oss-updates-truth.py --mutation-verify -> rc 0; portal pnpm test (240 files, 4207 passed, 1 todo), pnpm typecheck, bash scripts/harness-rules.sh -> all rc 0"
+      ]
+    },
+    {
+      "id": "e4b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-15 KST, by the orchestrator. Chart chaos-mesh 2.8.9 published to the in-cluster Gitea Helm registry (201). The Gitea copies of chaos-mesh.yaml and chaos-rbac differed from the branch only in comments plus exactly the intended lines (targetRevision 2.8.3 -> 2.8.9, images.registry ghcr.io, schedule/workflow verbs [create] -> [create, update]); both pushed. Argo chaos-mesh Synced/Healthy; controller-manager rolled to ghcr.io/chaos-mesh/chaos-mesh:v2.8.9 (the old v2.8.3 pod terminated, 0 restarts on the new one), chaos-daemon on ghcr.io/chaos-mesh/chaos-daemon:v2.8.9 0 restarts; 0 forbidden/error lines in the controller log over 5 minutes. `kubectl auth can-i update/create schedule.chaos-mesh.org -n chaos-testing --as=chaos-controller-manager` yes/yes. Server-side dry-run of a PodChaos and of a Schedule (the validating webhook with the v2.8.5 sarVerb change) was accepted. Smoke experiment: a disposable pause:3.10.2 pod in chaos-testing was deleted by a real pod-kill PodChaos within seconds (Selected=True, AllInjected=True); the PodChaos and target were removed afterwards and only the controller and daemon pods remain. Not exercised: container-level chaos through the daemon (stress/network), the dashboard (dashboard.create=false), PhysicalMachineChaos (0 live objects).",
+      "evidence": [
+        "test:live cluster: chaos-mesh Application Synced/Healthy; controller v2.8.9 and daemon v2.8.9 Running, 0 restarts, 0 error/forbidden log lines",
+        "test:live cluster: auth can-i update schedule.chaos-mesh.org yes; server dry-run PodChaos and Schedule accepted",
+        "test:live cluster: real pod-kill PodChaos deleted the disposable target pod; cleaned up"
       ]
     },
     {
@@ -66,13 +77,13 @@
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Chaos Mesh v2.8.9 static upgrade branch preparation is complete with all targeted static, air-gap/SBOM, compatibility-matrix, and portal unit/typecheck checks passing; live cluster trial is pending orchestrator execution."
+      "summary": "Chaos Mesh v2.8.9 branch is complete: all targeted static, air-gap/SBOM, compatibility-matrix and portal unit/typecheck checks pass and the in-place live trial passed (e4b). Not done: full make test (orchestrator), mirroring the two v2.8.9 image digests to the Kakao/airgap bastion, daemon-level chaos (stress/network) and a K8s 1.37 test."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete within static branch-preparation lane scope; live trial procedure documented for the orchestrator."
+      "summary": "Complete: static preparation and the in-place live trial (e4b)."
     }
   ]
 }

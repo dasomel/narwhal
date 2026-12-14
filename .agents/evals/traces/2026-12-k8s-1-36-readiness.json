@@ -1,0 +1,139 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-k8s-1-36-readiness-20261214",
+  "task": "Kubernetes 1.36 (v1.36.8) readiness, live upgrade and default bump: static readiness (compat row, kubeadm image rows, 1.37 v1beta3 guard, kubelet fine-grained authz, containerd archive audit), the owner-approved live upgrade of vagrant-narwhal v1.35.7 -> v1.36.8 with scripts/ops/upgrade-k8s.sh, the three upgrade-script fixes it surfaced, and the default install bump to v1.36.8. 1.37 stays blocked.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-k8s-1-36-readiness.json",
+      ".claude/agents/infra-scout.md",
+      ".claude/hooks/session-start.sh",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "README-ko.md",
+      "README.md",
+      "VERSIONS.md",
+      "Vagrantfile",
+      "docs/common/accelerator-backend-conformance-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.json",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/gpu-partitioning-policy.md",
+      "docs/common/k8s-upgrade.md",
+      "docs/common/kubelet-api-baseline.md",
+      "docs/common/lessons-log.md",
+      "docs/common/test-strategy-ko.md",
+      "docs/common/test-strategy.md",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/k8s-client.containerd-pause.test.ts",
+      "portal/src/lib/k8s-client.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/05-load-images.sh",
+      "scripts/airgap/06-configure-mirrors.sh",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/analyze-upgrade-impact-mutations.py",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/kubeadm-images.tsv",
+      "scripts/cluster/02-init-cluster.sh",
+      "scripts/common/02-containerd.sh",
+      "scripts/common/03-k8s-install.sh",
+      "scripts/ops/lib/control-plane-security-context.py",
+      "scripts/ops/lib/k8s-upgrade-node.sh",
+      "scripts/ops/lib/k8s-upgrade-verify.sh",
+      "scripts/ops/lib/k8s-upgrade.py",
+      "scripts/ops/lib/kubeadm-patches/kube-apiserver+strategic.yaml",
+      "scripts/ops/upgrade-k8s.sh",
+      "scripts/test/lib/check-compatibility-matrix.py",
+      "scripts/test/lib/check-containerd-runtime-baseline.py",
+      "scripts/test/lib/check-k8s-upgrade.py",
+      "scripts/test/lib/check-kubeadm-image-tags.py",
+      "scripts/test/lib/test-k8s-upgrade-behavior.py",
+      "scripts/test/regression-check-kakao.sh",
+      "tests/chaos/stress-target.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static readiness (1.36 supportedRows, 1.37 lifecycle entry, per-component support inventory, kubeadm-images.tsv rows with crane digests for 1.36.8 and 1.37.4, kubeadm v1beta3 refusal for 1.37+ targets, R471/R471b extensions, runbook notes), then the live v1.35.7 -> v1.36.8 upgrade of the local single-node cluster (owner-approved), three script fixes found by it, and the default bump to v1.36.8 (K8S_VERSION/K8S_PATCH_VERSION, VERSIONS.md, matrix, airgap images/digests with pause 3.10.2/etcd 3.6.8-0/coredns v1.14.2, portal generated data and live-facts fixture, README, CHANGELOG). origin/main was merged cleanly (#1046, no conflicts). Untouched: 1.37 default/path (still blocked), runtime default (containerd), HA and airgap/Kakao clusters."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Facts read 2026-12-14: kube_features.go on master shows KubeletFineGrainedAuthz GA and LockToDefault in 1.36 (kubelet falls back to nodes/proxy, so trivy-operator keeps working; metrics-server/prometheus/alloy already use nodes/metrics); kube-apiserver v1.36.8 image layer carries security.capability xattr 0x400 (cap_net_bind_service), so the NET_BIND_SERVICE add in the control-plane patch stays; Ubuntu 26.04 (resolute, resolute-updates, resolute-security, main and universe) Packages.gz on archive.ubuntu.com (amd64) and ports.ubuntu.com/ubuntu-ports (arm64) lists only containerd 2.2.2-0ubuntu1 .. 1.2, no 2.4; kubeadm v1beta3 is removed in 1.37.",
+      "evidence": [
+        "artifact:https://raw.githubusercontent.com/kubernetes/kubernetes/master/pkg/features/kube_features.go",
+        "artifact:http://archive.ubuntu.com/ubuntu/dists/resolute-updates/main/binary-amd64/Packages.gz",
+        "artifact:http://ports.ubuntu.com/ubuntu-ports/dists/resolute-updates/main/binary-arm64/Packages.gz",
+        "artifact:https://docs.cilium.io/en/stable/network/kubernetes/compatibility/"
+      ]
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Reproduced statically before the fix: check_oidc_cluster_config in scripts/ops/lib/k8s-upgrade.py took no target version, so a kubeadm-config ClusterConfiguration with apiVersion kubeadm.k8s.io/v1beta3 and complete OIDC args returned PASS for any target, including v1.37.0 where kubeadm removed v1beta3 (the later kubeadm upgrade would fail after the control plane was already touched)."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "upgrade-k8s.sh now passes the target to the oidc-config helper; the oidc_persistence gate FAILs for v1beta3 with a 'kubeadm config migrate' hint when target >= v1.37.0 and still PASSes v1beta3 on v1.36.x and v1beta4 on v1.37. Added R471 pure-logic assertions, a behavioural mutation (guard removed is rejected) and an R471b test (v1.37.0 preflight refuses v1beta3); R471 now rejects 91 mutations."
+    },
+    {
+      "id": "e2lr",
+      "type": "reproduction",
+      "summary": "Reproduced live on vagrant-narwhal, 2026-12-14: (1) preflight hardening_persistence FAILED because --terminated-pod-gc-threshold=12500 (CIS 1.3.1) was live but absent from kubeadm-config; (2) the first --apply refused with unfinished_run because ~/.narwhal/k8s-upgrade/state.json held a 2026-12-09 rehearsal run (target v1.35.11, checkpoint run.20261209T175811Z.e9a66fcd) of a since-destroyed disposable VM that reused the same IP and API URL, so the cluster state key matched while the checkpoint dir did not exist on the real node; (3) post_verify_cluster failed because verify-cluster.sh defaults to NARWHAL_TOPOLOGY=ha (expects 6 nodes); with NARWHAL_TOPOLOGY=single upgrade-k8s.sh --verify gave rc 0 (8 PASS) and verify-cluster.sh 127 PASS / 0 FAIL / 1 WARN; (4) post_apiserver_mirror_pods read 0/1 Ready right after the static-pod restart and PASSed on re-verify a minute later."
+    },
+    {
+      "id": "e2lf",
+      "type": "bug_fix",
+      "summary": "(1) Ran the documented kubeadm-config procedure (diff and server dry-run, resourceVersion-guarded patch, yq -e found the extraArg) and recorded in compliance-hardening.md that it was performed on 2026-12-14. (2) refuse_unfinished_run probes the recorded checkpoint on every --node (new read-only node action check-backup-dir, rc 3 = absent) and reports a stale entry with the archive command when it exists nowhere; still fail-closed, state never auto-deleted. (3) post_verify_cluster passes an explicit NARWHAL_TOPOLOGY, or single for a measured 1 control plane + 1 node cluster, never lowering an HA cluster's expectations. (4) post_apiserver_mirror_pods polls (MIRROR_PODS_MAX_ATTEMPTS default 12, MIRROR_PODS_SLEEP default 5s) instead of failing on the first read. Tests: R471 static asserts, R471b test_stale_checkpoint_state_is_reported_and_kept and test_verify_cluster_topology_and_mirror_pod_poll (no new R-id); lessons-log row added."
+    },
+    {
+      "id": "e2live",
+      "type": "live_verification",
+      "status": "passed",
+      "scope": "Owner-approved live upgrade of the local single-node cluster vagrant-narwhal from v1.35.7 to v1.36.8 with scripts/ops/upgrade-k8s.sh from this branch, 2026-12-14 ~09:37-10:10 KST; read-only observations by the orchestrator.",
+      "evidence": [
+        "runtime:checkpoint run.20261214T003955Z.502ec004 with etcd snapshot; kubeadm upgrade apply to v1.36.8",
+        "runtime:post gates PASS: server v1.36.8, node Ready v1.36.8, 7 oidc flags in the manifest and in kubeadm-config v1beta4, kubelet file modes <=600 root; post_apiserver_mirror_pods PASS on re-verify (first read 0/1 Ready, e2lr); post_verify_cluster PASS with NARWHAL_TOPOLOGY=single (verify-cluster.sh 127 PASS / 0 FAIL / 1 WARN, upgrade-k8s.sh --verify rc 0 with 8 PASS)",
+        "runtime:CIS terminated-pod-gc-threshold=12500 present in the regenerated kube-controller-manager manifest, OIDC flags present, manifests 600 root, report ConfigMap lastVerify PASS v1.36.8",
+        "runtime:62/62 Argo CD apps Synced/Healthy, 0 bad pods, readyz ok, test-sso.sh 143 PASS / 0 FAIL / 1 WARN (the WARN is the Grafana distroless test fix that is on main via #1046, not on this branch)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks on the final tree (after the origin/main merge and the default bump); the full make test was NOT run (the orchestrator runs it); the live evidence is e2live.",
+      "evidence": [
+        "test:make validate -> rc 0",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py --mutation-verify -> rc 0",
+        "test:check-kubeadm-image-tags.py --mutation-verify (33 mutations) and check-containerd-runtime-baseline.py -> rc 0",
+        "test:check-k8s-upgrade.py --mutation-verify (R471) -> rc 0, 91 mutations rejected (73 static + 18 behavioural); test-k8s-upgrade-behavior.py (R471b) -> rc 0, 25 suites",
+        "test:check-kubelet-auth-baseline.py --mutation-verify -> rc 0, 33 mutations rejected",
+        "test:analyze-upgrade-impact.py --mutation-verify -> rc 0; pytest scripts/airgap/tests -> 209 passed",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync; pnpm vitest run src/lib/oss-updates src/lib/k8s-client.containerd-pause.test.ts src/lib/k8s-client.oss-updates.test.ts -> 57 passed; markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "follow_up",
+      "status": "done",
+      "summary": "Live trial done (see e7); 1.37 stays blocked until Cilium 1.20+ is tested on 1.37."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static readiness for 1.36.8 and the live upgrade of the local single-node cluster are verified; the default install is now v1.36.8. Not verified: HA topology, ARM64 runtime, airgap/Kakao, 1.37, full make test (orchestrator runs it)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static readiness, live upgrade of the local single-node cluster, script fixes and default bump."
+    }
+  ]
+}

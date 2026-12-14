@@ -121,7 +121,10 @@ def make_env(root: Path, nodes_spec: list[tuple[str, str, str]], server_url: str
         encoding="utf-8",
     )
     verify_script = root / "verify-cluster-stub.sh"
-    write_exec(verify_script, '#!/usr/bin/env bash\nexit "${STUB_VERIFY_RC:-0}"\n')
+    write_exec(
+        verify_script,
+        '#!/usr/bin/env bash\nprintf "%s\\n" "${NARWHAL_TOPOLOGY-<unset>}" >> "$STUB_ROOT/verify-topology.log"\nexit "${STUB_VERIFY_RC:-0}"\n',
+    )
 
     nodes_data = []
     for idx, (name, role, ver) in enumerate(nodes_spec):
@@ -810,6 +813,13 @@ if clean[:2] == ["get", "pods"] and ns == "kube-system":
             "spec": {"containers": [{"name": "kube-apiserver", "image": img}]},
             "status": {"conditions": [{"type": "Ready", "status": "True"}]},
         })
+    # STUB_MIRROR_NOTREADY_READS=N: the first N reads see the mirror pods not Ready (static-pod restart window).
+    reads_f = root / "mirror-reads"
+    reads = int(reads_f.read_text()) if reads_f.exists() else 0
+    reads_f.write_text(str(reads + 1))
+    if reads < int(os.environ.get("STUB_MIRROR_NOTREADY_READS", "0")):
+        for it in items:
+            it["status"]["conditions"][0]["status"] = "False"
     print(json.dumps({"items": items}))
     sys.exit(0)
 
@@ -967,6 +977,8 @@ sys.exit(2)
         "PID_CHANGE_SLEEP": "0",
         "READYZ_MAX_ATTEMPTS": "3",
         "READYZ_SLEEP": "0",
+        "MIRROR_PODS_MAX_ATTEMPTS": "3",
+        "MIRROR_PODS_SLEEP": "0",
         "kubeconfig": str(kubeconfig),
         "cluster_file": cluster_file,
         "log_file": log_file,
@@ -2178,6 +2190,109 @@ def test_fix7_n1_per_node_rollbacks_close_the_run_and_combined_hint():
         assert "refusing a fresh --apply" not in after.stderr and "unfinished_run" not in after.stdout, f"{after.stdout}\n{after.stderr}"
 
 
+def test_v137_v1beta3_kubeadm_config_refused():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        env = make_env(root, [("master-1", "control-plane", "v1.36.0"), ("master-2", "control-plane", "v1.36.0")])
+        c = json.loads(env["cluster_file"].read_text())
+        c["kubeadmConfig"] = (
+            "apiVersion: kubeadm.k8s.io/v1beta3\n"
+            "kind: ClusterConfiguration\n"
+            "kubernetesVersion: v1.36.0\n"
+            "apiServer:\n"
+            "  extraArgs:\n"
+            "    oidc-issuer-url: https://keycloak.local.narwhal.internal/realms/narwhal\n"
+            "    oidc-client-id: kubernetes\n"
+            "    oidc-username-claim: preferred_username\n"
+            "    oidc-groups-claim: groups\n"
+            "    oidc-username-prefix: 'oidc:'\n"
+            "    oidc-groups-prefix: 'oidc:'\n"
+            "    oidc-ca-file: /etc/kubernetes/pki/oidc-ca.crt\n"
+        )
+        env["cluster_file"].write_text(json.dumps(c))
+        compat_p = root / "matrix.json"
+        compat_p.write_text(json.dumps({
+            "schemaVersion": 1,
+            "supportedRows": {"1.36": {"cilium": {"min": "1.19"}}, "1.37": {"cilium": {"min": "1.19"}}},
+            "pinned": {"kubernetes": "1.36.0", "cilium": "1.19.4"},
+        }), encoding="utf-8")
+        nargs = ["--node", "master-1=u@master-1", "--node", "master-2=u@master-2"]
+        r = run_cli(
+            env, nargs,
+            ["--target", "v1.37.0", "--release-date", GOOD_REL_DATE, "--preflight"],
+            overrides={"COMPAT_MATRIX_PATH": str(compat_p), "STUB_OFFERED_VER": "1.37.0-1.1"},
+        )
+        assert r.returncode != 0, f"v1.37.0 preflight must refuse v1beta3 kubeadmConfig: {r.stdout}\n{r.stderr}"
+        gates = read_report(env)["gates"]
+        oidc_gate = next(g for g in gates if g["id"] == "oidc_persistence")
+        assert oidc_gate["result"] == "FAIL" and "v1beta3" in oidc_gate["reason"] and "kubeadm config migrate" in oidc_gate["reason"], oidc_gate
+
+
+def test_stale_checkpoint_state_is_reported_and_kept():
+    # A state entry whose checkpoint dir exists on no node (e.g. a destroyed VM that reused the API URL) stays fail-closed
+    # but is reported as stale with the archive hint; the state file is never touched.
+    nargs = ["--node", "master-1=u@master-1"]
+    plain = ["--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        env = make_env(root, [("master-1", "control-plane", "v1.35.7")])
+        assert run_cli(env, nargs, plain, overrides={"STUB_FAIL_NODE": "master-1"}).returncode != 0
+        st = _only_cluster_state(env)
+        bdir = st["backupDir"]
+        shutil.rmtree(root / "nodes/master-1/var/lib/narwhal/k8s-upgrade" / Path(bdir).name)
+        state_before = (env["state_dir"] / "state.json").read_text()
+        log_before = env["log_file"].read_text()
+        r = run_cli(env, nargs, plain)
+        assert r.returncode != 0, f"{r.stdout}\n{r.stderr}"
+        assert "looks stale" in r.stderr and "absent on all 1 node(s)" in r.stderr and bdir in r.stderr, r.stderr
+        assert "state.json.stale-" in r.stderr and "ROLLBACK COMMAND:" not in r.stderr, r.stderr
+        ug = next(g for g in read_report(env)["gates"] if g["id"] == "unfinished_run")
+        assert ug["result"] == "FAIL" and "stale state" in ug["reason"] and bdir in ug["reason"], ug
+        assert (env["state_dir"] / "state.json").read_text() == state_before, "stale entry must never be auto-deleted"
+        added = [ln for ln in env["log_file"].read_text()[len(log_before):].splitlines() if "report-cm" not in ln]
+        assert not added, f"refused --apply must not touch any node: {added}"
+
+
+def test_verify_cluster_topology_and_mirror_pod_poll():
+    ver = ["--verify", "--target", "v1.35.7"]
+    topo = lambda env: (env["cluster_file"].parent / "verify-topology.log").read_text().split()
+
+    # Measured 1 CP + 1 node => verify-cluster.sh runs as single; an explicit NARWHAL_TOPOLOGY is honoured as is.
+    with tempfile.TemporaryDirectory() as td:
+        env = make_env(Path(td), [("master-1", "control-plane", "v1.35.7")])
+        r = run_cli(env, ["--node", "master-1=u@master-1"], ver)
+        assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
+        assert topo(env) == ["single"], topo(env)
+        run_cli(env, ["--node", "master-1=u@master-1"], ver, overrides={"NARWHAL_TOPOLOGY": "ha"})
+        assert topo(env) == ["single", "ha"], topo(env)
+
+    # Anything bigger than 1 CP + 1 node must never be silently downgraded: variable stays unset (HA expectations).
+    with tempfile.TemporaryDirectory() as td:
+        env = make_env(Path(td), [("master-1", "control-plane", "v1.35.7"), ("worker-1", "worker", "v1.35.7")])
+        r = run_cli(env, ["--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1"], ver)
+        assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
+        assert topo(env) == ["<unset>"], topo(env)
+
+    # Mirror pods not Ready right after the static-pod restart: poll (bounded) instead of failing on the first read.
+    nargs = ["--node", "master-1=u@master-1"]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        env = make_env(root, [("master-1", "control-plane", "v1.35.7")])
+        r = run_cli(env, nargs, ver, overrides={"STUB_MIRROR_NOTREADY_READS": "2"})
+        assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
+        gates = {g["id"]: g for g in read_report(env)["gates"]}
+        assert gates["post_apiserver_mirror_pods"]["result"] == "PASS", gates["post_apiserver_mirror_pods"]
+        assert (root / "mirror-reads").read_text() == "3"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        env = make_env(root, [("master-1", "control-plane", "v1.35.7")])
+        r = run_cli(env, nargs, ver, overrides={"STUB_MIRROR_NOTREADY_READS": "99"})
+        assert r.returncode != 0
+        gates = {g["id"]: g for g in read_report(env)["gates"]}
+        assert gates["post_apiserver_mirror_pods"]["result"] == "FAIL", gates["post_apiserver_mirror_pods"]
+        assert (root / "mirror-reads").read_text() == "3", "poll must stay bounded by MIRROR_PODS_MAX_ATTEMPTS"
+
+
 def main() -> int:
     tests = [
         test_minor_skip_downgrade_and_injection,
@@ -2202,6 +2317,9 @@ def main() -> int:
         test_fix6_apply_failure_and_signal_hint_order_and_state_write_failure,
         test_fix6_node_lock_detach_and_conformance_runner,
         test_fix7_n1_per_node_rollbacks_close_the_run_and_combined_hint,
+        test_v137_v1beta3_kubeadm_config_refused,
+        test_stale_checkpoint_state_is_reported_and_kept,
+        test_verify_cluster_topology_and_mirror_pod_poll,
     ]
     for fn in tests:
         fn()

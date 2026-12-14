@@ -90,7 +90,7 @@ Packer 빌드 [kube-ready-box](https://github.com/dasomel/kube-ready-box)의 산
 
 ## Features
 
-- **Kubernetes v1.35** - 업스트림 지원 릴리스 브랜치. 기본 로컬 프로파일은 HA(컨트롤 플레인 3대 + 워커 3대, 컨트롤 플레인 1대 장애 허용)이며, HA를 보장하지 않는 개발용 single-node 프로파일도 제공합니다.
+- **Kubernetes v1.36** - 업스트림 지원 릴리스 브랜치. 기본 로컬 프로파일은 HA(컨트롤 플레인 3대 + 워커 3대, 컨트롤 플레인 1대 장애 허용)이며, HA를 보장하지 않는 개발용 single-node 프로파일도 제공합니다.
 - **GitOps** - ArgoCD + Gitea (App-of-Apps 패턴)
 - **SSO** - Keycloak OIDC (APISIX openid-connect plugin 경유, 앱 연동: ArgoCD, Grafana, Gitea, Harbor, Headlamp)
 - **Observability** - Prometheus, Grafana, Loki, Tempo, Hubble
@@ -175,7 +175,7 @@ vagrant destroy -f
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.35.x | 컨테이너 오케스트레이션 |
+| Kubernetes | v1.36.x | 컨테이너 오케스트레이션 |
 | Cilium | v1.19.x | CNI + kube-proxy 대체 |
 | Hubble | v1.19.x | 네트워크 관측성 |
 | kube-vip | v1.3.x | 컨트롤 플레인 VIP HA |
@@ -192,9 +192,9 @@ vagrant destroy -f
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus Stack | v0.91.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
+| Prometheus Stack | v0.95.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | 로그 집계 |
-| Grafana Alloy | v1.17.x | 로그 수집기 (Promtail 대체; Promtail은 2026-03-02 EOL) |
+| Grafana Alloy | v1.22.x | 로그 수집기 (Promtail 대체; Promtail은 2026-03-02 EOL) |
 | Tempo | 3.1.x | 분산 트레이싱 |
 | Harbor | v2.16.x | 컨테이너 레지스트리. 공식 멀티아키(amd64+arm64) `docker.io/goharbor` 이미지 사용. 이전의 ARM64 재빌드 `ghcr.io/dasomel/goharbor`(v2.15.x 이하)는 폐기 |
 | OpenBao | v2.5.x | 시크릿 관리 |
@@ -424,7 +424,7 @@ velero backup get
 `Vagrantfile` 변수:
 
 ```ruby
-K8S_VERSION = "1.35"           # Kubernetes version
+K8S_VERSION = "1.36"           # Kubernetes version
 MASTER_COUNT = 3               # Master nodes (HA, 1 fault tolerance)
 WORKER_COUNT = 3               # Worker nodes
 MASTER_MEMORY = 6144           # Master RAM (MB) - control-plane + DaemonSets headroom

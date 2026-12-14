@@ -425,11 +425,15 @@ def extract_extra_args(doc: object, section: str) -> tuple[dict[str, list[str]] 
     return None, f"unsupported ClusterConfiguration apiVersion {api_ver!r}"
 
 
-def check_oidc_cluster_config(cc_path: Path) -> dict:
+def check_oidc_cluster_config(cc_path: Path, target: str = "") -> dict:
     try:
         doc = load_yaml_file(cc_path)
     except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         return {"result": "FAIL", "reason": f"cannot parse kubeadm-config ClusterConfiguration: {exc}"}
+    if target:
+        tgt_ver = parse_semver(target)
+        if tgt_ver is not None and tgt_ver >= (1, 37, 0) and isinstance(doc, dict) and doc.get("apiVersion") == "kubeadm.k8s.io/v1beta3":
+            return {"result": "FAIL", "reason": "kubeadm.k8s.io/v1beta3 was removed in Kubernetes v1.37; run 'kubeadm config migrate' before upgrading to v1.37+"}
     args, err = extract_extra_args(doc, "apiServer")
     if err or args is None:
         return {"result": "FAIL", "reason": err or "invalid ClusterConfiguration"}
@@ -701,7 +705,7 @@ def main(argv: list[str]) -> int:
         elif cmd == "deprecated-apis":
             print(json.dumps(parse_deprecated_metrics(Path(argv[2]), argv[3])))
         elif cmd == "oidc-config":
-            print(json.dumps(check_oidc_cluster_config(Path(argv[2]))))
+            print(json.dumps(check_oidc_cluster_config(Path(argv[2]), argv[3] if len(argv) > 3 else "")))
         elif cmd == "oidc-manifest":
             print(json.dumps(check_oidc_manifest(Path(argv[2]))))
         elif cmd == "hardening-persistence":

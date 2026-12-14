@@ -13,11 +13,11 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.35.7 | Container orchestration. **Not the newest minor** — 1.36 is current upstream (1.36.2, 2026-06-09). 1.35 stays on a supported branch until 2027-02-28; the platform deliberately trails one minor so the 35 integrated components have released compatible versions. Branch latest is 1.35.7 |
-| containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
-| kubeadm | v1.35.7 | Cluster bootstrap tool |
-| kubelet | v1.35.7 | Node agent |
-| kubectl | v1.35.7 | CLI tool |
+| Kubernetes | v1.36.8 | Container orchestration. Default install pin is `v1.36.8` (`2026-12-09`, EOL `2027-06-28`); the local single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to `v1.36.8` with `scripts/ops/upgrade-k8s.sh` on `2026-12-14` (`1.35` maintenance starts `2026-12-28`, EOL `2027-02-28`). `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`, `kubeadm.k8s.io/v1beta3` removed; Cilium `1.20` untested on `1.37`) |
+| containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; Ubuntu 26.04 Resolute apt archive serves `2.2.2-0ubuntu1.2` on amd64+arm64 and has no 2.4 package as of 2026-12-14, config.toml `version = 3`; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
+| kubeadm | v1.36.8 | Cluster bootstrap tool |
+| kubelet | v1.36.8 | Node agent |
+| kubectl | v1.36.8 | CLI tool |
 
 ## Networking
 
@@ -57,7 +57,7 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| CloudNative-PG | v1.31.0 (chart 0.30.0) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.35-1.37 (cluster 1.35.7); default pgbouncer image 1.26.1; in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it) |
+| CloudNative-PG | v1.31.0 (chart 0.30.0) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.35-1.37 (cluster 1.36.8); default pgbouncer image 1.26.1; in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it) |
 | PostgreSQL | 18.7 (`18.7-system-trixie`, digest-pinned) | Database (HA, unified narwhal-db) |
 
 ## Identity & Access
@@ -96,10 +96,10 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus | chart 86.2.3 | Metrics collection (kube-prometheus-stack); SSA for CRDs |
-| Grafana | 12.x (bundled with prometheus-stack) | Visualization / Dashboard (major bump — review dashboards/auth) |
+| Prometheus | chart 96.2.1 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
+| Grafana | 13.x (bundled with prometheus-stack) | Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.0.0). Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell; dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar env since chart 15) |
 | Loki | v3.7.11 (chart 22.0.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
-| Grafana Alloy (k8s-monitoring) | chart 4.2.0 / alloy-operator 0.5.11 / Alloy app v1.17.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
+| Grafana Alloy (k8s-monitoring) | chart 4.6.3 / alloy-operator 0.10.0 / Alloy app v1.22.1 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
 | Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 
 ## Git / GitOps
@@ -123,7 +123,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | IDP Portal | 1.1.43 | Custom Next.js developer portal (Next.js 16.4.5). Deployed from `ghcr.io/dasomel/narwhal-portal:1.1.43` (pinned, public GHCR — was in-cluster Kaniko→Harbor `:latest`). Upgrade = bump the tag in `gitops/.../narwhal-portal-k8s.yaml`. In-cluster Kaniko build kept as optional dev tool (`docs/common/developer-kaniko-builds.md`) |
 | Next.js | 16.4.5 | React framework (App Router, standalone output) |
 | NextAuth.js | 5.0.0-beta.30 | OIDC authentication (Keycloak provider) |
-| Valkey (portal) | 8.1.12-alpine | Portal-dedicated cache, argocd-redis and the OpenBao snapshot job (docker.io/valkey/valkey:8.1.12-alpine@sha256:c3b7a10e..., pinned tag@digest, R461) |
+| Valkey (portal) | 9.2.2-alpine | Portal-dedicated cache, argocd-redis and the OpenBao snapshot job (`docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a`, amd64+arm64, pinned tag@digest, R461). Crosses 9.0/9.1/9.2: RDB format moved from `REDIS0011` (v11 in 8.1) to `VALKEY080` (9.0/9.1) and `VALKEY081` (v81 in 9.2), which Valkey 8.1 rejects under default `rdb-version-check strict`; both `narwhal-portal-valkey` and `argocd-redis` run cache-only (`--save "" --appendonly no`, no PVC) and `openbao-snapshot` runs `openssl cms` only, so no RDB/AOF migration applies and rollback loses only volatile cache/ledger keys (`D-372-VOLATILE`). 9.1+ DB-scoped ACLs default to `alldbs` and 9.1+ `tls-auto-reload-interval` stays disabled (0, D5/R247). Harbor's PVC-backed `harbor-redis-0` uses chart-owned `docker.io/goharbor/valkey-photon:v2.16.0` separately. Upstream states no Kubernetes version matrix (`valkey-io/valkey`, `valkey-io/valkey-container`): 1.36/1.37 untested |
 | TanStack Query | 5.x | Server state management / polling |
 
 ## Dashboard
@@ -144,7 +144,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | jq | apt package | JSON processor (pre-installed in box) |
-| yq | apt package | YAML processor (pre-installed in box) |
+| yq | v4.54.3 | YAML processor (mikefarah/yq; node pin `YQ_VERSION` in `scripts/common/01-prerequisites.sh`, minimum v4.54.1 for `if/then/else`) |
 | sshpass | apt package | SSH password authentication (pre-installed in box) |
 
 ## Base Infrastructure
@@ -237,7 +237,8 @@ it), so rollback after the switch loses what 3.x wrote.
 
 | K8s Version | Cilium | csi-driver-nfs | Istio |
 |-------------|--------|----------------|-------|
-| v1.35 | v1.19+ | v4.13+ | v1.29–v1.30 |
+| v1.36 | v1.20+ | v4.13+ | v1.30–v1.32 |
+| v1.35 | v1.19+ | v4.13+ | v1.29–v1.32 |
 | v1.34 | v1.17+ | v4.11+ | v1.28–v1.30 |
 | v1.33 | v1.16+ | v4.10+ | v1.27–v1.29 |
 

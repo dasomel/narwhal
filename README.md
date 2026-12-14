@@ -108,7 +108,7 @@ the Kubernetes prerequisites pre-installed.
 
 ## Features
 
-- **Kubernetes v1.35** - Supported upstream release branch; default local profile is HA (3 control planes + 3 workers, tolerates 1 control-plane failure). A single-node local profile is available for development, without HA guarantees.
+- **Kubernetes v1.36** - Supported upstream release branch; default local profile is HA (3 control planes + 3 workers, tolerates 1 control-plane failure). A single-node local profile is available for development, without HA guarantees.
 - **GitOps** - ArgoCD + Gitea (App-of-Apps pattern)
 - **SSO** - Keycloak OIDC (via APISIX openid-connect plugin, App integration: ArgoCD, Grafana, Gitea, Harbor, Headlamp)
 - **Observability** - Prometheus, Grafana, Loki, Tempo, Hubble
@@ -195,7 +195,7 @@ a reader trusts is whichever they hit first.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.35.x | Container orchestration |
+| Kubernetes | v1.36.x | Container orchestration |
 | Cilium | v1.19.x | CNI + kube-proxy replacement |
 | Hubble | v1.19.x | Network observability |
 | kube-vip | v1.3.x | Control plane VIP HA |
@@ -212,9 +212,9 @@ a reader trusts is whichever they hit first.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus Stack | v0.91.x | Monitoring (Prometheus + Grafana + Alertmanager) |
+| Prometheus Stack | v0.95.x | Monitoring (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | Log aggregation |
-| Grafana Alloy | v1.17.x | Log collector (replaces Promtail; Promtail reached EOL 2026-03-02) |
+| Grafana Alloy | v1.22.x | Log collector (replaces Promtail; Promtail reached EOL 2026-03-02) |
 | Tempo | 3.1.x | Distributed tracing |
 | Harbor | v2.16.x | Container registry. Official multi-arch (amd64+arm64) `docker.io/goharbor` images; the earlier ARM64 rebuild `ghcr.io/dasomel/goharbor` (v2.15.x and older) is retired |
 | OpenBao | v2.5.x | Secret management |
@@ -445,7 +445,7 @@ velero backup get
 `Vagrantfile` variables:
 
 ```ruby
-K8S_VERSION = "1.35"           # Kubernetes version
+K8S_VERSION = "1.36"           # Kubernetes version
 MASTER_COUNT = 3               # Master nodes (HA, 1 fault tolerance)
 WORKER_COUNT = 3               # Worker nodes
 MASTER_MEMORY = 6144           # Master RAM (MB) - control-plane + DaemonSets headroom

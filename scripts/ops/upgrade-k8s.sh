@@ -334,7 +334,7 @@ run_preflight() {
   # 8. OIDC persistence (kubeadm-config + /etc/kubernetes/pki/oidc-ca.crt on every CP)
   local oidc_errs="" ca_out
   if kube -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' > "$WORK/cc.yaml" 2>"$WORK/cc.err" && [[ -s "$WORK/cc.yaml" ]]; then
-    if run_helper oidc-config "$WORK/cc.yaml"; then
+    if run_helper oidc-config "$WORK/cc.yaml" "$TARGET"; then
       if [[ "$GATE_RES" != "PASS" ]]; then
         oidc_errs="${GATE_REASON:-oidc-config returned ${GATE_RES}}"
       fi
@@ -588,6 +588,20 @@ refuse_unfinished_run() {
   [[ ( "$ck_done" == "True" || "$ck_done" == "true" ) && "$fin" != "True" && "$fin" != "true" ]] || return 0
   bdir=$(printf '%s' "$st" | json_field backupDir)
   tgt=$(printf '%s' "$st" | json_field targetVersion)
+  # D-K8SUP-FINISHED: a state entry whose checkpoint dir exists on no node is stale (e.g. a destroyed disposable VM that
+  # reused this server URL). Stay fail-closed (never auto-delete state) but say so instead of offering a hopeless --resume.
+  local present=0 absent=0 probe_rc
+  for m in "${NODES[@]}"; do
+    probe_rc=0
+    run_node "$m" check-backup-dir "$bdir" >/dev/null 2>&1 || probe_rc=$?
+    if ((probe_rc == 0)); then present=$((present + 1)); elif ((probe_rc == 3)); then absent=$((absent + 1)); fi
+  done
+  if ((present == 0 && absent > 0)); then
+    add_gate unfinished_run FAIL "stale state: the earlier run to ${tgt} recorded checkpoint ${bdir}, which does not exist on any of the ${absent} node(s) checked; archive that cluster entry in ${STATE_DIR}/state.json (move the file aside) if the run is void, then re-run"
+    echo "ERROR: refusing a fresh --apply: ${STATE_DIR}/state.json records an unfinished run to ${tgt} with checkpoint ${bdir}, but that directory is absent on all ${absent} node(s) checked." >&2
+    echo "ERROR: the entry looks stale (e.g. a destroyed or rebuilt VM that reused this API server URL). Nothing was changed. If the earlier run is void, archive the state file (mv ${STATE_DIR}/state.json ${STATE_DIR}/state.json.stale-<date>) and re-run; otherwise restore the checkpoint." >&2
+    return 1
+  fi
   add_gate unfinished_run FAIL "an earlier --apply to ${tgt} (checkpoint ${bdir}) did not pass post-verify; use --apply --resume to continue or --rollback ${bdir}"
   echo "ERROR: refusing a fresh --apply: the earlier run to ${tgt} is unfinished (checkpoint ${bdir})." >&2
   echo "ERROR: continue it with the same command plus --resume, or restore every node first (workers first, then control planes in reverse apply order):" >&2

@@ -33,7 +33,7 @@ describe("getNodeDetail containerd sandbox recommendation (#976)", () => {
   it("recommends the kubeadm PauseVersion tag under the 2.x key name", async () => {
     const detail = await getNodeDetail("worker-1")
     const row = detail?.systemStatus.k8sTuning.containerdConfig.find((c) => c.key.startsWith("pinned_images.sandbox"))
-    expect(row?.recommendedValue).toBe("registry.k8s.io/pause:3.10.1")
+    expect(row?.recommendedValue).toBe("registry.k8s.io/pause:3.10.2")
     expect(row?.key).toContain("sandbox_image")
   })
 })

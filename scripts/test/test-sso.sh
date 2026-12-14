@@ -556,8 +556,9 @@ if should_run "tls"; then
   fi
 
   # Grafana: tls_skip_verify_insecure in grafana.ini
-  # Grafana stores config in secrets or configmaps depending on chart
-  GRAFANA_INI=$(kubectl exec deploy/prometheus-stack-grafana -n monitoring -c grafana -- cat /etc/grafana/grafana.ini 2>/dev/null || true)
+  # Grafana stores config in secrets or configmaps depending on chart. Read the rendered ConfigMap:
+  # the 13.4 image is distroless (no cat/sh), so exec into the container cannot read grafana.ini.
+  GRAFANA_INI=$(kubectl get configmap prometheus-stack-grafana -n monitoring -o jsonpath='{.data.grafana\.ini}' 2>/dev/null || true)
   if echo "${GRAFANA_INI}" | grep -q "tls_skip_verify_insecure.*true"; then
     pass "Grafana: tls_skip_verify_insecure=true"
   else
@@ -1077,8 +1078,9 @@ if should_run "acl"; then
   echo "  [Grafana Role Mapping]"
 
   # Check role_attribute_path in Grafana config (via prometheus-stack values)
-  GRAFANA_ROLE_PATH=$(kubectl exec deploy/prometheus-stack-grafana -n monitoring -c grafana -- \
-    cat /etc/grafana/grafana.ini 2>/dev/null | grep "role_attribute_path" || true)
+  # Distroless 13.4 image: read the rendered ConfigMap, not the container file.
+  GRAFANA_ROLE_PATH=$(kubectl get configmap prometheus-stack-grafana -n monitoring \
+    -o jsonpath='{.data.grafana\.ini}' 2>/dev/null | grep "role_attribute_path" || true)
 
   if echo "${GRAFANA_ROLE_PATH}" | grep -q "cluster-admin.*Admin"; then
     pass "Grafana: cluster-admin → Admin role mapping"

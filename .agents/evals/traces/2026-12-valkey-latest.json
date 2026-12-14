@@ -81,7 +81,7 @@
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Valkey 9.2.2-alpine upgrade is complete within static-only repository scope with all pin, security-contract, airgap, compatibility-matrix, and portal unit/typecheck verifications passing; live cluster trial is pending."
+      "summary": "Valkey 9.2.2-alpine upgrade is complete within static-only repository scope with all pin, security-contract, airgap, compatibility-matrix, and portal unit/typecheck verifications passing; live cluster trial was still pending at this event; it ran later and is recorded in e5b."
     },
     {
       "id": "e7",

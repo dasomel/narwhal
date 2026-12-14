@@ -23,7 +23,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Two component commits (Loki 22.0.1, Tempo 3.2.2) across the GitOps Application templates, the 08-2 bootstrap install, VERSIONS.md, compat matrix md/ko, airgap images/digests, license policy, portal generated versions and the status.test.ts live-facts fixture, docs and READMEs. New: scripts/verify/tempo-block-version-audit.py (read-only pre-upgrade guard), docs/runbooks/tempo-3-upgrade.md, R490 and R491. Left untouched: other components, the live cluster, CHANGELOG and lessons-log history, remote pushes. Static only: no pin was pushed to Gitea and nothing was applied to a cluster, so the live trial is pending."
+      "summary": "Two component commits (Loki 22.0.1, Tempo 3.2.2) across the GitOps Application templates, the 08-2 bootstrap install, VERSIONS.md, compat matrix md/ko, airgap images/digests, license policy, portal generated versions and the status.test.ts live-facts fixture, docs and READMEs. New: scripts/verify/tempo-block-version-audit.py (read-only pre-upgrade guard), docs/runbooks/tempo-3-upgrade.md, R490 and R491. Left untouched: other components, the live cluster, CHANGELOG and lessons-log history, remote pushes. Static only: no pin was pushed to Gitea and nothing was applied to a cluster, so the live trial was still pending at this event; it ran later and is recorded in e3b."
     },
     {
       "id": "e1r",

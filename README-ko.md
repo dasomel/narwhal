@@ -184,7 +184,7 @@ vagrant destroy -f
 | cert-manager | v1.20.x | TLS 자동화 |
 | CloudNative-PG | v1.31.x | PostgreSQL Operator |
 | Keycloak | 26.5.x | IAM / SSO (Operator) |
-| Gitea | v1.26.x | Git 서버 |
+| Gitea | v28.4.x | Git 서버 |
 | ArgoCD | v3.4.x | GitOps CD |
 | Istio | v1.30.x | 서비스 메시 (ambient mode) |
 
@@ -202,7 +202,7 @@ vagrant destroy -f
 | Headlamp | v0.46.x | Kubernetes UI |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC) |
 | SeaweedFS | v4.57.x | 오브젝트 스토리지 (S3) |
-| Velero | v1.18.x | 백업 & 복원 |
+| Velero | v1.19.x | 백업 & 복원 |
 
 ## Management Portal
 

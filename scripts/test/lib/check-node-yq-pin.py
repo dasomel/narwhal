@@ -16,7 +16,10 @@ Checks (run from the repo root):
 3. when a yq binary of exactly the pinned version is available (env YQ_BIN, or .review/bin/yq-<ver> in
    the repo or a parent directory), the real post-renderer runs against a fixture render with rc=0 and
    sets pod-level runAsUser/runAsGroup; otherwise this part is skipped and the static part still runs;
-4. R493 is wired into regression-check-kakao.sh with --mutation-verify.
+4. the install block of 01-prerequisites.sh (YQ-INSTALL-BEGIN/END) is stub-run under /bin/bash with a fake
+   `yq --version` and a fake `install_bin`: missing, old, exact pin, prefix-lookalike (v4.54.30) and non-mikefarah
+   yq all converge on the pin, an exact pin is not reinstalled, and a shadowed install fails loudly;
+5. R493 is wired into regression-check-kakao.sh with --mutation-verify.
 --mutation-verify proves each rule fires (and that the minimum rule is what catches an old pin)."""
 import os
 import re
@@ -107,6 +110,7 @@ def check_static(t, min_yq=MIN_YQ):
         if ver is None or ver < min_yq:
             errs.append(f"pinned yq {sorted(found)[0]} is below minimum v{'.'.join(map(str, min_yq))} required by "
                         f"node-side yq if/then in: {', '.join(node_users)}")
+    errs += check_install_block(t)
     if "check R493 " not in t["reg"] or "check-node-yq-pin.py --mutation-verify" not in t["reg"]:
         errs.append("regression-check-kakao.sh must wire R493 with check-node-yq-pin.py --mutation-verify")
     return errs
@@ -126,7 +130,10 @@ def find_yq(version):
 def run_postrender(yq_bin, postrender_text, version):
     """Returns (errors, ran). Runs the real post-renderer with exactly `yq_bin` first on PATH."""
     errs = []
-    got = subprocess.run([str(yq_bin), "--version"], capture_output=True, text=True).stdout.strip()
+    try:
+        got = subprocess.run([str(yq_bin), "--version"], capture_output=True, text=True).stdout.strip()
+    except OSError as e:
+        return [f"yq binary {yq_bin} cannot run: {e.strerror or e} (YQ_BIN must be an executable file)"], False
     if not got.endswith(version):
         return [f"yq binary {yq_bin} reports {got!r}, not the pinned {version}"], False
     with tempfile.TemporaryDirectory() as d:
@@ -144,6 +151,64 @@ def run_postrender(yq_bin, postrender_text, version):
             errs.append(f"post-renderer output with yq {version} lacks runAsGroup 10100 on both workloads ({kind})")
             break
     return errs, True
+
+
+def install_block(text):
+    m = re.search(r"^# YQ-INSTALL-BEGIN\n(.*?)^# YQ-INSTALL-END\n", text, re.S | re.M)
+    return m.group(1) if m else None
+
+
+def run_install_block(text, initial, shadow=False, pin="v4.54.3"):
+    """Stub-run the install block. initial: --version output of the pre-existing yq, or None for no yq.
+    Returns (rc, installs, output). The fake install_bin replaces the yq with one reporting `pin`
+    (unless shadow: an older yq earlier on PATH keeps winning)."""
+    block = install_block(text)
+    if block is None:
+        return None, 0, "install block markers missing"
+    with tempfile.TemporaryDirectory() as d:
+        fake = Path(d) / "bin"
+        fake.mkdir()
+        log = Path(d) / "installs"
+        if initial is not None:
+            (fake / "yq").write_text(f"#!/bin/bash\necho '{initial}'\n")
+            (fake / "yq").chmod(0o755)
+        script = Path(d) / "run.sh"
+        script.write_text(
+            "set -euo pipefail\n"
+            f"YQ_VERSION={pin}\n"
+            f"FAKE={fake}; LOG={log}; SHADOW={'1' if shadow else ''}\n"
+            "install_bin() { echo x >> \"$LOG\"; [ -n \"$SHADOW\" ] && return 0\n"
+            "  printf '#!/bin/bash\\necho \"yq (https://github.com/mikefarah/yq/) version %s\"\\n' \"$YQ_VERSION\" > \"$FAKE/yq\"\n"
+            "  chmod 0755 \"$FAKE/yq\"; }\n" + block)
+        proc = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True,
+                              env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": d})
+        installs = len(log.read_text().split()) if log.exists() else 0
+        return proc.returncode, installs, proc.stdout + proc.stderr
+
+
+OLD = "yq (https://github.com/mikefarah/yq/) version v4.44.6"
+PIN = "yq (https://github.com/mikefarah/yq/) version v4.54.3"
+# (name, initial yq --version output, shadow, expected installs, expected rc)
+INSTALL_CASES = [
+    ("missing -> install", None, False, 1, 0),
+    ("old v4.44.6 -> install", OLD, False, 1, 0),
+    ("exact pin -> no install", PIN, False, 0, 0),
+    ("v4.54.30 is not v4.54.3 -> install", "yq (https://github.com/mikefarah/yq/) version v4.54.30", False, 1, 0),
+    ("non-mikefarah yq -> install", "yq 3.4.3", False, 1, 0),
+    ("shadowed install fails loudly", OLD, True, 1, 1),
+]
+
+
+def check_install_block(t):
+    errs = []
+    for name, initial, shadow, want_installs, want_rc in INSTALL_CASES:
+        rc, installs, out = run_install_block(t["prereq"], initial, shadow)
+        if rc is None:
+            return [out]
+        if installs != want_installs or rc != want_rc:
+            errs.append(f"01-prerequisites.sh yq install block, case '{name}': installs={installs} rc={rc}, "
+                        f"expected installs={want_installs} rc={want_rc} ({out.strip()[:160]})")
+    return errs
 
 
 def load(root=ROOT):
@@ -204,6 +269,15 @@ MUTATIONS = [
      lambda t: mutate(t, "tsv", "download/v4.54.3/yq_linux_amd64", "download/v4.44.6/yq_linux_amd64"), "no pinned yq version"),
     ("VERSIONS.md differs", lambda t: mutate(t, "versions", "| yq | v4.54.3 |", "| yq | v4.54.2 |"), "disagree"),
     ("VERSIONS.md yq row back to apt package", lambda t: mutate(t, "versions", "| yq | v4.54.3 |", "| yq | apt package |"), "no pinned yq version"),
+    ("install block back to `command -v yq` only",
+     lambda t: mutate(t, "prereq", 'if ! command -v yq >/dev/null 2>&1 || [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
+                      "if ! command -v yq >/dev/null 2>&1; then"), "case 'old v4.44.6 -> install'"),
+    ("install block compares by prefix",
+     lambda t: mutate(t, "prereq", '|| [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
+                      '|| ! [[ "$(yq_version_of yq)" == "${YQ_VERSION}"* ]]; then'), "case 'v4.54.30 is not v4.54.3 -> install'"),
+    ("install block without post-install shadow check",
+     lambda t: mutate(t, "prereq", '  if [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then\n    echo "ERROR: after install',
+                      '  if false; then\n    echo "ERROR: after install'), "case 'shadowed install fails loudly'"),
     ("registry wiring dropped", lambda t: mutate(t, "reg", "check-node-yq-pin.py --mutation-verify", "check-node-yq-pin.py"), "must wire R493"),
 ]
 

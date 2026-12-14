@@ -21,7 +21,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Pin change only: the yq version default in three scripts, the two yq rows of binary-checksums.tsv, the yq row of VERSIONS.md and the generated portal OSS snapshot; plus regression check R493. No post-renderer logic changes."
+      "summary": "Pin change only: the yq version default in three scripts, the two yq rows of binary-checksums.tsv, the yq row of VERSIONS.md and the generated portal OSS snapshot; plus regression check R493. The one logic change is the yq install block in 01-prerequisites.sh, now version-aware (install when yq is missing or not exactly the pin). No post-renderer logic changes."
     },
     {
       "id": "e2",
@@ -41,10 +41,10 @@
       "type": "regression_verification",
       "status": "passed",
       "scope": "Static checks and a real-binary post-renderer run on the workstation; no live node or fresh install was run.",
-      "summary": "The real post-renderer passes with v4.54.3 on a real chart render; R493 rejects every pin regression; the full static suite passes apart from R414, fixed by regenerating the portal OSS snapshot.",
+      "summary": "The real post-renderer passes with v4.54.3 on a real chart render; R493 rejects every pin regression and stub-runs the 01-prerequisites yq install block under /bin/bash (missing, old v4.44.6, exact pin, v4.54.30, non-mikefarah, shadowed install); the full static suite passes apart from R414, fixed by regenerating the portal OSS snapshot.",
       "evidence": [
         "test:helm template csi-driver-nfs 4.13.6 | csi-nfs-postrender.sh with yq v4.54.3 -> rc=0, 578 lines, runAsGroup 10100 on both workloads",
-        "test:python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify -> PASS (10 mutations rejected)",
+        "test:python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify -> PASS (13 mutations rejected)",
         "test:python3 scripts/test/lib/check-ci-parity.py --mutation-verify -> PASS: R414 CI parity; node portal/scripts/gen-oss-versions.mjs --check -> in sync",
         "test:python3 -m unittest discover -s scripts/ci/tests -> 161 OK; scripts/airgap/tests -> OK",
         "test:make test (before the portal snapshot regen) -> 550 PASS, 1 FAIL (R414 portal OSS snapshot out of sync), fixed in 82de5828"
@@ -53,7 +53,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The pin bump is committed and verified statically and with real yq binaries on a workstation. Nodes only pick up v4.54.3 after the airgap bundle is rebuilt (07-save-binaries.sh); no live node, 04-addons.sh run or fresh install has been observed with the new pin."
+      "summary": "The pin bump is committed and verified statically and with real yq binaries on a workstation. 01-prerequisites.sh now installs the bundled yq when the existing one is missing or not exactly the pin, so after the airgap bundle is rebuilt (07-save-binaries.sh) and staged, re-running 01-prerequisites.sh upgrades a node that already has an old yq such as v4.44.6 (a same-version yq is left alone; a shadowed install fails loudly). That behaviour is verified only by the stub run in R493; no live node, 04-addons.sh run or fresh install has been observed with the new pin."
     },
     {
       "id": "e6",

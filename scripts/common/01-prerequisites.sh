@@ -507,10 +507,36 @@ echo "  jq: $(jq --version 2>/dev/null || echo MISSING)"
 # text "if ..."`. Bump this with 07-save-binaries.sh, refresh-binary-checksums.sh, binary-checksums.tsv
 # and VERSIONS.md together; R493 enforces agreement and the minimum. Cost: none beyond a newer binary.
 YQ_VERSION="${YQ_VERSION:-v4.54.3}"
-if ! command -v yq >/dev/null 2>&1; then
+# D-YQ-NODE-UPGRADE (#1035): "yq exists" is not "yq is the pinned yq" — nodes that already carry
+# v4.44.6 (master-1 included) kept it forever. Install when yq is missing OR its version is not
+# exactly ${YQ_VERSION}; an apt/python yq prints no mikefarah version line and counts as a mismatch.
+# Exact string match, not a prefix (v4.54.3 vs v4.54.30). install_bin writes /usr/local/bin/yq, which
+# precedes /usr/bin (apt yq) in both the login PATH and sudo's secure_path; the post-install check
+# proves the new binary is the one PATH resolves. Same version = no reinstall (idempotent).
+# R493 stub-runs this block: keep the BEGIN/END markers.
+# YQ-INSTALL-BEGIN
+yq_version_of() { # BIN -> "v4.x.y" for mikefarah/yq, empty for anything else
+  "$1" --version 2>/dev/null | sed -n 's|^yq (https://.*mikefarah/yq/) version \(v[0-9][0-9.]*\)$|\1|p'
+}
+if ! command -v yq >/dev/null 2>&1 || [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then
+  if command -v yq >/dev/null 2>&1; then
+    echo "yq at $(command -v yq) is '$(yq --version 2>&1 | head -n1)', not ${YQ_VERSION}; installing the pinned one."
+    for yq_other in $(type -ap yq 2>/dev/null | sed 1d); do
+      if [ "$(yq_version_of "${yq_other}")" = "${YQ_VERSION}" ]; then
+        echo "  NOTE: ${yq_other} already is ${YQ_VERSION}; it was shadowed by an older yq earlier on PATH."
+      fi
+    done
+  fi
   echo "Installing yq ${YQ_VERSION} from the airgap bundle..."
   install_bin yq
+  hash -r
+  if [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then
+    echo "ERROR: after install, 'yq' on PATH ($(command -v yq 2>/dev/null || echo none)) is not ${YQ_VERSION}." >&2
+    echo "       An older yq earlier on PATH shadows /usr/local/bin/yq; remove it and re-run." >&2
+    exit 1
+  fi
 fi
+# YQ-INSTALL-END
 # Fail loudly rather than letting a jq-wrapper masquerade as yq until the first -i edit.
 if ! yq --version 2>&1 | grep -q 'mikefarah'; then
   echo "ERROR: yq is not mikefarah/yq — got: $(yq --version 2>&1)" >&2

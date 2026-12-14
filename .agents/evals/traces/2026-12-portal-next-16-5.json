@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-next-16-5-20261215",
+  "task": "Upgrade the portal framework Next.js 16.4.6 -> 16.5.1 (plus eslint-config-next and @tanstack/react-query 5.108.7) and make VERSIONS.md truthful (it said 16.4.5 / next-auth beta.30 while the lockfile resolved 16.4.6 / beta.32). Static preparation only; live trial, portal release and image pin are pending and not done here.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-portal-next-16-5.json",
+      "VERSIONS.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "portal/THIRD-PARTY-NOTICES.md",
+      "portal/package.json",
+      "portal/pnpm-lock.yaml",
+      "portal/src/data/oss-versions.generated.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: portal/package.json + pnpm-lock.yaml (next ^16.5.1, eslint-config-next 16.5.1, @tanstack/react-query and devtools ^5.108.7), regenerated THIRD-PARTY-NOTICES.md and oss-versions.generated.json, VERSIONS.md and the two compatibility-matrix mentions. Untouched: portal release tag, container image, gitops portal image pin, next.config.ts, live cluster. next-auth beta.32, react/react-dom 19.3.1 and @auth/core 0.41.3 are already the latest published tags."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Measured the lockfile before the change: next 16.4.6, next-auth 5.0.0-beta.32 (VERSIONS.md claimed 16.4.5 / beta.30). Read the v16.5.0 and v16.5.1 GitHub release notes: no breaking change touching this portal (output standalone, images.unoptimized, outputFileTracing*, allowedDevOrigins, headers). Side effects measured in the lockfile diff: next 16.5 pulls sharp 0.35.6 and @next/safe-image-optimization 0.0.5 as new platform-gated optional packages.",
+      "evidence": [
+        "artifact:https://github.com/vercel/next.js/releases/tag/v16.5.0",
+        "artifact:https://github.com/vercel/next.js/releases/tag/v16.5.1"
+      ]
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Reproduced before the change: `pnpm why next` in portal/ resolved next 16.4.6 and next-auth 5.0.0-beta.32 while VERSIONS.md declared Next.js 16.4.5 and NextAuth.js 5.0.0-beta.30."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "Corrected VERSIONS.md (Next.js 16.4.5 -> 16.5.1, NextAuth.js beta.30 -> beta.32 as the lockfile resolves) and the compatibility-matrix VERSIONS.md-only mentions; regenerated oss-versions.generated.json with gen-oss-versions.mjs; bumped next, eslint-config-next and @tanstack/react-query via pnpm."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation before a live trial",
+      "evidence": [
+        "test:cd portal && pnpm typecheck -> rc 0",
+        "test:cd portal && pnpm test -> 240 files, 4207 passed, 1 todo, rc 0",
+        "test:cd portal && pnpm build -> rc 0 (standalone output built); find .next/standalone -ipath '*libvips*' -type f -> 0; find .next/standalone -name '*.node' -type f -> 0",
+        "test:node portal/scripts/generate-third-party-notices.mjs --strict -> rc 0 (578 packages)",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0",
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py, each plain and --mutation-verify -> rc 0",
+        "test:check-image-pin-policy.py --mutation-verify -> rc 0; check-portal-oss-updates-truth.py plain and --mutation-verify -> rc 0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "Pending, not done here: live trial of a portal image built from this branch, a portal release tag and the gitops image pin bump (owner authorization required)."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static preparation is complete and verified (e3). The portal runtime on Next.js 16.5.1 is not trialled."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for static preparation only; live trial, release and image pin are pending and not claimed."
+    }
+  ]
+}

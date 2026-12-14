@@ -620,7 +620,7 @@ their own registries, which is not redistribution. The **air-gap bundle redistri
 
 [`NOTICE`](NOTICE) covers both cases and calls out the terms that are not plain Apache-2.0:
 **AGPL-3.0** (Grafana, Loki, Tempo — network use triggers the source offer), **MPL-2.0**
-(OpenBao) and **GPL-2.0** (BusyBox, FRR). Everything shipped is OSI open source: Argo CD's
+(OpenBao) and **GPL-2.0** (BusyBox). Everything shipped is OSI open source: Argo CD's
 upstream manifest pins Redis 8, whose RSALv2/SSPLv1 halves are source-available rather than
 open source, so `13-argocd.sh` repoints `argocd-redis` at **Valkey** (BSD-3-Clause) instead. Build tooling has its own answer: Vagrant and Packer are
 **BUSL-1.1**, which no license scanner classifies.

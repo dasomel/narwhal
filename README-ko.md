@@ -585,7 +585,7 @@ Narwhal은 많은 서드파티 오픈소스를 조합하며, 적용되는 조건
 
 [`NOTICE`](NOTICE)가 두 경우를 모두 다루며, 단순 Apache-2.0이 아닌 조건들을 명시합니다:
 **AGPL-3.0**(Grafana·Loki·Tempo — 네트워크 이용이 소스 제공 의무를 발생시킴), **MPL-2.0**(OpenBao),
-**GPL-2.0**(BusyBox·FRR). 배포되는 것은 전부 OSI 오픈소스입니다 — ArgoCD 업스트림 매니페스트가
+**GPL-2.0**(BusyBox). 배포되는 것은 전부 OSI 오픈소스입니다 — ArgoCD 업스트림 매니페스트가
 고정한 Redis 8은 RSALv2/SSPLv1이 source-available일 뿐 오픈소스가 아니어서, `13-argocd.sh`가
 `argocd-redis`를 **Valkey**(BSD-3-Clause)로 바꿉니다. 빌드 도구는 별개입니다 — Vagrant와 Packer는 **BUSL-1.1**이고, 이는 어떤
 라이선스 스캐너도 분류하지 못합니다.

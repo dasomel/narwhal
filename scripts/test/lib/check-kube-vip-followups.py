@@ -9,7 +9,11 @@
    names were silent no-ops whose 30/20/5 values never applied (effective 15/10/2). vip_leaderelection stays.
 3. Row order: manual-chart-sources.tsv data rows, and the leading helm/ run of component-licenses.tsv, are sorted.
 4. The in-place rollout runbook in docs/vagrant/operations.md keeps its "not verified on multi-node" disclaimer.
-5. R495 is wired into regression-check-kakao.sh with --mutation-verify.
+5. NOTICE's GPL-2.0 section (to the next line indented 0-2 spaces, blank lines included; names case-folded, SPDX
+   suffixes dropped, any line that is neither a component list nor prose ending in '.' is an error) names only
+   components that component-licenses.tsv carries with a GPL-2.0 SPDX (FRR stayed listed after its images were
+   removed, #1054).
+6. R495 is wired into regression-check-kakao.sh with --mutation-verify.
 --mutation-verify proves each rule fires. Run from the repo root."""
 import re
 import sys
@@ -27,8 +31,13 @@ FILES = {
     "join": "scripts/cluster/02-join-control-plane.sh",
     "ops": "docs/vagrant/operations.md",
     "reg": "scripts/test/regression-check-kakao.sh",
+    "notice": "NOTICE",
 }
 FRR_REF = re.compile(r"metallb/frr-k8s|frrouting/frr")
+GPL_HEADER = re.compile(r"^  GPL-2\.0[ \t]*$")
+SECTION_END = re.compile(r"^ {0,2}\S")
+COMPONENT = re.compile(r"^[a-z0-9._-]+$")
+PROSE = re.compile(r"^\S+( \S+)+\.$")
 BAD_ENV = re.compile(r"vip_leaderelect(?!ion\b)\w*")
 
 
@@ -38,6 +47,34 @@ def rows(text):
 
 def sorted_errors(label, keys):
     return [f"{label}: '{b}' sorts before '{a}' but follows it" for a, b in zip(keys, keys[1:]) if b < a]
+
+
+def notice_gpl_components(notice):
+    """Components named in NOTICE's '  GPL-2.0' section. The section runs to the next line indented 0-2 spaces
+    (the next license header or body paragraph); blank lines inside it do not end it. Every non-blank line must be
+    a component line (names split on commas, case folded, '(SPDX)' suffixes dropped) or prose of 2+ words ending in
+    '.'; anything else is an error, so an unparseable line cannot hide a component."""
+    lines = notice.splitlines()
+    start = next((i for i, ln in enumerate(lines) if GPL_HEADER.match(ln)), None)
+    if start is None:
+        return [], ["NOTICE must keep a '  GPL-2.0' section"]
+    names, errs = [], []
+    for ln in lines[start + 1:]:
+        if not ln.strip():
+            continue
+        if SECTION_END.match(ln):
+            break
+        s = ln.strip()
+        if PROSE.match(s):
+            continue
+        parts = [x.strip() for x in re.sub(r"\([^)]*\)", "", s).lower().split(",")]
+        if all(COMPONENT.match(x) for x in parts):
+            names += parts
+        else:
+            errs.append(f"NOTICE GPL-2.0 section has a line that is neither a component list nor prose ending in '.': {s!r}")
+    if not names:
+        errs.append("NOTICE GPL-2.0 section names no component")
+    return names, errs
 
 
 def static_errors(t):
@@ -50,6 +87,17 @@ def static_errors(t):
         for ln in t[key].splitlines():
             if FRR_REF.search(ln):
                 errs.append(f"{FILES[key]} lists an unused frr image while frrk8s is disabled: {ln.split(chr(9))[0]}")
+    spdx = {}
+    for r in rows(t["lic"]):
+        c = r.split("\t")
+        spdx.setdefault(c[0].rsplit("/", 1)[-1], []).append(c[2])
+    names, section_errs = notice_gpl_components(t["notice"])
+    errs += section_errs
+    for name in names:
+        if name not in spdx:
+            errs.append(f"NOTICE lists GPL-2.0 component '{name}' that {FILES['lic']} does not carry")
+        elif not all(s.startswith("GPL-2.0") for s in spdx[name]):
+            errs.append(f"NOTICE lists '{name}' as GPL-2.0 but {FILES['lic']} carries it as {sorted(set(spdx[name]))}")
     for key in ("init", "join"):
         for m in BAD_ENV.finditer(t[key]):
             errs.append(f"{FILES[key]} sets {m.group(0)}, which kube-vip does not read")
@@ -88,6 +136,25 @@ def mutations():
     ]
 
 
+def notice_mutations():
+    """(name, old, new, expected error substring) over NOTICE; each must be rejected for that reason."""
+    b = "    busybox\n"
+    miss = "does not carry"
+    return [
+        ("FRR back on the GPL line", b, "    busybox, frr\n", miss),
+        ("FRR on a second line", b, b + "    frr\n", miss),
+        ("FRR uppercase on a second line", b, b + "    FRR\n", miss),
+        ("FRR with an SPDX suffix on a second line", b, b + "    frr (GPL-2.0-or-later)\n", miss),
+        ("FRR comma without a space on a second line", b, b + "    busybox,frr\n", miss),
+        ("FRR after a blank line inside the section", b + "    Distribution", b + "\n    frr\n    Distribution", miss),
+        ("tab-indented FRR line", b, b + "\tfrr\n", miss),
+        ("non-GPL component in the GPL section", b, "    busybox, grafana\n", "carries it as"),
+        ("unparseable line cannot hide a component", b, b + "    frr and friends\n", "neither a component list nor prose"),
+        ("GPL section removed", "  GPL-2.0\n" + b, "", "must keep a '  GPL-2.0' section"),
+        ("GPL section emptied", b, "", "names no component"),
+    ]
+
+
 def main():
     t = {k: (ROOT / v).read_text() for k, v in FILES.items()}
     errs = static_errors(t)
@@ -102,8 +169,16 @@ def main():
             if not static_errors({**t, key: t[key].replace(old, new, 1)}):
                 print(f"FAIL: mutation not rejected: {name}")
                 return 1
-        print(f"mutations: {len(mutations())} rejected")
-    print("PASS: R495 kube-vip/MetalLB follow-ups (no unused frr image, no no-op vip_leaderelect env, sorted rows, runbook disclaimer)")
+        for name, old, new, reason in notice_mutations():
+            if old not in t["notice"]:
+                print(f"FAIL: mutation anchor missing: {name}")
+                return 1
+            got = static_errors({**t, "notice": t["notice"].replace(old, new, 1)})
+            if not any(reason in e for e in got):
+                print(f"FAIL: mutation not rejected for '{reason}': {name} -> {got}")
+                return 1
+        print(f"mutations: {len(mutations()) + len(notice_mutations())} rejected")
+    print("PASS: R495 kube-vip/MetalLB follow-ups (no unused frr image, NOTICE GPL list matches licenses, no no-op vip_leaderelect env, sorted rows, runbook disclaimer)")
     return 0
 
 

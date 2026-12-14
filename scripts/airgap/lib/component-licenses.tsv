@@ -26,7 +26,7 @@
 #               for public.ecr.aws/docker/library/redis reappears here, that swap
 #               regressed — fix the swap, do not add the row.
 #   MPL-2.0     openbao, vault-k8s. File-level copyleft: modified files stay MPL.
-#   GPL-2.0     busybox, frr. Source-offer obligation on distribution.
+#   GPL-2.0     busybox. Source-offer obligation on distribution.
 #
 # component key	upstream source	SPDX license	note
 apache/apisix	apache/apisix	Apache-2.0	

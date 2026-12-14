@@ -73,9 +73,8 @@ file rather than assume:
     File-level copyleft: modified files stay MPL, the rest of the work does not.
 
   GPL-2.0
-    busybox, frr
-    Distribution carries a source-offer obligation. FRR is per-file SPDX and is
-    predominantly GPL-2.0-or-later with LGPL and BSD parts.
+    busybox
+    Distribution carries a source-offer obligation.
 
 Anyone redistributing a bundle is responsible for these, and the SBOM exists so
 that responsibility is discoverable rather than a surprise found later.
@@ -108,8 +107,8 @@ scripts/airgap/lib/component-licenses.tsv.
 
   Kubernetes, CoreDNS, etcd, kube-state-metrics, metrics-server, the CSI sidecars
     The Kubernetes Authors — Apache-2.0
-  Cilium, Hubble, Istio, MetalLB, kube-vip, FRR
-    networking and mesh — Apache-2.0 except FRR (GPL-2.0-or-later)
+  Cilium, Hubble, Istio, MetalLB, kube-vip
+    networking and mesh — Apache-2.0
   Argo CD, Kyverno, cert-manager, Trivy Operator, Chaos Mesh, Falco
     delivery, policy and security — Apache-2.0
   Prometheus, Alertmanager, node-exporter, prometheus-operator, Grafana Alloy

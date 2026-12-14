@@ -37,7 +37,7 @@
 #   software, resolved from that project's own
 #   repository — not the license of every file in the image filesystem, which is the
 #   same package-level gap as above. Most are Apache-2.0; the rest include AGPL-3.0
-#   (Grafana, Loki, Tempo), MPL-2.0 (OpenBao) and GPL-2.0 (BusyBox, FRR) — which is why
+#   (Grafana, Loki, Tempo), MPL-2.0 (OpenBao) and GPL-2.0 (BusyBox) — which is why
 #   the map exists instead of a blanket assumption. Everything in the bundle is OSI open
 #   source: the one component that was not, Redis 8 under its RSALv2/SSPLv1/AGPLv3
 #   tri-license, is replaced by Valkey in 13-argocd.sh. See NOTICE at the repository root.

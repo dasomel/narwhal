@@ -1,0 +1,11 @@
+schema: narwhal.versions/v1
+name: platform
+# Latest non-portal tag (git tag --list 'v*'); portal tags are portal/vX.Y.Z.
+release: v1.5.0
+kubernetes:
+  default: "1.36.8"          # must equal versions/kubernetes.yaml version
+  supportedMinors: ["1.35", "1.36", "1.37"]   # must equal the minors in versions/kubernetes.yaml
+sinks:
+  - {path: docs/common/compatibility-matrix.json, key: pinned.kubernetes, value: "{kubernetes.default}"}
+  - path: README.md
+    match: '^\*\*Verified against this repo as of {release}:\*\*'

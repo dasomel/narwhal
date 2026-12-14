@@ -1,0 +1,38 @@
+schema: narwhal.versions/v1
+name: csi-driver-nfs
+kind: helm-chart
+version: 4.13.6
+upstream: https://github.com/kubernetes-csi/csi-driver-nfs
+chart:
+  name: csi-driver-nfs
+  repo: https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
+  manualSource: true
+sinks:
+  - path: scripts/cluster/04-addons.sh
+    match: '^CSI_DRIVER_NFS_VERSION="\$\{CSI_DRIVER_NFS_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/manual-chart-sources.tsv
+    match: '^{chart.name}\t{chart.repo}\t{version}$'
+  - path: scripts/airgap/lib/component-licenses.tsv
+    match: '^helm/csi-driver-nfs@{version}\t'
+  # The chart's nfsplugin image tag is v<chart version> (chart appVersion).
+  - path: scripts/airgap/images.txt
+    match: '^registry\.k8s\.io/sig-storage/nfsplugin:v{version}$'
+  - path: scripts/airgap/lib/image-digests.tsv
+    match: '^registry\.k8s\.io/sig-storage/nfsplugin:v{version}\tsha256:[0-9a-f]{64}\t'
+  - {path: docs/common/compatibility-matrix.json, key: pinned.csi-driver-nfs, value: "{version}"}
+  - path: docs/common/compatibility-matrix.md
+    match: '^\| CSI / storage \| NFS CSI chart \`{version}\`;'
+  - path: docs/common/compatibility-matrix-ko.md
+    match: '^\| CSI / storage \| NFS CSI chart \`{version}\`;'
+  - path: docs/common/compatibility-matrix.md
+    match: '^\| csi-driver-nfs \| \`{version}\` \|'
+  - path: docs/common/compatibility-matrix-ko.md
+    match: '^\| csi-driver-nfs \| \`{version}\` \|'
+  - path: VERSIONS.md
+    match: '^\| csi-driver-nfs \| {version} \(chart\) \|'
+  - path: portal/src/data/oss-versions.generated.json
+    match: '^\s+"component": "csi-driver-nfs",\n\s+"section": "[^"]+",\n\s+"version": "{version}",\n\s+"chartVersion": "{version}"'
+  - path: portal/src/lib/oss-updates/status.test.ts
+    match: '^\s+\["nfs", "registry\.k8s\.io/sig-storage/nfsplugin:v{version}"\],$'
+  - path: portal/src/lib/oss-updates/status.test.ts
+    match: '^\s+running: \{ version: "{version}", rawTag: "v{version}", source: "deploy/kube-system/csi-nfs-controller \(nfs\)" \},$'

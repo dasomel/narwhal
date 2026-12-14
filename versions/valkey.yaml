@@ -1,0 +1,34 @@
+schema: narwhal.versions/v1
+name: valkey
+kind: image
+version: 9.2.2-alpine
+upstream: https://github.com/valkey-io/valkey
+images:
+  - ref: docker.io/valkey/valkey:{version}
+    digest: sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    pin: manifest-pin
+sinks:
+  - path: gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml
+    match: '^\s+image: docker\.io/valkey/valkey:{version}@{images.0.digest}$'
+  - path: gitops/resources/openbao-backup.yaml
+    match: '^\s+image: docker\.io/valkey/valkey:{version}@{images.0.digest}$'
+  - path: scripts/cluster/13-argocd.sh
+    match: '^kubectl set image deployment/argocd-redis redis=docker\.io/valkey/valkey:{version}@{images.0.digest} '
+  - path: scripts/airgap/images.txt
+    match: '^docker\.io/valkey/valkey:{version}@{images.0.digest}$'
+  - path: scripts/airgap/lib/image-digests.tsv
+    match: '^docker\.io/valkey/valkey:{version}\t{images.0.digest}\t\S+\tmanifest-pin$'
+  - path: scripts/test/lib/check-image-pin-policy.py
+    match: '^\s+"valkey": \("docker\.io/valkey/valkey", "{version}"\),$'
+  - path: VERSIONS.md
+    match: '^\| Valkey \(portal\) \| {version} \| .*valkey:{version}@{images.0.digest}'
+  - path: NOTICE
+    match: '^\s+\(docker\.io/valkey/valkey:{version}, BSD-3-Clause\)'
+  - path: docs/common/compatibility-matrix.md
+    match: '^\| Portal \| .*Valkey `{version}`'
+  - path: docs/common/compatibility-matrix-ko.md
+    match: '^\| Portal \| .*Valkey `{version}`'
+  - path: docs/common/compliance-hardening.md
+    match: '^\| devtools \| ReplicaSet/narwhal-portal-valkey \| .*upstream valkey:{version} default'
+  - path: docs/runbooks/openbao-snapshot-backup.md
+    match: '^\| 코드 \| .*다이제스트 핀된 `docker\.io/valkey/valkey:{version}`'

@@ -11,6 +11,7 @@
     {"risk": "high", "pattern": "scripts/security/**", "reason": "security enforcement"},
     {"risk": "high", "pattern": "gitops/**", "reason": "desired-state deployment contract"},
     {"risk": "high", "pattern": "VERSIONS*", "reason": "platform version source of truth"},
+    {"risk": "high", "pattern": "versions/**", "reason": "authoritative component version manifests (D-VERSION-MANIFEST)"},
     {"risk": "high", "pattern": ".agents/**", "reason": "agent policy or evidence contract"}
   ]
 }

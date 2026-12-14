@@ -1,0 +1,27 @@
+schema: narwhal.versions/v1
+name: cilium-cli
+kind: binary
+version: v0.20.3
+upstream: https://github.com/cilium/cilium-cli
+files:
+  - name: cilium
+    arches: [amd64, arm64]
+    url: https://github.com/cilium/cilium-cli/releases/download/{version}/cilium-linux-{arch}.tar.gz
+    sha256:
+      amd64: b987ad0d195310d3fc96553aa7bcd41d1e97b64713ecdfee3eb48dd27e1ec7d7
+      arm64: fa1bd66b407ec205e88746fc0b17590a247f255bf71bb9dfb0008b14d158f68d
+sinks:
+  - path: scripts/cluster/03-cni-install.sh
+    match: '^CILIUM_CLI_VERSION="\$\{CILIUM_CLI_VERSION:-{version}\}"$'
+  - path: scripts/airgap/07-save-binaries.sh
+    match: '^CILIUM_CLI_VERSION="\$\{CILIUM_CLI_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/refresh-binary-checksums.sh
+    match: '^CILIUM_CLI_VERSION="\$\{CILIUM_CLI_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/binary-checksums.tsv
+    match: '^cilium\tamd64\t{version}\t{sha256.cilium.amd64}\thttps://github\.com/cilium/cilium-cli/releases/download/{version}/cilium-linux-amd64\.tar\.gz$'
+  - path: scripts/airgap/lib/binary-checksums.tsv
+    match: '^cilium\tarm64\t{version}\t{sha256.cilium.arm64}\thttps://github\.com/cilium/cilium-cli/releases/download/{version}/cilium-linux-arm64\.tar\.gz$'
+  - path: VERSIONS.md
+    match: '^\| Cilium CLI \| {version} \| '
+  - path: portal/src/data/oss-versions.generated.json
+    match: '^\s+"component": "Cilium CLI",\n\s+"section": "[^"]+",\n\s+"version": "{version_nov}",'

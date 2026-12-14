@@ -1,0 +1,29 @@
+schema: narwhal.versions/v1
+name: hubble-cli
+kind: binary
+# The same string as the Cilium and hubble-relay image tags (images.txt); the anchored patterns below keep
+# this pin apart from those, which follow the Cilium chart, not this manifest.
+version: v1.20.5
+upstream: https://github.com/cilium/hubble
+files:
+  - name: hubble
+    arches: [amd64, arm64]
+    url: https://github.com/cilium/hubble/releases/download/{version}/hubble-linux-{arch}.tar.gz
+    sha256:
+      amd64: d69b44afe87cb66d10c6e45b03c0c8e2996d78f1c41b7b968d7d96c03ea4b12f
+      arm64: 6fbc624ae32749d2e9f7021ffbc2c1ea3fb08c308c26f64e901e044285c03bf4
+sinks:
+  - path: scripts/cluster/03-cni-install.sh
+    match: '^\s+HUBBLE_CLI_VERSION="\$\{HUBBLE_CLI_VERSION:-{version}\}"$'
+  - path: scripts/airgap/07-save-binaries.sh
+    match: '^HUBBLE_CLI_VERSION="\$\{HUBBLE_CLI_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/refresh-binary-checksums.sh
+    match: '^HUBBLE_CLI_VERSION="\$\{HUBBLE_CLI_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/binary-checksums.tsv
+    match: '^hubble\tamd64\t{version}\t{sha256.hubble.amd64}\thttps://github\.com/cilium/hubble/releases/download/{version}/hubble-linux-amd64\.tar\.gz$'
+  - path: scripts/airgap/lib/binary-checksums.tsv
+    match: '^hubble\tarm64\t{version}\t{sha256.hubble.arm64}\thttps://github\.com/cilium/hubble/releases/download/{version}/hubble-linux-arm64\.tar\.gz$'
+  - path: VERSIONS.md
+    match: '^\| Hubble CLI \| {version} \| '
+  - path: portal/src/data/oss-versions.generated.json
+    match: '^\s+"component": "Hubble CLI",\n\s+"section": "[^"]+",\n\s+"version": "{version_nov}",'

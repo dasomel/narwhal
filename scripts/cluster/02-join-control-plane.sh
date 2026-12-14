@@ -372,12 +372,6 @@ spec:
       value: "false"
     - name: svc_leasename
       value: plndr-svcs-lock
-    - name: vip_leaderelectaliveduration
-      value: "30"
-    - name: vip_leaderelectrenewduration
-      value: "20"
-    - name: vip_leaderelectretryduration
-      value: "5"
     - name: vip_leasename
       value: plndr-cp-lock
     - name: vip_leaderelection

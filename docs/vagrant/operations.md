@@ -471,6 +471,50 @@ git add VERSIONS.md
 git commit -m "docs: update VERSIONS.md after upgrade"
 ```
 
+### kube-vip / Gateway API CRD 기존 HA 클러스터 롤아웃 (#1039)
+
+kube-vip static Pod(`02-init-cluster.sh`, `02-join-control-plane.sh`)와 Gateway API CRD(`03-cni-install.sh`)는 새로 설치할 때만 갱신됩니다. 이미 떠 있는 HA 클러스터는 저장소를 v1.3.2 / v1.6.3으로 올려도 자동으로 따라오지 않으므로 아래 절차로 직접 옮깁니다.
+
+> **검증 범위 (과장 금지).** 아래 절차 중 실제로 실행해 본 것은 #1036의 로컬 **단일 노드** 시험(백업 후 staged 파일 + `mv`로 이미지 v1.1.2 -> v1.3.2 교체, Pod Running, `plndr-cp-lock` 재획득, VIP `/healthz` ok)과 Gateway API CRD `kubectl apply --server-side`(v1.6.3, sha256 일치)뿐입니다. **다중 노드(HA)에서 v1.1.2와 v1.3.2가 섞인 상태의 리더 선출, VIP failover, 롤백은 검증되지 않았습니다.** 소유자가 HA 클러스터에서 실행하기 전까지 이 문단 아래 순서는 계획이지 증명된 절차가 아닙니다.
+
+#### 알아 둘 점
+
+- 세 컨트롤 플레인의 kube-vip은 같은 Lease `kube-system/plndr-cp-lock`(`vip_leasename`)을 두고 경쟁합니다. 롤링 도중에는 v1.1.2와 v1.3.2가 같은 Lease에 동시에 참여하는데, 같은 Kubernetes Lease 리더 선출 방식이라 호환될 것으로 기대할 뿐 **실측하지 않았습니다.** 섞인 구간을 짧게 유지하세요.
+- 기존 매니페스트의 `vip_leaderelect{alive,renew,retry}duration` env는 kube-vip이 읽지 않는 no-op이었습니다(v1.3.2 `pkg/kubevip/config_environment.go`는 `vip_leaseduration`/`vip_renewdeadline`/`vip_retryperiod`만 읽고, 기본값은 15/10/2초). 따라서 기존 노드의 매니페스트는 **이미지 태그만** 바꾸면 되고, 이 env를 지우지 않아도 동작은 같습니다. 새 설치 생성기는 이 env를 더 이상 쓰지 않습니다(리더 선출 타이밍은 두 경우 모두 15/10/2초).
+- 리더가 있는 노드의 Pod가 내려가면 VIP(192.168.56.100)는 Lease가 넘어갈 때까지(lease 기본값 15초에서 추정한 값이며 실측하지 않음) 응답하지 않을 수 있습니다. 이 구간에는 VIP 대신 각 노드 IP로 API를 확인하세요.
+
+#### 순서 (kube-vip, 한 번에 한 노드)
+
+1. 이미지를 노드가 받을 수 있게 합니다. 에어갭이면 `docs/common/agent-operational-rules.md`의 미러 절차대로 `ghcr.io/kube-vip/kube-vip:v1.3.2`를 digest로 bastion 미러에 먼저 올립니다(digest는 `scripts/airgap/lib/image-digests.tsv`).
+2. `kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}'`로 현재 리더를 확인합니다. **리더가 아닌 노드부터, 리더 노드는 마지막에** 진행합니다.
+3. 노드에서 매니페스트를 `/etc/kubernetes/manifests` **밖**으로 백업하고(디렉터리 안의 `*.yaml` 백업은 kubelet이 별도 static Pod로 띄웁니다), staged 파일을 만든 뒤 `mv`로 교체합니다. `harden-node-files.sh`가 요구하는 `root:root` 0600을 유지합니다.
+
+   ```bash
+   sudo install -d -m 0700 /var/lib/narwhal/kube-vip-rollout
+   sudo cp -p /etc/kubernetes/manifests/kube-vip.yaml /var/lib/narwhal/kube-vip-rollout/kube-vip.yaml.v1.1.2
+   sudo sed 's#ghcr.io/kube-vip/kube-vip:v1.1.2#ghcr.io/kube-vip/kube-vip:v1.3.2#' \
+     /var/lib/narwhal/kube-vip-rollout/kube-vip.yaml.v1.1.2 | sudo tee /var/lib/narwhal/kube-vip-rollout/kube-vip.yaml.new >/dev/null
+   sudo chmod 0600 /var/lib/narwhal/kube-vip-rollout/kube-vip.yaml.new
+   sudo grep -c 'kube-vip:v1.3.2' /var/lib/narwhal/kube-vip-rollout/kube-vip.yaml.new   # 1이어야 함
+   sudo mv /var/lib/narwhal/kube-vip-rollout/kube-vip.yaml.new /etc/kubernetes/manifests/kube-vip.yaml
+   ```
+
+4. 다음 노드로 넘어가기 전에 확인합니다. `kubectl -n kube-system get pod kube-vip-<node> -o jsonpath='{.spec.containers[0].image}'`가 v1.3.2이고 Running/Ready, `kubectl -n kube-system get lease plndr-cp-lock`에 홀더가 있으며, 리더 노드에서 `ip -4 addr show | grep 192.168.56.100`로 VIP가 정확히 한 노드에만 있고, `curl -sk https://192.168.56.100:6443/healthz`가 `ok`입니다. 세 노드 모두 끝나면 `scripts/test/verify-cluster.sh`로 마무리합니다.
+5. **롤백:** 문제가 생긴 노드에서 백업(`kube-vip.yaml.v1.1.2`)을 같은 방식(staged 파일 + `mv`)으로 되돌립니다. 섞인 구간에서 Lease가 흔들리면 남은 노드도 같은 방식으로 v1.1.2로 되돌립니다. 이 롤백도 다중 노드에서는 시험하지 않았습니다.
+
+#### Gateway API CRD v1.5.1 -> v1.6.3
+
+kube-vip과 독립적이므로 따로 진행합니다. CRD 5개(gatewayclasses, gateways, httproutes, referencegrants, grpcroutes)를 `scripts/airgap/lib/binary-checksums.tsv`의 sha256과 대조한 뒤 **server-side**로 적용합니다. httproutes CRD는 client-side `kubectl apply` 주석 한도(262,144바이트)에 가까워(압축 JSON 약 242,551바이트) 반드시 `--server-side`를 씁니다.
+
+```bash
+kubectl apply --server-side -f gateway-api-gatewayclasses.yaml -f gateway-api-gateways.yaml \
+  -f gateway-api-httproutes.yaml -f gateway-api-referencegrants.yaml -f gateway-api-grpcroutes.yaml
+kubectl get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version}'   # v1.6.3
+kubectl get gatewayclass,gateway -A   # Istio waypoint GatewayClass/Gateway가 Accepted/Programmed 유지
+```
+
+롤백은 v1.5.1 CRD를 같은 방식으로 다시 적용하는 것이지만, v1.6에서만 존재하는 필드를 이미 저장한 객체가 있으면 되돌릴 수 없을 수 있어 시험하지 않았습니다.
+
 ---
 
 ## 6. Worker 노드 추가

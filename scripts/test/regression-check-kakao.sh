@@ -3891,6 +3891,10 @@ PYEOF'
   # R494 (D-SWFS-LANCE-OFF, #1043): SeaweedFS chart 4.56+ starts a Lance namespace listener on the S3 gateway (-port.lance=9101 + swfs-lance Service/container port). Narwhal uses no Lance, so it stays off beside the authenticated :8333 (D-s3auth). Static half of #1043; the live trial is separate.
   check R494 "SeaweedFS S3 Lance listener off (D-SWFS-LANCE-OFF): s3.lancePort is the integer 0 in the GitOps Application and the 08-4 bootstrap values, no --set/lanceIngress/worker/allInOne reopens it, both pin the same chart, nothing else in gitops/scripts references 9101 or swfs-lance; with a seaweedfs chart copy (SEAWEEDFS_CHART, .review/charts/seaweedfs or the airgap bundle) both values render -port.lance=0 and no 9101/swfs-lance while a control render with 9101 shows them; 12 mutations rejected" \
     python3 scripts/test/lib/check-seaweedfs-lance-off.py --mutation-verify
+
+  # R495 (D-KUBEVIP-FOLLOWUPS, #1039): follow-ups of the #1036 review. MetalLB runs frrk8s.enabled=false, so chart 0.16.2 renders no frr-k8s/frr image and no inventory may carry one; kube-vip does not read vip_leaderelect<x>duration (it reads vip_leaseduration/vip_renewdeadline/vip_retryperiod), so those env names were no-ops whose 30/20/5 never applied; row order of two tsv files; the in-place rollout runbook keeps its not-verified disclaimer.
+  check R495 "kube-vip/MetalLB follow-ups (D-KUBEVIP-FOLLOWUPS): no frr-k8s/frr image in images.txt, image-digests.tsv or component-licenses.tsv while frrk8s is disabled in GitOps and bootstrap; no vip_leaderelect<x>duration env in the kube-vip manifest generators and vip_leaderelection kept; manual-chart-sources.tsv and the leading helm/ run of component-licenses.tsv sorted; operations.md rollout runbook keeps the multi-node not-verified disclaimer; 12 mutations rejected" \
+    python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify
 }
 
 #=========================================

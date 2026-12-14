@@ -131,6 +131,7 @@ registry.k8s.io/kube-controller-manager	kubernetes/kubernetes	Apache-2.0
 registry.k8s.io/kube-proxy	kubernetes/kubernetes	Apache-2.0	
 registry.k8s.io/kube-scheduler	kubernetes/kubernetes	Apache-2.0	
 registry.k8s.io/kube-state-metrics/kube-state-metrics	kubernetes/kube-state-metrics	Apache-2.0	
+registry.k8s.io/kubectl	kubernetes/kubernetes	Apache-2.0	
 registry.k8s.io/metrics-server/metrics-server	kubernetes-sigs/metrics-server	Apache-2.0	
 registry.k8s.io/pause	kubernetes/kubernetes	Apache-2.0	
 registry.k8s.io/sig-storage/csi-node-driver-registrar	kubernetes-csi/node-driver-registrar	Apache-2.0	

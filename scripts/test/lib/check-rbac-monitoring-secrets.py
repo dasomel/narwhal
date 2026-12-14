@@ -4,11 +4,11 @@
 Pins:
 1. loki-clusterrole (D-LOKI-RBAC, chart 22.0.1): sidecar.rules.resource=configmap,
    rbac.useExistingRole=loki-clusterrole, extraObjects ClusterRole with only configmaps.
-2. prometheus-stack-grafana-clusterrole (D-GRAFANA-RBAC, kube-prometheus-stack 86.2.3):
+2. prometheus-stack-grafana-clusterrole (D-GRAFANA-RBAC, kube-prometheus-stack 96.2.1):
    grafana.sidecar.{dashboards,datasources}.resource=configmap,
    grafana.rbac.useExistingClusterRole=prometheus-stack-grafana-clusterrole,
    grafana.extraObjects ClusterRole with only configmaps.
-3. prometheus-stack-kube-state-metrics (D-KSM-RBAC, kube-prometheus-stack 86.2.3):
+3. prometheus-stack-kube-state-metrics (D-KSM-RBAC, kube-prometheus-stack 96.2.1):
    kube-state-metrics.collectors is the 27 default collectors without 'secrets'.
 4. Identical in GitOps Applications and scripts/cluster/08-2-monitoring.sh, plus offline
    helm template verification against .review/charts/{loki,kube-prometheus-stack} when present.
@@ -144,10 +144,10 @@ def check_texts(texts: dict[str, str]) -> list[str]:
         errs.append("08-2-monitoring.sh loki --version changed from 22.0.1")
     if not re.search(r"helm upgrade --install loki[^\n]*\\\n(?:[^\n]*\\\n)*?\s*-f /tmp/loki-values\.yaml[ \t;]", texts["boot"]):
         errs.append("08-2-monitoring.sh loki install must pass -f /tmp/loki-values.yaml")
-    if not re.search(r"^\s*targetRevision:\s*86\.2\.3\s*$", texts["prom"], re.M):
-        errs.append("prometheus-stack.yaml targetRevision changed from 86.2.3")
-    if not re.search(r"helm upgrade --install prometheus-stack[^\n]*\\\n(?:[^\n]*\\\n)*?\s*--version 86\.2\.3", texts["boot"]):
-        errs.append("08-2-monitoring.sh prometheus-stack --version changed from 86.2.3")
+    if not re.search(r"^\s*targetRevision:\s*96\.2\.1\s*$", texts["prom"], re.M):
+        errs.append("prometheus-stack.yaml targetRevision changed from 96.2.1")
+    if not re.search(r"helm upgrade --install prometheus-stack[^\n]*\\\n(?:[^\n]*\\\n)*?\s*--version 96\.2\.1", texts["boot"]):
+        errs.append("08-2-monitoring.sh prometheus-stack --version changed from 96.2.1")
 
     errs.extend(check_loki_dict("loki.yaml", values_object(texts["loki"])))
     errs.extend(check_loki_dict("08-2-monitoring.sh LOKIVALUES", extract_loki_boot_values(texts["boot"])))
@@ -182,7 +182,7 @@ def find_chart(root: Path, dir_name: str, tgz_name: str) -> Path | None:
 
 def verify_helm_renders(root: Path, texts: dict[str, str]) -> bool:
     loki_chart = find_chart(root, "loki", "loki-22.0.1.tgz")
-    prom_chart = find_chart(root, "kube-prometheus-stack", "kube-prometheus-stack-86.2.3.tgz")
+    prom_chart = find_chart(root, "kube-prometheus-stack", "kube-prometheus-stack-96.2.1.tgz")
     if not (loki_chart and prom_chart):
         return False
 
@@ -239,8 +239,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("bootstrap loki sidecar.rules.resource reverted to both", "boot", "  rules:\n    resource: configmap\n", "  rules:\n    resource: both\n"),
     ("bootstrap loki rbac.useExistingRole dropped", "boot", "rbac:\n  useExistingRole: loki-clusterrole\n", "rbac:\n  useExistingRole: \"\"\n"),
     ("bootstrap loki extraObjects grants secrets", "boot", '        resources: ["configmaps"]\n', '        resources: ["configmaps", "secrets"]\n'),
-    ("prometheus-stack chart version bumped without re-diff", "prom", "targetRevision: 86.2.3", "targetRevision: 86.3.0"),
-    ("bootstrap prometheus-stack version bumped without re-diff", "boot", "--version 86.2.3", "--version 86.3.0"),
+    ("prometheus-stack chart version bumped without re-diff", "prom", "targetRevision: 96.2.1", "targetRevision: 96.3.0"),
+    ("bootstrap prometheus-stack version bumped without re-diff", "boot", "--version 96.2.1", "--version 96.3.0"),
     ("gitops grafana dashboards sidecar resource reverted", "prom", "              searchNamespace: ALL\n              resource: configmap\n", "              searchNamespace: ALL\n              resource: both\n"),
     ("gitops grafana datasources sidecar resource reverted", "prom", "            datasources:\n              enabled: true\n              resource: configmap\n", "            datasources:\n              enabled: true\n"),
     ("gitops grafana useExistingClusterRole dropped", "prom", "            useExistingClusterRole: prometheus-stack-grafana-clusterrole\n", "            useExistingClusterRole: \"\"\n"),

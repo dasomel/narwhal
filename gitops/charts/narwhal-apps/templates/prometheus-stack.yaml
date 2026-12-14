@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: kube-prometheus-stack
-    targetRevision: 86.2.3
+    targetRevision: 96.2.1
     helm:
       valuesObject:
         # D610-1: Cilium replaces kube-proxy; kubeadm etcd exposes HTTP metrics on 2381.
@@ -27,7 +27,25 @@ spec:
               component: etcd
           serviceMonitor:
             scheme: http
-            bearerTokenFile: ""
+            # D-ETCD-NOAUTH (chart 90 removed bearerTokenFile): etcd's :2381 listener is plain HTTP, so
+            # drop the default `authorization` that would send the Prometheus ServiceAccount token over
+            # cleartext to every control-plane node. Escape hatch: delete this key (token is then sent).
+            authorization: null
+            scrapeClass: narwhal-no-auth
+        # D-ETCD-NOAUTH (coredns): :9153 is plain HTTP too, so it gets the same no-token scrape class.
+        coreDns:
+          serviceMonitor:
+            authorization: null
+            scrapeClass: narwhal-no-auth
+        # D-NO-SA-TOKEN-SECRET (review MEDIUM, chart 90+): the chart's default creates a non-expiring
+        # `kubernetes.io/service-account-token` Secret (monitoring/prometheus-stack-kube-prom-prometheus-token)
+        # for the control-plane ServiceMonitors and drops the operator's token-Secret exclusion. Instead the
+        # control-plane class reads the Prometheus pod's projected (kubelet-rotated) token from a file, so no
+        # long-lived credential exists, and the operator exclusion is restored. Plain-HTTP targets (etcd :2381,
+        # coredns :9153) use the `narwhal-no-auth` class (no token). Cost: Alloy cannot read scrape classes
+        # (it scrapes no ServiceMonitors here); a new control-plane ServiceMonitor must pick a class explicitly.
+        # Pinned by check-monitoring-hardening.py mutations. Escape hatch: createTokenSecret true, drop the class
+        # (removes the exclusion too: secretFieldSelector back to the chart default).
         # D-COST-LABELS: kube-state-metrics ships metricLabelsAllowlist: [] so kube_pod_labels had
         # no label_* series. The portal Cost page attributes pods by instance -> name -> app ->
         # k8s-app before falling back to the owner workload; export only those four pod labels
@@ -78,6 +96,7 @@ spec:
             - validatingwebhookconfigurations
             - volumeattachments
         prometheusOperator:
+          secretFieldSelector: "type!=kubernetes.io/dockercfg,type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token"
           resources:
             requests:
               cpu: 50m
@@ -94,9 +113,15 @@ spec:
                 cpu: 100m
                 memory: 64Mi
         prometheus:
+          serviceAccount:
+            createTokenSecret: false
+          controlPlaneScrapeClass:
+            enabled: true
           prometheusSpec:
-            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): chart 86.2.3 defaults pod securityContext to
-            # 1000:2000 (fsGroup 2000); prometheus-operator v0.91.0 sets no container-level UID/GID on
+            scrapeClasses:
+              - name: narwhal-no-auth
+            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): chart 96.2.1 defaults pod securityContext to
+            # 1000:2000 (fsGroup 2000); prometheus-operator v0.95.2 sets no container-level UID/GID on
             # prometheus or config-reloader, so pod-level 10100:10100 moves all containers above 10000.
             # Cost: existing clusters must re-own the nfs-csi TSDB PVC from 1000:2000 to 10100:10100
             # via scripts/ops/migrate-pv-ownership.sh with Prometheus paused/scaled to 0 before sync.
@@ -185,9 +210,12 @@ spec:
                     requests:
                       storage: 10Gi
         grafana:
+          # D-GRAFANA-NO-TESTPOD: chart 15 helm-test Pod uses docker.io/bats/bats (not in images.txt, airgap).
+          testFramework:
+            enabled: false
           # D-CIS-E1-GRAFANA-GID (KSV021): keep UID 472 and fsGroup 472 for NFS PVC ownership
           # (compliance.acceptedReason.grafanaUid472), while moving runAsGroup to 10100 across
-          # grafana and its sidecars (grafana:13.0.2 has no gid-472 files). Escape hatch: revert runAsGroup to 472.
+          # grafana and its sidecars (grafana:13.4.0-distroless has no gid-472 files). Escape hatch: revert runAsGroup to 472.
           securityContext:
             runAsNonRoot: true
             runAsUser: 472
@@ -208,9 +236,6 @@ spec:
                 - ALL
             seccompProfile:
               type: RuntimeDefault
-          extraEmptyDirMounts:
-            - name: tmp
-              mountPath: /tmp
           assertNoLeakedSecrets: false
           # The NFS server's per-PV mode timer grants UID 472 write access; root_squash
           # rejects the chart's root init container chown, which is unnecessary here.
@@ -331,7 +356,7 @@ spec:
               type: RuntimeDefault
         alertmanager:
           alertmanagerSpec:
-            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): move pod securityContext from chart 86.2.3
+            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): move pod securityContext from chart 96.2.1
             # default 1000:2000 to platform UID/GID 10100:10100. Cost: existing clusters must re-own
             # the nfs-csi Alertmanager PVC via scripts/ops/migrate-pv-ownership.sh while paused/scaled
             # to 0. Escape hatch: revert this block and re-own the PVC back to 1000:2000.

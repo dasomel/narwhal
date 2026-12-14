@@ -31,7 +31,7 @@ def check_fsbackup_role(path: Path, role: dict) -> list[str]:
         verbs = set(rule.get("verbs", []))
         if "events" in resources and (groups & FORBIDDEN_EVENT_GROUPS):
             problems.append(f"{path}: cluster-wide events rule is forbidden (groups: {sorted(groups)})")
-        if "deletecollection" in verbs and groups != {"velero.io"}:
+        if ("deletecollection" in verbs or "*" in verbs) and groups != {"velero.io"}:
             problems.append(f"{path}: cluster-wide deletecollection is forbidden outside velero.io (groups: {sorted(groups)}, resources: {sorted(resources)})")
 
     # (c) Role and RoleBinding velero-node-agent-events and velero-dataupload-configmaps in namespace storage
@@ -192,6 +192,11 @@ def _mut_cluster_wide_deletecollection(docs: list[dict]) -> None:
     role["rules"].append({"apiGroups": [""], "resources": ["configmaps"], "verbs": ["deletecollection"]})
 
 
+def _mut_cluster_wide_wildcard_verb(docs: list[dict]) -> None:
+    role = next(d for d in docs if d.get("kind") == "ClusterRole")
+    role["rules"].append({"apiGroups": [""], "resources": ["configmaps"], "verbs": ["*"]})
+
+
 def _mut_du_role_missing(docs: list[dict]) -> None:
     docs[:] = [d for d in docs if not (d.get("kind") == "Role" and d.get("metadata", {}).get("name") == "velero-dataupload-configmaps")]
 
@@ -233,6 +238,7 @@ FSBACKUP_MUTATIONS = [
     ("remove nodes get", _mut_remove_nodes_get),
     ("cluster-wide events rule", _mut_cluster_wide_events),
     ("cluster-wide configmaps deletecollection", _mut_cluster_wide_deletecollection),
+    ("cluster-wide configmaps wildcard verb", _mut_cluster_wide_wildcard_verb),
     ("Role missing", _mut_role_missing),
     ("Role events+create", _mut_role_events_create),
     ("Role with extra resource secrets", _mut_role_extra_secrets),

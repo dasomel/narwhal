@@ -43,7 +43,7 @@
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "static only, live trial pending; full make test NOT run.",
+      "scope": "static checks on the branch before the live trial (the live trial is e4b; full make test is e4c)",
       "evidence": [
         "test:python3 scripts/test/lib/check-velero-rbac.py --mutation-verify --role gitops/resources/velero-server-rbac.yaml --script scripts/cluster/08-4-storage.sh --chart gitops/charts/narwhal-apps/templates/velero.yaml --schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh -> rc 0",
         "test:python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml --check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh -> rc 0",
@@ -68,6 +68,20 @@
       ]
     },
     {
+      "id": "e4c",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "full static regression suite on head e061279f before the PR",
+      "evidence": [
+        "test:make test -> rc 0 (594 PASS, 0 FAIL)"
+      ]
+    },
+    {
+      "id": "e4d",
+      "type": "bug_fix",
+      "summary": "Review of PR #1048 (REQUEST CHANGES, docs-only plus LOWs): trace e4/e6/e7 and the lessons-log row still said the live trial was pending; corrected with the measured results. velero_rbac_fsbackup.py now also rejects a cluster-wide `*` verb outside velero.io (it only looked for the literal deletecollection) with a new mutation; the D-VELERO-RBAC-119 comments in the generator/YAML now carry cost and escape hatch. R205/R206/R207/R208 rc 0 after regeneration."
+    },
+    {
       "id": "e5",
       "type": "follow_up",
       "status": "done",
@@ -76,13 +90,13 @@
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Static scope complete for #1040 (D-VELERO-RBAC-119): upstream v1.19.0 RBAC calls verified, narrowest ClusterRole/Role rules generated, 21 RBAC mutations and all targeted static checks plus portal test/typecheck pass. Live cluster verification is pending (see e5)."
+      "summary": "Complete for #1040 (D-VELERO-RBAC-119): upstream v1.19.0 RBAC calls verified, narrowest ClusterRole/Role rules generated, RBAC mutations (now 22, incl. a wildcard-verb mutation added after review) and targeted static checks pass, the live trial passed (e4b) and full make test passed (e4c). Not addressed: whole-namespace CRD backups stay PartiallyFailed (finding 3)."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the static scope in e4; live cluster trial of the updated RBAC is pending (e5)."
+      "summary": "Complete: static (e4), live trial (e4b) and full make test (e4c) passed; review fixes in e4d."
     }
   ]
 }

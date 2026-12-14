@@ -3883,6 +3883,10 @@ PYEOF'
   # R493 (D-YQ-NODE-MIN, #1035): the yq the nodes install must parse the yq syntax the node-side scripts use. csi-nfs-postrender.sh uses `if ... then ... else ... end`, which yq < v4.54.1 rejects, so csi-driver-nfs install/upgrade failed on nodes.
   check R493 "Node yq pin (D-YQ-NODE-MIN): YQ_VERSION in 01-prerequisites/07-save-binaries/refresh-binary-checksums, both binary-checksums.tsv rows and the VERSIONS.md row agree and are >= v4.54.1 while node-side yq expressions use if/then; the real csi-nfs post-renderer runs rc=0 with a yq of exactly the pinned version when one is available (YQ_BIN or .review/bin/yq-<ver>); the install block of 01-prerequisites.sh stub-run under /bin/bash (missing, old, exact, v4.54.30, non-mikefarah, shadowed, bundle still old; hermetic PATH); 15 mutations rejected" \
     python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify
+
+  # R494 (D-SWFS-LANCE-OFF, #1043): SeaweedFS chart 4.56+ starts a Lance namespace listener on the S3 gateway (-port.lance=9101 + swfs-lance Service/container port). Narwhal uses no Lance, so it stays off beside the authenticated :8333 (D-s3auth). Static half of #1043; the live trial is separate.
+  check R494 "SeaweedFS S3 Lance listener off (D-SWFS-LANCE-OFF): s3.lancePort is the integer 0 in the GitOps Application and the 08-4 bootstrap values, no --set/lanceIngress/worker/allInOne reopens it, both pin the same chart, nothing else in gitops/scripts references 9101 or swfs-lance; with a seaweedfs chart copy (SEAWEEDFS_CHART, .review/charts/seaweedfs or the airgap bundle) both values render -port.lance=0 and no 9101/swfs-lance while a control render with 9101 shows them; 12 mutations rejected" \
+    python3 scripts/test/lib/check-seaweedfs-lance-off.py --mutation-verify
 }
 
 #=========================================

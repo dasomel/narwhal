@@ -177,6 +177,15 @@ spec:
           enabled: true
           enableAuth: true
           existingConfigSecret: seaweedfs-s3-config
+          # D-SWFS-LANCE-OFF (#1043): chart 4.56+ starts the S3 gateway's Lance namespace listener
+          # (-port.lance=9101) and publishes it as the `swfs-lance` port of Service seaweedfs-s3 and as
+          # a container port; 4.34 had neither. Nothing here uses Lance, and under D-s3auth every extra
+          # listener beside the authenticated :8333 is surface without a consumer. 0 renders
+          # `-port.lance=0` and drops the Service/container port (chart values.yaml: "0 disables it").
+          # Cost: none until a Lance/vector workload is wanted. Escape hatch: remove this key (the chart
+          # default 9101 returns) after adding the port to the storage ingress policy. Live trial
+          # pending (#1043): the s3 pod rolls once on the first sync.
+          lancePort: 0
           podSecurityContext:
             enabled: true
             runAsNonRoot: true

@@ -57,7 +57,7 @@ SCAN_DIRS = ("gitops", "scripts")
 SCAN_SKIP_PREFIXES = ("scripts/test/", "scripts/airgap/tests/")
 PINS = {  # images.txt ref -> (tsv ref, pinned-in text)
     "kong": ("kong", "3.9.5"),
-    "valkey": ("docker.io/valkey/valkey", "8.1.12-alpine"),
+    "valkey": ("docker.io/valkey/valkey", "9.2.2-alpine"),
 }
 
 
@@ -125,8 +125,8 @@ def check(t, scan_files=None):
     for key in ("portal", "argocd", "backup"):
         code = "\n".join(l for l in t[key].splitlines() if not l.lstrip().startswith("#"))
         used = re.findall(r"docker\.io/valkey/valkey:[^\s\"'`]+", code)
-        if not used or (d and any(r != f"docker.io/valkey/valkey:8.1.12-alpine@{d}" for r in used)):
-            p.append(f"[E] {F[key]} valkey reference must be docker.io/valkey/valkey:8.1.12-alpine@<images.txt digest>, found {used}")
+        if not used or (d and any(r != f"docker.io/valkey/valkey:9.2.2-alpine@{d}" for r in used)):
+            p.append(f"[E] {F[key]} valkey reference must be docker.io/valkey/valkey:9.2.2-alpine@<images.txt digest>, found {used}")
     pg = [r for r in refs if r.startswith("ghcr.io/cloudnative-pg/postgresql:")]
     m = re.fullmatch(rf"(ghcr\.io/cloudnative-pg/postgresql:18\.7-system-trixie)@({DIGEST})", pg[0]) if len(pg) == 1 else None
     if not m:
@@ -209,19 +209,19 @@ def frozen_behavior(refresh_text):
 MUTATIONS = (
     ("images", "kong:3.9.5@", "kong:3.9@"),
     ("images", "\nkong:3.9.5@sha256:", "\nkong:3.9\n#"),
-    ("images", "docker.io/valkey/valkey:8.1.12-alpine@", "docker.io/valkey/valkey:8-alpine\n#"),
+    ("images", "docker.io/valkey/valkey:9.2.2-alpine@", "docker.io/valkey/valkey:9-alpine\n#"),
     ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nredis:7\n"),
     ("images", "\nbusybox:1.28\n", "\nbusybox:1.28\nexample/app:latest\n"),
     ("tsv", "kong:3.9.5\t", "kong:3.9\t"),
     ("tsv", "\tmanifest-pin\n", "\tcrane digest\n"),
     ("tsv", "sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e\t", "sha256:" + "0" * 64 + "\t"),
-    ("tsv", "docker.io/valkey/valkey:8.1.12-alpine\t", "docker.io/valkey/valkey:8-alpine\t"),
+    ("tsv", "docker.io/valkey/valkey:9.2.2-alpine\t", "docker.io/valkey/valkey:9-alpine\t"),
     ("dash", 'tag: "3.9.5@', 'tag: "3.9@'),
     ("dash", 'effectiveSemver: "3.9.5"', 'effectiveSemver: ""'),
-    ("portal", "valkey:8.1.12-alpine@sha256:", "valkey:8-alpine#"),
-    ("portal", "valkey:8.1.12-alpine@sha256:c3b7", "valkey:8.1.12-alpine@sha256:d3b7"),
-    ("argocd", "valkey:8.1.12-alpine@sha256:", "valkey:8-alpine#"),
-    ("backup", "image: docker.io/valkey/valkey:8.1.12-alpine@sha256:", "image: docker.io/valkey/valkey:8-alpine@sha256:"),
+    ("portal", "valkey:9.2.2-alpine@sha256:", "valkey:9-alpine#"),
+    ("portal", "valkey:9.2.2-alpine@sha256:ae04", "valkey:9.2.2-alpine@sha256:be04"),
+    ("argocd", "valkey:9.2.2-alpine@sha256:", "valkey:9-alpine#"),
+    ("backup", "image: docker.io/valkey/valkey:9.2.2-alpine@sha256:", "image: docker.io/valkey/valkey:9-alpine@sha256:"),
     ("refresh", "(portal|manifest)-pin$/ {print $4}", "portal-pin$/ {print $4}"),
     ("refresh", "(portal|manifest)-pin$/ {print $2}", "portal-pin$/ {print $2}"),
     ("refresh", '[ "${GITHUB_ACTIONS:-}" = "true" ]', "false"),

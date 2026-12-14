@@ -74,7 +74,7 @@ docker.io/library/busybox:1.36	sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ff
 docker.io/library/busybox:1.38.0	sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4	2026-11-09T14:23:27Z	crane digest
 docker.io/library/registry:2	sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373	2026-09-28T12:06:18Z	crane digest
 docker.io/otwld/velero-ui:0.12.0	sha256:9363d73cde32c60ef080b68a3e37f41ec307701dd007545a8fd9127b3382d40e	2026-12-13T17:45:17Z	crane digest
-docker.io/valkey/valkey:8.1.12-alpine	sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7	2026-12-07T16:36:16Z	manifest-pin
+docker.io/valkey/valkey:9.2.2-alpine	sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a	2026-12-13T23:35:00Z	manifest-pin
 docker.io/velero/velero:v1.19.0	sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f	2026-12-13T17:43:16Z	crane digest
 gcr.io/kaniko-project/executor:v1.24.0	sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698	2026-09-28T12:06:18Z	portal-pin
 ghcr.io/aquasecurity/node-collector:0.3.1	sha256:f4702ce4667388f0219d6248d623a7e816231c2d4561d6af01c3ae053e524025	2026-10-26T15:20:00Z	crane digest

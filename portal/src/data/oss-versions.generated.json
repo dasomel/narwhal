@@ -292,7 +292,7 @@
     {
       "component": "Valkey (portal)",
       "section": "IDP Portal",
-      "version": "8.1.12",
+      "version": "9.2.2",
       "chartVersion": null
     },
     {

@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-observability-latest-20261214",
+  "task": "Bring the metrics and log-collection bundle to the latest versions, one commit per component: kube-prometheus-stack chart 86.2.3 -> 96.2.1 (ten chart majors, Grafana image 13.0.2 -> 13.4.0-distroless) and k8s-monitoring chart 4.2.0 -> 4.6.3 with alloy-operator 0.5.11 -> 0.10.0 and Grafana Alloy v1.17.0 -> v1.22.1. Static preparation plus an in-place live trial on the local single-node cluster.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-observability-latest.json",
+      "VERSIONS.md",
+      "README.md",
+      "README-ko.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/src/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/lib/**",
+      "scripts/test/test-sso.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Two version bumps in two commits: pins, VERSIONS.md, compatibility matrix, license policy, airgap images/digests/licenses, bootstrap script parity, portal catalog data and acceptance-rule owner strings. Left untouched: the Loki and Tempo pins, CHANGELOG and lessons-log history, the portal live-facts fixture (it lists none of these components), the 2026-11-28 live-trial wording of the alloy-operator KSV041 acceptance."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm template of the repo values on 86.2.3 vs 96.2.1 reproduced three defects that a plain version bump would have shipped: (1) the Grafana pod renders a duplicate `tmp` volume and /tmp mount because grafana chart 13 mounts /tmp itself while the repo still set extraEmptyDirMounts tmp; (2) the etcd ServiceMonitor gains an `authorization` block that sends the Prometheus ServiceAccount token over etcd's plain-HTTP :2381 scrape (chart 90 removed bearerTokenFile, so the old `bearerTokenFile: \"\"` opt-out no longer works); (3) alloy-operator 1.16.0 bundles Alloy v1.22.0, so without an image tag the collector would not match the v1.22.1 inventory. The live cluster (read-only kubectl get) confirmed the baseline: Grafana 13.0.2, operator v0.91.0, Alloy v1.17.0, admission Secret type Opaque with keys ca/cert/key."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed grafana.extraEmptyDirMounts (gitops and bootstrap) and made the monitoring-hardening check reject it; set kubeEtcd.serviceMonitor.authorization null in gitops and bootstrap with two new R334 mutations; pinned collectors.alloy-logs.image.tag v1.22.1 (D-ALLOY-IMAGE-PIN) in gitops and bootstrap. Upgrade-guide items handled by inspection: Alertmanager automountServiceAccountToken false, nodeSelector kubernetes.io/os, operator RBAC without wildcard verbs, certgen secret-type tls migration, Grafana chart 15 sidecar reload without admin credentials, ksm 2.21 and Alertmanager 0.34/0.35 metric and flag changes (none used in the repo)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and portal unit suite only. NOT covered: any live cluster trial of either component, the airgap bundle build and mirror push with the new digests, Grafana database migration 13.0.2 -> 13.4.0, the CRD apply of operator v0.95.2, a fresh install through 08-2-monitoring.sh, a full make test on the final tree.",
+      "evidence": [
+        "test:make validate rc 0; bash scripts/ci/check-version-consistency.sh rc 0; node portal/scripts/gen-oss-versions.mjs --check rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py, each with and without --mutation-verify, rc 0; check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py rc 0; analyze-upgrade-impact.py --mutation-verify rc 0; pytest scripts/airgap/tests rc 0",
+        "test:51 targeted scripts/test/lib checks that mention these components, run as wired in regression-check-kakao.sh (R334, R373, R376, R408, R418, R457, R458, hardening, spread, mirror pins, image pin policy, scan coverage and others), rc 0 for all",
+        "test:helm template offline renders: R418 verify_helm_renders on kube-prometheus-stack 96.2.1 for gitops and bootstrap, and check-trace-k8s-attributes verify_helm_renders on k8s-monitoring 4.6.3 with tempo 3.2.2, both true",
+        "test:alloy validate of the rendered k8s-monitoring config.alloy on Alloy v1.22.1 rc 0; a local alloy run of the rendered kube_apiserver_audit pipeline dropped the body, malformed, node-lease and kube-vip lines and kept a normal read and a non-allowlisted lease write",
+        "test:promtool check rules --lint=none on the rendered chart rules: 248 rules; on gitops/resources/prometheus-alerts.yaml: 55 rules",
+        "test:cd portal && pnpm test 240 files, 4207 passed, 1 todo; pnpm typecheck rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "scope_check",
+      "summary": "Kubernetes 1.36/1.37 support, read from upstream and left untested: kube-prometheus-stack 96.2.1 Chart.yaml kubeVersion >=1.25.0-0 and the prometheus-operator README (Kubernetes 1.19+) name no upper bound and no 1.36/1.37 test; k8s-monitoring 4.6.3 and alloy-operator 0.10.0 declare no kubeVersion and no support range. Grafana 13.4.0 and Alloy v1.22.1 publish none either. Not recorded as supported."
+    },
+    {
+      "id": "e5r",
+      "type": "reproduction",
+      "summary": "Live trial finding: after the upgrade test-sso.sh reported WARN 'Grafana: tls_skip_verify_insecure not found'. Cause measured: the Grafana 13.4.0-distroless image has no cat/sh/ls (kubectl exec ... ls -> 'executable file not found in $PATH'), so the test's `kubectl exec ... cat /etc/grafana/grafana.ini` returns nothing; the rendered ConfigMap prometheus-stack-grafana still carries tls_skip_verify_insecure = true and the role_attribute_path."
+    },
+    {
+      "id": "e5f",
+      "type": "bug_fix",
+      "summary": "scripts/test/test-sso.sh reads grafana.ini from ConfigMap monitoring/prometheus-stack-grafana (two places: TLS skip-verify and role mapping) instead of exec'ing cat in the distroless container. shellcheck -S warning finding count unchanged (23 before and after)."
+    },
+    {
+      "id": "e5b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.35.7), 2026-12-14 ~04:49-05:00 KST, by the orchestrator. Before: grafana.db copied (11.7 MB, sqlite integrity_check ok) and the Opaque admission Secret saved. Charts published to the in-cluster Gitea Helm registry (kube-prometheus-stack 96.2.1 -> 201, k8s-monitoring 4.6.3 -> 201) and the branch templates pushed to the Gitea GitOps copy (both matched origin/main before; the prometheus-alerts.yaml change is a comment only and was not pushed). kube-prometheus-stack: Argo sync Succeeded, Synced/Healthy; operator and config-reloader v0.95.2, Prometheus v3.17.0-distroless, Alertmanager v0.35.1-distroless, kube-state-metrics v2.21.0, node-exporter v1.13.1-distroless, Grafana 13.4.0-distroless with k8s-sidecar 2.14.3, all restartCount 0; admission Secret is now kubernetes.io/tls; etcd ServiceMonitor endpoint is {port: http-metrics} with no authorization; 27 active targets all up (apiserver, kubelet, kube-etcd, controller-manager, scheduler, coredns, ksm, node-exporter, alloy-logs, velero, falco, istio, CNPG ...); Grafana /api/health database ok version 13.4.0, datasource health Loki OK, Prometheus OK, Tempo OK (Alertmanager datasource health API answers 'Plugin unavailable'; not compared with 13.0.2), no error lines in the Grafana log. k8s-monitoring: alloy-operator 1.16.0 and alloy-logs on grafana/alloy:v1.22.1 with config-reloader v0.94.2, DaemonSet 1/1 up to date, no error/warn lines in the alloy log, Loki receiving job=kube-apiserver-audit (1880 lines/2m) and monitoring pod logs (302 lines/2m), loki_process_dropped_lines_total and loki_source_file_read_lines_total present in Prometheus. test-sso.sh on master-1: 144 total, 143 PASS, 0 FAIL, 1 WARN (the e5r test defect, fixed in e5f). Only transient rollout alerts were pending (KubePodNotReady, KubeDaemonSetRolloutStuck); no Prometheus/Grafana/Alloy alert firing.",
+      "evidence": [
+        "test:live cluster: prometheus-stack 96.2.1 Synced/Healthy, image set operator v0.95.2 / prometheus v3.17.0 / alertmanager v0.35.1 / grafana 13.4.0-distroless / ksm v2.21.0 / node-exporter v1.13.1, restartCount 0",
+        "test:live cluster: Prometheus active targets 27, down 0 (kube-etcd up without authorization)",
+        "test:live cluster: Grafana datasource health Loki OK, Prometheus OK, Tempo OK",
+        "test:live cluster: k8s-monitoring 4.6.3 Synced/Healthy, alloy v1.22.1, Loki audit 1880 lines/2m",
+        "test:bash scripts/test/test-sso.sh on master-1 -> Total 144, PASS 143, FAIL 0, WARN 1 (distroless cat, fixed)"
+      ]
+    },
+    {
+      "id": "e5m",
+      "type": "bug_fix",
+      "summary": "Independent-review MEDIUM fixed: chart 90+ created a non-expiring SA-token Secret (monitoring/prometheus-stack-kube-prom-prometheus-token) for the control-plane ServiceMonitors and dropped the operator's token-Secret exclusion. D-NO-SA-TOKEN-SECRET in prometheus-stack.yaml and 08-2-monitoring.sh: prometheus.serviceAccount.createTokenSecret=false, prometheus.controlPlaneScrapeClass.enabled=true (credentialsFile = the pod's projected token), prometheusOperator.secretFieldSelector restores type!=kubernetes.io/service-account-token. etcd (:2381) and coredns (:9153) are plain HTTP, so both get authorization null plus a no-token scrape class narwhal-no-auth (D-ETCD-NOAUTH extended to coredns; the class would otherwise attach the token to them). helm template of gitops values and of the 08-2 flags: no *-prometheus-token Secret, apiserver/kubelet/controller-manager/scheduler on the token class with unchanged tlsConfig, etcd and coredns on narwhal-no-auth with no authorization, operator arg restored. check-monitoring-hardening.py gained 9 mutations (31 total). Not verified live; the orchestrator trials it before push."
+    },
+    {
+      "id": "e5l",
+      "type": "bug_fix",
+      "summary": "Review LOW items: grafana.testFramework.enabled=false (gitops and 08-2; the chart-15 helm-test Pod used docker.io/bats/bats, absent from images.txt) with a check and mutation; monitoring-hardening extraEmptyDirMounts message now matches its reject-all behaviour; compliance-hardening.md Grafana gid evidence re-measured on grafana/grafana:13.4.0-distroless (crane export, arm64: 9301 entries, uid 472 on 2437, gid 0/1000/65532 only, zero gid 472); gitops/README(.md,-ko) no longer claims kubeEtcd is disabled; R334 label says 67 mutations; trace e4 tempo chart 3.2.2."
+    },
+    {
+      "id": "e5v",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial of D-NO-SA-TOKEN-SECRET on the local single-node cluster, 2026-12-14 ~08:11-08:16 KST, by the orchestrator: branch prometheus-stack.yaml pushed to the Gitea GitOps copy, Argo sync Succeeded / Synced/Healthy. Operator arg is --secret-field-selector=type!=kubernetes.io/dockercfg,type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token; Prometheus spec.scrapeClasses = narwhal-no-auth + kube-prometheus-stack-control-plane (credentialsFile /var/run/secrets/kubernetes.io/serviceaccount/token). ServiceMonitors apiserver/kubelet(3 endpoints)/controller-manager/scheduler use the control-plane class with no inline authorization; etcd and coredns use narwhal-no-auth with no authorization. The leftover Secret prometheus-stack-kube-prom-prometheus-token (not pruned by Argo) was deleted by hand; afterwards all 9 control-plane targets were scraped fresh and up (27 active targets, 0 down), so nothing depends on the long-lived token.",
+      "evidence": [
+        "test:live cluster: operator secret-field-selector excludes kubernetes.io/service-account-token",
+        "test:live cluster: after deleting prometheus-stack-kube-prom-prometheus-token, 9/9 control-plane targets (apiserver, kubelet x3, controller-manager, scheduler, etcd, coredns) scraped after the deletion and up; 27 active targets, 0 down"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Claim: the repository state is consistent for both components, passes the targeted static checks and the portal unit suite, all upgrade-guide items were handled or ruled out in the repository, and the in-place live trial passed (e5b) with its one test defect fixed (e5f). Not verified: airgap mirror push, Grafana database rollback (grafana.db was backed up but no downgrade was exercised), fresh install."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place live trial (e5b) passed; the one live finding (test-sso distroless read) is fixed (e5f). Not done: airgap/Kakao mirror push, Grafana 13.4 Alertmanager datasource health comparison with 13.0.2, independent review."
+    }
+  ]
+}

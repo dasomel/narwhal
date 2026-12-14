@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-alloy-loki-latest-20261215",
+  "task": "Bring Grafana Alloy v1.22.1 -> v1.23.0 (image pin D-ALLOY-IMAGE-PIN) and the Loki chart 22.0.1 -> 22.1.0 (app stays v3.7.11) to the latest releases, one commit per component. Scope: static preparation only; the live trial on the single-node cluster is pending and not claimed.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-alloy-loki-latest.json",
+      "VERSIONS.md",
+      "configs/**",
+      "docs/**",
+      "gitops/**",
+      "portal/src/**",
+      "scripts/airgap/**",
+      "scripts/cluster/**",
+      "scripts/test/lib/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Two commits: Alloy image pin (GitOps k8s-monitoring template, 08-2 bootstrap values, images.txt, image-digests.tsv index digest b209f37f with amd64+arm64, VERSIONS.md, acceptance-rule owner string, comments) and Loki chart pin (Application, 08-2 install, VERSIONS.md, compat matrix md/ko, license policy, READMEs, portal generated versions and live-facts fixture, R315 docstring, R418 anchors). Left untouched: k8s-monitoring 4.6.3, alloy-operator 0.10.0 (both still the newest charts), kube-prometheus-stack 96.2.1 (still newest, bundles operator v0.95.2), CHANGELOG and lessons-log history, the live cluster, remotes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Read the v1.23.0 release notes (published 2026-12-14). Breaking items concern otelcol HTTP keep_alives_enabled, otelcol.receiver.fluentforward max_connections, remote_write 2.0 metadata metrics, pyroscope.enrich and clustering wait-for-size; none is used by the rendered alloy-logs config. loki.process and loki.source.file changes are refactors and fixes. helm template of k8s-monitoring 4.6.3 with the GitOps values rendered config.alloy (15240 bytes); `alloy validate` rc 0 on v1.22.1 and on v1.23.0. A local `alloy run` of the extracted audit pipeline over 8 synthetic lines gave identical results on both versions: loki_process_dropped_lines_total reason=audit_body 2, reason=audit_lease_noise 3, loki_source_file_read_lines_total 8, 2 lines forwarded; the metric names the R458 alert rules use are unchanged. helm template of loki 22.0.1 vs 22.1.0 with the GitOps values differs only in the helm.sh/chart label; the chart diff is the unused rollout-operator subchart 0.56.0 -> 0.57.0 (appVersion v0.43.0). Reproduced after the Loki pin bump: check-rbac-monitoring-secrets.py (R418) failed with 'loki.yaml targetRevision changed from 22.1.0' because its regex anchors still matched the old 22\\.0\\.1 and its version-bump mutations replaced 22.0.1 with 22.1.0."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "R418 anchors moved to the new version without weakening: the targetRevision and --version regexes and the offline chart name now require 22.1.0, and the two version-bump mutations now change 22.1.0 to 22.2.0 so a later bump is still rejected (23 mutations rejected). The R315 docstring range was updated the same way."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks only. NOT covered: live trial of either component, full make test, the portal vitest suite, the airgap/Kakao mirror push.",
+      "evidence": [
+        "test:make validate rc 0; bash scripts/ci/check-version-consistency.sh rc 0; node portal/scripts/gen-oss-versions.mjs --check rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py each with and without --mutation-verify rc 0; check-image-pin-policy.py --mutation-verify rc 0; check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py rc 0; analyze-upgrade-impact.py --mutation-verify rc 0; pytest scripts/airgap/tests rc 0",
+        "test:every scripts/test/lib or scripts/ci check that greps alloy or loki run with --mutation-verify rc 0, including R315 loki-canary-disabled, R418 rbac-monitoring-secrets (its offline helm-render branch verified True against the real loki-22.1.0 and kube-prometheus-stack-96.2.1 charts), R457 audit-log-pipeline, audit-retention-alerts and rbac-istio-reader-alloy-logs (both modes)",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main rc 0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "scope_check",
+      "summary": "Kubernetes 1.36/1.37 support: the Loki chart 22.1.0 Chart.yaml declares kubeVersion >=1.25.0-0 (read from the pulled chart) and no 1.36/1.37 statement; Alloy v1.23.0 and its release notes state none. Untested, not recorded as supported."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Claim limited to static preparation: both pins are consistent across the repository and pass the targeted static checks. The live trial is pending and not claimed; the portal vitest suite and the full make test are left to the orchestrator."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static preparation scope; live trial pending by design."
+    }
+  ]
+}

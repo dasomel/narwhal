@@ -59,7 +59,7 @@ KC get clusterroles,clusterrolebindings -o json | jq -r '(.items|map(select(.kin
 | Live role | Grants | Verdict | Reason |
 |---|---|---|---|
 | `system:kubelet-api-admin` (bound to `kube-apiserver-kubelet-client`) | proxy, log, stats, metrics, configz, healthz, pods | needed | apiserver -> kubelet path (logs, exec) |
-| `trivy-operator` | `nodes/proxy` get | needed, risky | upstream chart 0.27.0 grant for private-registry scan credentials; nodeCollector reads configz. Residual risk accepted; allowlisted in the live verifier |
+| `trivy-operator` | `nodes/proxy` get | needed, risky | chart (`0.27.0`–`0.39.0`) grants `nodes/proxy` when `accessGlobalSecretsAndServiceAccount: true` for private-registry scan credentials; nodeCollector also reads configz. K8s 1.36 `KubeletFineGrainedAuthz` GA falls back to `nodes/proxy`; residual risk accepted and allowlisted in the live verifier |
 | `argocd-application-controller`, `cluster-admin` | `*` on `*` | accepted | reconciles arbitrary resources; compromise implies kubelet reach (documented in the verifier) |
 | built-in controllers (`system:controller:generic-garbage-collector` delete/get/list/patch/update/watch; `namespace-controller` delete/deletecollection/get/list/watch; `resourcequota-controller` and `system:kube-controller-manager` list/watch) | `*` on `*` | needed | upstream Kubernetes roles |
 | `prometheus-stack-kube-prom-prometheus`, `k8s-monitoring-alloy-logs` (get/list/watch; alloy also `nodes/pods`), `system:monitoring`, `system:metrics-server` (get) | `nodes/metrics` | needed | scrape kubelet metrics; no proxy |
@@ -69,4 +69,4 @@ No grant was classified excessive; trivy-operator's `nodes/proxy` is the one to 
 
 ## Not covered by R451 (remaining in #113)
 
-Network reachability negative tests for `:10250` from pod and node networks, kubelet credential rotation/expiry evidence, Kubernetes 1.36 fine-grained kubelet authorization migration (replace `nodes/proxy` with `nodes/metrics|stats|log` where supported), and audit correlation of privileged kubelet actions.
+Network reachability negative tests for `:10250` from pod and node networks, kubelet credential rotation/expiry evidence, Kubernetes 1.36 fine-grained kubelet authorization (`KubeletFineGrainedAuthz` GA and locked on in 1.36; `metrics-server`, `prometheus`, and `alloy-logs` already use `nodes/metrics`, while `trivy-operator` `0.37.0` relies on 1.36's `nodes/proxy` fallback until upstream splits `nodes/configz` from global Secrets read), and audit correlation of privileged kubelet actions.

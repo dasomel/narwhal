@@ -225,3 +225,29 @@ Example `data["report.json"]`:
 
 After a live cluster upgrade succeeds, synchronize pinned versions in the repository in the upgrade PR:
 `scripts/common/03-k8s-install.sh` (`K8S_VERSION`, `K8S_PATCH_VERSION`), `Vagrantfile`, `docs/common/compatibility-matrix.json`, `VERSIONS.md`, `node portal/scripts/gen-oss-versions.mjs`, and the air-gap bundle inventory (`scripts/airgap/`).
+
+## Prepared Target Releases (`v1.36.8` / `v1.37.4`)
+
+Static readiness verified on `2026-12-14` (live cluster trial pending):
+
+- **`v1.36.8`** (released `2026-12-09`; APT `1.36.8-1.1` from `pkgs.k8s.io/core:/stable:/v1.36/deb/`; EOL `2027-06-28`, maintenance `2027-04-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`):
+  - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
+  - `registry.k8s.io/etcd:3.6.8-0` — `sha256:397189418d1a00e500c0605ad18d1baf3b541a1004d768448c367e48071622e5`
+  - `registry.k8s.io/coredns/coredns:v1.14.2` — `sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9`
+  - `registry.k8s.io/kube-apiserver:v1.36.8` — `sha256:53c232344d9313d867f6d85dbc3d777e81afe16d03143e6e300a194b545ef0cf`
+  - `registry.k8s.io/kube-controller-manager:v1.36.8` — `sha256:8f920f0c0da7bc5b31e0135a4894aa9e3c57b77a68838499ec2035c11ef8c1f6`
+  - `registry.k8s.io/kube-scheduler:v1.36.8` — `sha256:26efb6e760ab62325e2ae8f85098b1bab0808882e840c0771821deb816f5dc47`
+  - `registry.k8s.io/kube-proxy:v1.36.8` — `sha256:ce6b96a1f74e2af3ab6d7f304d205477f5bf38033357510c3cb12f38f02290e8`
+- **`v1.37.4`** (released `2026-12-09`; APT `1.37.4-1.1` from `pkgs.k8s.io/core:/stable:/v1.37/deb/`; EOL `2027-10-28`, maintenance `2027-08-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`; blocked in `supportedRows` until Cilium `1.20` or newer is tested on `1.37`):
+  - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
+  - `registry.k8s.io/etcd:3.7.0-0` — `sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5`
+  - `registry.k8s.io/coredns/coredns:v1.14.6` — `sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea`
+  - `registry.k8s.io/kube-apiserver:v1.37.4` — `sha256:f5047cb8d8f62ba5839d6bdff81857c87674f456f32137c98d7e76265b3ed62f`
+  - `registry.k8s.io/kube-controller-manager:v1.37.4` — `sha256:4346f683d7ae1593d4a256cf6adb18acb80bacc99a147a10c1bab03d591c7c58`
+  - `registry.k8s.io/kube-scheduler:v1.37.4` — `sha256:30b53ba2fbd7bfc563614875be6d6f7c17816c4203f4fcee4ce6224e26d5566e`
+  - `registry.k8s.io/kube-proxy:v1.37.4` — `sha256:17f827b6639526fe989761cc7604025506189ed31cd16c9400c711cdf6bdce7f`
+- **Audit notes (`1.35 -> 1.36 -> 1.37`)**:
+  - `RotateKubeletServerCertificate` stays Beta (`Default: true`) in `v1.36.8` and `v1.37.4`; `protectKernelDefaults` sysctls and `cap_net_bind_service` on `kube-apiserver` remain unchanged in `v1.36.8`.
+  - `KubeletFineGrainedAuthz` is GA and locked on in `1.36` (falls back to `nodes/proxy` when fine-grained subresources are absent).
+  - `kubeadm.k8s.io/v1beta3` is removed in `v1.37.0`; `scripts/ops/upgrade-k8s.sh` preflight refuses `v1beta3` when `TARGET >= v1.37.0` (`kubeadm config migrate` required; fresh clusters on `02-init-cluster.sh` already use `v1beta4`).
+  - `containerd 2.4` is not present in the Ubuntu 26.04 (Resolute) apt archive: `Packages.gz` of `resolute`, `resolute-updates` and `resolute-security` (`main` and `universe`) on `archive.ubuntu.com` (amd64) and `ports.ubuntu.com/ubuntu-ports` (arm64) list only `containerd 2.2.2-0ubuntu1` / `-0ubuntu1.1` / `-0ubuntu1.2` (checked 2026-12-14; `config.toml` `version = 3`, runtime default unchanged); post-upgrade `02-containerd.sh` bumps `PAUSE_IMAGE` from `3.10.1` to `3.10.2` only when default `K8S_PATCH_VERSION` flips to `1.36.x`.

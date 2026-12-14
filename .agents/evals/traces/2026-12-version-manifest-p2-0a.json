@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-version-manifest-p2-0a-20261215",
+  "task": "Version manifest P2-0a: wrap the 16 section tables and the Frozen table of VERSIONS.md in versions:begin/versions:end marker comments and remove the column padding of the Base Infrastructure table, by hand and rendering-identical. Static preparation only: no generator exists yet, no component version changes, no live cluster is touched.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-version-manifest-p2-0a.json",
+      "VERSIONS.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: design /tmp/cc-narwhal/design/p2-design.md section 2 and row P2-0a only. VERSIONS.md gets 17 marker pairs (16 section tables plus frozen) and the Base Infrastructure header, separator and three padded rows lose their column padding. Untouched: every heading and prose line, the hand-written K8s compatibility table (not a section table, left unwrapped), the portal JSON, the matrix, tsv files and scripts."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Measured that gen-oss-versions.mjs skips lines not starting with a pipe, so the marker comments are invisible to it, and that only the Base Infrastructure table carries padded cells. The wrap was done by a small script (/tmp/cc-narwhal/p2-0a-wrap.py) that names each marker after its section heading; no section has two tables."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Reproduced on origin/main 493768c2: the Base Infrastructure header, separator and three rows (Vagrant, VirtualBox, VMware Fusion) carry column padding, so render(parse(row)) != row for them (as reported by the P2 design); the other 15 section tables and the Frozen table are unpadded."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "Removed the column padding from those Base Infrastructure lines so every row is rendered as '| a | b | c |'; cell values are unchanged and the portal JSON is byte-identical."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static, on the branch head before the PR; no live cluster",
+      "evidence": [
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0, portal JSON untouched",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc 0; make validate -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-pins.py --mutation-verify -> rc 0; every scripts/test/lib check that greps VERSIONS.md -> rc 0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "The orchestrator runs the full make test and the independent review before merge; the generator that fills the marker regions arrives in P2-1."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static preparation complete: markers added and padding removed with a rendering-identical result; no version value changed."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Static preparation complete; there is no live trial because the change is documentation markup."
+    }
+  ]
+}

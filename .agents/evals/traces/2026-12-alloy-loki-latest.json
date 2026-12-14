@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-alloy-loki-latest-20261215",
-  "task": "Bring Grafana Alloy v1.22.1 -> v1.23.0 (image pin D-ALLOY-IMAGE-PIN) and the Loki chart 22.0.1 -> 22.1.0 (app stays v3.7.11) to the latest releases, one commit per component. Scope: static preparation only; the live trial on the single-node cluster is pending and not claimed.",
+  "task": "Bring Grafana Alloy v1.22.1 -> v1.23.0 (image pin D-ALLOY-IMAGE-PIN) and the Loki chart 22.0.1 -> 22.1.0 (app stays v3.7.11) to the latest releases, one commit per component. Scope: static preparation plus an in-place live trial on the local single-node cluster (k8s v1.36.8).",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-alloy-loki-latest.json",
@@ -50,15 +50,27 @@
       "summary": "Kubernetes 1.36/1.37 support: the Loki chart 22.1.0 Chart.yaml declares kubeVersion >=1.25.0-0 (read from the pulled chart) and no 1.36/1.37 statement; Alloy v1.23.0 and its release notes state none. Untested, not recorded as supported."
     },
     {
+      "id": "e4b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-15 KST, by the orchestrator. Loki chart 22.1.0 was published to the in-cluster Gitea Helm registry (201); the Gitea GitOps copy of loki.yaml and k8s-monitoring.yaml differed from main only in comments, and the branch files differ from the copy only in targetRevision 22.0.1 -> 22.1.0 and the Alloy image tag v1.22.1 -> v1.23.0 (plus the matching comment). Pushed both to the in-cluster Gitea. Argo: loki Synced/Healthy on 22.1.0; loki-0 did NOT restart (the chart diff is only the helm.sh/chart label, so the StatefulSet pod template is unchanged; 2/2 Ready, restart count unchanged); k8s-monitoring Synced/Healthy; the alloy-logs DaemonSet pod rolled to docker.io/grafana/alloy:v1.23.0 and is 2/2 Ready with 0 level=error/warn lines in its log over the first 2 minutes. Loki /ready ok, retention_enabled true, retention_period 30d; `{job=\"kube-apiserver-audit\"}` returned 1467 lines in 2m and `{namespace=\"monitoring\"}` 262 lines in 2m after the roll; loki_process_dropped_lines_total (2 series) and loki_source_file_read_lines_total (1 series) are present in Prometheus (the R458 alert inputs). Alerts afterwards: no Loki/Alloy/audit-pipeline alert; VeleroBackupStale was firing for an unrelated reason (the 12-14 02:00Z daily-full backup was PartiallyFailed by an orphaned Released PV that was deleted; a manual backup from the same schedule then Completed with 0 errors, 2020/2020 items).",
+      "evidence": [
+        "test:live cluster: loki Application 22.1.0 Synced/Healthy; loki-0 2/2 Ready; /ready ok; retention_period 30d",
+        "test:live cluster: alloy-logs pod grafana/alloy:v1.23.0 2/2 Ready, 0 error/warn log lines in 2m",
+        "test:live cluster: Loki audit stream 1467 lines/2m, monitoring pod logs 262 lines/2m after the roll",
+        "test:live cluster: Prometheus has loki_process_dropped_lines_total and loki_source_file_read_lines_total"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "Claim limited to static preparation: both pins are consistent across the repository and pass the targeted static checks. The live trial is pending and not claimed; the portal vitest suite and the full make test are left to the orchestrator."
+      "summary": "Claim: both pins are consistent across the repository, pass the targeted static checks, and the in-place live trial passed (e4b). Not done: the full make test (orchestrator), mirroring grafana/alloy:v1.23.0 to the Kakao/airgap bastion, and a 1.36/1.37 support statement (neither project states one)."
     },
     {
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the static preparation scope; live trial pending by design."
+      "summary": "Complete: static preparation and the in-place live trial (e4b)."
     }
   ]
 }

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import sys
 from pathlib import Path
 
@@ -13,9 +14,14 @@ ROOT = Path(__file__).resolve().parents[3]
 FILES = {
     "app": ROOT / "gitops/charts/narwhal-apps/templates/chaos-mesh.yaml",
     "rbac": ROOT / "gitops/resources/chaos-mesh-rbac.yaml",
+    "images": ROOT / "scripts/airgap/images.txt",
+    "digests": ROOT / "scripts/airgap/lib/image-digests.tsv",
+    "versions": ROOT / "VERSIONS.md",
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
 }
 NAMESPACE = "chaos-testing"
+EXPECTED_VERSION = "2.8.9"
+SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 SA = "chaos-controller-manager"
@@ -29,7 +35,7 @@ def rule(group: str, resources: str, verbs: str, *, name: str = "") -> dict:
     return result
 
 
-# Independent allowlist for the 2.8.3 call sites documented in chaos-mesh-rbac.yaml.
+# Independent allowlist for the 2.8.9 call sites documented in chaos-mesh-rbac.yaml.
 ROLES = {
     ("Role", f"{SA}-experiments"): [
         rule("chaos-mesh.org",
@@ -42,7 +48,7 @@ ROLES = {
              "podhttpchaos/status podiochaos/status podnetworkchaos/status statuschecks/status "
              "workflownodes/status workflows/status", "update"),
         rule("chaos-mesh.org", "schedules/finalizers workflownodes/finalizers workflows/finalizers", "update"),
-        rule("chaos-mesh.org", "schedule workflow", "create"),
+        rule("chaos-mesh.org", "schedule workflow", "create update"),
         rule("chaos-mesh.org", "physicalmachines", "get list watch"),
         rule("", "persistentvolumeclaims", "get list watch"),
         rule("", "pods", "get list watch create delete patch"),
@@ -103,6 +109,15 @@ def check(texts: dict[str, str]) -> list[str]:
 
     if "source" in spec or chart.get("chart") != "chaos-mesh" or chart.get("path") is not None:
         errors.append("The Application must use the Chaos Mesh Helm chart and its Git RBAC source")
+    rev = str(chart.get("targetRevision") or "")
+    if rev != EXPECTED_VERSION:
+        errors.append(f"chaos-mesh targetRevision must be {EXPECTED_VERSION}, got {rev!r}")
+    if (vo.get("images") or {}).get("registry") != "ghcr.io":
+        errors.append("valuesObject.images.registry must be 'ghcr.io' (chart 2.8.9 defaults to unmirrored cr.chaos-mesh.dev)")
+    for comp_key in ("chaosDaemon", "controllerManager", "dashboard", "dnsServer"):
+        comp_reg = ((vo.get(comp_key) or {}).get("image") or {}).get("registry")
+        if comp_reg not in (None, "", "ghcr.io"):
+            errors.append(f"{comp_key}.image.registry must not override ghcr.io, got {comp_reg!r}")
     if rbac != {
         "repoURL": "{{ .Values.repoURL }}",
         "targetRevision": "HEAD",
@@ -141,12 +156,42 @@ def check(texts: dict[str, str]) -> list[str]:
     if (sc.get("seccompProfile") or {}).get("type") != "RuntimeDefault":
         errors.append("controllerManager.securityContext.seccompProfile.type must be RuntimeDefault")
 
+    want_refs = {
+        f"ghcr.io/chaos-mesh/chaos-daemon:v{EXPECTED_VERSION}",
+        f"ghcr.io/chaos-mesh/chaos-mesh:v{EXPECTED_VERSION}",
+    }
+    img_refs = {
+        line.strip()
+        for line in texts["images"].splitlines()
+        if line.strip() and not line.lstrip().startswith("#") and "chaos-mesh/" in line
+    }
+    if img_refs != want_refs:
+        errors.append(f"images.txt chaos-mesh entries must be {sorted(want_refs)}, got {sorted(img_refs)}")
+
+    digest_rows: dict[str, list[str]] = {}
+    for line in texts["digests"].splitlines():
+        if line.strip() and not line.startswith("#") and "chaos-mesh/" in line:
+            cols = line.split("\t")
+            digest_rows[cols[0]] = cols
+    if set(digest_rows) != want_refs:
+        errors.append(f"image-digests.tsv chaos-mesh keys must be {sorted(want_refs)}, got {sorted(digest_rows)}")
+    for ref in sorted(want_refs & set(digest_rows)):
+        cols = digest_rows[ref]
+        if len(cols) != 4 or not SHA256_RE.match(cols[1]):
+            errors.append(f"image-digests.tsv malformed row for {ref}: {cols!r}")
+
+    if f"| Chaos Mesh | v{EXPECTED_VERSION} (chart {EXPECTED_VERSION}) |" not in texts["versions"]:
+        errors.append(f"VERSIONS.md must declare '| Chaos Mesh | v{EXPECTED_VERSION} (chart {EXPECTED_VERSION}) |'")
+
     if "check R406 " not in texts["reg"] or "check-chaos-mesh-scope.py --mutation-verify" not in texts["reg"]:
         errors.append("scripts/test/regression-check-kakao.sh must wire R406 with --mutation-verify")
     return errors
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
+    ("targetRevision drift", "app", "targetRevision: 2.8.9", "targetRevision: 2.8.3"),
+    ("images.registry removed (chart 2.8.9 cr.chaos-mesh.dev default)", "app", "            registry: ghcr.io\n", ""),
+    ("images.registry cr.chaos-mesh.dev", "app", "registry: ghcr.io", "registry: cr.chaos-mesh.dev"),
     ("clusterScoped back to true", "app", "clusterScoped: false", "clusterScoped: true"),
     ("clusterScoped removed (chart default true)", "app", "          clusterScoped: false\n", ""),
     ("clusterScoped quoted string", "app", "clusterScoped: false", 'clusterScoped: "false"'),
@@ -175,6 +220,18 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
      "resources: [secrets]\n    verbs: [get, list, watch, patch]"),
     ("PVC reads moved to cluster scope", "rbac", "resources: [nodes, persistentvolumes]",
      "resources: [nodes, persistentvolumes, persistentvolumeclaims]"),
+    ("schedule/workflow SAR update verb dropped", "rbac",
+     "    resources: [schedule, workflow]\n    verbs: [create, update]",
+     "    resources: [schedule, workflow]\n    verbs: [create]"),
+    ("images.txt chaos-daemon tag drift", "images",
+     "ghcr.io/chaos-mesh/chaos-daemon:v2.8.9", "ghcr.io/chaos-mesh/chaos-daemon:v2.8.3"),
+    ("images.txt unused chaos-dashboard added while dashboard.create=false", "images",
+     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.9\n",
+     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.9\nghcr.io/chaos-mesh/chaos-dashboard:v2.8.9\n"),
+    ("image-digests.tsv chaos-mesh row missing", "digests",
+     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.9\t", "ghcr.io/chaos-mesh/chaos-mesh:v2.8.3\t"),
+    ("VERSIONS.md Chaos Mesh row drift", "versions",
+     "| Chaos Mesh | v2.8.9 (chart 2.8.9) |", "| Chaos Mesh | v2.8.3 (chart 2.8.3) |"),
     ("drop R406 wiring", "reg", "check R406 ", "check R9999 "),
 ]
 

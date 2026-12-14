@@ -10,9 +10,13 @@ spec:
   sources:
     - repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
       chart: chaos-mesh
-      targetRevision: 2.8.3
+      targetRevision: 2.8.9
       helm:
         valuesObject:
+          images:
+            # Chart 2.8.9 switched images.registry default to cr.chaos-mesh.dev (#5226),
+            # which is outside Kyverno restrict-image-registries and 06-configure-mirrors.sh.
+            registry: ghcr.io
           chaosDaemon:
             # chaos-daemon needs privileged + hostPID (hardcoded in the chart's
             # DaemonSet, not a values toggle) to inject faults into other pods'
@@ -43,7 +47,7 @@ spec:
             enableFilterNamespace: false
             # The chart sets pod-level securityContext. The controller uses
             # unprivileged ports and reads its certificates from mounted files.
-            # D-CHAOS-MGR-CHART (R423): chart 2.8.3 only renders Pod securityContext;
+            # D-CHAOS-MGR-CHART (R423): chart 2.8.9 only renders Pod securityContext;
             # container privilege/capability controls are unavailable, so the controller-manager
             # KSV001/KSV003/KSV004 findings stay accepted; escape: revisit after chart support.
             securityContext:
@@ -64,8 +68,9 @@ spec:
           dnsServer:
             create: false
     # D-CHAOS-OWN-RBAC: use the same Application to sync and prune the chart and
-    # its RBAC. Chart 2.8.3 hardcodes wildcard grants and extraObjects calls an
-    # undefined helper. Cost: re-audit the explicit rules on each chart upgrade.
+    # its RBAC. Chart 2.8.9 still hardcodes wildcard grants when rbac.create=true
+    # (extraObjects helper was fixed in 2.8.4 #4780, kept in Git source to preserve
+    # SSA field ownership). Cost: re-audit the explicit rules on each chart upgrade.
     # Escape hatch: once a chart can render the same rules, migrate their ownership
     # within this Application and drop this source after checking the rendered diff.
     - repoURL: "{{ .Values.repoURL }}"

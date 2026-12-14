@@ -138,6 +138,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 |-----------|---------|-------------|
 | Helm | v4.3.3 | Package manager |
 | metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics (chart 3.14.0 carries app 0.9.0; no chart ships 0.9.1 yet; the install uses the v0.9.1 manifest, so the chart version has no effect) |
+| Chaos Mesh | v2.8.9 (chart 2.8.9) | Chaos engineering add-on (`chaos-testing` namespace-scoped, `dashboard.create=false`, `dnsServer.create=false`, explicit RBAC via `chaos-mesh-rbac.yaml`, `images.registry=ghcr.io` overriding chart 2.8.9's `cr.chaos-mesh.dev` default; upstream supports Kubernetes 1.35–1.37 and e2e-tests 1.35 & 1.37 per `chaos-mesh.org/supported-releases`, Narwhal 1.37 untested) |
 
 ## Utilities
 

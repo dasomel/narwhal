@@ -16,7 +16,7 @@ VERSIONS_ALIASES = {
     "Backup": ("Velero", "velero-plugin-for-aws"),
     "Portal": ("IDP Portal", "Next.js"),
     "Observability": ("Loki",),
-    "Other major add-ons": ("Kyverno", "metrics-server", "cert-manager", "CloudNative-PG", "MetalLB", "Headlamp"),
+    "Other major add-ons": ("Kyverno", "metrics-server", "cert-manager", "CloudNative-PG", "MetalLB", "Headlamp", "Chaos Mesh"),
     "OS": ("Ubuntu",),
     # No VERSIONS.md alias: keeps the row's VERSIONS.md lookup empty, as it was under its former Korean label.
     "Runtime security": (),

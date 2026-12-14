@@ -44,7 +44,7 @@
       "summary": "The real post-renderer passes with v4.54.3 on a real chart render; R493 rejects every pin regression and stub-runs the 01-prerequisites yq install block under /bin/bash (missing, old v4.44.6, exact pin, v4.54.30, non-mikefarah, shadowed install); the full static suite passes apart from R414, fixed by regenerating the portal OSS snapshot.",
       "evidence": [
         "test:helm template csi-driver-nfs 4.13.6 | csi-nfs-postrender.sh with yq v4.54.3 -> rc=0, 578 lines, runAsGroup 10100 on both workloads",
-        "test:python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify -> PASS (13 mutations rejected)",
+        "test:python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify -> PASS (15 mutations rejected)",
         "test:python3 scripts/test/lib/check-ci-parity.py --mutation-verify -> PASS: R414 CI parity; node portal/scripts/gen-oss-versions.mjs --check -> in sync",
         "test:python3 -m unittest discover -s scripts/ci/tests -> 161 OK; scripts/airgap/tests -> OK",
         "test:make test (before the portal snapshot regen) -> 550 PASS, 1 FAIL (R414 portal OSS snapshot out of sync), fixed in 82de5828"

@@ -158,56 +158,83 @@ def install_block(text):
     return m.group(1) if m else None
 
 
-def run_install_block(text, initial, shadow=False, pin="v4.54.3"):
-    """Stub-run the install block. initial: --version output of the pre-existing yq, or None for no yq.
-    Returns (rc, installs, output). The fake install_bin replaces the yq with one reporting `pin`
-    (unless shadow: an older yq earlier on PATH keeps winning)."""
+INHERIT_PATH = False  # mutation switch only: the stub must never see the caller's PATH
+STUB_TOOLS = ("sed", "head", "chmod")  # the only external commands the block and the fakes use
+
+
+def run_install_block(text, initial, mode="ok", pin="v4.54.3"):
+    """Stub-run the install block with a hermetic PATH (fake dir + symlinks to STUB_TOOLS, nothing else).
+    initial: --version output of the pre-existing yq, or None for no yq. mode of the fake install_bin:
+    ok = writes the pinned yq over the PATH one; shadow = pinned yq lands off PATH (an older one still wins);
+    oldbundle = the bundled binary itself is an old yq. A yq found anywhere but the fake dir aborts with
+    rc 99 ('leaks a yq'), so a runner with a system yq (Ubuntu /usr/bin/yq) cannot change the outcome.
+    Returns (rc, installs, output)."""
     block = install_block(text)
     if block is None:
         return None, 0, "install block markers missing"
     with tempfile.TemporaryDirectory() as d:
-        fake = Path(d) / "bin"
-        fake.mkdir()
+        fake, tools, off = Path(d) / "bin", Path(d) / "tools", Path(d) / "off-path"
+        for x in (fake, tools, off):
+            x.mkdir()
+        for tool in STUB_TOOLS:
+            os.symlink(shutil.which(tool), tools / tool)
         log = Path(d) / "installs"
         if initial is not None:
             (fake / "yq").write_text(f"#!/bin/bash\necho '{initial}'\n")
             (fake / "yq").chmod(0o755)
+        dest = {"ok": fake / "yq", "oldbundle": fake / "yq", "shadow": off / "yq"}[mode]
+        shown = "yq (https://github.com/mikefarah/yq/) version " + ("v4.44.6" if mode == "oldbundle" else pin)
         script = Path(d) / "run.sh"
         script.write_text(
             "set -euo pipefail\n"
-            f"YQ_VERSION={pin}\n"
-            f"FAKE={fake}; LOG={log}; SHADOW={'1' if shadow else ''}\n"
-            "install_bin() { echo x >> \"$LOG\"; [ -n \"$SHADOW\" ] && return 0\n"
-            "  printf '#!/bin/bash\\necho \"yq (https://github.com/mikefarah/yq/) version %s\"\\n' \"$YQ_VERSION\" > \"$FAKE/yq\"\n"
-            "  chmod 0755 \"$FAKE/yq\"; }\n" + block)
+            f"YQ_VERSION={pin}\nFAKE={fake}; LOG={log}; YQ_INSTALL_DEST={dest}\n"
+            "for p in $(type -ap yq 2>/dev/null); do\n"
+            "  case \"$p\" in \"$FAKE\"/*) ;; *) echo \"LEAK: the stub PATH leaks a yq: $p\" >&2; exit 99 ;; esac\n"
+            "done\n"
+            "install_bin() { echo x >> \"$LOG\"\n"
+            f"  printf '#!/bin/bash\\necho \"%s\"\\n' '{shown}' > \"$2\"; chmod 0755 \"$2\"; }}\n" + block)
+        path = f"{fake}:{tools}" + (f":{os.environ['PATH']}" if INHERIT_PATH else "")
         proc = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True,
-                              env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": d})
+                              env={"PATH": path, "HOME": d})
         installs = len(log.read_text().split()) if log.exists() else 0
         return proc.returncode, installs, proc.stdout + proc.stderr
 
 
 OLD = "yq (https://github.com/mikefarah/yq/) version v4.44.6"
 PIN = "yq (https://github.com/mikefarah/yq/) version v4.54.3"
-# (name, initial yq --version output, shadow, expected installs, expected rc)
+# (name, initial yq --version output, install mode, expected installs, expected rc, expected output substring)
 INSTALL_CASES = [
-    ("missing -> install", None, False, 1, 0),
-    ("old v4.44.6 -> install", OLD, False, 1, 0),
-    ("exact pin -> no install", PIN, False, 0, 0),
-    ("v4.54.30 is not v4.54.3 -> install", "yq (https://github.com/mikefarah/yq/) version v4.54.30", False, 1, 0),
-    ("non-mikefarah yq -> install", "yq 3.4.3", False, 1, 0),
-    ("shadowed install fails loudly", OLD, True, 1, 1),
+    ("missing -> install", None, "ok", 1, 0, ""),
+    ("old v4.44.6 -> install", OLD, "ok", 1, 0, "installing the pinned one"),
+    ("exact pin -> no install", PIN, "ok", 0, 0, ""),
+    ("v4.54.30 is not v4.54.3 -> install", "yq (https://github.com/mikefarah/yq/) version v4.54.30", "ok", 1, 0, ""),
+    ("non-mikefarah yq -> install", "yq 3.4.3", "ok", 1, 0, ""),
+    ("shadowed install fails loudly", OLD, "shadow", 1, 1, "shadows it"),
+    ("bundle still old fails loudly", OLD, "oldbundle", 1, 1, "bundle was not rebuilt"),
 ]
 
 
 def check_install_block(t):
     errs = []
-    for name, initial, shadow, want_installs, want_rc in INSTALL_CASES:
-        rc, installs, out = run_install_block(t["prereq"], initial, shadow)
-        if rc is None:
-            return [out]
-        if installs != want_installs or rc != want_rc:
-            errs.append(f"01-prerequisites.sh yq install block, case '{name}': installs={installs} rc={rc}, "
-                        f"expected installs={want_installs} rc={want_rc} ({out.strip()[:160]})")
+    # A yq that prints the pin sits first on the caller's PATH: a hermetic stub must not see it (R493 passed on a
+    # macOS laptop and failed on Ubuntu, whose runner image ships /usr/bin/yq).
+    with tempfile.TemporaryDirectory() as decoy:
+        Path(decoy, "yq").write_text(f"#!/bin/bash\necho '{PIN}'\n")
+        Path(decoy, "yq").chmod(0o755)
+        saved = os.environ["PATH"]
+        os.environ["PATH"] = f"{decoy}:{saved}"
+        try:
+            for name, initial, mode, want_installs, want_rc, want_msg in INSTALL_CASES:
+                rc, installs, out = run_install_block(t["prereq"], initial, mode)
+                if rc is None:
+                    return [out]
+                if rc == 99:
+                    errs.append(f"install-block stub case '{name}': {out.strip()[:160]}")
+                elif installs != want_installs or rc != want_rc or want_msg not in out:
+                    errs.append(f"01-prerequisites.sh yq install block, case '{name}': installs={installs} rc={rc}, "
+                                f"expected installs={want_installs} rc={want_rc} containing {want_msg!r} ({out.strip()[:160]})")
+        finally:
+            os.environ["PATH"] = saved
     return errs
 
 
@@ -276,8 +303,11 @@ MUTATIONS = [
      lambda t: mutate(t, "prereq", '|| [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
                       '|| ! [[ "$(yq_version_of yq)" == "${YQ_VERSION}"* ]]; then'), "case 'v4.54.30 is not v4.54.3 -> install'"),
     ("install block without post-install shadow check",
-     lambda t: mutate(t, "prereq", '  if [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then\n    echo "ERROR: after install',
-                      '  if false; then\n    echo "ERROR: after install'), "case 'shadowed install fails loudly'"),
+     lambda t: mutate(t, "prereq", '  hash -r\n  if [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
+                      '  hash -r\n  if false; then'), "case 'shadowed install fails loudly'"),
+    ("post-install error always blames shadowing",
+     lambda t: mutate(t, "prereq", 'if [ "$(yq_version_of "${YQ_INSTALL_DEST}")" = "${YQ_VERSION}" ]; then',
+                      "if true; then"), "case 'bundle still old fails loudly'"),
     ("registry wiring dropped", lambda t: mutate(t, "reg", "check-node-yq-pin.py --mutation-verify", "check-node-yq-pin.py"), "must wire R493"),
 ]
 
@@ -288,6 +318,14 @@ def mutation_verify(t):
         errs = check_static(fn(t))
         if not any(reason in e for e in errs):
             bad.append(f"mutation not rejected with {reason!r}: {name} (got {errs})")
+    global INHERIT_PATH
+    INHERIT_PATH = True
+    try:
+        leaked = check_install_block(t)
+    finally:
+        INHERIT_PATH = False
+    if not any("leaks a yq" in e for e in leaked):
+        bad.append(f"stub PATH inheriting the caller's PATH (a system yq) was not caught (got {leaked})")
     if rule_is_load_bearing(pin_back(t)):
         bad.append("minimum-version rule removed: an old pin still fails, so the rule is not what enforces it")
     if not check_static(pin_back(t)):
@@ -311,7 +349,7 @@ def main():
         for e in errs:
             print(f"FAIL: {e}")
         sys.exit(1)
-    suffix = f" ({len(MUTATIONS) + 2} mutations rejected)" if "--mutation-verify" in sys.argv else ""
+    suffix = f" ({len(MUTATIONS) + 3} mutations rejected)" if "--mutation-verify" in sys.argv else ""
     print(f"PASS: R493 node yq pin {pin} >= v{'.'.join(map(str, MIN_YQ))}, pins agree; "
           f"post-renderer {'ran with ' + str(yq) if yq else 'not run (no yq ' + str(pin) + ' binary; set YQ_BIN)'}{suffix}")
 

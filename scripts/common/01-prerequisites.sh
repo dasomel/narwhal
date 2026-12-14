@@ -528,11 +528,17 @@ if ! command -v yq >/dev/null 2>&1 || [ "$(yq_version_of yq)" != "${YQ_VERSION}"
     done
   fi
   echo "Installing yq ${YQ_VERSION} from the airgap bundle..."
-  install_bin yq
+  YQ_INSTALL_DEST="${YQ_INSTALL_DEST:-/usr/local/bin/yq}"
+  install_bin yq "${YQ_INSTALL_DEST}"
   hash -r
   if [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then
-    echo "ERROR: after install, 'yq' on PATH ($(command -v yq 2>/dev/null || echo none)) is not ${YQ_VERSION}." >&2
-    echo "       An older yq earlier on PATH shadows /usr/local/bin/yq; remove it and re-run." >&2
+    if [ "$(yq_version_of "${YQ_INSTALL_DEST}")" = "${YQ_VERSION}" ]; then
+      echo "ERROR: ${YQ_INSTALL_DEST} is ${YQ_VERSION}, but 'yq' on PATH ($(command -v yq 2>/dev/null || echo none)) is not." >&2
+      echo "       An older yq earlier on PATH shadows it; remove that one and re-run." >&2
+    else
+      echo "ERROR: the bundled yq installed at ${YQ_INSTALL_DEST} is '$(yq_version_of "${YQ_INSTALL_DEST}")', not ${YQ_VERSION}." >&2
+      echo "       The airgap bundle was not rebuilt; re-run scripts/airgap/07-save-binaries.sh and re-stage." >&2
+    fi
     exit 1
   fi
 fi

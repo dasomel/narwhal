@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-frr-notice-1054",
+  "task": "Drop FRR (GPL-2.0) from NOTICE, README, README-ko and two airgap comments after #1053 removed the unused frr images, and pin NOTICE's GPL-2.0 list to component-licenses.tsv in R495 (#1054)",
+  "changeContext": {
+    "paths": [
+      "NOTICE",
+      "README.md",
+      "README-ko.md",
+      "scripts/airgap/08-generate-sbom.sh",
+      "scripts/airgap/lib/component-licenses.tsv",
+      "scripts/test/lib/check-kube-vip-followups.py",
+      "docs/common/lessons-log.md",
+      ".agents/evals/traces/2026-12-frr-notice-1054.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Documentation and notice text only: the FRR mentions in NOTICE (GPL-2.0 section and the networking line), README.md, README-ko.md, one comment in 08-generate-sbom.sh and one header comment in component-licenses.tsv. The two files under scripts/airgap/ change comments only; no data row, image, digest or script logic changes, so the airgap bundle content and every runtime path are unchanged. The only logic change is the R495 check, which runs in the static test suite."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "After #1053 removed quay.io/metallb/frr-k8s and quay.io/frrouting/frr from images.txt, image-digests.tsv and component-licenses.tsv, the notice and docs still named FRR as a shipped GPL-2.0 component, and no check tied NOTICE text to component-licenses.tsv.",
+      "evidence": [
+        "test:grep -i frr over the repo, excluding lessons-log, traces and CHANGELOG, found NOTICE x3 lines, README.md:623, README-ko.md:588, 08-generate-sbom.sh:40 and component-licenses.tsv:29"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed FRR from those places so notices match the bundle (BusyBox is the only GPL-2.0 component). R495 now parses every component line of NOTICE's GPL-2.0 section, requires each name to exist in component-licenses.tsv and every matching row to carry a GPL-2.0 SPDX, and rejects FRR re-added on the first line, on a second line, and a non-GPL component such as grafana in that section."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the workstation; the full make test and any live cluster were not run, and none is needed because no runtime file changed.",
+      "summary": "R495 rejects all 15 mutations including the three NOTICE ones; the lessons-log row parses; the unit suites pass.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify -> mutations: 15 rejected, PASS",
+        "test:python3 -m unittest discover -s scripts/ci/tests -> OK; scripts/airgap/tests -> OK",
+        "test:python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify -> PASS: R459 canonical SBOM/license policy and release/airgap gates wired"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "NOTICE, README and README-ko no longer name FRR, and R495 keeps NOTICE's GPL-2.0 list consistent with component-licenses.tsv. This is a doc/notice change with no runtime effect; markdownlint was verified on changed lines only, as in CI."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (documentation and a static check; no runtime behavior changed)."
+    }
+  ]
+}

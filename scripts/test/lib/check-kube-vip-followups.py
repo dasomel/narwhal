@@ -9,8 +9,8 @@
    names were silent no-ops whose 30/20/5 values never applied (effective 15/10/2). vip_leaderelection stays.
 3. Row order: manual-chart-sources.tsv data rows, and the leading helm/ run of component-licenses.tsv, are sorted.
 4. The in-place rollout runbook in docs/vagrant/operations.md keeps its "not verified on multi-node" disclaimer.
-5. NOTICE's GPL-2.0 section names only components that component-licenses.tsv carries (FRR stayed listed after its
-   images were removed, #1054).
+5. NOTICE's GPL-2.0 section (every component line, not only the first) names only components that
+   component-licenses.tsv carries with a GPL-2.0 SPDX (FRR stayed listed after its images were removed, #1054).
 6. R495 is wired into regression-check-kakao.sh with --mutation-verify.
 --mutation-verify proves each rule fires. Run from the repo root."""
 import re
@@ -32,6 +32,7 @@ FILES = {
     "notice": "NOTICE",
 }
 FRR_REF = re.compile(r"metallb/frr-k8s|frrouting/frr")
+COMPONENT_LINE = re.compile(r"^[a-z0-9._-]+(, [a-z0-9._-]+)*$")
 BAD_ENV = re.compile(r"vip_leaderelect(?!ion\b)\w*")
 
 
@@ -53,13 +54,22 @@ def static_errors(t):
         for ln in t[key].splitlines():
             if FRR_REF.search(ln):
                 errs.append(f"{FILES[key]} lists an unused frr image while frrk8s is disabled: {ln.split(chr(9))[0]}")
-    keys = {r.split("\t")[0].rsplit("/", 1)[-1] for r in rows(t["lic"])}
-    gpl = re.search(r"^  GPL-2\.0\n    (.+)$", t["notice"], re.M)
-    if not gpl:
-        errs.append("NOTICE must keep a '  GPL-2.0' section naming its components")
-    for name in (n.strip() for n in gpl.group(1).split(",")) if gpl else []:
-        if name not in keys:
+    spdx = {}
+    for r in rows(t["lic"]):
+        c = r.split("\t")
+        spdx.setdefault(c[0].rsplit("/", 1)[-1], []).append(c[2])
+    section = re.search(r"^  GPL-2\.0\n((?:    .+\n)+)", t["notice"], re.M)
+    names = []
+    for ln in section.group(1).splitlines() if section else []:
+        if COMPONENT_LINE.match(ln.strip()):
+            names += [n.strip() for n in ln.split(",")]
+    if not names:
+        errs.append("NOTICE must keep a '  GPL-2.0' section with a component line (lowercase, comma separated)")
+    for name in names:
+        if name not in spdx:
             errs.append(f"NOTICE lists GPL-2.0 component '{name}' that {FILES['lic']} does not carry")
+        elif not all(s.startswith("GPL-2.0") for s in spdx[name]):
+            errs.append(f"NOTICE lists '{name}' as GPL-2.0 but {FILES['lic']} carries it as {sorted(set(spdx[name]))}")
     for key in ("init", "join"):
         for m in BAD_ENV.finditer(t[key]):
             errs.append(f"{FILES[key]} sets {m.group(0)}, which kube-vip does not read")
@@ -87,6 +97,8 @@ def mutations():
         ("frr image back in digests", "digests", "quay.io/metallb/speaker", "quay.io/frrouting/frr:10.4.3\tsha256:00\tx\tx\nquay.io/metallb/speaker"),
         ("frr-k8s license row back", "lic", "quay.io/metallb/speaker", "quay.io/metallb/frr-k8s\tmetallb/frr-k8s\tApache-2.0\t\nquay.io/metallb/speaker"),
         ("FRR back in NOTICE GPL section", "notice", "    busybox\n", "    busybox, frr\n"),
+        ("FRR on a second NOTICE GPL line", "notice", "    busybox\n", "    busybox\n    frr\n"),
+        ("non-GPL component in NOTICE GPL section", "notice", "    busybox\n", "    busybox, grafana\n"),
         ("frrk8s enabled in GitOps", "app", "enabled: false", "enabled: true"),
         ("frrk8s enabled in bootstrap", "boot", "--set frrk8s.enabled=false", "--set frrk8s.enabled=true"),
         ("no-op env back in init", "init", "    - name: vip_leaderelection\n", "    - name: vip_leaderelectaliveduration\n      value: \"30\"\n    - name: vip_leaderelection\n"),

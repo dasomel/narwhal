@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-stale-matrix-values-20261215",
+  "task": "Refresh stale compatibility-matrix cells: kube-prometheus-stack chart 86.2.3 -> 96.2.1 (pin and cited Chart.yaml URL) and the Chaos Mesh 1.36 live-status cell to single-node live-ok (2.8.9), in the English and Korean matrices.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-stale-matrix-values.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/lessons-log.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: four stale cells (two rows x English/Korean matrix) plus a lessons-log row. No check, pin, VERSIONS.md or GitOps change; portal fixtures containing 86.2.3 are unrelated fake data and untouched."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "git grep showed docs/common/compatibility-matrix(.md,-ko.md):168 citing chart 86.2.3 while VERSIONS.md and the narwhal-apps templates pin 96.2.1; line 177 still read 'untested (2.8.3 single-node live-ok)'. Fetched Chart.yaml of kube-prometheus-stack-96.2.1: version 96.2.1, appVersion v0.95.2, kubeVersion \">=1.25.0-0\" (same statement as the row; no 1.36/1.37 claim, so those stay unstated).",
+      "evidence": [
+        "artifact:https://raw.githubusercontent.com/prometheus-community/helm-charts/kube-prometheus-stack-96.2.1/charts/kube-prometheus-stack/Chart.yaml -> version: 96.2.1, kubeVersion: \">=1.25.0-0\""
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Row 168 chart and URL tag 86.2.3 -> 96.2.1 in both matrices; row 177 live cell changed to 'single-node live-ok (2.8.9) / untested' in both; lessons-log row added (no new R-id)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static docs checks",
+      "evidence": [
+        "test:check-compatibility-pins.py --mutation-verify -> rc 0; check-compatibility-matrix.py --mutation-verify -> rc 0; check-chaos-mesh-scope.py --mutation-verify -> rc 0 (R406, 31 mutations rejected)",
+        "test:make validate -> rc 0; markdownlint-changed.py --base origin/main -> no violations"
+      ]
+    },
+    {
+      "id": "e4b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Read-only on vagrant-narwhal (node v1.36.8): kube-prometheus-stack-96.2.1 chart label on the operator Deployment, prometheus, alertmanager, grafana, operator, kube-state-metrics and node-exporter pods Running; Chaos Mesh 2.8.9 live trial is recorded in 2026-12-chaos-mesh-latest.json e4b.",
+      "evidence": [
+        "test:kubectl --context vagrant-narwhal -n monitoring get pods -> all Running",
+        "test:kubectl get deploy prometheus-stack-kube-prom-operator label chart=kube-prometheus-stack-96.2.1"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Full make test is left to the orchestrator; K8s 1.37 stays untested for both rows."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Stale matrix cells are corrected and the static checks pass; full make test not run here."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the four cells; full make test deferred to the orchestrator."
+    }
+  ]
+}

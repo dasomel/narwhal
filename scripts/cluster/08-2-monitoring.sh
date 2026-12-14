@@ -275,7 +275,7 @@ collectors:
     # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0);
     # same block as gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml.
     image:
-      tag: v1.22.1
+      tag: v1.23.0
     service:
       internalTrafficPolicy: Local
       labels:
@@ -390,7 +390,7 @@ collectors:
       // body drops key off the TOP-LEVEL requestObject/responseObject JSON keys (stage.json + stage.drop on the
       // extracted value), so a nested key such as an impersonation user-extra named requestObject cannot hide a
       // line; a body-carrying line is dropped whole, fail closed, never partially rewritten. A non-JSON line is dropped
-      // too (stage.json drop_malformed, Alloy v1.22.1), so it cannot skip the body drops. A lease line is dropped
+      // too (stage.json drop_malformed, Alloy v1.23.0), so it cannot skip the body drops. A lease line is dropped
       // (audit_lease_noise) ONLY when verb = update AND resource = leases AND the exact (namespace, username) pair is an
       // allowlisted heartbeat writer (joined source verb;resource;namespace;username, anchored RE2, every service
       // account named in full, no wildcard); kube-vip's plndr-cp-lock (kubernetes-admin) is a second stage that also pins

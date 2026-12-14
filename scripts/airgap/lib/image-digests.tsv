@@ -55,7 +55,7 @@ docker.io/goharbor/harbor-registryctl:v2.16.0	sha256:6763c946ced0434b3c98f051003
 docker.io/goharbor/nginx-photon:v2.16.0	sha256:fab6398dc28d952572f3dcc3feceec69a7e6c9d8282bee8a0f27302d7127d289	2026-12-13T17:43:04Z	crane digest
 docker.io/goharbor/registry-photon:v2.16.0	sha256:e345b0283d520a567c2fdaf91497d8928e0453f2880c14541e13330e6ba16c9a	2026-12-13T17:43:04Z	crane digest
 docker.io/goharbor/valkey-photon:v2.16.0	sha256:33fcd8ecfc10d44c9037f4398adf9f79cee22c6053f03e71abac227037f2f4a5	2026-12-13T17:43:04Z	crane digest
-docker.io/grafana/alloy:v1.22.1	sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9	2026-12-13T19:40:00Z	crane digest
+docker.io/grafana/alloy:v1.23.0	sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74	2026-12-14T15:22:53Z	crane digest
 docker.io/grafana/grafana:13.4.0-distroless	sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c	2026-12-13T19:19:02Z	crane digest
 docker.io/grafana/loki-canary:3.7.11	sha256:2f68b6884874ad79c0dc1b26b55d997575df243455d80bd78065acab7a3e0d09	2026-12-13T19:12:43Z	crane digest
 docker.io/grafana/loki:3.7.11	sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e	2026-12-13T19:12:43Z	crane digest

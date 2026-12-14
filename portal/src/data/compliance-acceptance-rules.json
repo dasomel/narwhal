@@ -247,7 +247,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyLogsAccept",
-      "owner": "k8s-monitoring 4.6.3 / alloy v1.22.1 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
+      "owner": "k8s-monitoring 4.6.3 / alloy v1.23.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

@@ -97,12 +97,12 @@ done
 #     uid 999, matching the `redis` user it replaces.
 #   - readOnlyRootFilesystem stays satisfiable: `--save ''` plus `--appendonly no`
 #     means no disk writes.
-#   - THE ONE REAL INCOMPATIBILITY is the CLI. The Valkey image ships valkey-cli
-#     and NO redis-cli — its only redis reference is a comment. The PING probe
-#     added further down therefore resolves the binary at runtime instead of
+#   - THE ONE HISTORICAL INCOMPATIBILITY was the CLI: Valkey 8.x shipped valkey-cli
+#     and NO redis-cli (9.2.2-alpine adds a redis-cli -> valkey-cli symlink). The PING
+#     probe added further down resolves valkey-cli first at runtime instead of
 #     hardcoding either name.
 echo "Repointing argocd-redis at Valkey (BSD-3-Clause) instead of Redis 8..."
-kubectl set image deployment/argocd-redis redis=docker.io/valkey/valkey:8.1.12-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7 -n devtools
+kubectl set image deployment/argocd-redis redis=docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a -n devtools
 
 
 # AppProjects — the deployment boundary, created BEFORE any Application exists.

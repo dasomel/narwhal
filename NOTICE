@@ -56,7 +56,7 @@ file rather than assume:
     inheritance rather than by choice.
 
     scripts/cluster/13-argocd.sh repoints argocd-redis at Valkey
-    (docker.io/valkey/valkey:8-alpine, BSD-3-Clause) after applying the upstream
+    (docker.io/valkey/valkey:9.2.2-alpine, BSD-3-Clause) after applying the upstream
     manifest. Valkey is the fork of Redis 7.2 that stayed open source, the
     portal's cache already runs the same image, and the upstream args are
     unchanged valkey-server flags — so the swap costs one `kubectl set image`

@@ -38,8 +38,8 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.valkey8Uid999",
-      "owner": "argocd v3.6.6 / valkey:8-alpine (scripts/cluster/13-argocd.sh)",
-      "reviewedAt": "2026-11-23"
+      "owner": "argocd v3.6.6 / valkey:9.2.2-alpine (scripts/cluster/13-argocd.sh)",
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:devtools:ReplicaSet:gitea:accept",
@@ -214,8 +214,8 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.valkey8DefaultUid",
-      "owner": "valkey:8-alpine (gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml)",
-      "reviewedAt": "2026-11-23"
+      "owner": "valkey:9.2.2-alpine (gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml)",
+      "reviewedAt": "2026-12-14"
     },
     {
       "id": "cfg:kube-system:CronJob:ghost-pod-reaper:accept",

@@ -3797,7 +3797,7 @@ PYEOF'
   check R456 "Portal provider credential files: Secret volume without subPath, six projected keys only, optional, restrictive defaultMode, *_FILE env under the mount, envFrom kept; 18 mutations rejected (#382)" \
     python3 scripts/test/lib/check-portal-provider-cred-files.py --mutation-verify
   # R461 (#955, D-955-PIN): kong and valkey were floating tags whose digest moved on every upstream rebuild, failing the weekly image-digest-drift gate three weeks running; they are now patch-tag@digest pinned everywhere deployed, frozen as manifest-pin rows, and images.txt may not gain a floating tag outside the reasoned allowlist.
-  check R461 "Image pins: no floating tag in images.txt outside the reasoned allowlist, kong 3.9.5 and valkey 8.1.12-alpine pinned tag@digest in images.txt, image-digests.tsv (manifest-pin) and every deployed reference (dashboard values, portal valkey, argocd-redis, OpenBao snapshot job), refresh script freezes manifest-pin rows; 24 mutations rejected (#955)" \
+  check R461 "Image pins: no floating tag in images.txt outside the reasoned allowlist, kong 3.9.5 and valkey 9.2.2-alpine pinned tag@digest in images.txt, image-digests.tsv (manifest-pin) and every deployed reference (dashboard values, portal valkey, argocd-redis, OpenBao snapshot job), refresh script freezes manifest-pin rows; 24 mutations rejected (#955)" \
     python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify
 
   # R459 (#53): canonical configs/license-policy.json, deterministic CycloneDX 1.5 + SPDX 2.3 SBOMs + evidence, and fail-closed release.yml / 09 / promote-upgrade-bundle.sh gates.

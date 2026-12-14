@@ -21,7 +21,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Three component commits plus this trace: (1) APISIX 3.15.0 -> 3.21.0 / chart 2.13.0 -> 3.1.0 across gitops/charts/narwhal-apps/templates/apisix.yaml, scripts/cluster/08-1-networking.sh, VERSIONS.md, compatibility-matrix{,-ko}.md, configs/license-policy.json, scripts/airgap/{images.txt,lib/image-digests.tsv}, portal generated versions, compliance-acceptance-rules.json, status.test.ts, docs, static checks, and new R487; (2) APISIX etcd 3.5.31-0 -> 3.5.36-0 across apisix-infra.yaml, VERSIONS.md, airgap inventory, portal generated versions, docs, rollout comments, and static checks; (3) APISIX Ingress Controller kept at 1.8.0 with updated freeze evidence and docs/runbooks/apisix-ingress-2x-migration.md. Left untouched: live cluster, Gitea/remote pushes, CHANGELOG and lessons-log history, apisix-routes.yaml (session.cookie.lifetime kept for 3.15/3.21 rollout compatibility; zero ssl_verify: false). Static only, live trial pending."
+      "summary": "Three component commits plus this trace: (1) APISIX 3.15.0 -> 3.21.0 / chart 2.13.0 -> 3.1.0 across gitops/charts/narwhal-apps/templates/apisix.yaml, scripts/cluster/08-1-networking.sh, VERSIONS.md, compatibility-matrix{,-ko}.md, configs/license-policy.json, scripts/airgap/{images.txt,lib/image-digests.tsv}, portal generated versions, compliance-acceptance-rules.json, status.test.ts, docs, static checks, and new R487; (2) APISIX etcd 3.5.31-0 -> 3.5.36-0 across apisix-infra.yaml, VERSIONS.md, airgap inventory, portal generated versions, docs, rollout comments, and static checks; (3) APISIX Ingress Controller kept at 1.8.0 with updated freeze evidence and docs/runbooks/apisix-ingress-2x-migration.md. Left untouched in the static phase: CHANGELOG and lessons-log history, apisix-routes.yaml (session.cookie.lifetime kept for 3.15/3.21 rollout compatibility; zero ssl_verify: false). The static work was done first; the live cluster trial and the Gitea publish happened afterwards and are recorded in e5b, the full make test in e5c, and the review fixes in e6."
     },
     {
       "id": "e1r",
@@ -37,7 +37,7 @@
       "id": "e2",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Static repository checks, helm template diffs (2.13.0 vs 3.1.0 for GitOps and bootstrap values), crane multi-arch digest/layer verification, mutation-verified regression checks, airgap pytest suite, and markdownlint on changed active docs. Static only, live trial pending; full make test not run.",
+      "scope": "Static repository checks, helm template diffs (2.13.0 vs 3.1.0 for GitOps and bootstrap values), crane multi-arch digest/layer verification, mutation-verified regression checks, airgap pytest suite, and markdownlint on changed active docs. Static phase only (run before the live trial e5b); the full make test is recorded in e5c.",
       "evidence": [
         "test:helm template diff apisix 2.13.0 vs 3.1.0 (GitOps and 08-1 bootstrap values) -> rc=0, zero generated admin Secret, Deployment image apache/apisix:3.21.0-ubuntu, top-level podLabels istio.io/dataplane-mode=none rendered",
         "test:crane digest + crane manifest verified multi-arch amd64+arm64 for apache/apisix:3.21.0-ubuntu (sha256:398ded33...) and registry.k8s.io/etcd:3.5.36-0 (sha256:134632ec...); crane export confirmed etcd:3.5.36-0 distroless (/usr/local/bin/{etcd,etcdctl,etcdutl} only)",
@@ -84,15 +84,20 @@
       ]
     },
     {
+      "id": "e6",
+      "type": "bug_fix",
+      "summary": "Independent review (REQUEST CHANGES, docs/trace gaps only): (1) this trace's e1/e4/e5 claimed static-only scope and no live/Gitea/make-test activity, contradicting e5b/e5c; rewritten. (2) docs/common/apisix-upgrade-sequence{,-ko}.md now makes rollout.sh backup mandatory before upgrading and gives the ordered rollback below 3.21 ($ENC$v1$ secrets: pin back, then per-route IC delete/recreate re-sync via the recover_aborted pattern, marker count 0, 5 OIDC routes 302, snapshot restore as unrehearsed fallback); --check-divergence is ID-only so it is not a gate; VERSIONS.md note added. (3) removed the false claim that chart 3.1.0 drops the 443 port in 08-1-networking.sh (helm template shows 443 on 2.13.0 and 3.1.0). (4) 08-1 bootstrap values now set apisix.admin.enable_admin_ui=false (chart 3.1.0 default true). (5) R487 ssl_verify scan widened to every gitops/ YAML and scripts/cluster/*.sh and the quoted/assignment/JSON forms, plus readOnly/items mutations and rollback-runbook anchors. (6) migration runbook rule count 27 -> 26."
+    },
+    {
       "id": "e4",
       "type": "completion_claim",
-      "summary": "Static preparation for APISIX 3.21.0 (chart 3.1.0), APISIX etcd 3.5.36-0, and the APISIX Ingress Controller 1.8.0 freeze + 2.x migration design is complete on chore/apisix-latest and passes every targeted static check, airgap pytest suite, markdownlint, and the full portal test/typecheck suite (e2, e3). Scope is strictly static plus live trial (e5b), live trial passed (e5b): no live cluster was touched, no chart was published to Gitea, no full make test was run, and Kubernetes 1.36/1.37 remains untested on Narwhal (upstream chart 3.1.0 e2e CI runs on Kubernetes v1.37.0). Live-trial procedure and rollback steps are documented in the lane report."
+      "summary": "Preparation for APISIX 3.21.0 (chart 3.1.0), APISIX etcd 3.5.36-0, and the APISIX Ingress Controller 1.8.0 freeze + 2.x migration design is complete on chore/apisix-latest. The static checks, airgap pytest suite, markdownlint and the portal test/typecheck suite passed first (e2, e3); the live trial on the local single-node cluster then passed, including publishing chart 3.1.0 and the branch files to the Gitea GitOps copy (e5b); the full make test ran on head 4acdf44c with 594 PASS / 1 FAIL (R258), which was fixed (e5c); the independent-review findings were fixed in e6. Kubernetes 1.36/1.37 remains untested on Narwhal (upstream chart 3.1.0 e2e CI runs on Kubernetes v1.37.0). Rollback below 3.21 needs the ordered procedure in docs/common/apisix-upgrade-sequence.md because 3.21 re-saves plugin secrets as $ENC$v1$."
     },
     {
       "id": "e5",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the requested static-only preparation scope (e2, e3); live trial passed (e5b)."
+      "summary": "Complete: static preparation (e2, e3), live trial passed (e5b), full make test fixed to green on the R258 failure (e5c), review findings fixed (e6)."
     }
   ]
 }

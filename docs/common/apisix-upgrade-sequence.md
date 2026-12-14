@@ -56,6 +56,15 @@ controls and confirm that it can be restored. The current etcd data volume is `e
 a temporary file inside the pod alone is not a checkpoint that survives a restart or node
 loss. Without a durable snapshot and a recovery rehearsal, an upgrade that touches etcd
 cannot be approved.
+   **Mandatory for APISIX 3.21+ (`$ENC$v1$` marker, apache/apisix#14162):** the first 3.21
+gateway write re-saves plugin secrets (for example the `$env://` OIDC secrets) in etcd as
+`$ENC$v1$...`, which a pre-3.21 gateway cannot read back. Before upgrading, run
+`scripts/ops/apisix-etcd-tls-rollout.sh backup` (in-PVC snapshot
+`/var/etcd/data/pre-tls-backup.db`, verified with `etcdctl snapshot status`, plus the
+`ApisixRoute`/`ApisixUpstream`/`ApisixTls` export `apisix-crs-pre-tls.yaml` in the script's
+state directory) and keep both. The snapshot file name is fixed, so a later `backup`
+overwrites it: copy the state-directory export aside and do not re-run `backup` after the
+upgrade has started. Do not start without this backup.
 5. Confirm on the live cluster the `spec.replicas`, `readyReplicas`, rollout strategy,
 Service endpoints and PDB presence of the APISIX and Controller Deployments. The current repo
 does not specify the replica count, PDB or topology spread of these two workloads.
@@ -113,6 +122,38 @@ pins and values from the checkpoint to GitOps, and apply it through the approved
 procedure. Confirm that Argo CD applied the previous revision. A procedure that runs
 `helm rollback` directly inside the workload creates drift from the GitOps desired state,
 so it is not used.
+`apisix-etcd` may stay on 3.5.36 (a patch rollback is not required).
+   **Rollback below 3.21 (ordered; the etcd data carries `$ENC$v1$` secrets):** a pre-3.21
+gateway reads those values as literal text, so the five `openid-connect` routes (`gitea`,
+`hubble`, `prometheus`, `alertmanager`, `nfs-quota-agent`) stop working until etcd holds
+plain `$env://` values again (measured on the 3.21 live trial: `/apisix/routes` held 10
+`$ENC$v1$` values and 0 plain `$env://`). Upstream's instruction is to restore the pre-upgrade
+etcd data before running a build without marker support. In this repository the Ingress
+Controller is authoritative for every route, upstream and TLS object, because all of them come
+from `ApisixRoute`/`ApisixUpstream`/`ApisixTls` CRs in
+[`apisix-routes.yaml`](../../gitops/charts/narwhal-platform/templates/apisix-routes.yaml) and
+`apisix-infra.yaml` (`read_expected_ids` in `recover-apisix-resource-sync.sh` derives its whole
+expected set from those CRs). The chosen order is:
+   1. Revert the pins as above and wait until the old gateway pod is Ready. Do not restart it
+   before the next step has finished.
+   2. Force a full Ingress Controller re-sync of the CRs that carry secrets: for each of the
+   five routes above, export the CR (`kubectl -n platform-system get apisixroute <name> -o json`),
+   strip `status` and server metadata, `kubectl delete` it and `kubectl apply` it again, the
+   same delete-and-recreate that `recover_aborted` in
+   [`recover-apisix-resource-sync.sh`](../../scripts/cluster/lib/recover-apisix-resource-sync.sh)
+   performs. One route at a time; each is briefly absent. `--check-divergence` is **not** a
+   gate for this: it compares object IDs only, so it reports clean while values are still
+   `$ENC$v1$`.
+   3. Confirm no marker remains (prints a count only, never the values):
+   `kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- etcdctl <endpoint/TLS flags
+   of the rollout script's backup> get --prefix /apisix/routes | grep -c 'ENC\$v1\$'` must be 0.
+   4. Verify SSO: the five OIDC routes answer `302` to the Keycloak authorization endpoint,
+   then `scripts/test/test-sso.sh` passes.
+   5. Fallback when step 2 or 3 fails, or objects were created outside the CRs: restore the
+   pre-upgrade snapshot taken by `rollout.sh backup` (scale `apisix` and the Controller to 0,
+   `etcdutl snapshot restore` into the etcd data directory, start etcd, then the pre-3.21
+   gateway and Controller, then repeat step 4). This path is **not** scripted or rehearsed
+   (see item 4 below); it needs separate incident approval.
 3. After the rollback, re-verify readiness of all pods, the existence of the `/apisix` keys,
 Controller convergence, and the baseline HTTPS/TLS/OIDC paths with the same health gate. If
 the previous version also fails the gate, stop the repeated rollback/restart and hand over

@@ -26,7 +26,7 @@ Scanned from rendered `gitops/charts/narwhal-platform` (`templates/apisix-infra.
 - **`ApisixUpstream` (`apisix.apache.org/v2`)**: **14** objects in `platform-system`, all using `spec.externalNodes` (`type: Domain`) and omitting `spec.ingressClassName`:
   - HTTP (12): `keycloak-server`, `argocd-server`, `prometheus-stack-grafana`, `gitea-http`, `harbor-nginx`, `headlamp`, `hubble-ui`, `prometheus-server`, `alertmanager-server`, `velero-ui`, `narwhal-portal`, `nfs-quota-agent`.
   - HTTPS (`scheme: https`, 2): `openbao` (`openbao.storage.svc.cluster.local:8200`), `kubernetes-dashboard` (`kubernetes-dashboard-kong-proxy.devtools.svc.cluster.local:443`).
-- **`ApisixRoute` (`apisix.apache.org/v2`)**: **17** GitOps objects (27 HTTP rules total, all omitting `spec.ingressClassName`) plus **1** ephemeral probe route in `scripts/ops/apisix-etcd-tls-rollout.sh`:
+- **`ApisixRoute` (`apisix.apache.org/v2`)**: **17** GitOps objects (26 HTTP rules total, matching the 26/26 routes synced live, all omitting `spec.ingressClassName`) plus **1** ephemeral probe route in `scripts/ops/apisix-etcd-tls-rollout.sh`:
 
 | `ApisixRoute` | Rules | Features used | Plugins used |
 | --- | --- | --- | --- |

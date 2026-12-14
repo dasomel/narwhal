@@ -382,6 +382,9 @@ apisix:
     enabled: true
     type: ClusterIP
     port: 9180
+    # Chart 3.1.0 defaults enable_admin_ui to true; the GitOps config.yaml does not enable it,
+    # so keep the bootstrap render identical until Argo syncs.
+    enable_admin_ui: false
     allow:
       ipList:
         - 127.0.0.1/32
@@ -578,10 +581,11 @@ else
   kubectl patch svc apisix-gateway -n platform-system \
     -p '{"spec":{"type":"LoadBalancer"},"metadata":{"annotations":{"metallb.universe.tf/loadBalancerIPs":"192.168.56.200"}}}' || true
 fi
-# D2: chart v3.1.0 also fails to add the 443→9443 port even when gateway.tls.enabled=true;
-# add it idempotently via JSON merge patch (duplicate ports are rejected by the API server,
-# so the || true is only for the rare case the svc doesn't exist yet on a partial re-run).
-echo "Patching APISIX gateway service to add 443/TLS port (D2: chart v3.1.0 gateway.* key)..."
+# D2: safety net only. `helm template` of chart 2.13.0 and 3.1.0 with these bootstrap values
+# both render the 443→9443 port (gateway.tls.servicePort); patch it in idempotently only if a
+# partial re-run left the svc without it (duplicate ports are rejected by the API server, so
+# the || true is only for the rare case the svc doesn't exist yet).
+echo "Ensuring APISIX gateway service has the 443/TLS port (D2: gateway.tls.* key)..."
 # Capture, then test: grep -q on a kubectl pipe can SIGPIPE the producer under pipefail.
 gw_ports=$(kubectl get svc apisix-gateway -n platform-system -o jsonpath='{.spec.ports[*].port}' 2>/dev/null || true)
 grep -qw 443 <<<"${gw_ports}" || \

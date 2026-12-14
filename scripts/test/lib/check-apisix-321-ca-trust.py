@@ -9,7 +9,8 @@ Pins:
    verification: both GitOps and bootstrap mount narwhal-root-ca-secret (tls.crt only)
    readOnly at /usr/local/apisix/conf/cert/narwhal and set
    apisix.ssl.ssl_trusted_certificate=/usr/local/apisix/conf/cert/narwhal/tls.crt;
-   apisix-routes.yaml contains zero ssl_verify: false entries.
+   no gitops/ YAML or scripts/cluster/*.sh sets ssl_verify to false in any form
+   (`ssl_verify: false`, `"false"`, `ssl_verify=false`, `"ssl_verify": false`).
 3. 3.21.0 admin_key requirement (#14203): every configured admin_key entry in
    apisix.yaml sets an explicit role ('admin' or 'viewer'), and chart 3.0+
    auto-generated keys are suppressed via apisix.admin.credentials.secretName.
@@ -48,9 +49,43 @@ FILES = {
     "digests": "scripts/airgap/lib/image-digests.tsv",
     "license": "configs/license-policy.json",
     "reg": "scripts/test/regression-check-kakao.sh",
+    "seq": "docs/common/apisix-upgrade-sequence.md",
+    "seq_ko": "docs/common/apisix-upgrade-sequence-ko.md",
 }
+# Rollback runbook anchors: 3.21 re-saves plugin secrets as $ENC$v1$ (apache/apisix#14162).
+SEQ_ANCHORS = (
+    "$ENC$v1$",
+    "apisix-etcd-tls-rollout.sh backup",
+    "recover_aborted",
+    "--check-divergence",
+    "test-sso.sh",
+)
+
+# ssl_verify set to false in YAML, quoted-YAML, JSON or shell-assignment form.
+SSL_VERIFY_OFF = re.compile(r"""["']?ssl_verify["']?\s*[:=]\s*["']?false["']?(?![\w-])""", re.I)
+# Guard script that names the forbidden pattern in its own grep/message text.
+SSL_VERIFY_SCAN_EXEMPT = {"scripts/cluster/preflight-keycloak-oidc-tls.sh"}
 
 ERRORS = (AssertionError, KeyError, TypeError, ValueError, yaml.YAMLError, json.JSONDecodeError)
+
+
+def ssl_verify_off_lines(text: str) -> list[str]:
+    return [
+        ln for ln in text.splitlines()
+        if not ln.lstrip().startswith("#") and SSL_VERIFY_OFF.search(ln)
+    ]
+
+
+def scan_ssl_verify_off(root: Path) -> list[str]:
+    paths = [p for ext in ("yaml", "yml", "tpl") for p in (root / "gitops").rglob(f"*.{ext}")]
+    paths += (root / "scripts/cluster").glob("*.sh")
+    hits = []
+    for path in sorted(paths):
+        rel = path.relative_to(root).as_posix()
+        if rel in SSL_VERIFY_SCAN_EXEMPT:
+            continue
+        hits += [f"{rel}: {ln.strip()}" for ln in ssl_verify_off_lines(path.read_text(encoding="utf-8", errors="replace"))]
+    return hits
 
 
 def _extract_gitops_doc(text: str) -> dict:
@@ -83,7 +118,6 @@ def _check_ca_mount(vals: dict, label: str) -> None:
 def verify(root: Path) -> None:
     apisix_text = (root / FILES["apisix_yaml"]).read_text(encoding="utf-8")
     net_text = (root / FILES["net_sh"]).read_text(encoding="utf-8")
-    routes_text = (root / FILES["routes"]).read_text(encoding="utf-8")
     versions_text = (root / FILES["versions"]).read_text(encoding="utf-8")
     images_text = (root / FILES["images"]).read_text(encoding="utf-8")
     digests_text = (root / FILES["digests"]).read_text(encoding="utf-8")
@@ -127,7 +161,8 @@ def verify(root: Path) -> None:
         "08-1-networking.sh: missing yq ssl_trusted_certificate patch"
     )
 
-    assert not re.search(r"ssl_verify\s*:\s*false", routes_text), "apisix-routes.yaml must never set ssl_verify: false"
+    hits = scan_ssl_verify_off(root)
+    assert not hits, f"ssl_verify must never be false in gitops/ or scripts/cluster/*.sh: {hits[:3]!r}"
 
     assert f"| APISIX | {EXPECTED_APP} (app) / {EXPECTED_CHART} (chart) |" in versions_text, (
         "VERSIONS.md APISIX row mismatch"
@@ -139,6 +174,10 @@ def verify(root: Path) -> None:
     )
     artifacts = {e.get("artifact") for e in license_doc.get("review_exceptions", [])}
     assert f"apisix@{EXPECTED_CHART}" in artifacts, f"configs/license-policy.json missing apisix@{EXPECTED_CHART}"
+    for key in ("seq", "seq_ko"):
+        text = (root / FILES[key]).read_text(encoding="utf-8")
+        for anchor in SEQ_ANCHORS:
+            assert anchor in text, f"{FILES[key]}: rollback runbook missing {anchor!r}"
     assert "check R487 " in reg_text, "regression-check-kakao.sh missing R487 wiring"
 
 
@@ -203,13 +242,29 @@ def mutation_verify(root: Path) -> int:
         ("net_sh", "apisix:\n  enabled: true\n", 'apisix:\n  enabled: true\n  image:\n    tag: "3.21.0-debian"\n'),
         ("net_sh", f'.apisix.ssl.ssl_trusted_certificate = "{EXPECTED_CA_PATH}"', '.apisix.ssl.ssl_trusted_certificate = ""'),
         ("routes", "            bearer_only: false\n", "            bearer_only: false\n            ssl_verify: false\n"),
+        ("routes", "            bearer_only: false\n", '            bearer_only: false\n            ssl_verify: "false"\n'),
+        ("routes", "            bearer_only: false\n", '            bearer_only: false\n            "ssl_verify": false\n'),
+        ("apisix_yaml", "        extraVolumeMounts:\n", "        extraVolumeMounts:\n          - ssl_verify: false\n"),
+        ("net_sh", "kubectl create secret generic apisix-admin-key", "export ssl_verify=false\nkubectl create secret generic apisix-admin-key"),
+        ("apisix_yaml", "            mountPath: /usr/local/apisix/conf/cert/narwhal\n            readOnly: true\n", "            mountPath: /usr/local/apisix/conf/cert/narwhal\n"),
+        ("net_sh", "    mountPath: /usr/local/apisix/conf/cert/narwhal\n    readOnly: true\n", "    mountPath: /usr/local/apisix/conf/cert/narwhal\n"),
+        ("apisix_yaml", "              optional: true\n              items:\n                - key: tls.crt\n                  path: tls.crt\n", "              optional: true\n"),
+        ("net_sh", "      secretName: narwhal-root-ca-secret\n      items:\n        - key: tls.crt\n          path: tls.crt\n", "      secretName: narwhal-root-ca-secret\n"),
         ("versions", f"| APISIX | {EXPECTED_APP} (app) / {EXPECTED_CHART} (chart) |", "| APISIX | 3.15.0 (app) / 2.13.0 (chart) |"),
         ("versions", "Cap lifted 2026-12-14", "NOT 3.16 cap still active"),
         ("images", EXPECTED_IMAGE, "apache/apisix:3.15.0-ubuntu"),
         ("digests", f"{EXPECTED_IMAGE}\tsha256:", "apache/apisix:3.15.0-ubuntu\tsha256:"),
         ("license", f'"apisix@{EXPECTED_CHART}"', '"apisix@2.13.0"'),
         ("reg", "check R487 ", "check R9997 "),
+        ("seq", "apisix-etcd-tls-rollout.sh backup", "apisix-etcd-tls-rollout.sh preflight"),
+        ("seq", "recover_aborted", "recover_other"),
+        ("seq_ko", "$ENC$v1$", "$ENC$"),
+        ("seq_ko", "test-sso.sh", "test-other.sh"),
     ]
+    for off in ("ssl_verify: false", 'ssl_verify: "false"', "ssl_verify=false", '"ssl_verify": false', "ssl_verify: False"):
+        assert ssl_verify_off_lines(f"  x: 1\n  {off}\n"), f"scanner missed {off!r}"
+    for ok in ("ssl_verify: true", "# ssl_verify: false", "ssl_verify: falsey"):
+        assert not ssl_verify_off_lines(ok), f"scanner false positive on {ok!r}"
     with tempfile.TemporaryDirectory() as tmp:
         fixture = Path(tmp)
         for rel in FILES.values():
@@ -218,7 +273,7 @@ def mutation_verify(root: Path) -> int:
             for k, rel in FILES.items():
                 (fixture / rel).write_text(sources[k], encoding="utf-8")
             assert old in sources[key], f"mutation anchor missing in {key}: {old!r}"
-            (fixture / FILES[key]).write_text(sources[key].replace(old, new, 1), encoding="utf-8")
+            (fixture / FILES[key]).write_text(sources[key].replace(old, new, -1 if key.startswith("seq") else 1), encoding="utf-8")
             try:
                 verify(fixture)
             except ERRORS:

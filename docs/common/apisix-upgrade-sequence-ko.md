@@ -52,6 +52,15 @@ etcd를 설정 저장소로 사용하고, Controller는 `ApisixRoute` CRD를 감
 복원 가능성을 확인한다. 현재 etcd의 데이터 볼륨은 `emptyDir`이므로 pod 안의 임시
 파일만으로는 재시작·노드 손실에 견디는 체크포인트가 아니다. 지속 가능한 snapshot과
 복구 리허설이 없으면 etcd를 건드리는 업그레이드는 승인 불가다.
+   **APISIX 3.21+에서는 필수(`$ENC$v1$` marker, apache/apisix#14162):** 3.21 gateway가 처음
+쓰기를 하면 plugin secret(예: `$env://` OIDC secret)이 etcd에 `$ENC$v1$...`로 다시
+저장되며, 3.21 미만 gateway는 이를 읽지 못한다. 업그레이드 전에
+`scripts/ops/apisix-etcd-tls-rollout.sh backup`(in-PVC snapshot
+`/var/etcd/data/pre-tls-backup.db`, `etcdctl snapshot status` 검증, script state
+디렉터리의 `ApisixRoute`/`ApisixUpstream`/`ApisixTls` export `apisix-crs-pre-tls.yaml`)을
+실행하고 둘 다 보관한다. snapshot 파일명이 고정이므로 이후 `backup`이 덮어쓴다:
+state 디렉터리의 export를 따로 복사하고, 업그레이드 시작 후에는 `backup`을 다시
+실행하지 않는다. 이 백업 없이는 시작하지 않는다.
 5. APISIX와 Controller Deployment의 `spec.replicas`, `readyReplicas`, rollout
 strategy, Service endpoints, PDB 존재 여부를 live cluster에서 확인한다. 현재 repo는
 이 두 workload의 replica 수·PDB·topology spread를 명시하지 않는다. 그러므로 실제
@@ -102,6 +111,34 @@ gateway 재시작은 route key와 API 데이터 경로 검증 전까지 금지�
 복구하는 새 변경을 만들고 승인된 Gitea push 절차로 반영한다. Argo CD가 이전
 revision을 적용했는지 확인한다. workload 내부에서 `helm rollback`을 직접 실행하는
 절차는 GitOps desired state와 drift를 만들므로 사용하지 않는다.
+`apisix-etcd`는 3.5.36에 둘 수 있다(patch rollback 불필요).
+   **3.21 미만으로 rollback(순서 고정; etcd에 `$ENC$v1$` secret이 있음):** 3.21 미만
+gateway는 이 값을 문자열 그대로 읽으므로, etcd가 평문 `$env://` 값을 다시 갖기 전까지
+`openid-connect` route 5개(`gitea`, `hubble`, `prometheus`, `alertmanager`,
+`nfs-quota-agent`)가 동작하지 않는다(3.21 live trial 실측: `/apisix/routes`에
+`$ENC$v1$` 10건, 평문 `$env://` 0건). upstream 지침은 marker를 모르는 빌드로
+돌아가기 전에 업그레이드 이전 etcd 데이터를 복원하라는 것이다. 이 저장소에서는 모든
+route/upstream/TLS가 CR(`apisix-routes.yaml`, `apisix-infra.yaml`)에서 오므로 Ingress
+Controller가 권위 있는 원천이다(`recover-apisix-resource-sync.sh`의
+`read_expected_ids`가 기대 집합 전체를 CR에서 만든다). 순서:
+   1. 위와 같이 pin을 되돌리고 이전 gateway pod가 Ready가 될 때까지 기다린다. 다음
+   단계가 끝나기 전에는 gateway를 재시작하지 않는다.
+   2. secret을 가진 CR을 Ingress Controller가 전체 재동기화하게 한다: 위 5개 route를
+   하나씩 export(`kubectl -n platform-system get apisixroute <name> -o json`)하고
+   `status`와 서버 metadata를 제거한 뒤 `kubectl delete` 후 다시 `kubectl apply`한다.
+   `recover-apisix-resource-sync.sh`의 `recover_aborted`와 같은 delete/recreate이며, 각
+   route는 잠시 사라진다. `--check-divergence`는 object ID만 비교하므로 값이 아직
+   `$ENC$v1$`여도 정상으로 나오므로 이 단계의 gate가 **아니다**.
+   3. marker가 남지 않았는지 확인한다(값은 출력하지 않고 개수만):
+   `kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- etcdctl <rollout
+   script backup과 같은 endpoint/TLS 플래그> get --prefix /apisix/routes | grep -c
+   'ENC\$v1\$'`가 0이어야 한다.
+   4. SSO 확인: OIDC route 5개가 Keycloak authorization endpoint로 `302`를 반환하고
+   `scripts/test/test-sso.sh`가 통과해야 한다.
+   5. 2·3단계가 실패하거나 CR 밖에서 만든 object가 있으면 `rollout.sh backup`으로 받은
+   업그레이드 이전 snapshot을 복원한다(`apisix`와 Controller를 0으로 scale,
+   `etcdutl snapshot restore`, etcd 시작, 이후 3.21 미만 gateway/Controller, 4단계
+   반복). 이 경로는 스크립트화·리허설되지 않았으며(아래 4번) 별도 장애 승인이 필요하다.
 3. 롤백 후 모든 pod readiness, `/apisix` key 존재, Controller 수렴, 기준 HTTPS/TLS/
 OIDC 경로를 같은 health gate로 재검증한다. 이전 버전도 gate를 통과하지 못하면
 반복 rollback/재시작을 멈추고 운영 장애 대응으로 넘긴다.

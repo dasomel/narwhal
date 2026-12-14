@@ -33,20 +33,33 @@ else
   echo "Grafana admin secret already exists, reusing"
 fi
 
+# D-NO-SA-TOKEN-SECRET (review MEDIUM, chart 90+): same decision as gitops prometheus-stack.yaml. No
+# non-expiring SA-token Secret; the control-plane class reads the Prometheus pod's projected token, the
+# operator excludes token Secrets again, and plain-HTTP etcd :2381 / coredns :9153 use the no-token class
+# `narwhal-no-auth` (D-ETCD-NOAUTH). Cost: a new control-plane ServiceMonitor must pick a class explicitly.
+# Escape hatch: createTokenSecret=true and drop the class/secretFieldSelector settings.
 PROMETHEUS_STACK_OK=false
 for attempt in 1 2 3 4 5; do
   if helm upgrade --install prometheus-stack "$(chart kube-prometheus-stack)" \
     --force-conflicts \
     --namespace monitoring \
     --create-namespace \
-    --version 86.2.3 \
+    --version 96.2.1 \
     --set kubeProxy.enabled=false \
     --set kubeEtcd.enabled=true \
     --set kubeEtcd.service.port=2381 \
     --set kubeEtcd.service.targetPort=2381 \
     --set kubeEtcd.service.selector.component=etcd \
     --set kubeEtcd.serviceMonitor.scheme=http \
-    --set-string kubeEtcd.serviceMonitor.bearerTokenFile= \
+    --set kubeEtcd.serviceMonitor.authorization=null \
+    --set kubeEtcd.serviceMonitor.scrapeClass=narwhal-no-auth \
+    --set coreDns.serviceMonitor.authorization=null \
+    --set coreDns.serviceMonitor.scrapeClass=narwhal-no-auth \
+    --set prometheus.serviceAccount.createTokenSecret=false \
+    --set prometheus.controlPlaneScrapeClass.enabled=true \
+    --set-json 'prometheus.prometheusSpec.scrapeClasses=[{"name":"narwhal-no-auth"}]' \
+    --set 'prometheusOperator.secretFieldSelector=type!=kubernetes.io/dockercfg\,type!=helm.sh/release.v1\,type!=kubernetes.io/service-account-token' \
+    --set grafana.testFramework.enabled=false \
     --set-json 'alertmanager.alertmanagerSpec.alertmanagerConfigSelector={"matchLabels":{"narwhal.io/notification-channels":"true"}}' \
     --set-json 'alertmanager.alertmanagerSpec.alertmanagerConfigNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}' \
     --set alertmanager.alertmanagerSpec.alertmanagerConfigMatcherStrategy.type=None \
@@ -76,7 +89,6 @@ for attempt in 1 2 3 4 5; do
     --set-json 'grafana.securityContext={"runAsNonRoot":true,"runAsUser":472,"runAsGroup":10100,"fsGroup":472}' \
     --set-json 'grafana.resources={"requests":{"cpu":"50m","memory":"128Mi"},"limits":{"cpu":"250m","memory":"512Mi"}}' \
     --set-json 'grafana.containerSecurityContext={"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}' \
-    --set-json 'grafana.extraEmptyDirMounts=[{"name":"tmp","mountPath":"/tmp"}]' \
     --set-json 'grafana.sidecar.resources={"requests":{"cpu":"25m","memory":"64Mi"},"limits":{"cpu":"100m","memory":"128Mi"}}' \
     --set-json 'grafana.sidecar.securityContext={"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}' \
     --set grafana.sidecar.dashboards.resource=configmap \
@@ -260,11 +272,15 @@ collectors:
     presets: [small, daemonset, filesystem-log-reader]
     includeDestinations:
       - tempo
+    # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0);
+    # same block as gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml.
+    image:
+      tag: v1.22.1
     service:
       internalTrafficPolicy: Local
       labels:
         istio.io/use-waypoint: "none"
-    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.2.0 upstream default
+    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.3 upstream default (same 9 rules as 4.2.0)
     # (collectors/upstream/alloy-values.yaml) grants core [configmaps, secrets] get/list/watch cluster-wide
     # "for remote.kubernetes.*". This collector has no remote.kubernetes.*, remoteConfig or Secret-backed
     # destination auth (rendered and live config.alloy contain none; loki.secretfilter only redacts log
@@ -374,7 +390,7 @@ collectors:
       // body drops key off the TOP-LEVEL requestObject/responseObject JSON keys (stage.json + stage.drop on the
       // extracted value), so a nested key such as an impersonation user-extra named requestObject cannot hide a
       // line; a body-carrying line is dropped whole, fail closed, never partially rewritten. A non-JSON line is dropped
-      // too (stage.json drop_malformed, Alloy v1.17.0), so it cannot skip the body drops. A lease line is dropped
+      // too (stage.json drop_malformed, Alloy v1.22.1), so it cannot skip the body drops. A lease line is dropped
       // (audit_lease_noise) ONLY when verb = update AND resource = leases AND the exact (namespace, username) pair is an
       // allowlisted heartbeat writer (joined source verb;resource;namespace;username, anchored RE2, every service
       // account named in full, no wildcard); kube-vip's plndr-cp-lock (kubernetes-admin) is a second stage that also pins
@@ -578,7 +594,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install k8s-monitoring "$(chart k8s-monitoring)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 4.2.0 \
+    --version 4.6.3 \
     -f /tmp/k8s-monitoring-values.yaml; then
     K8S_MONITORING_OK=true; break
   fi

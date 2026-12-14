@@ -17,7 +17,7 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     and the pipeline drops a line whose TOP-LEVEL requestObject/responseObject key is present
     (stage.json extract + stage.drop on the extracted value, never a whole-line regex that a nested key
     such as an impersonation user-extra could trigger); stage.json drop_malformed = true so a non-JSON line
-    cannot skip those drops (Alloy v1.17.0, k8s-monitoring 4.2.0); a lease line is dropped as
+    cannot skip those drops (Alloy v1.22.1, k8s-monitoring 4.6.3); a lease line is dropped as
     audit_lease_noise only for verb = update on resource leases by an exact allowlisted
     (namespace, username) heartbeat writer (joined source verb;resource;namespace;username, anchored RE2,
     every service account named in full, never a `.+`/`.*` wildcard in a service-account part), plus kube-vip's

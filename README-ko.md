@@ -192,9 +192,9 @@ vagrant destroy -f
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus Stack | v0.91.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
+| Prometheus Stack | v0.95.x | 모니터링 (Prometheus + Grafana + Alertmanager) |
 | Loki | 3.7.x | 로그 집계 |
-| Grafana Alloy | v1.17.x | 로그 수집기 (Promtail 대체; Promtail은 2026-03-02 EOL) |
+| Grafana Alloy | v1.22.x | 로그 수집기 (Promtail 대체; Promtail은 2026-03-02 EOL) |
 | Tempo | 3.1.x | 분산 트레이싱 |
 | Harbor | v2.16.x | 컨테이너 레지스트리. 공식 멀티아키(amd64+arm64) `docker.io/goharbor` 이미지 사용. 이전의 ARM64 재빌드 `ghcr.io/dasomel/goharbor`(v2.15.x 이하)는 폐기 |
 | OpenBao | v2.5.x | 시크릿 관리 |

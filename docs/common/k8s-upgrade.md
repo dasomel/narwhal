@@ -228,7 +228,7 @@ After a live cluster upgrade succeeds, synchronize pinned versions in the reposi
 
 ## Prepared Target Releases (`v1.36.8` / `v1.37.4`)
 
-Static readiness verified on `2026-12-14` (live cluster trial pending):
+Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster also ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao and `v1.37` were not trialed live:
 
 - **`v1.36.8`** (released `2026-12-09`; APT `1.36.8-1.1` from `pkgs.k8s.io/core:/stable:/v1.36/deb/`; EOL `2027-06-28`, maintenance `2027-04-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`):
   - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`

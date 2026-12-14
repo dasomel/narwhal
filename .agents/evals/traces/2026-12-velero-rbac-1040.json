@@ -71,7 +71,7 @@
       "id": "e4c",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "full static regression suite on head e061279f before the PR",
+      "scope": "full static regression suite measured on head e061279f before the PR, not on the merged head (it was not re-run locally on the merged head; CI covered the merged head per #1056)",
       "evidence": [
         "test:make test -> rc 0 (594 PASS, 0 FAIL)"
       ]

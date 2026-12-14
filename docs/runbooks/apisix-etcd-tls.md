@@ -6,7 +6,7 @@
   - Owned by ArgoCD Application `devtools/narwhal-platform` (`gitops/charts/narwhal-platform/templates/apisix-infra.yaml`).
   - Final state serves `:2379` over HTTPS-only (`--listen-client-urls=https://0.0.0.0:2379`) with `--client-cert-auth=true`, `--trusted-ca-file=/etc/etcd/tls/ca.crt`, `--cert-file=/etc/etcd/tls/tls.crt`, `--key-file=/etc/etcd/tls/tls.key`, Secret `apisix-etcd-tls` mounted `readOnly: true` at `/etc/etcd/tls`, and HTTPS+mTLS `etcdctl` `readinessProbe`.
 - **Certificates (`cert-manager.io/v1`, `narwhal-ca-issuer`, `duration: 8760h`, `renewBefore: 720h`, ECDSA P-256, `argocd.argoproj.io/sync-wave: "-1"`)**:
-  - `platform-system/apisix-etcd-tls`: server cert with `server auth` + `client auth` EKU (mandatory in `etcd v3.5.31` `server/embed/etcd.go:835-848`, `client/pkg/transport/listener.go:508-516` so internal gRPC-gateway can self-dial loopback when `--client-cert-auth=true`) and `127.0.0.1` IP SAN (for `readinessProbe`).
+  - `platform-system/apisix-etcd-tls`: server cert with `server auth` + `client auth` EKU (mandatory in `etcd v3.5.x` (line numbers from v3.5.31) `server/embed/etcd.go:835-848`, `client/pkg/transport/listener.go:508-516` so internal gRPC-gateway can self-dial loopback when `--client-cert-auth=true`) and `127.0.0.1` IP SAN (for `readinessProbe`).
   - `platform-system/apisix-etcd-client-tls`: separate client-only cert (`client auth` only).
 - **Client (`Deployment/platform-system/apisix`, container `apisix`)**: `apache/apisix:3.15.0-ubuntu` (Helm chart `apisix-2.13.0`; has `/usr/bin/resty` + `/usr/local/apisix/deps/share/lua/5.1/resty/http.lua`, `openssl`, `cat`, `ls`, `grep`, `sha256sum`; **no `curl`/`wget`/`python3`** — verified live read-only 2026-11-24).
   - Owned by ArgoCD Application `devtools/apisix` (Helm chart `2.13.0`), rendered by Git-backed root Application `devtools/idp-apps` (`gitops/charts/narwhal-apps/templates/apisix.yaml`).
@@ -23,7 +23,7 @@ All migration, verification, backup, renewal-check, and rollback steps are execu
 - State directory (`--state-dir`, default `$TMPDIR/apisix-etcd-tls-rollout`) is created mode `0700` (verified via `stat`) with a mode `0600` `state.env` file recording preflight freshness, backup status, pushed Gitea commit SHAs, and pre-push Deployment generation baselines.
 - Add `--dry-run` to print every planned command without executing.
 - **Snapshot sensitivity**: etcd snapshots contain the APISIX wildcard TLS private key and route secrets. Any local streamed copy is written mode `0600` (verified via `stat`) inside the `0700` state directory; store encrypted/restricted and securely remove it once migration is verified.
-- **Measurement status**: Dual-stack `:2379` (`etcd v3.5.31` `cmux`), APISIX's in-memory route cache, and `RollingUpdate` (`preStop: 30s`) are designed to avoid external traffic drops, but actual outage duration and rollout timings have **not** been measured live yet.
+- **Measurement status**: Dual-stack `:2379` (`etcd v3.5.x` (line numbers from v3.5.31) `cmux`), APISIX's in-memory route cache, and `RollingUpdate` (`preStop: 30s`) are designed to avoid external traffic drops, but actual outage duration and rollout timings have **not** been measured live yet.
 
 ## Ordered staged migration (existing clusters)
 
@@ -66,7 +66,7 @@ Each stateful building block enforces its own preconditions from `state.env` eve
 
 | Asset | Validity / Renew | Reload behavior (source-verified) | Action on renewal |
 |---|---|---|---|
-| `apisix-etcd-tls` | `8760h` / `720h` | Hot-reloaded on new handshakes (`etcd v3.5.31` `listener.go:478-525` `GetCertificate`/`GetClientCertificate`). | Run `verify-renewal --restart-if-stale` so long-lived APISIX watch/keepalive pools establish fresh handshakes. |
+| `apisix-etcd-tls` | `8760h` / `720h` | Hot-reloaded on new handshakes (`etcd v3.5.x` (line numbers from v3.5.31) `listener.go:478-525` `GetCertificate`/`GetClientCertificate`). | Run `verify-renewal --restart-if-stale` so long-lived APISIX watch/keepalive pools establish fresh handshakes. |
 | `apisix-etcd-client-tls` | `8760h` / `720h` | `resty.http` passes file paths on new sockets, but long-lived pools keep old sessions and runtime re-read in `apisix-base` is not live-tested. | **Mandatory until live-verified**: restart `deployment/apisix` via `verify-renewal --restart-if-stale`. |
 | `narwhal-root-ca` | `87600h` / `8760h` | Loaded **once at startup** in both `etcd` (`listener.go:559-567`) and OpenResty (`lua_ssl_trusted_certificate`). Updating the CA Secret does not re-issue leaves. | Follow the **Planned-maintenance Root CA rotation** section below. |
 

@@ -144,7 +144,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | jq | apt package | JSON processor (pre-installed in box) |
-| yq | v4.54.3 | YAML processor (mikefarah/yq; node pin `YQ_VERSION` in `scripts/common/01-prerequisites.sh`, minimum v4.54.1 for `if/then/else`) |
+| yq | v4.55.1 | YAML processor (mikefarah/yq; node pin `YQ_VERSION` in `scripts/common/01-prerequisites.sh`, minimum v4.54.1 for `if/then/else`) |
 | sshpass | apt package | SSH password authentication (pre-installed in box) |
 
 ## Base Infrastructure

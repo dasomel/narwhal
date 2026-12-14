@@ -32,7 +32,7 @@ Components and versions used in this project.
 | Gateway API CRDs | v1.6.3 (standard) | Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe) |
 | Hubble | v1.20.5 | Cilium observability (UI + Relay) |
 | Hubble CLI | v1.20.5 | Hubble command-line tool |
-| kube-vip | v1.3.2 | Control plane VIP (ARP, leader election; svc_enable=false so v1.2+ removal of external iptables egress SNAT for LoadBalancer Services does not apply) |
+| kube-vip | v1.3.2 | Control plane VIP (ARP, leader election; svc_enable=false and no egress annotations, so the Service-only iptables/nftables egress path (`pkg/egress`, `pkg/services/egress.go`; internal SNAT opt-in via `egress_enableinternalsnat`) never runs; v1.2.0 notes do not remove it) |
 
 ## Service Mesh
 
@@ -49,7 +49,7 @@ Components and versions used in this project.
 | NFS Server | apt package | nfs-kernel-server |
 | NFS Client | apt package | nfs-common (pre-installed in box) |
 | quota tools | apt package | quota, quotatool |
-| csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943 fixed; chart drops `v` prefix) |
+| csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943, CVE-2026-29181, CVE-2026-35469 fixed (the last two in v4.13.3); chart drops `v` prefix) |
 | nfs-quota-agent | v0.6.0 | NFS project quota enforcement |
 | SeaweedFS | v4.57 (chart 4.57.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
 

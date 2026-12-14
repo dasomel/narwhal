@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-kube-vip-followups-1039",
+  "task": "Follow-ups of the #1036 review: unused frr images, kube-vip no-op env and SNAT wording, csi-driver-nfs CVEs, tsv order, in-place rollout runbook (#1039)",
+  "changeContext": {
+    "paths": [
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/component-licenses.tsv",
+      "scripts/airgap/lib/manual-chart-sources.tsv",
+      "scripts/cluster/02-init-cluster.sh",
+      "scripts/cluster/02-join-control-plane.sh",
+      "VERSIONS.md",
+      "docs/vagrant/operations.md",
+      "docs/common/lessons-log.md",
+      "scripts/test/lib/check-kube-vip-followups.py",
+      "scripts/test/regression-check-kakao.sh",
+      ".agents/evals/traces/2026-12-net-storage-latest.json",
+      ".agents/evals/traces/2026-12-kube-vip-followups-1039.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Each review claim was checked against its source before any change. Changed: the two unused frr images removed from three inventories, the no-op kube-vip env removed from the two generators, the SNAT wording and one CVE list corrected, two tsv files sorted, a rollout runbook added, check R495 added. Not changed: image pins of components in use, the kube-vip image tag, Gateway API CRDs, any live cluster.",
+      "evidence": [
+        "artifact:docs/common/lessons-log.md"
+      ]
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm template of MetalLB chart 0.16.2 with frrk8s.enabled=false renders only quay.io/metallb/speaker:v0.16.2 and quay.io/metallb/controller:v0.16.2; with frrk8s.enabled=true it also renders quay.io/metallb/frr-k8s:v0.0.27 and quay.io/frrouting/frr:10.6.2. The repo sets frrk8s.enabled=false in GitOps and in 08-1, so the pinned frr-k8s v0.0.25 and frr 10.4.3 had no referrer; the review named only frr-k8s, the frr image is the same dead weight. kube-vip v1.3.2 source (release tarball): pkg/kubevip/config_envvar.go defines vip_leaseduration, vip_renewdeadline and vip_retryperiod and no vip_leaderelect<x>duration, cobra defaults 15/10/2; the repo set 30/20/5 under the unread names, so removal keeps behaviour. The v1.2.0 release notes mention only a fix for egress allowed-networks, not an SNAT removal; pkg/egress and pkg/services/egress.go exist in v1.3.2, egress is configured per Service from annotations, and internal SNAT is opt-in through egress_enableinternalsnat. csi-driver-nfs v4.13.3 release notes list fix: CVE-2026-29181 and fix: CVE-2026-35469.",
+      "evidence": [
+        "test:helm template metallb 0.16.2 --set frrk8s.enabled=false -> images speaker v0.16.2 and controller v0.16.2 only; --set frrk8s.enabled=true -> adds frr-k8s v0.0.27 and frr 10.6.2",
+        "test:gh api repos/kube-vip/kube-vip/tarball/v1.3.2, grep of pkg/kubevip -> no vip_leaderelect<x>duration, vip_leaseduration/vip_renewdeadline/vip_retryperiod read in config_environment.go",
+        "test:gh api repos/kubernetes-csi/csi-driver-nfs/releases/tags/v4.13.3 -> lines for CVE-2026-29181 (PR 1124) and CVE-2026-35469 (PR 1141)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed rather than bumped the frr images (nothing references them). Removed rather than renamed the no-op env, because renaming 30/20/5 would change election timing from the effective 15/10/2. Reworded the SNAT rationale to the Service-only reason in VERSIONS.md and corrected the 2026-12-net-storage-latest trace summary. Added the two CVEs with the release-note source. Sorted manual-chart-sources.tsv and the leading helm/ run of component-licenses.tsv."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the workstation only; the full make test is run by the orchestrator, not here. No live cluster was touched.",
+      "summary": "R495 pins no frr image while frrk8s is disabled, no vip_leaderelect<x>duration env, the tsv order and the rollout disclaimer, with 12 mutations. Neighbouring checks over the changed inventories and generators pass.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify -> PASS (12 mutations rejected)",
+        "test:check-sbom-inventory-completeness, check-image-pin-policy (R461, 34 mutations), check-networking-hardening (13), check-kubeadm-image-tags, check-pod-security-batch-c, check-compliance-scan-coverage --mutation-verify -> rc 0",
+        "test:python3 -m unittest discover -s scripts/ci/tests -> 161 OK; scripts/airgap/tests -> 209 OK",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> in sync"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The repository state is consistent for all six review items and passes the targeted static checks. Not verified: the in-place rollout of kube-vip v1.1.2 -> v1.3.2 on a multi-node HA cluster (mixed versions on the plndr-cp-lock lease, VIP failover, rollback), which the new runbook marks as unverified and which only the single-node staged swap of #1036 backs; the Gateway API v1.5.1 -> v1.6.3 rollback; the full make test on the final tree."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within repository scope; the multi-node rollout remains documentation of an untested procedure, not a verified one."
+    }
+  ]
+}

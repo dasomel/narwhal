@@ -27,7 +27,7 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Gateway API v1.7.0 was ruled out on evidence: Cilium 1.20.5 pins sigs.k8s.io/gateway-api v1.6.3 (go.mod and Documentation/conf.py gateway_api_version) while Istio 1.32.1 pins v1.7.0 (go.mod), so the newest version both support is v1.6.3. kube-vip: v1.2.0 removed external iptables egress SNAT; the repo manifest runs vip_arp with cp_enable=true and svc_enable=false and sets no egress annotations, so the removal does not apply."
+      "summary": "Gateway API v1.7.0 was ruled out on evidence: Cilium 1.20.5 pins sigs.k8s.io/gateway-api v1.6.3 (go.mod and Documentation/conf.py gateway_api_version) while Istio 1.32.1 pins v1.7.0 (go.mod), so the newest version both support is v1.6.3. kube-vip: egress (pkg/egress, pkg/services/egress.go) is Service-driven and still present in v1.3.2 (the v1.2.0 notes do not remove it); the repo manifest runs vip_arp with cp_enable=true and svc_enable=false and sets no egress annotations, so the egress path never runs."
     },
     {
       "id": "e3",

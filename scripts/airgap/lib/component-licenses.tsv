@@ -83,11 +83,11 @@ ghcr.io/kyverno/readiness-checker	kyverno/kyverno	Apache-2.0
 ghcr.io/postfinance/kubelet-csr-approver	postfinance/kubelet-csr-approver	MIT	gh api repos/postfinance/kubelet-csr-approver/license -> MIT (LICENSE, 2026-11-26); some source files carry Apache-2.0 headers
 helm/apisix-ingress-controller@0.14.1	apache/apisix-helm-chart	Apache-2.0	Chart source apache/apisix-helm-chart; gh api repos/apache/apisix-helm-chart/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/cilium@1.20.5	cilium/cilium	Apache-2.0	Chart lives in cilium/cilium install/kubernetes/cilium; gh api repos/cilium/cilium/license -> Apache-2.0 (LICENSE, 2026-12-07)
-helm/csi-driver-nfs@4.13.6	kubernetes-csi/csi-driver-nfs	Apache-2.0	Chart lives in kubernetes-csi/csi-driver-nfs charts/; gh api repos/kubernetes-csi/csi-driver-nfs/license -> Apache-2.0 (LICENSE, 2026-12-13)
 helm/cloudnative-pg@0.30.0	cloudnative-pg/charts	Apache-2.0	gh api repos/cloudnative-pg/charts/license -> Apache-2.0 (LICENSE, 2026-12-13)
+helm/csi-driver-nfs@4.13.6	kubernetes-csi/csi-driver-nfs	Apache-2.0	Chart lives in kubernetes-csi/csi-driver-nfs charts/; gh api repos/kubernetes-csi/csi-driver-nfs/license -> Apache-2.0 (LICENSE, 2026-12-13)
 helm/gitea@12.7.0	gitea/helm-gitea	MIT	Chart source gitea.com/gitea/helm-gitea (not on GitHub, so no gh API); upstream LICENSE read directly: MIT License, Copyright The Gitea Authors (chart 12.6.0 on 2026-12-07; 12.7.0 LICENSE re-read 2026-12-14, unchanged MIT)
-helm/nfs-quota-agent@0.0.0-main	dasomel/nfs-quota-agent	Apache-2.0	Chart packaged from dasomel/nfs-quota-agent source tarball (07-save-binaries.sh); gh api repos/dasomel/nfs-quota-agent/license -> Apache-2.0 (LICENSE, 2026-12-07)
 helm/kubelet-csr-approver@1.2.16	postfinance/kubelet-csr-approver	MIT	Upstream source declared in Chart.yaml; gh api repos/postfinance/kubelet-csr-approver/license -> MIT (LICENSE, 2026-11-26); some source files carry Apache-2.0 headers
+helm/nfs-quota-agent@0.0.0-main	dasomel/nfs-quota-agent	Apache-2.0	Chart packaged from dasomel/nfs-quota-agent source tarball (07-save-binaries.sh); gh api repos/dasomel/nfs-quota-agent/license -> Apache-2.0 (LICENSE, 2026-12-07)
 kong	Kong/kong	Apache-2.0	
 mirror.gcr.io/aquasec/trivy	aquasecurity/trivy	Apache-2.0	
 mirror.gcr.io/aquasec/trivy-operator	aquasecurity/trivy-operator	Apache-2.0	
@@ -100,7 +100,6 @@ quay.io/cilium/hubble-relay	cilium/cilium	Apache-2.0
 quay.io/cilium/hubble-ui	cilium/hubble-ui	Apache-2.0	
 quay.io/cilium/hubble-ui-backend	cilium/hubble-ui	Apache-2.0	
 quay.io/cilium/operator-generic	cilium/cilium	Apache-2.0	
-quay.io/frrouting/frr	FRRouting/frr	GPL-2.0-or-later	per-file SPDX; predominantly GPL-2.0-or-later, some LGPL/BSD
 quay.io/jetstack/cert-manager-cainjector	cert-manager/cert-manager	Apache-2.0	
 quay.io/jetstack/cert-manager-controller	cert-manager/cert-manager	Apache-2.0	
 quay.io/jetstack/cert-manager-startupapicheck	cert-manager/cert-manager	Apache-2.0	
@@ -109,7 +108,6 @@ quay.io/keycloak/keycloak	keycloak/keycloak	Apache-2.0
 quay.io/keycloak/keycloak-operator	keycloak/keycloak	Apache-2.0	
 quay.io/kiwigrid/k8s-sidecar	kiwigrid/k8s-sidecar	MIT	
 quay.io/metallb/controller	metallb/metallb	Apache-2.0	
-quay.io/metallb/frr-k8s	metallb/frr-k8s	Apache-2.0	
 quay.io/metallb/speaker	metallb/metallb	Apache-2.0	
 quay.io/openbao/openbao	openbao/openbao	MPL-2.0	
 quay.io/prometheus-operator/prometheus-config-reloader	prometheus-operator/prometheus-operator	Apache-2.0	

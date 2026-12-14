@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-velero-crd-protection-1056",
+  "task": "Add the Argo CD Prune=false,Delete=false annotation to the generated Velero CRDs and make R486 fail when any other gitops/resources file carries a CRD (#1056 items from #1041)",
+  "changeContext": {
+    "paths": [
+      "scripts/ops/gen-velero-crds.py",
+      "gitops/resources/velero-crds.yaml",
+      "scripts/test/lib/check-velero-crds.py",
+      "scripts/test/regression-check-kakao.sh",
+      "docs/common/lessons-log.md",
+      ".agents/evals/traces/2026-12-velero-crd-protection-1056.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Two items of #1056 (Checks / scripts). Touched: the CRD generator, its generated output, R486, the R486 registration text and the lessons-log. Not touched: the velero-crds Application, the velero chart values, 08-4-storage.sh, any live cluster or Gitea, the other #1056 items."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "velero-crds.yaml carried no argocd.argoproj.io/sync-options annotation, and lint.yml skips CustomResourceDefinition in kubeconform with nothing preventing a second CRD file in gitops/resources.",
+      "evidence": [
+        "test:grep -c argocd.argoproj.io gitops/resources/velero-crds.yaml -> 0 before the change",
+        "test:grep -rl 'kind: CustomResourceDefinition' gitops/resources -> velero-crds.yaml and argocd-projects.yaml (the latter only names the kind in an AppProject whitelist, so the check parses YAML instead of grepping)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "gen-velero-crds.py now inserts argocd.argoproj.io/sync-options: Prune=false,Delete=false into each upstream CRD's single metadata.annotations after the checksum is verified (Argo CD docs: Prune=false and Delete=false are resource-level sync options, combinable with a comma). The file was regenerated with the generator from the pinned upstream URLs; the diff is exactly 13 added annotation lines plus one header comment line. R486 strips that one line before hashing so the byte-for-byte upstream pin still holds, requires the annotation value on every CRD, and parses all yaml/yml under gitops/resources to allow a CustomResourceDefinition only in velero-crds.yaml."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks on the workstation. No Argo CD sync, kubectl apply or live cluster was involved, so the annotation's effect on a live sync was not observed; the full make test was not run.",
+      "summary": "R486 passes on the regenerated file and rejects all 31 mutations (6 new: CRD hidden in another file, CRD in a new subdirectory file, invalid YAML in resources, annotation removed, annotation missing Delete=false, annotation missing Prune=false).",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-velero-crds.py --mutation-verify -> PASS: 31 mutations rejected"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The generated CRDs carry the protective annotation and R486 pins both it and the single-CRD-file rule. Live behaviour on an existing cluster is unverified: the first Argo CD sync of the new file will server-side apply the annotation (the manual kubectl annotate step in storage-protection-policy.md already sets the same value)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope as static, generator-driven changes; live sync not observed."
+    }
+  ]
+}

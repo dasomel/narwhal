@@ -9,7 +9,9 @@
    names were silent no-ops whose 30/20/5 values never applied (effective 15/10/2). vip_leaderelection stays.
 3. Row order: manual-chart-sources.tsv data rows, and the leading helm/ run of component-licenses.tsv, are sorted.
 4. The in-place rollout runbook in docs/vagrant/operations.md keeps its "not verified on multi-node" disclaimer.
-5. R495 is wired into regression-check-kakao.sh with --mutation-verify.
+5. NOTICE's GPL-2.0 section names only components that component-licenses.tsv carries (FRR stayed listed after its
+   images were removed, #1054).
+6. R495 is wired into regression-check-kakao.sh with --mutation-verify.
 --mutation-verify proves each rule fires. Run from the repo root."""
 import re
 import sys
@@ -27,6 +29,7 @@ FILES = {
     "join": "scripts/cluster/02-join-control-plane.sh",
     "ops": "docs/vagrant/operations.md",
     "reg": "scripts/test/regression-check-kakao.sh",
+    "notice": "NOTICE",
 }
 FRR_REF = re.compile(r"metallb/frr-k8s|frrouting/frr")
 BAD_ENV = re.compile(r"vip_leaderelect(?!ion\b)\w*")
@@ -50,6 +53,13 @@ def static_errors(t):
         for ln in t[key].splitlines():
             if FRR_REF.search(ln):
                 errs.append(f"{FILES[key]} lists an unused frr image while frrk8s is disabled: {ln.split(chr(9))[0]}")
+    keys = {r.split("\t")[0].rsplit("/", 1)[-1] for r in rows(t["lic"])}
+    gpl = re.search(r"^  GPL-2\.0\n    (.+)$", t["notice"], re.M)
+    if not gpl:
+        errs.append("NOTICE must keep a '  GPL-2.0' section naming its components")
+    for name in (n.strip() for n in gpl.group(1).split(",")) if gpl else []:
+        if name not in keys:
+            errs.append(f"NOTICE lists GPL-2.0 component '{name}' that {FILES['lic']} does not carry")
     for key in ("init", "join"):
         for m in BAD_ENV.finditer(t[key]):
             errs.append(f"{FILES[key]} sets {m.group(0)}, which kube-vip does not read")
@@ -76,6 +86,7 @@ def mutations():
         ("frr-k8s image back in images.txt", "images", "quay.io/metallb/speaker", "quay.io/metallb/frr-k8s:v0.0.27\nquay.io/metallb/speaker"),
         ("frr image back in digests", "digests", "quay.io/metallb/speaker", "quay.io/frrouting/frr:10.4.3\tsha256:00\tx\tx\nquay.io/metallb/speaker"),
         ("frr-k8s license row back", "lic", "quay.io/metallb/speaker", "quay.io/metallb/frr-k8s\tmetallb/frr-k8s\tApache-2.0\t\nquay.io/metallb/speaker"),
+        ("FRR back in NOTICE GPL section", "notice", "    busybox\n", "    busybox, frr\n"),
         ("frrk8s enabled in GitOps", "app", "enabled: false", "enabled: true"),
         ("frrk8s enabled in bootstrap", "boot", "--set frrk8s.enabled=false", "--set frrk8s.enabled=true"),
         ("no-op env back in init", "init", "    - name: vip_leaderelection\n", "    - name: vip_leaderelectaliveduration\n      value: \"30\"\n    - name: vip_leaderelection\n"),
@@ -103,7 +114,7 @@ def main():
                 print(f"FAIL: mutation not rejected: {name}")
                 return 1
         print(f"mutations: {len(mutations())} rejected")
-    print("PASS: R495 kube-vip/MetalLB follow-ups (no unused frr image, no no-op vip_leaderelect env, sorted rows, runbook disclaimer)")
+    print("PASS: R495 kube-vip/MetalLB follow-ups (no unused frr image, NOTICE GPL list matches licenses, no no-op vip_leaderelect env, sorted rows, runbook disclaimer)")
     return 0
 
 

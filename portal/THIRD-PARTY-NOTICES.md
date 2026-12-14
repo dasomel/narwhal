@@ -11,9 +11,9 @@ reproduced below as those licenses require. The portal's own code is Apache-2.0;
 pnpm run notices
 ```
 
-Scope: production dependencies only (`pnpm licenses list --prod`) — 576 packages.
+Scope: production dependencies only (`pnpm licenses list --prod`) — 578 packages.
 Development-only tooling is not redistributed and is therefore out of scope.
-Platform-gated native packages are excluded and listed separately (96 in the lockfile).
+Platform-gated native packages are excluded and listed separately (107 in the lockfile).
 
 This is a **superset** of what any single image ships. Platform-specific optional binaries
 resolve for the build host's architecture, and Next.js file tracing drops packages the server
@@ -55,6 +55,17 @@ also covers dev-only build tooling that was never in scope for attribution.
 - `@img/sharp-win32-arm64`
 - `@img/sharp-win32-ia32`
 - `@img/sharp-win32-x64`
+- `@next/safe-image-optimization-darwin-arm64`
+- `@next/safe-image-optimization-darwin-x64`
+- `@next/safe-image-optimization-freebsd-wasm`
+- `@next/safe-image-optimization-linux-arm64-gnu`
+- `@next/safe-image-optimization-linux-arm64-musl`
+- `@next/safe-image-optimization-linux-riscv64-gnu`
+- `@next/safe-image-optimization-linux-x64-gnu`
+- `@next/safe-image-optimization-linux-x64-musl`
+- `@next/safe-image-optimization-webcontainers-wasm`
+- `@next/safe-image-optimization-win32-arm64-msvc`
+- `@next/safe-image-optimization-win32-x64-msvc`
 - `@next/swc-darwin-arm64`
 - `@next/swc-darwin-x64`
 - `@next/swc-linux-arm64-gnu`
@@ -134,9 +145,9 @@ revisited — starting with `@img/sharp-libvips-*`, which is LGPL-3.0-or-later.
 
 | License | Packages |
 |---|---:|
-| MIT | 398 |
+| MIT | 399 |
 | Apache-2.0 | 109 |
-| ISC | 43 |
+| ISC | 44 |
 | BSD-3-Clause | 8 |
 | BlueOak-1.0.0 | 7 |
 | BSD-2-Clause | 5 |
@@ -3044,13 +3055,72 @@ the full license text.
 
 </details>
 
-### @next/env@16.4.6
+### @next/env@16.5.1
 
 - License: `MIT`
 - Author: Next.js Team
 - Homepage: <https://github.com/vercel/next.js#readme>
 
-_No license file shipped with the package; the SPDX identifier above is its declaration._
+<details><summary>license.md</summary>
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2025 Vercel, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+</details>
+
+### @next/safe-image-optimization@0.0.5
+
+- License: `MIT`
+- Homepage: <https://github.com/vercel-labs/next-safe-image-optimization#readme>
+
+<details><summary>license.md</summary>
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2026 Vercel, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+</details>
 
 ### @nodelib/fs.scandir@2.1.5
 
@@ -20965,7 +21035,7 @@ SOFTWARE.
 
 </details>
 
-### @swc/helpers@0.5.23
+### @swc/helpers@0.5.24
 
 - License: `Apache-2.0`
 - Author: 강동윤
@@ -33196,7 +33266,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 </details>
 
-### next@16.4.6
+### next@16.5.1
 
 - License: `MIT`
 - Homepage: <https://nextjs.org>
@@ -35888,6 +35958,34 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 </details>
 
+### semver@7.8.6
+
+- License: `ISC`
+- Author: GitHub Inc.
+- Homepage: <https://github.com/npm/node-semver#readme>
+
+<details><summary>LICENSE</summary>
+
+```text
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+</details>
+
 ### server-only@0.0.1
 
 - License: `MIT`
@@ -35929,7 +36027,7 @@ SOFTWARE.
 
 </details>
 
-### sharp@0.35.5
+### sharp@0.35.6
 
 - License: `Apache-2.0`
 - Author: Lovell Fuller

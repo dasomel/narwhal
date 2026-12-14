@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-yq-4-55-20261215",
+  "task": "Upgrade mikefarah/yq from v4.54.3 to v4.55.1 across node-side pins (scripts/common/01-prerequisites.sh), airgap binary fetcher/checksums (scripts/airgap/07-save-binaries.sh, refresh-binary-checksums.sh, binary-checksums.tsv), VERSIONS.md, portal oss-versions.generated.json, CI lint.yml (with narrow COOLING_EXCEPTIONS entry in scripts/ci/check-ci-tool-cooling.py), and check-node-yq-pin.py anchors. Scope: static preparation, live trial pending.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-yq-4-55.json",
+      ".github/workflows/lint.yml",
+      "VERSIONS.md",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/airgap/07-save-binaries.sh",
+      "scripts/airgap/lib/binary-checksums.tsv",
+      "scripts/airgap/lib/refresh-binary-checksums.sh",
+      "scripts/ci/check-ci-tool-cooling.py",
+      "scripts/common/01-prerequisites.sh",
+      "scripts/test/lib/check-node-yq-pin.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Upgraded mikefarah/yq v4.54.3 -> v4.55.1 (CI lint.yml v4.53.3 -> v4.55.1) across node-side pins, airgap scripts/checksums (linux amd64 and arm64), VERSIONS.md, portal oss-versions.generated.json, CI lint.yml, and check-node-yq-pin.py mutation/test anchors, plus one narrow per-version COOLING_EXCEPTIONS entry in scripts/ci/check-ci-tool-cooling.py. Left untouched: helm/cilium/hubble pins, CHANGELOG.md, lessons-log.md, and live cluster nodes."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "Upstream mikefarah/yq had no v4.55.0 release; v4.55.1 (released 2026-12-13T04:23:40Z) adds jq-style startswith/endswith operators, Go 1.27 scanner build fix, and dependency bumps, with no breaking changes to if/then/else, -i edits, env/strenv, eval-all, or kind selectors. Downloaded yq_linux_amd64 (sha256 6e92be74...), yq_linux_arm64 (sha256 69d0349d...), and yq_darwin_arm64 (sha256 62907c8d...) and verified all three against the release checksums asset."
+    },
+    {
+      "id": "e3",
+      "type": "observation",
+      "summary": "scripts/ci/check-ci-tool-cooling.py (R445) enforces a 7-day cooling window on pinned CI binaries in .github/workflows/lint.yml, blocking v4.55.1 (2 days old, matures 2026-12-20T04:23:40Z). Added a narrow per-version COOLING_EXCEPTIONS entry for (github-release, mikefarah/yq, v4.55.1) citing owner decision 2026-12-13/15 without weakening DEFAULT_COOLING_DAYS or asset digest verification."
+    },
+    {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "After bumping YQ_VERSION to v4.55.1, scripts/test/lib/check-node-yq-pin.py (R493) hard-coded v4.54.3 / v4.54.30 in PIN, INSTALL_CASES, pin_back, and MUTATIONS anchors, which breaks R493 pin/mutation matching."
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "Updated scripts/test/lib/check-node-yq-pin.py anchors from v4.54.3 / v4.54.30 to v4.55.1 / v4.55.10 without weakening any invariant; all 15 mutations and the real csi-nfs-postrender.sh check with yq v4.55.1 pass."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks and yq v4.55.1 runtime/behavior harnesses.",
+      "evidence": [
+        "test:YQ_BIN=/tmp/cc-narwhal/lane-B/bin/yq python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify -> rc=0 (15 mutations rejected, real csi-nfs-postrender.sh ran with v4.55.1)",
+        "test:PATH=/tmp/cc-narwhal/lane-B/bin:$PATH python3 scripts/test/lib/check-cis-e1-stateless-uid.py --mutation-verify -> rc=0 (18 mutations rejected)",
+        "test:PATH=/tmp/cc-narwhal/lane-B/bin:$PATH bash scripts/test/lib/check-kubeadm-config-oidc-harness.sh && check-apiserver-oidc-node-harness.sh -> rc=0 (18 + 12 behavioral checks)",
+        "test:make validate -> rc=0; bash scripts/ci/check-version-consistency.sh -> rc=0",
+        "test:check-compatibility-matrix.py --mutation-verify, check-compatibility-pins.py --mutation-verify, check-image-pin-policy.py --mutation-verify -> rc=0 each",
+        "test:SSL_CERT_FILE=/etc/ssl/cert.pem python3 scripts/ci/check-ci-tool-cooling.py --base origin/main -> rc=0; check-ci-tool-cooling-policy.py --mutation-verify -> rc=0 (54 mutations rejected); python3 -m unittest scripts/ci/tests/test_check_ci_tool_cooling.py -> rc=0 (41 tests)",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc=0; check-portal-oss-updates-truth.py -> rc=0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Portal unit suite and typecheck after regenerating oss-versions.generated.json.",
+      "evidence": [
+        "test:pnpm test (portal) -> 240 files, 4207 passed, 1 todo, rc=0",
+        "test:pnpm typecheck (portal) -> rc=0"
+      ]
+    },
+    {
+      "id": "e5b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-15 KST, by the orchestrator: the checksum-verified v4.55.1 arm64 binary (sha 69d0349d...) was installed on master-1 in /home/vagrant/bin and /usr/local/bin (previous files kept as yq.v4.54.3.prev); `bash -lc 'yq --version'` and `sudo yq --version` both report v4.55.1 and an if/then/else expression evaluates correctly. The airgap bundle rebuild and a 01-prerequisites.sh re-run on the node were not done.",
+      "evidence": [
+        "test:live master-1: login shell and sudo yq --version v4.55.1; sha256 of both installed files 69d0349d...",
+        "test:make test on head 12fb79be -> rc 0, 598 PASS / 0 FAIL"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not verified: the airgap bundle rebuild and a 01-prerequisites.sh run on the node (the binary was installed directly with the same checksum). The full make test passed (598/0, e5b)."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Static preparation for mikefarah/yq v4.54.3 -> v4.55.1 is complete: all pins, airgap checksums, VERSIONS.md, portal oss-versions.generated.json, CI lint.yml, cooling exception, and R493 mutation anchors are updated and verified (e4, e5); live cluster trial is pending (e6)."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place node trial (e5b)."
+    }
+  ]
+}

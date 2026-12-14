@@ -19,7 +19,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Scope: portal/package.json + pnpm-lock.yaml (next ^16.5.1, eslint-config-next 16.5.1, (@tanstack/react-query and devtools stay at 5.108.4: see e-cooling)), regenerated THIRD-PARTY-NOTICES.md and oss-versions.generated.json, VERSIONS.md and the two compatibility-matrix mentions. Untouched: portal release tag, container image, gitops portal image pin, next.config.ts, live cluster. next-auth beta.32, react/react-dom 19.3.1 and @auth/core 0.41.3 are already the latest published tags."
+      "summary": "Scope: portal/package.json + pnpm-lock.yaml (next ^16.5.1, eslint-config-next 16.5.1; @tanstack/react-query and devtools stay at 5.108.4, see e-cooling), regenerated THIRD-PARTY-NOTICES.md and oss-versions.generated.json, VERSIONS.md and the two compatibility-matrix mentions. Untouched: portal release tag, container image, gitops portal image pin, next.config.ts, live cluster. next-auth beta.32, react/react-dom 19.3.1 and @auth/core 0.41.3 are already the latest published tags."
     },
     {
       "id": "e2",
@@ -38,7 +38,7 @@
     {
       "id": "e2b",
       "type": "bug_fix",
-      "summary": "Corrected VERSIONS.md (Next.js 16.4.5 -> 16.5.1, NextAuth.js beta.30 -> beta.32 as the lockfile resolves) and the compatibility-matrix VERSIONS.md-only mentions; regenerated oss-versions.generated.json with gen-oss-versions.mjs; bumped next, eslint-config-next and @tanstack/react-query via pnpm."
+      "summary": "Corrected VERSIONS.md (Next.js 16.4.5 -> 16.5.1, NextAuth.js beta.30 -> beta.32 as the lockfile resolves) and the compatibility-matrix VERSIONS.md-only mentions; regenerated oss-versions.generated.json with gen-oss-versions.mjs; bumped next, eslint-config-next via pnpm."
     },
     {
       "id": "e3",

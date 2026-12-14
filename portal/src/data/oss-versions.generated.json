@@ -233,7 +233,7 @@
       "component": "Loki",
       "section": "Observability",
       "version": "3.7.11",
-      "chartVersion": "22.0.1"
+      "chartVersion": "22.1.0"
     },
     {
       "component": "Grafana Alloy (k8s-monitoring)",
@@ -312,6 +312,12 @@
       "section": "Addons",
       "version": "0.9.1",
       "chartVersion": "3.14.0"
+    },
+    {
+      "component": "Chaos Mesh",
+      "section": "Addons",
+      "version": "2.8.9",
+      "chartVersion": "2.8.9"
     },
     {
       "component": "yq",

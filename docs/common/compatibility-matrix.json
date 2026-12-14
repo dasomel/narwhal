@@ -23,7 +23,7 @@
     }
   },
   "pinned": {
-    "kubernetes": "1.35.7",
+    "kubernetes": "1.36.8",
     "cilium": "1.20.5",
     "csi-driver-nfs": "4.13.6",
     "istio": "1.32.1"

@@ -452,9 +452,9 @@ def mutation_verify():
     legacy_text = json.dumps(legacy)
     # Row max 1.31 with a 1.30 pin recommending upgrade-to:1.32: outside the row range.
     narrow = json.loads(json.dumps(legacy))
-    narrow["supportedRows"]["1.35"]["istio"]["max"] = "1.31"
+    narrow["supportedRows"]["1.36"]["istio"]["max"] = "1.31"
     narrow_text = json.dumps(narrow)
-    narrow_markdown = markdown.replace("`v1.29–v1.32`", "`v1.29–v1.31`", 1)
+    narrow_markdown = markdown.replace("`v1.30–v1.32`", "`v1.30–v1.31`", 1)
     if narrow_markdown == markdown:
         raise ValueError("row max narrow mutation changed nothing")
     for label, now, changed, changed_markdown, expected, used_pins in (
@@ -465,8 +465,8 @@ def mutation_verify():
         ("after Istio EOL", "2026-12-17", legacy_text, markdown, "WARN: pinned istio 1.30 passed EOL 2026-12-16", legacy_pins),
         ("supported release without EOL date", None, data_text, markdown, "WARN: istio 1.31 is supported but has no published EOL date", pins),
         ("pinned status unknown", None, data_text, markdown, "WARN: pinned csi-driver-nfs 4.13.6 has status unknown", pins),
-        ("recommendation outside supportedRows range", None, narrow_text, narrow_markdown, "WARN: pinned istio 1.30 recommends upgrade-to:1.32, outside the supportedRows Kubernetes 1.35 range", legacy_pins),
-        ("maintenanceFrom reached while supported", "2026-12-28", data_text, markdown, "WARN: kubernetes 1.35 reached maintenanceFrom 2026-12-28", pins),
+        ("recommendation outside supportedRows range", None, narrow_text, narrow_markdown, "WARN: pinned istio 1.30 recommends upgrade-to:1.32, outside the supportedRows Kubernetes 1.36 range", legacy_pins),
+        ("maintenanceFrom reached while supported", "2027-04-28", data_text, markdown, "WARN: kubernetes 1.36 reached maintenanceFrom 2027-04-28", pins),
         ("stale checkedAt", None, json.dumps(stale), stale_markdown, "WARN: istio checkedAt 2026-01-01", pins),
     ):
         buffer = io.StringIO()

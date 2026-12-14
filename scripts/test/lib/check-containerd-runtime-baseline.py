@@ -71,7 +71,7 @@ FIXTURE_2X = """version = 3
   [plugins.'io.containerd.cri.v1.images']
     snapshotter = 'overlayfs'
     [plugins.'io.containerd.cri.v1.images'.pinned_images]
-      sandbox = 'registry.k8s.io/pause:3.10.1'
+      sandbox = 'registry.k8s.io/pause:3.10.2'
     [plugins.'io.containerd.cri.v1.images'.registry]
       config_path = ''
   [plugins.'io.containerd.cri.v1.runtime']
@@ -344,7 +344,7 @@ def mutation_verify(files):
     case("SystemdCgroup set to false", SCRIPT, "SystemdCgroup = true/'", "SystemdCgroup = false/'", "SystemdCgroup must be true")
     case("cgroupDriver cgroupfs", INIT, "cgroupDriver: systemd", "cgroupDriver: cgroupfs", "cgroupDriver in")
     case("join sets cgroup driver", JOINS[1], "kubeadm join", "kubeadm join --cgroup-driver=systemd", "must not set a cgroup driver")
-    case("PAUSE_IMAGE literal 3.10 (the #976 drift)", SCRIPT, 'PAUSE_IMAGE="registry.k8s.io/pause:3.10.1"', 'PAUSE_IMAGE="registry.k8s.io/pause:3.10"', "differ (full tag)")
+    case("PAUSE_IMAGE literal 3.10 (the #976 drift)", SCRIPT, 'PAUSE_IMAGE="registry.k8s.io/pause:3.10.2"', 'PAUSE_IMAGE="registry.k8s.io/pause:3.10"', "differ (full tag)")
     case("PAUSE_IMAGE assigned twice", SCRIPT, "# D-976-SANDBOX-PATCH", 'PAUSE_IMAGE="registry.k8s.io/pause:3.9"\n# D-976-SANDBOX-PATCH', "exactly once")
     case("sandbox patch 2.x table name wrong (scope)", SCRIPT, 'IMAGES = "[plugins.\'io.containerd.cri.v1.images\'.pinned_images]"',
          'IMAGES = "[plugins.\'io.containerd.cri.v1.images\']"', "sandbox pin patch failed (2.x)")
@@ -355,9 +355,9 @@ def mutation_verify(files):
     case("sandbox patch moved above config default", SCRIPT, r"(?s)(containerd config default \| sudo tee [^\n]*\n)(.*?)(^PYSANDBOX\n)", r"\2\3\1",
          "must come after `containerd config default`", regex=True)
     case("sandbox patch heredoc deleted", SCRIPT, "<<'PYSANDBOX'", "<<'PYOTHER'", "PYSANDBOX must be invoked")
-    case("images.txt pause dropped", IMAGES, "registry.k8s.io/pause:3.10.1\n", "", "must carry exactly one registry.k8s.io/pause pin")
-    case("kubeadm table pause literal 3.10", KUBEADM_TABLE, "registry.k8s.io/pause:3.10.1\n", "registry.k8s.io/pause:3.10\n", f"pause pins differ: {KUBEADM_TABLE}")
-    case("digest table pause differs", DIGESTS, "registry.k8s.io/pause:3.10.1", "registry.k8s.io/pause:3.10.0", "pause pins differ")
+    case("images.txt pause dropped", IMAGES, "registry.k8s.io/pause:3.10.2\n", "", "must carry exactly one registry.k8s.io/pause pin")
+    case("kubeadm table pause literal 3.10", KUBEADM_TABLE, "registry.k8s.io/pause:3.10.2\n", "registry.k8s.io/pause:3.10\n", f"pause pins differ: {KUBEADM_TABLE}")
+    case("digest table pause differs", DIGESTS, "registry.k8s.io/pause:3.10.2", "registry.k8s.io/pause:3.10.0", "pause pins differ")
     case("config_path colon", SCRIPT, 'r\'\\1"/etc/containerd/certs.d"\'', 'r\'\\1"/etc/containerd/certs.d:/etc/docker/certs.d"\'', "config_path must be the single directory")
     case("config_path patch dropped", SCRIPT, "re.sub(\n    r'(?<![\\w])(config_path", "re.sub(\n    r'(?<![\\w])(never_config_path", "config_path must be the single directory")
     case("CONTAINERD_VERSION 1.7 default", SCRIPT, 'CONTAINERD_VERSION:-}"', 'CONTAINERD_VERSION:-1.7.*}"', "default must stay empty")

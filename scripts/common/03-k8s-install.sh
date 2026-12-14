@@ -14,7 +14,7 @@ K8S_VERSION="${K8S_VERSION:-1.35}"
 # different clusters, which makes "clean install works" unfalsifiable; and
 # scripts/airgap/01-generate-image-list.sh parses this same value out of the Vagrantfile
 # to build the offline bundle, so the bundle was assembled for a version nothing runs.
-K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.35.7}"
+K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.36.8}"
 
 echo "=== Kubernetes v${K8S_PATCH_VERSION} Installation ==="
 

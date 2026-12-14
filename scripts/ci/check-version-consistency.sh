@@ -12,9 +12,9 @@ script_pin() {  # $1 = file, $2 = variable name
   grep -E "^${2}=" "$1" | head -1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1
 }
 
-compare() {  # $1 = label, $2 = VERSIONS.md value, $3 = source label, $4 = source value
+compare() {  # $1 = label, $2 = reference value, $3 = source label, $4 = source value, $5 = reference label (default VERSIONS.md)
   echo "[$1]"
-  echo "  VERSIONS.md : ${2:-not found}"
+  echo "  ${5:-VERSIONS.md} : ${2:-not found}"
   echo "  $3 : ${4:-not found}"
   if [ -z "$2" ] || [ -z "$4" ]; then
     echo "  ERROR: version not found (the check must never silently skip)"
@@ -38,6 +38,18 @@ for tool in kubeadm kubelet kubectl; do
   compare "${tool}" "$(versions_md "${tool}")" "Vagrantfile K8S_PATCH_VERSION" \
     "$(grep -E '^K8S_PATCH_VERSION' Vagrantfile | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 done
+# Install-script fallbacks (used when a caller passes no K8S_PATCH_VERSION) must equal the Vagrantfile
+# default; 03-k8s-install.sh runs on the VM and cannot read the Vagrantfile, so a literal stays there (#1056).
+VAGRANT_K8S_PATCH="$(grep -E '^K8S_PATCH_VERSION' Vagrantfile | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+for f in scripts/common/03-k8s-install.sh scripts/cluster/02-init-cluster.sh; do
+  compare "K8S_PATCH_VERSION fallback ${f##*/}" "${VAGRANT_K8S_PATCH}" "${f} fallback" \
+    "$(grep -E '^K8S_PATCH_VERSION="\$\{K8S_PATCH_VERSION:-' "$f" | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')" "Vagrantfile K8S_PATCH_VERSION"
+done
+# The minor must follow the patch (derived), and the Vagrantfile minor must be the patch's minor.
+compare "K8S_VERSION derivation" "yes" "03-k8s-install.sh derives K8S_VERSION from K8S_PATCH_VERSION" \
+  "$(grep -qF 'K8S_VERSION="${K8S_VERSION:-${K8S_PATCH_VERSION%.*}}"' scripts/common/03-k8s-install.sh && echo yes)" "expected"
+compare "Vagrantfile K8S_VERSION minor" "${VAGRANT_K8S_PATCH%.*}" "Vagrantfile K8S_VERSION" \
+  "$(grep -E '^K8S_VERSION' Vagrantfile | grep -oE '[0-9]+\.[0-9]+' | head -1)" "minor of Vagrantfile K8S_PATCH_VERSION"
 compare "Cilium" "$(versions_md Cilium)" "03-cni-install.sh CILIUM_VERSION" \
   "$(script_pin scripts/cluster/03-cni-install.sh CILIUM_VERSION)"
 compare "Cilium CLI" "$(versions_md 'Cilium CLI')" "03-cni-install.sh CILIUM_CLI_VERSION" \

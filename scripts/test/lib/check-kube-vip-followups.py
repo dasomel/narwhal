@@ -9,8 +9,10 @@
    names were silent no-ops whose 30/20/5 values never applied (effective 15/10/2). vip_leaderelection stays.
 3. Row order: manual-chart-sources.tsv data rows, and the leading helm/ run of component-licenses.tsv, are sorted.
 4. The in-place rollout runbook in docs/vagrant/operations.md keeps its "not verified on multi-node" disclaimer.
-5. NOTICE's GPL-2.0 section (every component line, not only the first) names only components that
-   component-licenses.tsv carries with a GPL-2.0 SPDX (FRR stayed listed after its images were removed, #1054).
+5. NOTICE's GPL-2.0 section (to the next line indented 0-2 spaces, blank lines included; names case-folded, SPDX
+   suffixes dropped, any line that is neither a component list nor prose ending in '.' is an error) names only
+   components that component-licenses.tsv carries with a GPL-2.0 SPDX (FRR stayed listed after its images were
+   removed, #1054).
 6. R495 is wired into regression-check-kakao.sh with --mutation-verify.
 --mutation-verify proves each rule fires. Run from the repo root."""
 import re
@@ -32,7 +34,10 @@ FILES = {
     "notice": "NOTICE",
 }
 FRR_REF = re.compile(r"metallb/frr-k8s|frrouting/frr")
-COMPONENT_LINE = re.compile(r"^[a-z0-9._-]+(, [a-z0-9._-]+)*$")
+GPL_HEADER = re.compile(r"^  GPL-2\.0[ \t]*$")
+SECTION_END = re.compile(r"^ {0,2}\S")
+COMPONENT = re.compile(r"^[a-z0-9._-]+$")
+PROSE = re.compile(r"^\S+( \S+)+\.$")
 BAD_ENV = re.compile(r"vip_leaderelect(?!ion\b)\w*")
 
 
@@ -42,6 +47,34 @@ def rows(text):
 
 def sorted_errors(label, keys):
     return [f"{label}: '{b}' sorts before '{a}' but follows it" for a, b in zip(keys, keys[1:]) if b < a]
+
+
+def notice_gpl_components(notice):
+    """Components named in NOTICE's '  GPL-2.0' section. The section runs to the next line indented 0-2 spaces
+    (the next license header or body paragraph); blank lines inside it do not end it. Every non-blank line must be
+    a component line (names split on commas, case folded, '(SPDX)' suffixes dropped) or prose of 2+ words ending in
+    '.'; anything else is an error, so an unparseable line cannot hide a component."""
+    lines = notice.splitlines()
+    start = next((i for i, ln in enumerate(lines) if GPL_HEADER.match(ln)), None)
+    if start is None:
+        return [], ["NOTICE must keep a '  GPL-2.0' section"]
+    names, errs = [], []
+    for ln in lines[start + 1:]:
+        if not ln.strip():
+            continue
+        if SECTION_END.match(ln):
+            break
+        s = ln.strip()
+        if PROSE.match(s):
+            continue
+        parts = [x.strip() for x in re.sub(r"\([^)]*\)", "", s).lower().split(",")]
+        if all(COMPONENT.match(x) for x in parts):
+            names += parts
+        else:
+            errs.append(f"NOTICE GPL-2.0 section has a line that is neither a component list nor prose ending in '.': {s!r}")
+    if not names:
+        errs.append("NOTICE GPL-2.0 section names no component")
+    return names, errs
 
 
 def static_errors(t):
@@ -58,13 +91,8 @@ def static_errors(t):
     for r in rows(t["lic"]):
         c = r.split("\t")
         spdx.setdefault(c[0].rsplit("/", 1)[-1], []).append(c[2])
-    section = re.search(r"^  GPL-2\.0\n((?:    .+\n)+)", t["notice"], re.M)
-    names = []
-    for ln in section.group(1).splitlines() if section else []:
-        if COMPONENT_LINE.match(ln.strip()):
-            names += [n.strip() for n in ln.split(",")]
-    if not names:
-        errs.append("NOTICE must keep a '  GPL-2.0' section with a component line (lowercase, comma separated)")
+    names, section_errs = notice_gpl_components(t["notice"])
+    errs += section_errs
     for name in names:
         if name not in spdx:
             errs.append(f"NOTICE lists GPL-2.0 component '{name}' that {FILES['lic']} does not carry")
@@ -96,9 +124,6 @@ def mutations():
         ("frr-k8s image back in images.txt", "images", "quay.io/metallb/speaker", "quay.io/metallb/frr-k8s:v0.0.27\nquay.io/metallb/speaker"),
         ("frr image back in digests", "digests", "quay.io/metallb/speaker", "quay.io/frrouting/frr:10.4.3\tsha256:00\tx\tx\nquay.io/metallb/speaker"),
         ("frr-k8s license row back", "lic", "quay.io/metallb/speaker", "quay.io/metallb/frr-k8s\tmetallb/frr-k8s\tApache-2.0\t\nquay.io/metallb/speaker"),
-        ("FRR back in NOTICE GPL section", "notice", "    busybox\n", "    busybox, frr\n"),
-        ("FRR on a second NOTICE GPL line", "notice", "    busybox\n", "    busybox\n    frr\n"),
-        ("non-GPL component in NOTICE GPL section", "notice", "    busybox\n", "    busybox, grafana\n"),
         ("frrk8s enabled in GitOps", "app", "enabled: false", "enabled: true"),
         ("frrk8s enabled in bootstrap", "boot", "--set frrk8s.enabled=false", "--set frrk8s.enabled=true"),
         ("no-op env back in init", "init", "    - name: vip_leaderelection\n", "    - name: vip_leaderelectaliveduration\n      value: \"30\"\n    - name: vip_leaderelection\n"),
@@ -108,6 +133,25 @@ def mutations():
         ("licenses helm run unsorted", "lic", "helm/cloudnative-pg@", "helm/zzz@"),
         ("disclaimer dropped", "ops", "검증되지 않았습니다", "검증되었습니다"),
         ("R495 wiring dropped", "reg", "check-kube-vip-followups.py --mutation-verify", "check-kube-vip-followups.py"),
+    ]
+
+
+def notice_mutations():
+    """(name, old, new, expected error substring) over NOTICE; each must be rejected for that reason."""
+    b = "    busybox\n"
+    miss = "does not carry"
+    return [
+        ("FRR back on the GPL line", b, "    busybox, frr\n", miss),
+        ("FRR on a second line", b, b + "    frr\n", miss),
+        ("FRR uppercase on a second line", b, b + "    FRR\n", miss),
+        ("FRR with an SPDX suffix on a second line", b, b + "    frr (GPL-2.0-or-later)\n", miss),
+        ("FRR comma without a space on a second line", b, b + "    busybox,frr\n", miss),
+        ("FRR after a blank line inside the section", b + "    Distribution", b + "\n    frr\n    Distribution", miss),
+        ("tab-indented FRR line", b, b + "\tfrr\n", miss),
+        ("non-GPL component in the GPL section", b, "    busybox, grafana\n", "carries it as"),
+        ("unparseable line cannot hide a component", b, b + "    frr and friends\n", "neither a component list nor prose"),
+        ("GPL section removed", "  GPL-2.0\n" + b, "", "must keep a '  GPL-2.0' section"),
+        ("GPL section emptied", b, "", "names no component"),
     ]
 
 
@@ -125,7 +169,15 @@ def main():
             if not static_errors({**t, key: t[key].replace(old, new, 1)}):
                 print(f"FAIL: mutation not rejected: {name}")
                 return 1
-        print(f"mutations: {len(mutations())} rejected")
+        for name, old, new, reason in notice_mutations():
+            if old not in t["notice"]:
+                print(f"FAIL: mutation anchor missing: {name}")
+                return 1
+            got = static_errors({**t, "notice": t["notice"].replace(old, new, 1)})
+            if not any(reason in e for e in got):
+                print(f"FAIL: mutation not rejected for '{reason}': {name} -> {got}")
+                return 1
+        print(f"mutations: {len(mutations()) + len(notice_mutations())} rejected")
     print("PASS: R495 kube-vip/MetalLB follow-ups (no unused frr image, NOTICE GPL list matches licenses, no no-op vip_leaderelect env, sorted rows, runbook disclaimer)")
     return 0
 

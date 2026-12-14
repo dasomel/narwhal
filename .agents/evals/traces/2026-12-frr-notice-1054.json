@@ -32,16 +32,16 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Removed FRR from those places so notices match the bundle (BusyBox is the only GPL-2.0 component). R495 now parses every component line of NOTICE's GPL-2.0 section, requires each name to exist in component-licenses.tsv and every matching row to carry a GPL-2.0 SPDX, and rejects FRR re-added on the first line, on a second line, and a non-GPL component such as grafana in that section."
+      "summary": "Removed FRR from those places so notices match the bundle (BusyBox is the only GPL-2.0 component). R495 now parses NOTICE's GPL-2.0 section to its end (case-folded, SPDX suffixes dropped, blank lines kept inside), fails on any line that is neither a component list nor prose, requires each name to exist in component-licenses.tsv and every matching row to carry a GPL-2.0 SPDX. Limit: the check pins only the GPL-2.0 section of NOTICE; FRR named elsewhere in NOTICE or in the READMEs is not detected by it."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
       "scope": "Static checks on the workstation; the full make test and any live cluster were not run, and none is needed because no runtime file changed.",
-      "summary": "R495 rejects all 15 mutations including the three NOTICE ones; the lessons-log row parses; the unit suites pass.",
+      "summary": "R495 rejects all 23 mutations including 11 NOTICE ones asserted on their reason; the lessons-log row parses; the unit suites pass.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify -> mutations: 15 rejected, PASS",
+        "test:python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify -> mutations: 23 rejected, PASS",
         "test:python3 -m unittest discover -s scripts/ci/tests -> OK; scripts/airgap/tests -> OK",
         "test:python3 scripts/test/lib/check-sbom-release-gate.py --mutation-verify -> PASS: R459 canonical SBOM/license policy and release/airgap gates wired"
       ]

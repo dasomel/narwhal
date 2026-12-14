@@ -10,6 +10,7 @@ place the repo repeats it (sinks). This check runs scripts/versions/manifest.py 
 P0 reads only: nothing is generated from the manifests (R489/R492 are reserved for P2).
 --mutation-verify proves each rule fires on an in-memory copy. Run from the repo root."""
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -25,8 +26,6 @@ HELM = "versions/helm.yaml"
 PLATFORM = "versions/platform.yaml"
 KUBE = "versions/kubernetes.yaml"
 SH07 = "scripts/airgap/07-save-binaries.sh"
-HELM_PIN = 'HELM_VERSION="${HELM_VERSION:-v4.3.3}"'
-VALKEY_DIGEST = "valkey:9.2.2-alpine@sha256:ae04"
 
 
 def wiring_errors(files):
@@ -49,40 +48,73 @@ def all_errors(manifests, files):
     return vm.run_checks(manifests, files) + wiring_errors(files)
 
 
+def bump(s, delta):
+    """Change the last digit run of s by delta (a.b.3 -> a.b.2)."""
+    m = list(re.finditer(r"\d+", s))[-1]
+    return s[:m.start()] + str(int(m.group()) + delta) + s[m.end():]
+
+
+def stale(s):
+    """A value that differs from s deterministically: decrement the last number, or raise it when it is 0."""
+    return bump(s, -1 if int(re.findall(r"\d+", s)[-1]) > 0 else 1)
+
+
+def flip(s):
+    """s with its last hex character changed (a hash prefix that no longer matches)."""
+    return s[:-1] + "0123456789abcdef"[("0123456789abcdef".index(s[-1]) + 1) % 16]
+
+
 # (name, target, path, old, new, reason). target: "m" manifest text, "f" sink/wiring file text, "d" delete a manifest.
-def mutations():
+# Every anchor/old/new is built from the manifests' current values, so a version bump never touches this file.
+def mutations(manifests):
+    doc = {Path(p).stem: vm.parse(t) for p, t in manifests.items()}
+    hv, hub, cc, cv = (doc[n]["version"] for n in ("helm", "hubble-cli", "cilium-cli", "csi-driver-nfs"))
+    vv, kv = doc["valkey"]["version"], doc["kubernetes"]["version"]
+    amd, arm = (doc["helm"]["files"][0]["sha256"][a] for a in ("amd64", "arm64"))
+    vdig = doc["valkey"]["images"][0]["digest"]
+    kd = doc["platform"]["kubernetes"]["default"]
+    minors = doc["platform"]["kubernetes"]["supportedMinors"]
+    minor = vm.minor_of(kd)
+    imgs = {i["ref"].split("/")[-1].split(":")[0]: i for i in doc["kubernetes"]["minors"][minor]["images"]}
+    etcd_ref, etcd_tag = imgs["etcd"]["ref"], imgs["etcd"]["ref"].rsplit(":", 1)[1]
+    pause_tag = imgs["pause"]["ref"].rsplit(":", 1)[1]
+    etcd_core, etcd_rev = etcd_tag.rsplit("-", 1)
+    helm_pin = 'HELM_VERSION="${HELM_VERSION:-' + hv + '}"'
+    helm_pin_stale = helm_pin.replace(hv, stale(hv))
+    helm_match = "match: '^HELM_VERSION=\"\\$\\{HELM_VERSION:-{version}\\}\"$'"
+    keep = "docker.io/valkey/valkey:" + vv + "\t"
     return [
-        ("helm default in 07-save-binaries only", "f", SH07, HELM_PIN, HELM_PIN.replace("v4.3.3", "v4.3.2"), "stale value 'v4.3.2'"),
-        ("manifest version raised, sinks not", "m", HELM, "version: v4.3.3\n", "version: v4.3.4\n", "expected >= 1"),
-        ("old pin line beside the new one", "f", SH07, HELM_PIN + "\n", HELM_PIN + "\n" + HELM_PIN.replace("v4.3.3", "v4.3.2") + "\n", "stale value 'v4.3.2'"),
-        ("sink line turned into a comment", "f", SH07, HELM_PIN, "# v4.3.3", "expected >= 1"),
-        ("lint.yml HELM_SHA256 one char", "f", ".github/workflows/lint.yml", "HELM_SHA256: 6cdf79e6", "HELM_SHA256: 7cdf79e6", "stale value"),
-        ("hubble-cli default only", "f", "scripts/cluster/03-cni-install.sh", 'HUBBLE_CLI_VERSION:-v1.20.5}"', 'HUBBLE_CLI_VERSION:-v1.20.4}"', "stale value 'v1.20.4'"),
-        ("valkey digest in the portal manifest", "f", "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml", VALKEY_DIGEST, "valkey:9.2.2-alpine@sha256:be04", "stale value"),
-        ("Vagrantfile K8S_PATCH_VERSION", "f", "Vagrantfile", 'K8S_PATCH_VERSION = "1.36.8"', 'K8S_PATCH_VERSION = "1.36.7"', "stale value '1.36.7'"),
-        ("compat matrix pinned csi-driver-nfs", "f", "docs/common/compatibility-matrix.json", '"csi-driver-nfs": "4.13.6"', '"csi-driver-nfs": "4.13.5"', "is '4.13.5'"),
+        ("helm default in 07-save-binaries only", "f", SH07, helm_pin, helm_pin_stale, f"stale value '{stale(hv)}'"),
+        ("manifest version raised, sinks not", "m", HELM, f"version: {hv}\n", f"version: {bump(hv, 1)}\n", "expected >= 1"),
+        ("old pin line beside the new one", "f", SH07, helm_pin + "\n", helm_pin + "\n" + helm_pin_stale + "\n", f"stale value '{stale(hv)}'"),
+        ("sink line turned into a comment", "f", SH07, helm_pin, f"# {hv}", "expected >= 1"),
+        ("lint.yml HELM_SHA256 one char", "f", ".github/workflows/lint.yml", f"HELM_SHA256: {amd[:8]}", f"HELM_SHA256: {flip(amd[:8])}", "stale value"),
+        ("hubble-cli default only", "f", "scripts/cluster/03-cni-install.sh", f'HUBBLE_CLI_VERSION:-{hub}}}"', f'HUBBLE_CLI_VERSION:-{stale(hub)}}}"', f"stale value '{stale(hub)}'"),
+        ("valkey digest in the portal manifest", "f", "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml", f"valkey:{vv}@{vdig[:11]}", f"valkey:{vv}@{flip(vdig[:11])}", "stale value"),
+        ("Vagrantfile K8S_PATCH_VERSION", "f", "Vagrantfile", f'K8S_PATCH_VERSION = "{kv}"', f'K8S_PATCH_VERSION = "{stale(kv)}"', f"stale value '{stale(kv)}'"),
+        ("compat matrix pinned csi-driver-nfs", "f", "docs/common/compatibility-matrix.json", f'"csi-driver-nfs": "{cv}"', f'"csi-driver-nfs": "{stale(cv)}"', f"is '{stale(cv)}'"),
         ("unknown manifest key", "m", HELM, "kind: binary\n", "kind: binary\nsinkz: []\n", "unknown key"),
         ("name differs from file name", "m", HELM, "name: helm\n", "name: helm2\n", "must equal the file name"),
-        ("arm64 sha256 missing", "m", HELM, "      arm64: 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637\n", "", "exactly one value per arch"),
-        ("pending- sha256 placeholder", "m", HELM, "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637", "pending-helm-arm64", "pending-"),
-        ("constant sink pattern", "m", HELM, "match: '^HELM_VERSION=\"\\$\\{HELM_VERSION:-{version}\\}\"$'", "match: '^HELM_VERSION=\"\\$\\{HELM_VERSION:-v4.3.3\\}\"$'", "constant pattern"),
+        ("arm64 sha256 missing", "m", HELM, f"      arm64: {arm}\n", "", "exactly one value per arch"),
+        ("pending- sha256 placeholder", "m", HELM, arm, "pending-helm-arm64", "pending-"),
+        ("constant sink pattern", "m", HELM, helm_match, helm_match.replace("{version}", hv), "constant pattern"),
         ("sink path does not exist", "m", HELM, "path: scripts/airgap/07-save-binaries.sh", "path: scripts/airgap/07-save-binaries-gone.sh", "does not exist"),
         ("R488 wiring removed", "f", REG, "python3 scripts/test/lib/check-version-manifest.py --mutation-verify", ":", "R488 in"),
         ("duplicate YAML key", "m", HELM, "kind: binary\n", "kind: binary\nkind: binary\n", "duplicate key"),
         ("unknown placeholder", "m", HELM, "{version_nov}", "{version_nv}", "does not resolve"),
         ("sink pattern not anchored", "m", HELM, "match: '^HELM_VERSION=", "match: 'HELM_VERSION=", "anchored"),
-        ("second valkey row with another tag", "f", "scripts/airgap/lib/image-digests.tsv", "docker.io/valkey/valkey:9.2.2-alpine\t",
-         "docker.io/valkey/valkey:9.2.1-alpine\tsha256:" + "0" * 64 + "\t2026-12-01T00:00:00Z\tmanifest-pin\ndocker.io/valkey/valkey:9.2.2-alpine\t", "stale value"),
+        ("second valkey row with another tag", "f", "scripts/airgap/lib/image-digests.tsv", keep,
+         "docker.io/valkey/valkey:" + stale(vv) + "\tsha256:" + "0" * 64 + "\t2026-12-01T00:00:00Z\tmanifest-pin\n" + keep, "stale value"),
         ("risk policy lacks versions/**", "f", RISK, '"pattern": "versions/**"', '"pattern": "version/**"', "high risk"),
-        ("cilium-cli VERSIONS.md only", "f", "VERSIONS.md", "| Cilium CLI | v0.20.3 |", "| Cilium CLI | v0.20.4 |", "expected >= 1"),
-        ("csi-driver-nfs manual chart source only", "f", "scripts/airgap/lib/manual-chart-sources.tsv", "charts\t4.13.6", "charts\t4.13.5", "stale value '4.13.5'"),
-        ("kubernetes minors key unquoted", "m", KUBE, '  "1.36":', "  1.36:", "quoted"),
-        ("kubeadm-images.tsv etcd row drift", "f", "scripts/airgap/lib/kubeadm-images.tsv", "1.36\tregistry.k8s.io/etcd:3.6.8-0", "1.36\tregistry.k8s.io/etcd:3.6.9-0", "rows"),
-        ("kubeadm digest line drift", "f", "scripts/airgap/lib/kubeadm-images.tsv", "pause:3.10.2=sha256:f548e0e8", "pause:3.10.2=sha256:f548e0e9", "digest line lacks"),
-        ("default minor patch != version", "m", KUBE, "patch: v1.36.8", "patch: v1.36.7", "for the default minor"),
-        ("platform supportedMinors lacks 1.37", "m", PLATFORM, '["1.35", "1.36", "1.37"]', '["1.35", "1.36"]', "supportedMinors"),
+        ("cilium-cli VERSIONS.md only", "f", "VERSIONS.md", f"| Cilium CLI | {cc} |", f"| Cilium CLI | {stale(cc)} |", "expected >= 1"),
+        ("csi-driver-nfs manual chart source only", "f", "scripts/airgap/lib/manual-chart-sources.tsv", f"charts\t{cv}", f"charts\t{stale(cv)}", f"stale value '{stale(cv)}'"),
+        ("kubernetes minors key unquoted", "m", KUBE, f'  "{minor}":', f"  {minor}:", "quoted"),
+        ("kubeadm-images.tsv etcd row drift", "f", "scripts/airgap/lib/kubeadm-images.tsv", f"{minor}\t{etcd_ref}", f"{minor}\tregistry.k8s.io/etcd:{bump(etcd_core, 1)}-{etcd_rev}", "rows"),
+        ("kubeadm digest line drift", "f", "scripts/airgap/lib/kubeadm-images.tsv", f"pause:{pause_tag}={imgs['pause']['digest'][:15]}", f"pause:{pause_tag}={flip(imgs['pause']['digest'][:15])}", "digest line lacks"),
+        ("default minor patch != version", "m", KUBE, f"patch: {doc['kubernetes']['minors'][minor]['patch']}", f"patch: {stale(doc['kubernetes']['minors'][minor]['patch'])}", "for the default minor"),
+        (f"platform supportedMinors lacks {minors[-1]}", "m", PLATFORM, "[" + ", ".join(f'"{m}"' for m in minors) + "]", "[" + ", ".join(f'"{m}"' for m in minors[:-1]) + "]", "supportedMinors"),
         ("valkey manifest deleted", "d", "versions/valkey.yaml", "", "", "versions/valkey.yaml is missing"),
-        ("platform default != kubernetes.yaml", "m", PLATFORM, 'default: "1.36.8"', 'default: "1.36.7"', "!= versions/kubernetes.yaml"),
+        ("platform default != kubernetes.yaml", "m", PLATFORM, f'default: "{kd}"', f'default: "{stale(kd)}"', "!= versions/kubernetes.yaml"),
         ("docs page unlinked from AGENTS.md", "f", "AGENTS.md", "docs/common/version-manifest.md", "docs/common/version-manifests.md", "AGENTS.md must link"),
     ]
 
@@ -96,7 +128,7 @@ def main():
         print("\n".join(f"ERROR: {e}" for e in errs))
         return 1
     if "--mutation-verify" in sys.argv:
-        muts = mutations()
+        muts = mutations(manifests)
         for name, target, path, old, new, reason in muts:
             texts = manifests if target in ("m", "d") else files
             if old not in texts.get(path, ""):

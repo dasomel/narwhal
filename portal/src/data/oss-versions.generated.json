@@ -314,6 +314,12 @@
       "chartVersion": "3.14.0"
     },
     {
+      "component": "yq",
+      "section": "Utilities",
+      "version": "4.54.3",
+      "chartVersion": null
+    },
+    {
       "component": "Vagrant",
       "section": "Base Infrastructure",
       "version": "2.4",

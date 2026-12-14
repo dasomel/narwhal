@@ -3879,6 +3879,10 @@ PYEOF'
   # R491 (D-vparquet2, D-ballast): Tempo 3.2.2/3.1.2 values migration (no 2.x keys, GOMEMLIMIT below the limit, OTLP/HTTP off) with GitOps/bootstrap/images/digests/VERSIONS parity, the upgrade runbook and the R490 wiring.
   check R491 "Tempo 3.x values migration: chart 3.2.2 / tag 3.1.2 identical in tempo.yaml, 08-2, images.txt, image-digests.tsv and VERSIONS.md; memBallastSizeMbs/ingester/compactor gone; GOMEMLIMIT < limit; OTLP/HTTP disabled; upgrade runbook and R490 wired; offline helm render when the chart exists; 16 mutations rejected" \
     python3 scripts/test/lib/check-tempo-3-values.py --mutation-verify
+
+  # R493 (D-YQ-NODE-MIN, #1035): the yq the nodes install must parse the yq syntax the node-side scripts use. csi-nfs-postrender.sh uses `if ... then ... else ... end`, which yq < v4.54.1 rejects, so csi-driver-nfs install/upgrade failed on nodes.
+  check R493 "Node yq pin (D-YQ-NODE-MIN): YQ_VERSION in 01-prerequisites/07-save-binaries/refresh-binary-checksums, both binary-checksums.tsv rows and the VERSIONS.md row agree and are >= v4.54.1 while node-side yq expressions use if/then; the real csi-nfs post-renderer runs rc=0 with a yq of exactly the pinned version when one is available (YQ_BIN or .review/bin/yq-<ver>); the install block of 01-prerequisites.sh stub-run under /bin/bash (missing, old, exact, v4.54.30, non-mikefarah, shadowed, bundle still old; hermetic PATH); 15 mutations rejected" \
+    python3 scripts/test/lib/check-node-yq-pin.py --mutation-verify
 }
 
 #=========================================

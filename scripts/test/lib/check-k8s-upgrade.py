@@ -23,6 +23,7 @@ DOC_RUNBOOK = "docs/common/k8s-upgrade.md"
 DOC_OPS = "docs/vagrant/operations.md"
 DOC_ORCH = "docs/common/upgrade-orchestration.md"
 MATRIX = "docs/common/compatibility-matrix.json"
+KUBEADM_IMAGES = "scripts/airgap/lib/kubeadm-images.tsv"
 REG = "scripts/test/regression-check-kakao.sh"
 
 DECISION_IDS = (
@@ -66,7 +67,7 @@ def load_helper(helper_path: Path | None = None):
 
 
 def load_texts(root: Path) -> dict[str, str]:
-    keys = (ENTRY, LIB, VERIFY, NODE, HELPER, STATE_HELPER, DOC_RUNBOOK, DOC_OPS, DOC_ORCH, MATRIX, REG)
+    keys = (ENTRY, LIB, VERIFY, NODE, HELPER, STATE_HELPER, DOC_RUNBOOK, DOC_OPS, DOC_ORCH, MATRIX, KUBEADM_IMAGES, REG)
     return {k: (root / k).read_text(encoding="utf-8") for k in keys}
 
 
@@ -160,6 +161,12 @@ def check_static(texts: dict[str, str]) -> list[str]:
     for vneedle in ("post_server_version", "post_kubelet_skew", "ttlSecondsAfterFinished", "--cascade=background", "state clear"):
         if vneedle not in verify:
             errs.append(f"{VERIFY}: missing {vneedle!r}")
+
+    # Live 2026-12-14 fixes: stale-checkpoint report, topology pass-through, bounded mirror-pod poll
+    if "check-backup-dir)" not in node or "check-backup-dir" not in entry or "looks stale" not in entry:
+        errs.append(f"{NODE}/{ENTRY}: refuse_unfinished_run must probe the recorded checkpoint (check-backup-dir) and report a stale entry")
+    if "NARWHAL_TOPOLOGY" not in verify or "MIRROR_PODS_MAX_ATTEMPTS" not in verify:
+        errs.append(f"{VERIFY}: post_verify_cluster must pass the measured topology and post_apiserver_mirror_pods must poll (bounded)")
 
     # PID-change gate before /readyz
     m_wait = re.search(r"wait_apiserver_restart\(\) \{.*?\n\}", node, re.S)
@@ -281,6 +288,16 @@ def check_static(texts: dict[str, str]) -> list[str]:
     if "scripts/ops/upgrade-k8s.sh" not in orch or "k8s-upgrade.md" not in orch:
         errs.append(f"{DOC_ORCH}: missing Wave 0 pointer to scripts/ops/upgrade-k8s.sh and k8s-upgrade.md")
 
+    # Prepared 1.35 -> 1.36 target (static readiness): matrix row, kubeadm image rows, per-minor APT path.
+    if '"1.36": {' not in texts[MATRIX].split('"supportPolicy"')[0]:
+        errs.append(f"{MATRIX}: supportedRows has no 1.36 row (upgrade-k8s.sh would refuse v1.36.x)")
+    img_rows = {ln.split("\t")[1].rsplit("/", 1)[-1].split(":")[0] for ln in texts[KUBEADM_IMAGES].splitlines() if ln.startswith("1.36\t")}
+    for need in ("pause", "etcd", "coredns"):
+        if need not in img_rows:
+            errs.append(f"{KUBEADM_IMAGES}: no 1.36 {need} row (image_availability gate would fail for v1.36.x)")
+    if "core:/stable:/v${target_minor}/deb/Release.key" not in node:
+        errs.append(f"{NODE}: APT repo path is not derived from the target minor")
+
     # Regression registrations (non-comment executable lines only)
     reg_active = "\n".join(ln for ln in reg.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
     if "check R471 " not in reg_active or "check-k8s-upgrade.py --mutation-verify" not in reg_active:
@@ -312,8 +329,10 @@ def check_pure_logic(mod=None) -> list[str]:
     # 2. Compatibility matrix (real file + custom)
     if mod.check_compat_matrix(ROOT / MATRIX, "v1.35.8")["result"] != "PASS":
         errs.append("compat_matrix should PASS v1.35.8 against repo matrix")
-    if mod.check_compat_matrix(ROOT / MATRIX, "v1.36.0")["result"] != "FAIL":
-        errs.append("compat_matrix should FAIL v1.36.0 (not in supportedRows)")
+    if mod.check_compat_matrix(ROOT / MATRIX, "v1.36.8")["result"] != "PASS":
+        errs.append("compat_matrix should PASS v1.36.8 against repo matrix")
+    if mod.check_compat_matrix(ROOT / MATRIX, "v1.37.0")["result"] != "FAIL":
+        errs.append("compat_matrix should FAIL v1.37.0 (not in supportedRows)")
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td)
@@ -471,6 +490,13 @@ def check_pure_logic(mod=None) -> list[str]:
         )
         if mod.check_oidc_cluster_config(cc3)["result"] != "PASS":
             errs.append("oidc_config v1beta3 valid sample should PASS")
+        if mod.check_oidc_cluster_config(cc3, "v1.36.8")["result"] != "PASS":
+            errs.append("oidc_config v1beta3 should PASS on v1.36.8")
+        cc3_137 = mod.check_oidc_cluster_config(cc3, "v1.37.0")
+        if cc3_137["result"] != "FAIL" or "v1beta3" not in cc3_137["reason"]:
+            errs.append(f"oidc_config v1beta3 must FAIL for v1.37.0+, got: {cc3_137}")
+        if mod.check_oidc_cluster_config(cc4, "v1.37.0")["result"] != "PASS":
+            errs.append("oidc_config v1beta4 should PASS on v1.37.0")
 
         cc_miss = p / "cc-miss.yaml"
         cc_miss.write_text(cc4.read_text(encoding="utf-8").replace("oidc-groups-claim", "other-flag"), encoding="utf-8")
@@ -606,6 +632,7 @@ BEHAVIOR_MUTATIONS = [
     ("cooling threshold weakened", HELPER, "COOLING_DAYS = 7", "COOLING_DAYS = 1"),
     ("deprecated_apis skips metric check", HELPER, "if rem is not None and rem <= tgt_mm:", "if False:"),
     ("oidc_config accepts missing oidc key", HELPER, "if set(oidc_keys) != set(OIDC_ALL_KEYS):", "if False:"),
+    ("oidc_config accepts removed v1beta3 on v1.37+", HELPER, "and tgt_ver >= (1, 37, 0)", "and False"),
     ("hardening_persistence ignores unpersisted flag", HELPER, "if not in_cc and not in_patch:", "if False:"),
     ("kube_bench_compare ignores regression", HELPER, "if regressions or after_fail_cnt > before_fail_cnt:", "if False:"),
     ("report ConfigMap name changed", STATE_HELPER, '"name": "narwhal-k8s-upgrade-report"', '"name": "other-cm"'),
@@ -690,6 +717,9 @@ STATIC_MUTATIONS = [
     ("operations.md drops OIDC rationale", DOC_OPS, "D-KUBEADM-CONFIG-OIDC", "D-OTHER"),
     ("upgrade-orchestration Wave 0 pointer removed", DOC_ORCH, "scripts/ops/upgrade-k8s.sh", "manual-k8s"),
     ("R471b registration removed", REG, "check R471b ", "# check R471b "),
+    ("1.36 matrix row removed", MATRIX, '    "1.36": {\n      "cilium"', '    "1.35x": {\n      "cilium"'),
+    ("1.36 kubeadm etcd row removed", KUBEADM_IMAGES, "1.36\tregistry.k8s.io/etcd:", "1.35\tregistry.k8s.io/etcd:"),
+    ("APT path no longer per target minor", NODE, "core:/stable:/v${target_minor}/deb/Release.key", "core:/stable:/v1.35/deb/Release.key"),
 ]
 
 

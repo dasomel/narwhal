@@ -94,6 +94,11 @@
   kubectl get crd downloadrequests.velero.io -o jsonpath='{.spec.versions[0].schema.openAPIV3Schema.properties.status.properties.phase.enum}'
   ```
 
+- **Velero 1.19 최소 권한 RBAC 보완 (`D-VELERO-RBAC-119`, #1040)**:
+  - `nodes` `get,list` (`ClusterRole/velero-server`): Velero v1.19.0 `pkg/cmd/server/server.go:508,516`(`WithLinuxNode`/`WithWindowsNode` → `pkg/util/kube/node.go:69` uncached `crClient.List`)와 `HasNodeWithOS`(`node.go:112`)가 `nodes` `list`를, `GetNodeOS`(`node.go:95`)가 `nodes` `get`을 호출한다. `list`가 없으면 `velero-server`가 `Failed to list nodes, cannot decide existence of nodes of OS linux` 경고를 남긴다. 사유: 노드 OS 판별 오류 제거. 비용: 클러스터 전체 `nodes` 읽기(`get,list`; `watch` 및 쓰기 verb 제외). 탈출구: `scripts/ops/gen-velero-rbac.py`의 `EXTRA_CLUSTER_RULES`를 `["get"]`으로 되돌리고 `gitops/resources/velero-server-rbac.yaml`을 재생성한다.
+  - `configmaps` `deletecollection` (`Role/velero-dataupload-configmaps`, `storage` 네임스페이스): Velero v1.19.0 `pkg/restore/restore.go:932-945`가 복원 종료 후 `ctx.restore.Namespace`(`storage`)에서 `kbClient.DeleteAllOf`로 `DataUploadResult` ConfigMap을 일괄 삭제한다. Kubernetes RBAC는 `deletecollection`에 `resourceNames`나 라벨 셀렉터 제약을 지원하지 않으므로, `ClusterRole/velero-server`에 두지 않고 `storage` 네임스페이스 `Role`/`RoleBinding`으로만 한정한다. 사유: 복원 후 `deletecollection` 권한 거부 로그 제거. 비용: `storage` 네임스페이스 내 ConfigMap 일괄 삭제 허용(단건 `delete`는 기존부터 보유). 탈출구: `scripts/ops/gen-velero-rbac.py`에서 `velero-dataupload-configmaps`를 제거하고 `velero-server-rbac.yaml`을 재생성한다.
+  - **수동 전체 네임스페이스 백업 `PartiallyFailed` (#1040)**: `ClusterRole/velero-server`는 `scripts/ops/velero-rbac-api-resources.snapshot.txt`의 162개 READ 인벤토리만 허용하므로, `--include-resources` 없이 실행하는 수동 전체 백업은 인벤토리 밖의 CRD(`chaos-mesh.org`, `aquasecurity.github.io`, `configuration.konghq.com`) 목록 조회 거부로 `PartiallyFailed`(84건 오류)가 된다. 모든 예약 백업(`daily-*`)은 `includedResources: *velero_included`(D2)를 사용하므로 영향이 없으며, 수동 백업은 `--from-schedule` 또는 `--include-resources`를 지정한다.
+
 ## 5. RPO/RTO 산정 및 오프라인 증거
 
 - **RPO 실측:** 장애 기준 시각에서 복구본에 검증된 최신 데이터 시각을 뺀 값. Velero는 마지막 `Completed` 백업 시각을 하한 정보로 기록하되 실제 데이터 손실량을 대체하지 않는다. CNPG는 복구 완료 후 DB가 가진 검증 가능한 트랜잭션 시각/업무 기준점을 기록한다.

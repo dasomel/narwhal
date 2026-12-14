@@ -22,9 +22,9 @@
 
 | 계층 / 컴포넌트 | 현재 선언 pin | Direct source / 비고 | 상태 |
 |---|---|---|---|
-| Kubernetes | `v1.35.7`; kubeadm/kubelet/kubectl도 `K8S_PATCH_VERSION`(`v1.35.7`)으로 설치됨 (`VERSIONS.md`의 kubeadm/kubelet/kubectl 행도 v1.35.7로 정정되었고 `check-version-consistency.sh`가 함께 검사한다) | `Vagrantfile`의 `K8S_PATCH_VERSION`, `scripts/common/03-k8s-install.sh`, `scripts/cluster/02-init-cluster.sh`. control plane과 node 도구 patch가 서로 다르게 선언됨 | pinned; skew 별도 gate 필요 |
+| Kubernetes | `v1.36.8`; kubeadm/kubelet/kubectl도 `K8S_PATCH_VERSION`(`v1.36.8`)으로 설치됨 (`VERSIONS.md`의 kubeadm/kubelet/kubectl 행도 v1.36.8로 정정되었고 `check-version-consistency.sh`가 함께 검사한다) | `Vagrantfile`의 `K8S_PATCH_VERSION`, `scripts/common/03-k8s-install.sh`, `scripts/cluster/02-init-cluster.sh`. control plane과 node 도구 patch가 서로 다르게 선언됨 | pinned; skew 별도 gate 필요 |
 | OS | Ubuntu `26.04 LTS`; Vagrant box `v0.3.1` (vmware_desktop arm64, GitHub Pages catalog) | `Vagrantfile`의 box 및 `box_version` pin; Kakao 노드 OS가 이 값과 같다는 보장은 없음. 지원 OS는 Ubuntu `24.04`/`26.04`뿐이며 `scripts/common/lib.sh`의 `require_supported_os`(D-959-OS-GUARD, R462)가 노드 apt 스크립트 5개(Vagrant)와 Kakao ssh 사전점검(`scripts/cloud/lib-ssh.sh`)에서 노드를 바꾸기 전에 그 밖의 OS를 거부한다. 다른 Ubuntu 릴리스를 일부러 시험하려면 운영자 호스트에서 `NARWHAL_ALLOW_UNSUPPORTED_OS=1`을 export(노드로 전달, 경고 출력, 미지원). Rocky/RHEL 지원은 범위 밖(#299) | pinned (Vagrant) |
-| containerd | Ubuntu 24.04/26.04 모두 distro default `2.x` (1.7 계열 pin 없음) | `scripts/common/02-containerd.sh`는 `CONTAINERD_VERSION` 미설정 시 저장소 기본값을 설치하고 실제 설치 버전을 출력. 고정 patch가 아님 | unpinned runtime version |
+| containerd | Ubuntu 24.04/26.04 모두 distro default `2.x` (1.7 계열 pin 없음) | `scripts/common/02-containerd.sh`는 `CONTAINERD_VERSION` 미설정 시 저장소 기본값을 설치하고 실제 설치 버전을 출력. Ubuntu 26.04(Resolute) apt archive(amd64/arm64, 2026-12-14 확인)는 `2.2.2-0ubuntu1.2`를 제공하며 2.4 패키지는 없음; 2.2.2는 `config.toml` `version = 3` 사용. 고정 patch가 아님 | unpinned runtime version |
 | CNI | Cilium `v1.20.5`; CLI `v0.20.3`; Hubble `v1.20.5` | `scripts/cluster/03-cni-install.sh`; `CNI_PLUGIN`은 기본 `cilium`, 스크립트에는 Calico 대체 pin도 존재 | pinned (기본 경로) |
 | APISIX / ingress | APISIX app `3.15.0`, chart `2.13.0`; Ingress Controller `1.8.0` | GitOps `apisix.yaml`, ingress controller 세부는 `VERSIONS.md` 및 관련 manifests | pinned; controller 2.x는 major break 사유로 frozen |
 | Istio ambient | Istio, `istio-cni`, `ztunnel` `v1.32.1` | `gitops/charts/narwhal-apps/templates/istiod.yaml`, `gitops/charts/narwhal-apps/templates/istio-cni.yaml`, `gitops/charts/narwhal-apps/templates/ztunnel.yaml`; 순서: istiod → istio-cni → ztunnel | pinned |
@@ -46,13 +46,14 @@
 
 | Kubernetes minor | Cilium | csi-driver-nfs | Istio |
 |---|---|---|---|
+| `v1.36` | `v1.20+` | `v4.13+` | `v1.30–v1.32` |
 | `v1.35` | `v1.19+` | `v4.13+` | `v1.29–v1.32` |
 | `v1.34` | `v1.17+` | `v4.11+` | `v1.28–v1.30` |
 | `v1.33` | `v1.16+` | `v4.10+` | `v1.27–v1.29` |
 
-이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. 1.35 row의 최소 버전 형식은 실제 pin `Cilium 1.20.5`, CSI `4.13.6`, Istio `1.32.1`과 일치하지만, 이를 조합 통합시험 증거로 승격하지 않는다. upstream은 Cilium 1.20을 Kubernetes 1.33-1.36에서 시험한 것으로 게시하며(<https://docs.cilium.io/en/stable/network/kubernetes/compatibility/>, 2026-12-13 확인), Kubernetes 1.37은 목록에 없으므로 Cilium 1.20 + Kubernetes 1.37 조합은 지원이 아니라 **untested**다.
+이 표는 runtime 결과, release별 지원 기간, 다른 component의 호환성을 담지 않는다. `v1.35`와 `v1.36`의 최소 버전 행은 현재 pin(`Cilium 1.20.5`, CSI `4.13.6`, Istio `1.32.1`)과 일치하지만 Narwhal 통합 시험 증거로 승격하지 않는다. `v1.36`은 upstream 호환 표(`Cilium 1.20`은 `1.33-1.36` 시험, <https://docs.cilium.io/en/stable/network/kubernetes/compatibility/>; `Istio 1.30-1.32`는 `1.36` 포함; `csi-driver-nfs 4.13+`는 `1.21+` GA) 근거로 선언적 호환만 기록하며 live cluster 기준 **untested**다. Kubernetes `1.37`은 Cilium `1.20` 목록에 없으므로 `supportedRows`에 넣지 않으며 Cilium `1.20` + Kubernetes `1.37` 조합은 지원이 아니라 **untested**다.
 
-Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을 기준으로 해야 한다. 저장소에서 확인되는 사실은 `scripts/common/03-k8s-install.sh`가 kubeadm·kubelet·kubectl을 모두 `K8S_PATCH_VERSION`(`1.35.7`)으로 설치하고 `scripts/cluster/02-init-cluster.sh`도 `v1.35.7`을 기록한다는 것이며, 따라서 설치 pin 사이 skew는 0이다. `VERSIONS.md`의 세 행은 과거 `1.35.5`로 드리프트했으나 정정되었고 `check-version-consistency.sh`가 같은 pin과 비교한다. **PROPOSED:** 사전 검사기는 control-plane, kubeadm, kubelet, kubectl의 minor/patch 관계를 지원 upstream skew 규칙과 비교하고, 정책 근거 버전이 없거나 차이가 허용 범위를 벗어나면 `BLOCKED`로 종료한다. 이 문서는 upstream 허용 범위를 자체적으로 재정의하지 않는다.
+Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을 기준으로 해야 한다. 저장소에서 확인되는 사실은 `scripts/common/03-k8s-install.sh`가 kubeadm·kubelet·kubectl을 모두 `K8S_PATCH_VERSION`(`1.36.8`)으로 설치하고 `scripts/cluster/02-init-cluster.sh`도 `v1.36.8`을 기록한다는 것이며, 따라서 설치 pin 사이 skew는 0이다. `VERSIONS.md`의 세 행은 과거 `1.35.5`로 드리프트했으나 정정되었고 `check-version-consistency.sh`가 같은 pin과 비교한다. **PROPOSED:** 사전 검사기는 control-plane, kubeadm, kubelet, kubectl의 minor/patch 관계를 지원 upstream skew 규칙과 비교하고, 정책 근거 버전이 없거나 차이가 허용 범위를 벗어나면 `BLOCKED`로 종료한다. 이 문서는 upstream 허용 범위를 자체적으로 재정의하지 않는다.
 
 ## 지원 정책과 upgrade 순서
 
@@ -96,7 +97,7 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 
 - 대상 컴포넌트는 `kubernetes`, `cilium`, `csi-driver-nfs`, `istio`이고, 각 pin의 minor와 `supportedRows`가 가리키는 minor를 포함한다.
 - `eol`은 출처가 날짜를 게시한 경우만 채운다. 미게시는 `null`(표에서는 `unknown`)이다. 선택 필드 `maintenanceFrom`은 upstream의 maintenance 시작일, `reason`은 EOL 전에 `unsupported`로 둔 사유다.
-- `recommendation`은 `stay`, `upgrade-to:<minor>`(같은 컴포넌트에서 자기보다 높은 minor이고 supported/maintenance여야 함), `no-upstream-policy` 중 하나다. `deprecated`는 네 upstream 모두 해당 개념을 게시하지 않아 현재 데이터에서 쓰지 않지만 enum에는 남겨 둔다. Kubernetes 1.36은 pin이 아니라 pin(1.35)의 다음 minor로, 1.35의 `stay`/업그레이드 후보 근거로 넣었다(2026-12-08 기준 upstream 최신 minor는 1.37이며 정책 범위 밖이라 기록하지 않는다).
+- `recommendation`은 `stay`, `upgrade-to:<minor>`(같은 컴포넌트에서 자기보다 높은 minor이고 supported/maintenance여야 함), `no-upstream-policy` 중 하나다. `deprecated`는 네 upstream 모두 해당 개념을 게시하지 않아 현재 데이터에서 쓰지 않지만 enum에는 남겨 둔다. Kubernetes 1.36은 준비된 업그레이드 목표(`v1.36.8`, maintenance 2027-04-28, EOL 2027-06-28)로 `supportedRows`에 선언했고, Kubernetes 1.37(`v1.37.4`, maintenance 2027-08-28, EOL 2027-10-28)은 수명주기 추적용으로 `supportPolicy`에 기록하되 Cilium 1.20이 1.37 미시험이므로 `supportedRows`에서는 제외한다.
 - 1.33/1.34는 이미 EOL이지만 #47 분석기(R467)의 입력이 바뀌지 않도록 `supportedRows`에서 빼지 않고 `unsupported`로만 표기한다. 선언 행 표는 호환 범위이고 지원 상태는 아래 표가 담당한다.
 - 검증기 FAIL: pin의 minor가 정책에 없거나 `unsupported`, `source`/`checkedAt` 누락, `eol`이 `asOf` 이하인데 `supported`/`maintenance`/`deprecated`, `asOf` 이후 EOL인데 사유 없는 `unsupported`, `supportedRows`의 Kubernetes minor와 각 컴포넌트의 min/max 경계 minor가 정책에 없음(범위 안쪽 minor는 upstream minor 목록이 없어 강제하지 않는다), 컴포넌트 pin이 해당 Kubernetes 행의 범위 밖, 아래 표와 JSON 불일치, 정책에 없거나 supported/maintenance가 아니거나 자기보다 높지 않은(같은 minor 포함) `upgrade-to` 대상. WARN(rc 0): pin의 EOL이 `--now`(기본 `asOf`)로부터 30일 이내(EOL 이후 포함), `checkedAt`이 `asOf`보다 90일 넘게 오래됨, 지원 상태인데 `eol`이 null, pin의 status가 `unknown`, `maintenanceFrom` 이후인데 status가 `supported`, pin의 `upgrade-to` 대상이 현재 Kubernetes 행의 `supportedRows` 범위 밖. EOL이 이미 지난 pin은 "passed EOL"로 구분해 표시한다.
 
@@ -110,6 +111,7 @@ Kubernetes skew 판정은 각 upgrade 대상 버전의 upstream 공식 정책을
 | `kubernetes` | `1.34` | `unsupported` | 2026-10-27 | `upgrade-to:1.35` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
 | `kubernetes` | `1.35` | `supported` | 2027-02-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
 | `kubernetes` | `1.36` | `supported` | 2027-06-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
+| `kubernetes` | `1.37` | `supported` | 2027-10-28 | `stay` | 2026-12-08 | `https://kubernetes.io/releases/patch-releases/` |
 | `istio` | `1.27` | `unsupported` | 2026-04-07 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
 | `istio` | `1.28` | `unsupported` | 2026-07-01 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
 | `istio` | `1.29` | `unsupported` | 2026-10-15 | `upgrade-to:1.32` | 2026-12-08 | `https://istio.io/latest/docs/releases/supported-releases/` |
@@ -144,3 +146,31 @@ Istio pin은 2026-12-13에 `1.32.1`로 올라갔다(`supportedRows`의 Kubernete
 - 위 네 컴포넌트 밖의 EOL/EOS inventory와 정기 갱신 근거. `checkedAt`이 90일을 넘기면 WARN만 낸다.
 - air-gap bundle, upgrade prerequisite gate, impact analyzer 및 compatibility 회귀 결과 간 자동 연결. 분석기는 아직 `supportPolicy`를 읽지 않는다.
 - 멀티 아키텍처 조합별 live integration 증거. 기존 문서의 bundle completeness 및 static check 결과는 이를 대신하지 않는다.
+
+## 컴포넌트별 Kubernetes 1.36 / 1.37 지원 인벤토리
+
+Narwhal 고정 컴포넌트의 upstream Kubernetes 호환성을 `2026-12-14`에 확인한 결과다. **untested는 untested로 유지한다**: upstream 표시는 `v1.36.8` 또는 `v1.37.4` 실클러스터 검증을 대신하지 않는다. 2026-12-14 갱신: 로컬 single-node 클러스터 `vagrant-narwhal`을 `scripts/ops/upgrade-k8s.sh`로 `v1.35.7`에서 `v1.36.8`로 실제 업그레이드했고, 이후 Argo CD 앱 62/62가 `Synced`/`Healthy`, 비정상 Pod 0, `readyz` ok, `test-sso.sh` 143 PASS / 0 FAIL / 1 WARN이었다. 아래 표의 `single-node live-ok`는 정확히 이 single-node 토폴로지의 플랫폼 전체 실행 결과이며, 컴포넌트별 적합성 시험이나 HA·멀티아키·`v1.37.4`의 근거가 아니다(`v1.37.4`는 계속 `untested`).
+
+| 컴포넌트 | 저장소 Pin | Upstream K8s 지원 | Narwhal 상태 (1.36 / 1.37) | 출처 URL (2026-12-14 확인) |
+|---|---|---|---|---|
+| Cilium | `v1.20.5` | `1.33–1.36` 시험, `1.37` 미기재 | single-node live-ok / untested | `https://docs.cilium.io/en/stable/network/kubernetes/compatibility/` |
+| Istio | `v1.32.1` | `1.33–1.37` 시험 | single-node live-ok / untested | `https://istio.io/latest/docs/releases/supported-releases/` |
+| cert-manager | `v1.21.3` | `1.33–1.36` 지원, `1.37` 미기재 | single-node live-ok / untested | `https://cert-manager.io/docs/releases/` |
+| Argo CD | `v3.6.6` | `1.34–1.37` 시험 | single-node live-ok / untested | `https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/` |
+| Kyverno | `v1.20.0` (chart `3.10.0`) | `1.34–1.37` 시험 | single-node live-ok / untested | `https://kyverno.io/docs/installation/releases/` |
+| CloudNative-PG | `v1.31.0` (chart `0.30.0`) | `1.35–1.37` 지원 | single-node live-ok / untested | `https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/main/docs/src/supported_releases.md` |
+| Velero | `v1.19.0` (chart `12.2.5`) | `1.18–latest` 예상, `1.36.5`/`1.37.1` 시험 | single-node live-ok / untested | `https://raw.githubusercontent.com/vmware-tanzu/velero/main/README.md` |
+| csi-driver-nfs | `4.13.6` | `1.21+` GA (EOL 정책 없음) | single-node live-ok / untested | `https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/README.md` |
+| metrics-server | `v0.9.1` | `1.34+` (`0.9.x`) | single-node live-ok / untested | `https://raw.githubusercontent.com/kubernetes-sigs/metrics-server/master/README.md` |
+| Harbor | `v2.16.0` (chart `1.20.0`) | Chart CI `1.35.8`, `1.36.4`, `1.37.0` 시험 | single-node live-ok / untested | `https://raw.githubusercontent.com/goharbor/harbor-helm/v1.20.0/.github/workflows/integration.yaml` |
+| OpenBao | `v2.7.3` (chart `0.30.8`) | Chart `kubeVersion >= 1.30.0-0`, `1.36/1.37` 미명시 | single-node live-ok / untested | `https://github.com/openbao/openbao-helm` |
+| Keycloak / Operator | `26.8.2` | minor별 K8s 매트릭스 미게시 | single-node live-ok / untested | `https://www.keycloak.org/operator/installation` |
+| kube-prometheus-stack | chart `86.2.3` | Chart `kubeVersion >= 1.25.0-0`, `1.36/1.37` 미명시 | single-node live-ok / untested | `https://raw.githubusercontent.com/prometheus-community/helm-charts/kube-prometheus-stack-86.2.3/charts/kube-prometheus-stack/Chart.yaml` |
+| Loki / Tempo | Loki chart `22.0.1`, Tempo chart `3.2.2` | Loki `>= 1.25.0-0`, Tempo 미명시, `1.36/1.37` 미명시 | single-node live-ok / untested | `https://github.com/grafana-community/helm-charts` |
+| MetalLB | `v0.16.2` | Chart `kubeVersion >= 1.19.0-0`, `1.36/1.37` 미명시 | single-node live-ok / untested | `https://raw.githubusercontent.com/metallb/metallb/v0.16.2/charts/metallb/Chart.yaml` |
+| kube-vip | `v1.3.2` | minor별 K8s 매트릭스 미게시 | single-node live-ok / untested | `https://github.com/kube-vip/kube-vip/releases/tag/v1.3.2` |
+| Gateway API | `v1.6.3` | Standard 채널, `1.36/1.37` 매트릭스 미게시 | single-node live-ok / untested | `https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.6.3` |
+| Gitea | `v28.4.0` (chart `12.7.0`) | K8s 버전 제약 미선언 | single-node live-ok / untested | `https://gitea.com/gitea/helm-chart/src/tag/v12.7.0/Chart.yaml` |
+| Headlamp | `v0.46.0` | `kubeVersion` 미선언 (`resource.k8s.io/v1` DRA `1.34+`) | single-node live-ok / untested | `https://raw.githubusercontent.com/kubernetes-sigs/headlamp/v0.46.0/charts/headlamp/Chart.yaml` |
+| trivy-operator | `0.37.0` (chart `0.39.0`) | `kubeVersion` 미선언 (`1.36` `nodes/proxy` fallback) | single-node live-ok / untested | `https://raw.githubusercontent.com/aquasecurity/trivy-operator/v0.37.0/deploy/helm/Chart.yaml` |
+| Falco | `v0.45.2` (chart `9.2.2`) | `kubeVersion` 미선언 | single-node live-ok / untested | `https://raw.githubusercontent.com/falcosecurity/charts/falco-9.2.2/charts/falco/Chart.yaml` |

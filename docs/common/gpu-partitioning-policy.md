@@ -10,7 +10,7 @@
 
 ## Repository baseline
 
-`VERSIONS.md` pins Kubernetes v1.35.7 and describes this repository's current cluster;
+`VERSIONS.md` pins Kubernetes v1.36.8 and describes this repository's current cluster;
 the issue's Kubernetes v1.36 beta statement is not evidence that Narwhal runs 1.36.
 The repository search for DRA device classes, GPU resource keys, MIG profiles, and
 time-slicing configuration found no active implementation. The `resourceclaims` entries
@@ -133,13 +133,13 @@ mapping.
 
 ## Compatibility and offline verification
 
-`VERSIONS.md` is the current component version source. It records Kubernetes v1.35.7;
+`VERSIONS.md` is the current component version source. It records Kubernetes v1.36.8;
 this repository contains no supported DRA driver/backend/version combination, so the
 matrix below is intentionally `UNVERIFIED`, not a compatibility claim.
 
 | Kubernetes | DRA API/feature state | Driver/backend | GPU hardware | Status |
 |---|---|---|---|---|
-| v1.35.7 (repo pin) | Must be discovered from the actual cluster feature gates and API discovery | None configured in this repository | Any | DRA/GPU policy runtime unsupported here; contract-only |
+| v1.36.8 (repo pin) | Must be discovered from the actual cluster feature gates and API discovery | None configured in this repository | Any | DRA/GPU policy runtime unsupported here; contract-only |
 | Other Kubernetes versions | Verify API availability, feature maturity/gates, and consumable-capacity semantics against that release | Each adapter/version pair requires its own evidence | Matching backend hardware | `UNVERIFIED` until tested |
 
 The offline profile can verify policy structure without GPU hardware:

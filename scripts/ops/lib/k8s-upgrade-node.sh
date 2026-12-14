@@ -1005,6 +1005,16 @@ case "$action" in
     echo "kubelet/kubectl upgraded to ${kubelet_ver}"
     exit 0
     ;;
+  check-backup-dir)
+    # D-K8SUP-FINISHED: read-only existence probe for a recorded checkpoint dir; rc 3 = absent (stale state entry).
+    bdir="$1"
+    if [[ -d "$bdir" && ! -L "$bdir" ]]; then
+      echo "checkpoint ${bdir} present"
+      exit 0
+    fi
+    echo "checkpoint ${bdir} absent" >&2
+    exit 3
+    ;;
   check-node-file-modes)
     check_node_file_modes || exit 1
     exit 0

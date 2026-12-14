@@ -138,9 +138,22 @@ run_verify_gates() {
     fail_count=$((fail_count + 1))
   fi
 
-  # 3. Mirror pods count == control-plane nodes AND every image tag == expected_ver
-  if kube -n kube-system get pods -l component=kube-apiserver -o json > "$WORK/mirror-pods.json" 2>"$WORK/mp.err"; then
-    run_helper mirror-pods "$WORK/mirror-pods.json" "$CONTROL_PLANE_COUNT" "$expected_ver" || true
+  # 3. Mirror pods count == control-plane nodes AND every image tag == expected_ver.
+  # The mirror pod is re-created and not Ready for a short while after the static-pod restart, so poll (bounded).
+  local mp_try=0 mp_max="${MIRROR_PODS_MAX_ATTEMPTS:-12}" mp_sleep="${MIRROR_PODS_SLEEP:-5}" mp_ok=0
+  while :; do
+    mp_try=$((mp_try + 1))
+    if kube -n kube-system get pods -l component=kube-apiserver -o json > "$WORK/mirror-pods.json" 2>"$WORK/mp.err"; then
+      run_helper mirror-pods "$WORK/mirror-pods.json" "$CONTROL_PLANE_COUNT" "$expected_ver" || true
+      mp_ok=1
+      [[ "$GATE_RES" == "PASS" || "$GATE_RES" == "SKIP" ]] && break
+    else
+      mp_ok=0
+    fi
+    ((mp_try < mp_max)) || break
+    sleep "$mp_sleep"
+  done
+  if ((mp_ok == 1)); then
     add_gate post_apiserver_mirror_pods "$GATE_RES" "$GATE_REASON"
     [[ "$GATE_RES" == "PASS" || "$GATE_RES" == "SKIP" ]] || fail_count=$((fail_count + 1))
   else
@@ -173,7 +186,14 @@ run_verify_gates() {
 
   # 5. scripts/test/verify-cluster.sh invoked (report its rc)
   if [[ -r "$VERIFY_CLUSTER_SCRIPT" ]]; then
-    local vc_rc=0
+    local vc_rc=0 vc_topology="${NARWHAL_TOPOLOGY:-}" vc_nodes=0
+    # verify-cluster.sh defaults to NARWHAL_TOPOLOGY=ha (6 nodes / 3 CP). An explicit NARWHAL_TOPOLOGY is honoured as is;
+    # otherwise only a measured 1-CP, 1-node cluster is verified as single. Anything else keeps the HA expectations.
+    if [[ -z "$vc_topology" ]]; then
+      vc_nodes=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("items",[])))' "$WORK/nodes.json" 2>/dev/null || echo 0)
+      if ((CONTROL_PLANE_COUNT == 1 && vc_nodes == 1)); then vc_topology=single; fi
+    fi
+    if [[ -n "$vc_topology" ]]; then export NARWHAL_TOPOLOGY="$vc_topology"; fi
     if [[ -n "$KUBECONFIG_PATH" ]]; then
       KUBECONFIG="$KUBECONFIG_PATH" bash "$VERIFY_CLUSTER_SCRIPT" > "$WORK/verify-cluster.log" 2>&1 || vc_rc=$?
     else

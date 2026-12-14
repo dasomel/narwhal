@@ -1301,7 +1301,10 @@ existing trusted hosts file (default: the user's known_hosts).
 The helper edits static-pod manifests only. To retain the flag across kubeadm
 upgrade/join regeneration, the orchestrator must separately update the published
 ClusterConfiguration after review. With local yq v4, run this sequence (render and
-patch construction tested offline; API mutation is not yet performed):
+patch construction tested offline). This sequence was performed on the local cluster `vagrant-narwhal` on 2026-12-14
+(diff and server dry-run first, resourceVersion-guarded patch, then `yq -e` found the `terminated-pod-gc-threshold` extraArg in
+the stored `ClusterConfiguration`); the `hardening_persistence` preflight gate of `scripts/ops/upgrade-k8s.sh` is what caught
+the missing entry before the v1.35.7 to v1.36.8 upgrade:
 
 ```bash
 KUBECONFIG=/absolute/admin.conf

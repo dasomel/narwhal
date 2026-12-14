@@ -13,11 +13,11 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.35.7 | Container orchestration. **Not the newest minor** — 1.36 is current upstream (1.36.2, 2026-06-09). 1.35 stays on a supported branch until 2027-02-28; the platform deliberately trails one minor so the 35 integrated components have released compatible versions. Branch latest is 1.35.7 |
-| containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
-| kubeadm | v1.35.7 | Cluster bootstrap tool |
-| kubelet | v1.35.7 | Node agent |
-| kubectl | v1.35.7 | CLI tool |
+| Kubernetes | v1.36.8 | Container orchestration. Default install pin is `v1.36.8` (`2026-12-09`, EOL `2027-06-28`); the local single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to `v1.36.8` with `scripts/ops/upgrade-k8s.sh` on `2026-12-14` (`1.35` maintenance starts `2026-12-28`, EOL `2027-02-28`). `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`, `kubeadm.k8s.io/v1beta3` removed; Cilium `1.20` untested on `1.37`) |
+| containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; Ubuntu 26.04 Resolute apt archive serves `2.2.2-0ubuntu1.2` on amd64+arm64 and has no 2.4 package as of 2026-12-14, config.toml `version = 3`; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
+| kubeadm | v1.36.8 | Cluster bootstrap tool |
+| kubelet | v1.36.8 | Node agent |
+| kubectl | v1.36.8 | CLI tool |
 
 ## Networking
 
@@ -57,7 +57,7 @@ Components and versions used in this project.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| CloudNative-PG | v1.31.0 (chart 0.30.0) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.35-1.37 (cluster 1.35.7); default pgbouncer image 1.26.1; in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it) |
+| CloudNative-PG | v1.31.0 (chart 0.30.0) | PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477). Upstream-supported Kubernetes 1.35-1.37 (cluster 1.36.8); default pgbouncer image 1.26.1; in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it) |
 | PostgreSQL | 18.7 (`18.7-system-trixie`, digest-pinned) | Database (HA, unified narwhal-db) |
 
 ## Identity & Access
@@ -237,7 +237,8 @@ it), so rollback after the switch loses what 3.x wrote.
 
 | K8s Version | Cilium | csi-driver-nfs | Istio |
 |-------------|--------|----------------|-------|
-| v1.35 | v1.19+ | v4.13+ | v1.29–v1.30 |
+| v1.36 | v1.20+ | v4.13+ | v1.30–v1.32 |
+| v1.35 | v1.19+ | v4.13+ | v1.29–v1.32 |
 | v1.34 | v1.17+ | v4.11+ | v1.28–v1.30 |
 | v1.33 | v1.16+ | v4.10+ | v1.27–v1.29 |
 

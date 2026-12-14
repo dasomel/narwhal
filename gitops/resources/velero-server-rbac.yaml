@@ -8,7 +8,8 @@
 # WRITE (create/update/patch/delete) is limited to namespaced listable kinds,
 # PVs and Namespaces. CRDs are create-only; Velero API objects have full access.
 # api-resources omits subresources, so rules cannot grant nodes/proxy or pods/exec.
-# Exception: nodes get is granted cluster-wide (Velero 1.18 fs-backup reads the node OS to expose a PodVolumeBackup; get only).
+# Exception: nodes get/list is granted cluster-wide (D-VELERO-RBAC-119, #1040): Velero 1.19 server checkNodeAgent (WithLinuxNode/WithWindowsNode via uncached crClient.List) and HasNodeWithOS call list nodes, and fs-backup GetNodeOS calls get nodes; watch and write verbs remain excluded. Cost: the node inventory (names, labels, OS) is readable. Escape hatch: revert to get only; Velero then only logs 'Failed to list nodes' and cannot decide node-agent OS placement.
+# Exception: configmaps deletecollection is granted in namespace storage via velero-dataupload-configmaps Role (D-VELERO-RBAC-119, #1040): Velero 1.19 restore cleanup calls DeleteAllOf on DataUploadResult ConfigMaps in ctx.restore.Namespace; Kubernetes RBAC does not support resourceNames or label constraints on deletecollection, so scoping to namespace storage is the narrowest bound. Cost: velero-server can bulk-delete any ConfigMap in storage (it already holds cluster-wide configmaps delete). Escape hatch: drop the Role if Velero stops calling DeleteAllOf; restores still complete, only the cleanup errors return.
 # Exception: events get/list/watch is granted in namespace storage via velero-node-agent-events Role (node-agent event informer).
 # Exception: pods/log get is granted in namespace storage via velero-pod-logs Role (D-pvb-log, #431): Velero reads the node-agent
 # (hosting) pod log to report why a PodVolumeBackup failed; without it the cause is invisible. Subresource, get only, one namespace.
@@ -299,7 +300,7 @@ rules:
 
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get"]
+    verbs: ["get", "list"]
 
   - apiGroups: ["velero.io"]
     resources: ["*"]
@@ -372,6 +373,34 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: velero-pod-logs
+subjects:
+  - kind: ServiceAccount
+    name: velero-server
+    namespace: storage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: velero-dataupload-configmaps
+  namespace: storage
+  labels:
+    app.kubernetes.io/managed-by: narwhal
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: velero-dataupload-configmaps
+  namespace: storage
+  labels:
+    app.kubernetes.io/managed-by: narwhal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: velero-dataupload-configmaps
 subjects:
   - kind: ServiceAccount
     name: velero-server

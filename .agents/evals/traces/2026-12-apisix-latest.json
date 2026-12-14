@@ -74,6 +74,16 @@
       ]
     },
     {
+      "id": "e5c",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "full make test on head 4acdf44c, then the one failure fixed",
+      "evidence": [
+        "test:make test -> rc 2: 594 PASS, 1 FAIL (R258: its IC-section anchor was the comment text 'Install separately.', which the chart 3.1.0 comment rewrite removed)",
+        "test:R258 re-anchored on the '=== Installing APISIX Ingress Controller ===' echo -> rc 0; mutant with the IC memory limit lowered to 128Mi -> rc 1"
+      ]
+    },
+    {
       "id": "e4",
       "type": "completion_claim",
       "summary": "Static preparation for APISIX 3.21.0 (chart 3.1.0), APISIX etcd 3.5.36-0, and the APISIX Ingress Controller 1.8.0 freeze + 2.x migration design is complete on chore/apisix-latest and passes every targeted static check, airgap pytest suite, markdownlint, and the full portal test/typecheck suite (e2, e3). Scope is strictly static plus live trial (e5b), live trial passed (e5b): no live cluster was touched, no chart was published to Gitea, no full make test was run, and Kubernetes 1.36/1.37 remains untested on Narwhal (upstream chart 3.1.0 e2e CI runs on Kubernetes v1.37.0). Live-trial procedure and rollback steps are documented in the lane report."

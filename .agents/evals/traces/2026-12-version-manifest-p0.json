@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-version-manifest-p0-20261215",
+  "task": "Add the version manifest P0 (D-VERSION-MANIFEST): versions/<component>.yaml with sinks for helm, cilium-cli, hubble-cli, csi-driver-nfs, valkey, kubernetes and platform, the scripts/versions/manifest.py schema validator and sinks checker, regression check R488, a high-risk versions/** policy entry and a docs page. Static preparation only: read-only checks, nothing is generated and no component version changes; no live cluster is touched.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/risk-policy.json",
+      ".agents/evals/traces/2026-12-version-manifest-p0.json",
+      "AGENTS.md",
+      "docs/common/version-manifest.md",
+      "scripts/test/lib/check-version-manifest.py",
+      "scripts/test/regression-check-kakao.sh",
+      "scripts/versions/manifest.py",
+      "versions/cilium-cli.yaml",
+      "versions/csi-driver-nfs.yaml",
+      "versions/helm.yaml",
+      "versions/hubble-cli.yaml",
+      "versions/kubernetes.yaml",
+      "versions/platform.yaml",
+      "versions/valkey.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: design /tmp/cc-narwhal/design/manifest-design.md PR1+PR2 only (P1 airgap tsv generation skipped by owner decision 2026-12-15; P2 follows separately). Added versions/*.yaml (7 manifests), scripts/versions/manifest.py (check, sinks, empty gen hook), scripts/test/lib/check-version-manifest.py (R488), the R488 registration, the versions/** high-risk rule, docs/common/version-manifest.md and an AGENTS.md pointer. Untouched: every tsv, VERSIONS.md, compatibility matrix, portal JSON, scripts that carry a pin, yq/Loki/Alloy/Chaos Mesh/Next.js pins (other lanes)."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Measured the real sink lines for each component with git grep on origin/main 09f2563b and wrote anchored patterns whose version-like placeholders are re-run as generic captures to flag leftovers. The first full run measured two over-broad patterns that matched historical lines (CHANGELOG release headings and the 1.37 line of the kubeadm-images.tsv header); they were dropped and replaced by a built-in minors/patch cross-check. The same file scripts/common/03-k8s-install.sh also carries K8S_VERSION default 1.35 (line 9), stale against the 1.36 minor that the Vagrantfile passes; it is not declared as a sink and not edited (reported)."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Reproduced the defect class on main before the check existed: with the Hubble CLI default in scripts/cluster/03-cni-install.sh changed from v1.20.5 to v1.20.4 (restored afterwards, git status clean), check-version-consistency.sh, check-compatibility-pins.py, check-image-pin-policy.py and check-bootstrap-helm-drift.py all returned rc 0, and only the new check-version-manifest.py returned rc 1. A forgotten copy of a pin therefore survived every existing check."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "Added R488 and the manifests/sinks that make that forgotten copy (and a leftover old pin beside the new one) fail; no pin value changed."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static, on the branch head before the PR; no live cluster",
+      "evidence": [
+        "test:python3 scripts/versions/manifest.py check -> rc 0 (7 manifests)",
+        "test:python3 scripts/test/lib/check-version-manifest.py --mutation-verify -> rc 0 (31 mutations rejected, each for its expected reason)",
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:check-compatibility-matrix.py, check-compatibility-pins.py, check-image-pin-policy.py, check-kubeadm-image-tags.py --mutation-verify -> all rc 0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "Not generated yet by design: tsv, VERSIONS.md, matrix, portal JSON and images.txt stay hand-edited and only checked (P2 adds the generators with R489/R492). The orchestrator runs full make test and the independent review before merge."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static preparation complete: the manifests, the checker and R488 pass on main's content today and flag a leftover old pin; no component version, tsv or generated file changed."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Static preparation complete; there is no live trial because the change is read-only checks."
+    }
+  ]
+}

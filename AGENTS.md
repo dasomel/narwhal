@@ -5,6 +5,7 @@ Narwhal follows the OpenForge agent engineering model: [change-management](https
 ## Load on demand
 
 - Non-obvious shell, GitOps, image, Kyverno, Istio, Keycloak, secret and constrained-VM rules: `docs/common/agent-operational-rules.md`, before editing the relevant path. Dated failure history, and the rule that every fix records a row: `docs/common/lessons-log.md`.
+- Version manifest (`versions/*.yaml`: authoritative version plus every repo location that repeats it; `scripts/versions/manifest.py sinks <name>` prints the upgrade checklist): `docs/common/version-manifest.md`.
 - Project skills (`.agents/skills/<name>/SKILL.md`):
   - `narwhal-component-lifecycle`: add or materially change a platform component
   - `narwhal-version-upgrade`: component/chart/image version upgrade

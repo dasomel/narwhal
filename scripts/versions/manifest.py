@@ -43,7 +43,7 @@ EXACT_TOKENS = {"chart.name", "chart.repo"}
 GENERATORS = {}
 
 # Manifests that must exist: dropping one would silently drop its sink checks.
-REQUIRED_MANIFESTS = ("helm", "valkey")
+REQUIRED_MANIFESTS = ("helm", "valkey", "cilium-cli", "hubble-cli", "csi-driver-nfs", "kubernetes", "platform")
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -440,13 +440,14 @@ def minors_errors(doc, files):
 def cross_errors(docs, files):
     errs = []
     plat, kube = docs.get("platform"), docs.get("kubernetes")
-    for name in REQUIRED_MANIFESTS:
-        if name not in docs:
-            errs.append(f"versions/{name}.yaml is missing")
     if kube is not None and "minors" in kube and isinstance(kube.get("minors"), dict):
         errs += minors_errors(kube, files)
     if plat is not None and kube is not None and isinstance(plat.get("kubernetes"), dict):
         k = plat["kubernetes"]
+        mk = kube.get("minors") if isinstance(kube.get("minors"), dict) else {}
+        patch = (mk.get(minor_of(kube.get("version"))) or {}).get("patch")
+        if patch is not None and patch != f"v{kube.get('version')}":
+            errs.append(f"kubernetes.yaml minors patch {patch!r} != v{kube.get('version')} for the default minor")
         if k.get("default") != kube.get("version"):
             errs.append(f"platform kubernetes.default {k.get('default')!r} != versions/kubernetes.yaml version {kube.get('version')!r}")
         if isinstance(kube.get("minors"), dict) and sorted(k.get("supportedMinors", [])) != sorted(kube["minors"]):
@@ -458,7 +459,7 @@ def cross_errors(docs, files):
 
 def run_checks(manifests, files):
     """manifests: repo-relative path -> text; files: sink path -> text. Returns the list of error strings."""
-    errs, docs = [], {}
+    errs, docs, seen = [], {}, set()
     for path in sorted(manifests):
         try:
             doc = parse(manifests[path])
@@ -466,15 +467,18 @@ def run_checks(manifests, files):
             errs.append(f"{path}: YAML error: {str(e).splitlines()[0] if str(e) else e}")
             continue
         name = doc.get("name") if isinstance(doc, dict) else None
-        errs += (schema_platform if Path(path).stem == "platform" else schema_component)(path, doc)
+        found = (schema_platform if Path(path).stem == "platform" else schema_component)(path, doc)
+        errs += found
         if isinstance(doc, dict) and isinstance(doc.get("sinks"), list):
             if not schema_sinks(path, doc):
                 errs += sink_errors(path, doc, doc["sinks"], files)
         if isinstance(name, str):
-            if name in docs:
+            if name in seen:
                 errs.append(f"{path}: duplicate name {name!r}")
-            docs[name] = doc
-    return errs + cross_errors(docs, files)
+            seen.add(name)
+            if not found:  # cross-checks read only documents that passed their schema
+                docs[name] = doc
+    return errs + [f"versions/{n}.yaml is missing" for n in REQUIRED_MANIFESTS if n not in seen] + cross_errors(docs, files)
 
 
 def load_manifests(root=ROOT):

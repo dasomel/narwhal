@@ -129,6 +129,9 @@ filer:
     seccompProfile:
       type: RuntimeDefault
 s3:
+  # D-SWFS-LANCE-OFF (#1043): mirrors gitops/charts/narwhal-apps/templates/seaweedfs.yaml (no Lance
+  # listener on the S3 gateway; chart 4.56+ would start -port.lance=9101 and publish swfs-lance).
+  lancePort: 0
   podSecurityContext:
     enabled: true
     runAsNonRoot: true

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-seaweedfs-lance-off-1043",
+  "task": "Keep the SeaweedFS S3 Lance namespace listener (-port.lance=9101, chart 4.56+) off with s3.lancePort: 0, and check that the monitoring label move does not break scrape targets (#1043, follow-up of #1038)",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-apps/templates/seaweedfs.yaml",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/test/lib/check-seaweedfs-lance-off.py",
+      "scripts/test/regression-check-kakao.sh",
+      "docs/common/lessons-log.md",
+      ".agents/evals/traces/2026-12-seaweedfs-lance-off-1043.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One values key (s3.lancePort: 0) in the two places that own the SeaweedFS values (the GitOps Application and the 08-4 bootstrap heredoc), regression check R494 and a lessons-log row. No chart bump, no image or digest change, no monitoring change (the analysis found no gap), no live cluster access."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm template of chart 4.57.0 with the repo values (before the change) renders -port.lance=9101, a swfs-lance containerPort on the seaweedfs-s3 Deployment and a swfs-lance port on Service seaweedfs-s3; chart 4.34.0 with the same values renders none of them. The monitoring label: global.seaweedfs.monitoring.enabled is false in the chart default and unset in the repo values, so no ServiceMonitor is rendered in 4.34 or 4.57, and no GitOps file selects on monitoring: \"true\".",
+      "evidence": [
+        "test:helm template seaweedfs chart 4.57.0 -f <repo valuesObject>, before vs after s3.lancePort 0 -> diff is exactly three hunks: -port.lance=9101 -> 0, containerPort 9101 swfs-lance removed, Service port swfs-lance removed; no NetworkPolicy, probe or ServiceMonitor difference",
+        "test:grep of gitops/ and scripts/ for ServiceMonitor, PodMonitor, prometheus.io/scrape, 9101, swfs-lance and the monitoring label -> no consumer of either the Lance port or the filer monitoring label"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "s3.lancePort: 0 in seaweedfs.yaml and in the 08-4 values heredoc (D-SWFS-LANCE-OFF). Chart 4.57.0 values.yaml documents 0 as disabling the listener; templates s3-deployment.yaml, s3-service.yaml, s3-lance-ingress.yaml, networkpolicy.yaml and the worker Lance helper are all gated on the value."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and offline helm renders on a workstation. The live trial on the local cluster (S3 pod roll, probes, S3 round trip, Velero BSL) has NOT been run.",
+      "summary": "R494 asserts the key in both values sources, rejects reopening by --set, lanceIngress, worker or allInOne, rejects any 9101 or swfs-lance consumer in gitops/scripts, and, when a chart copy exists, renders both sources to prove -port.lance=0 and no Lance port, with a 9101 control render. The existing SeaweedFS and storage checks still pass.",
+      "evidence": [
+        "test:SEAWEEDFS_CHART=<4.57.0 chart> python3 scripts/test/lib/check-seaweedfs-lance-off.py --mutation-verify -> PASS (12 mutations rejected, render assertions ran)",
+        "test:the same check against the 4.34.0 chart fails its control render, proving the render assertion is not vacuous",
+        "test:check-s3-auth-contract, check-seaweedfs-nonroot, check-bootstrap-helm-drift, check-storage-hardening, check-backup-path-qos --mutation-verify -> all pass; python3 -m unittest discover -s scripts/ci/tests -> 161 OK"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The static half of #1043 is committed on a branch and verified statically and by offline render. Live verification is pending: the first Argo CD sync rolls the seaweedfs-s3 pod once, and nobody has yet observed the pod Ready, an authenticated S3 round trip, or the Velero BackupStorageLocation Available with the change applied. The 2026-11-27 SeaweedFS UID trial (S3 down about 20 minutes because the rollback was pushed but never synced) is why the trial plan requires capturing state first and verifying the rollback syncs."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (static values change and check); live trial on the local cluster not yet run."
+    }
+  ]
+}

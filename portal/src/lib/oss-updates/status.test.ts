@@ -111,7 +111,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
       ["nfs", "registry.k8s.io/sig-storage/nfsplugin:v4.13.6"],
     ]),
     wl("platform-system", "metrics-server", [["metrics-server", "registry.k8s.io/metrics-server/metrics-server:v0.9.1"]]),
-    wl("platform-system", "apisix", [["apisix", "apache/apisix:3.15.0-ubuntu"]], [["init-conf", "apache/apisix:3.15.0-ubuntu"]]),
+    wl("platform-system", "apisix", [["apisix", "apache/apisix:3.21.0-ubuntu"]], [["init-conf", "apache/apisix:3.21.0-ubuntu"]]),
     wl("platform-system", "apisix-ingress-controller", [["apisix-ingress-controller", "apache/apisix-ingress-controller:1.8.0"]], [["wait-apisix-admin", "busybox:1.28"]]),
     wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.2"]]),
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
@@ -203,7 +203,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
 
 function liveArgoApps() {
   return [
-    ["apisix", "2.13.0"],
+    ["apisix", "3.1.0"],
     ["metallb", "0.16.2"],
     ["istiod", "1.32.1"],
     ["seaweedfs", "4.57.0"],
@@ -222,7 +222,7 @@ function liveArgoApps() {
 function liveTrivyRows(): WorkloadVulnRow[] {
   return [
     vuln("quay.io/cilium/cilium-envoy:v1.36.6-1778235340-b87d1e32f522b33bd51701c6476d199326f01496", 0, 6, "kube-system"),
-    vuln("index.docker.io/apache/apisix:3.15.0-ubuntu", 0, 6, "platform-system"),
+    vuln("index.docker.io/apache/apisix:3.21.0-ubuntu", 0, 6, "platform-system"),
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.0", 3, 56, "platform-system"),
     vuln("quay.io/metallb/controller:v0.16.2", 1, 32, "platform-system"),
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
@@ -325,11 +325,11 @@ describe("summarizeCvesForArtifacts / computeDrift", () => {
     // K2: mixed rollout is always drift
     expect(computeDrift(d, "9.2.2", ["0.45.2", "0.45.0"], undefined, true)).toBe("drift")
     // K3: component suffix allow-list
-    const apisix = { version: "3.15.0", chartVersion: "2.13.0" }
-    expect(computeDrift(apisix, "2.13.0", ["3.15.0-ubuntu"], ["-ubuntu"])).toBe("in-sync")
-    expect(computeDrift(apisix, "2.13.0", ["3.15.0-rc1"], ["-ubuntu"])).toBe("unknown")
-    expect(computeDrift(apisix, "2.13.0", ["3.15.0-preview1"], ["-ubuntu"])).toBe("unknown")
-    expect(computeDrift(apisix, "2.13.0", ["3.15.0-custom"], ["-ubuntu"])).toBe("unknown")
+    const apisix = { version: "3.21.0", chartVersion: "3.1.0" }
+    expect(computeDrift(apisix, "3.1.0", ["3.21.0-ubuntu"], ["-ubuntu"])).toBe("in-sync")
+    expect(computeDrift(apisix, "3.1.0", ["3.21.0-rc1"], ["-ubuntu"])).toBe("unknown")
+    expect(computeDrift(apisix, "3.1.0", ["3.21.0-preview1"], ["-ubuntu"])).toBe("unknown")
+    expect(computeDrift(apisix, "3.1.0", ["3.21.0-custom"], ["-ubuntu"])).toBe("unknown")
   })
 })
 
@@ -416,7 +416,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     ])
 
     expect(byName.get("APISIX")).toMatchObject({
-      running: { version: "3.15.0", rawTag: "3.15.0-ubuntu", chartVersion: "2.13.0", source: "deploy/platform-system/apisix (apisix)" },
+      running: { version: "3.21.0", rawTag: "3.21.0-ubuntu", chartVersion: "3.1.0", source: "deploy/platform-system/apisix (apisix)" },
       drift: "in-sync",
       cves: { critical: 0, high: 6 },
     })
@@ -597,8 +597,8 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
   })
 
   it("K3 reproduction: unrecognized suffixes (-rc1, -preview1, -custom) are shown verbatim and never match", async () => {
-    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "apisix" }, spec: { source: { targetRevision: "2.13.0" } } }])
-    for (const badTag of ["3.15.0-rc1", "3.15.0-preview1", "3.15.0-custom"]) {
+    getArgoAppsOrThrow.mockResolvedValue([{ metadata: { name: "apisix" }, spec: { source: { targetRevision: "3.1.0" } } }])
+    for (const badTag of ["3.21.0-rc1", "3.21.0-preview1", "3.21.0-custom"]) {
       const inv = liveClusterInventoryFixture()
       if (inv.pods.status === "ok") {
         inv.pods.data = inv.pods.data.map((p) =>

@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: apisix
-    targetRevision: "2.13.0"
+    targetRevision: "3.1.0"
     helm:
       valuesObject:
         # D-apisix-rofs (#726): init-conf copies bundled conf files into apisix-conf emptyDir
@@ -22,7 +22,7 @@ spec:
         # on top of apisix-conf (extraVolumeMounts still lists apisix-conf before cert/narwhal).
         extraInitContainers:
           - name: init-conf
-            image: "apache/apisix:3.15.0-ubuntu"
+            image: "apache/apisix:3.21.0-ubuntu"
             imagePullPolicy: IfNotPresent
             command:
               - sh
@@ -98,7 +98,7 @@ spec:
             mountPath: /usr/local/apisix/uwsgi_temp
           - name: apisix-scgi-temp
             mountPath: /usr/local/apisix/scgi_temp
-        # APISIX 3.15 has NO kubernetes secret manager module, so OIDC secrets
+        # APISIX 3.21 has NO kubernetes secret manager module, so OIDC secrets
         # are injected as env vars here and referenced via $env://VAR in
         # apisix-routes.yaml (chart renders these with valueFrom into the apisix container).
         extraEnvVars:
@@ -177,17 +177,15 @@ spec:
           limits:
             cpu: 500m
             memory: 512Mi
-        # apisix.image.tag override removed: chart 2.13.0's Deployment template does NOT
-        # wire this key -- the live pod always runs the chart's top-level `image:`
-        # default (apache/apisix:3.15.0-ubuntu). A "-debian" override here was dead
-        # config that misrepresented what actually runs; removed for honesty, not
-        # changed to apply (that would restart apisix onto a different image).
+        # Chart 3.1.0 renders top-level podLabels onto Deployment/apisix (chart 2.13.0 ignored
+        # apisix.podLabels); keep the ambient mesh opt-out directly in GitOps desired state.
+        podLabels:
+          istio.io/dataplane-mode: "none"
+        # Chart 3.1.0 defaults top-level `image.tag` to 3.21.0-ubuntu (apache/apisix:3.21.0-ubuntu).
         apisix:
           enabled: true
-          podLabels:
-            istio.io/dataplane-mode: "none"
           # Mount Narwhal root CA so openid-connect plugin can verify Keycloak TLS
-          # (Vuln 3 — replaces ssl_verify=false in 11-3/11-5 routes).
+          # (Vuln 3 — replaces ssl_verify=false in 11-3/11-5 routes; satisfies 3.16+ ssl_verify=true default).
           ssl:
             enabled: true
             containerPort: 9443
@@ -303,7 +301,8 @@ spec:
                     key: "/etc/apisix/etcd-tls/tls.key"
                     verify: true
                     sni: "apisix-etcd.platform-system.svc.cluster.local"
-          # Chart 2.13.0 uses apisix.admin.allow.ipList to generate allow_admin.
+          # Chart 3.1.0 uses apisix.admin.allow.ipList to generate allow_admin, and
+          # apisix.admin.credentials.secretName disables chart 3.0+ auto-generated admin keys.
           # Restrict to cluster pod CIDR (.Values.podNetworkCidr) and localhost loopback.
           admin:
             credentials:
@@ -318,7 +317,7 @@ spec:
         Kakao Cloud has no L2 for MetalLB, so the worker LB forwards to fixed node
         ports. They are declared here rather than patched in by 08-1-networking.sh,
         or ArgoCD selfHeal reverts the patch to whatever this chart renders. Chart
-        2.13.0 service-gateway.yaml honors service.{http,tls}.nodePort only while
+        3.1.0 service-gateway.yaml honors service.{http,tls}.nodePort only while
         service.type is NodePort. Kept as a Helm comment, not a YAML one, so the
         vagrant branch renders byte-identical to before this became provider-aware.
         */}}

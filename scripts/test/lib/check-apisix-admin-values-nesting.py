@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assert the APISIX bootstrap values heredoc nests the Admin API allowlist under
-`apisix.admin.allow.ipList` — chart v2.13.0 has no top-level `admin:` key, so Helm
+`apisix.admin.allow.ipList` — chart v3.1.0 has no top-level `admin:` key, so Helm
 silently drops one and the allowlist falls back to the chart's 127.0.0.1/24 default."""
 import re
 import sys

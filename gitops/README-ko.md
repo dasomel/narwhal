@@ -96,7 +96,7 @@ MetalLB는 외부 IP를 자동 할당해줄 클라우드 프로바이더가 없�
 #### APISIX
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `apisix` (charts.apiseven.com) | `2.13.0` | `platform-system` |
+| `apisix` (charts.apiseven.com) | `3.1.0` | `platform-system` |
 
 Apache APISIX는 플랫폼의 단일 API 게이트웨이/인그레스 컨트롤러입니다. Keycloak, ArgoCD, Grafana, Harbor, 포털, OpenBao, velero-ui, Hubble, Gitea 등 모든 외부 호스트명이 `ApisixRoute`/`ApisixUpstream` CRD(`apisix-routes.yaml`)를 통해 라우팅되며, 번들된 `apisix-ingress-controller`(v1.8.0)가 이를 자체 etcd 기반 APISIX admin API(`apisix-infra.yaml`)로 동기화합니다. TLS 종료, OIDC 보호 애플리케이션을 위한 `openid-connect` 플러그인 주입, 백엔드 TLS 검증을 위한 내부 Narwhal 루트 CA 신뢰를 담당합니다.
 

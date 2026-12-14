@@ -248,7 +248,7 @@ phase2  06-phase2-start (플랫폼 스크립트 18개)                          
 | APISIX gateway Service | `LoadBalancer` + MetalLB VIP | `NodePort` 31080/31443 |
 
 NodePort를 **차트에 선언**하는 것이 요점이다. 명령형 패치로 두면 ArgoCD selfHeal이 차트 렌더 결과로
-되돌려 클라우드 ingress가 죽는다. chart 2.13.0의 `service-gateway.yaml`은
+되돌려 클라우드 ingress가 죽는다. chart 3.1.0의 `service-gateway.yaml`은
 `service.{http,tls}.nodePort`를 `type: NodePort`일 때만 반영한다.
 
 `vagrant` 분기는 **바이트 단위로 이전과 동일하게** 렌더된다(분기 설명을 YAML 주석이 아니라

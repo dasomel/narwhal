@@ -313,21 +313,21 @@ case "${verb}" in
         exit 0 ;;
       resty*"http://apisix-etcd.platform-system.svc.cluster.local:2379/version"*)
         if [[ "$(read_kv apisix_http_ok "1")" == "1" ]]; then
-          printf '{"etcdserver":"3.5.31","etcdcluster":"3.5.0"}\n'
+          printf '{"etcdserver":"3.5.36","etcdcluster":"3.5.0"}\n'
           exit 0
         fi
         echo 'ERR: connection reset by peer' >&2
         exit 1 ;;
       resty*"ssl_cert_path"*)
         if [[ "$(read_kv apisix_mtls_with_cert_ok "1")" == "1" ]]; then
-          printf '{"etcdserver":"3.5.31","etcdcluster":"3.5.0"}\n'
+          printf '{"etcdserver":"3.5.36","etcdcluster":"3.5.0"}\n'
           exit 0
         fi
         echo 'ERR: tls handshake failed' >&2
         exit 1 ;;
       resty*"https://apisix-etcd.platform-system.svc.cluster.local:2379/version"*)
         if [[ "$(read_kv apisix_mtls_nocert_ok "0")" == "1" ]]; then
-          printf '{"etcdserver":"3.5.31","etcdcluster":"3.5.0"}\n'
+          printf '{"etcdserver":"3.5.36","etcdcluster":"3.5.0"}\n'
           exit 0
         fi
         echo 'ERR: tls: certificate required' >&2
@@ -425,7 +425,7 @@ spec:
     spec:
       containers:
         - name: etcd
-          image: registry.k8s.io/etcd:3.5.31-0
+          image: registry.k8s.io/etcd:3.5.36-0
           command:
             - etcd
             - --data-dir=/var/etcd/data

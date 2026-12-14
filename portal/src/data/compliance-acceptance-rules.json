@@ -341,7 +341,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.apisixUid636",
-      "owner": "apisix 2.13.0 / 3.15.0 (gitops/charts/narwhal-apps/templates/apisix.yaml)",
+      "owner": "apisix 3.1.0 / 3.21.0 (gitops/charts/narwhal-apps/templates/apisix.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

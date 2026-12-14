@@ -6,14 +6,14 @@ Pins:
    - Top-level securityContext sets readOnlyRootFilesystem=true alongside existing
      allowPrivilegeEscalation=false, runAsNonRoot=true, runAsUser=636, drop=[ALL],
      and seccompProfile.type=RuntimeDefault.
-   - extraInitContainers runs init-conf with image apache/apisix:3.15.0-ubuntu
+   - extraInitContainers runs init-conf with image apache/apisix:3.21.0-ubuntu
      (matching the rendered main container image), the same hardened securityContext,
      bounded resources, and `cp -R /usr/local/apisix/conf/. /conf-rw/` (not `cp -a`,
      which fails on /conf-rw/. mtimes).
    - extraVolumes / extraVolumeMounts provide emptyDir mounts for
      /usr/local/apisix/conf (listed before /usr/local/apisix/conf/cert/narwhal in GitOps),
      /usr/local/apisix/logs, /tmp, and /usr/local/apisix/{client_body,proxy,fastcgi,uwsgi,scgi}_temp.
-2. Offline helm template renders for apisix-2.13.0.tgz (both 08-1-networking.sh and
+2. Offline helm template renders for apisix-3.1.0.tgz (both 08-1-networking.sh and
    GitOps apisix.yaml) when an airgap bundle is present.
 """
 import argparse
@@ -33,7 +33,7 @@ FILES = {
 }
 ERRORS = (AssertionError, KeyError, TypeError, ValueError, yaml.YAMLError)
 
-EXPECTED_IMAGE = "apache/apisix:3.15.0-ubuntu"
+EXPECTED_IMAGE = "apache/apisix:3.21.0-ubuntu"
 EXPECTED_WRITABLE_MOUNTS = (
     ("apisix-conf", "/usr/local/apisix/conf"),
     ("apisix-logs", "/usr/local/apisix/logs"),
@@ -143,7 +143,7 @@ def verify(root: Path) -> None:
 
 
 def verify_helm_renders(root: Path) -> bool:
-    chart_tgz = _find_chart(root, "apisix-2.13.0.tgz")
+    chart_tgz = _find_chart(root, "apisix-3.1.0.tgz")
     if not chart_tgz:
         return False
 
@@ -203,7 +203,7 @@ def mutation_verify(root: Path) -> int:
         ("net_sh", "  - name: apisix-conf\n    mountPath: /usr/local/apisix/conf\n", ""),
         ("net_sh", "cp -R /usr/local/apisix/conf/. /conf-rw/", "cp -a /usr/local/apisix/conf/. /conf-rw/"),
         ("net_sh", "  - name: apisix-client-body-temp\n    mountPath: /usr/local/apisix/client_body_temp\n", ""),
-        ("net_sh", "image: \"apache/apisix:3.15.0-ubuntu\"", "image: \"apache/apisix:3.15.0-debian\""),
+        ("net_sh", "image: \"apache/apisix:3.21.0-ubuntu\"", "image: \"apache/apisix:3.21.0-debian\""),
         ("apisix_yaml", "        securityContext:\n          allowPrivilegeEscalation: false\n          readOnlyRootFilesystem: true", "        securityContext:\n          allowPrivilegeEscalation: false\n          readOnlyRootFilesystem: false"),
         ("apisix_yaml", "          - name: apisix-conf\n            mountPath: /usr/local/apisix/conf\n", ""),
         ("apisix_yaml", "cp -R /usr/local/apisix/conf/. /conf-rw/", "cp -a /usr/local/apisix/conf/. /conf-rw/"),

@@ -34,7 +34,7 @@ spec:
       containers:
         - name: etcd
           # registry.k8s.io: K8s 공식 레지스트리, ARM64 지원, no Bitnami
-          image: registry.k8s.io/etcd:3.5.31-0
+          image: registry.k8s.io/etcd:3.5.36-0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -104,7 +104,7 @@ spec:
             secretName: apisix-etcd-tls
 ---
 # etcd server TLS Certificate (cert-manager, narwhal-ca-issuer; KISA-ETCD-02 Stage 2)
-# D-ETCD-TLS-EKU: etcd v3.5.31 internal gRPC-gateway (server/embed/etcd.go:835-848) dials the
+# D-ETCD-TLS-EKU: etcd v3.5.x internal gRPC-gateway (server/embed/etcd.go:835-848) dials the
 # local gRPC server using --cert-file/--key-file when --client-cert-auth=true, and the pod's
 # etcdctl readinessProbe dials https://127.0.0.1:2379 with the same cert, so usages MUST include
 # both `server auth` and `client auth` and ipAddresses MUST include 127.0.0.1.

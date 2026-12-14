@@ -32,7 +32,7 @@ def check(condition, name):
 # ref -> (repo path the registry must serve, tag, digest the stub answers with or None=404)
 CASES = {
   'busybox:1.28': ('docker.io/library/busybox', '1.28', D['a']),
-  'apache/apisix:3.15.0-ubuntu': ('docker.io/apache/apisix', '3.15.0-ubuntu', D['b']),
+  'apache/apisix:3.21.0-ubuntu': ('docker.io/apache/apisix', '3.21.0-ubuntu', D['b']),
   'docker.io/grafana/loki:3.7.11': ('docker.io/grafana/loki', '3.7.11', D['c']),
   'ghcr.io/dasomel/goharbor/nginx-photon:v2.15.1': ('ghcr.io/dasomel/goharbor/nginx-photon', 'v2.15.1', D['d']),
   'registry.k8s.io/sig-storage/csi-resizer:v2.2.1': ('registry.k8s.io/sig-storage/csi-resizer', 'v2.2.1', D['e']),
@@ -92,7 +92,7 @@ def harness(script, parity=True):
     out = r.stdout
     check(r.returncode == 1, 'exit 1 while images are missing or mismatched')
     check(re.search(r'^PRESENT busybox:1\.28 ', out, re.M), 'docker.io library image PRESENT')
-    check(re.search(r'^PRESENT apache/apisix:3\.15\.0-ubuntu ', out, re.M), 'docker.io org image PRESENT')
+    check(re.search(r'^PRESENT apache/apisix:3\.21\.0-ubuntu ', out, re.M), 'docker.io org image PRESENT')
     check(re.search(r'^PRESENT docker\.io/grafana/loki:3\.7\.11 ', out, re.M), 'qualified docker.io image PRESENT')
     check(re.search(r'^PRESENT ghcr\.io/dasomel/goharbor/nginx-photon', out, re.M), 'ghcr.io nested path PRESENT')
     check(re.search(r'^PRESENT registry\.k8s\.io/sig-storage/csi-resizer', out, re.M), 'registry.k8s.io PRESENT')

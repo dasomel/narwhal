@@ -362,10 +362,7 @@ rm -rf "${APISIX_KEY_DIR}"
 cat > /tmp/apisix-values.yaml << 'EOF'
 apisix:
   enabled: true
-  image:
-    repository: apache/apisix
-    tag: "3.15.0-debian"
-  # D2: chart v2.13.0 defaults apisix.ssl.enabled=false; without this the rendered
+  # D2: chart v3.1.0 defaults apisix.ssl.enabled=false; without this the rendered
   # config.yaml has no ssl block → 443/TLS never listens → Harbor push EOF, OIDC unreachable.
   ssl:
     enabled: true
@@ -376,7 +373,7 @@ apisix:
         proxy_buffer_size 16k;
         proxy_buffers 8 16k;
         proxy_busy_buffers_size 32k;
-  # D3: chart v2.13.0 has no top-level `admin:` key — Helm silently drops unknown keys,
+  # D3: chart v3.1.0 has no top-level `admin:` key — Helm silently drops unknown keys,
   # so a sibling `admin:` block (as this file had) never reaches the chart at all; the
   # schema is `apisix.admin.{enabled,type,port,allow.ipList}` (verified via the pinned
   # chart values and template). `enabled`/`type`/`port` are explicit defaults
@@ -389,6 +386,9 @@ apisix:
       ipList:
         - 127.0.0.1/32
         - "${POD_NETWORK_CIDR}"
+    # Chart 3.1.0 defaults enable_admin_ui to true; the GitOps config.yaml does not enable it,
+    # so keep the bootstrap render identical until Argo syncs.
+    enable_admin_ui: false
     # Keys come from the apisix-admin-key Secret (env APISIX_ADMIN_KEY / APISIX_VIEWER_KEY);
     # the rendered config holds only the env placeholders.
     credentials:
@@ -396,14 +396,14 @@ apisix:
       secretAdminKey: key
       secretViewerKey: viewer
 # Top-level securityContext, init-conf & writable emptyDirs for APISIX container
-# (chart v2.13.0 reads .Values.resources, .Values.securityContext, .Values.extraInitContainers,
+# (chart v3.1.0 reads .Values.resources, .Values.securityContext, .Values.extraInitContainers,
 # .Values.extraVolumes, .Values.extraVolumeMounts at top-level; D-NETWORKING-HARDENING, D-apisix-rofs).
 # D-apisix-rofs (#726): readOnlyRootFilesystem=true requires writable emptyDirs for
 # /usr/local/apisix/conf (populated at startup via init-conf cp -R, not cp -a which fails on
 # /conf-rw/. times), /usr/local/apisix/logs, /tmp, and Nginx *_temp dirs. Chart renders
 # extraVolumeMounts after its subPath config.yaml mount, and kubelet applies mounts by path
 # depth so subPath config.yaml overlays on top of the /usr/local/apisix/conf emptyDir.
-# Init container image pins apache/apisix:3.15.0-ubuntu (the actual top-level chart default
+# Init container image pins apache/apisix:3.21.0-ubuntu (the actual top-level chart default
 # rendered by deployment.yaml and mirrored in scripts/airgap/images.txt).
 securityContext:
   allowPrivilegeEscalation: false
@@ -417,7 +417,7 @@ securityContext:
     type: RuntimeDefault
 extraInitContainers:
   - name: init-conf
-    image: "apache/apisix:3.15.0-ubuntu"
+    image: "apache/apisix:3.21.0-ubuntu"
     imagePullPolicy: IfNotPresent
     command:
       - sh
@@ -555,7 +555,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace platform-system \
     --create-namespace \
-    --version 2.13.0 \
+    --version 3.1.0 \
     --skip-crds \
     -f /tmp/apisix-values.yaml; then
     APISIX_OK=true; break
@@ -570,7 +570,7 @@ fi
 
 rm /tmp/apisix-values.yaml
 
-# Patch gateway service type (chart v2.13.0 ignores gateway.type value).
+# Patch gateway service type (chart v3.1.0 ignores gateway.type value; uses service.type).
 # Vagrant: LoadBalancer via MetalLB. Cloud: NodePort fronted by the Kakao worker LB.
 if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   echo "Patching APISIX gateway service to NodePort (Kakao worker LB fronts it)..."
@@ -581,10 +581,11 @@ else
   kubectl patch svc apisix-gateway -n platform-system \
     -p '{"spec":{"type":"LoadBalancer"},"metadata":{"annotations":{"metallb.universe.tf/loadBalancerIPs":"192.168.56.200"}}}' || true
 fi
-# D2: chart v2.13.0 also fails to add the 443→9443 port even when gateway.tls.enabled=true;
-# add it idempotently via JSON merge patch (duplicate ports are rejected by the API server,
-# so the || true is only for the rare case the svc doesn't exist yet on a partial re-run).
-echo "Patching APISIX gateway service to add 443/TLS port (D2: chart v2.13.0 bug)..."
+# D2: safety net only. `helm template` of chart 2.13.0 and 3.1.0 with these bootstrap values
+# both render the 443→9443 port (gateway.tls.servicePort); patch it in idempotently only if a
+# partial re-run left the svc without it (duplicate ports are rejected by the API server, so
+# the || true is only for the rare case the svc doesn't exist yet).
+echo "Ensuring APISIX gateway service has the 443/TLS port (D2: gateway.tls.* key)..."
 # Capture, then test: grep -q on a kubectl pipe can SIGPIPE the producer under pipefail.
 gw_ports=$(kubectl get svc apisix-gateway -n platform-system -o jsonpath='{.spec.ports[*].port}' 2>/dev/null || true)
 grep -qw 443 <<<"${gw_ports}" || \
@@ -614,7 +615,7 @@ print(json.dumps([{"op":"replace","path":"/spec/ports","value":ports}]))
 fi
 
 # Patch APISIX configmap: wire Narwhal Root CA trust and etcd mTLS client cert/key
-# (chart v2.13.0 mounts etcd.auth.tls without readOnly=true; we use readOnly extraVolumeMounts
+# (chart v3.1.0 mounts etcd.auth.tls without readOnly=true; we use readOnly extraVolumeMounts
 # and structured yq edits so bootstrap matches GitOps apisix.yaml exactly — KISA-ETCD-02 Stage 2).
 echo "Patching APISIX configmap (HTTPS mTLS etcd + Narwhal Root CA trust)..."
 APISIX_CFG_TMP=$(mktemp)
@@ -659,8 +660,8 @@ echo "APISIX installed"
 
 #=========================================
 # APISIX Ingress Controller
-# Note: apisix/apisix chart v2.13.0 does NOT render ingressController deployment
-# despite ingressController.enabled=true in values. Install separately.
+# Note: apisix/apisix chart v3.1.0 uses kebab-case ingress-controller (v2.x, 1.5.0);
+# Narwhal keeps frozen IC 1.8.0 (chart 0.14.1) installed separately below.
 #=========================================
 echo "=== Installing APISIX Ingress Controller ==="
 

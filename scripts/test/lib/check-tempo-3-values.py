@@ -40,9 +40,17 @@ def values_object(text):
     return yaml.safe_load(text)["spec"]["source"]["helm"]["valuesObject"]
 
 
-def mib(q):
-    m = re.fullmatch(r"(\d+)(Mi|MiB|Gi|GiB)", str(q))
-    return int(m[1]) * (1024 if m[2].startswith("Gi") else 1) if m else None
+def k8s_bytes(q):
+    """Kubernetes resource quantity (limits.memory): binary suffix Ki/Mi/Gi/Ti, no B."""
+    m = re.fullmatch(r"(\d+)(Ki|Mi|Gi|Ti)", str(q))
+    return int(m[1]) * 1024 ** (1 + ("Ki", "Mi", "Gi", "Ti").index(m[2])) if m else None
+
+
+def go_bytes(q):
+    """Go runtime GOMEMLIMIT: bytes with an optional B/KiB/MiB/GiB/TiB suffix (pkg.go.dev/runtime, "GOMEMLIMIT").
+    `Mi`/`Gi` are Kubernetes forms the Go runtime rejects, so they are not accepted here."""
+    m = re.fullmatch(r"(\d+)(B|KiB|MiB|GiB|TiB)?", str(q))
+    return int(m[1]) * (1024 ** ("B", "KiB", "MiB", "GiB", "TiB").index(m[2] or "B")) if m else None
 
 
 def check_texts(t):
@@ -62,10 +70,10 @@ def check_texts(t):
     if "config" in vals:
         errs.append("tempo.yaml must not override the chart-rendered `config` (3.x blocks would be lost)")
     env = {e.get("name"): e.get("value") for e in tempo.get("extraEnv") or []}
-    limit = mib(((tempo.get("resources") or {}).get("limits") or {}).get("memory"))
-    gml = mib(env.get("GOMEMLIMIT"))
+    limit = k8s_bytes(((tempo.get("resources") or {}).get("limits") or {}).get("memory"))
+    gml = go_bytes(env.get("GOMEMLIMIT"))
     if gml is None or limit is None or gml >= limit:
-        errs.append(f"tempo.yaml GOMEMLIMIT ({env.get('GOMEMLIMIT')}) must be a Go size below limits.memory")
+        errs.append(f"tempo.yaml GOMEMLIMIT ({env.get('GOMEMLIMIT')}) must be a Go size (B/KiB/MiB/GiB/TiB, not Mi/Gi) below limits.memory")
     protos = (((tempo.get("receivers") or {}).get("otlp") or {}).get("protocols")) or {}
     if "http" not in protos or protos["http"] is not None:
         errs.append("tempo.yaml must keep OTLP/HTTP disabled (http: null, #691)")
@@ -100,18 +108,34 @@ def check_texts(t):
     return errs
 
 
+def chart_version(path):
+    """Version of a chart directory (Chart.yaml) or of a packaged tempo-<ver>.tgz (from its file name); None if unknown."""
+    p = Path(path)
+    if p.is_dir():
+        f = p / "Chart.yaml"
+        return (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("version") if f.is_file() else None
+    m = re.fullmatch(r"tempo-(\d+\.\d+\.\d+)\.tgz", p.name)
+    return m[1] if m else None
+
+
 def find_chart(root):
+    """A local copy of the pinned chart. A copy of another version is never used (it would render the wrong chart)."""
     for base in (root, *root.parents[:3]):
-        for pat in (f".review/charts/tempo", f"narwhal-airgap-bundle-*/charts/tempo-{CHART}.tgz"):
-            hits = sorted(glob.glob(str(base / pat)))
-            if hits:
-                return hits[0]
+        for pat in (f".review/charts/tempo-{CHART}", ".review/charts/tempo", f"narwhal-airgap-bundle-*/charts/tempo-{CHART}.tgz"):
+            for hit in sorted(glob.glob(str(base / pat))):
+                v = chart_version(hit)
+                if v == CHART:
+                    return hit
+                print(f"WARN: ignoring chart copy {hit}: version {v!r}, pinned {CHART}")
     return None
 
 
 def verify_helm_render(root, app_text):
     chart = find_chart(root)
     if not chart:
+        print(f"SKIP: offline helm render did NOT run: no tempo chart {CHART} copy found "
+              f"(.review/charts/tempo-{CHART}, .review/charts/tempo, or an airgap bundle tempo-{CHART}.tgz); "
+              "the rendered-chart asserts (image, no ballast arg, 24h retention, OTLP gRPC only) were not checked")
         return False
     with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
         yaml.safe_dump(values_object(app_text), f)
@@ -136,6 +160,7 @@ MUTATIONS = [
     ("image tag reverted to 2.9.0", "app", "tag: 3.1.2", "tag: 2.9.0"),
     ("ballast value brought back", "app", "          extraEnv:\n", "          memBallastSizeMbs: 0\n          extraEnv:\n"),
     ("ingester block brought back", "app", "          extraEnv:\n", "          ingester: {}\n          extraEnv:\n"),
+    ("GOMEMLIMIT in Kubernetes form", "app", "value: 1280MiB", "value: 1280Mi"),
     ("GOMEMLIMIT above the limit", "app", "value: 1280MiB", "value: 2048MiB"),
     ("OTLP/HTTP re-enabled", "app", "                http: null\n", "                http:\n                  endpoint: 0.0.0.0:4318\n"),
     ("bootstrap chart reverted", "boot", "--version 3.2.2 \\\n    --set tempo.tag=3.1.2", "--version 2.2.3 \\\n    --set tempo.tag=3.1.2"),
@@ -151,7 +176,26 @@ MUTATIONS = [
 ]
 
 
+def parser_cases():
+    """GOMEMLIMIT follows Go's grammar, limits.memory follows Kubernetes' (#1056)."""
+    assert go_bytes("1280MiB") == 1280 * 2**20 and go_bytes("2GiB") == 2 * 2**30 and go_bytes("1048576") == 2**20
+    assert go_bytes("5B") == 5 and go_bytes("1TiB") == 2**40
+    for bad in ("1280Mi", "2Gi", "1280", "1.5GiB", "1280MB", "1280mib", "", None):
+        assert bad == "1280" or go_bytes(bad) is None, bad  # a bare number is valid Go (bytes)
+    assert k8s_bytes("1536Mi") == 1536 * 2**20 and k8s_bytes("2Gi") == 2 * 2**30
+    assert k8s_bytes("1536MiB") is None and k8s_bytes("1536M") is None and k8s_bytes(None) is None
+    # chart copy selection: wrong-version copies are ignored, never rendered
+    with tempfile.TemporaryDirectory() as d:
+        r = Path(d, "repo", "x", "y", "z")
+        (r / ".review/charts/tempo").mkdir(parents=True)
+        (r / ".review/charts/tempo/Chart.yaml").write_text("version: 2.2.3\n")
+        assert chart_version(r / ".review/charts/tempo") == "2.2.3" and find_chart(r) is None
+        (r / ".review/charts/tempo/Chart.yaml").write_text(f"version: {CHART}\n")
+        assert find_chart(r) == str(r / ".review/charts/tempo")
+
+
 def main():
+    parser_cases()
     texts = {k: (ROOT / p).read_text(encoding="utf-8") for k, p in FILES.items()}
     errs = check_texts(texts)
     if errs:

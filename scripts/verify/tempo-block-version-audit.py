@@ -9,7 +9,8 @@ GitOps pin moves to Tempo 3.x. It lists every `<tenant>/<blockID>/meta.json` and
 stdin, one per line: access key, secret key, bucket (blank = tempo). Keys never go on argv. Optional env
 S3_ENDPOINT, ALLOW_EMPTY=1 (a fresh install has no blocks). Needs boto3 (present in the CNPG postgres
 image). Exit 0 = every block is vParquet4/vParquet5 (vParquet3 only warns), exit 1 = a vParquet2/v2/
-unknown/unreadable block, nothing evaluated, or any S3 error. Writes nothing."""
+unknown/unreadable block, nothing evaluated, a missing dependency, an S3 error or a truncated listing without
+a continuation token. Writes nothing."""
 import json
 import os
 import sys
@@ -21,8 +22,13 @@ WARN = ("vParquet3",)
 
 
 def main(stdin=sys.stdin):
-    import boto3
-    from botocore.config import Config
+    try:
+        import boto3
+        from botocore.config import Config
+        from botocore.exceptions import BotoCoreError, ClientError
+    except ImportError as e:  # a missing dependency is not an S3 problem
+        print(f"FAIL dependency missing: cannot import {e.name or e} (needs boto3; run it in the CNPG postgres image)")
+        return 1
 
     ak, sk, bucket = [stdin.readline().strip() for _ in range(3)]
     bucket = bucket or "tempo"
@@ -33,13 +39,25 @@ def main(stdin=sys.stdin):
                      aws_secret_access_key=sk, config=Config(s3={"addressing_style": "path"}))
 
     keys, token = [], None
-    while True:
-        kw = {"Bucket": bucket, **({"ContinuationToken": token} if token else {})}
-        page = c.list_objects_v2(**kw)
-        keys += [o["Key"] for o in page.get("Contents", [])]
-        token = page.get("NextContinuationToken") if page.get("IsTruncated") else None
-        if not token:
-            break
+    try:
+        while True:
+            kw = {"Bucket": bucket, **({"ContinuationToken": token} if token else {})}
+            page = c.list_objects_v2(**kw)
+            keys += [o["Key"] for o in page.get("Contents", [])]
+            if not page.get("IsTruncated"):
+                break
+            token = page.get("NextContinuationToken")
+            if not token:  # a partial list would hide blocks: never evaluate it
+                print(f"FAIL truncated listing of bucket {bucket!r} without a continuation token after {len(keys)} key(s): "
+                      "the S3 endpoint does not paginate; the audit would cover only part of the bucket")
+                return 1
+    except ClientError as e:
+        err = e.response.get("Error", {}) if isinstance(getattr(e, "response", None), dict) else {}
+        print(f"FAIL S3 rejected the listing ({err.get('Code', 'unknown code')}): check credentials, bucket name and policy")
+        return 1
+    except BotoCoreError as e:
+        print(f"FAIL S3 endpoint unreachable or misconfigured ({type(e).__name__}) at {ENDPOINT}")
+        return 1
 
     counts, bad = {}, []  # counts: (format, compacted) -> n ; bad: (block, why)
     for key in sorted(keys):
@@ -80,6 +98,6 @@ def main(stdin=sys.stdin):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as e:  # an S3 error must read as FAIL, not as a bare traceback
-        print(f"FAIL S3 request error ({type(e).__name__})")
+    except Exception as e:  # anything else must read as FAIL, not as a bare traceback
+        print(f"FAIL unexpected error ({type(e).__name__}): {e}")
         sys.exit(1)

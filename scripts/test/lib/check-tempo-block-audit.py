@@ -4,8 +4,8 @@
 The audit is the pre-upgrade guard for Tempo 3.x (2.10+ cannot read vParquet2, 3.x has no migration).
 Proves: a vParquet2/v2/format-less/unreadable block, live or compacted, on any list page, is exit 1 with
 the block named; vParquet4/5 pass; vParquet3 warns but passes; an empty bucket is exit 1 unless
-ALLOW_EMPTY=1; non-meta objects are ignored; an S3 error is a FAIL line, not a traceback; the keys are
-read from stdin, never argv. --mutation-verify rejects 8 weakened copies of the script."""
+ALLOW_EMPTY=1; non-meta objects are ignored; an import error, a ClientError, a BotoCoreError and any other exception each get their own accurate FAIL line (never a traceback); a truncated listing without a continuation token fails; the keys are
+read from stdin, never argv. --mutation-verify rejects 11 weakened copies of the script."""
 import io
 import json
 import os
@@ -16,6 +16,7 @@ import types
 
 SCRIPT = "scripts/verify/tempo-block-version-audit.py"
 T = "single-tenant"
+STUB_ERRORS = {}
 
 
 def meta(block, fmt, compacted=False):
@@ -24,15 +25,34 @@ def meta(block, fmt, compacted=False):
             json.dumps(body).encode() if fmt != "<garbage>" else b"{not json")
 
 
-def install(objects, page_size=1000, fail=None):
+def install(objects, page_size=1000, fail=None, token_drop=False, no_boto3=False):
     """Stub boto3 over `objects` (key -> bytes), paginating `page_size` keys per list call."""
     boto3 = types.ModuleType("boto3")
     cfg = types.ModuleType("botocore.config")
     cfg.Config = lambda **kw: None
     botocore = types.ModuleType("botocore")
+    exc = types.ModuleType("botocore.exceptions")
+
+    class BotoCoreError(Exception):
+        pass
+
+    class EndpointConnectionError(BotoCoreError):
+        pass
+
+    class ClientError(Exception):
+        def __init__(self, code):
+            super().__init__(code)
+            self.response = {"Error": {"Code": code}}
+
+    exc.BotoCoreError, exc.ClientError = BotoCoreError, ClientError
+    STUB_ERRORS.update(client=ClientError, core=EndpointConnectionError)
 
     class Client:
         def list_objects_v2(self, Bucket, ContinuationToken=None, **kw):
+            if fail == "client":
+                raise ClientError("AccessDenied")
+            if fail == "core":
+                raise EndpointConnectionError()
             if fail:
                 raise RuntimeError(fail)
             keys = sorted(objects)
@@ -40,13 +60,15 @@ def install(objects, page_size=1000, fail=None):
             chunk = keys[start:start + page_size]
             more = start + page_size < len(keys)
             return {"Contents": [{"Key": k} for k in chunk], "IsTruncated": more,
-                    **({"NextContinuationToken": str(start + page_size)} if more else {})}
+                    **({"NextContinuationToken": str(start + page_size)} if more and not token_drop else {})}
 
         def get_object(self, Bucket, Key):
             return {"Body": io.BytesIO(objects[Key])}
 
     boto3.client = lambda *a, **kw: Client()
-    sys.modules.update({"boto3": boto3, "botocore": botocore, "botocore.config": cfg})
+    sys.modules.update({"boto3": boto3, "botocore": botocore, "botocore.config": cfg, "botocore.exceptions": exc})
+    if no_boto3:
+        sys.modules["boto3"] = None  # `import boto3` raises ImportError
 
 
 def run(src, objects, env=None, **kw):
@@ -99,8 +121,16 @@ def cases(src):
     rc, out = run(src, {f"{T}/a1/data.parquet": b"x"})
     assert rc == 1, out  # objects but no meta is still nothing evaluated
 
-    rc, out = run(src, ok, fail="endpoint down")
-    assert rc == 1 and "FAIL S3 request error (RuntimeError)" in out and "Traceback" not in out, out
+    rc, out = run(src, ok, fail="client")
+    assert rc == 1 and "FAIL S3 rejected the listing (AccessDenied)" in out and "Traceback" not in out, out
+    rc, out = run(src, ok, fail="core")
+    assert rc == 1 and "FAIL S3 endpoint unreachable or misconfigured (EndpointConnectionError)" in out, out
+    rc, out = run(src, ok, fail="boom")
+    assert rc == 1 and "FAIL unexpected error (RuntimeError): boom" in out and "S3" not in out and "Traceback" not in out, out
+    rc, out = run(src, ok, no_boto3=True)
+    assert rc == 1 and "FAIL dependency missing: cannot import boto3" in out and "S3" not in out, out
+    rc, out = run(src, ok, page_size=4, token_drop=True)  # truncated, no continuation token: partial list must fail
+    assert rc == 1 and "FAIL truncated listing" in out and "PASS" not in out, out
     assert "sys.argv" not in src and "environ[" not in src, "credentials must come from stdin only"
 
 
@@ -109,9 +139,12 @@ MUTATIONS = [
     ("bad blocks no longer collected", "if fmt not in OK + WARN:", "if False:"),
     ("vParquet3 hard-fails", "WARN = (\"vParquet3\",)", "WARN = ()"),
     ("compacted metas skipped", 'METAS = ("meta.json", "meta.compacted.json")', 'METAS = ("meta.json",)'),
-    ("pagination ignored", 'token = page.get("NextContinuationToken") if page.get("IsTruncated") else None', "token = None"),
+    ("pagination ignored", 'if not page.get("IsTruncated"):', "if True:"),
     ("findings exit 0", "if bad:\n        print(f\"FAIL {len(bad)} of", "if bad and False:\n        print(f\"FAIL {len(bad)} of"),
     ("empty bucket passes", "if not total and os.environ.get", "if False and os.environ.get"),
+    ("truncated listing accepted", "                return 1\n    except ClientError", "                break\n    except ClientError"),
+    ("import error reported as S3", "FAIL dependency missing:", "FAIL S3 request error:"),
+    ("ClientError message lost", "FAIL S3 rejected the listing", "FAIL unexpected error"),
     ("unreadable meta read as OK", 'fmt = f"unreadable({type(e).__name__})"', 'fmt = "vParquet4"'),
 ]
 

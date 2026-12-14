@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-portal-next-16-5-20261215",
-  "task": "Upgrade the portal framework Next.js 16.4.6 -> 16.5.1 (plus eslint-config-next and @tanstack/react-query 5.108.7) and make VERSIONS.md truthful (it said 16.4.5 / next-auth beta.30 while the lockfile resolved 16.4.6 / beta.32). Static preparation only; live trial, portal release and image pin are pending and not done here.",
+  "task": "Upgrade the portal framework Next.js 16.4.6 -> 16.5.1 (plus eslint-config-next) and make VERSIONS.md truthful (it said 16.4.5 / next-auth beta.30 while the lockfile resolved 16.4.6 / beta.32). Static preparation only; live trial, portal release and image pin are pending and not done here.",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-portal-next-16-5.json",
@@ -19,7 +19,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Scope: portal/package.json + pnpm-lock.yaml (next ^16.5.1, eslint-config-next 16.5.1, @tanstack/react-query and devtools ^5.108.7), regenerated THIRD-PARTY-NOTICES.md and oss-versions.generated.json, VERSIONS.md and the two compatibility-matrix mentions. Untouched: portal release tag, container image, gitops portal image pin, next.config.ts, live cluster. next-auth beta.32, react/react-dom 19.3.1 and @auth/core 0.41.3 are already the latest published tags."
+      "summary": "Scope: portal/package.json + pnpm-lock.yaml (next ^16.5.1, eslint-config-next 16.5.1, (@tanstack/react-query and devtools stay at 5.108.4: see e-cooling)), regenerated THIRD-PARTY-NOTICES.md and oss-versions.generated.json, VERSIONS.md and the two compatibility-matrix mentions. Untouched: portal release tag, container image, gitops portal image pin, next.config.ts, live cluster. next-auth beta.32, react/react-dom 19.3.1 and @auth/core 0.41.3 are already the latest published tags."
     },
     {
       "id": "e2",
@@ -73,6 +73,11 @@
       "type": "task_outcome",
       "state": "A",
       "summary": "Complete for static preparation only; live trial, release and image pin are pending and not claimed."
+    },
+    {
+      "id": "e-cooling",
+      "type": "bug_fix",
+      "summary": "Review of PR #1062 found CI job 'Portal new lockfile entries have matured' red: the TanStack Query 5.108.7 packages (query-core, react-query, react-query-devtools, query-devtools) were published 2026-12-08, younger than the portal lockfile 7-day cooling window (portal/scripts/check-lockfile-cooling.mjs, COOLING_EXCEPTIONS empty). They are not needed for the Next.js upgrade, so the TanStack bump was reverted (package.json back to ^5.108.4, lockfile re-resolved from main with only next / eslint-config-next moved, THIRD-PARTY-NOTICES regenerated) instead of adding an exception. TanStack 5.108.7 can be taken after 2026-12-15T08:32Z. Installed next 16.5.1 and react-query 5.108.4 confirmed in node_modules."
     }
   ]
 }

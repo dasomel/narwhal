@@ -21249,7 +21249,7 @@ limitations under the License.
 
 </details>
 
-### @tanstack/query-core@5.108.7
+### @tanstack/query-core@5.108.4
 
 - License: `MIT`
 - Author: tannerlinsley
@@ -21283,7 +21283,7 @@ SOFTWARE.
 
 </details>
 
-### @tanstack/react-query@5.108.7
+### @tanstack/react-query@5.108.4
 
 - License: `MIT`
 - Author: tannerlinsley

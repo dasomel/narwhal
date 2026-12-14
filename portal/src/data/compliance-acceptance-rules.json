@@ -626,7 +626,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.corednsKubeadm",
-      "owner": "Kubernetes 1.35.7 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -694,7 +694,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedkubeadmEtcdHost",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh, scripts/ops/apply-control-plane-security-context.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh, scripts/ops/apply-control-plane-security-context.sh)",
       "reviewedAt": "2026-11-29"
     },
     {
@@ -713,7 +713,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedkubeadmHost",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -727,7 +727,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.apiserverNetBindFileCap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -746,7 +746,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedkubeadmHost",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -765,7 +765,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedkubeadmHost",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh, scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1433,7 +1433,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCoreDns",
-      "owner": "Kubernetes 1.35.7 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1447,7 +1447,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemCoreDns",
-      "owner": "Kubernetes 1.35.7 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 kubeadm addon (scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1811,7 +1811,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1913,7 +1913,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1931,7 +1931,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2005,7 +2005,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2023,7 +2023,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2037,7 +2037,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2051,7 +2051,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2065,7 +2065,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2079,7 +2079,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2093,7 +2093,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2107,7 +2107,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2121,7 +2121,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2135,7 +2135,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2149,7 +2149,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2163,7 +2163,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2177,7 +2177,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2191,7 +2191,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2205,7 +2205,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2219,7 +2219,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2233,7 +2233,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2247,7 +2247,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2261,7 +2261,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2275,7 +2275,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2289,7 +2289,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2303,7 +2303,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2318,7 +2318,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2332,7 +2332,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2347,7 +2347,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2361,7 +2361,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2375,7 +2375,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2389,7 +2389,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -2567,7 +2567,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2590,7 +2590,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeadmAdminBindings",
-      "owner": "Kubernetes 1.35.7 / kubeadm (scripts/cluster/02-init-cluster.sh)",
+      "owner": "Kubernetes 1.36.8 / kubeadm (scripts/cluster/02-init-cluster.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -2613,7 +2613,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2637,7 +2637,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2661,7 +2661,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2686,7 +2686,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2710,7 +2710,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2734,7 +2734,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2758,7 +2758,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2782,7 +2782,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2806,7 +2806,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2830,7 +2830,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2854,7 +2854,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2878,7 +2878,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2902,7 +2902,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2932,7 +2932,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2956,7 +2956,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -2980,7 +2980,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3004,7 +3004,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3034,7 +3034,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3058,7 +3058,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3082,7 +3082,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3106,7 +3106,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3130,7 +3130,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3154,7 +3154,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3178,7 +3178,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3202,7 +3202,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3226,7 +3226,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3251,7 +3251,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3275,7 +3275,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3299,7 +3299,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3323,7 +3323,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3347,7 +3347,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3371,7 +3371,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3395,7 +3395,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3419,7 +3419,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3443,7 +3443,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3467,7 +3467,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3491,7 +3491,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3515,7 +3515,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3539,7 +3539,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3562,7 +3562,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3581,7 +3581,7 @@
       "subjects": [],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3604,7 +3604,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     },
     {
@@ -3627,7 +3627,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiedBootstrap",
-      "owner": "Kubernetes 1.35.7 (scripts/common/03-k8s-install.sh)",
+      "owner": "Kubernetes 1.36.8 (scripts/common/03-k8s-install.sh)",
       "reviewedAt": "2026-11-24"
     }
   ],

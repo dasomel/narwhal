@@ -1,0 +1,31 @@
+schema: narwhal.versions/v1
+name: helm
+kind: binary
+version: v4.3.3
+upstream: https://github.com/helm/helm
+files:
+  - name: helm
+    arches: [amd64, arm64]
+    url: https://get.helm.sh/helm-{version}-linux-{arch}.tar.gz
+    sha256:
+      amd64: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+      arm64: 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+sinks:
+  - path: scripts/airgap/07-save-binaries.sh
+    match: '^HELM_VERSION="\$\{HELM_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/refresh-binary-checksums.sh
+    match: '^HELM_VERSION="\$\{HELM_VERSION:-{version}\}"$'
+  - path: scripts/airgap/lib/binary-checksums.tsv
+    match: '^helm\tamd64\t{version}\t{sha256.helm.amd64}\thttps://get\.helm\.sh/helm-{version}-linux-amd64\.tar\.gz$'
+  - path: scripts/airgap/lib/binary-checksums.tsv
+    match: '^helm\tarm64\t{version}\t{sha256.helm.arm64}\thttps://get\.helm\.sh/helm-{version}-linux-arm64\.tar\.gz$'
+  - path: .github/workflows/lint.yml
+    match: '^\s+HELM_VERSION: {version}$'
+  - path: .github/workflows/lint.yml
+    match: '^\s+HELM_SHA256: {sha256.helm.amd64}$'
+  - path: scripts/ci/check-ci-tool-cooling.py
+    match: '^\s+\("github-release", "helm/helm", "{version}"\): \($'
+  - path: VERSIONS.md
+    match: '^\| Helm \| {version} \| Package manager \|$'
+  - path: portal/src/data/oss-versions.generated.json
+    match: '^\s+"component": "Helm",\n\s+"section": "[^"]+",\n\s+"version": "{version_nov}",'

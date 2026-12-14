@@ -6,7 +6,6 @@ set -euo pipefail
 source /home/vagrant/scripts/common/lib.sh
 require_supported_os
 
-K8S_VERSION="${K8S_VERSION:-1.35}"
 # The exact patch release to install. This used to be decorative: it appeared only in
 # the banner below while apt installed whatever the v1.35 repo currently served, so on
 # 2026-08-04 the banner announced 1.35.5 while every node came up on 1.35.7. Two things
@@ -15,6 +14,11 @@ K8S_VERSION="${K8S_VERSION:-1.35}"
 # scripts/airgap/01-generate-image-list.sh parses this same value out of the Vagrantfile
 # to build the offline bundle, so the bundle was assembled for a version nothing runs.
 K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.36.8}"
+# D-1056-MINOR-FROM-PATCH: the apt repo minor is derived from the patch, never a literal of its own.
+# A separate "${K8S_VERSION:-1.35}" outlived the 1.36 default bump, so a caller that passed neither
+# variable would have asked the v1.35 repo for 1.36.8 (and failed). Cost: a caller that sets only
+# K8S_VERSION to a different minor than K8S_PATCH_VERSION still fails closed at the apt lookup below.
+K8S_VERSION="${K8S_VERSION:-${K8S_PATCH_VERSION%.*}}"
 
 echo "=== Kubernetes v${K8S_PATCH_VERSION} Installation ==="
 

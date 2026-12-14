@@ -590,20 +590,24 @@ refuse_unfinished_run() {
   tgt=$(printf '%s' "$st" | json_field targetVersion)
   # D-K8SUP-FINISHED: a state entry whose checkpoint dir exists on no node is stale (e.g. a destroyed disposable VM that
   # reused this server URL). Stay fail-closed (never auto-delete state) but say so instead of offering a hopeless --resume.
-  local present=0 absent=0 probe_rc
+  # "Stale" needs every node to answer "absent"; an unreachable node (any other rc) may still hold the checkpoint (#1056).
+  local present=0 absent=0 unreachable=0 probe_rc
   for m in "${NODES[@]}"; do
     probe_rc=0
     run_node "$m" check-backup-dir "$bdir" >/dev/null 2>&1 || probe_rc=$?
-    if ((probe_rc == 0)); then present=$((present + 1)); elif ((probe_rc == 3)); then absent=$((absent + 1)); fi
+    if ((probe_rc == 0)); then present=$((present + 1)); elif ((probe_rc == 3)); then absent=$((absent + 1)); else unreachable=$((unreachable + 1)); fi
   done
-  if ((present == 0 && absent > 0)); then
+  if ((${#NODES[@]} > 0 && absent == ${#NODES[@]})); then
     add_gate unfinished_run FAIL "stale state: the earlier run to ${tgt} recorded checkpoint ${bdir}, which does not exist on any of the ${absent} node(s) checked; archive that cluster entry in ${STATE_DIR}/state.json (move the file aside) if the run is void, then re-run"
     echo "ERROR: refusing a fresh --apply: ${STATE_DIR}/state.json records an unfinished run to ${tgt} with checkpoint ${bdir}, but that directory is absent on all ${absent} node(s) checked." >&2
     echo "ERROR: the entry looks stale (e.g. a destroyed or rebuilt VM that reused this API server URL). Nothing was changed. If the earlier run is void, archive the state file (mv ${STATE_DIR}/state.json ${STATE_DIR}/state.json.stale-<date>) and re-run; otherwise restore the checkpoint." >&2
     return 1
   fi
-  add_gate unfinished_run FAIL "an earlier --apply to ${tgt} (checkpoint ${bdir}) did not pass post-verify; use --apply --resume to continue or --rollback ${bdir}"
+  local unreach_note=""
+  if ((unreachable > 0)); then unreach_note=" (checkpoint not confirmed on ${unreachable} unreachable node(s))"; fi
+  add_gate unfinished_run FAIL "an earlier --apply to ${tgt} (checkpoint ${bdir}) did not pass post-verify${unreach_note}; use --apply --resume to continue or --rollback ${bdir}"
   echo "ERROR: refusing a fresh --apply: the earlier run to ${tgt} is unfinished (checkpoint ${bdir})." >&2
+  if ((unreachable > 0)); then echo "ERROR: ${unreachable} node(s) were unreachable, so the checkpoint could not be confirmed on them; the entry is not treated as stale." >&2; fi
   echo "ERROR: continue it with the same command plus --resume, or restore every node first (workers first, then control planes in reverse apply order):" >&2
   for m in "${NODES[@]}"; do cli_csv="${cli_csv:+${cli_csv},}${m%%=*}"; done
   if run_helper kubelet-skew "$WORK/nodes.json" "$CURRENT_VERSION" "$CURRENT_VERSION" "$cli_csv" || [[ -n "$GATE_OUT" ]]; then

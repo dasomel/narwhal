@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -71,8 +72,57 @@ def load_texts(root: Path) -> dict[str, str]:
     return {k: (root / k).read_text(encoding="utf-8") for k in keys}
 
 
-def check_static(texts: dict[str, str]) -> list[str]:
+def check_refuse_unfinished_run(entry: str) -> list[str]:
+    """#1056: run the real refuse_unfinished_run body against stubbed nodes (rc 0 present, 3 absent, other unreachable)."""
+    m = re.search(r"^refuse_unfinished_run\(\) \{.*?^\}\n", entry, re.S | re.M)
+    if not m:
+        return [f"{ENTRY}: refuse_unfinished_run body not found"]
+    cases = (
+        ("all absent", "3 3", True, False, 0),
+        ("one present one absent", "0 3", False, False, 0),
+        ("one absent one unreachable", "3 255", False, True, 1),
+        ("all unreachable", "255 1", False, True, 2),
+        ("one present one unreachable", "0 255", False, True, 1),
+        ("no nodes listed", "", False, False, 0),
+    )
     errs: list[str] = []
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "state.json").write_text("{}", encoding="utf-8")
+        for label, rcs, stale, mentions, count in cases:
+            script = f"""
+STATE_DIR={td}; HELPER=x; WORK=x; CURRENT_VERSION=v1; CLUSTER_STATE_KEY=k
+RCS=({rcs}); NODES=(); for i in "${{!RCS[@]}}"; do NODES+=("n$i=x"); done; CP_NODES=(); WORKER_NODES=(); APPLIED_MAPPINGS=()
+load_cluster_basics() {{ return 0; }}
+cluster_state_key() {{ return 0; }}
+python3() {{ printf x; }}
+json_field() {{ case "$1" in checkpointDone) echo true;; finished) echo false;; backupDir) echo /bd;; targetVersion) echo v2;; esac; }}
+add_gate() {{ echo "GATE $1 $2 $3"; }}
+run_helper() {{ return 1; }}
+topology_from_gate_out() {{ :; }}
+print_applied_rollback_hints() {{ :; }}
+IDX=0
+run_node() {{ local rc=${{RCS[IDX]}}; IDX=$((IDX + 1)); return "$rc"; }}
+{m.group(0)}
+refuse_unfinished_run; echo "RC $?"
+"""
+            r = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, env={"PATH": ""}, check=False)
+            out = r.stdout + r.stderr
+            if "RC 1" not in r.stdout:
+                errs.append(f"{ENTRY}: refuse_unfinished_run ({label}) must stay fail-closed (rc 1): {out.strip()[:200]}")
+            if ("stale state:" in out) != stale:
+                errs.append(f"{ENTRY}: refuse_unfinished_run ({label}) stale wording must be {stale}: {out.strip()[:200]}")
+            if stale:
+                continue
+            if "--resume" not in out:
+                errs.append(f"{ENTRY}: refuse_unfinished_run ({label}) must offer --resume/--rollback")
+            has_count = f"{count} unreachable node(s)" in out
+            if mentions and not has_count or (not mentions and "unreachable" in out):
+                errs.append(f"{ENTRY}: refuse_unfinished_run ({label}) must report exactly {count} unreachable node(s): {out.strip()[:200]}")
+    return errs
+
+
+def check_static(texts: dict[str, str]) -> list[str]:
+    errs: list[str] = check_refuse_unfinished_run(texts[ENTRY])
     entry = texts[ENTRY]
     lib = texts[LIB]
     verify = texts[VERIFY]
@@ -697,6 +747,10 @@ STATIC_MUTATIONS = [
     ("dpkg audit rollback gate removed", NODE, 'out=$(dpkg_audit_problems)\n', 'out=""\n'),
     ("harden unit preflight gate removed", ENTRY, "add_gate harden_unit PASS", "add_gate other_unit PASS"),
     ("version consistency gate removed", ENTRY, "add_gate version_consistency FAIL", "add_gate version_other FAIL"),
+    ("stale wording on any absent node", ENTRY, "if ((${#NODES[@]} > 0 && absent == ${#NODES[@]})); then", "if ((present == 0 && absent > 0)); then"),
+    ("empty node list called stale", ENTRY, "if ((${#NODES[@]} > 0 && absent == ${#NODES[@]})); then", "if ((absent == ${#NODES[@]})); then"),
+    ("unreachable nodes not counted", ENTRY, "else unreachable=$((unreachable + 1)); fi", "fi"),
+    ("unreachable count dropped from gate", ENTRY, "${unreach_note}; use", "; use"),
     ("unfinished run guard removed", ENTRY, "refuse_unfinished_run; then", "true; then"),
     ("finished mark removed", ENTRY, "state mark-finished", "state mark-other"),
     ("etcd staging space check removed", NODE, "/var/lib/etcd; do", "; do"),

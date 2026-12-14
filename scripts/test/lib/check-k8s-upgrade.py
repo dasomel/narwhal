@@ -162,6 +162,12 @@ def check_static(texts: dict[str, str]) -> list[str]:
         if vneedle not in verify:
             errs.append(f"{VERIFY}: missing {vneedle!r}")
 
+    # Live 2026-12-14 fixes: stale-checkpoint report, topology pass-through, bounded mirror-pod poll
+    if "check-backup-dir)" not in node or "check-backup-dir" not in entry or "looks stale" not in entry:
+        errs.append(f"{NODE}/{ENTRY}: refuse_unfinished_run must probe the recorded checkpoint (check-backup-dir) and report a stale entry")
+    if "NARWHAL_TOPOLOGY" not in verify or "MIRROR_PODS_MAX_ATTEMPTS" not in verify:
+        errs.append(f"{VERIFY}: post_verify_cluster must pass the measured topology and post_apiserver_mirror_pods must poll (bounded)")
+
     # PID-change gate before /readyz
     m_wait = re.search(r"wait_apiserver_restart\(\) \{.*?\n\}", node, re.S)
     if not m_wait or "old_pid" not in m_wait.group(0) or "wait_readyz" not in m_wait.group(0):

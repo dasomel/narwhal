@@ -10,7 +10,7 @@ metadata:
   name: chaos-controller-manager-experiments
   namespace: chaos-testing
 rules:
-  # v2.8.3 controllers/common watches and updates experiments. Schedule cron/pause/gc,
+  # v2.8.9 controllers/common watches and updates experiments. Schedule cron/pause/gc,
   # Workflow chaos nodes and remotechaos add child create/delete and local updates.
   - apiGroups: [chaos-mesh.org]
     resources:
@@ -46,10 +46,11 @@ rules:
   - apiGroups: [chaos-mesh.org]
     resources: [schedules/finalizers, workflownodes/finalizers, workflows/finalizers]
     verbs: [update]
-  # validate-auth's resourceFor lowercases Kind for SARs on generated objects.
+  # validate-auth's resourceFor lowercases Kind for SARs on generated objects;
+  # since v2.8.5 (#5079) sarVerb maps admission CREATE/UPDATE to create/update.
   - apiGroups: [chaos-mesh.org]
     resources: [schedule, workflow]
-    verbs: [create]
+    verbs: [create, update]
   # pkg/selector/physicalmachine and pkg/selector/nodevolumepath use cached Get.
   - apiGroups: [chaos-mesh.org]
     resources: [physicalmachines]

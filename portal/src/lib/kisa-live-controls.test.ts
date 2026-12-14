@@ -1021,7 +1021,7 @@ describe("KISA-IMG-02 live evaluation", () => {
         {
           metadata: { name: "r3", namespace: "chaos-testing" },
           scope: { kind: "DaemonSet", name: "chaos-daemon", namespace: "chaos-testing" },
-          results: [{ policy: "verify-image-signatures", result: "fail", message: "failed to verify image ghcr.io/chaos-mesh/chaos-daemon:v2.8.3: no sig" }],
+          results: [{ policy: "verify-image-signatures", result: "fail", message: "failed to verify image ghcr.io/chaos-mesh/chaos-daemon:v2.8.9: no sig" }],
         },
       ],
     })

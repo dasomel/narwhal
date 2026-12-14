@@ -35,6 +35,10 @@ COOLING_EXCEPTIONS: dict[tuple[str, str, str], str] = {
     "owner decision 2026-12-13: no cooling window applies to OSS upgrades; "
     "v4.3.3 is a security release fixing 7 GHSAs"
   ),
+  ("github-release", "mikefarah/yq", "v4.55.1"): (
+    "owner decision 2026-12-13/15: no cooling window applies to OSS upgrades; "
+    "v4.55.1 released 2026-12-13, matures 2026-12-20T04:23:40Z"
+  ),
 }
 
 # D-BINARY-TABLE (#164): the only place a pinned CI binary is mapped to its upstream

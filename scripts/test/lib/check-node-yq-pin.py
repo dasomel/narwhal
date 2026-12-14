@@ -162,7 +162,7 @@ INHERIT_PATH = False  # mutation switch only: the stub must never see the caller
 STUB_TOOLS = ("sed", "head", "chmod")  # the only external commands the block and the fakes use
 
 
-def run_install_block(text, initial, mode="ok", pin="v4.54.3"):
+def run_install_block(text, initial, mode="ok", pin="v4.55.1"):
     """Stub-run the install block with a hermetic PATH (fake dir + symlinks to STUB_TOOLS, nothing else).
     initial: --version output of the pre-existing yq, or None for no yq. mode of the fake install_bin:
     ok = writes the pinned yq over the PATH one; shadow = pinned yq lands off PATH (an older one still wins);
@@ -201,13 +201,13 @@ def run_install_block(text, initial, mode="ok", pin="v4.54.3"):
 
 
 OLD = "yq (https://github.com/mikefarah/yq/) version v4.44.6"
-PIN = "yq (https://github.com/mikefarah/yq/) version v4.54.3"
+PIN = "yq (https://github.com/mikefarah/yq/) version v4.55.1"
 # (name, initial yq --version output, install mode, expected installs, expected rc, expected output substring)
 INSTALL_CASES = [
     ("missing -> install", None, "ok", 1, 0, ""),
     ("old v4.44.6 -> install", OLD, "ok", 1, 0, "installing the pinned one"),
     ("exact pin -> no install", PIN, "ok", 0, 0, ""),
-    ("v4.54.30 is not v4.54.3 -> install", "yq (https://github.com/mikefarah/yq/) version v4.54.30", "ok", 1, 0, ""),
+    ("v4.55.10 is not v4.55.1 -> install", "yq (https://github.com/mikefarah/yq/) version v4.55.10", "ok", 1, 0, ""),
     ("non-mikefarah yq -> install", "yq 3.4.3", "ok", 1, 0, ""),
     ("shadowed install fails loudly", OLD, "shadow", 1, 1, "shadows it"),
     ("bundle still old fails loudly", OLD, "oldbundle", 1, 1, "bundle was not rebuilt"),
@@ -280,7 +280,7 @@ def mutate(t, key, old, new):
 
 
 def pin_back(t):
-    old = "v4.54.3"
+    old = "v4.55.1"
     for key in ("prereq", "save", "refresh", "tsv", "versions"):
         t = {**t, key: t[key].replace(old, "v4.44.6")}
     return t
@@ -288,20 +288,20 @@ def pin_back(t):
 
 MUTATIONS = [
     ("pin back to v4.44.6 everywhere", pin_back, "below minimum"),
-    ("01-prerequisites.sh alone back to v4.44.6", lambda t: mutate(t, "prereq", "v4.54.3", "v4.44.6"), "disagree"),
-    ("07-save-binaries.sh alone differs", lambda t: mutate(t, "save", "v4.54.3", "v4.54.2"), "disagree"),
+    ("01-prerequisites.sh alone back to v4.44.6", lambda t: mutate(t, "prereq", "v4.55.1", "v4.44.6"), "disagree"),
+    ("07-save-binaries.sh alone differs", lambda t: mutate(t, "save", "v4.55.1", "v4.54.2"), "disagree"),
     ("tsv arm64 row (version and URL) differs",
-     lambda t: mutate(mutate(t, "tsv", "yq\tarm64\tv4.54.3", "yq\tarm64\tv4.54.2"), "tsv", "download/v4.54.3/yq_linux_arm64", "download/v4.54.2/yq_linux_arm64"), "disagree"),
+     lambda t: mutate(mutate(t, "tsv", "yq\tarm64\tv4.55.1", "yq\tarm64\tv4.54.2"), "tsv", "download/v4.55.1/yq_linux_arm64", "download/v4.54.2/yq_linux_arm64"), "disagree"),
     ("tsv amd64 URL tag differs from its version column",
-     lambda t: mutate(t, "tsv", "download/v4.54.3/yq_linux_amd64", "download/v4.44.6/yq_linux_amd64"), "no pinned yq version"),
-    ("VERSIONS.md differs", lambda t: mutate(t, "versions", "| yq | v4.54.3 |", "| yq | v4.54.2 |"), "disagree"),
-    ("VERSIONS.md yq row back to apt package", lambda t: mutate(t, "versions", "| yq | v4.54.3 |", "| yq | apt package |"), "no pinned yq version"),
+     lambda t: mutate(t, "tsv", "download/v4.55.1/yq_linux_amd64", "download/v4.44.6/yq_linux_amd64"), "no pinned yq version"),
+    ("VERSIONS.md differs", lambda t: mutate(t, "versions", "| yq | v4.55.1 |", "| yq | v4.54.2 |"), "disagree"),
+    ("VERSIONS.md yq row back to apt package", lambda t: mutate(t, "versions", "| yq | v4.55.1 |", "| yq | apt package |"), "no pinned yq version"),
     ("install block back to `command -v yq` only",
      lambda t: mutate(t, "prereq", 'if ! command -v yq >/dev/null 2>&1 || [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
                       "if ! command -v yq >/dev/null 2>&1; then"), "case 'old v4.44.6 -> install'"),
     ("install block compares by prefix",
      lambda t: mutate(t, "prereq", '|| [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
-                      '|| ! [[ "$(yq_version_of yq)" == "${YQ_VERSION}"* ]]; then'), "case 'v4.54.30 is not v4.54.3 -> install'"),
+                      '|| ! [[ "$(yq_version_of yq)" == "${YQ_VERSION}"* ]]; then'), "case 'v4.55.10 is not v4.55.1 -> install'"),
     ("install block without post-install shadow check",
      lambda t: mutate(t, "prereq", '  hash -r\n  if [ "$(yq_version_of yq)" != "${YQ_VERSION}" ]; then',
                       '  hash -r\n  if false; then'), "case 'shadowed install fails loudly'"),

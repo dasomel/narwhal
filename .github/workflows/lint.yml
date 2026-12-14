@@ -173,12 +173,10 @@ jobs:
       # upstream published most recently, and nothing checked what arrived. A pinned
       # version alone is not enough either — a tag can be moved. The digest is the part
       # that makes the download immutable, so bump the two together or the check fails.
-      # v4.53.3 rather than the newest (v4.53.6, published 2026-08-20): the cooling
-      # window in docs/common/supply-chain-policy.md is seven days.
       - name: Install yq
         env:
-          YQ_VERSION: v4.53.3
-          YQ_SHA256: fa52a4e758c63d38299163fbdd1edfb4c4963247918bf9c1c5d31d84789eded4
+          YQ_VERSION: v4.55.1
+          YQ_SHA256: 6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/yq \

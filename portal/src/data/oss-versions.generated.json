@@ -226,8 +226,8 @@
     {
       "component": "Prometheus",
       "section": "Observability",
-      "version": "86.2.3",
-      "chartVersion": "86.2.3"
+      "version": "96.2.1",
+      "chartVersion": "96.2.1"
     },
     {
       "component": "Loki",
@@ -238,8 +238,8 @@
     {
       "component": "Grafana Alloy (k8s-monitoring)",
       "section": "Observability",
-      "version": "4.2.0",
-      "chartVersion": "4.2.0"
+      "version": "4.6.3",
+      "chartVersion": "4.6.3"
     },
     {
       "component": "Tempo",

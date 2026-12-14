@@ -258,8 +258,10 @@ def check(d):
     assert etcd['enabled'] is True
     assert etcd['service'] == {'port': 2381, 'targetPort': 2381, 'selector': {'component': 'etcd'}}
     assert etcd['serviceMonitor']['scheme'] == 'http'
-    assert etcd['serviceMonitor']['bearerTokenFile'] == ''
-    assert '--set-string kubeEtcd.serviceMonitor.bearerTokenFile= ' in d['script']
+    # kube-prometheus-stack 90 removed bearerTokenFile and renders a Prometheus SA token `authorization` by
+    # default; etcd :2381 is plain HTTP, so the token must stay off that cleartext scrape (D-ETCD-NOAUTH).
+    assert 'authorization' in etcd['serviceMonitor'] and etcd['serviceMonitor']['authorization'] is None
+    assert '--set kubeEtcd.serviceMonitor.authorization=null ' in d['script']
     assert len(d['objects']) == 2
     for obj in d['objects']:
         assert obj['metadata'] == {'name': NAME, 'namespace': 'monitoring', 'labels': LABEL}
@@ -403,6 +405,12 @@ def build_mutations(d) -> list[tuple[str, dict]]:
     m = clone(d)
     m['script'] = m['script'].replace('Strategy.type=None', 'Strategy.type=OnNamespace')
     cases.append(('script drift', m))
+    m = clone(d)
+    del m['values']['kubeEtcd']['serviceMonitor']['authorization']
+    cases.append(('etcd authorization default restored (gitops)', m))
+    m = clone(d)
+    m['script'] = m['script'].replace('--set kubeEtcd.serviceMonitor.authorization=null ', '')
+    cases.append(('etcd authorization default restored (bootstrap)', m))
     return cases
 
 

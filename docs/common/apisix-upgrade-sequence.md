@@ -124,7 +124,7 @@ procedure. Confirm that Argo CD applied the previous revision. A procedure that 
 so it is not used.
 `apisix-etcd` may stay on 3.5.36 (a patch rollback is not required).
    **Rollback below 3.21 (ordered; the etcd data carries `$ENC$v1$` secrets):** a pre-3.21
-gateway reads those values as literal text, so the five `openid-connect` routes (`gitea`,
+gateway is expected to read those values as literal text (inferred, not measured: whether 3.15 only misreads them or fails config load was not tested), so the five `openid-connect` routes (`gitea`,
 `hubble`, `prometheus`, `alertmanager`, `nfs-quota-agent`) stop working until etcd holds
 plain `$env://` values again (measured on the 3.21 live trial: `/apisix/routes` held 10
 `$ENC$v1$` values and 0 plain `$env://`). Upstream's instruction is to restore the pre-upgrade
@@ -145,8 +145,8 @@ expected set from those CRs). The chosen order is:
    gate for this: it compares object IDs only, so it reports clean while values are still
    `$ENC$v1$`.
    3. Confirm no marker remains (prints a count only, never the values):
-   `kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- etcdctl <endpoint/TLS flags
-   of the rollout script's backup> get --prefix /apisix/routes | grep -c 'ENC\$v1\$'` must be 0.
+   `kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/etcd/tls/ca.crt --cert=/etc/etcd/tls/tls.crt --key=/etc/etcd/tls/tls.key
+   get --prefix /apisix/routes | grep -c 'ENC\$v1\$'` must be 0 (the grep runs on the host: the distroless etcd image has no shell or grep).
    4. Verify SSO: the five OIDC routes answer `302` to the Keycloak authorization endpoint,
    then `scripts/test/test-sso.sh` passes.
    5. Fallback when step 2 or 3 fails, or objects were created outside the CRs: restore the

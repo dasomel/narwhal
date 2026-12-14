@@ -382,13 +382,13 @@ apisix:
     enabled: true
     type: ClusterIP
     port: 9180
-    # Chart 3.1.0 defaults enable_admin_ui to true; the GitOps config.yaml does not enable it,
-    # so keep the bootstrap render identical until Argo syncs.
-    enable_admin_ui: false
     allow:
       ipList:
         - 127.0.0.1/32
         - "${POD_NETWORK_CIDR}"
+    # Chart 3.1.0 defaults enable_admin_ui to true; the GitOps config.yaml does not enable it,
+    # so keep the bootstrap render identical until Argo syncs.
+    enable_admin_ui: false
     # Keys come from the apisix-admin-key Secret (env APISIX_ADMIN_KEY / APISIX_VIEWER_KEY);
     # the rendered config holds only the env placeholders.
     credentials:

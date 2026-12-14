@@ -98,6 +98,11 @@
       "type": "task_outcome",
       "state": "A",
       "summary": "Complete: static preparation (e2, e3), live trial passed (e5b), full make test fixed to green on the R258 failure (e5c), review findings fixed (e6)."
+    },
+    {
+      "id": "e7",
+      "type": "bug_fix",
+      "summary": "Delta review of cebcf6e2 (REQUEST CHANGES): CI 'Clean-install regression (static)' failed because the R141 drift fixture in regression-check-kakao.sh anchors the literal bootstrap admin: block and the new enable_admin_ui lines were inserted inside it; moved them below the allow block (R141 rc 0). Also: the 3.15-reads-$ENC$v1$-as-literal statement is now marked inferred; the rollback step 3 carries the real etcdctl mTLS flags (verified live: count-only grep returned 5); R487 label says 29 mutations."
     }
   ]
 }

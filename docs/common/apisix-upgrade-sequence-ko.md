@@ -113,7 +113,7 @@ revision을 적용했는지 확인한다. workload 내부에서 `helm rollback`�
 절차는 GitOps desired state와 drift를 만들므로 사용하지 않는다.
 `apisix-etcd`는 3.5.36에 둘 수 있다(patch rollback 불필요).
    **3.21 미만으로 rollback(순서 고정; etcd에 `$ENC$v1$` secret이 있음):** 3.21 미만
-gateway는 이 값을 문자열 그대로 읽으므로, etcd가 평문 `$env://` 값을 다시 갖기 전까지
+gateway는 이 값을 문자열 그대로 읽을 것으로 추정되므로(측정 아님: 3.15가 잘못 읽기만 하는지 설정 로드에 실패하는지는 시험하지 않음), etcd가 평문 `$env://` 값을 다시 갖기 전까지
 `openid-connect` route 5개(`gitea`, `hubble`, `prometheus`, `alertmanager`,
 `nfs-quota-agent`)가 동작하지 않는다(3.21 live trial 실측: `/apisix/routes`에
 `$ENC$v1$` 10건, 평문 `$env://` 0건). upstream 지침은 marker를 모르는 빌드로
@@ -130,8 +130,8 @@ Controller가 권위 있는 원천이다(`recover-apisix-resource-sync.sh`의
    route는 잠시 사라진다. `--check-divergence`는 object ID만 비교하므로 값이 아직
    `$ENC$v1$`여도 정상으로 나오므로 이 단계의 gate가 **아니다**.
    3. marker가 남지 않았는지 확인한다(값은 출력하지 않고 개수만):
-   `kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- etcdctl <rollout
-   script backup과 같은 endpoint/TLS 플래그> get --prefix /apisix/routes | grep -c
+   `kubectl -n platform-system exec deploy/apisix-etcd -c etcd -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/etcd/tls/ca.crt --cert=/etc/etcd/tls/tls.crt --key=/etc/etcd/tls/tls.key
+   get --prefix /apisix/routes | grep -c
    'ENC\$v1\$'`가 0이어야 한다.
    4. SSO 확인: OIDC route 5개가 Keycloak authorization endpoint로 `302`를 반환하고
    `scripts/test/test-sso.sh`가 통과해야 한다.

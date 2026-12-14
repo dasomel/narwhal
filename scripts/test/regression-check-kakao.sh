@@ -3874,7 +3874,7 @@ PYEOF'
     python3 scripts/test/lib/check-velero-crds.py --mutation-verify
 
   # R487: APISIX 3.21.0 / chart 3.1.0 upgrade and 3.16+ openid-connect CA-trust cap lift.
-  check R487 "APISIX 3.21.0 / chart 3.1.0 CA-trust cap lift: GitOps/bootstrap chart 3.1.0 + init-conf 3.21.0-ubuntu parity, Narwhal Root CA readOnly tls.crt mount + ssl_trusted_certificate, zero ssl_verify=false, explicit admin/viewer roles (#14203), top-level podLabels dataplane-mode=none, VERSIONS/images/digests/license parity; 17 mutations caught" \
+  check R487 "APISIX 3.21.0 / chart 3.1.0 CA-trust cap lift: GitOps/bootstrap chart 3.1.0 + init-conf 3.21.0-ubuntu parity, Narwhal Root CA readOnly tls.crt mount + ssl_trusted_certificate, zero ssl_verify=false, explicit admin/viewer roles (#14203), top-level podLabels dataplane-mode=none, VERSIONS/images/digests/license parity; 29 mutations caught" \
     python3 scripts/test/lib/check-apisix-321-ca-trust.py --mutation-verify
   # R490 (D-vparquet2): the pre-upgrade guard for Tempo 3.x. Tempo 2.10+ cannot read vParquet2 blocks and 3.x has no migration, so scripts/verify/tempo-block-version-audit.py lists the bucket's block formats before the GitOps pin moves.
   check R490 "Tempo block-format audit (D-vparquet2): vParquet2/v2/format-less/unreadable blocks, live or compacted, on any list page exit 1 naming the block; vParquet4/5 pass, vParquet3 warns; an empty bucket fails unless ALLOW_EMPTY=1; an S3 error is a FAIL line; keys from stdin only; 8 mutations rejected" \

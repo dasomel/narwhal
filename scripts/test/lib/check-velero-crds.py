@@ -9,6 +9,10 @@ and the velero chart renders with skipCrds. This check fails when:
   - a pinned CRD row is not an upstream `vmware-tanzu/velero/<tag>/config/crd/...` URL or has a bad digest;
   - a document of the committed CRD file does not hash to its pinned sha256 (the file is byte for byte upstream);
   - the schema probes of the 1.19 breaking points fail (DownloadRequest Failed phase, PVR restoreType);
+  - a CRD lacks the Argo CD annotation argocd.argoproj.io/sync-options: Prune=false,Delete=false (#1056; defense in
+    depth next to prune false + no finalizer; the generator adds that one line after upstream, so it is stripped before hashing);
+  - a CustomResourceDefinition is carried by any other file under gitops/resources (lint.yml runs kubeconform with
+    -skip CustomResourceDefinition, so a new CRD file would go unvalidated; #1056);
   - ownership wiring breaks: skipCrds / --skip-crds, CRD apply before helm, velero-crds Application (wave before
     velero, no prune, no finalizer, server-side apply), upgrade-waves registration.
 --mutation-verify re-runs the check on broken copies.
@@ -34,6 +38,8 @@ FILES = {
 EXPECTED = {"backuprepositories", "backups", "backupstoragelocations", "datadownloads", "datauploads",
             "deletebackuprequests", "downloadrequests", "podvolumebackups", "podvolumerestores", "restores",
             "schedules", "serverstatusrequests", "volumesnapshotlocations"}
+PROTECT = "    argocd.argoproj.io/sync-options: Prune=false,Delete=false\n"
+PROTECT_VALUE = "Prune=false,Delete=false"
 SHA = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -44,6 +50,20 @@ def rows(tsv):
 def chunks(text):
     """Documents of the generated file, each re-prefixed with the `---` the split removed."""
     return ["---\n" + part for part in re.split(r"(?m)^---\n", text)[1:]]
+
+
+def resource_crd_files(resources):
+    """Files under gitops/resources (path -> text) that hold a CustomResourceDefinition document, plus parse errors."""
+    found, errors = [], []
+    for path, text in sorted(resources.items()):
+        try:
+            docs = list(yaml.safe_load_all(text))
+        except yaml.YAMLError as exc:
+            errors.append(f"{path}: invalid YAML: {exc}")
+            continue
+        if any(isinstance(d, dict) and d.get("kind") == "CustomResourceDefinition" for d in docs):
+            found.append(path)
+    return found, errors
 
 
 def prop(crd, *path):
@@ -81,13 +101,24 @@ def check(src):
         if f'"artifact": "{name}"' not in src["policy"]:
             errors.append(f"license-policy.json: no review exception for {name}")
     parts = chunks(src["crds"])
-    digests = sorted(hashlib.sha256(p.encode()).hexdigest() for p in parts)
+    digests = sorted(hashlib.sha256(p.replace(PROTECT, "", 1).encode()).hexdigest() for p in parts)
     if digests != sorted(r[3] for r in pinned):
         errors.append("velero-crds.yaml: documents do not hash to the sha256 pinned in binary-checksums.tsv")
     try:
         docs = [yaml.safe_load(p) for p in parts]
     except yaml.YAMLError as exc:
         return errors + [f"velero-crds.yaml: invalid YAML: {exc}"]
+    for doc in docs:
+        annotations = ((doc or {}).get("metadata") or {}).get("annotations") or {}
+        if annotations.get("argocd.argoproj.io/sync-options") != PROTECT_VALUE:
+            errors.append(f"velero-crds.yaml: CRD {(doc or {}).get('metadata', {}).get('name')} lacks annotation argocd.argoproj.io/sync-options: {PROTECT_VALUE}")
+    crd_files, parse_errors = resource_crd_files(src["resources"])
+    errors += parse_errors
+    for path in crd_files:
+        if path != "velero-crds.yaml":
+            errors.append(f"gitops/resources/{path}: carries a CustomResourceDefinition but lint.yml kubeconform skips CRDs (only velero-crds.yaml may)")
+    if "velero-crds.yaml" not in crd_files:
+        errors.append("gitops/resources/velero-crds.yaml: no CustomResourceDefinition found")
     by_plural = {d["spec"]["names"]["plural"]: d for d in docs if d and d.get("kind") == "CustomResourceDefinition"}
     if set(by_plural) != EXPECTED:
         errors.append(f"velero-crds.yaml: CRD set {sorted(by_plural)} != expected 13")
@@ -141,7 +172,15 @@ def mutations(src):
     tag = "v1.19.0"
     APPLY = "kubectl apply --server-side --force-conflicts -f /home/vagrant/configs/gitops/resources/velero-crds.yaml"
     crd_dr = src["crds"].replace("- Failed\n", "", 1)
+    crd_doc = "---\napiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: x.example.io\n"
+    other = sorted(k for k in src["resources"] if k != "velero-crds.yaml")[0]
     return {
+        "a CRD document hides in another resources file": {**src, "resources": {**src["resources"], other: src["resources"][other] + crd_doc}},
+        "a new CRD file under a subdirectory": {**src, "resources": {**src["resources"], "sub/new-crd.yml": crd_doc}},
+        "a resources file is invalid YAML": {**src, "resources": {**src["resources"], "bad.yaml": "a: [\n"}},
+        "protect annotation removed from one CRD": {**src, "crds": src["crds"].replace(PROTECT, "", 1)},
+        "protect annotation lacks Delete=false": {**src, "crds": src["crds"].replace(PROTECT, PROTECT.replace(",Delete=false", ""), 1)},
+        "protect annotation lacks Prune=false": {**src, "crds": src["crds"].replace(PROTECT, PROTECT.replace("Prune=false,", ""), 1)},
         "velero.yaml image tag bumped alone": edit("velero", f"tag: {tag}", "tag: v1.19.1"),
         "08-4 image tag bumped alone": edit("script", f"  tag: {tag}", "  tag: v1.19.1"),
         "07-save-binaries default drifts": edit("save", f":-{tag}}}", ":-v1.18.2}"),
@@ -173,6 +212,8 @@ def mutations(src):
 def main():
     root = Path(__file__).resolve().parents[3]
     src = {key: (root / path).read_text() for key, path in FILES.items()}
+    base = root / "gitops/resources"
+    src["resources"] = {str(p.relative_to(base)): p.read_text() for p in sorted(base.rglob("*")) if p.suffix in (".yaml", ".yml")}
     errors = check(src)
     if errors:
         print("\n".join(errors))

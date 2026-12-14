@@ -204,7 +204,7 @@ a reader trusts is whichever they hit first.
 | cert-manager | v1.20.x | TLS automation |
 | CloudNative-PG | v1.31.x | PostgreSQL Operator |
 | Keycloak | 26.5.x | IAM / SSO (Operator) |
-| Gitea | v1.26.x | Git server |
+| Gitea | v28.4.x | Git server |
 | ArgoCD | v3.4.x | GitOps CD |
 | Istio | v1.30.x | Service mesh (ambient mode) |
 
@@ -222,7 +222,7 @@ a reader trusts is whichever they hit first.
 | Headlamp | v0.46.x | Kubernetes UI |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC) |
 | SeaweedFS | v4.57.x | Object storage (S3) |
-| Velero | v1.18.x | Backup & Restore |
+| Velero | v1.19.x | Backup & Restore |
 
 ## Management Portal
 

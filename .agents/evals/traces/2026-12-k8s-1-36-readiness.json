@@ -122,12 +122,12 @@
       "id": "e4",
       "type": "follow_up",
       "status": "done",
-      "summary": "Live trial done (see e7); 1.37 stays blocked until Cilium 1.20+ is tested on 1.37."
+      "summary": "Live trial done (see e2live); 1.37 stays blocked until Cilium 1.20+ is tested on 1.37."
     },
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "Static readiness for 1.36.8 and the live upgrade of the local single-node cluster are verified; the default install is now v1.36.8. Not verified: HA topology, ARM64 runtime, airgap/Kakao, 1.37, full make test (orchestrator runs it)."
+      "summary": "Static readiness for 1.36.8 and the live upgrade of the local single-node cluster are verified; the default install is now v1.36.8. Not verified: HA topology, amd64 runtime (the live trial e2live ran on the local single-node Vagrant cluster, whose box is arm64-only per the 2026-11-02 lessons-log row), airgap/Kakao, 1.37, full make test (orchestrator runs it)."
     },
     {
       "id": "e6",

@@ -314,6 +314,12 @@
       "chartVersion": "3.14.0"
     },
     {
+      "component": "Chaos Mesh",
+      "section": "Addons",
+      "version": "2.8.9",
+      "chartVersion": "2.8.9"
+    },
+    {
       "component": "yq",
       "section": "Utilities",
       "version": "4.55.1",

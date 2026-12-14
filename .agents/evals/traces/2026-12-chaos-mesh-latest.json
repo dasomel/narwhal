@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-chaos-mesh-2-8-9-upgrade-20261215",
+  "task": "Upgrade Chaos Mesh v2.8.3 -> v2.8.9 (chart chaos-mesh 2.8.9) across GitOps, explicit controller RBAC, air-gap image/digest/SBOM license inventories, VERSIONS.md, compatibility matrix, portal compliance acceptance/i18n/OSS version metadata, and R406 static regression checks.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-chaos-mesh-latest.json",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "gitops/charts/narwhal-apps/templates/chaos-mesh.yaml",
+      "gitops/resources/chaos-mesh-rbac.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/test/lib/check-chaos-mesh-scope.py",
+      "scripts/test/lib/check-compatibility-pins.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation for Chaos Mesh v2.8.3 -> v2.8.9 (chart 2.8.9 from https://charts.chaos-mesh.org). Keep dashboard.create=false and dnsServer.create=false (unused chaos-dashboard/chaos-coredns images stay out of images.txt per #1039). Do not mutate live cluster state, CHANGELOG history, lessons-log history, or existing traces."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Audited upstream release notes and source diffs for v2.8.4..v2.8.9 plus helm template 2.8.3 vs 2.8.9 with Narwhal values. Found three concrete upgrade discriminators: (1) chart 2.8.9 switched images.registry default from ghcr.io to cr.chaos-mesh.dev (#5226), which violates Kyverno restrict-image-registries and is absent from 06-configure-mirrors.sh; (2) v2.8.5 (#5079) changed pkg/webhook/validate_auth.go from hardcoded Verb='create' to sarVerb(req.Operation), so controller UPDATEs on Schedule/Workflow send SubjectAccessReview Verb='update' against singular lowercased resources schedule/workflow, which v2.8.3 chaos-mesh-rbac.yaml only granted [create]; (3) configs/license-policy.json pinned chart review_exception chaos-mesh@2.8.3, causing SBOM completeness and pytest scripts/airgap/tests to fail on chaos-mesh@2.8.9 until updated. Read-only kubectl on vagrant-narwhal confirmed argocd-controller owns all 5 modified CRDs via ServerSideApply (no helm field-manager conflict) and 0 PhysicalMachineChaos objects exist (v2.8.8 redisPath boolean->string break does not hit live state).",
+      "evidence": [
+        "artifact:crane digest/manifest ghcr.io/chaos-mesh/chaos-mesh:v2.8.9 -> sha256:181b8d5f114fc257293cddd65ba9024d250b830396aecfd58eb400f9b696145d (amd64+arm64); chaos-daemon:v2.8.9 -> sha256:8d370ac4eac261d871e574ebffbbb3ab7f5bc52aa351c352999d8a7f1667fd46 (amd64+arm64); chaos-dashboard:v2.8.9 -> sha256:3aa203d3797be6ac577b546c8b90557a2b8f93f5a209ad639866c7db181dcdf7 (amd64+arm64, omitted because dashboard.create=false)",
+        "artifact:helm template chaos-mesh 2.8.3 vs 2.8.9 diff -> default images.registry changed to cr.chaos-mesh.dev (#5226), redundant SYS_PTRACE removed under privileged:true (#5215), 5 CRDs updated (physicalmachinechaos, schedules, stresschaos, workflownodes, workflows)",
+        "artifact:chaos-mesh/chaos-mesh v2.8.3..v2.8.9 pkg/webhook/validate_auth.go (#5079) and chaos-mesh/website src/pages/supported-releases.mdx (2.8 supports K8s 1.35-1.37; e2e tests 1.35 & 1.37)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Bumped chaos-mesh.yaml targetRevision to 2.8.9 and pinned valuesObject.images.registry: ghcr.io; added update verb to schedule/workflow in chaos-mesh-rbac.yaml for v2.8.5+ validate-auth SARs; updated images.txt, image-digests.tsv, and configs/license-policy.json to 2.8.9; added Chaos Mesh v2.8.9 to VERSIONS.md and compatibility-matrix(.md/-ko.md) + check-compatibility-pins.py; updated compliance acceptance owner/reason strings in compliance-acceptance-rules.json, compliance-hardening.md, i18n.ts, and kisa-live-controls.test.ts; regenerated portal/src/data/oss-versions.generated.json; extended R406 (check-chaos-mesh-scope.py, 31 mutations) to enforce 2.8.9 parity, images.registry=ghcr.io, unused-dashboard exclusion, and schedule/workflow SAR create+update."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation (the live trial is e4b)",
+      "evidence": [
+        "test:make validate -> rc 0; yamllint touched YAMLs -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc 0; check-compatibility-pins.py --mutation-verify -> rc 0; check-image-pin-policy.py --mutation-verify -> rc 0 (34 mutations rejected)",
+        "test:python3 scripts/airgap/lib/check-license-policy.py -> rc 0; check-chart-upstream-sources.py -> rc 0; check-sbom-inventory-completeness.py -> rc 0; analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); python3 -m pytest scripts/airgap/tests -> rc 0 (209 passed)",
+        "test:python3 scripts/test/lib/check-chaos-mesh-scope.py --mutation-verify -> rc 0 (R406, 31 mutations rejected); all 15 additional chaos-referencing checks in scripts/test/lib + scripts/test/t2/cnpg.sh --mode render -> all rc 0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; check-portal-oss-updates-truth.py --mutation-verify -> rc 0; portal pnpm test (240 files, 4207 passed, 1 todo), pnpm typecheck, bash scripts/harness-rules.sh -> all rc 0"
+      ]
+    },
+    {
+      "id": "e4b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-15 KST, by the orchestrator. Chart chaos-mesh 2.8.9 published to the in-cluster Gitea Helm registry (201). The Gitea copies of chaos-mesh.yaml and chaos-rbac differed from the branch only in comments plus exactly the intended lines (targetRevision 2.8.3 -> 2.8.9, images.registry ghcr.io, schedule/workflow verbs [create] -> [create, update]); both pushed. Argo chaos-mesh Synced/Healthy; controller-manager rolled to ghcr.io/chaos-mesh/chaos-mesh:v2.8.9 (the old v2.8.3 pod terminated, 0 restarts on the new one), chaos-daemon on ghcr.io/chaos-mesh/chaos-daemon:v2.8.9 0 restarts; 0 forbidden/error lines in the controller log over 5 minutes. `kubectl auth can-i update/create schedule.chaos-mesh.org -n chaos-testing --as=chaos-controller-manager` yes/yes. Server-side dry-run of a PodChaos and of a Schedule (the validating webhook with the v2.8.5 sarVerb change) was accepted. Smoke experiment: a disposable pause:3.10.2 pod in chaos-testing was deleted by a real pod-kill PodChaos within seconds (Selected=True, AllInjected=True); the PodChaos and target were removed afterwards and only the controller and daemon pods remain. Not exercised: container-level chaos through the daemon (stress/network), the dashboard (dashboard.create=false), PhysicalMachineChaos (0 live objects).",
+      "evidence": [
+        "test:live cluster: chaos-mesh Application Synced/Healthy; controller v2.8.9 and daemon v2.8.9 Running, 0 restarts, 0 error/forbidden log lines",
+        "test:live cluster: auth can-i update schedule.chaos-mesh.org yes; server dry-run PodChaos and Schedule accepted",
+        "test:live cluster: real pod-kill PodChaos deleted the disposable target pod; cleaned up"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Static branch preparation only; publishing chart chaos-mesh-2.8.9.tgz to in-cluster Gitea, bastion mirror seeding (skopeo copy --all --preserve-digests), Argo CD sync of Application/chaos-mesh, Trivy ConfigAudit re-scan on 2.8.9, and live PodChaos/Schedule smoke execution on vagrant-narwhal (v1.36.8) and Kubernetes 1.37 remain pending for the orchestrator."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Chaos Mesh v2.8.9 branch is complete: all targeted static, air-gap/SBOM, compatibility-matrix and portal unit/typecheck checks pass and the in-place live trial passed (e4b). Not done: full make test (orchestrator), mirroring the two v2.8.9 image digests to the Kakao/airgap bastion, daemon-level chaos (stress/network) and a K8s 1.37 test."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place live trial (e4b)."
+    }
+  ]
+}

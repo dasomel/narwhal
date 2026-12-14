@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-k8s-version-fallback-1056",
+  "task": "Stop the 03-k8s-install.sh K8S_VERSION fallback (1.35) from drifting from the 1.36 default and guard the install-script K8S_PATCH_VERSION fallbacks against the Vagrantfile",
+  "changeContext": {"paths": ["scripts/common/03-k8s-install.sh", "scripts/ci/check-version-consistency.sh", "docs/common/lessons-log.md", ".agents/evals/traces/2026-12-k8s-version-fallback-1056.json"]},
+  "events": [
+    {"id": "e1", "type": "scope_check", "summary": "Scoped to the K8S_VERSION fallback in 03-k8s-install.sh and a consistency check for the install-script patch fallbacks; no pins, images, docs of record, portal data or live clusters changed"},
+    {"id": "e2", "type": "reproduction", "summary": "03-k8s-install.sh had K8S_VERSION=${K8S_VERSION:-1.35} next to K8S_PATCH_VERSION default 1.36.8; only the Vagrantfile passes K8S_VERSION, so any other caller would point apt at the v1.35 repo for 1.36.8. check-version-consistency.sh compared neither fallback to the Vagrantfile", "evidence": ["policy:version-source-drift"]},
+    {"id": "e3", "type": "bug_fix", "summary": "Derive K8S_VERSION from K8S_PATCH_VERSION (${K8S_PATCH_VERSION%.*}) instead of a literal; extend check-version-consistency.sh to compare the 03-k8s-install.sh and 02-init-cluster.sh patch fallbacks, the derivation line and the Vagrantfile K8S_VERSION minor against the Vagrantfile K8S_PATCH_VERSION; added a lessons-log row"},
+    {"id": "e4", "type": "regression_verification", "status": "passed", "summary": "Check exits 0 on the fix; four manual mutations (03 patch fallback 1.35.7, 02 patch fallback 1.35.7, 03 minor literal 1.35, Vagrantfile minor 1.35) each exit 1 and the files were restored afterwards. The script has no --mutation-verify mode, so the mutations were run by hand", "scope": "Install-script version fallbacks vs the Vagrantfile default", "evidence": ["ci:version-consistency"]},
+    {"id": "e5", "type": "completion_claim", "summary": "The install-script minor can no longer drift from the patch, and the patch fallbacks are checked against the Vagrantfile; no independent review lane has run yet"},
+    {"id": "e6", "type": "task_outcome", "state": "A", "summary": "Implemented and statically verified; no cluster or VM provisioning was run"}
+  ]
+}

@@ -211,7 +211,7 @@ chunksCache:
   enabled: false
 resultsCache:
   enabled: false
-# D-LOKI-CANARY-DISABLE: top-level key in chart 22.0.1 (not under monitoring)
+# D-LOKI-CANARY-DISABLE: top-level key in chart 22.1.0 (not under monitoring)
 lokiCanary:
   enabled: false
 test:
@@ -223,7 +223,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install loki "$(chart loki)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 22.0.1 \
+    --version 22.1.0 \
     -f /tmp/loki-values.yaml; then
     LOKI_OK=true; break
   fi

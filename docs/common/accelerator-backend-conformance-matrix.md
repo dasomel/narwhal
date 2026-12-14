@@ -1,6 +1,6 @@
 # Accelerator backend capability / conformance matrix (proposal)
 
-> **Status:** contract proposal. Narwhal currently pins Kubernetes v1.35.7
+> **Status:** contract proposal. Narwhal currently pins Kubernetes v1.36.8
 > (`VERSIONS.md`) and does not deploy an accelerator DRA driver, device class,
 > partition profile, or GPU quota (`docs/common/gpu-partitioning-policy.md`). No
 > backend below is certified by this repository. Values marked **PROPOSED** are
@@ -15,7 +15,7 @@
 
 ## Repository evidence and issue corrections
 
-- `VERSIONS.md` records Kubernetes v1.35.7. The repository policy says its current
+- `VERSIONS.md` records Kubernetes v1.36.8. The repository policy says its current
   cluster does not establish DRA support; the issue's Kubernetes v1.36 statement
   therefore does not describe this repository's deployed baseline.
 - `docs/common/gpu-partitioning-policy.md` defines proposed portable fields
@@ -130,7 +130,7 @@ repository pins and exercises the relevant versions, every combination is
 
 | Combination / request | Required decision before admission | Current repository status |
 |---|---|---|
-| Kubernetes × adapter/driver/operator/runtime | Require exact version tuple and a reviewed compatibility record; missing tuple or record is `unavailable`. | Kubernetes v1.35.7 is pinned in `VERSIONS.md`; no accelerator tuple is recorded. |
+| Kubernetes × adapter/driver/operator/runtime | Require exact version tuple and a reviewed compatibility record; missing tuple or record is `unavailable`. | Kubernetes v1.36.8 is pinned in `VERSIONS.md`; no accelerator tuple is recorded. |
 | DRA allocation | Require API discovery, enabled feature state, driver resources, and claim allocation/release evidence for that exact tuple. | No active DRA driver or GPU resource class per `docs/common/gpu-partitioning-policy.md`. |
 | DRA × Kueue quota | Require Kueue version and explicit device quota accounting test for the declared claim/resource model. | No Kueue deployment/configuration or conformance evidence found in repository. |
 | DRA × TAS (Topology Aware Scheduling) | Require a test proving claim allocation and topology placement predicates compose for the exact versions. If not tested, reject topology-constrained request as unsupported. | `UNVERIFIED`; do not repeat issue assertions about upstream support as Narwhal fact. |

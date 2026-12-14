@@ -25,8 +25,9 @@ import sys
 # automatic restore from the node backup, or `--rollback <BACKUP_DIR>`.
 COMPONENTS = ('kube-scheduler', 'kube-controller-manager', 'etcd', 'kube-apiserver')
 # D-CP-APISERVER-FILECAP + D-CP-ETCD-DAC: kube-apiserver keeps NET_BIND_SERVICE because its v1.35.7
-# image binary carries cap_net_bind_service=ep (getcap, 2026-11-28); etcd keeps DAC_OVERRIDE for
-# etcd:etcd 0700 /var/lib/etcd as UID 0. Must match scripts/ops/lib/kubeadm-patches/*+strategic.yaml.
+# and v1.36.8 image binaries carry cap_net_bind_service=ep (getcap / crane export 2026-11-28, 2026-12-14);
+# etcd keeps DAC_OVERRIDE for etcd:etcd 0700 /var/lib/etcd as UID 0. Must match
+# scripts/ops/lib/kubeadm-patches/*+strategic.yaml.
 ADD_CAPS = {
     'etcd': ['DAC_OVERRIDE'],
     'kube-apiserver': ['NET_BIND_SERVICE'],

@@ -54,7 +54,7 @@ sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/conf
 # fails CI. Not read from images.txt at run time: Phase 1 must not depend on the airgap tree being
 # present or well-formed on the node. Cost: bump this line together with images.txt. Escape: none.
 # Airgap keeps the original registry.k8s.io ref; certs.d hosts.toml redirects it to the mirror.
-PAUSE_IMAGE="registry.k8s.io/pause:3.10.1"
+PAUSE_IMAGE="registry.k8s.io/pause:3.10.2"
 
 # D-976-SANDBOX-PATCH: containerd 2.x has no `sandbox_image`; the key is `sandbox` under
 # [plugins.'io.containerd.cri.v1.images'.pinned_images] (1.x: `sandbox_image` under grpc.v1.cri).

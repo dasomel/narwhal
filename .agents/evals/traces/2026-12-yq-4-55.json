@@ -69,9 +69,19 @@
       ]
     },
     {
+      "id": "e5b",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-15 KST, by the orchestrator: the checksum-verified v4.55.1 arm64 binary (sha 69d0349d...) was installed on master-1 in /home/vagrant/bin and /usr/local/bin (previous files kept as yq.v4.54.3.prev); `bash -lc 'yq --version'` and `sudo yq --version` both report v4.55.1 and an if/then/else expression evaluates correctly. The airgap bundle rebuild and a 01-prerequisites.sh re-run on the node were not done.",
+      "evidence": [
+        "test:live master-1: login shell and sudo yq --version v4.55.1; sha256 of both installed files 69d0349d...",
+        "test:make test on head 12fb79be -> rc 0, 598 PASS / 0 FAIL"
+      ]
+    },
+    {
       "id": "e6",
       "type": "limitation",
-      "summary": "Not verified: live node installation/upgrade of yq v4.55.1 via airgap bundle rebuild and 01-prerequisites.sh / 04-addons.sh on the cluster (live trial pending), full make test (orchestrator scope), and Kubernetes 1.36/1.37 support (yq is a standalone YAML CLI with no Kubernetes API dependency)."
+      "summary": "Not verified: the airgap bundle rebuild and a 01-prerequisites.sh run on the node (the binary was installed directly with the same checksum). The full make test passed (598/0, e5b)."
     },
     {
       "id": "e7",
@@ -82,7 +92,7 @@
       "id": "e8",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete (static preparation): all targeted checks, yq v4.55.1 runtime harnesses, and portal suite passed; live trial pending."
+      "summary": "Complete: static preparation and the in-place node trial (e5b)."
     }
   ]
 }

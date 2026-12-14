@@ -17,7 +17,7 @@ Checks (run from the repo root):
    the repo or a parent directory), the real post-renderer runs against a fixture render with rc=0 and
    sets pod-level runAsUser/runAsGroup; otherwise this part is skipped and the static part still runs;
 4. the install block of 01-prerequisites.sh (YQ-INSTALL-BEGIN/END) is stub-run under /bin/bash with a fake
-   `yq --version` and a fake `install_bin`: missing, old, exact pin, prefix-lookalike (v4.54.30) and non-mikefarah
+   `yq --version` and a fake `install_bin`: missing, old, exact pin, prefix-lookalike (v4.55.10) and non-mikefarah
    yq all converge on the pin, an exact pin is not reinstalled, and a shadowed install fails loudly;
 5. R493 is wired into regression-check-kakao.sh with --mutation-verify.
 --mutation-verify proves each rule fires (and that the minimum rule is what catches an old pin)."""

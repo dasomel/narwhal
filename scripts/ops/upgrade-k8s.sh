@@ -334,7 +334,7 @@ run_preflight() {
   # 8. OIDC persistence (kubeadm-config + /etc/kubernetes/pki/oidc-ca.crt on every CP)
   local oidc_errs="" ca_out
   if kube -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' > "$WORK/cc.yaml" 2>"$WORK/cc.err" && [[ -s "$WORK/cc.yaml" ]]; then
-    if run_helper oidc-config "$WORK/cc.yaml"; then
+    if run_helper oidc-config "$WORK/cc.yaml" "$TARGET"; then
       if [[ "$GATE_RES" != "PASS" ]]; then
         oidc_errs="${GATE_REASON:-oidc-config returned ${GATE_RES}}"
       fi

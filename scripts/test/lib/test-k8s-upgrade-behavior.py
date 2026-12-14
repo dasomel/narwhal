@@ -2178,6 +2178,44 @@ def test_fix7_n1_per_node_rollbacks_close_the_run_and_combined_hint():
         assert "refusing a fresh --apply" not in after.stderr and "unfinished_run" not in after.stdout, f"{after.stdout}\n{after.stderr}"
 
 
+def test_v137_v1beta3_kubeadm_config_refused():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        env = make_env(root, [("master-1", "control-plane", "v1.36.0"), ("master-2", "control-plane", "v1.36.0")])
+        c = json.loads(env["cluster_file"].read_text())
+        c["kubeadmConfig"] = (
+            "apiVersion: kubeadm.k8s.io/v1beta3\n"
+            "kind: ClusterConfiguration\n"
+            "kubernetesVersion: v1.36.0\n"
+            "apiServer:\n"
+            "  extraArgs:\n"
+            "    oidc-issuer-url: https://keycloak.local.narwhal.internal/realms/narwhal\n"
+            "    oidc-client-id: kubernetes\n"
+            "    oidc-username-claim: preferred_username\n"
+            "    oidc-groups-claim: groups\n"
+            "    oidc-username-prefix: 'oidc:'\n"
+            "    oidc-groups-prefix: 'oidc:'\n"
+            "    oidc-ca-file: /etc/kubernetes/pki/oidc-ca.crt\n"
+        )
+        env["cluster_file"].write_text(json.dumps(c))
+        compat_p = root / "matrix.json"
+        compat_p.write_text(json.dumps({
+            "schemaVersion": 1,
+            "supportedRows": {"1.36": {"cilium": {"min": "1.19"}}, "1.37": {"cilium": {"min": "1.19"}}},
+            "pinned": {"kubernetes": "1.36.0", "cilium": "1.19.4"},
+        }), encoding="utf-8")
+        nargs = ["--node", "master-1=u@master-1", "--node", "master-2=u@master-2"]
+        r = run_cli(
+            env, nargs,
+            ["--target", "v1.37.0", "--release-date", GOOD_REL_DATE, "--preflight"],
+            overrides={"COMPAT_MATRIX_PATH": str(compat_p), "STUB_OFFERED_VER": "1.37.0-1.1"},
+        )
+        assert r.returncode != 0, f"v1.37.0 preflight must refuse v1beta3 kubeadmConfig: {r.stdout}\n{r.stderr}"
+        gates = read_report(env)["gates"]
+        oidc_gate = next(g for g in gates if g["id"] == "oidc_persistence")
+        assert oidc_gate["result"] == "FAIL" and "v1beta3" in oidc_gate["reason"] and "kubeadm config migrate" in oidc_gate["reason"], oidc_gate
+
+
 def main() -> int:
     tests = [
         test_minor_skip_downgrade_and_injection,
@@ -2202,6 +2240,7 @@ def main() -> int:
         test_fix6_apply_failure_and_signal_hint_order_and_state_write_failure,
         test_fix6_node_lock_detach_and_conformance_runner,
         test_fix7_n1_per_node_rollbacks_close_the_run_and_combined_hint,
+        test_v137_v1beta3_kubeadm_config_refused,
     ]
     for fn in tests:
         fn()

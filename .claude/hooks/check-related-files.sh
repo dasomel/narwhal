@@ -29,7 +29,7 @@ case "${FILE_PATH}" in
     CONTEXT="[Reminder] Check sync with environment variables referenced in scripts and VERSIONS.md."
     ;;
   */VERSIONS.md)
-    CONTEXT="[Reminder] Update related script versions and gitops/apps/*.yaml chart versions."
+    CONTEXT="[Reminder] The component tables are generated: edit versions/<name>.yaml and run make versions (not this file). Update related script versions and gitops/apps/*.yaml chart versions."
     ;;
   *)
     exit 0

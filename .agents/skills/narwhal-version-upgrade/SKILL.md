@@ -30,7 +30,7 @@ metadata:
 
 ## Workflow
 
-1. Read the issue/spec, `VERSIONS.md`, `docs/common/agent-operational-rules.md`, and grep all current component references.
+1. Read the issue/spec, `versions/<name>.yaml` (the `VERSIONS.md` component tables are generated from it: edit the manifest and run `make versions`, never a table row; `docs/common/version-manifest.md`), `VERSIONS.md`, `docs/common/agent-operational-rules.md`, and grep all current component references.
 2. Verify the target release exists, is appropriate for both supported architectures, and identify breaking chart/config/API changes.
 3. Update the canonical version/image/chart references together. A tag change must include the air-gap image inventory when that artifact is preloaded.
 4. Do not use a mutable tag as an upgrade mechanism; GitOps needs a manifest diff.
@@ -38,7 +38,7 @@ metadata:
 6. Render/validate changed Helm/YAML and run relevant repository checks.
 7. If a cluster is available, confirm the application-reported running version rather than inferring it from chart metadata.
 8. Finish with `narwhal-verification` and state any runtime gap.
-9. A portal-requested upgrade arrives as an issue generated from the portal's Settings > OSS updates tab (end-to-end flow: `docs/common/oss-update-process.md`). Run `node portal/scripts/gen-oss-versions.mjs` after editing `VERSIONS.md`; `version-check` CI enforces it with `--check`.
+9. A portal-requested upgrade arrives as an issue generated from the portal's Settings > OSS updates tab (end-to-end flow: `docs/common/oss-update-process.md`). `make versions` regenerates `VERSIONS.md` and then runs `node portal/scripts/gen-oss-versions.mjs`; `version-check` CI enforces the latter with `--check`. After a conflicted merge run `python3 scripts/versions/manifest.py resolve`.
 
 ## Verification
 

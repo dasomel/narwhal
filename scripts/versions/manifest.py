@@ -2,13 +2,17 @@
 """Version manifest tooling (D-VERSION-MANIFEST, P0).
 
 versions/<name>.yaml is the authoritative value of one component's version; its `sinks` list every place
-the repo repeats that value. P0 only READS: `check` proves every sink still carries the authoritative value
-and no sink carries a leftover old one, `sinks <name>` prints the upgrade checklist (file:line). Nothing is
-generated from the manifests yet; the generator hooks (GENERATORS, `gen`) stay empty until P1/P2.
+the repo repeats that value. `check` proves every sink still carries the authoritative value and no sink
+carries a leftover old one, `sinks <name>` prints the upgrade checklist (file:line). P2-1 (R489) adds the
+generator for the marker-delimited tables of VERSIONS.md (scripts/versions/docgen.py); the text outside the
+markers stays hand-written.
 
   manifest.py check            validate schema, sinks, cross-checks; rc 1 on any error
   manifest.py sinks <name>     list the sink locations of one manifest (file:line)
-  manifest.py gen --check      no generators registered yet: rc 0
+  manifest.py gen --check      fail when a generated region differs from the render of versions/*.yaml
+  manifest.py gen --write      rewrite the generated regions (make versions)
+  manifest.py import           (re)build versions/*.yaml from the VERSIONS.md rows via import-map.yaml
+  manifest.py resolve          after a conflicted merge: regenerate regions, refuse hand-merge cases
 
 Schema and sink semantics: docs/common/version-manifest.md. Run from anywhere; paths are repo-relative."""
 import argparse
@@ -19,12 +23,15 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import docgen  # noqa: E402  (sibling module; also importable when this file is loaded by path)
+
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = "narwhal.versions/v1"
-KINDS = {"binary", "helm-chart", "image", "os-package"}
+KINDS = {"binary", "helm-chart", "image", "os-package", "component", "doc-only"}
 SECTIONS = {"files", "chart", "images", "packages", "minors"}
 KIND_SECTION = {"binary": "files", "helm-chart": "chart", "image": "images", "os-package": "packages"}
-COMPONENT_KEYS = {"schema", "name", "kind", "version", "upstream", "sinks"} | SECTIONS
+COMPONENT_KEYS = {"schema", "name", "kind", "status", "version", "upstream", "freeze", "doc", "sinks"} | SECTIONS
 PLATFORM_KEYS = {"schema", "name", "release", "kubernetes", "sinks"}
 ARCHES = ("amd64", "arm64")
 PINS = {"crane digest", "manifest-pin", "portal-pin"}  # image-digests.tsv 4th-column vocabulary
@@ -39,8 +46,8 @@ GENERIC = r"[0-9A-Za-z._+-]+"
 GENERIC_BY_PREFIX = (("sha256.", r"[0-9a-f]{64}"), ("images.", r"sha256:[0-9a-f]{64}"))
 EXACT_TOKENS = {"chart.name", "chart.repo"}
 
-# P1/P2 hook: output path -> render(manifests) -> text. Empty on purpose; P0 must not generate anything.
-GENERATORS = {}
+# Generated target -> render(docs, current_text) -> (text, errors); only marker-delimited regions are rewritten.
+GENERATORS = {docgen.TARGET: docgen.render_versions_md}
 
 # Manifests that must exist: dropping one would silently drop its sink checks.
 REQUIRED_MANIFESTS = ("helm", "valkey", "cilium-cli", "hubble-cli", "csi-driver-nfs", "kubernetes", "platform")
@@ -190,6 +197,8 @@ def sink_errors(label, doc, sinks, files):
 def schema_sinks(label, doc):
     errs = []
     sinks = doc.get("sinks")
+    if sinks == [] and (doc.get("status") == "imported" or doc.get("kind") == "doc-only"):
+        return []  # imported rows have no sink yet; R489 ratchets how many
     if not isinstance(sinks, list) or not sinks:
         return [f"{label}: sinks must be a non-empty list"]
     for i, sink in enumerate(sinks):
@@ -352,11 +361,59 @@ SECTION_SCHEMA = {"files": schema_files, "chart": schema_chart, "images": schema
                   "packages": schema_packages, "minors": schema_minors}
 
 
+def schema_doc(label, doc):
+    """doc: {section, order, rows:[{label, version, description, order?}]} and freeze: {heldAt, since, reason}."""
+    errs = []
+    d = doc.get("doc")
+    if d is not None:
+        if not isinstance(d, dict) or set(d) - {"section", "order", "rows"}:
+            return [f"{label}: doc must be a mapping with section/order/rows only"]
+        sec = d.get("section")
+        if not isinstance(sec, str) or not sec.strip() or sec == docgen.FROZEN or "\n" in sec:
+            errs.append(f"{label}: doc.section must name a VERSIONS.md table marker (not {docgen.FROZEN!r}; Frozen comes from freeze)")
+        if not isinstance(d.get("order"), int) or isinstance(d.get("order"), bool):
+            errs.append(f"{label}: doc.order must be an integer")
+        rows = d.get("rows")
+        if not isinstance(rows, list) or not rows:
+            return errs + [f"{label}: doc.rows must be a non-empty list"]
+        for i, r in enumerate(rows):
+            tag = f"{label} doc.rows[{i}]"
+            if not isinstance(r, dict) or set(r) - {"label", "version", "description", "order"} or not {"label", "version", "description"} <= set(r):
+                errs.append(f"{tag}: must be a mapping with label/version/description (and optional order)")
+                continue
+            if not all(isinstance(r[k], str) and "\n" not in r[k] for k in ("label", "version", "description")) or not r["label"].strip():
+                errs.append(f"{tag}: label/version/description must be single-line strings (label non-empty)")
+                continue
+            if "order" in r and (not isinstance(r["order"], int) or isinstance(r["order"], bool)):
+                errs.append(f"{tag}: order must be an integer")
+            bad = [t for t in re.findall(r"\{([^{}]*)\}", r["version"]) if t not in docgen.DOC_TOKENS]
+            if bad:
+                errs.append(f"{tag}: version template may only use {sorted(docgen.DOC_TOKENS)}, found {bad}")
+            elif re.search(r"\{version(_nov)?\}", r["version"]) and not isinstance(doc.get("version"), str):
+                errs.append(f"{tag}: version template needs a manifest version")
+    f = doc.get("freeze")
+    if f is not None:
+        if not isinstance(f, dict) or set(f) != {"heldAt", "since", "reason"} or not all(isinstance(v, str) for v in f.values()):
+            errs.append(f"{label}: freeze must be a mapping of strings heldAt/since/reason")
+        else:
+            if f["heldAt"] != doc.get("version"):
+                errs.append(f"{label}: freeze.heldAt {f['heldAt']!r} must equal version {doc.get('version')!r}")
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", f["since"]):
+                errs.append(f"{label}: freeze.since must be a YYYY-MM-DD string")
+            if not f["reason"].strip() or "\n" in f["reason"]:
+                errs.append(f"{label}: freeze.reason must be a non-empty single-line string")
+        if d is None:
+            errs.append(f"{label}: freeze needs a doc block (its first row labels the Frozen row)")
+    return errs
+
+
 def schema_component(path, doc):
     label = path
     if not isinstance(doc, dict):
         return [f"{label}: must be a mapping"]
     errs = []
+    imported = doc.get("status") == "imported"
+    doc_only = doc.get("kind") == "doc-only"
     if set(doc) - COMPONENT_KEYS:
         errs.append(f"{label}: unknown key(s) {sorted(set(doc) - COMPONENT_KEYS)}")
     if doc.get("schema") != SCHEMA:
@@ -368,18 +425,29 @@ def schema_component(path, doc):
         errs.append(f"{label}: name {name!r} must equal the file name")
     if doc.get("kind") not in KINDS:
         errs.append(f"{label}: kind must be one of {sorted(KINDS)}")
-    if not isinstance(doc.get("version"), str) or not VERSION_RE.match(doc["version"]):
+    if "status" in doc and not imported:
+        errs.append(f"{label}: status must be 'imported' when present")
+    if doc.get("kind") in ("component", "doc-only") and not imported:
+        errs.append(f"{label}: kind {doc['kind']} is only for status: imported manifests")
+    if doc_only:
+        if "version" in doc:
+            errs.append(f"{label}: a doc-only manifest has no version")
+        if "doc" not in doc:
+            errs.append(f"{label}: a doc-only manifest needs a doc block")
+    elif not isinstance(doc.get("version"), str) or not VERSION_RE.match(doc["version"]):
         errs.append(f"{label}: version must be a string matching {VERSION_RE.pattern} (quote it)")
-    if not isinstance(doc.get("upstream"), str) or not doc["upstream"].startswith("https://"):
+    if not imported and (not isinstance(doc.get("upstream"), str) or not doc["upstream"].startswith("https://")):
+        errs.append(f"{label}: upstream must be an https URL")
+    elif "upstream" in doc and not (isinstance(doc["upstream"], str) and doc["upstream"].startswith("https://")):
         errs.append(f"{label}: upstream must be an https URL")
     present = SECTIONS & set(doc)
-    if not present:
+    if not present and not (imported and doc.get("kind") in ("component", "doc-only")):
         errs.append(f"{label}: needs at least one of {sorted(SECTIONS)}")
     if KIND_SECTION.get(doc.get("kind")) and KIND_SECTION[doc["kind"]] not in present:
         errs.append(f"{label}: kind {doc['kind']} needs a {KIND_SECTION[doc['kind']]} section")
     for sec in sorted(present):
         errs += SECTION_SCHEMA[sec](label, doc)
-    return errs + schema_sinks(label, doc)
+    return errs + schema_doc(label, doc) + schema_sinks(label, doc)
 
 
 def schema_platform(path, doc):
@@ -533,11 +601,71 @@ def cmd_sinks(args):
     return 1 if bad else 0
 
 
-def cmd_gen(args):
-    if not GENERATORS:
-        print("gen: no generators registered (P0 reads manifests only; P2 adds them)")
+def schema_errors(manifests):
+    """Schema and duplicate-name errors only (no sink or cross checks): what the generator needs to trust a manifest."""
+    errs, seen = [], set()
+    for path in sorted(manifests):
+        try:
+            doc = parse(manifests[path])
+        except yaml.YAMLError as e:
+            errs.append(f"{path}: YAML error: {str(e).splitlines()[0] if str(e) else e}")
+            continue
+        errs += (schema_platform if Path(path).stem == "platform" else schema_component)(path, doc)
+        name = doc.get("name") if isinstance(doc, dict) else None
+        if isinstance(name, str):
+            if name in seen:
+                errs.append(f"{path}: duplicate name {name!r}")
+            seen.add(name)
+    return errs
+
+
+def generate(manifests, files):
+    """(rendered target texts, errors). files: target path -> current text (only the marker regions are replaced)."""
+    errs = schema_errors(manifests)
+    if errs:
+        return {}, errs
+    docs = {}
+    for path, text in manifests.items():
+        d = parse(text)
+        docs[d["name"]] = d
+    out = {}
+    for target, render in GENERATORS.items():
+        if target not in files:
+            errs.append(f"{target}: generated target does not exist")
+            continue
+        out[target], e = render(docs, files[target])
+        errs += [f"{target}: {x}" for x in e]
+    return out, errs
+
+
+def cmd_gen(args, root=None):
+    root = root or ROOT
+    manifests = load_manifests(root)
+    files = {t: (root / t).read_text() for t in GENERATORS if (root / t).is_file()}
+    out, errs = generate(manifests, files)
+    for e in errs:
+        print(f"ERROR: {e}")
+    if errs:
+        return 1
+    stale = [t for t in out if out[t] != files[t]]
+    if args.write:
+        for t in stale:
+            (root / t).write_text(out[t])
+        print(f"gen: wrote {', '.join(stale)}" if stale else "gen: generated regions already up to date")
         return 0
-    return 0
+    for t in stale:
+        print(f"ERROR: {t} differs from the render of versions/*.yaml; run `make versions` (first difference: {docgen.first_diff(files[t], out[t])})")
+    if not stale:
+        print(f"PASS: gen --check ({', '.join(out)} identical to the render of {len(manifests)} manifests)")
+    return 1 if stale else 0
+
+
+def cmd_import(_):
+    return docgen.run_import(ROOT, parse)
+
+
+def cmd_resolve(_):
+    return docgen.run_resolve(ROOT, lambda root: cmd_gen(argparse.Namespace(write=True), root))
 
 
 def main(argv=None):
@@ -548,8 +676,12 @@ def main(argv=None):
     p.add_argument("name")
     p.set_defaults(fn=cmd_sinks)
     g = sub.add_parser("gen")
-    g.add_argument("--check", action="store_true")
+    mode = g.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true")
     g.set_defaults(fn=cmd_gen)
+    sub.add_parser("import", help="rebuild versions/*.yaml for status: imported rows").set_defaults(fn=cmd_import)
+    sub.add_parser("resolve", help="regenerate after a conflicted merge").set_defaults(fn=cmd_resolve)
     args = ap.parse_args(argv)
     return args.fn(args)
 

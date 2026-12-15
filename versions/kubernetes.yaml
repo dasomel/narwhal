@@ -1,13 +1,13 @@
 schema: narwhal.versions/v1
 name: kubernetes
 kind: os-package
-version: 1.36.8
+version: 1.37.4
 upstream: https://github.com/kubernetes/kubernetes
 packages:
   repo: "https://pkgs.k8s.io/core:/stable:/v{minor}/deb/"
   names: [kubeadm, kubelet, kubectl]
 # Source of the kubeadm-managed image tags in scripts/airgap/lib/kubeadm-images.tsv (D-994-KUBEADM-TAGS).
-# The default minor and the prepared 1.37 carry digests; R488 compares rows and the digest header line.
+# The previous default 1.36 and the default 1.37 carry digests; R488 compares rows and the digest header line.
 minors:
   "1.35":
     images:

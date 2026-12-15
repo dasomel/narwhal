@@ -1,6 +1,11 @@
 {
   "schemaVersion": 2,
   "supportedRows": {
+    "1.37": {
+      "cilium": {"min": "1.20"},
+      "csi-driver-nfs": {"min": "4.13"},
+      "istio": {"min": "1.32", "max": "1.32"}
+    },
     "1.36": {
       "cilium": {"min": "1.20"},
       "csi-driver-nfs": {"min": "4.13"},
@@ -23,7 +28,7 @@
     }
   },
   "pinned": {
-    "kubernetes": "1.36.8",
+    "kubernetes": "1.37.4",
     "cilium": "1.20.5",
     "csi-driver-nfs": "4.13.6",
     "istio": "1.32.1"

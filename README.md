@@ -108,7 +108,7 @@ the Kubernetes prerequisites pre-installed.
 
 ## Features
 
-- **Kubernetes v1.36** - Supported upstream release branch; default local profile is HA (3 control planes + 3 workers, tolerates 1 control-plane failure). A single-node local profile is available for development, without HA guarantees.
+- **Kubernetes v1.37** - Supported upstream release branch; default local profile is HA (3 control planes + 3 workers, tolerates 1 control-plane failure). A single-node local profile is available for development, without HA guarantees.
 - **GitOps** - ArgoCD + Gitea (App-of-Apps pattern)
 - **SSO** - Keycloak OIDC (via APISIX openid-connect plugin, App integration: ArgoCD, Grafana, Gitea, Harbor, Headlamp)
 - **Observability** - Prometheus, Grafana, Loki, Tempo, Hubble
@@ -195,7 +195,7 @@ a reader trusts is whichever they hit first.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.36.x | Container orchestration |
+| Kubernetes | v1.37.x | Container orchestration |
 | Cilium | v1.19.x | CNI + kube-proxy replacement |
 | Hubble | v1.19.x | Network observability |
 | kube-vip | v1.3.x | Control plane VIP HA |
@@ -445,7 +445,7 @@ velero backup get
 `Vagrantfile` variables:
 
 ```ruby
-K8S_VERSION = "1.36"           # Kubernetes version
+K8S_VERSION = "1.37"           # Kubernetes version
 MASTER_COUNT = 3               # Master nodes (HA, 1 fault tolerance)
 WORKER_COUNT = 3               # Worker nodes
 MASTER_MEMORY = 6144           # Master RAM (MB) - control-plane + DaemonSets headroom

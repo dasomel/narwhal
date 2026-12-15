@@ -647,7 +647,7 @@ MUTATIONS = [
     ("TLS verification disabled", CRON, '--dest-cert-dir "${CERT_ROOT}/${HARBOR_REGISTRY}"', "--dest-tls-verify=false"),
     ("runs as root", CRON, "runAsNonRoot: true", "runAsNonRoot: false"),
     ("writable root filesystem", CRON, "readOnlyRootFilesystem: true", "readOnlyRootFilesystem: false"),
-    ("image unpinned", CRON, "@sha256:c5902f010284019d678d13c2b2b191a001681667702d27b2a26cd0413457992d", ""),
+    ("image unpinned", CRON, "@sha256:37dc34c850256a8db8175d0c24208c3b0deb61ecbbf8fb88df327332cf95fc84", ""),
     ("concurrent runs allowed", CRON, "concurrencyPolicy: Forbid", "concurrencyPolicy: Allow"),
     ("java-db tag drifts from security-db.txt", CRON, "ghcr.io/aquasecurity/trivy-java-db:1 \\", "ghcr.io/aquasecurity/trivy-java-db:2 \\"),
     ("size floor removed", CRON, "20000000", "0"),
@@ -689,7 +689,7 @@ MUTATIONS = [
     ("runbook anchor broken", ALERTS, "#보안-db-자동-갱신-d-secdb-auto", "#refresh"),
     ("runbook heading missing", README, RUNBOOK_HEADING, "### 다른 제목"),
     ("fetch prune does not delete", FETCH, 'rm -rf "${stale_dir}" ;;', "true ;;"),
-    ("digest table out of step", DIGESTS, "quay.io/skopeo/stable:v1.25.1\tsha256:c590", "quay.io/skopeo/stable:v1.25.1\tsha256:0000"),
+    ("digest table out of step", DIGESTS, "quay.io/skopeo/stable:v1.25.1\tsha256:37dc", "quay.io/skopeo/stable:v1.25.1\tsha256:0000"),
 ]
 
 

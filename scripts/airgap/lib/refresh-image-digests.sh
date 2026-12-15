@@ -124,7 +124,7 @@ cat << 'EOF' > "${TMP_OUT}"
 # portal-pin rows are deliberately frozen to the digest consumed by narwhal-portal
 # and are skipped by the drift check, so upstream re-publishing the same tag does
 # not move the bundle. manifest-pin rows (D-955-PIN) are frozen the same way for
-# images whose deployed manifest pins `<patch tag>@<digest>` (kong, valkey): even
+# images whose deployed manifest pins `<tag>@<digest>` (kong, valkey, the CNPG postgresql operand): even
 # patch tags are rebuilt upstream, so a floating or tag-only ref made the weekly
 # gate fail repeatedly (#955). Bump a manifest-pin by editing every deployed
 # manifest, images.txt, this row, the R461 PINS and MUTATIONS literals in

@@ -228,7 +228,7 @@ After a live cluster upgrade succeeds, synchronize pinned versions in the reposi
 
 ## Prepared Target Releases (`v1.36.8` / `v1.37.4`)
 
-Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster also ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao and `v1.37` were not trialed live:
+Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster also ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao and `v1.37` were not trialed live. Since `2026-12-15` `v1.37.4` is the static default install (owner request); it is still not live-verified, see [Live trial required before merge](#live-trial-required-before-merge-v1368---v1374):
 
 - **`v1.36.8`** (released `2026-12-09`; APT `1.36.8-1.1` from `pkgs.k8s.io/core:/stable:/v1.36/deb/`; EOL `2027-06-28`, maintenance `2027-04-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`):
   - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
@@ -238,7 +238,7 @@ Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgra
   - `registry.k8s.io/kube-controller-manager:v1.36.8` — `sha256:8f920f0c0da7bc5b31e0135a4894aa9e3c57b77a68838499ec2035c11ef8c1f6`
   - `registry.k8s.io/kube-scheduler:v1.36.8` — `sha256:26efb6e760ab62325e2ae8f85098b1bab0808882e840c0771821deb816f5dc47`
   - `registry.k8s.io/kube-proxy:v1.36.8` — `sha256:ce6b96a1f74e2af3ab6d7f304d205477f5bf38033357510c3cb12f38f02290e8`
-- **`v1.37.4`** (released `2026-12-09`; APT `1.37.4-1.1` from `pkgs.k8s.io/core:/stable:/v1.37/deb/`; EOL `2027-10-28`, maintenance `2027-08-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`; blocked in `supportedRows` until Cilium `1.20` or newer is tested on `1.37`):
+- **`v1.37.4`** (released `2026-12-09`; APT `1.37.4-1.1` from `pkgs.k8s.io/core:/stable:/v1.37/deb/`; EOL `2027-10-28`, maintenance `2027-08-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`; static default install since `2026-12-15`; `supportedRows` has a declared-compatible `1.37` row, not tested-runtime: Cilium `1.20.5` is not upstream-tested on `1.37` (`1.21`, still pre-release, lists `1.34–1.37`) and cert-manager `v1.21.3` states support up to `1.36`; digests copied from the `2026-12-14` `crane` measurement, not re-measured on `2026-12-15`):
   - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
   - `registry.k8s.io/etcd:3.7.0-0` — `sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5`
   - `registry.k8s.io/coredns/coredns:v1.14.6` — `sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea`
@@ -251,3 +251,29 @@ Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgra
   - `KubeletFineGrainedAuthz` is GA and locked on in `1.36` (falls back to `nodes/proxy` when fine-grained subresources are absent).
   - `kubeadm.k8s.io/v1beta3` is removed in `v1.37.0`; `scripts/ops/upgrade-k8s.sh` preflight refuses `v1beta3` when `TARGET >= v1.37.0` (`kubeadm config migrate` required; fresh clusters on `02-init-cluster.sh` already use `v1beta4`).
   - `containerd 2.4` is not present in the Ubuntu 26.04 (Resolute) apt archive: `Packages.gz` of `resolute`, `resolute-updates` and `resolute-security` (`main` and `universe`) on `archive.ubuntu.com` (amd64) and `ports.ubuntu.com/ubuntu-ports` (arm64) list only `containerd 2.2.2-0ubuntu1` / `-0ubuntu1.1` / `-0ubuntu1.2` (checked 2026-12-14; `config.toml` `version = 3`, runtime default unchanged); post-upgrade `02-containerd.sh` bumps `PAUSE_IMAGE` from `3.10.1` to `3.10.2` only when default `K8S_PATCH_VERSION` flips to `1.36.x`.
+
+### Live trial required before merge (`v1.36.8` -> `v1.37.4`)
+
+The `v1.37.4` default bump (`2026-12-15`) is static only: no cluster has run `v1.37.4`. Before the PR merges, upgrade the local single-node `vagrant-narwhal` (`v1.36.8`) in place and record the result in the trace `.agents/evals/traces/2026-12-k8s-1-37-default.json`. List every node from `kubectl get nodes -o wide` with `--node`; the `kubelet_skew` gate refuses an incomplete list.
+
+```bash
+NODES=(--node master-1=vagrant@192.168.56.10)
+SSH_ARGS=(--known-hosts ~/.narwhal/k8s-upgrade-known-hosts
+  --ssh-opt "IdentityFile=$PWD/.vagrant/machines/master-1/vmware_desktop/private_key")
+
+# 1. Read-only preflight (kubeadm-config must already be v1beta4: v1beta3 is refused for v1.37 targets)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.37.4 --release-date 2026-12-09 --preflight
+
+# 2. Apply in an approved maintenance window (single control plane: the API is down during the upgrade)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --target v1.37.4 --release-date 2026-12-09 --apply --accept-downtime
+
+# 3. Post-upgrade verification (a measured single control plane is verified with NARWHAL_TOPOLOGY=single)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" \
+  --verify --target v1.37.4
+```
+
+- Override flags: `--accept-downtime` is required on a single control plane (`D-K8SUP-SINGLE`). The cooling window (`D-K8SUP-COOLING`) passes from `2026-12-16` (`2026-12-09` + 7 days); a run before that date needs `--skip-cooling "<reason>"`, which is recorded in the report. No Cilium override exists: no `upgrade-k8s.sh` gate refuses Cilium `1.20.5` on `1.37`, so check Cilium by hand (`cilium status --wait`; `cilium connectivity test` if the window allows).
+- Then check: Argo CD apps `Synced`/`Healthy`, `scripts/test/verify-cluster.sh` with `NARWHAL_TOPOLOGY=single`, `scripts/test/test-sso.sh`, and cert-manager issuing a test Certificate (upstream states support up to `1.36` only).
+- If a gate or check fails, roll back with the printed command and keep `v1.36.8` as the default (revert the default-bump commit).

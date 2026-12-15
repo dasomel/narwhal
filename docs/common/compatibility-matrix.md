@@ -165,7 +165,7 @@ Upstream Kubernetes compatibility checked on `2026-12-14` for the pinned Narwhal
 | Harbor | `v2.16.0` (chart `1.20.0`) | Chart CI tests `1.35.8`, `1.36.4`, `1.37.0` | single-node live-ok / untested | `https://raw.githubusercontent.com/goharbor/harbor-helm/v1.20.0/.github/workflows/integration.yaml` |
 | OpenBao | `v2.7.3` (chart `0.30.8`) | Chart `kubeVersion >= 1.30.0-0`; `1.36/1.37` unstated | single-node live-ok / untested | `https://github.com/openbao/openbao-helm` |
 | Keycloak / Operator | `26.8.2` | No per-minor K8s matrix published | single-node live-ok / untested | `https://www.keycloak.org/operator/installation` |
-| kube-prometheus-stack | chart `86.2.3` | Chart `kubeVersion >= 1.25.0-0`; `1.36/1.37` unstated | single-node live-ok / untested | `https://raw.githubusercontent.com/prometheus-community/helm-charts/kube-prometheus-stack-86.2.3/charts/kube-prometheus-stack/Chart.yaml` |
+| kube-prometheus-stack | chart `96.2.1` | Chart `kubeVersion >= 1.25.0-0`; `1.36/1.37` unstated | single-node live-ok / untested | `https://raw.githubusercontent.com/prometheus-community/helm-charts/kube-prometheus-stack-96.2.1/charts/kube-prometheus-stack/Chart.yaml` |
 | Loki / Tempo | Loki chart `22.1.0`, Tempo chart `3.2.2` | Loki `>= 1.25.0-0`; Tempo unstated; `1.36/1.37` unstated | single-node live-ok / untested | `https://github.com/grafana-community/helm-charts` |
 | MetalLB | `v0.16.2` | Chart `kubeVersion >= 1.19.0-0`; `1.36/1.37` unstated | single-node live-ok / untested | `https://raw.githubusercontent.com/metallb/metallb/v0.16.2/charts/metallb/Chart.yaml` |
 | kube-vip | `v1.3.2` | No per-minor K8s matrix published | single-node live-ok / untested | `https://github.com/kube-vip/kube-vip/releases/tag/v1.3.2` |
@@ -174,4 +174,4 @@ Upstream Kubernetes compatibility checked on `2026-12-14` for the pinned Narwhal
 | Headlamp | `v0.46.0` | No `kubeVersion` declared (DRA `resource.k8s.io/v1` `1.34+`) | single-node live-ok / untested | `https://raw.githubusercontent.com/kubernetes-sigs/headlamp/v0.46.0/charts/headlamp/Chart.yaml` |
 | trivy-operator | `0.37.0` (chart `0.39.0`) | No `kubeVersion` declared (`nodes/proxy` fallback on `1.36`) | single-node live-ok / untested | `https://raw.githubusercontent.com/aquasecurity/trivy-operator/v0.37.0/deploy/helm/Chart.yaml` |
 | Falco | `v0.45.2` (chart `9.2.2`) | No `kubeVersion` declared | single-node live-ok / untested | `https://raw.githubusercontent.com/falcosecurity/charts/falco-9.2.2/charts/falco/Chart.yaml` |
-| Chaos Mesh | `v2.8.9` (chart `2.8.9`) | `1.35–1.37` supported (`1.35`, `1.37` e2e-tested) | untested (2.8.3 single-node live-ok) / untested | `https://raw.githubusercontent.com/chaos-mesh/website/master/src/pages/supported-releases.mdx` |
+| Chaos Mesh | `v2.8.9` (chart `2.8.9`) | `1.35–1.37` supported (`1.35`, `1.37` e2e-tested) | single-node live-ok (2.8.9) / untested | `https://raw.githubusercontent.com/chaos-mesh/website/master/src/pages/supported-releases.mdx` |

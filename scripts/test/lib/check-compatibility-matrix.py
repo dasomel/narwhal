@@ -445,9 +445,12 @@ def mutation_verify():
     if stale_markdown == markdown or json.dumps(stale) == data_text:
         raise ValueError("stale checkedAt mutation changed nothing")
     # The Istio EOL warnings need a pinned minor that still has an EOL date: replay the pre-upgrade 1.30.1 pin
-    # (the real pin 1.32 has eol null) so the proximity windows below keep a live subject.
-    legacy_pins = {**pins, "istio": "1.30.1"}
+    # (the real pin 1.32 has eol null) so the proximity windows below keep a live subject. The replay also pins
+    # Kubernetes 1.36.8: the 1.37 row (default since 2026-12-15) starts Istio at 1.32, so a 1.30 pin would fail
+    # its row instead of reaching the warning under test.
+    legacy_pins = {**pins, "kubernetes": "1.36.8", "istio": "1.30.1"}
     legacy = json.loads(data_text)
+    legacy["pinned"]["kubernetes"] = "1.36.8"
     legacy["pinned"]["istio"] = "1.30.1"
     legacy_text = json.dumps(legacy)
     # Row max 1.31 with a 1.30 pin recommending upgrade-to:1.32: outside the row range.

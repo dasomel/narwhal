@@ -114,7 +114,7 @@ def mutation_verify(root: pathlib.Path, me: pathlib.Path, rels: tuple[str, str, 
         reject("target below the cilium min still upgradable", lambda rc, p: p["upgradable"] is not False,
                doc=full("cilium", "1.17.2", "1.18.9"))
         reject("kubernetes target outside the matrix still upgradable", lambda rc, p: p["upgradable"] is not False,
-               doc=full("kubernetes", "1.35.7", "1.37.0"))
+               doc=full("kubernetes", "1.37.4", "1.38.0"))
         for missing in ("breaking_changes", "api_changes", "storage_migration", "rollback", "k8s_minor"):
             reject(f"missing {missing} judged safe", lambda rc, p, m=missing: p["safe_to_upgrade"] is True or m not in p["unknown_inputs"],
                    doc=full("istiod", "1.30.0", "1.30.1", **{missing: None}))

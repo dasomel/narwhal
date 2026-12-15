@@ -14,11 +14,11 @@ Components and versions used in this project.
 <!-- versions:begin table=Core Components (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.36.8 | Container orchestration. Default install pin is `v1.36.8` (`2026-12-09`, EOL `2027-06-28`); the local single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to `v1.36.8` with `scripts/ops/upgrade-k8s.sh` on `2026-12-14` (`1.35` maintenance starts `2026-12-28`, EOL `2027-02-28`). `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`, `kubeadm.k8s.io/v1beta3` removed; Cilium `1.20` untested on `1.37`) |
+| Kubernetes | v1.37.4 | Container orchestration. Default install pin is `v1.37.4` (`2026-12-09`, maintenance `2027-08-28`, EOL `2027-10-28`; `kubeadm.k8s.io/v1beta3` removed, fresh installs already use `v1beta4`). **Static-only default bump (owner request, 2026-12-15): not live-verified.** A live `scripts/ops/upgrade-k8s.sh --target v1.37.4` trial (`v1.36.8` -> `v1.37.4`) on `vagrant-narwhal` is required before merge (see `docs/common/k8s-upgrade.md`). Cilium `1.20.5` is upstream-untested on `1.37` (its matrix covers `1.33`-`1.36`; Cilium `1.21`, still pre-release, lists `1.34`-`1.37`) and cert-manager `v1.21.3` states support up to `1.36` only. Previous default `v1.36.8` (EOL `2027-06-28`) was live-upgraded from `v1.35.7` on `vagrant-narwhal` on `2026-12-14` |
 | containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; Ubuntu 26.04 Resolute apt archive serves `2.2.2-0ubuntu1.2` on amd64+arm64 and has no 2.4 package as of 2026-12-14, config.toml `version = 3`; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
-| kubeadm | v1.36.8 | Cluster bootstrap tool |
-| kubelet | v1.36.8 | Node agent |
-| kubectl | v1.36.8 | CLI tool |
+| kubeadm | v1.37.4 | Cluster bootstrap tool |
+| kubelet | v1.37.4 | Node agent |
+| kubectl | v1.37.4 | CLI tool |
 <!-- versions:end -->
 
 ## Networking
@@ -276,9 +276,10 @@ it), so rollback after the switch loses what 3.x wrote.
 
 | K8s Version | Cilium | csi-driver-nfs | Istio |
 |-------------|--------|----------------|-------|
+| v1.37 | v1.20+ | v4.13+ | v1.32–v1.32 |
 | v1.36 | v1.20+ | v4.13+ | v1.30–v1.32 |
 | v1.35 | v1.19+ | v4.13+ | v1.29–v1.32 |
 | v1.34 | v1.17+ | v4.11+ | v1.28–v1.30 |
 | v1.33 | v1.16+ | v4.10+ | v1.27–v1.29 |
 
-Cilium 1.20 is tested upstream on Kubernetes 1.33-1.36 only; Kubernetes 1.37 is untested for Cilium (not supported-by-evidence).
+Cilium 1.20 is tested upstream on Kubernetes 1.33-1.36 only; Kubernetes 1.37 is untested for Cilium (not supported-by-evidence). The `v1.37` row's Cilium `v1.20+` cell is a Narwhal static declaration that lets the `v1.37.4` default keep the pinned Cilium 1.20.5 (owner request, 2026-12-15); it is upstream-untested and not live-verified. Cilium 1.21 (pre-release `v1.21.0-pre.5`, 2026-12-02, docs list Kubernetes 1.34-1.37) is the upstream-tested path once it is GA.

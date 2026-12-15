@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: nextjs
+kind: component
+status: imported
+version: 16.5.1
+doc:
+  section: IDP Portal
+  order: 20
+  rows:
+    - label: Next.js
+      version: "{version}"
+      description: >-
+        React framework (App Router, standalone output)
+sinks: []

@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: trivy-operator
+kind: component
+status: imported
+version: 0.37.0
+doc:
+  section: Security
+  order: 60
+  rows:
+    - label: trivy-operator
+      version: "{version} (chart 0.39.0)"
+      description: >-
+        Kubernetes vulnerability, config-audit, RBAC, and infra scanner
+        (`reportRecordFailedChecksOnly: "false"` records passing checks in per-resource reports;
+        ClusterComplianceReports use `reportType: summary` per D-CCR-SUMMARY)
+sinks: []

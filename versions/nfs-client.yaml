@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: nfs-client
+kind: doc-only
+status: imported
+doc:
+  section: Storage
+  order: 20
+  rows:
+    - label: NFS Client
+      version: "apt package"
+      description: >-
+        nfs-common (pre-installed in box)
+sinks: []

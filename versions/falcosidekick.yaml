@@ -1,0 +1,24 @@
+schema: narwhal.versions/v1
+name: falcosidekick
+kind: component
+status: imported
+version: 2.35.1
+doc:
+  section: Security
+  order: 90
+  rows:
+    - label: Falcosidekick
+      version: "{version} (subchart 0.14.1 of the falco chart)"
+      description: >-
+        Falco events → Loki (`format: json`, read by the portal) and Alertmanager (`endpoint:
+        /api/v2/alerts`: the chart's default `/api/v1/alerts` gets 410 Gone from Alertmanager >=
+        0.27, ours is v0.33.0, so every Critical alert would be dropped). Image
+        `docker.io/falcosecurity/falcosidekick:2.35.1` is pinned in `falco.yaml` over the subchart's
+        2.32.0 default (D-FALCO-SIDEKICK): 2.32.0 predates the vulnerable Go-module fix
+        (falcosecurity/falcosidekick#1366, in 2.34.0) and the multi-output race fix
+        (falcosecurity/falcosidekick#1390, in 2.35.0); trivy 2026-10-28 CRITICAL/HIGH 9/80 → 3/19
+        (the 3 left are in amqp091-go, whose RabbitMQ output is unused). 2.35.1 (2026-10-26, 0/1;
+        touches only the CA trust bundle, OTLP and syslog, not the Loki/Alertmanager outputs)
+        replaced 2.35.0 on 2026-12-13; live trial pending. The subchart's Chart.yaml still says
+        appVersion 2.31.1
+sinks: []

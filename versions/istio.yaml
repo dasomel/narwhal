@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: istio
+kind: component
+status: imported
+version: v1.32.1
+doc:
+  section: Service Mesh
+  order: 10
+  rows:
+    - label: Istio
+      version: "{version}"
+      description: >-
+        Service mesh (ambient mode, zero sidecars). Upgrade order: istiod→istio-cni→ztunnel. XDS
+        debug auth default-on
+sinks: []

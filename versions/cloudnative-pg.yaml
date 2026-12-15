@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: cloudnative-pg
+kind: component
+status: imported
+version: v1.31.0
+doc:
+  section: Database
+  order: 10
+  rows:
+    - label: CloudNative-PG
+      version: "{version} (chart 0.30.0)"
+      description: >-
+        PostgreSQL Operator (metrics exporter RBAC grant needed — CVE-2026-44477).
+        Upstream-supported Kubernetes 1.35-1.37 (cluster 1.36.8); default pgbouncer image 1.26.1;
+        in-tree barmanObjectStore is removed in 1.32 (1.31 is the last minor with it)
+sinks: []

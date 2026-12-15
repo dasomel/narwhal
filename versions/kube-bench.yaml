@@ -1,0 +1,18 @@
+schema: narwhal.versions/v1
+name: kube-bench
+kind: component
+status: imported
+version: v0.17.0
+doc:
+  section: Security
+  order: 30
+  rows:
+    - label: kube-bench
+      version: "{version}"
+      description: >-
+        Explicit `cis-1.23` benchmark kept (automatic K8s mapping differs; v0.17.0 maps K8s
+        1.34/1.35 to the new `cis-2.0`, nothing for 1.36/1.37, and left `cis-1.23` unchanged);
+        upstream Docker Hub multi-arch image (amd64+arm64) digest measured 2026-12-13. Digest in
+        `scripts/ops/render-cis-benchmark.py` and airgap inventories; scheduled GitOps workload not
+        yet trialled live.
+sinks: []

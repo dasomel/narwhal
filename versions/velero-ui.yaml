@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: velero-ui
+kind: component
+status: imported
+version: v0.12.0
+doc:
+  section: Backup
+  order: 30
+  rows:
+    - label: velero-ui
+      version: "{version} (chart 1.1.0)"
+      description: >-
+        Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8)
+sinks: []

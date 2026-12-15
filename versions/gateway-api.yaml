@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: gateway-api
+kind: component
+status: imported
+version: v1.6.3
+doc:
+  section: Networking
+  order: 70
+  rows:
+    - label: Gateway API CRDs
+      version: "{version} (standard)"
+      description: >-
+        Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while
+        Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe)
+sinks: []

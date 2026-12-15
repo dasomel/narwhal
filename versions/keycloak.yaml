@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: keycloak
+kind: component
+status: imported
+version: 26.8.2
+doc:
+  section: Identity & Access
+  order: 10
+  rows:
+    - label: Keycloak
+      version: "{version}"
+      description: >-
+        IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR
+        migrated to v2beta1
+sinks: []

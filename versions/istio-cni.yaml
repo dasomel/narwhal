@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: istio-cni
+kind: component
+status: imported
+version: v1.32.1
+doc:
+  section: Service Mesh
+  order: 30
+  rows:
+    - label: istio-cni
+      version: "{version}"
+      description: >-
+        CNI node agent (ambient traffic redirect)
+sinks: []

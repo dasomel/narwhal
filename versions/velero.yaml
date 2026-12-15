@@ -1,0 +1,17 @@
+schema: narwhal.versions/v1
+name: velero
+kind: component
+status: imported
+version: v1.19.0
+doc:
+  section: Backup
+  order: 10
+  rows:
+    - label: Velero
+      version: "{version} (chart 12.2.5)"
+      description: >-
+        Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image =
+        registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned
+        over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from
+        `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS)
+sinks: []

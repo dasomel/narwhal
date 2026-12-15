@@ -1,0 +1,17 @@
+schema: narwhal.versions/v1
+name: tempo
+kind: component
+status: imported
+version: v3.1.2
+doc:
+  section: Observability
+  order: 50
+  rows:
+    - label: Tempo
+      version: "{version} (chart 3.2.2, grafana-community)"
+      description: >-
+        Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester
+        + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data
+        with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no
+        downgrade, 3.1 writes vParquet5
+sinks: []

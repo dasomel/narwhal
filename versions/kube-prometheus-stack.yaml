@@ -1,0 +1,17 @@
+schema: narwhal.versions/v1
+name: kube-prometheus-stack
+kind: component
+status: imported
+version: 96.2.1
+doc:
+  section: Observability
+  order: 10
+  rows:
+    - label: Prometheus
+      version: "chart {version} (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1)"
+      description: >-
+        Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane
+        ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token
+        Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381
+        stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null`
+sinks: []

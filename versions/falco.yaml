@@ -1,0 +1,22 @@
+schema: narwhal.versions/v1
+name: falco
+kind: component
+status: imported
+version: v0.45.2
+doc:
+  section: Security
+  order: 80
+  rows:
+    - label: Falco
+      version: "{version} (chart 9.2.2)"
+      description: >-
+        Runtime security (syscall) on every node via `modern_ebpf`, ENABLED 2026-10-28 (D-FALCO-045;
+        was off since 2026-07-08). `docker.io/falcosecurity/falco:0.45.2` pinned in `falco.yaml`;
+        the rules (falco-rules 5.2.0, byte-identical to 0.45.1) and `container` plugin 0.7.6 are
+        baked into the image and falcoctl is off (airgap), so rule updates arrive with an image
+        bump. 0.39→0.45 is breaking (gRPC output dropped 0.44, container plugin 0.41; chart fails to
+        render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes
+        falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel
+        7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing
+        `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`)
+sinks: []

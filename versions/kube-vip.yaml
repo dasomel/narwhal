@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: kube-vip
+kind: component
+status: imported
+version: v1.3.2
+doc:
+  section: Networking
+  order: 100
+  rows:
+    - label: kube-vip
+      version: "{version}"
+      description: >-
+        Control plane VIP (ARP, leader election; svc_enable=false and no egress annotations, so the
+        Service-only iptables/nftables egress path (`pkg/egress`, `pkg/services/egress.go`; internal
+        SNAT opt-in via `egress_enableinternalsnat`) never runs; v1.2.0 notes do not remove it)
+sinks: []

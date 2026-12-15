@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: keycloak-operator
+kind: component
+status: imported
+version: 26.8.2
+doc:
+  section: Identity & Access
+  order: 20
+  rows:
+    - label: Keycloak Operator
+      version: "{version}"
+      description: >-
+        Keycloak CR lifecycle management
+sinks: []

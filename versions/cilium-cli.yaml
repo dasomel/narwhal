@@ -10,6 +10,14 @@ files:
     sha256:
       amd64: b987ad0d195310d3fc96553aa7bcd41d1e97b64713ecdfee3eb48dd27e1ec7d7
       arm64: fa1bd66b407ec205e88746fc0b17590a247f255bf71bb9dfb0008b14d158f68d
+doc:
+  section: Networking
+  order: 20
+  rows:
+    - label: Cilium CLI
+      version: "{version}"
+      description: >-
+        Cilium command-line tool
 sinks:
   - path: scripts/cluster/03-cni-install.sh
     match: '^CILIUM_CLI_VERSION="\$\{CILIUM_CLI_VERSION:-{version}\}"$'

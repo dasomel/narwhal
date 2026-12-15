@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: cert-manager
+kind: component
+status: imported
+version: v1.21.3
+doc:
+  section: Security
+  order: 10
+  rows:
+    - label: cert-manager
+      version: "{version} (chart)"
+      description: >-
+        TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports
+        Kubernetes 1.33-1.36, no 1.37 statement)
+sinks: []

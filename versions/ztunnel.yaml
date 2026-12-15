@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: ztunnel
+kind: component
+status: imported
+version: v1.32.1
+doc:
+  section: Service Mesh
+  order: 20
+  rows:
+    - label: ztunnel
+      version: "{version}"
+      description: >-
+        Node proxy DaemonSet (HBONE mTLS)
+sinks: []

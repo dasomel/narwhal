@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: virtualbox
+kind: doc-only
+status: imported
+doc:
+  section: Base Infrastructure
+  order: 20
+  rows:
+    - label: VirtualBox
+      version: "7.1+"
+      description: >-
+        Not validated on box 0.3.x: the 0.3.1 catalog lists a `virtualbox` amd64 build, but this
+        repo has only run the arm64 `vmware_desktop` box (0.3.0 had no VirtualBox build)
+sinks: []

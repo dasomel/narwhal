@@ -1,0 +1,23 @@
+schema: narwhal.versions/v1
+name: gitea
+kind: component
+status: imported
+version: v28.4.0
+doc:
+  section: Git / GitOps
+  order: 10
+  rows:
+    - label: Gitea
+      version: "{version} (chart 12.7.0)"
+      description: >-
+        Git server (env_to_ini → config edit-ini). Upstream moved from 1.x to 28.x numbering after
+        v1.27.3 (v28.0.0 2026-09-29, v28.4.0 2026-11-15); the chart 12.7.0 default image is 1.27.0,
+        so `image.tag=28.4.0` overrides it (`docker.gitea.com/gitea:28.4.0-rootless`, amd64+arm64).
+        The chart line 13.0.0 exists only as release candidates (rc7 renders Gitea 28.0.0), so
+        12.7.0 is the latest stable chart. 28.0 adds the git egress proxy (`[security]
+        ALLOWED_HOST_LIST` no longer restricts public hosts in the default lax mode; Narwhal sets
+        none of the egress, webhook or migration allow-list keys) and `RUN_RETENTION_DAYS` (default
+        400; Narwhal does not use Actions). The chart init still merges into the PVC `app.ini`.
+        Upstream states no Kubernetes version support for the chart or image: 1.36/1.37 untested. DB
+        migration is automatic and one-way: take a CNPG backup before the roll
+sinks: []

@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: quota-tools
+kind: doc-only
+status: imported
+doc:
+  section: Storage
+  order: 30
+  rows:
+    - label: quota tools
+      version: "apt package"
+      description: >-
+        quota, quotatool
+sinks: []

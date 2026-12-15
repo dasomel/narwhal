@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: yq
+kind: component
+status: imported
+version: v4.55.1
+doc:
+  section: Utilities
+  order: 20
+  rows:
+    - label: yq
+      version: "{version}"
+      description: >-
+        YAML processor (mikefarah/yq; node pin `YQ_VERSION` in `scripts/common/01-prerequisites.sh`,
+        minimum v4.54.1 for `if/then/else`)
+sinks: []

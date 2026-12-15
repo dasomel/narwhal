@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: headlamp
+kind: component
+status: imported
+version: v0.46.0
+doc:
+  section: Dashboard
+  order: 10
+  rows:
+    - label: Headlamp
+      version: "{version} (chart)"
+      description: >-
+        Kubernetes UI (built-in OIDC auto-login)
+sinks: []

@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: openbao
+kind: component
+status: imported
+version: v2.7.3
+doc:
+  section: Security
+  order: 20
+  rows:
+    - label: OpenBao
+      version: "{version} (chart 0.30.8)"
+      description: >-
+        Secret management (standalone). ARM64 confirmed on quay.io + docker.io. config:
+        disable_unauthed_rekey_endpoints default→true (since 2.5.0). Chart 0.30.8 injector image
+        vault-k8s 1.7.6
+sinks: []

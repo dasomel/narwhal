@@ -7,6 +7,16 @@ chart:
   name: csi-driver-nfs
   repo: https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
   manualSource: true
+doc:
+  section: Storage
+  order: 40
+  rows:
+    - label: csi-driver-nfs
+      version: "{version} (chart)"
+      description: >-
+        CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854,
+        CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943,
+        CVE-2026-29181, CVE-2026-35469 fixed (the last two in v4.13.3); chart drops `v` prefix)
 sinks:
   - path: scripts/cluster/04-addons.sh
     match: '^CSI_DRIVER_NFS_VERSION="\$\{CSI_DRIVER_NFS_VERSION:-{version}\}"$'

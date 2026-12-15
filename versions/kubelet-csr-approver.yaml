@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: kubelet-csr-approver
+kind: component
+status: imported
+version: v1.2.16
+doc:
+  section: Security
+  order: 40
+  rows:
+    - label: kubelet-csr-approver
+      version: "{version} (chart 1.2.16)"
+      description: >-
+        PostFinance kubelet-serving CSR controller. The orchestrator measured the amd64/arm64 image
+        index on 2026-11-26. Argo CD and bootstrap use the digest pin and the air-gap bundle
+        preserves that index. Stage 1–2 live trial pending.
+sinks: []

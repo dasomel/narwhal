@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: loki
+kind: component
+status: imported
+version: v3.7.11
+doc:
+  section: Observability
+  order: 30
+  rows:
+    - label: Loki
+      version: "{version} (chart 22.1.0, grafana-community)"
+      description: >-
+        Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the
+        Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules`
+        sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3)
+sinks: []

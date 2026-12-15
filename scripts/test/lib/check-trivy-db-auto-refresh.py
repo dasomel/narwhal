@@ -102,7 +102,9 @@ def static(root):
     tag_ref, digest = m.group(1), m.group(3)
     rows = [l.split("\t") for l in (root / DIGESTS).read_text().splitlines() if l.startswith(tag_ref + "\t")]
     assert len(rows) == 1 and rows[0][1] == digest, f"image-digests.tsv must pin {tag_ref} to {digest}"
-    assert tag_ref in (root / IMAGES).read_text().splitlines(), f"{tag_ref} missing from images.txt"
+    # #1069: upstream re-pushes the skopeo tag, so the row is a frozen manifest-pin (R461 [B][C][J]).
+    assert rows[0][3:4] == ["manifest-pin"], f"image-digests.tsv row {tag_ref} must be source manifest-pin, got {rows[0][3:]}"
+    assert f"{tag_ref}@{digest}" in (root / IMAGES).read_text().splitlines(), f"{tag_ref}@{digest} missing from images.txt"
 
     env = {e["name"]: e for e in c["env"]}
     for name, key in (("HARBOR_REGISTRY", "registry"), ("HARBOR_USERNAME", "username"), ("HARBOR_PASSWORD", "password")):
@@ -690,6 +692,8 @@ MUTATIONS = [
     ("runbook heading missing", README, RUNBOOK_HEADING, "### 다른 제목"),
     ("fetch prune does not delete", FETCH, 'rm -rf "${stale_dir}" ;;', "true ;;"),
     ("digest table out of step", DIGESTS, "quay.io/skopeo/stable:v1.25.1\tsha256:37dc", "quay.io/skopeo/stable:v1.25.1\tsha256:0000"),
+    ("digest row not frozen", DIGESTS, "2026-12-14T21:01:28Z\tmanifest-pin", "2026-12-14T21:01:28Z\tcrane digest"),
+    ("images.txt drops the skopeo digest", IMAGES, "quay.io/skopeo/stable:v1.25.1@sha256:", "quay.io/skopeo/stable:v1.25.1\n#"),
 ]
 
 

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-skopeo-manifest-pin-20261215",
+  "task": "Follow-up to #1069 (owner request 2026-12-15): freeze quay.io/skopeo/stable:v1.25.1 as a manifest-pin so upstream re-pushes of the tag stop failing the weekly image digest drift gate, and extend R461 and R322 so the CronJob, images.txt and image-digests.tsv stay in agreement.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-skopeo-manifest-pin.json",
+      "docs/common/lessons-log.md",
+      "gitops/resources/trivy-db-refresh.yaml",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/refresh-image-digests.sh",
+      "scripts/test/lib/check-image-pin-policy.py",
+      "scripts/test/lib/check-trivy-db-auto-refresh.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: the skopeo row only. Changed: images.txt skopeo entry gains its digest, the image-digests.tsv row source becomes manifest-pin, the table header and refresh-script heredoc name skopeo, a trivy-db-refresh.yaml comment, R461 (PINS entry, [J] CronJob check, mutations), R322 (manifest-pin source and images.txt tag@digest asserts, mutations), a lessons-log row and this trace. The skopeo digest itself is unchanged (sha256:37dc34c8..., set by #1073)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "In #1069 the drift gate failed partly because upstream re-pushed quay.io/skopeo/stable:v1.25.1 while its table row was a tracked crane-digest row; because R322 ties the CronJob pin to the row, clearing it took a manifest edit. Nothing marked the row frozen, so the next rebuild would fail the gate again.",
+      "evidence": [
+        "artifact:https://github.com/dasomel/narwhal/issues/1069",
+        "artifact:https://github.com/dasomel/narwhal/pull/1073"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Marked the skopeo row manifest-pin and listed it in images.txt as tag@digest, matching the kong/valkey/CNPG pattern (D-955-PIN). R461 now checks the skopeo pin like the other manifest-pins and that the CronJob image equals the images.txt tag@digest; R322 asserts the manifest-pin source and the images.txt tag@digest."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static checks touching images.txt, image-digests.tsv, the refresh script and the trivy-db-refresh CronJob",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> R461 ok (40 mutations rejected)",
+        "test:python3 scripts/test/lib/check-trivy-db-auto-refresh.py -> PASS; --mutation-verify -> PASS (48 mutations rejected)",
+        "test:refresh-image-digests.sh heredoc header equals the committed image-digests.tsv header lines -> identical",
+        "test:python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:every scripts/test/lib check that reads images.txt or image-digests.tsv and runs offline -> rc 0 (check-mirror-pins, check-kubeadm-image-tags, check-sbom-inventory-completeness, check-version-manifest and others)",
+        "test:check-license-policy.py -> rc 0; check-version-consistency.sh -> rc 0; lessons-log three-column check -> pass"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Complete: skopeo is a frozen manifest-pin, so an upstream re-push now gives an rc-0 warning instead of failing the weekly gate; R461 and R322 enforce the CronJob, images.txt and table agreement. Not run locally: the live refresh --check (quay.io is not reachable from this environment); the branch drift dispatch covers it."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: targeted static checks and mutation suites passed."
+    }
+  ]
+}

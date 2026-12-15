@@ -69,7 +69,7 @@ while IFS= read -r img; do
   case "${img}" in \#*) continue ;; esac
 
   image_ref="${img%@sha256:*}"
-  # D-955-PIN: `manifest-pin` rows (kong, valkey) are frozen like portal pins: a deployed
+  # D-955-PIN: `manifest-pin` rows (kong, valkey, CNPG postgresql, skopeo) are frozen like portal pins: a deployed
   # manifest pins `tag@digest`, so a registry re-push of the patch tag does not change what
   # runs and must not fail the weekly gate. Bumping the pin is a deliberate edit.
   frozen_src=$(awk -F '\t' -v ref="${image_ref}" '$1 == ref && $4 ~ /^(portal|manifest)-pin$/ {print $4}' "${MAP}")
@@ -124,12 +124,14 @@ cat << 'EOF' > "${TMP_OUT}"
 # portal-pin rows are deliberately frozen to the digest consumed by narwhal-portal
 # and are skipped by the drift check, so upstream re-publishing the same tag does
 # not move the bundle. manifest-pin rows (D-955-PIN) are frozen the same way for
-# images whose deployed manifest pins `<tag>@<digest>` (kong, valkey, the CNPG postgresql operand): even
+# images whose deployed manifest pins `<tag>@<digest>` (kong, valkey, the CNPG postgresql operand,
+# the trivy-db-refresh skopeo): even
 # patch tags are rebuilt upstream, so a floating or tag-only ref made the weekly
 # gate fail repeatedly (#955). Bump a manifest-pin by editing every deployed
 # manifest, images.txt, this row, the R461 PINS and MUTATIONS literals in
 # scripts/test/lib/check-image-pin-policy.py and, for valkey, the regex and MUTATIONS in
-# check-openbao-snapshot-backup.py together (R461 enforces the agreement). A frozen row does
+# check-openbao-snapshot-backup.py, for skopeo, the R322 literals in check-trivy-db-auto-refresh.py
+# together (R461 enforces the agreement). A frozen row does
 # NOT pick up an upstream security rebuild of the same tag: the refresh script warns when
 # the tag moved, and the bump is a deliberate edit.
 #

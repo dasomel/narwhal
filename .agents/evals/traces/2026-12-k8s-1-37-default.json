@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-k8s-1-37-default-20261215",
+  "task": "Owner-requested static default bump of the install from Kubernetes v1.36.8 to v1.37.4 (2026-12-15): every version sink, the airgap kube-* images and digests, a declared-compatible 1.37 matrix row, the 1.37 upstream inventory, the checks and fixtures that pinned 1.36, and the runbook section for the required live trial. No cluster ran v1.37.4.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-k8s-1-37-default.json",
+      ".claude/agents/infra-scout.md",
+      ".claude/hooks/session-start.sh",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "README-ko.md",
+      "README.md",
+      "VERSIONS.md",
+      "Vagrantfile",
+      "docs/common/accelerator-backend-conformance-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.json",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/gpu-partitioning-policy.md",
+      "docs/common/k8s-upgrade.md",
+      "docs/common/test-strategy-ko.md",
+      "docs/common/test-strategy.md",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/analyze-upgrade-impact-mutations.py",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/kubeadm-images.tsv",
+      "scripts/cluster/02-init-cluster.sh",
+      "scripts/common/03-k8s-install.sh",
+      "scripts/test/lib/check-compatibility-matrix.py",
+      "scripts/test/lib/check-containerd-runtime-baseline.py",
+      "scripts/test/lib/check-k8s-upgrade.py",
+      "scripts/test/lib/check-kubeadm-image-tags.py",
+      "scripts/test/regression-check-kakao.sh",
+      "versions/kubernetes.yaml",
+      "versions/platform.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: mirror the default-bump part of #1051 (6001fc4) for 1.37.4 using versions/*.yaml and manifest.py sinks; add supportedRows 1.37 (Cilium 1.20+, csi-driver-nfs 4.13+, Istio 1.32) as declared-compatible only; move the analyzer out-of-matrix mutation to 1.38.0; keep the v1beta3 refusal, cooling, single-CP downtime and one-minor gates unchanged. Out of scope: live upgrade (orchestrator/owner), compliance acceptance owners and kubelet-api-baseline measured live on 1.36.8, EXPECTED_SYSTEM_IMAGES live inventory, unrelated lint findings."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Facts used: v1.37.4 released 2026-12-09, EOL 2027-10-28 (brief); kubeadm-images.tsv already had the 1.37 row (pause 3.10.2, etcd 3.7.0-0, coredns v1.14.6) with crane digests recorded 2026-12-14 for #1051; Cilium 1.20.5 tested on 1.33-1.36, 1.21.0-pre.5 lists 1.34-1.37; cert-manager v1.21.3 states up to 1.36; Kyverno 1.20 and Argo CD 3.6 test 1.37. The k8s-upgrade.py compatibility_matrix gate FAILs a target minor missing from supportedRows, so the 1.37 row is what admits v1.36.x -> v1.37.4; no gate checks the Cilium minor, so no override flag exists for it."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "After moving the pin to 1.37.4: check-compatibility-matrix.py --mutation-verify (R238) failed because its legacy EOL replay reused the new 1.37 pin, whose row starts Istio at 1.32, so the Istio 1.30 EOL WARN cases no longer fired; check-kubeadm-image-tags.py (R475) and check-containerd-runtime-baseline.py (R469) mutations anchored on 1.36 rows no longer hit the pinned minor; the R471 description in regression-check-kakao.sh said 91 mutations while main already ran 95."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "R238 legacy replay now pins kubernetes 1.36.8 with istio 1.30.1 (assertions unchanged); R475/R469 mutation anchors moved to the 1.37 rows and K8S_VERSION 1.37 / K8S_PATCH_VERSION 1.37.4; R471 static checks cover the 1.36 and 1.37 matrix and kubeadm rows, adds v1.36.8 -> v1.37.4 PASS and v1.38.0 FAIL cases and two mutations (97 total, was 95), description corrected."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks on the final tree of feat/k8s-1.37-default, 2026-12-15. No live cluster run.",
+      "evidence": [
+        "test:python3 scripts/versions/manifest.py check -> PASS (7 manifests)",
+        "test:python3 scripts/test/lib/check-version-manifest.py --mutation-verify -> rc 0, 31 mutations rejected",
+        "test:bash scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-matrix.py --mutation-verify -> rc 0",
+        "test:python3 scripts/test/lib/check-compatibility-pins.py --mutation-verify -> rc 0",
+        "test:python3 scripts/test/lib/check-k8s-upgrade.py --mutation-verify -> PASS, 97 mutations",
+        "test:python3 scripts/test/lib/check-kubeadm-image-tags.py --mutation-verify -> PASS, 33 mutations",
+        "test:python3 scripts/test/lib/check-containerd-runtime-baseline.py --mutation-verify -> PASS, 33 mutations",
+        "test:scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> PASS",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> PASS",
+        "test:make validate -> rc 0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "limitation",
+      "summary": "Not verified: no cluster ran v1.37.4 (a live scripts/ops/upgrade-k8s.sh --target v1.37.4 trial on vagrant-narwhal is required before merge, see docs/common/k8s-upgrade.md); Cilium 1.20.5 on 1.37 is upstream-untested; cert-manager states support up to 1.36; registry.k8s.io and istio.io were not reachable from this session, so the v1.37.4 digests are the 2026-12-14 crane values (not re-measured, amd64/arm64 entries not re-checked) and the Istio 1.32 range was not re-read; markdownlint was not run (local npm ci of .github/tools/markdownlint refused the lock file)."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Static default bump to v1.37.4 is complete and passes the static checks in e3. This claims no runtime behaviour: the 1.37 matrix row is declared-compatible, not tested-runtime, and the PR must not merge before the live trial in e4."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the static scope; the live trial is a separate owner step before merge."
+    }
+  ]
+}

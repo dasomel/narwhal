@@ -338,13 +338,16 @@ def check_static(texts: dict[str, str]) -> list[str]:
     if "scripts/ops/upgrade-k8s.sh" not in orch or "k8s-upgrade.md" not in orch:
         errs.append(f"{DOC_ORCH}: missing Wave 0 pointer to scripts/ops/upgrade-k8s.sh and k8s-upgrade.md")
 
-    # Prepared 1.35 -> 1.36 target (static readiness): matrix row, kubeadm image rows, per-minor APT path.
-    if '"1.36": {' not in texts[MATRIX].split('"supportPolicy"')[0]:
-        errs.append(f"{MATRIX}: supportedRows has no 1.36 row (upgrade-k8s.sh would refuse v1.36.x)")
-    img_rows = {ln.split("\t")[1].rsplit("/", 1)[-1].split(":")[0] for ln in texts[KUBEADM_IMAGES].splitlines() if ln.startswith("1.36\t")}
-    for need in ("pause", "etcd", "coredns"):
-        if need not in img_rows:
-            errs.append(f"{KUBEADM_IMAGES}: no 1.36 {need} row (image_availability gate would fail for v1.36.x)")
+    # Upgrade targets 1.35 -> 1.36 (live-upgraded 2026-12-14) and 1.36 -> 1.37 (static default since 2026-12-15):
+    # matrix row, kubeadm image rows, per-minor APT path.
+    rows_text = texts[MATRIX].split('"supportPolicy"')[0]
+    for minor in ("1.36", "1.37"):
+        if f'"{minor}": {{' not in rows_text:
+            errs.append(f"{MATRIX}: supportedRows has no {minor} row (upgrade-k8s.sh would refuse v{minor}.x)")
+        img_rows = {ln.split("\t")[1].rsplit("/", 1)[-1].split(":")[0] for ln in texts[KUBEADM_IMAGES].splitlines() if ln.startswith(f"{minor}\t")}
+        for need in ("pause", "etcd", "coredns"):
+            if need not in img_rows:
+                errs.append(f"{KUBEADM_IMAGES}: no {minor} {need} row (image_availability gate would fail for v{minor}.x)")
     if "core:/stable:/v${target_minor}/deb/Release.key" not in node:
         errs.append(f"{NODE}: APT repo path is not derived from the target minor")
 
@@ -367,6 +370,8 @@ def check_pure_logic(mod=None) -> list[str]:
         ("v1.35.7", "v1.35.8", "PASS"),
         ("v1.35.7", "v1.36.0", "PASS"),
         ("v1.35.7", "v1.37.0", "FAIL"),
+        ("v1.36.8", "v1.37.4", "PASS"),
+        ("v1.36.8", "v1.38.0", "FAIL"),
         ("v1.35.7", "v1.35.6", "FAIL"),
         ("v1.35.7", "v1.35.7", "FAIL"),
         ("v1.35.7", "v2.0.0", "FAIL"),
@@ -381,8 +386,10 @@ def check_pure_logic(mod=None) -> list[str]:
         errs.append("compat_matrix should PASS v1.35.8 against repo matrix")
     if mod.check_compat_matrix(ROOT / MATRIX, "v1.36.8")["result"] != "PASS":
         errs.append("compat_matrix should PASS v1.36.8 against repo matrix")
-    if mod.check_compat_matrix(ROOT / MATRIX, "v1.37.0")["result"] != "FAIL":
-        errs.append("compat_matrix should FAIL v1.37.0 (not in supportedRows)")
+    if mod.check_compat_matrix(ROOT / MATRIX, "v1.37.4")["result"] != "PASS":
+        errs.append("compat_matrix should PASS v1.37.4 against repo matrix")
+    if mod.check_compat_matrix(ROOT / MATRIX, "v1.38.0")["result"] != "FAIL":
+        errs.append("compat_matrix should FAIL v1.38.0 (not in supportedRows)")
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td)
@@ -773,6 +780,8 @@ STATIC_MUTATIONS = [
     ("R471b registration removed", REG, "check R471b ", "# check R471b "),
     ("1.36 matrix row removed", MATRIX, '    "1.36": {\n      "cilium"', '    "1.35x": {\n      "cilium"'),
     ("1.36 kubeadm etcd row removed", KUBEADM_IMAGES, "1.36\tregistry.k8s.io/etcd:", "1.35\tregistry.k8s.io/etcd:"),
+    ("1.37 matrix row removed", MATRIX, '    "1.37": {\n      "cilium"', '    "1.35y": {\n      "cilium"'),
+    ("1.37 kubeadm etcd row removed", KUBEADM_IMAGES, "1.37\tregistry.k8s.io/etcd:", "1.35\tregistry.k8s.io/etcd:"),
     ("APT path no longer per target minor", NODE, "core:/stable:/v${target_minor}/deb/Release.key", "core:/stable:/v1.35/deb/Release.key"),
 ]
 

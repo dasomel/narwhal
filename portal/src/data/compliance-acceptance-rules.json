@@ -247,7 +247,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyLogsAccept",
-      "owner": "k8s-monitoring 4.6.3 / alloy v1.23.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
+      "owner": "k8s-monitoring 4.6.4 / alloy v1.23.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -262,7 +262,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyOperatorUid4242",
-      "owner": "k8s-monitoring 4.6.3 / alloy-operator 0.10.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
+      "owner": "k8s-monitoring 4.6.4 / alloy-operator 0.11.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -276,7 +276,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.grafanaUid472",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -290,7 +290,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.lokiCpuLimit",
-      "owner": "loki 22.1.0 / v3.7.11 (gitops/charts/narwhal-apps/templates/loki.yaml)",
+      "owner": "loki 22.1.1 / v3.7.11 (gitops/charts/narwhal-apps/templates/loki.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -304,7 +304,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.prometheusUidAndCpuLimit",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -849,7 +849,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiednodeExporterHost",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1108,7 +1108,7 @@
       ],
       "class": "upstream",
       "reasonKey": "compliance.acceptedReason.keycloakUid1000",
-      "owner": "keycloak 26.8.2 (gitops/charts/narwhal-platform/templates/keycloak-cr.yaml, scripts/cluster/11-keycloak.sh)",
+      "owner": "keycloak 26.8.3 (gitops/charts/narwhal-platform/templates/keycloak-cr.yaml, scripts/cluster/11-keycloak.sh)",
       "reviewedAt": "2026-11-28"
     },
     {
@@ -1461,7 +1461,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1475,7 +1475,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1489,7 +1489,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1503,7 +1503,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1517,7 +1517,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.2.1 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -2474,7 +2474,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.alloyOperatorClusterRoleFailure",
-      "owner": "Alloy Operator 0.10.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; live trial 2026-11-28)",
+      "owner": "Alloy Operator 0.11.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; ClusterRole render identical to the 0.10.0 live trial 2026-11-28)",
       "reviewedAt": "2026-11-28"
     }
   ],

@@ -38,11 +38,11 @@ spec:
             presets: [small, daemonset, filesystem-log-reader]
             includeDestinations:
               - tempo
-            # D-ALLOY-IMAGE-PIN: alloy-operator 0.10.0 (k8s-monitoring 4.6.4) deploys its bundled Alloy
-            # v1.22.0 when the Alloy CR carries no image tag. Pin v1.23.0 (the airgap inventory and
-            # image-digests.tsv carry exactly this tag) so a later operator bump cannot silently move the
-            # collector. Cost: bump this tag together with images.txt/image-digests.tsv. Escape hatch: delete
-            # `image` to follow the operator's bundled Alloy.
+            # D-ALLOY-IMAGE-PIN: alloy-operator deploys its bundled Alloy when the Alloy CR carries no image
+            # tag (0.10.0: v1.22.0; 0.11.0 and the chart's collector.alloy.pinnedImageTag: v1.23.0). Pin
+            # v1.23.0 (the airgap inventory and image-digests.tsv carry exactly this tag) so a later operator
+            # bump cannot silently move the collector. Cost: bump this tag together with
+            # images.txt/image-digests.tsv. Escape hatch: delete `image` to follow the operator's bundled Alloy.
             image:
               tag: v1.23.0
             # D-TRACE-K8S-ATTR (#691): internalTrafficPolicy: Local keeps each pod's OTLP

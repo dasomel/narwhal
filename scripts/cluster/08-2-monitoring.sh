@@ -272,7 +272,7 @@ collectors:
     presets: [small, daemonset, filesystem-log-reader]
     includeDestinations:
       - tempo
-    # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0);
+    # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0, 0.11.0 v1.23.0);
     # same block as gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml.
     image:
       tag: v1.23.0

@@ -169,3 +169,25 @@ matching revision. The database is untouched in that state (no migration ran).
   existing database) and reinstall the previous operator and CR.
 - Each step's pod is stateless, so a failed rollout that did not reach the migration is undone by reverting the
   chart commit and the operator manifest.
+
+## 7. Patch step 26.8.2 to 26.8.3
+
+Same operator-first-to-0 order as section 4 (one pod roll, schema migration at first start). Read from upstream
+2026-12-16: the four operator CRDs are byte-identical to 26.8.2 (same sha256 in
+`scripts/airgap/lib/binary-checksums.tsv`), so step 0 is a no-op; `kubernetes.yml` differs only in version
+labels, the two `RELATED_IMAGE_KEYCLOAK` values, the operator image and Quarkus build annotations (3.40.2), so
+the RBAC and `keycloak-operator-rbac.yaml` need no change besides the version label. The theme is untouched
+(only admin-ui source and `messages_en.properties` changed upstream; the Narwhal admin theme overrides no bundle).
+
+- Release 26.8.3 (2026-12-15) is a security roll-up (CVE-2026-18967, -97176, -105302, -107604, -109082, -114438,
+  -116470, -116468, -117627, -117859, -117688, -118030, -118947, -118959, -119605, -135100, -133222, -127227,
+  -133434, -133431, -133227, -114461, -112206 plus dependency CVEs); take it rather than waiting.
+- Migration items checked against Narwhal (`scripts/cluster/11-*.sh`, no IdP brokering, SAML, CIBA, PAR, SCIM,
+  Kerberos or Trusted Hosts policy in use): realm default client scopes now need `manage-realm`
+  (`11-2-keycloak-config.sh` updates `default-default-client-scopes` as the master `realm-admin`, which has it);
+  protocol mappers are validated on client write/import (the scripts create `oidc-audience-mapper`,
+  `oidc-group-membership-mapper`, `oidc-usermodel-property-mapper`, none a session-note mapper; watch the
+  `11-3` client creation for HTTP 400 on live); client URI validation also checks web origins.
+- Live check additions to section 5: `bash scripts/cluster/11-2-keycloak-config.sh` and `11-3-keycloak-clients.sh`
+  re-run idempotently with no HTTP 400, and the realm JSON export from kcadm still lists the same clients.
+- Rollback: as section 6 (restore from the CNPG backup after the migration ran; do not downgrade the image).

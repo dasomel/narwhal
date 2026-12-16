@@ -411,7 +411,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.veleroNodeAgentAccept",
-      "owner": "velero 12.2.5 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
+      "owner": "velero 12.2.6 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -455,7 +455,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsS3",
-      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.58.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -469,7 +469,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsStateful",
-      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.58.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -483,7 +483,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.seaweedfsStateful",
-      "owner": "seaweedfs 4.57.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
+      "owner": "seaweedfs 4.58.0 (gitops/charts/narwhal-apps/templates/seaweedfs.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -513,7 +513,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.veleroUid1002",
-      "owner": "velero 12.2.5 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
+      "owner": "velero 12.2.6 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -528,7 +528,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.veleroUiUid",
-      "owner": "velero-ui 1.1.0 / v0.12.0 (gitops/charts/narwhal-apps/templates/velero-ui.yaml)",
+      "owner": "velero-ui 1.2.0 / v0.12.0 (gitops/charts/narwhal-apps/templates/velero-ui.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

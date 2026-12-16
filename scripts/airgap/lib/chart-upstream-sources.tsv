@@ -7,7 +7,8 @@
 #
 # NOT GUESSED. Every helm-repo row was verified with `helm repo add` plus `helm
 # search repo <alias>/<chart> --versions`; the git row was verified by checking out
-# the pinned tag, confirming its commit, and packaging its chart path with Helm.
+# the pinned ref (a tag, or a branch for an untagged chart release such as velero-ui
+# 1.2.0), confirming its commit, and packaging its chart path with Helm.
 #
 # Format:
 #   chart<TAB>source-type<TAB>source [<TAB>tag<TAB>chart-path<TAB>expected-commit]
@@ -34,5 +35,5 @@ seaweedfs	helm-repo	https://seaweedfs.github.io/seaweedfs/helm
 tempo	helm-repo	https://grafana-community.github.io/helm-charts
 trivy-operator	helm-repo	https://aquasecurity.github.io/helm-charts/
 velero	helm-repo	https://vmware-tanzu.github.io/helm-charts
-velero-ui	git	https://github.com/otwld/velero-ui.git	v0.12.0	kubernetes/chart	911506b8926060d97ff0815895b60950f74cd429
+velero-ui	git	https://github.com/otwld/velero-ui.git	main	kubernetes/chart	ea6ec7136fda010200a136a2099729c7309e1ca8
 ztunnel	helm-repo	https://blob.istio.io/istio-release/charts

@@ -174,7 +174,7 @@ Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Prom
 #### SeaweedFS
 | Chart | Version | Namespace |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.58.0` | `storage` |
 
 An S3-compatible distributed object store, self-hosted as the platform's storage backend for everything that needs a bucket — Loki chunks, Tempo traces, Velero backups, and CNPG WAL archives. The master and filer keep state on `nfs-csi`-backed PVCs; the volume server keeps object data on node-local hostPath `/ssd/object_store` and is pinned to the node labelled `narwhal.io/seaweedfs-volume=true`.
 
@@ -188,7 +188,7 @@ OpenBao (the open-source HashiCorp Vault fork) is the platform's central secrets
 #### Velero
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.6` | `storage` |
 
 Cluster backup/restore tool. Uses the AWS S3 plugin pointed at the SeaweedFS S3 endpoint (`s3ForcePathStyle`) as its backup storage location, so it needs no real cloud account — SeaweedFS masquerades as S3.
 

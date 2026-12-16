@@ -171,7 +171,7 @@
     "istio-telemetry-monitors": "Istio telemetry configuration owned with the mesh.",
     "ambient-kubelet-probes-ccnp": "Cilium policy configuration, not a separately upgraded component.",
     "velero-server-rbac": "Velero RBAC configuration owned with Velero.",
-    "velero-crds": "Velero CRDs owned with Velero (chart 12.2.5 bundles the previous schema).",
+    "velero-crds": "Velero CRDs owned with Velero (chart 12.2.6 bundles the previous schema).",
     "narwhal-platform": "Custom resource bundle; operator-managed components lack a single upgrade pin.",
     "kyverno-policies": "Policy bundle owned with Kyverno.",
     "database-ingress-policy": "Network policy configuration, not a separately upgraded component.",

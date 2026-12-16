@@ -248,9 +248,9 @@ def verify(root: Path, run_stub: bool = True) -> None:
 
 
 def verify_helm_renders(root: Path) -> bool:
-    bundles = sorted(glob.glob(str(root / "narwhal-airgap-bundle-*/charts/velero-12.2.5.tgz")))
+    bundles = sorted(glob.glob(str(root / "narwhal-airgap-bundle-*/charts/velero-12.2.6.tgz")))
     if not bundles:
-        bundles = sorted(glob.glob(str(root.parents[2] / "narwhal-airgap-bundle-*/charts/velero-12.2.5.tgz")))
+        bundles = sorted(glob.glob(str(root.parents[2] / "narwhal-airgap-bundle-*/charts/velero-12.2.6.tgz")))
     if not bundles:
         return False
     chart_tgz = bundles[0]

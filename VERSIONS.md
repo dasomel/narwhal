@@ -58,7 +58,7 @@ Components and versions used in this project.
 | quota tools | apt package | quota, quotatool |
 | csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943, CVE-2026-29181, CVE-2026-35469 fixed (the last two in v4.13.3); chart drops `v` prefix) |
 | nfs-quota-agent | v0.6.0 | NFS project quota enforcement |
-| SeaweedFS | v4.57 (chart 4.57.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
+| SeaweedFS | v4.58 (chart 4.58.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.58"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
 <!-- versions:end -->
 
 ## Database
@@ -101,9 +101,9 @@ Components and versions used in this project.
 <!-- versions:begin table=Backup (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Velero | v1.19.0 (chart 12.2.5) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS) |
+| Velero | v1.19.0 (chart 12.2.6) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.6 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS); 12.2.6 is the last release in the frozen vmware-tanzu repo, newer charts ship from velero-io.github.io/helm-chart (source not switched yet) |
 | velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
-| velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
+| velero-ui | v0.12.0 (chart 1.2.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, untagged main ea6ec713 = chart 1.2.0, app tag v0.12.0 = 911506b8; the airgap bundle build fails closed if main moves) |
 <!-- versions:end -->
 
 Velero schedule `includedResources` is the generated readable API inventory; new CRDs are excluded until deliberately added. To add a kind, update the API discovery snapshot, regenerate RBAC with `python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml`, then run it with `--check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh` to verify every schedule still matches. Review the new read/write privileges, run the static regressions, and test a backup and restore. Events and coordination Leases remain excluded.

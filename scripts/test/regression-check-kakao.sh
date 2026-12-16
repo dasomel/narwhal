@@ -3872,7 +3872,7 @@ PYEOF'
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
 
-  # R486 (D-VELERO-CRDS): chart 12.2.5 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
+  # R486 (D-VELERO-CRDS): chart 12.2.6 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
   check R486 "Velero CRDs match the server tag (D-VELERO-CRDS): gitops/resources/velero-crds.yaml is byte for byte the 13 upstream v1.19.0 CRDs pinned by sha256 in binary-checksums.tsv (DownloadRequest Failed phase, PVR restoreType required, Restore/PVB 1.19 fields), image tag in velero.yaml, 08-4 and 07-save-binaries/refresh agree with the pinned CRD version and URLs, helm skipCrds/--skip-crds, 08-4 applies them server-side before helm, Application velero-crds (wave below velero, no prune, no finalizer, SSA); 31 mutations rejected; every CRD carries the Prune=false,Delete=false sync-options annotation and no other gitops/resources file carries a CRD (#1056, kubeconform skips CRDs)" \
     python3 scripts/test/lib/check-velero-crds.py --mutation-verify
 

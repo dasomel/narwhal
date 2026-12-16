@@ -3709,7 +3709,7 @@ PYEOF'
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
     python3 scripts/test/lib/check-control-plane-static-pods-and-kubelet-defaults.py --mutation-verify
-  # R427 (lane KC): Keycloak 26.8.2 Secret permissions belong in iam Roles, not ClusterRoles.
+  # R427 (lane KC): Keycloak 26.8.3 Secret permissions belong in iam Roles, not ClusterRoles.
   check R427 "Keycloak operator Secret RBAC narrowed to iam and ConfigMap/Pod rules to iam while pinned non-Secret rules remain; 10 mutations rejected (lane KC)" \
     python3 scripts/test/lib/check-keycloak-operator-rbac.py --mutation-verify
   # 2026-11-28 (lane E1, D-CIS-E1-*): stateless UID/GID > 10000 remediation (R427 is pending in another PR).

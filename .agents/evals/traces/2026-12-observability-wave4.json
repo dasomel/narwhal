@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-observability-wave4-20261216",
+  "task": "Prepare (static only) the observability upgrades: kube-prometheus-stack 96.2.1 -> 96.3.0, Loki chart 22.1.0 -> 22.1.1, k8s-monitoring 4.6.3 -> 4.6.4 and alloy-operator 0.10.0 -> 0.11.0 (operator image 1.16.0 -> 1.17.0), one commit per component, across GitOps pins, bootstrap script, VERSIONS.md, compatibility matrix, license policy, air-gap inventory/digests, portal OSS metadata/acceptance owners and the R408/R418 static checks.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-observability-wave4.json",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/notification-channels.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/common/unified-observability-contract.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "gitops/charts/narwhal-apps/templates/loki.yaml",
+      "gitops/charts/narwhal-apps/templates/prometheus-stack.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-audit-log-pipeline.py",
+      "scripts/test/lib/check-loki-canary-disabled.py",
+      "scripts/test/lib/check-rbac-cilium-alloy-secrets.py",
+      "scripts/test/lib/check-rbac-istio-reader-alloy-logs.py",
+      "scripts/test/lib/check-rbac-monitoring-secrets.py",
+      "scripts/test/lib/check-trace-k8s-attributes.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation only; no live cluster, Gitea or Argo CD access. Targets verified against upstream on 2026-12-16: Helm repo index.yaml (kube-prometheus-stack 96.3.0, loki 22.1.1 from grafana-community, k8s-monitoring 4.6.4 and alloy-operator 0.11.0 from grafana.github.io, all the newest entries) and the GitHub releases API (grafana/alloy v1.23.0 is the latest stable, no v1.23.1; prometheus-operator v0.96.0 exists but the chart still ships v0.95.2, so the operator stays). Alloy and Loki apps are not bumped."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm pull of old and new charts, diff -r of the chart trees and helm template of each Application's valuesObject (old vs new). kube-prometheus-stack: Chart.yaml appVersion and every image unchanged, crds/ byte-identical (SSA CRD apply is a no-op), grafana subchart 15.0.0 -> 15.1.0 (ListenerSet tpl, unused), dashboard sources refreshed, a new default PrometheusOperatorResourceError alert; rendered diff = chart labels, dashboard sources, the new alert. Loki: only the built-in memcached default image tag (1.6.46 -> 1.6.47, caches disabled) and Chart.lock; rendered diff = helm.sh/chart label only. k8s-monitoring 4.6.4 bundles alloy-operator 0.11.0: optional cri.maxPartialLineSize*, profiles enrichment retarget (disabled), disabled subchart bumps; non-comment lines of collectors/upstream/alloy-values.yaml (the 9 alloy-logs rbac rules) identical; rendered diff = chart labels plus operator image tag 1.16.0 -> 1.17.0, Alloy CR and RBAC identical. alloy-operator 0.11.0: optional extraEnv/extraEnvFrom only, alloy-crd subchart 1.0.1 unchanged; upstream commit 'Update Alloy to 1.17.0 (1.23.0 binary)' means the operator's bundled Alloy default now equals the pinned v1.23.0.",
+      "evidence": [
+        "artifact:crane digest ghcr.io/grafana/alloy-operator:1.17.0 -> sha256:b4e6e74d3d48edd2387bd5655de0ce264c3ea33d7182fe7fe9a8470be2c90e25 (index with linux/amd64 + linux/arm64); docker.io/grafana/alloy:v1.23.0 -> sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74 (unchanged, amd64 + arm64)",
+        "artifact:helm template old vs new with the repo valuesObject for prometheus-stack, loki and k8s-monitoring; diffs described in this event"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Bumped targetRevision/--version pins (prometheus-stack.yaml, loki.yaml, k8s-monitoring.yaml, 08-2-monitoring.sh), VERSIONS.md rows and history, compatibility matrix (md and ko), gitops READMEs, license-policy artifacts, acceptance-rule owner strings, status.test.ts live-facts fixture, images.txt and image-digests.tsv for the operator image, and regenerated oss-versions.generated.json. R418 and R408 hard-coded versions were moved to the new pins and their 'bumped without re-diff' mutation targets to 96.4.0, 22.2.0 and 4.8.0 so they stay real mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation; live trial not done",
+      "evidence": [
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; node portal/scripts/gen-oss-versions.mjs --check -> rc 0",
+        "test:check-rbac-monitoring-secrets.py (R418) --mutation-verify -> rc 0 with offline helm renders verified against the 96.3.0 and 22.1.1 charts; check-rbac-istio-reader-alloy-logs.py istio-reader and alloy-logs (R407/R408) --mutation-verify -> rc 0; check-trace-k8s-attributes.py --mutation-verify -> rc 0 with the k8s-monitoring-4.6.4 render",
+        "test:check-compatibility-matrix.py, check-compatibility-pins.py, check-portal-oss-updates-truth.py, check-loki-canary-disabled.py, check-audit-log-pipeline.py, check-rbac-cilium-alloy-secrets.py, check-monitoring-hardening.py, check-bootstrap-helm-drift.py, check-lane-d-rbac-acceptance.py, check-version-manifest.py, check-image-pin-policy.py --mutation-verify -> all rc 0; the full list of 34 observability-referencing checks in scripts/test/lib was run once after the first commit, all rc 0",
+        "test:scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify, check-license-policy.py, check-chart-upstream-sources.py -> rc 0; pytest scripts/airgap/tests -> 209 passed",
+        "test:portal vitest run (240 files, 4207 passed, 1 todo) and pnpm typecheck -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "scope_check",
+      "summary": "Kubernetes 1.36/1.37 support, read from upstream and left untested: kube-prometheus-stack and Loki Chart.yaml kubeVersion '>=1.25.0-0' (no upper bound); k8s-monitoring and alloy-operator charts declare no kubeVersion and upstream names no 1.36/1.37 statement. The local cluster is v1.36.8 and has not run these versions."
+    },
+    {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator, one component per Gitea push in the order Loki, kube-prometheus-stack, k8s-monitoring. Charts loki 22.1.1, kube-prometheus-stack 96.3.0 and k8s-monitoring 4.6.4 published to the in-cluster Gitea registry (201); the Gitea copies of loki.yaml, prometheus-stack.yaml and k8s-monitoring.yaml were identical to main before each push. Loki: Argo Synced/Healthy on 22.1.1, loki-0 2/2 Ready on grafana/loki:3.7.11 (not rolled: label-only change), 0 error lines. kube-prometheus-stack 96.3.0: Argo Synced/Healthy, Prometheus/Alertmanager/Grafana/operator pods not restarted (labels and rules only); Prometheus API: 196 alert rules all health ok including the new PrometheusOperatorResourceError, 27 active targets all up. k8s-monitoring 4.6.4: Argo Synced/Healthy, alloy-operator now ghcr.io/grafana/alloy-operator:1.17.0 (new pod 1/1, 0 restarts), alloy-logs collector unchanged on docker.io/grafana/alloy:v1.23.0 (pin D-ALLOY-IMAGE-PIN), 0 warn/error lines in 3 minutes. Alerts firing afterwards were pre-existing (Velero/OpenBao backup stale after the cluster was off, KubeJobFailed, quota overcommit)."
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not done: bastion mirroring of ghcr.io/grafana/alloy-operator:1.17.0, K8s 1.37, a log/trace ingestion rate check after the roll, and the full make test (orchestrator)."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Observability branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: bastion mirroring, ingestion rate check, full make test."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
+    }
+  ]
+}

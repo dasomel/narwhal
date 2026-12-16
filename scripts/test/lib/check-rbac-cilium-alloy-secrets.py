@@ -36,7 +36,7 @@ def errors(cni: str, ops: str, regression: str, acceptance: dict) -> list[str]:
         "scope": "cluster", "namespace": "", "kind": "ClusterRole", "name": "k8s-monitoring-alloy-operator",
         "checks": ["KSV041"], "class": "accept",
         "reasonKey": "compliance.acceptedReason.alloyOperatorClusterRoleFailure",
-        "owner": "Alloy Operator 0.10.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; live trial 2026-11-28)", "reviewedAt": "2026-11-28"
+        "owner": "Alloy Operator 0.11.0 (gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; ClusterRole render identical to the 0.10.0 live trial 2026-11-28)", "reviewedAt": "2026-11-28"
     }:
         problems.append("portal must contain the exact measured Alloy operator ClusterRole KSV041 acceptance")
     if "check R430 " not in regression or "check-rbac-cilium-alloy-secrets.py --mutation-verify" not in regression:

@@ -146,8 +146,8 @@ describe("extractImageRef / normalizeImageRepo / repoMatches / normalizeTag", ()
     expect(repoMatches("index.docker.io/velero/velero:v1.18.1", "velero/velero")).toBe(true)
     expect(repoMatches("index.docker.io/velero/velero-plugin-for-aws:v1.14.1", "velero/velero")).toBe(false)
 
-    expect(repoMatches("quay.io/keycloak/keycloak:26.8.2", "keycloak/keycloak")).toBe(true)
-    expect(repoMatches("quay.io/keycloak/keycloak-operator:26.8.2", "keycloak/keycloak")).toBe(false)
+    expect(repoMatches("quay.io/keycloak/keycloak:26.8.3", "keycloak/keycloak")).toBe(true)
+    expect(repoMatches("quay.io/keycloak/keycloak-operator:26.8.3", "keycloak/keycloak")).toBe(false)
 
     expect(repoMatches("docker.io/istio/pilot:1.32.1-distroless", "docker.io/istio/pilot")).toBe(true)
     expect(repoMatches("registry.istio.io/release/pilot:1.30.1-distroless", "docker.io/istio/pilot")).toBe(false)

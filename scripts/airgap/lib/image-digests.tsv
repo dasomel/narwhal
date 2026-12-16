@@ -88,7 +88,7 @@ ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie	sha256:12865265f2a0f5bb63c3
 ghcr.io/dasomel/narwhal-portal:1.1.43	sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8	2026-12-06T05:06:28Z	crane digest
 ghcr.io/dasomel/nfs-quota-agent:v0.6.0	sha256:d0989c71904ace5e1c7c8ce232ff78036e98c37ddef7663347fa574b3e361181	2026-12-13T16:35:40Z	crane digest
 ghcr.io/dexidp/dex:v2.46.0	sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777	2026-12-13T12:17:21Z	crane digest
-ghcr.io/grafana/alloy-operator:1.16.0	sha256:825d6372eeac23d16d23b5addb534b30d4303bdafa0b7e31fe336cd6fd483ec6	2026-12-13T19:40:00Z	crane digest
+ghcr.io/grafana/alloy-operator:1.17.0	sha256:b4e6e74d3d48edd2387bd5655de0ce264c3ea33d7182fe7fe9a8470be2c90e25	2026-12-16T13:10:00Z	crane digest
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.11.2	sha256:37829ee2ea964422ab07eaac6b33d81245918173e69f0db9396724f48895672d	2026-12-13T19:19:02Z	crane digest
 ghcr.io/kube-vip/kube-vip:v1.3.2	sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade	2026-12-13T16:25:13Z	crane digest
@@ -99,7 +99,7 @@ mirror.gcr.io/aquasec/trivy-operator:0.37.0	sha256:4dfe61ed257069e865b695f4bf9b7
 mirror.gcr.io/aquasec/trivy:0.77.0	sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36	2026-12-13T13:45:00Z	crane digest
 mirror.gcr.io/chrislusf/seaweedfs:4.40	sha256:52194fba4fecd0083c842158b3a902ba6e04a63619b2b0efcd08007bdb6a4602	2026-09-28T12:06:18Z	crane digest
 mirror.gcr.io/curlimages/curl:8.21.0	sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13	2026-09-28T12:06:18Z	crane digest
-quay.io/argoproj/argocd:v3.6.6	sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc	2026-12-13T12:17:21Z	crane digest
+quay.io/argoproj/argocd:v3.6.7	sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910	2026-12-16T00:00:00Z	crane digest
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359	sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7	2026-12-13T11:18:30Z	crane digest
 quay.io/cilium/cilium:v1.20.5	sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526	2026-12-13T11:18:30Z	crane digest
 quay.io/cilium/hubble-relay:v1.20.5	sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538	2026-12-13T11:18:30Z	crane digest
@@ -110,8 +110,8 @@ quay.io/jetstack/cert-manager-cainjector:v1.21.3	sha256:083d0e906f8eb44e255fe4ff
 quay.io/jetstack/cert-manager-controller:v1.21.3	sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc	2026-12-13T12:08:50Z	crane digest
 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3	sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1	2026-12-13T12:08:50Z	crane digest
 quay.io/jetstack/cert-manager-webhook:v1.21.3	sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458	2026-12-13T12:08:50Z	crane digest
-quay.io/keycloak/keycloak-operator:26.8.2	sha256:36521e7c449b5580c3425a3d5b99e0a91b735545720a23c08cfe3856d24066ee	2026-12-14T21:01:28Z	crane digest
-quay.io/keycloak/keycloak:26.8.2	sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406	2026-12-14T21:01:28Z	crane digest
+quay.io/keycloak/keycloak-operator:26.8.3	sha256:911d7a9f5616f9a5556fe61eb43e99f7de67159eafae849830827b73882f7906	2026-12-16T13:01:44Z	crane digest
+quay.io/keycloak/keycloak:26.8.3	sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222	2026-12-16T13:01:44Z	crane digest
 quay.io/kiwigrid/k8s-sidecar:2.14.3	sha256:52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880	2026-12-13T19:19:02Z	crane digest
 quay.io/metallb/controller:v0.16.2	sha256:34a6f107f29c4fc6e9d084a7f3bdb781aae7b5ee2b534195a2775ab68c09c503	2026-12-13T16:25:13Z	crane digest
 quay.io/metallb/speaker:v0.16.2	sha256:01666518b091a6651d68891c802db84b2219495d7e0e41c2e61c46f9976be231	2026-12-13T16:25:13Z	crane digest

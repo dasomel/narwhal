@@ -1,4 +1,4 @@
-# D-KC-RBAC-NARROW: Keycloak 26.8.2 sets every controller to JOSDK_WATCH_CURRENT.
+# D-KC-RBAC-NARROW: Keycloak 26.8.3 sets every controller to JOSDK_WATCH_CURRENT.
 # Retain the non-Secret upstream ClusterRole rules of the two controllers that carry Secret
 # rules (main, RealmImport) and scope their Secret operations to iam. Up to 26.6 the main
 # controller's Secret, ConfigMap and Pod access sat in the namespaced keycloak-operator-role;
@@ -14,7 +14,7 @@ metadata:
   name: keycloakrealmimportcontroller-cluster-role
   labels:
     app.kubernetes.io/name: keycloak-operator
-    app.kubernetes.io/version: 26.8.2
+    app.kubernetes.io/version: 26.8.3
 rules:
   - apiGroups: [k8s.keycloak.org]
     resources: [keycloakrealmimports, keycloakrealmimports/status, keycloakrealmimports/finalizers]
@@ -29,7 +29,7 @@ metadata:
   name: keycloakcontroller-cluster-role
   labels:
     app.kubernetes.io/name: keycloak-operator
-    app.kubernetes.io/version: 26.8.2
+    app.kubernetes.io/version: 26.8.3
 rules:
   - apiGroups: [k8s.keycloak.org]
     resources: [keycloaks, keycloaks/status, keycloaks/finalizers]

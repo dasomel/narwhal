@@ -75,8 +75,8 @@ docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e5576
 docker.io/velero/velero:v1.19.0
 gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
 ghcr.io/aquasecurity/node-collector:0.3.1
-ghcr.io/chaos-mesh/chaos-daemon:v2.8.9
-ghcr.io/chaos-mesh/chaos-mesh:v2.8.9
+ghcr.io/chaos-mesh/chaos-daemon:v2.8.10
+ghcr.io/chaos-mesh/chaos-mesh:v2.8.10
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0
 ghcr.io/cloudnative-pg/pgbouncer:1.26.1
 ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28

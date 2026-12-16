@@ -75,7 +75,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "chaos-mesh@2.8.9",
+      "artifact": "chaos-mesh@2.8.10",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

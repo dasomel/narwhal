@@ -316,8 +316,8 @@
     {
       "component": "Chaos Mesh",
       "section": "Addons",
-      "version": "2.8.9",
-      "chartVersion": "2.8.9"
+      "version": "2.8.10",
+      "chartVersion": "2.8.10"
     },
     {
       "component": "yq",

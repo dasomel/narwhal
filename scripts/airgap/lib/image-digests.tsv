@@ -80,8 +80,8 @@ docker.io/valkey/valkey:9.2.2-alpine	sha256:ae04a5023e8dcdcf6aee74542ca38e1e5576
 docker.io/velero/velero:v1.19.0	sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f	2026-12-13T17:43:16Z	crane digest
 gcr.io/kaniko-project/executor:v1.24.0	sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698	2026-09-28T12:06:18Z	portal-pin
 ghcr.io/aquasecurity/node-collector:0.3.1	sha256:f4702ce4667388f0219d6248d623a7e816231c2d4561d6af01c3ae053e524025	2026-10-26T15:20:00Z	crane digest
-ghcr.io/chaos-mesh/chaos-daemon:v2.8.9	sha256:8d370ac4eac261d871e574ebffbbb3ab7f5bc52aa351c352999d8a7f1667fd46	2026-12-14T15:23:00Z	crane digest
-ghcr.io/chaos-mesh/chaos-mesh:v2.8.9	sha256:181b8d5f114fc257293cddd65ba9024d250b830396aecfd58eb400f9b696145d	2026-12-14T15:23:00Z	crane digest
+ghcr.io/chaos-mesh/chaos-daemon:v2.8.10	sha256:b1811ec6d08776391962fff1169c399e41cfdea26fa1782cd45645af0253ec1a	2026-12-16T13:03:15Z	crane digest
+ghcr.io/chaos-mesh/chaos-mesh:v2.8.10	sha256:1aacc737658ad6155038d4d67f8f869fde6187065034020f1da908c0f3edad10	2026-12-16T13:03:15Z	crane digest
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0	sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e	2026-12-13T13:58:38Z	crane digest
 ghcr.io/cloudnative-pg/pgbouncer:1.26.1	sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b	2026-12-13T13:47:54Z	crane digest
 ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie	sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28	2026-12-13T14:07:10Z	manifest-pin

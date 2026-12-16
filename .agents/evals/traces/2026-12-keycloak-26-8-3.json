@@ -60,20 +60,26 @@
       ]
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator. Before: CNPG Backup keycloak-pre-26-8-3 completed and a pg_dump kept outside the cluster. Operator scaled to 0; the Gitea copies of keycloak-cr.yaml and theme.properties differed from main (Gitea lacked the keycloak-cli kcadm emptyDir mount block that main already has, and the theme comment said 26.5.7), so the branch versions were pushed (the mount therefore landed together with the image bump); Argo narwhal-platform Synced/Healthy and keycloak-0 (uid 4ae51005, StatefulSet generation 12) was not rolled while the operator was at 0. The branch scripts/cluster/11-keycloak.sh ran on master-1 from a /tmp copy (with the branch lib.sh and lib-charts.sh, because the node scripts directory is the main checkout's older tree) with the operator manifests of 26.8.3 sha256-verified against binary-checksums.tsv: rc 0. Result: keycloak-0 runs quay.io/keycloak/keycloak:26.8.3 ready 0 restarts, operator 26.8.3, Keycloak CR Ready=True HasErrors=False, OIDC discovery issuer https://keycloak.local.narwhal.internal/realms/narwhal, 0 error lines in the pod log over 10 minutes. scripts/test/test-sso.sh: FAIL 0 WARN 0, ALL SSO CHECKS PASSED. 11-2 and 11-3 re-run: rc 0 and no HTTP 400 (only HTTP 409 already-exists lines for Harbor groups)."
+    },
+    {
       "id": "e5",
       "type": "limitation",
-      "summary": "Static preparation only. The live trial (CRD no-op apply, operator to 0, Gitea push of the init-image pin, rerun of 11-keycloak.sh, pod roll with schema migration, test-sso, 11-2/11-3 idempotent rerun) and a Kubernetes 1.36/1.37 statement beyond upstream's silence remain pending for the orchestrator; full make test is not run here."
+      "summary": "Not done: the login-theme light/dark render check on 26.8.x, the explicit bogus-authorization_code client-secret check (test-sso.sh passed but is not that probe), mirroring the two 26.8.3 image digests to the Kakao/airgap bastion, K8s 1.37, and the full make test (orchestrator)."
     },
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Static preparation of the Keycloak 26.8.3 change set is complete and verified by e3 and e3b; no live trial has been performed."
+      "summary": "Keycloak and Operator 26.8.3 branch is complete: static checks (e3, e3b) pass and the in-place live trial passed (e4live). Not done: theme render check, bogus-code client-secret probe, bastion mirroring, full make test."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the static-preparation scope; the live trial is explicitly out of scope and recorded as a limitation (e5)."
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
     }
   ]
 }

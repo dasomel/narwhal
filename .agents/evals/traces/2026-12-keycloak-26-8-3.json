@@ -27,6 +27,16 @@
       "summary": "Upstream read 2026-12-16: GitHub releases API lists 26.8.3 (2026-12-15) as the latest non-prerelease. keycloak and keycloak-operator 26.8.3 are multi-arch (linux/amd64 and linux/arm64 present), digests from crane digest. The four operator CRDs from keycloak-k8s-resources 26.8.3 are byte-identical to 26.8.2 (same sha256); kubernetes.yml differs only in version labels, image refs and Quarkus build annotations. Release is a security roll-up (many CVEs) with migration items on PAR/CIBA/SCIM/session-note mappers/client URI validation; none of those features is used by Narwhal scripts. Upstream still states no Kubernetes 1.36/1.37 support (OpenShift 4.18-4.21 / API 1.31-1.34 only; operator CI uses v1.35.0)."
     },
     {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "With the portal live-facts fixture (status.test.ts) left at Keycloak 26.8.2 while VERSIONS.md declares 26.8.3, the test 'reproduces all live facts truthfully: no false drift, real running versions, sibling CVEs, explicit reasons' fails (AssertionError: expected [ { component: 'Keycloak', ... } ] to deeply equal []); measured by running vitest on HEAD~1's copy of the file against this branch (1 failed, 27 passed)."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "Updated the status.test.ts live-facts fixture (Keycloak and operator images, Trivy rows) and the version.test.ts image refs to 26.8.3 as the target running version. No assertion changed or weakened. Same pass for the four scripts/test/lib checks and the R427 comment that hard-coded 26.8.2."
+    },
+    {
       "id": "e3",
       "type": "regression_verification",
       "status": "passed",
@@ -41,10 +51,29 @@
       ]
     },
     {
-      "id": "e4",
+      "id": "e3b",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "portal after the fixture update.",
+      "evidence": [
+        "test:pnpm test (portal) -> 240 files, 4207 passed, 1 todo, rc=0; pnpm typecheck -> rc=0; node portal/scripts/gen-oss-versions.mjs --check -> rc=0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Static preparation only. The live trial (CRD no-op apply, operator to 0, Gitea push of the init-image pin, rerun of 11-keycloak.sh, pod roll with schema migration, test-sso, 11-2/11-3 idempotent rerun) and a Kubernetes 1.36/1.37 statement beyond upstream's silence remain pending for the orchestrator; full make test is not run here."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Static preparation of the Keycloak 26.8.3 change set is complete and verified by e3 and e3b; no live trial has been performed."
+    },
+    {
+      "id": "e7",
       "type": "task_outcome",
-      "state": "B",
-      "summary": "Statically verified change set ready for the live trial; no live trial has happened yet."
+      "state": "A",
+      "summary": "Complete for the static-preparation scope; the live trial is explicitly out of scope and recorded as a limitation (e5)."
     }
   ]
 }

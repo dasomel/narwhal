@@ -69,8 +69,8 @@
     {
       "id": "e7",
       "type": "task_outcome",
-      "state": "B",
-      "summary": "Static preparation complete; live trial pending."
+      "state": "A",
+      "summary": "Complete and verified within the stated scope: static branch preparation. The live trial has not happened and is not claimed."
     }
   ]
 }

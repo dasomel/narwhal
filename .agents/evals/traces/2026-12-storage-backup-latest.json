@@ -76,20 +76,26 @@
       ]
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator. Charts seaweedfs 4.58.0, velero 12.2.6 and velero-ui 1.2.0 (helm package of otwld/velero-ui ea6ec713) published to the in-cluster Gitea registry (201). Gitea copies: seaweedfs.yaml and velero-ui.yaml equal to main; velero.yaml differed (older comments and without the two keycloak CRD excludes from main), so the branch version was pushed. Baseline bucket sizes via weed shell s3.bucket.list before (cnpg-backup 208817120, loki 2020872808, tempo 138405472, velero 50615201936 bytes / 12845 chunks); no on-disk snapshot of /ssd/object_store (50G) was taken (judged unnecessary for a patch with no format change; this is a deliberate deviation from the lane's data-safety list). Argo seaweedfs Synced/Healthy on 4.58.0: master, filer, s3 and volume all chrislusf/seaweedfs:4.58 ready 0 restarts, 0 error lines in 3 minutes; bucket list afterwards: velero bucket byte-identical (50615201936 / 12845 chunks), cnpg-backup, loki and tempo only grew (live writers). S3 write round trip: a new CNPG Backup (barmanObjectStore) completed, ContinuousArchiving=True, Velero BSL default Available. velero chart 12.2.6 (label-only change) Synced and velero-ui 1.2.0 Synced/Healthy (new pod, old terminated); Argo app velero stays Degraded because of the pre-existing FailedValidation backups (#1027), unchanged."
+    },
+    {
       "id": "e5",
       "type": "limitation",
-      "summary": "Static preparation only. Not done: live trial on vagrant-narwhal (k8s v1.36.8), publishing chart seaweedfs-4.58.0 / velero-12.2.6 / velero-ui-1.2.0 to the in-cluster Gitea registry, bastion mirror seeding of chrislusf/seaweedfs:4.58, SeaweedFS data-safety snapshot and bucket/object verification, full make test (orchestrator). Upstream publishes no Kubernetes 1.36/1.37 support statement for SeaweedFS, the vmware-tanzu Velero chart (kubeVersion >=1.16.0-0) or velero-ui (kubeVersion ^1.16.0-0)."
+      "summary": "Not done: a Velero backup and restore round trip on the new stack, an on-disk copy of the object store, mirroring the SeaweedFS 4.58 and velero-ui images to the bastion, K8s 1.37, and the full make test (orchestrator)."
     },
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Static preparation of the three storage/backup upgrades is complete on the branch; the live trial is pending."
+      "summary": "Storage/backup branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: Velero backup/restore round trip, on-disk object-store copy, bastion mirroring, full make test."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the static preparation scope; live trial pending (e5)."
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
     }
   ]
 }

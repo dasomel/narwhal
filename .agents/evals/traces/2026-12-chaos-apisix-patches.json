@@ -75,20 +75,26 @@
       ]
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator. (1) Chaos Mesh 2.8.10: chart published to Gitea (201); Gitea copies of chaos-mesh.yaml and chaos-mesh-rbac.yaml equal to main; both pushed; Argo chaos-mesh Synced/Healthy; controller-manager ghcr.io/chaos-mesh/chaos-mesh:v2.8.10 and chaos-daemon v2.8.10, 0 restarts, 0 forbidden/error lines in 10 minutes; can-i use workflownodes and physicalmachinechaos: yes; a disposable pause pod in chaos-testing was deleted by a PodChaos pod-kill within 45 s (the controller is namespace-scoped: a first attempt in another namespace was not reconciled, as designed); objects removed. (2) apisix-etcd 3.5.37-0: scripts/ops/apisix-etcd-tls-rollout.sh backup first (in-PVC snapshot verified, 1111 keys, routes 26/26, upstreams 14/14, ssls 1/1); apisix-infra.yaml pushed (Gitea copy equal to main); Recreate roll took ~15 s; etcdctl endpoint health healthy, endpoint status version 3.5.37, /apisix keys present, a second backup afterwards shows the same sync counts 26/26, 14/14, 1/1; gateway hostnames grafana, argocd, keycloak, harbor answer 302. (3) APISIX Ingress Controller 1.8.4: the live Deployment is a Helm release (apisix-ingress-controller rev 3, chart 0.14.1), not Argo-managed, so it was upgraded with helm upgrade --reuse-values --set image.tag=1.8.4 --skip-crds from the node's chart copy: ready 1/1, 0 error lines; ApisixRoutes/Upstreams 29 ResourcesSynced and 2 ResourceSyncAborted (route and upstream nfs-quota-agent with a stale 503 'no healthy etcd endpoint' message from the etcd roll window; APISIX itself is in sync per the backup counts)."
+    },
+    {
       "id": "e5",
       "type": "limitation",
-      "summary": "Static branch preparation only. Not done: live trial on vagrant-narwhal (publish chart chaos-mesh-2.8.10 to Gitea, CRD pre-apply and daemon-before-controller ordering, etcd Recreate rollout with snapshot, IC rollout), bastion mirror seeding of the four new image digests, Trivy re-scan, full make test, Kubernetes 1.37 testing. Trivy vulnerability counts in the portal live-facts fixture for apisix-ingress-controller are still the 1.8.0 values."
+      "summary": "Not done: a re-sync of the stale nfs-quota-agent status conditions (they persist until the resource changes or the controller resyncs), mirroring the four new digests to the bastion, K8s 1.37, Trivy re-scan on the new images and the full make test (orchestrator)."
     },
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Static preparation of the three upgrades is complete and its targeted checks passed (e4). This is NOT a claim that the upgrades work on a cluster: no live trial has happened, full make test and bastion mirroring are not done."
+      "summary": "Chaos Mesh 2.8.10, apisix-etcd 3.5.37 and APISIX IC 1.8.4 branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: stale nfs-quota-agent status conditions, bastion mirroring, Trivy re-scan, full make test."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the scope 'static branch preparation'; the live trial is a separate, later step owned by the orchestrator."
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
     }
   ]
 }

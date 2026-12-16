@@ -10,7 +10,7 @@ metadata:
   name: chaos-controller-manager-experiments
   namespace: chaos-testing
 rules:
-  # v2.8.9 controllers/common watches and updates experiments. Schedule cron/pause/gc,
+  # v2.8.10 controllers/common watches and updates experiments. Schedule cron/pause/gc,
   # Workflow chaos nodes and remotechaos add child create/delete and local updates.
   - apiGroups: [chaos-mesh.org]
     resources:
@@ -139,10 +139,21 @@ rules:
     resources: [subjectaccessreviews]
     verbs: [create]
   # remotecluster.Bootstrap watches the cluster-scoped kind even in namespace mode.
-  # Remote enrollment and its finalizer/status writes are outside D-OWN-CHAOS.
+  # v2.8.10 (#5333) renders update on remoteclusters and remoteclusters/status for
+  # the enabled remotecluster controller; remote enrollment itself stays outside D-OWN-CHAOS.
   - apiGroups: [chaos-mesh.org]
     resources: [remoteclusters]
-    verbs: [get, list, watch]
+    verbs: [get, list, watch, update]
+  - apiGroups: [chaos-mesh.org]
+    resources: [remoteclusters/status]
+    verbs: [update]
+  # v2.8.10 (#5320) validate-auth sends a cluster-wide SAR verb "use" on workflownodes
+  # for the controller's own WorkflowNode writes (the webhook now also covers
+  # workflownodes/status) and on physicalmachinechaos; the chart renders this for
+  # securityMode=true with clusterScoped=false.
+  - apiGroups: [chaos-mesh.org]
+    resources: [physicalmachinechaos, workflownodes]
+    verbs: [use]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

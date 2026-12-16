@@ -29,8 +29,8 @@ Components and versions used in this project.
 | Cilium | v1.20.5 | CNI plugin (default), kube-proxy replacement |
 | Cilium CLI | v0.20.3 | Cilium command-line tool |
 | APISIX | 3.21.0 (app) / 3.1.0 (chart) | API Gateway, OIDC authentication. Cap lifted 2026-12-14: 3.16+ openid-connect `ssl_verify: true` default works with `apisix.ssl.ssl_trusted_certificate: /usr/local/apisix/conf/cert/narwhal/tls.crt` (`lua_ssl_trusted_certificate`, `lua_ssl_verify_depth 5`, mounted readOnly from `narwhal-root-ca-secret`). Chart 3.0+ auto-generates Admin API keys only when `apisix.admin.credentials.secretName` is unset (Narwhal supplies `apisix-admin-key` with explicit `admin`/`viewer` roles required by 3.21); chart 3.1.0 renders top-level `podLabels`. APISIX Runtime 1.4.3 / NGINX 1.31.9 (10 CVEs fixed); 3.21 `$ENC$v1$` encryption marker: take `apisix-etcd-tls-rollout.sh backup` before upgrading; rollback below 3.21 needs the ordered IC re-sync or snapshot restore in `docs/common/apisix-upgrade-sequence.md`. Upstream chart 3.1.0 e2e CI runs on Kubernetes v1.37.0 (`apache/apisix-helm-chart` `.github/workflows/ci.yaml` at `apisix-3.1.0`); Narwhal 1.36/1.37 untested |
-| APISIX Ingress Controller | 1.8.0 | K8s CRD controller for APISIX (**frozen** — v2.2.0 / chart 1.5.2 requires `GatewayProxy`+`IngressClass`, Gateway API experimental CRDs, ADC full-sync cutover, and blue-green live trial; see `docs/runbooks/apisix-ingress-2x-migration.md`; 1.36/1.37 untested) |
-| etcd (APISIX) | 3.5.36 (`registry.k8s.io/etcd:3.5.36-0`) | APISIX configuration store (stay on 3.5 latest patch: `apache/apisix` 3.21.0 does not document etcd 3.6/3.7 support — `apisix/cli/env.lua` sets `min_etcd_version = "3.4.0"`, `docs/en/latest/installation-guide.md` defers to "a supported etcd release", and upstream CI tests 3.5.x; furthermore etcd's v3.5→v3.6 guide requires 3.5.32+ first, which this bump satisfies from 3.5.31; distroless amd64+arm64 verified via `crane`; no K8s API dependency, 1.36/1.37 untested) |
+| APISIX Ingress Controller | 1.8.4 | K8s CRD controller for APISIX (latest 1.x patch; 2.x **frozen** — v2.2.0 / chart 1.5.2 requires `GatewayProxy`+`IngressClass`, Gateway API experimental CRDs, ADC full-sync cutover, and blue-green live trial; see `docs/runbooks/apisix-ingress-2x-migration.md`; 1.36/1.37 untested) |
+| etcd (APISIX) | 3.5.37 (`registry.k8s.io/etcd:3.5.37-0`) | APISIX configuration store (stay on 3.5 latest patch: `apache/apisix` 3.21.0 does not document etcd 3.6/3.7 support — `apisix/cli/env.lua` sets `min_etcd_version = "3.4.0"`, `docs/en/latest/installation-guide.md` defers to "a supported etcd release", and upstream CI tests 3.5.x; furthermore etcd's v3.5→v3.6 guide requires 3.5.32+ first, which this bump satisfies from 3.5.31; distroless amd64+arm64 verified via `crane`; no K8s API dependency, 1.36/1.37 untested) |
 | MetalLB | v0.16.2 (chart) | Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2; CVE-2026-33186 / GO-2026-5856 fixed) |
 | Gateway API CRDs | v1.6.3 (standard) | Kubernetes Gateway API standard (stopped below v1.7.0: Cilium 1.20.5 supports v1.6.3 while Istio 1.32.1 supports v1.7.0; no TLSRoutes in repo → standard channel safe) |
 | Hubble | v1.20.5 | Cilium observability (UI + Relay) |
@@ -165,7 +165,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 |-----------|---------|-------------|
 | Helm | v4.3.3 | Package manager |
 | metrics-server | v0.9.1 (chart 3.14.0) | Resource metrics (chart 3.14.0 carries app 0.9.0; no chart ships 0.9.1 yet; the install uses the v0.9.1 manifest, so the chart version has no effect) |
-| Chaos Mesh | v2.8.9 (chart 2.8.9) | Chaos engineering add-on (`chaos-testing` namespace-scoped, `dashboard.create=false`, `dnsServer.create=false`, explicit RBAC via `chaos-mesh-rbac.yaml`, `images.registry=ghcr.io` overriding chart 2.8.9's `cr.chaos-mesh.dev` default; upstream supports Kubernetes 1.35–1.37 and e2e-tests 1.35 & 1.37 per `chaos-mesh.org/supported-releases`, Narwhal 1.37 untested) |
+| Chaos Mesh | v2.8.10 (chart 2.8.10) | Chaos engineering add-on (`chaos-testing` namespace-scoped, `dashboard.create=false`, `dnsServer.create=false`, explicit RBAC via `chaos-mesh-rbac.yaml`, `images.registry=ghcr.io` overriding chart 2.8.10's `cr.chaos-mesh.dev` default; upstream supports Kubernetes 1.35–1.37 and e2e-tests 1.35 & 1.37 per `chaos-mesh.org/supported-releases`, Narwhal 1.37 untested) |
 <!-- versions:end -->
 
 ## Utilities
@@ -196,7 +196,7 @@ These were intentionally NOT upgraded — each needs dedicated migration work, n
 <!-- versions:begin table=frozen (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Held at | Reason |
 |-----------|---------|--------|
-| APISIX Ingress Controller | 1.8.0 | v2.2.0 (chart 1.5.2) replaces static config with `GatewayProxy`+`IngressClass`, requires Gateway API v1.6.0 experimental CRDs (Narwhal pins standard v1.6.3), warns of ADC diff-loop cache invalidation in etcd mode vs Experimental standalone mode, removes `ApisixClusterConfig`, adds 6 CRDs/RBAC changes, and needs a blue-green live trial (`docs/runbooks/apisix-ingress-2x-migration.md`) |
+| APISIX Ingress Controller | 1.8.4 | v2.2.0 (chart 1.5.2) replaces static config with `GatewayProxy`+`IngressClass`, requires Gateway API v1.6.0 experimental CRDs (Narwhal pins standard v1.6.3), warns of ADC diff-loop cache invalidation in etcd mode vs Experimental standalone mode, removes `ApisixClusterConfig`, adds 6 CRDs/RBAC changes, and needs a blue-green live trial (`docs/runbooks/apisix-ingress-2x-migration.md`) |
 <!-- versions:end -->
 
 **Resolved this cycle:** APISIX Dashboard (standalone chart, app 3.0.0 / chart 0.9.0) removed

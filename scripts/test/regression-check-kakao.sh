@@ -3655,7 +3655,7 @@ PYEOF'
   check R405 "Pod-security Batch A: cert-manager (3 pods) runAsUser/runAsGroup 65532, MetalLB controller + trivy-server runAsGroup 65534 with seccomp kept, istiod top-level seccompProfile RuntimeDefault; GitOps and bootstrap identical and the istiod install consumes its values file, trivy-server builtInServerRegistryInsecure true with Harbor-only DB registries and a config-rev roll annotation; 22 mutations caught" \
     python3 scripts/test/lib/check-pod-security-batch-a.py --mutation-verify
   # 2026-11-25: D-OWN-CHAOS (R405 is claimed by fix/pod-security-batch-a)
-  check R406 "Chaos Mesh 2.8.9 limited to chaos-testing with images.registry=ghcr.io, explicit controller RBAC (incl. v2.8.5+ SAR create/update), non-root UID/GID 65532, and airgap/VERSIONS parity" \
+  check R406 "Chaos Mesh 2.8.10 limited to chaos-testing with images.registry=ghcr.io, explicit controller RBAC (incl. v2.8.5+ SAR create/update), non-root UID/GID 65532, and airgap/VERSIONS parity" \
     python3 scripts/test/lib/check-chaos-mesh-scope.py --mutation-verify
   check R409 "ArgoCD bootstrap removes only the ApplicationSet ClusterRole Secret/ConfigMap read rule (CIS 5.1.2/KSV041); three mutations rejected" \
     python3 scripts/test/lib/check-argocd-appset-secrets.py --mutation-verify

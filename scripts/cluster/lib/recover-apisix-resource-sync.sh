@@ -275,7 +275,7 @@ import json, sys, zlib
 default_ns, routes_path, tls_path, svc_path, out_path = sys.argv[1:6]
 
 def gen_id(raw: str) -> str:
-    """Match apisix-ingress-controller 1.8.0 pkg/id/idgen.go GenID (crc32 IEEE %x)."""
+    """Match apisix-ingress-controller 1.8.x pkg/id/idgen.go GenID (crc32 IEEE %x)."""
     if not raw:
         return ""
     return format(zlib.crc32(raw.encode("utf-8")) & 0xFFFFFFFF, "x")

@@ -149,7 +149,7 @@ EXPECTED_SYSTEM_IMAGES = (
 )
 
 MUST_NOT_EXCLUDE_IMAGES = (
-    "registry.k8s.io/etcd:3.5.36-0",
+    "registry.k8s.io/etcd:3.5.37-0",
     "docker.io/istio/proxyv2:1.32.1-distroless",
     "ghcr.io/dasomel/narwhal-portal:1.1.43",
     "docker.io/alpine/k8s:1.31.4",

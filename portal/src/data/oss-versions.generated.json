@@ -52,13 +52,13 @@
     {
       "component": "APISIX Ingress Controller",
       "section": "Networking",
-      "version": "1.8.0",
+      "version": "1.8.4",
       "chartVersion": null
     },
     {
       "component": "etcd (APISIX)",
       "section": "Networking",
-      "version": "3.5.36",
+      "version": "3.5.37",
       "chartVersion": null
     },
     {
@@ -316,8 +316,8 @@
     {
       "component": "Chaos Mesh",
       "section": "Addons",
-      "version": "2.8.9",
-      "chartVersion": "2.8.9"
+      "version": "2.8.10",
+      "chartVersion": "2.8.10"
     },
     {
       "component": "yq",

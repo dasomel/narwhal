@@ -98,7 +98,7 @@ MetalLB provides bare-metal LoadBalancer IP address allocation (LB IPAM) for a V
 |---|---|---|
 | `apisix` (charts.apiseven.com) | `3.1.0` | `platform-system` |
 
-Apache APISIX is the platform's single API gateway / ingress controller. Every external hostname (Keycloak, ArgoCD, Grafana, Harbor, the portal, OpenBao, velero-ui, Hubble, Gitea, and more) is routed through it via `ApisixRoute`/`ApisixUpstream` CRDs (defined in `apisix-routes.yaml`), which the bundled `apisix-ingress-controller` (v1.8.0) syncs to the APISIX admin API backed by its own etcd (`apisix-infra.yaml`). It terminates TLS, injects the `openid-connect` plugin for OIDC-protected apps, and trusts the internal Narwhal root CA for backend TLS verification.
+Apache APISIX is the platform's single API gateway / ingress controller. Every external hostname (Keycloak, ArgoCD, Grafana, Harbor, the portal, OpenBao, velero-ui, Hubble, Gitea, and more) is routed through it via `ApisixRoute`/`ApisixUpstream` CRDs (defined in `apisix-routes.yaml`), which the bundled `apisix-ingress-controller` (v1.8.4) syncs to the APISIX admin API backed by its own etcd (`apisix-infra.yaml`). It terminates TLS, injects the `openid-connect` plugin for OIDC-protected apps, and trusts the internal Narwhal root CA for backend TLS verification.
 
 #### cert-manager
 | Chart | Version | Namespace |

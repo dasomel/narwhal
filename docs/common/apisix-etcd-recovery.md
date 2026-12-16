@@ -7,7 +7,7 @@
 `strategy.type: Recreate`; #714) so ordinary pod restarts keep routing state. Previously it
 used an `emptyDir` volume, and on an empty store (such as first PVC migration on an existing
 cluster or a lost PVC) resync is **not reliable** in the current version combination
-(apisix chart 3.1.0 / etcd 3.5.36 / apisix-ingress-controller 0.14.1) — an empty etcd can
+(apisix chart 3.1.0 / etcd 3.5.37 / apisix-ingress-controller 0.14.1) — an empty etcd can
 leave routing config empty and stuck without intervention.
 
 For automated divergence recovery (when APISIX routes/stream_routes/upstreams/ssls fall behind
@@ -46,7 +46,7 @@ snapshot and a GitOps CR/divergence baseline.
 
 **Image constraint (verified live read-only against `Deployment/platform-system/apisix-etcd`, container `etcd`)**:
 
-- Live pod image is `registry.k8s.io/etcd:3.5.36-0`, with `readOnlyRootFilesystem: true` and writable PVC `/var/etcd/data` (`1Gi` `nfs-csi`, `ReadWriteOnce`).
+- Live pod image is `registry.k8s.io/etcd:3.5.37-0`, with `readOnlyRootFilesystem: true` and writable PVC `/var/etcd/data` (`1Gi` `nfs-csi`, `ReadWriteOnce`).
 - Direct `exec` probes on the live `etcd` container and read-only `crane config`/`crane export` inspection confirmed it is distroless: only `/usr/local/bin/{etcd,etcdctl,etcdutl}` are present — **`/bin/sh`, `/bin/bash`, `tar`, `cat`, `wc`, `stat`, `sha256sum`, and `rm` are absent**, so **`kubectl cp` will fail** against the `apisix-etcd` container.
 - **Snapshot sensitivity**: etcd snapshots contain the APISIX wildcard TLS private key and route secrets. Always run under `umask 077`, store any local copy mode `0600` inside a `0700` directory, and securely delete it after verification.
 
@@ -69,7 +69,7 @@ kubectl -n platform-system exec "${ETCD_POD}" -c etcd -- \
   etcdctl snapshot status /var/etcd/data/pre-tls-backup.db --write-out=table
 
 #    Note on streaming out: if a non-distroless etcd image provides `cat` (not present in
-#    live registry.k8s.io/etcd:3.5.36-0), stream THAT same file out under `umask 077` (mode 0600)
+#    live registry.k8s.io/etcd:3.5.37-0), stream THAT same file out under `umask 077` (mode 0600)
 #    and compare actual in-pod file byte length (NOT DB `totalSize` — etcd v3.5 appends a
 #    32-byte SHA-256 trailer per etcdutl/snapshot/v3_snapshot.go, so file size is totalSize+32)
 #    plus SHA-256 when `sha256sum` exists in-pod. If an operator also wants a host-side copy

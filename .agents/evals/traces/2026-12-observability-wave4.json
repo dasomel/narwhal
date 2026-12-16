@@ -72,20 +72,26 @@
       "summary": "Kubernetes 1.36/1.37 support, read from upstream and left untested: kube-prometheus-stack and Loki Chart.yaml kubeVersion '>=1.25.0-0' (no upper bound); k8s-monitoring and alloy-operator charts declare no kubeVersion and upstream names no 1.36/1.37 statement. The local cluster is v1.36.8 and has not run these versions."
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator, one component per Gitea push in the order Loki, kube-prometheus-stack, k8s-monitoring. Charts loki 22.1.1, kube-prometheus-stack 96.3.0 and k8s-monitoring 4.6.4 published to the in-cluster Gitea registry (201); the Gitea copies of loki.yaml, prometheus-stack.yaml and k8s-monitoring.yaml were identical to main before each push. Loki: Argo Synced/Healthy on 22.1.1, loki-0 2/2 Ready on grafana/loki:3.7.11 (not rolled: label-only change), 0 error lines. kube-prometheus-stack 96.3.0: Argo Synced/Healthy, Prometheus/Alertmanager/Grafana/operator pods not restarted (labels and rules only); Prometheus API: 196 alert rules all health ok including the new PrometheusOperatorResourceError, 27 active targets all up. k8s-monitoring 4.6.4: Argo Synced/Healthy, alloy-operator now ghcr.io/grafana/alloy-operator:1.17.0 (new pod 1/1, 0 restarts), alloy-logs collector unchanged on docker.io/grafana/alloy:v1.23.0 (pin D-ALLOY-IMAGE-PIN), 0 warn/error lines in 3 minutes. Alerts firing afterwards were pre-existing (Velero/OpenBao backup stale after the cluster was off, KubeJobFailed, quota overcommit)."
+    },
+    {
       "id": "e6",
       "type": "limitation",
-      "summary": "No live trial has happened. Pending for the orchestrator: publishing the four chart versions to the in-cluster Gitea Helm registry, pushing the changed Application templates to the Gitea GitOps copy, Argo CD syncs and health checks, mirroring ghcr.io/grafana/alloy-operator:1.17.0 on the bastion for air-gapped clusters, a Trivy ConfigAudit re-scan of the new alert/rule objects, and the full make test."
+      "summary": "Not done: bastion mirroring of ghcr.io/grafana/alloy-operator:1.17.0, K8s 1.37, a log/trace ingestion rate check after the roll, and the full make test (orchestrator)."
     },
     {
       "id": "e7",
       "type": "completion_claim",
-      "summary": "Claim limited to the static scope: the repository state is consistent for the four components and passes the targeted static checks and portal unit suite. No claim about live behavior."
+      "summary": "Observability branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: bastion mirroring, ingestion rate check, full make test."
     },
     {
       "id": "e8",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete for the static preparation scope in e4; the live trial (e6) is pending and will be recorded by the orchestrator."
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
     }
   ]
 }

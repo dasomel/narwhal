@@ -116,7 +116,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Prometheus | chart 96.3.0 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
 | Grafana | 13.x (bundled with prometheus-stack) | Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.1.0). Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell; dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar env since chart 15) |
 | Loki | v3.7.11 (chart 22.1.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
-| Grafana Alloy (k8s-monitoring) | chart 4.6.3 / alloy-operator 0.10.0 / Alloy app v1.23.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
+| Grafana Alloy (k8s-monitoring) | chart 4.6.4 / alloy-operator 0.11.0 / Alloy app v1.23.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
 | Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 <!-- versions:end -->
 
@@ -256,6 +256,14 @@ old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar imag
 2026-12-15: Loki chart 22.0.1 -> 22.1.0 (app stays v3.7.11). The chart diff is the unused `rollout-operator`
 subchart 0.56.0 -> 0.57.0 (appVersion v0.43.0) only; `helm template` with the Narwhal values differs in the
 `helm.sh/chart` label alone (RBAC stays configmaps-only, retention, canary and sidecar unchanged).
+
+2026-12-16: k8s-monitoring chart 4.6.3 -> 4.6.4 (bundles alloy-operator 0.10.0 -> 0.11.0, operator image 1.16.0 -> 1.17.0; Alloy
+app stays v1.23.0, the latest stable). 4.6.4 adds optional `cri.maxPartialLineSize`/`maxPartialLineSizeTruncate` for the
+pod-log features (default off, not set here), retargets the experimental profiles enrichment to Alloy v1.23.0 and bumps disabled
+subcharts (Beyla, kube-state-metrics 9.2.0, OpenCost). Operator 0.11.0 only adds optional `extraEnv`/`extraEnvFrom`; its Alloy CRD
+subchart (alloy-crd 1.0.1) and RBAC are unchanged, its bundled Alloy default is now v1.23.0 (the same tag D-ALLOY-IMAGE-PIN pins),
+and the 9 alloy-logs rbac rules are unchanged. `helm template` with the Narwhal values differs only in chart labels and the
+operator image tag; the Alloy CR is identical.
 
 2026-12-16: Loki chart 22.1.0 -> 22.1.1 (app stays v3.7.11). The chart diff is the built-in memcached default image
 1.6.46-alpine -> 1.6.47-alpine (chunks/results caches are disabled here) and the refreshed lock digest; `helm template` with the

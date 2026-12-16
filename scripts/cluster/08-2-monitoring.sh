@@ -280,7 +280,7 @@ collectors:
       internalTrafficPolicy: Local
       labels:
         istio.io/use-waypoint: "none"
-    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.3 upstream default (same 9 rules as 4.2.0)
+    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.4 upstream default (same 9 rules as 4.2.0)
     # (collectors/upstream/alloy-values.yaml) grants core [configmaps, secrets] get/list/watch cluster-wide
     # "for remote.kubernetes.*". This collector has no remote.kubernetes.*, remoteConfig or Secret-backed
     # destination auth (rendered and live config.alloy contain none; loki.secretfilter only redacts log
@@ -594,7 +594,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install k8s-monitoring "$(chart k8s-monitoring)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 4.6.3 \
+    --version 4.6.4 \
     -f /tmp/k8s-monitoring-values.yaml; then
     K8S_MONITORING_OK=true; break
   fi

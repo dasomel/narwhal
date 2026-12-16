@@ -123,7 +123,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "k8s-monitoring@4.6.3",
+      "artifact": "k8s-monitoring@4.6.4",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

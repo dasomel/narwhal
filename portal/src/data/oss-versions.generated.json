@@ -238,8 +238,8 @@
     {
       "component": "Grafana Alloy (k8s-monitoring)",
       "section": "Observability",
-      "version": "4.6.3",
-      "chartVersion": "4.6.3"
+      "version": "4.6.4",
+      "chartVersion": "4.6.4"
     },
     {
       "component": "Tempo",

@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: k8s-monitoring
-    targetRevision: 4.6.3
+    targetRevision: 4.6.4
     helm:
       valuesObject:
         cluster:
@@ -38,7 +38,7 @@ spec:
             presets: [small, daemonset, filesystem-log-reader]
             includeDestinations:
               - tempo
-            # D-ALLOY-IMAGE-PIN: alloy-operator 0.10.0 (k8s-monitoring 4.6.3) deploys its bundled Alloy
+            # D-ALLOY-IMAGE-PIN: alloy-operator 0.10.0 (k8s-monitoring 4.6.4) deploys its bundled Alloy
             # v1.22.0 when the Alloy CR carries no image tag. Pin v1.23.0 (the airgap inventory and
             # image-digests.tsv carry exactly this tag) so a later operator bump cannot silently move the
             # collector. Cost: bump this tag together with images.txt/image-digests.tsv. Escape hatch: delete
@@ -55,7 +55,7 @@ spec:
               internalTrafficPolicy: Local
               labels:
                 istio.io/use-waypoint: "none"
-            # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.3 upstream default (same 9 rules as 4.2.0)
+            # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.4 upstream default (same 9 rules as 4.2.0)
             # (collectors/upstream/alloy-values.yaml) grants core [configmaps, secrets] get/list/watch cluster-wide
             # "for remote.kubernetes.*". This collector has no remote.kubernetes.*, remoteConfig or Secret-backed
             # destination auth (rendered and live config.alloy contain none; loki.secretfilter only redacts log

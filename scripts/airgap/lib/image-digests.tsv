@@ -88,7 +88,7 @@ ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie	sha256:12865265f2a0f5bb63c3
 ghcr.io/dasomel/narwhal-portal:1.1.43	sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8	2026-12-06T05:06:28Z	crane digest
 ghcr.io/dasomel/nfs-quota-agent:v0.6.0	sha256:d0989c71904ace5e1c7c8ce232ff78036e98c37ddef7663347fa574b3e361181	2026-12-13T16:35:40Z	crane digest
 ghcr.io/dexidp/dex:v2.46.0	sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777	2026-12-13T12:17:21Z	crane digest
-ghcr.io/grafana/alloy-operator:1.16.0	sha256:825d6372eeac23d16d23b5addb534b30d4303bdafa0b7e31fe336cd6fd483ec6	2026-12-13T19:40:00Z	crane digest
+ghcr.io/grafana/alloy-operator:1.17.0	sha256:b4e6e74d3d48edd2387bd5655de0ce264c3ea33d7182fe7fe9a8470be2c90e25	2026-12-16T13:10:00Z	crane digest
 ghcr.io/headlamp-k8s/headlamp:v0.46.0	sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75	2026-10-27T07:08:00Z	crane digest
 ghcr.io/jkroepke/kube-webhook-certgen:1.11.2	sha256:37829ee2ea964422ab07eaac6b33d81245918173e69f0db9396724f48895672d	2026-12-13T19:19:02Z	crane digest
 ghcr.io/kube-vip/kube-vip:v1.3.2	sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade	2026-12-13T16:25:13Z	crane digest

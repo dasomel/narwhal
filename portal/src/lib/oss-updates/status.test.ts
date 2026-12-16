@@ -212,7 +212,7 @@ function liveArgoApps() {
     ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
     ["velero", "12.2.5"],
-    ["loki", "22.1.0"],
+    ["loki", "22.1.1"],
     ["tempo", "3.2.2"],
     ["harbor", "1.20.0"],
     ["headlamp", "0.46.0"],

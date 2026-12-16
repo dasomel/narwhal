@@ -35,7 +35,7 @@
 #   - docker.io/aquasec/kube-bench is listed for the CIS benchmark; it is the upstream Docker Hub
 #     image, measured by the orchestrator (amd64/arm64).
 
-apache/apisix-ingress-controller:1.8.0
+apache/apisix-ingress-controller:1.8.4
 apache/apisix:3.21.0-ubuntu
 busybox:1.28
 chrislusf/seaweedfs:4.57

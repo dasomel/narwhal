@@ -523,7 +523,7 @@ ingressController:
   enabled: true
   image:
     repository: apache/apisix-ingress-controller
-    tag: "1.8.0"
+    tag: "1.8.4"
   config:
     apisix:
       serviceNamespace: platform-system
@@ -661,7 +661,7 @@ echo "APISIX installed"
 #=========================================
 # APISIX Ingress Controller
 # Note: apisix/apisix chart v3.1.0 uses kebab-case ingress-controller (v2.x, 1.5.0);
-# Narwhal keeps frozen IC 1.8.0 (chart 0.14.1) installed separately below.
+# Narwhal keeps the 1.x IC line (1.8.4, chart 0.14.1; 2.x stays frozen) installed separately below.
 #=========================================
 echo "=== Installing APISIX Ingress Controller ==="
 
@@ -681,7 +681,7 @@ for attempt in 1 2 3 4 5; do
     --version 0.14.1 \
     --skip-crds \
     --set image.repository=apache/apisix-ingress-controller \
-    --set image.tag="1.8.0" \
+    --set image.tag="1.8.4" \
     --set config.apisixResourceSyncInterval=5m \
     --set config.kubernetes.resyncInterval=15m \
     --set config.apisix.serviceNamespace=platform-system \

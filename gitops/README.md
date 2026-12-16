@@ -174,7 +174,7 @@ Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Prom
 #### SeaweedFS
 | Chart | Version | Namespace |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.58.0` | `storage` |
 
 An S3-compatible distributed object store, self-hosted as the platform's storage backend for everything that needs a bucket — Loki chunks, Tempo traces, Velero backups, and CNPG WAL archives. The master and filer keep state on `nfs-csi`-backed PVCs; the volume server keeps object data on node-local hostPath `/ssd/object_store` and is pinned to the node labelled `narwhal.io/seaweedfs-volume=true`.
 

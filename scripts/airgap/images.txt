@@ -38,7 +38,7 @@
 apache/apisix-ingress-controller:1.8.0
 apache/apisix:3.21.0-ubuntu
 busybox:1.28
-chrislusf/seaweedfs:4.57
+chrislusf/seaweedfs:4.58
 docker.gitea.com/gitea:28.4.0-rootless
 docker.io/alpine/git:v2.54.0@sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464
 docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036

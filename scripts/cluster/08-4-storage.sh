@@ -177,7 +177,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace storage \
     --create-namespace \
-    --version 4.57.0 \
+    --version 4.58.0 \
     -f /tmp/seaweedfs-values.yaml \
     --set global.storageClass=nfs-csi \
     --set master.enabled=true \

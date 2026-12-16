@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R315: loki-canary DaemonSet is disabled via top-level lokiCanary.enabled=false (D-LOKI-CANARY-DISABLE).
 
-In chart 18.4.0 through 22.1.0 (grafana-community/loki), the canary DaemonSet is controlled by the top-level
+In chart 18.4.0 through 22.1.1 (grafana-community/loki), the canary DaemonSet is controlled by the top-level
 lokiCanary.enabled key, NOT monitoring.lokiCanary.enabled.
 """
 import re
@@ -27,7 +27,7 @@ def check_loki_values(values, source_name):
     # 1. Must not have lokiCanary nested under monitoring
     if "monitoring" in values and isinstance(values["monitoring"], dict):
         if "lokiCanary" in values["monitoring"]:
-            errors.append(f"{source_name}: lokiCanary is erroneously nested under monitoring (does not control canary in chart 22.1.0)")
+            errors.append(f"{source_name}: lokiCanary is erroneously nested under monitoring (does not control canary in chart 22.1.1)")
 
     # 2. Must have top-level lokiCanary
     if "lokiCanary" not in values:

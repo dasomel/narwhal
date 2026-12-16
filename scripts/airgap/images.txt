@@ -83,7 +83,7 @@ ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3
 ghcr.io/dasomel/narwhal-portal:1.1.43
 ghcr.io/dasomel/nfs-quota-agent:v0.6.0
 ghcr.io/dexidp/dex:v2.46.0
-ghcr.io/grafana/alloy-operator:1.16.0
+ghcr.io/grafana/alloy-operator:1.17.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
 ghcr.io/jkroepke/kube-webhook-certgen:1.11.2
 ghcr.io/kube-vip/kube-vip:v1.3.2

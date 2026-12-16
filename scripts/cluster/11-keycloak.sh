@@ -16,7 +16,7 @@ source /home/vagrant/scripts/common/lib.sh
 #   GitOps ApisixUpstream/ApisixRoute template.
 # Depends on: 07-cnpg.sh (narwhal-db ready), 08-6-tls-routes.sh (APISIX route ready)
 
-KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.8.2}"
+KEYCLOAK_VERSION="${KEYCLOAK_VERSION:-26.8.3}"
 DOMAIN="${DOMAIN:-local.narwhal.internal}"
 export KUBECONFIG=/home/vagrant/.kube/config-local
 

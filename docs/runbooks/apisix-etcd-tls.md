@@ -2,7 +2,7 @@
 
 ## Architecture and runtime facts
 
-- **Server (`Deployment/platform-system/apisix-etcd`, container `etcd`)**: `registry.k8s.io/etcd:3.5.36-0` (distroless, verified via `crane config`/`crane export` 2026-12-14: only `/usr/local/bin/{etcd,etcdctl,etcdutl}` exist; no `/bin/sh`, `cat`, `wc`, `stat`, `tar`, or `sha256sum`), `replicas: 1`, `strategy.type: Recreate`, PVC `apisix-etcd-data` (`/var/etcd/data`), `istio.io/dataplane-mode: none`.
+- **Server (`Deployment/platform-system/apisix-etcd`, container `etcd`)**: `registry.k8s.io/etcd:3.5.37-0` (distroless, verified via `crane config`/`crane export` 2026-12-16: only `/usr/local/bin/{etcd,etcdctl,etcdutl}` exist; no `/bin/sh`, `cat`, `wc`, `stat`, `tar`, or `sha256sum`), `replicas: 1`, `strategy.type: Recreate`, PVC `apisix-etcd-data` (`/var/etcd/data`), `istio.io/dataplane-mode: none`.
   - Owned by ArgoCD Application `devtools/narwhal-platform` (`gitops/charts/narwhal-platform/templates/apisix-infra.yaml`).
   - Final state serves `:2379` over HTTPS-only (`--listen-client-urls=https://0.0.0.0:2379`) with `--client-cert-auth=true`, `--trusted-ca-file=/etc/etcd/tls/ca.crt`, `--cert-file=/etc/etcd/tls/tls.crt`, `--key-file=/etc/etcd/tls/tls.key`, Secret `apisix-etcd-tls` mounted `readOnly: true` at `/etc/etcd/tls`, and HTTPS+mTLS `etcdctl` `readinessProbe`.
 - **Certificates (`cert-manager.io/v1`, `narwhal-ca-issuer`, `duration: 8760h`, `renewBefore: 720h`, ECDSA P-256, `argocd.argoproj.io/sync-wave: "-1"`)**:

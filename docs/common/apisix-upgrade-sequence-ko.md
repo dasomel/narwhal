@@ -111,7 +111,7 @@ gateway 재시작은 route key와 API 데이터 경로 검증 전까지 금지�
 복구하는 새 변경을 만들고 승인된 Gitea push 절차로 반영한다. Argo CD가 이전
 revision을 적용했는지 확인한다. workload 내부에서 `helm rollback`을 직접 실행하는
 절차는 GitOps desired state와 drift를 만들므로 사용하지 않는다.
-`apisix-etcd`는 3.5.36에 둘 수 있다(patch rollback 불필요).
+`apisix-etcd`는 3.5.37에 둘 수 있다(patch rollback 불필요).
    **3.21 미만으로 rollback(순서 고정; etcd에 `$ENC$v1$` secret이 있음):** 3.21 미만
 gateway는 이 값을 문자열 그대로 읽을 것으로 추정되므로(측정 아님: 3.15가 잘못 읽기만 하는지 설정 로드에 실패하는지는 시험하지 않음), etcd가 평문 `$env://` 값을 다시 갖기 전까지
 `openid-connect` route 5개(`gitea`, `hubble`, `prometheus`, `alertmanager`,

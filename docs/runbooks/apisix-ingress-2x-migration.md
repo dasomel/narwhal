@@ -64,7 +64,7 @@ IC `2.2.0` retains `apisix.apache.org/v2` `ApisixRoute` (including `exprs`, `pri
 
 ## Data-Plane Mode Recommendation
 
-- **Phase 1 (lower risk)**: keep APISIX `traditional` mode with `apisix-etcd` (`3.5.36-0`, mTLS `KISA-ETCD-02`) and connect IC `2.2.0` via `GatewayProxy` -> `apisix-admin:9180`. Measure ADC sync frequency and APISIX cache-invalidation rate under real load during the live trial before adopting.
+- **Phase 1 (lower risk)**: keep APISIX `traditional` mode with `apisix-etcd` (`3.5.37-0`, mTLS `KISA-ETCD-02`) and connect IC `2.2.0` via `GatewayProxy` -> `apisix-admin:9180`. Measure ADC sync frequency and APISIX cache-invalidation rate under real load during the live trial before adopting.
 - **Phase 2 (optional future)**: evaluate `standalone` API-driven mode (`/apisix/admin/configs`, no etcd) only after upstream removes the `Experimental` label and Narwhal defines the KISA-ETCD-02 compliance impact of retiring `apisix-etcd`.
 
 ## Risks

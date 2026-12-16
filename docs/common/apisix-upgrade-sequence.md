@@ -122,7 +122,7 @@ pins and values from the checkpoint to GitOps, and apply it through the approved
 procedure. Confirm that Argo CD applied the previous revision. A procedure that runs
 `helm rollback` directly inside the workload creates drift from the GitOps desired state,
 so it is not used.
-`apisix-etcd` may stay on 3.5.36 (a patch rollback is not required).
+`apisix-etcd` may stay on 3.5.37 (a patch rollback is not required).
    **Rollback below 3.21 (ordered; the etcd data carries `$ENC$v1$` secrets):** a pre-3.21
 gateway is expected to read those values as literal text (inferred, not measured: whether 3.15 only misreads them or fails config load was not tested), so the five `openid-connect` routes (`gitea`,
 `hubble`, `prometheus`, `alertmanager`, `nfs-quota-agent`) stop working until etcd holds

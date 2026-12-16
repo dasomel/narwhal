@@ -99,7 +99,7 @@ mirror.gcr.io/aquasec/trivy-operator:0.37.0	sha256:4dfe61ed257069e865b695f4bf9b7
 mirror.gcr.io/aquasec/trivy:0.77.0	sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36	2026-12-13T13:45:00Z	crane digest
 mirror.gcr.io/chrislusf/seaweedfs:4.40	sha256:52194fba4fecd0083c842158b3a902ba6e04a63619b2b0efcd08007bdb6a4602	2026-09-28T12:06:18Z	crane digest
 mirror.gcr.io/curlimages/curl:8.21.0	sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13	2026-09-28T12:06:18Z	crane digest
-quay.io/argoproj/argocd:v3.6.6	sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc	2026-12-13T12:17:21Z	crane digest
+quay.io/argoproj/argocd:v3.6.7	sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910	2026-12-16T00:00:00Z	crane digest
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359	sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7	2026-12-13T11:18:30Z	crane digest
 quay.io/cilium/cilium:v1.20.5	sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526	2026-12-13T11:18:30Z	crane digest
 quay.io/cilium/hubble-relay:v1.20.5	sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538	2026-12-13T11:18:30Z	crane digest

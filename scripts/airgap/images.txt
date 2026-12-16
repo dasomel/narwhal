@@ -94,7 +94,7 @@ mirror.gcr.io/aquasec/trivy-operator:0.37.0
 mirror.gcr.io/aquasec/trivy:0.77.0
 mirror.gcr.io/chrislusf/seaweedfs:4.40
 mirror.gcr.io/curlimages/curl:8.21.0
-quay.io/argoproj/argocd:v3.6.6
+quay.io/argoproj/argocd:v3.6.7
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359
 quay.io/cilium/cilium:v1.20.5
 quay.io/cilium/hubble-relay:v1.20.5

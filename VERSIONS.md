@@ -101,7 +101,7 @@ Components and versions used in this project.
 <!-- versions:begin table=Backup (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Velero | v1.19.0 (chart 12.2.5) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS) |
+| Velero | v1.19.0 (chart 12.2.6) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.6 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS); 12.2.6 is the last release in the frozen vmware-tanzu repo, newer charts ship from velero-io.github.io/helm-chart (source not switched yet) |
 | velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
 | velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
 <!-- versions:end -->

@@ -411,7 +411,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.veleroNodeAgentAccept",
-      "owner": "velero 12.2.5 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
+      "owner": "velero 12.2.6 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
       "reviewedAt": "2026-11-26"
     },
     {
@@ -513,7 +513,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.veleroUid1002",
-      "owner": "velero 12.2.5 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
+      "owner": "velero 12.2.6 / v1.19.0 (gitops/charts/narwhal-apps/templates/velero.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

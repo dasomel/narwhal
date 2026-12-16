@@ -252,7 +252,7 @@ spec:
         - protocol: TCP
           port: 15008
     # 4. Velero server, node-agent, data-mover, and kopia maintenance Jobs (storage) -> S3 (:8333).
-    #    kopia maintenance Jobs carry only velero.io/repo-name (chart 12.2.5 / Velero 1.19.0).
+    #    kopia maintenance Jobs carry only velero.io/repo-name (chart 12.2.6 / Velero 1.19.0).
     - from:
         - podSelector:
             matchLabels:

@@ -188,7 +188,7 @@ OpenBao(오픈소스 HashiCorp Vault 포크)는 플랫폼의 중앙 시크릿 �
 #### Velero
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.6` | `storage` |
 
 클러스터 백업/복원 도구입니다. AWS S3 플러그인을 SeaweedFS S3 엔드포인트로 향하게 하여(`s3ForcePathStyle`) 백업 저장 위치로 사용하므로 실제 클라우드 계정이 필요 없습니다 — SeaweedFS가 S3 역할을 대신합니다.
 

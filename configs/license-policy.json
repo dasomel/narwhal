@@ -203,7 +203,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "velero@12.2.5",
+      "artifact": "velero@12.2.6",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

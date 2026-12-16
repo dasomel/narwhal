@@ -209,7 +209,7 @@
       "component": "Velero",
       "section": "Backup",
       "version": "1.19.0",
-      "chartVersion": "12.2.5"
+      "chartVersion": "12.2.6"
     },
     {
       "component": "velero-plugin-for-aws",

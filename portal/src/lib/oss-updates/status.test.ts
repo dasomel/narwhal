@@ -211,7 +211,7 @@ function liveArgoApps() {
     ["openbao", "0.30.8"],
     ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
-    ["velero", "12.2.5"],
+    ["velero", "12.2.6"],
     ["loki", "22.1.0"],
     ["tempo", "3.2.2"],
     ["harbor", "1.20.0"],
@@ -448,7 +448,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("Velero")).toMatchObject({
-      running: { version: "1.19.0", rawTag: "v1.19.0", chartVersion: "12.2.5", source: "deploy/storage/velero (velero)" },
+      running: { version: "1.19.0", rawTag: "v1.19.0", chartVersion: "12.2.6", source: "deploy/storage/velero (velero)" },
       drift: "in-sync",
       cves: { critical: 0, high: 109 },
     })

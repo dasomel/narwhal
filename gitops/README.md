@@ -188,7 +188,7 @@ OpenBao (the open-source HashiCorp Vault fork) is the platform's central secrets
 #### Velero
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.6` | `storage` |
 
 Cluster backup/restore tool. Uses the AWS S3 plugin pointed at the SeaweedFS S3 endpoint (`s3ForcePathStyle`) as its backup storage location, so it needs no real cloud account — SeaweedFS masquerades as S3.
 

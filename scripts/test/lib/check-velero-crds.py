@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R486 (D-VELERO-CRDS): the Velero CRDs shipped by the repo must match the Velero server image tag.
 
-Chart 12.2.5 bundles the 1.18 CRD schema while the server runs v1.19.0. The 1.18 DownloadRequest enum rejects
+Chart 12.2.6 bundles the 1.18 CRD schema while the server runs v1.19.0. The 1.18 DownloadRequest enum rejects
 the Failed phase a 1.19 server writes, and PodVolumeRestore spec.restoreType is required from 1.19. So the
 CRDs come from gitops/resources/velero-crds.yaml (Application velero-crds; applied by 08-4 on a fresh install)
 and the velero chart renders with skipCrds. This check fails when:

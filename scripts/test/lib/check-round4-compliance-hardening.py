@@ -15,7 +15,7 @@ Pins:
    HELM_ARGS passes podSecurityContext.seccompProfile.type=RuntimeDefault,
    securityContext.privileged=true, and securityContext.readOnlyRootFilesystem=true
    directly through the chart's values.
-4. Offline helm template renders for falco-9.2.2.tgz, velero-12.2.5.tgz, and
+4. Offline helm template renders for falco-9.2.2.tgz, velero-12.2.6.tgz, and
    nfs-quota-agent-0.0.0-main.tgz when an airgap bundle is present.
 """
 import argparse
@@ -163,7 +163,7 @@ def verify(root: Path) -> None:
 
 def verify_helm_renders(root: Path) -> bool:
     falco_tgz = _find_chart(root, "falco-9.2.2.tgz")
-    velero_tgz = _find_chart(root, "velero-12.2.5.tgz")
+    velero_tgz = _find_chart(root, "velero-12.2.6.tgz")
     nqa_tgz = _find_chart(root, "nfs-quota-agent-0.0.0-main.tgz")
     if not (falco_tgz and velero_tgz and nqa_tgz):
         return False

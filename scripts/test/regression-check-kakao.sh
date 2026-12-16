@@ -3709,7 +3709,7 @@ PYEOF'
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
     python3 scripts/test/lib/check-control-plane-static-pods-and-kubelet-defaults.py --mutation-verify
-  # R427 (lane KC): Keycloak 26.8.2 Secret permissions belong in iam Roles, not ClusterRoles.
+  # R427 (lane KC): Keycloak 26.8.3 Secret permissions belong in iam Roles, not ClusterRoles.
   check R427 "Keycloak operator Secret RBAC narrowed to iam and ConfigMap/Pod rules to iam while pinned non-Secret rules remain; 10 mutations rejected (lane KC)" \
     python3 scripts/test/lib/check-keycloak-operator-rbac.py --mutation-verify
   # 2026-11-28 (lane E1, D-CIS-E1-*): stateless UID/GID > 10000 remediation (R427 is pending in another PR).
@@ -3872,7 +3872,7 @@ PYEOF'
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
 
-  # R486 (D-VELERO-CRDS): chart 12.2.5 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
+  # R486 (D-VELERO-CRDS): chart 12.2.6 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
   check R486 "Velero CRDs match the server tag (D-VELERO-CRDS): gitops/resources/velero-crds.yaml is byte for byte the 13 upstream v1.19.0 CRDs pinned by sha256 in binary-checksums.tsv (DownloadRequest Failed phase, PVR restoreType required, Restore/PVB 1.19 fields), image tag in velero.yaml, 08-4 and 07-save-binaries/refresh agree with the pinned CRD version and URLs, helm skipCrds/--skip-crds, 08-4 applies them server-side before helm, Application velero-crds (wave below velero, no prune, no finalizer, SSA); 31 mutations rejected; every CRD carries the Prune=false,Delete=false sync-options annotation and no other gitops/resources file carries a CRD (#1056, kubeconform skips CRDs)" \
     python3 scripts/test/lib/check-velero-crds.py --mutation-verify
 

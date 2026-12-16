@@ -116,7 +116,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("platform-system", "metallb-controller", [["controller", "quay.io/metallb/controller:v0.16.2"]]),
     wl("istio-system", "istiod", [["discovery", "docker.io/istio/pilot:1.32.1-distroless"]]),
     wl("platform-system", "cnpg-cloudnative-pg", [["manager", "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"]]),
-    wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.8.2"]]),
+    wl("iam", "keycloak-operator", [["keycloak-operator", "quay.io/keycloak/keycloak-operator:26.8.3"]]),
     wl("platform-system", "cert-manager", [["cert-manager-controller", "quay.io/jetstack/cert-manager-controller:v1.21.3"]]),
     wl("platform-system", "cert-manager-cainjector", [["cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3"]]),
     wl("platform-system", "cert-manager-webhook", [["cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3"]]),
@@ -125,7 +125,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("storage", "velero", [["velero", "docker.io/velero/velero:v1.19.0"]], [["velero-plugin-for-aws", "velero/velero-plugin-for-aws:v1.15.0"]]),
     wl("storage", "velero-ui", [["velero-ui", "docker.io/otwld/velero-ui:0.12.0"]]),
     wl("devtools", "gitea", [["gitea", "docker.gitea.com/gitea:28.4.0-rootless"]], [["configure-gitea", "docker.gitea.com/gitea:28.4.0-rootless"]]),
-    wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.6.6"]]),
+    wl("devtools", "argocd-server", [["argocd-server", "quay.io/argoproj/argocd:v3.6.7"]]),
     wl("devtools", "harbor-core", [["core", "docker.io/goharbor/harbor-core:v2.16.0"]]),
     wl("devtools", "headlamp", [["headlamp", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]], [["ca-bundle", "ghcr.io/headlamp-k8s/headlamp:v0.46.0"]]),
   ]
@@ -139,8 +139,8 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("security-system", "falco", [["falco", "docker.io/falcosecurity/falco:0.45.2"]]),
   ]
   const statefulsets: OssWorkloadSpecItem[] = [
-    wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.57"]]),
-    wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.2"]]),
+    wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.58"]]),
+    wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.3"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
     wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.11"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.14.3"]]),
     wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:3.1.2"]]),
@@ -206,13 +206,13 @@ function liveArgoApps() {
     ["apisix", "3.1.0"],
     ["metallb", "0.16.2"],
     ["istiod", "1.32.1"],
-    ["seaweedfs", "4.57.0"],
+    ["seaweedfs", "4.58.0"],
     ["cert-manager", "v1.21.3"],
     ["openbao", "0.30.8"],
     ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
-    ["velero", "12.2.5"],
-    ["loki", "22.1.0"],
+    ["velero", "12.2.6"],
+    ["loki", "22.1.1"],
     ["tempo", "3.2.2"],
     ["harbor", "1.20.0"],
     ["headlamp", "0.46.0"],
@@ -226,10 +226,10 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/apache/apisix-ingress-controller:1.8.4", 3, 56, "platform-system"),
     vuln("quay.io/metallb/controller:v0.16.2", 1, 32, "platform-system"),
     vuln("docker.io/istio/pilot:1.32.1-distroless", 0, 42, "istio-system"),
-    vuln("index.docker.io/chrislusf/seaweedfs:4.57", 1, 53, "storage"),
+    vuln("index.docker.io/chrislusf/seaweedfs:4.58", 1, 53, "storage"),
     vuln("ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0", 0, 52, "platform-system"),
-    vuln("quay.io/keycloak/keycloak:26.8.2", 8, 75, "iam"),
-    vuln("quay.io/keycloak/keycloak-operator:26.8.2", 2, 51, "iam"),
+    vuln("quay.io/keycloak/keycloak:26.8.3", 8, 75, "iam"),
+    vuln("quay.io/keycloak/keycloak-operator:26.8.3", 2, 51, "iam"),
     vuln("quay.io/jetstack/cert-manager-controller:v1.21.3", 0, 43, "platform-system"),
     vuln("quay.io/openbao/openbao:2.7.3", 1, 52, "storage"),
     vuln("reg.kyverno.io/kyverno/kyverno:v1.20.0", 1, 50, "platform-system"),
@@ -241,7 +241,7 @@ function liveTrivyRows(): WorkloadVulnRow[] {
     vuln("index.docker.io/grafana/loki:3.7.11", 0, 26, "monitoring"),
     vuln("index.docker.io/grafana/tempo:3.1.2", 2, 63, "monitoring"),
     vuln("docker.gitea.com/gitea:28.4.0-rootless", 6, 99, "devtools"),
-    vuln("quay.io/argoproj/argocd:v3.6.6", 5, 183, "devtools"),
+    vuln("quay.io/argoproj/argocd:v3.6.7", 5, 183, "devtools"),
     vuln("docker.io/goharbor/harbor-core:v2.16.0", 7, 94, "devtools"),
     vuln("ghcr.io/headlamp-k8s/headlamp:v0.46.0", 0, 11, "devtools"),
   ]
@@ -448,7 +448,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     })
 
     expect(byName.get("Velero")).toMatchObject({
-      running: { version: "1.19.0", rawTag: "v1.19.0", chartVersion: "12.2.5", source: "deploy/storage/velero (velero)" },
+      running: { version: "1.19.0", rawTag: "v1.19.0", chartVersion: "12.2.6", source: "deploy/storage/velero (velero)" },
       drift: "in-sync",
       cves: { critical: 0, high: 109 },
     })

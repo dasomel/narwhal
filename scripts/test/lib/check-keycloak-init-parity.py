@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/cluster/11-keycloak.sh"
-PINNED = "quay.io/keycloak/keycloak:26.8.2"
+PINNED = "quay.io/keycloak/keycloak:26.8.3"
 CRD_APPLY = "kubectl apply -f \"$(manifest keycloak-keycloaksamlclients.k8s.keycloak.org-v1.yml)\""
 OPERATOR_APPLY = 'kubectl apply -n iam -f "$(manifest keycloak-kubernetes.yml)"'
 GUARD_RE = re.compile(r'^EXISTING_INIT_IMAGE=.*?^fi$', re.S | re.M)
@@ -36,7 +36,7 @@ def run_guard(block, image, env_extra=None, fail=False):
         stub.write_text(STUB)
         stub.chmod(0o755)
         script = Path(tmp) / "guard.sh"
-        script.write_text('set -euo pipefail\nKEYCLOAK_VERSION=26.8.2\n' + block + '\necho GUARD_PASSED\n')
+        script.write_text('set -euo pipefail\nKEYCLOAK_VERSION=26.8.3\n' + block + '\necho GUARD_PASSED\n')
         env = {"PATH": f"{tmp}:/usr/bin:/bin", "STUB_IMAGE": image, "STUB_FAIL": "1" if fail else "0"}
         env.update(env_extra or {})
         p = subprocess.run(["/bin/bash", str(script)], env=env, capture_output=True, text=True)

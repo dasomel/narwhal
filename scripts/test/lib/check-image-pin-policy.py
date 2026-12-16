@@ -39,7 +39,7 @@ F = {
 # tightening them to patch tags + digests is a separate change (one image family per PR).
 LEGACY_LINE_TAGS = {
     "busybox:1.28": "pre-#955 release-line tag, drift still gated by its crane-digest row",
-    "chrislusf/seaweedfs:4.57": "SeaweedFS releases are major.minor only, so this is the full version",
+    "chrislusf/seaweedfs:4.58": "SeaweedFS releases are major.minor only, so this is the full version",
     "mirror.gcr.io/chrislusf/seaweedfs:4.40": "SeaweedFS releases are major.minor only, so this is the full version",
     "docker.io/library/busybox:1.36": "pre-#955 release-line tag, drift still gated by its crane-digest row",
     "docker.io/library/registry:2": "pre-#955 major-line tag, drift still gated by its crane-digest row",

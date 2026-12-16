@@ -86,7 +86,7 @@ restore the same setting in kubeadm-config. The rule expression from #525 is unc
 
 ## Offline evidence
 
-Chart kube-prometheus-stack **96.2.1**, Operator **v0.95.2**. `helm template` verifies
+Chart kube-prometheus-stack **96.3.0**, Operator **v0.95.2**. `helm template` verifies
 all three Alertmanager selector/matcher fields against its bundled CRD schema, etcd
 Service selector/2381 port, HTTP ServiceMonitor and script/Argo values parity.
 R334 rejects selector, matcher, object labels, RBAC and ignoreDifferences mutations.

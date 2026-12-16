@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-storage-backup-wave4-20261216",
+  "task": "Prepare (static only) the storage/backup upgrades: SeaweedFS 4.57 -> 4.58 (chart 4.58.0), Velero Helm chart 12.2.5 -> 12.2.6 (app stays v1.19.0), velero-ui chart 1.1.0 -> 1.2.0 (app stays 0.12.0), across GitOps pins, bootstrap script, air-gap image/digest/chart-source inventories, license policy, VERSIONS.md, compatibility matrix, portal OSS metadata and static checks.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-storage-backup-latest.json",
+      "README-ko.md",
+      "README.md",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/common/upgrade-waves.json",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/seaweedfs.yaml",
+      "gitops/charts/narwhal-apps/templates/velero-ui.yaml",
+      "gitops/charts/narwhal-apps/templates/velero.yaml",
+      "gitops/resources/storage-ingress-policy.yaml",
+      "gitops/resources/velero-crds.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/chart-upstream-sources.tsv",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/ops/gen-velero-crds.py",
+      "scripts/test/lib/check-compatibility-pins.py",
+      "scripts/test/lib/check-image-pin-policy.py",
+      "scripts/test/lib/check-live-suite-false-failures.py",
+      "scripts/test/lib/check-round2-compliance-hardening.py",
+      "scripts/test/lib/check-round3-compliance-hardening.py",
+      "scripts/test/lib/check-round4-compliance-hardening.py",
+      "scripts/test/lib/check-seaweedfs-lance-off.py",
+      "scripts/test/lib/check-seaweedfs-nonroot.py",
+      "scripts/test/lib/check-velero-alerts.py",
+      "scripts/test/lib/check-velero-crds.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation, one commit per component. Not touched: live cluster, Gitea, Argo CD, CHANGELOG history, lessons-log history, existing traces. Keep upgradeCRDs=false/skipCrds (D-VELERO-CRDS), image.tag v1.19.0 pin over chart 12.2.x appVersion 1.18.2, and s3.lancePort 0 / s3 memory bounds (D-SWFS-LANCE-OFF, D-SEAWEEDFS-S3-OOM) unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Audited upstream and rendered old vs new with the repo values. SeaweedFS chart 4.57.0 -> 4.58.0 differs by appVersion, a NetworkPolicy allowReleasePods option (off by default) and the COSI driver default (cosi disabled); helm template differs only by helm.sh/chart label, image tag 4.57 -> 4.58 and the master-config checksum. The 4.58 release adds an opt-in -s3.region flag (unset keeps accepting any region). Velero chart 12.2.6 differs from 12.2.5 only by Chart.yaml version and a README notice that the chart moved to velero-io/helm-chart; rendered diff is the chart label only. velero-ui chart 1.2.0 exists only on otwld/velero-ui main (ea6ec713, untagged; adds an opt-in HTTPRoute); rendered diff is the chart label only, so chart-upstream-sources.tsv pins ref main with the expected commit.",
+      "evidence": [
+        "artifact:crane digest chrislusf/seaweedfs:4.58 -> sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168 (index lists linux/amd64 and linux/arm64)",
+        "artifact:helm template seaweedfs 4.57.0 vs 4.58.0, velero 12.2.5 vs 12.2.6 (skip-crds), velero-ui 1.1.0 (tag v0.12.0) vs 1.2.0 (main ea6ec713) with the repo values",
+        "artifact:seaweedfs/seaweedfs release 4.58 notes, vmware-tanzu/helm-charts compare velero-12.2.5...velero-12.2.6, otwld/velero-ui compare v0.12.0...main"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Bumped seaweedfs.yaml and 08-4-storage.sh to chart 4.58.0, images.txt and image-digests.tsv to chrislusf/seaweedfs:4.58; bumped velero.yaml, 08-4-storage.sh and the Velero chart-pin checks/comments to 12.2.6; bumped velero-ui.yaml to 1.2.0 and chart-upstream-sources.tsv to main ea6ec713; updated license-policy.json, VERSIONS.md, compatibility matrix (en/ko), gitops READMEs, storage-protection-policy.md, upgrade-waves.json, portal compliance rules, the status.test.ts live-facts fixture, and regenerated oss-versions.generated.json."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation (no live trial yet)",
+      "evidence": [
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check -> rc 0",
+        "test:check-compatibility-matrix.py (+ --mutation-verify) and check-compatibility-pins.py --mutation-verify -> rc 0; check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py -> rc 0; analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected)",
+        "test:every check under scripts/test/lib and scripts/ci naming seaweed or velero, with --mutation-verify where supported (check-seaweedfs-lance-off with SEAWEEDFS_CHART=4.58.0 rendered, check-velero-rbac with its role/script/chart args) -> rc 0; python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; portal pnpm vitest run (240 files, 4207 passed, 1 todo) and pnpm typecheck -> rc 0; markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator. Charts seaweedfs 4.58.0, velero 12.2.6 and velero-ui 1.2.0 (helm package of otwld/velero-ui ea6ec713) published to the in-cluster Gitea registry (201). Gitea copies: seaweedfs.yaml and velero-ui.yaml equal to main; velero.yaml differed (older comments and without the two keycloak CRD excludes from main), so the branch version was pushed. Baseline bucket sizes via weed shell s3.bucket.list before (cnpg-backup 208817120, loki 2020872808, tempo 138405472, velero 50615201936 bytes / 12845 chunks); no on-disk snapshot of /ssd/object_store (50G) was taken (judged unnecessary for a patch with no format change; this is a deliberate deviation from the lane's data-safety list). Argo seaweedfs Synced/Healthy on 4.58.0: master, filer, s3 and volume all chrislusf/seaweedfs:4.58 ready 0 restarts, 0 error lines in 3 minutes; bucket list afterwards: velero bucket byte-identical (50615201936 / 12845 chunks), cnpg-backup, loki and tempo only grew (live writers). S3 write round trip: a new CNPG Backup (barmanObjectStore) completed, ContinuousArchiving=True, Velero BSL default Available. velero chart 12.2.6 (label-only change) Synced and velero-ui 1.2.0 Synced/Healthy (new pod, old terminated); Argo app velero stays Degraded because of the pre-existing FailedValidation backups (#1027), unchanged."
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not done: a Velero backup and restore round trip on the new stack, an on-disk copy of the object store, mirroring the SeaweedFS 4.58 and velero-ui images to the bastion, K8s 1.37, and the full make test (orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Storage/backup branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: Velero backup/restore round trip, on-disk object-store copy, bastion mirroring, full make test."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
+    }
+  ]
+}

@@ -144,14 +144,14 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### Prometheus Stack
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `kube-prometheus-stack` (prometheus-community) | `96.2.1` | `monitoring` |
+| `kube-prometheus-stack` (prometheus-community) | `96.3.0` | `monitoring` |
 
 메트릭의 근간이 되는 스택으로 Prometheus(7일 보존, `nfs-csi` 기반 PVC), Alertmanager, Grafana, 그리고 ServiceMonitor/PrometheusRule CRD 전체를 포함합니다. `kubeProxy` 모니터는 비활성화되어 있고(Cilium이 kube-proxy를 대체), `kubeEtcd` 모니터는 활성화되어 etcd의 평문 HTTP 메트릭 포트 2381을 토큰 없이 수집하며(D-ETCD-NOAUTH), 나머지 컨트롤 플레인 모니터는 Prometheus 파드의 projected 토큰으로 인증하므로 장기 유효 ServiceAccount 토큰 Secret이 없습니다(D-NO-SA-TOKEN-SECRET), `ruleSelector`/`ruleNamespaceSelector`가 전체 개방되어 있어 어떤 네임스페이스든 자체 `PrometheusRule`을 배포할 수 있습니다.
 
 #### Loki
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `loki` (grafana-community) | `22.1.0` | `monitoring` |
+| `loki` (grafana-community) | `22.1.1` | `monitoring` |
 
 로그 집계 백엔드로 `Monolithic` 배포 모드로 동작하며, S3 호환 오브젝트 스토리지(SeaweedFS, `loki` 버킷)를 청크/룰러/어드민 저장소로 사용합니다. Grafana Alloy와 Falcosidekick 런타임 보안 이벤트(JSON 라인, 포털의 Runtime Events 탭이 읽어 감)로부터 로그를 수집합니다.
 
@@ -165,7 +165,7 @@ ambient 데이터 플레인의 노드별 프록시(DaemonSet)로, 메시에 등�
 #### k8s-monitoring (Grafana Alloy)
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `k8s-monitoring` (grafana.github.io) | `4.6.3` | (차트 기본값) |
+| `k8s-monitoring` (grafana.github.io) | `4.6.4` | (차트 기본값) |
 
 Grafana Alloy를 로그 수집용 DaemonSet으로 배포하며, 지원 종료된(EOL 2026-03-02) Promtail을 대체합니다. 클러스터 전역의 컨테이너 로그를 수집하여 `podLogsViaLoki`를 통해 Loki로 전송합니다.
 
@@ -174,7 +174,7 @@ Grafana Alloy를 로그 수집용 DaemonSet으로 배포하며, 지원 종료된
 #### SeaweedFS
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.58.0` | `storage` |
 
 S3 호환 분산 오브젝트 스토어로, 버킷이 필요한 모든 컴포넌트(Loki 청크, Tempo 트레이스, Velero 백업, CNPG WAL 아카이브)를 위한 플랫폼의 자체 호스팅 스토리지 백엔드입니다. master와 filer는 `nfs-csi` 기반 PVC에 상태를 저장하고, volume 서버는 오브젝트 데이터를 노드 로컬 hostPath `/ssd/object_store`에 저장하며 `narwhal.io/seaweedfs-volume=true` 라벨이 붙은 노드에 고정됩니다.
 
@@ -188,7 +188,7 @@ OpenBao(오픈소스 HashiCorp Vault 포크)는 플랫폼의 중앙 시크릿 �
 #### Velero
 | 차트 | 버전 | 네임스페이스 |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.6` | `storage` |
 
 클러스터 백업/복원 도구입니다. AWS S3 플러그인을 SeaweedFS S3 엔드포인트로 향하게 하여(`s3ForcePathStyle`) 백업 저장 위치로 사용하므로 실제 클라우드 계정이 필요 없습니다 — SeaweedFS가 S3 역할을 대신합니다.
 

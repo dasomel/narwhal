@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: seaweedfs
-    targetRevision: 4.57.0
+    targetRevision: 4.58.0
     helm:
       valuesObject:
         global:
@@ -37,7 +37,7 @@ spec:
         # the pod itself (filer/s3 spike during uploads). No cpu limit (throttling stalls S3).
         # Cost: ~0.4Gi of requested memory on a worker (~5.3GiB allocatable at the former 6GB, ~7.3GiB at 8GB); the volume server is
         # pinned (D-sw-pin) so its node carries its request. Escape hatch: revert the `resources`
-        # blocks (back to BestEffort). Keys verified against chart 4.57.0 values.yaml
+        # blocks (back to BestEffort). Keys verified against chart 4.58.0 values.yaml
         # (master/volume/filer/s3 `resources`).
         master:
           enabled: true
@@ -87,7 +87,7 @@ spec:
           enabled: true
           replicas: 1
           # D-sw-pin: the volume server keeps its data on node-local hostPath
-          # /ssd/object_store (the `data:` PVC keys below are ignored by chart 4.57.0), so a
+          # /ssd/object_store (the `data:` PVC keys below are ignored by chart 4.58.0), so a
           # reschedule to another worker starts with an empty store and breaks every S3 user
           # (Loki CrashLoop, 2026-10-16). Pin it to the node labelled
           # narwhal.io/seaweedfs-volume=true (set once by 08-4-storage.sh, never moved).

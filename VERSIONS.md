@@ -58,7 +58,7 @@ Components and versions used in this project.
 | quota tools | apt package | quota, quotatool |
 | csi-driver-nfs | 4.13.6 (chart) | CSI driver for NFS (SECURITY: CVE-2026-3864, CVE-2026-25680, CVE-2026-24051, CVE-2026-56854, CVE-2026-56855, CVE-2026-81870, CVE-2026-84304, CVE-2026-78659, CVE-2026-111943, CVE-2026-29181, CVE-2026-35469 fixed (the last two in v4.13.3); chart drops `v` prefix) |
 | nfs-quota-agent | v0.6.0 | NFS project quota enforcement |
-| SeaweedFS | v4.57 (chart 4.57.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
+| SeaweedFS | v4.58 (chart 4.58.0) | S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.58"); ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published (untested) |
 <!-- versions:end -->
 
 ## Database
@@ -75,8 +75,8 @@ Components and versions used in this project.
 <!-- versions:begin table=Identity & Access (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Keycloak | 26.8.2 | IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR migrated to v2beta1 |
-| Keycloak Operator | 26.8.2 | Keycloak CR lifecycle management |
+| Keycloak | 26.8.3 | IAM / SSO (Operator, kcadm.sh 구성). Cap lifted 2026-12-13: #48030 fixed in 26.6.2+, CR migrated to v2beta1 |
+| Keycloak Operator | 26.8.3 | Keycloak CR lifecycle management |
 | K8s OIDC | - | API Server OIDC integration (Keycloak issuer) |
 <!-- versions:end -->
 
@@ -101,9 +101,9 @@ Components and versions used in this project.
 <!-- versions:begin table=Backup (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Velero | v1.19.0 (chart 12.2.5) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS) |
+| Velero | v1.19.0 (chart 12.2.6) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.6 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS); 12.2.6 is the last release in the frozen vmware-tanzu repo, newer charts ship from velero-io.github.io/helm-chart (source not switched yet) |
 | velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
-| velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
+| velero-ui | v0.12.0 (chart 1.2.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, untagged main ea6ec713 = chart 1.2.0, app tag v0.12.0 = 911506b8; the airgap bundle build fails closed if main moves) |
 <!-- versions:end -->
 
 Velero schedule `includedResources` is the generated readable API inventory; new CRDs are excluded until deliberately added. To add a kind, update the API discovery snapshot, regenerate RBAC with `python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml`, then run it with `--check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh` to verify every schedule still matches. Review the new read/write privileges, run the static regressions, and test a backup and restore. Events and coordination Leases remain excluded.
@@ -113,10 +113,10 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 <!-- versions:begin table=Observability (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus | chart 96.2.1 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
-| Grafana | 13.x (bundled with prometheus-stack) | Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.0.0). Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell; dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar env since chart 15) |
-| Loki | v3.7.11 (chart 22.1.0, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
-| Grafana Alloy (k8s-monitoring) | chart 4.6.3 / alloy-operator 0.10.0 / Alloy app v1.23.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
+| Prometheus | chart 96.3.0 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
+| Grafana | 13.x (bundled with prometheus-stack) | Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.1.0). Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell; dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar env since chart 15) |
+| Loki | v3.7.11 (chart 22.1.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
+| Grafana Alloy (k8s-monitoring) | chart 4.6.4 / alloy-operator 0.11.0 / Alloy app v1.23.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
 | Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 <!-- versions:end -->
 
@@ -126,7 +126,7 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Gitea | v28.4.0 (chart 12.7.0) | Git server (env_to_ini → config edit-ini). Upstream moved from 1.x to 28.x numbering after v1.27.3 (v28.0.0 2026-09-29, v28.4.0 2026-11-15); the chart 12.7.0 default image is 1.27.0, so `image.tag=28.4.0` overrides it (`docker.gitea.com/gitea:28.4.0-rootless`, amd64+arm64). The chart line 13.0.0 exists only as release candidates (rc7 renders Gitea 28.0.0), so 12.7.0 is the latest stable chart. 28.0 adds the git egress proxy (`[security] ALLOWED_HOST_LIST` no longer restricts public hosts in the default lax mode; Narwhal sets none of the egress, webhook or migration allow-list keys) and `RUN_RETENTION_DAYS` (default 400; Narwhal does not use Actions). The chart init still merges into the PVC `app.ini`. Upstream states no Kubernetes version support for the chart or image: 1.36/1.37 untested. DB migration is automatic and one-way: take a CNPG backup before the roll |
-| ArgoCD | v3.6.6 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). 3.5 moved the bundled Helm 3.19 -> 4.2 (one-time OutOfSync possible; charts come from the in-cluster Gitea `type: helm` HTTP repo, so the Helm 4 plain-HTTP OCI break does not apply); 3.6.6 bundles Helm 4.3.3, which rejects `values.schema.json` `$ref`s to external URLs/files (none of the 17 helm-repo charts pulled and scanned has one; the 4 Istio charts and velero-ui were not scanned; workaround `helm.skipSchemaValidation: true`). 3.6 also makes `ServerSideApply=true` Applications use Server-Side Diff (extra kube-apiserver dry-run load; webhooks, e.g. Kyverno, take part in the diff). Upstream 3.6 adds `*/finalizers update` to the argocd-server ClusterRole (CronJob-to-Job from the UI, argo-cd#26009); Narwhal replaces that role with the read-only `argocd-server-rbac.yaml` and deliberately does not adopt it (D-ARGO-SERVER-RO). Upstream docs list Kubernetes 1.34-1.37 as tested for 3.6 [tested Kubernetes versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/), so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were patched at v3.4.2 and are included |
+| ArgoCD | v3.6.7 | GitOps CD (manifest install, SSA for CRDs; ApplicationSet ClusterGenerator label format changed). 3.5 moved the bundled Helm 3.19 -> 4.2 (one-time OutOfSync possible; charts come from the in-cluster Gitea `type: helm` HTTP repo, so the Helm 4 plain-HTTP OCI break does not apply); 3.6.6 bundles Helm 4.3.3, which rejects `values.schema.json` `$ref`s to external URLs/files (none of the 17 helm-repo charts pulled and scanned has one; the 4 Istio charts and velero-ui were not scanned; workaround `helm.skipSchemaValidation: true`). 3.6 also makes `ServerSideApply=true` Applications use Server-Side Diff (extra kube-apiserver dry-run load; webhooks, e.g. Kyverno, take part in the diff). Upstream 3.6 adds `*/finalizers update` to the argocd-server ClusterRole (CronJob-to-Job from the UI, argo-cd#26009); Narwhal replaces that role with the read-only `argocd-server-rbac.yaml` and deliberately does not adopt it (D-ARGO-SERVER-RO). Upstream docs list Kubernetes 1.34-1.37 as tested for 3.6 [tested Kubernetes versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/), so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. v3.6.7 (2026-12-15) changes only the `argocd` image tag in install.yaml (no manifest, RBAC, CRD or Dex/redis change) and carries 2026-12-15 GHSA hardening: refuse implicit bare git repos, refuse the Helm post-renderer in the kustomize Helm wrapper, escape status-badge SVG text, stop forwarding client Argo CD headers to proxy-extension backends Security note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical, CVE-2026-45737/45738) were patched at v3.4.2 and are included |
 <!-- versions:end -->
 
 ## Registry
@@ -256,6 +256,25 @@ old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar imag
 2026-12-15: Loki chart 22.0.1 -> 22.1.0 (app stays v3.7.11). The chart diff is the unused `rollout-operator`
 subchart 0.56.0 -> 0.57.0 (appVersion v0.43.0) only; `helm template` with the Narwhal values differs in the
 `helm.sh/chart` label alone (RBAC stays configmaps-only, retention, canary and sidecar unchanged).
+
+2026-12-16: k8s-monitoring chart 4.6.3 -> 4.6.4 (bundles alloy-operator 0.10.0 -> 0.11.0, operator image 1.16.0 -> 1.17.0; Alloy
+app stays v1.23.0, the latest stable). 4.6.4 adds optional `cri.maxPartialLineSize`/`maxPartialLineSizeTruncate` for the
+pod-log features (default off, not set here), retargets the experimental profiles enrichment to Alloy v1.23.0 and bumps disabled
+subcharts (Beyla, kube-state-metrics 9.2.0, OpenCost). Operator 0.11.0 only adds optional `extraEnv`/`extraEnvFrom`; its Alloy CRD
+subchart (alloy-crd 1.0.1) and RBAC are unchanged, its bundled Alloy default is now v1.23.0 (the same tag D-ALLOY-IMAGE-PIN pins),
+and the 9 alloy-logs rbac rules are unchanged. `helm template` with the Narwhal values differs only in chart labels and the
+operator image tag; the Alloy CR is identical.
+
+2026-12-16: Loki chart 22.1.0 -> 22.1.1 (app stays v3.7.11). The chart diff is the built-in memcached default image
+1.6.46-alpine -> 1.6.47-alpine (chunks/results caches are disabled here) and the refreshed lock digest; `helm template` with the
+Narwhal values differs in the `helm.sh/chart` label alone (RBAC, retention, canary and sidecar unchanged).
+
+2026-12-16: kube-prometheus-stack chart 96.2.1 -> 96.3.0 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1 and
+Grafana image 13.4.0-distroless unchanged). The only content changes are the grafana subchart 15.0.0 -> 15.1.0 (ListenerSet
+`tpl` support, unused here), refreshed kube-prometheus dashboards, and a new default `PrometheusOperatorResourceError` alert
+group in the prometheus-operator rules (fires on non-True status conditions of Prometheus, Alertmanager, ThanosRuler and
+PrometheusAgent). `crds/` is byte-identical to 96.2.1, so the SSA CRD apply is a no-op; `helm template` with the Narwhal
+values differs only in chart labels, the new alert rules and dashboard sources.
 
 2026-12-14: Tempo chart 2.2.3 -> 3.2.2 (app v2.9.0 -> v3.1.2, crossing 2.10 and 3.0/3.1). Values migrated:
 `tempo.tag` 3.1.2 (explicit), `tempo.memBallastSizeMbs` removed (flag dropped in 3.0, GOMEMLIMIT kept);

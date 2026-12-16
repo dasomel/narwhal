@@ -144,14 +144,14 @@ The per-node ambient dataplane proxy (DaemonSet) that transparently secures pod-
 #### Prometheus Stack
 | Chart | Version | Namespace |
 |---|---|---|
-| `kube-prometheus-stack` (prometheus-community) | `96.2.1` | `monitoring` |
+| `kube-prometheus-stack` (prometheus-community) | `96.3.0` | `monitoring` |
 
 The metrics backbone — Prometheus (7-day retention, `nfs-csi`-backed PVC), Alertmanager, Grafana, and the full suite of ServiceMonitor/PrometheusRule CRDs. The `kubeProxy` monitor is disabled (Cilium replaces kube-proxy); the `kubeEtcd` monitor is enabled and scrapes etcd's plain-HTTP metrics port 2381 without a token (D-ETCD-NOAUTH), and the other control-plane monitors authenticate with the Prometheus pod's projected token, so no long-lived ServiceAccount token Secret exists (D-NO-SA-TOKEN-SECRET), and `ruleSelector`/`ruleNamespaceSelector` are wide open so any namespace can ship its own `PrometheusRule`.
 
 #### Loki
 | Chart | Version | Namespace |
 |---|---|---|
-| `loki` (grafana-community) | `22.1.0` | `monitoring` |
+| `loki` (grafana-community) | `22.1.1` | `monitoring` |
 
 Log aggregation backend, running in `Monolithic` deployment mode with S3-compatible object storage (SeaweedFS, bucket `loki`) as its chunk/ruler/admin store. Ingests logs from Grafana Alloy and Falcosidekick runtime-security events (JSON lines, read back by the portal's Runtime Events tab).
 
@@ -165,7 +165,7 @@ Distributed tracing backend, storing traces in the same SeaweedFS S3 bucket fami
 #### k8s-monitoring (Grafana Alloy)
 | Chart | Version | Namespace |
 |---|---|---|
-| `k8s-monitoring` (grafana.github.io) | `4.6.3` | (chart default) |
+| `k8s-monitoring` (grafana.github.io) | `4.6.4` | (chart default) |
 
 Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Promtail (EOL 2026-03-02). Collects container logs cluster-wide and pushes them to Loki via `podLogsViaLoki`.
 
@@ -174,7 +174,7 @@ Deploys Grafana Alloy as a log-shipping DaemonSet, replacing the deprecated Prom
 #### SeaweedFS
 | Chart | Version | Namespace |
 |---|---|---|
-| `seaweedfs` (seaweedfs.github.io) | `4.57.0` | `storage` |
+| `seaweedfs` (seaweedfs.github.io) | `4.58.0` | `storage` |
 
 An S3-compatible distributed object store, self-hosted as the platform's storage backend for everything that needs a bucket — Loki chunks, Tempo traces, Velero backups, and CNPG WAL archives. The master and filer keep state on `nfs-csi`-backed PVCs; the volume server keeps object data on node-local hostPath `/ssd/object_store` and is pinned to the node labelled `narwhal.io/seaweedfs-volume=true`.
 
@@ -188,7 +188,7 @@ OpenBao (the open-source HashiCorp Vault fork) is the platform's central secrets
 #### Velero
 | Chart | Version | Namespace |
 |---|---|---|
-| `velero` (vmware-tanzu) | `12.2.5` | `storage` |
+| `velero` (vmware-tanzu) | `12.2.6` | `storage` |
 
 Cluster backup/restore tool. Uses the AWS S3 plugin pointed at the SeaweedFS S3 endpoint (`s3ForcePathStyle`) as its backup storage location, so it needs no real cloud account — SeaweedFS masquerades as S3.
 

@@ -124,8 +124,8 @@
     {
       "component": "SeaweedFS",
       "section": "Storage",
-      "version": "4.57",
-      "chartVersion": "4.57.0"
+      "version": "4.58",
+      "chartVersion": "4.58.0"
     },
     {
       "component": "CloudNative-PG",
@@ -142,13 +142,13 @@
     {
       "component": "Keycloak",
       "section": "Identity & Access",
-      "version": "26.8.2",
+      "version": "26.8.3",
       "chartVersion": null
     },
     {
       "component": "Keycloak Operator",
       "section": "Identity & Access",
-      "version": "26.8.2",
+      "version": "26.8.3",
       "chartVersion": null
     },
     {
@@ -209,7 +209,7 @@
       "component": "Velero",
       "section": "Backup",
       "version": "1.19.0",
-      "chartVersion": "12.2.5"
+      "chartVersion": "12.2.6"
     },
     {
       "component": "velero-plugin-for-aws",
@@ -221,25 +221,25 @@
       "component": "velero-ui",
       "section": "Backup",
       "version": "0.12.0",
-      "chartVersion": "1.1.0"
+      "chartVersion": "1.2.0"
     },
     {
       "component": "Prometheus",
       "section": "Observability",
-      "version": "96.2.1",
-      "chartVersion": "96.2.1"
+      "version": "96.3.0",
+      "chartVersion": "96.3.0"
     },
     {
       "component": "Loki",
       "section": "Observability",
       "version": "3.7.11",
-      "chartVersion": "22.1.0"
+      "chartVersion": "22.1.1"
     },
     {
       "component": "Grafana Alloy (k8s-monitoring)",
       "section": "Observability",
-      "version": "4.6.3",
-      "chartVersion": "4.6.3"
+      "version": "4.6.4",
+      "chartVersion": "4.6.4"
     },
     {
       "component": "Tempo",
@@ -256,7 +256,7 @@
     {
       "component": "ArgoCD",
       "section": "Git / GitOps",
-      "version": "3.6.6",
+      "version": "3.6.7",
       "chartVersion": null
     },
     {

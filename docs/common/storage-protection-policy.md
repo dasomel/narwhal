@@ -81,7 +81,7 @@
 - `No present log retrieved ... cannot get resource "pods/log"`: velero-server가 PodVolumeBackup 실패 원인을 `storage` 네임스페이스의 node-agent 호스팅 파드 로그에서 읽지 못할 때 남는다. `gitops/resources/velero-server-rbac.yaml`의 `Role/velero-pod-logs`(+ RoleBinding)가 `storage` 한 네임스페이스에서 `pods/log`의 `get`만 `velero-server`에 부여한다(PR #434). 적용 후에도 이 메시지가 남으면 해당 Role/RoleBinding의 sync 상태를 먼저 확인한다. 이 grant는 읽기 전용 진단용이며 백업 대상·쓰기 권한을 넓히지 않는다.
 - `Server rejected event`: velero-server는 `events` `create`/`patch`를 받지 못한다. 의도적으로 부여하지 않았으며(쓰기 verb 확대 회피) 잃는 것은 Event 기록뿐이다. 백업 결과는 Backup/PodVolumeBackup 상태로 판단한다.
 - Kyverno `require-labels/check-for-labels`(Audit): node-agent ConfigMap `velero-node-agent-config`의 `podLabels`가 data mover/호스팅 파드에 `app.kubernetes.io/name=velero-data-mover`를 붙인다(Velero 1.18). 저장소 유지보수 Job(`*-kopia-maintain-job-*`)은 1.18에서 라벨을 지정할 수 없어 Audit 이벤트가 남을 수 있다.
-- Velero 1.19 CRD (D-VELERO-CRDS): vmware-tanzu 차트 12.2.5는 1.18 스키마 CRD를 포함하고, 이 저장소는 `upgradeCRDs: false`(ARM64)를 유지한다. v1.19.0 서버는 DownloadRequest `status.phase=Failed`를 쓰는데 1.18 CRD enum(New, Processed)이 이를 거부하므로, `FailedValidation` 백업의 로그를 조회하면 DownloadRequest가 정리되지 않고 오류를 반복하며 velero-ui도 실패한다. 그 외 1.19 CRD 차이: PodVolumeRestore `spec.restoreType` 필수(인플레이스 복원이 아니면 빈 문자열), PVB `parentSnapshot`, Restore `resourcePolicy`/`existingVolumeDataPolicy`/`deleteExtraFiles` 추가. 그래서 1.19.0 CRD 13개를 `gitops/resources/velero-crds.yaml`(업스트림 파일을 바이트 그대로 복사, sha256은 `scripts/airgap/lib/binary-checksums.tsv`의 `velero-crd-*` 행, 에어갭 번들 `manifests/`에도 저장)로 배포하고 차트는 `skipCrds`로 렌더링한다. 신규 설치는 `08-4-storage.sh`가 helm 전에 서버 측 적용한다. Application `velero-crds`는 `prune: false`이고 finalizer가 없다(CRD 삭제는 모든 Backup/Restore 삭제). 기존 클러스터는 ArgoCD 동기화 전에 아래를 먼저 실행한다(GitOps 파일 push 전에 CRD가 이미 적용되어 있어야 velero Application의 `skipCrds` 전환이 CRD를 prune 대상으로 보지 않는다).
+- Velero 1.19 CRD (D-VELERO-CRDS): vmware-tanzu 차트 12.2.6는 1.18 스키마 CRD를 포함하고, 이 저장소는 `upgradeCRDs: false`(ARM64)를 유지한다. v1.19.0 서버는 DownloadRequest `status.phase=Failed`를 쓰는데 1.18 CRD enum(New, Processed)이 이를 거부하므로, `FailedValidation` 백업의 로그를 조회하면 DownloadRequest가 정리되지 않고 오류를 반복하며 velero-ui도 실패한다. 그 외 1.19 CRD 차이: PodVolumeRestore `spec.restoreType` 필수(인플레이스 복원이 아니면 빈 문자열), PVB `parentSnapshot`, Restore `resourcePolicy`/`existingVolumeDataPolicy`/`deleteExtraFiles` 추가. 그래서 1.19.0 CRD 13개를 `gitops/resources/velero-crds.yaml`(업스트림 파일을 바이트 그대로 복사, sha256은 `scripts/airgap/lib/binary-checksums.tsv`의 `velero-crd-*` 행, 에어갭 번들 `manifests/`에도 저장)로 배포하고 차트는 `skipCrds`로 렌더링한다. 신규 설치는 `08-4-storage.sh`가 helm 전에 서버 측 적용한다. Application `velero-crds`는 `prune: false`이고 finalizer가 없다(CRD 삭제는 모든 Backup/Restore 삭제). 기존 클러스터는 ArgoCD 동기화 전에 아래를 먼저 실행한다(GitOps 파일 push 전에 CRD가 이미 적용되어 있어야 velero Application의 `skipCrds` 전환이 CRD를 prune 대상으로 보지 않는다).
 
   ```bash
   # 1) 업스트림 sha256 고정값과 저장소 파일 검증 (같은 digest여야 한다)
@@ -183,10 +183,10 @@ rg -n 'local-path|local PV|kind: PersistentVolume' scripts gitops/resources gito
 | `VeleroBackupValidationFailed` | 최근 1시간 validation failure counter 증가, 5분 지속 / warning |
 | `VeleroMetricsUnavailable` | Velero target이 없거나 전부 down, 15분 지속 / warning |
 
-차트 키는 [Velero chart 12.2.5 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.2.5/charts/velero/values.yaml)의
+차트 키는 [Velero chart 12.2.6 values](https://github.com/vmware-tanzu/helm-charts/blob/velero-12.2.6/charts/velero/values.yaml)의
 `metrics.enabled`, `metrics.serviceMonitor.enabled`, `autodetect`, `additionalLabels`를 확인했다.
 `autodetect: false`는 Argo 렌더 시 CRD discovery 여부와 관계없이 ServiceMonitor를 생성한다. 설치에는 ServiceMonitor CRD가 필요하다.
-`release: prometheus-stack`은 [kube-prometheus-stack 96.2.1 selector](https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-96.2.1/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)에 맞춘다.
+`release: prometheus-stack`은 [kube-prometheus-stack 96.3.0 selector](https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-96.3.0/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)에 맞춘다.
 Deployment·Service·ServiceMonitor 템플릿을 upstream tag에서 가져와 해당 values로 렌더했다(전체 차트 설치 검증은 아님).
 
 `storage`는 `09-istio-ambient.sh`에서 ambient 등록되고, Prometheus는 `podMetadata`로 mesh를 벗어난다.

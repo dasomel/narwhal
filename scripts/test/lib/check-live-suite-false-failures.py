@@ -247,7 +247,7 @@ check(all(vu_re.match(u) for u in ['/api/backups/download', '/api/backups/downlo
       not any(vu_re.match(u) for u in ['/api/backups/downloads', '/api/backups/x/download', '/api/backups']),
       'velero-ui bulk download regex covers the variants and only them')
 # D-VELERO-UI-JWT-KEY: the session JWT key must come from a Secret the provisioning generates, never the
-# upstream literal; auth must be OAuth-only so noAuthRequired() cannot open the API. Chart 1.1.0 (velero-ui
+# upstream literal; auth must be OAuth-only so noAuthRequired() cannot open the API. Chart 1.1.0+ (velero-ui
 # 0.12.0) wires AUTH_SECRET_PASSPHRASE from configuration.general.secretPassPhrase itself (secretKeyRef
 # existingSecret/key); a second env entry of the same name would be a duplicate under ServerSideApply, so
 # the key must come from exactly that chart value pair and no literal or env override may exist.

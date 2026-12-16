@@ -159,7 +159,7 @@ component, identity, storage and GitOps sections expand their respective concern
 │                      GitOps Layer                            │
 │  ┌──────────┐  ┌──────────┐  ┌────────────────────────────┐  │
 │  │  ArgoCD  │  │  Gitea   │  │  App-of-Apps (18 apps)     │  │
-│  │  v3.6.6  │  │  v28.4.0 │  │  automated sync + prune    │  │
+│  │  v3.6.7  │  │  v28.4.0 │  │  automated sync + prune    │  │
 │  └──────────┘  └──────────┘  └────────────────────────────┘  │
 ├──────────────────────────────────────────────────────────────┤
 │                    Application Layer                         │
@@ -417,7 +417,7 @@ AlertmanagerConfig로 severity별 라우팅:
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│                     ArgoCD (v3.6.6)                      │
+│                     ArgoCD (v3.6.7)                      │
 │                                                          │
 │  App-of-Apps Pattern                                     │
 │  ┌────────────────────────────────────────────────────┐  │

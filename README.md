@@ -221,7 +221,7 @@ a reader trusts is whichever they hit first.
 | Kyverno | v1.18.x | Policy engine |
 | Headlamp | v0.46.x | Kubernetes UI |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC) |
-| SeaweedFS | v4.57.x | Object storage (S3) |
+| SeaweedFS | v4.58.x | Object storage (S3) |
 | Velero | v1.19.x | Backup & Restore |
 
 ## Management Portal

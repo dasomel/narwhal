@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-argocd-3-6-7-upgrade-20261216",
+  "task": "Prepare Argo CD v3.6.6 -> v3.6.7 (manifest install via scripts/cluster/13-argocd.sh): install.yaml checksum, argocd image tag/digest, airgap inventories, VERSIONS.md, compatibility matrix, portal OSS version metadata and fixtures.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-argocd-3.6.7-upgrade.json",
+      "VERSIONS.md",
+      "docs/common/architecture.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/07-save-binaries.sh",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/binary-checksums.tsv",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/refresh-binary-checksums.sh",
+      "scripts/cluster/13-argocd.sh",
+      "scripts/test/lib/check-argocd-privilege-split-stage1.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation only for Argo CD v3.6.6 -> v3.6.7 (patch, same minor). Argo CD is installed by scripts/cluster/13-argocd.sh from the sha256-pinned upstream install.yaml, not as a GitOps-managed Application. No cluster, Gitea or Argo CD mutation; no live trial has happened."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Diffed upstream install.yaml v3.6.6 vs v3.6.7: the only changes are the quay.io/argoproj/argocd image tag on 8 container references (server, repo-server, application-controller, applicationset-controller, notifications, commit-server, copyutil and dex init containers). No CRD, RBAC, probe, arg, Dex (v2.46.0) or redis image change. Release notes v3.6.7 list GHSA hardening fixes (implicit bare git repos refused, Helm post-renderer refused in the kustomize Helm wrapper, status badge SVG escaping, proxy-extension header forwarding) and small bug fixes.",
+      "evidence": [
+        "artifact:gh api repos/argoproj/argo-cd/releases/tags/v3.6.7 (stable, 2026-12-15)",
+        "artifact:diff install-v3.6.6.yaml install-v3.6.7.yaml -> only argocd image lines",
+        "artifact:crane digest quay.io/argoproj/argocd:v3.6.7 -> sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910 (index lists amd64 sha256:8072bb32..., arm64 sha256:c98105d4...)",
+        "artifact:install.yaml sha256 v3.6.6 5c6cc5d6... (matches repo pin), v3.6.7 d66136c9..."
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Bumped ARGOCD_VERSION in 13-argocd.sh, 07-save-binaries.sh, refresh-binary-checksums.sh; images.txt, image-digests.tsv, binary-checksums.tsv (new install.yaml sha256); VERSIONS.md, architecture.md, compatibility-matrix(.md/-ko.md); portal compliance-acceptance owner strings, oss-versions.generated.json (regenerated check passes), status.test.ts live-facts fixture; R-check mutation fixture check-argocd-privilege-split-stage1.py."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation; no live trial",
+      "evidence": [
+        "test:make validate -> rc 0; scripts/ci/check-version-consistency.sh -> rc 0",
+        "test:check-compatibility-matrix.py and check-compatibility-pins.py (plain and --mutation-verify) -> rc 0; check-license-policy.py, check-chart-upstream-sources.py, check-portal-oss-updates-truth.py -> rc 0",
+        "test:analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); versions/manifest.py check and check-version-manifest.py --mutation-verify -> rc 0; pytest scripts/airgap/tests -> 209 passed",
+        "test:portal gen-oss-versions.mjs --check, pnpm test (240 files, 4207 passed), pnpm typecheck -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Live trial on vagrant-narwhal (v1.36.8) is pending and is done by the orchestrator: staging the v3.6.7 install.yaml in the airgap bundle, re-running the 13-argocd.sh apply path, hard refresh of all apps, and mirroring the argocd v3.6.7 digest to the bastion. Full make test not run by this lane."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Static branch preparation for Argo CD v3.6.7 is complete; the live trial and full make test remain with the orchestrator."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "B",
+      "summary": "Static preparation complete; live trial pending."
+    }
+  ]
+}

@@ -10,11 +10,13 @@ spec:
   source:
     # The only source here that was a *git* repo rather than a chart repo, so it needed more
     # than a URL swap: `path` goes away, `chart` appears, and targetRevision becomes the
-    # chart's own version (1.1.0) instead of the git tag (v0.12.0) that used to select it.
-    # Same artifact — `helm package kubernetes/chart` at tag v0.12.0 produces 1.1.0.
+    # chart's own version (1.2.0) instead of the git tag (v0.12.0) that used to select it.
+    # Chart 1.2.0 (adds an opt-in HTTPRoute, app image still 0.12.0) has no upstream tag: it is
+    # `helm package kubernetes/chart` at otwld/velero-ui main ea6ec713 (pinned in
+    # chart-upstream-sources.tsv). Tag v0.12.0 produced 1.1.0.
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: velero-ui
-    targetRevision: 1.1.0
+    targetRevision: 1.2.0
     helm:
       releaseName: velero-ui
       values: |
@@ -32,7 +34,7 @@ spec:
           general:
             veleroNamespace: "storage"
             grafanaUrl: "https://grafana.{{ .Values.baseDomain }}"
-            # D-VELERO-UI-JWT-KEY: chart 1.1.0 wires the JWT signing key from this Secret itself (the
+            # D-VELERO-UI-JWT-KEY: chart 1.1.0+ wires the JWT signing key from this Secret itself (the
             # earlier chart 0.14.0 did not, so an env entry was needed). velero-ui 0.11+ refuses to start
             # on a key under 32 bytes; 11-3 generates `openssl rand -base64 32` (44 chars). Do not add a
             # second env entry for the same variable: ServerSideApply rejects duplicate env names.

@@ -221,7 +221,7 @@
       "component": "velero-ui",
       "section": "Backup",
       "version": "0.12.0",
-      "chartVersion": "1.1.0"
+      "chartVersion": "1.2.0"
     },
     {
       "component": "Prometheus",

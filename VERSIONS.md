@@ -103,7 +103,7 @@ Components and versions used in this project.
 |-----------|---------|-------------|
 | Velero | v1.19.0 (chart 12.2.6) | Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image = registry.k8s.io/kubectl; chart 12.2.6 ships app 1.18.2, so `image.tag: v1.19.0` is pinned over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS); 12.2.6 is the last release in the frozen vmware-tanzu repo, newer charts ship from velero-io.github.io/helm-chart (source not switched yet) |
 | velero-plugin-for-aws | v1.15.0 | S3-compatible storage plugin (strict pairing w/ Velero 1.19) |
-| velero-ui | v0.12.0 (chart 1.1.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, tag v0.12.0 = 911506b8) |
+| velero-ui | v0.12.0 (chart 1.2.0) | Velero Web UI (otwld/velero-ui, ARM64; git-sourced chart, untagged main ea6ec713 = chart 1.2.0, app tag v0.12.0 = 911506b8; the airgap bundle build fails closed if main moves) |
 <!-- versions:end -->
 
 Velero schedule `includedResources` is the generated readable API inventory; new CRDs are excluded until deliberately added. To add a kind, update the API discovery snapshot, regenerate RBAC with `python3 scripts/ops/gen-velero-rbac.py scripts/ops/velero-rbac-api-resources.snapshot.txt --output gitops/resources/velero-server-rbac.yaml`, then run it with `--check --check-schedules gitops/charts/narwhal-apps/templates/velero.yaml scripts/cluster/08-4-storage.sh` to verify every schedule still matches. Review the new read/write privileges, run the static regressions, and test a backup and restore. Events and coordination Leases remain excluded.

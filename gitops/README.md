@@ -144,7 +144,7 @@ The per-node ambient dataplane proxy (DaemonSet) that transparently secures pod-
 #### Prometheus Stack
 | Chart | Version | Namespace |
 |---|---|---|
-| `kube-prometheus-stack` (prometheus-community) | `96.2.1` | `monitoring` |
+| `kube-prometheus-stack` (prometheus-community) | `96.3.0` | `monitoring` |
 
 The metrics backbone — Prometheus (7-day retention, `nfs-csi`-backed PVC), Alertmanager, Grafana, and the full suite of ServiceMonitor/PrometheusRule CRDs. The `kubeProxy` monitor is disabled (Cilium replaces kube-proxy); the `kubeEtcd` monitor is enabled and scrapes etcd's plain-HTTP metrics port 2381 without a token (D-ETCD-NOAUTH), and the other control-plane monitors authenticate with the Prometheus pod's projected token, so no long-lived ServiceAccount token Secret exists (D-NO-SA-TOKEN-SECRET), and `ruleSelector`/`ruleNamespaceSelector` are wide open so any namespace can ship its own `PrometheusRule`.
 

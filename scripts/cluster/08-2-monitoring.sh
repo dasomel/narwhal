@@ -44,7 +44,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace monitoring \
     --create-namespace \
-    --version 96.2.1 \
+    --version 96.3.0 \
     --set kubeProxy.enabled=false \
     --set kubeEtcd.enabled=true \
     --set kubeEtcd.service.port=2381 \

@@ -226,8 +226,8 @@
     {
       "component": "Prometheus",
       "section": "Observability",
-      "version": "96.2.1",
-      "chartVersion": "96.2.1"
+      "version": "96.3.0",
+      "chartVersion": "96.3.0"
     },
     {
       "component": "Loki",

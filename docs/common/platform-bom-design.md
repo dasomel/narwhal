@@ -1,0 +1,245 @@
+# Platform BOM design: one pinned version set per release
+
+English | [한국어](platform-bom-design-ko.md)
+
+Status: design proposal (docs only). Nothing here is implemented; no schema, script or generated file changes with this document. Owner decisions of 2026-12-18 are fixed inputs and are marked **[OD1]** to **[OD4]**.
+
+Goal: pin the whole platform version set per release as YAML, with per-component compatibility and security-fix facts, and generate the compatibility matrix from it.
+
+## 1. Problem
+
+Versions and compatibility facts live in five hand-maintained places, plus a sixth that does not exist.
+
+| Source | What it holds | Gap |
+|---|---|---|
+| [`VERSIONS.md`](../../VERSIONS.md) | about 63 component rows (pins, chart versions, digests) | prose table, edited by hand; generation is built on a branch but not on main (P2-1) |
+| `versions/*.yaml` ([version-manifest.md](version-manifest.md)) | authoritative value plus `sinks` | 7 of about 63 components on main (`helm`, `cilium-cli`, `hubble-cli`, `csi-driver-nfs`, `valkey`, `kubernetes`, `platform`); P0 only reads, nothing is generated |
+| [`compatibility-matrix.json`](compatibility-matrix.json) | `supportedRows` (3 components per Kubernetes minor: cilium, csi-driver-nfs, istio), `pinned`, `releaseDates`, `coolingExceptions`, `supportPolicy` | read by `scripts/ops/upgrade-k8s.sh`; covers 3 components only |
+| [`compatibility-matrix.md`](compatibility-matrix.md) and [`-ko.md`](compatibility-matrix-ko.md) | 84 hand-written table rows with upstream support and Narwhal status | free text; two languages kept in sync by hand; observations have no machine-readable home |
+| `scripts/airgap/images.txt`, `image-digests.tsv`, Argo CD templates | image refs and digests | a third and fourth copy of the same pins, checked only by per-file checks |
+| platform release BOM | the full version set of one release | **does not exist**: a release is a git tag, not a pinned set |
+
+Related gaps:
+
+- [`upgrade-waves.json`](upgrade-waves.json) models 21 components; 45 more sit in `NOT_YET_MODELLED`. A matrix generated from modelled components would silently omit them.
+- Security facts (fixed-in versions, advisories, accepted risk) are not stored anywhere. A reviewer cannot tell from the repo whether a pinned version was checked against known advisories, when, or why a vulnerable pin was kept.
+- The cluster's Trivy `VulnerabilityReport` objects are not a substitute: the audit found 24 reports, many for old image versions of a component that has since been upgraded. They describe what once ran, not what the release pins.
+
+## 2. Principles
+
+1. **Three axes, never merged.** A single "compatible" column mixes claims with different owners and different evidence. Each fact carries its axis:
+
+   | Axis | Owner | Required evidence |
+   |---|---|---|
+   | `declared` | upstream | source URL and `asOf` date |
+   | `tested` | Narwhal | evidence reference (trace id or event id) and topology (`single`, `3+3`, fresh install or upgrade) |
+   | `requires` | Narwhal policy | reason (what breaks otherwise); a constraint Narwhal imposes, not an upstream claim |
+
+2. **`live-ok` needs an evidence file.** A `tested` entry with status `live-ok` is refused by the validator unless `evidence` points to an existing file or trace event. Static results use `tested-static` (vocabulary already defined in the matrix status table).
+3. **Untested stays untested.** Absence of a `tested` entry renders as `untested`. An upstream listing never upgrades a cell to tested.
+4. **Facts are data, prose is a field.** **[OD2]** Hand-written observation notes are kept as a `notes:` field per component or row and appended by the generator. Notes live in the manifest, not in free text outside it.
+5. **Immutable releases, mutable head.** **[OD1]** `versions/*.yaml` is the live head and changes freely. A release BOM is written once at release time and never edited.
+6. **Security decisions are explicit.** **[OD3]** Security facts are recorded automatically; the decision to pin or bump after a review is an owner-approved manifest entry, never an automatic action.
+7. **Staged merge into one source.** **[OD4]** The portal keeps reading the generated JSON. The generator emits that JSON from the manifests at the end of P2, so the portal needs no change.
+
+## 3. Data model
+
+### 3.1 Component manifest additions
+
+The existing `versions/<name>.yaml` keeps its keys (`schema`, `name`, `kind`, `version`, `sinks`). New optional keys are added under a schema bump (`narwhal.versions/v2`; the exact bump rule is an open question, section 9). Example for a modelled component, with illustrative values:
+
+```yaml
+schema: narwhal.versions/v2
+name: cilium
+kind: helm-chart
+version: "1.20.5"
+chart: {name: cilium, repo: https://helm.cilium.io, version: "1.20.5"}
+images:
+  - ref: quay.io/cilium/cilium:v{version}
+    digest: sha256:<index digest>
+compat:
+  declared:                      # upstream claims; one entry per Kubernetes minor
+    - k8s: "1.36"
+      status: supported          # supported | tested-upstream | not-listed
+      source: https://docs.cilium.io/en/stable/network/kubernetes/compatibility/
+      asOf: 2026-12-14
+    - k8s: "1.37"
+      status: not-listed
+      source: https://docs.cilium.io/en/stable/network/kubernetes/compatibility/
+      asOf: 2026-12-14
+  tested:                        # Narwhal runs; absent means untested
+    - k8s: "1.36"
+      status: live-ok            # live-ok | tested-static
+      topology: single
+      evidence: .agents/evals/traces/<trace>.json#<event id>
+      on: 2026-12-14
+  requires:                      # Narwhal policy
+    - component: kubernetes
+      range: ">=1.36"
+      reason: <what breaks otherwise>
+security:
+  advisories:
+    - id: GHSA-xxxx-xxxx-xxxx    # or CVE-...
+      fixedIn: "1.20.6"
+      affects: "<1.20.6"
+      checkedAt: 2026-12-18
+      source: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx
+  minSafe: "1.20.6"              # lowest version with no unresolved high/critical advisory
+  decision:                      # owner-approved, see section 5
+    date: 2026-12-18
+    action: pin                  # pin | bump | accept
+    reason: <why>
+    approvedBy: owner
+notes:
+  - date: 2026-12-14
+    text: <hand-written observation; the generator appends it to the matrix row>
+```
+
+Field rules:
+
+| Field | Rule |
+|---|---|
+| `compat.declared[]` | `source` is a URL and `asOf` an ISO date; both required. The generator warns when `asOf` is older than the freshness limit (section 5). |
+| `compat.tested[]` | `evidence` must resolve to a file in the repo (a trace id, event or runbook). `live-ok` without it is a validation error. `topology` is required. |
+| `compat.requires[]` | `reason` required. Enforced by the upgrade gates that already read policy, not by upstream claims. |
+| `security.advisories[]` | `id`, `fixedIn`, `affects`, `checkedAt`, `source` all required. `fixedIn` may be `none` while upstream has no fix. |
+| `security.minSafe` | Derived hint, checked against `advisories`; a manifest `version` below it needs a `decision`. |
+| `security.decision` | `date`, `action`, `reason`, `approvedBy` required. Never written by a script. |
+| `notes[]` | `date` and `text`; appended in order to the generated row. Korean text goes in `text_ko` (optional). |
+
+Only components in `upgrade-waves.json` `components` (21) get `compat` first (section 6, P2-4). The other 45 stay on the current `versions/` shape and `NOT_YET_MODELLED` until they are modelled.
+
+### 3.2 Platform release BOM
+
+One file per release, `releases/vX.Y.Z.yaml`, generated at release time and immutable afterwards **[OD1]**. `versions/platform.yaml` stays the live head and keeps the `release` field.
+
+```yaml
+schema: narwhal.bom/v1
+release: v1.6.0                       # illustrative
+generatedFrom: <git sha of the release commit>
+generatedAt: 2026-12-18
+kubernetes:
+  default: "1.38.0"
+  supportedMinors: ["1.35", "1.36", "1.37", "1.38"]
+  conformance: PR #1088, pending      # reference to the CNCF pin file; see 3.3
+components:
+  - name: cilium
+    version: "1.20.5"
+    chart: {name: cilium, version: "1.20.5"}
+    images:
+      - ref: quay.io/cilium/cilium:v1.20.5
+        digest: sha256:<index digest>
+    compat: {tested: [{k8s: "1.36", status: live-ok, evidence: <ref>}]}
+    security: {minSafe: "1.20.6", decision: {date: 2026-12-18, action: pin}}
+  # ... one entry per component
+upgradeFrom:                          # supported upgrade edges into this release
+  - from: v1.5.0
+    verified: <evidence ref or "untested">
+```
+
+Rules:
+
+- The BOM is a flattened, resolved copy: versions, digests, and the `compat`/`security` facts as they stood at release time. It does not reference the head manifests, so later edits to `versions/` cannot change it.
+- A check refuses any commit that modifies an existing `releases/*.yaml` (the file may only be added).
+- `upgradeFrom` records the edges Narwhal verified; an unverified edge is written as `untested`, not omitted.
+- Image digests are index digests, consistent with `image-digests.tsv` pins.
+
+### 3.3 Relation to `versions/kubernetes.yaml` and the CNCF pin file
+
+- `versions/kubernetes.yaml` already holds the per-minor patch and kubeadm image digests; the BOM copies `kubernetes.default` and `supportedMinors` from `versions/platform.yaml` and does not restate patches.
+- The CNCF conformance pin file is **PR #1088, pending** (not on main). Once merged it is a **derived artifact**: it is generated from the BOM (default minor, patch, runner image digest) and not edited by hand. Until then the BOM carries a textual reference only. Whether the pin file is derived or becomes a BOM section is open (section 9).
+- `kubernetes.supportedMinors` in the BOM is the join key for the matrix: one matrix column per supported minor.
+
+## 4. Generated outputs and drift gates
+
+Everything below is generated from `versions/*.yaml` (head) or `releases/*.yaml` (history). Hand edits to a generated region fail a check.
+
+| Output | Generated from | Consumer | Gate |
+|---|---|---|---|
+| `VERSIONS.md` tables | `versions/*.yaml` | humans, `check-version-consistency.sh` | R489 gen check (P2-1, pending PR) |
+| `compatibility-matrix.md` and `-ko.md` | `compat`, `notes`, `security` of each component | humans | gen check, same style as R489 (P2-4) |
+| `compatibility-matrix.json` | `compat.requires`/`declared` ranges, `platform.yaml` | `scripts/ops/upgrade-k8s.sh` | gen check plus the existing matrix and pin checks |
+| `scripts/airgap/images.txt`, `image-digests.tsv` | `images[]` of every manifest | air-gap bundle scripts | gen check (P2-3); byte-sorted body since P2-0b |
+| portal `oss-versions` JSON | manifests | portal (unchanged) **[OD4]** | `portal/scripts/gen-oss-versions.mjs --check` stays; generator replaces its input (P2-5) |
+| SBOM / VEX (optional) | `security.advisories`, `decision` | scanners, auditors | OpenVEX or CycloneDX VEX validity; optional (P2-5) |
+
+Checks that keep the data honest:
+
+| Check | State | Role |
+|---|---|---|
+| R488 | on main | each manifest `sinks` still carry the authoritative value; no leftover old pin ([version-manifest.md](version-manifest.md)) |
+| R489 | pending PR (P2-1 branch) | VERSIONS.md regions equal the generator output; `manifest.py resolve` regenerates after a merge conflict |
+| R492 | planned in [version-manifest.md](version-manifest.md) | a further generator check named there; scope to be confirmed when it lands |
+| R497 | pending PR | VERSIONS.md coverage check (scope per that PR) |
+| new, proposed | this design | schema validation of `compat`/`security`; `live-ok` requires evidence; releases immutable; advisory freshness warning |
+
+Generator rules:
+
+- Output is deterministic (sorted keys, `LC_ALL=C` ordering), so a no-op run produces no diff.
+- Generated regions are fenced by markers; everything outside them stays hand-written.
+- Notes are appended after the generated cells of their row, in `date` order.
+
+## 5. Security workflow
+
+```text
+scan -> record facts -> owner decision -> gate -> freshness
+```
+
+1. **Scan the pinned artifact, not the cluster.** Run Trivy against each pinned image digest from the BOM (`image@sha256:...`), and query osv.dev and GitHub Security Advisories for the upstream package and chart. Scanning by digest makes the result reproducible and tied to the release.
+   - Cluster `VulnerabilityReport` objects are **not acceptable evidence**: the 24 reports found are stale and many describe old image versions.
+2. **Record facts.** A script (not an agent's judgement) writes `security.advisories[]` with `id`, `fixedIn`, `affects`, `checkedAt`, `source`, and recomputes `minSafe`. Recording a fact never changes a pin.
+3. **Owner decision.** **[OD3]** For any advisory affecting the pinned version, the owner decides `pin`, `bump` or `accept` and the decision is committed as `security.decision` with `date` and `reason`. A bump is then an ordinary upgrade (narwhal-version-upgrade skill); `accept` keeps the vulnerable version and states why. No automation bumps or accepts.
+4. **Release gate.** Generating a BOM fails when a component has an advisory with severity critical or high, `fixedIn` is a version that exists, the pinned version is below it, and no `security.decision` newer than that advisory's `checkedAt` is recorded. Medium and low warn only. Whether `accept` for an unfixed advisory needs an expiry date is open (section 9).
+5. **Freshness.** `checkedAt` and `compat.declared[].asOf` older than the limit emit a warning (the matrix policy already warns at 90 days for `supportPolicy.checkedAt`; the same limit is the proposed default). A release BOM generated with stale facts records the oldest `checkedAt` in its header so the age is visible.
+
+## 6. Phased plan
+
+Each phase is its own PR with the usual static checks and a trace; none contacts a cluster except where stated.
+
+| Phase | What changes | How verified | Rollback |
+|---|---|---|---|
+| **P2-1** VERSIONS.md generation | `VERSIONS.md` rows imported as manifests and the file generated (**built on the P2-1 branch, no-op proven**; not yet on main) | no-op generation produces zero diff; R489 and its mutation check; full `make test` after a re-merge with main | revert the PR; `VERSIONS.md` is plain text again |
+| **P2-3** images and digests | `images.txt` and `image-digests.tsv` generated from `images[]` | generated output byte-equals the current files; R114, R116 and R461 and the air-gap unit tests pass | revert; the files are committed, so the air-gap bundle is unaffected |
+| **P2-4** compat schema and matrix | schema v2 (`compat`, `security`, `notes`); the matrix md, ko and json generated, starting with the Kubernetes minors x the 21 modelled components; the existing 84 rows are imported into `notes` and `compat.declared` | generated JSON byte-equals current for `upgrade-k8s.sh` inputs; the matrix status-table checks pass; mutation tests for `live-ok` without evidence | revert; matrix files are committed and `upgrade-k8s.sh` reads the same JSON |
+| **P2-5** BOM and audit | BOM generator at release (`releases/vX.Y.Z.yaml`); live cluster audit script (running images vs BOM, read-only); portal JSON generated from manifests; optional VEX output | BOM of the current release compared with `VERSIONS.md`; audit run on the local cluster reports drift as findings only; `gen-oss-versions.mjs --check` unchanged | revert generator PR; released BOM files stay as history; the portal keeps its committed JSON |
+
+P2-2 is not defined in this design. The audit script (P2-5) is the only step that needs a cluster, and only for read access.
+
+## 7. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Schema bloat across about 63 components | model only the 21 `upgrade-waves.json` components first; other components keep the v1 shape; fields are optional |
+| Declared facts go stale | `asOf` and `checkedAt` warnings; periodic audit; the matrix shows the age next to each declared cell |
+| Manifest drifts from the live cluster | P2-5 audit compares running images with the BOM; drift is a finding, not an automatic fix |
+| Generated-file merge conflicts between parallel PRs | `python3 scripts/versions/manifest.py resolve` regenerates fenced regions and refuses hand-merge cases; generated files are never merged by hand |
+| Evidence honesty (a `live-ok` claim without a run) | `live-ok` requires an existing evidence file; the validator has a mutation test; independent review checks the cited event |
+| Security decision recorded without owner approval | `security.decision.approvedBy` is required and changes to it appear in `versions/**`, which is a high-risk path in `.agents/evals/risk-policy.json` and needs a trace |
+| Notes lose context when moved into the manifest | the import keeps each note with its original date; the Korean twin is a `text_ko` field |
+| Immutable BOM contains a wrong fact | corrections are a new release BOM or an erratum file next to it, never an edit (form is open, section 9) |
+
+## 8. Prior art
+
+| Project | Idea reused |
+|---|---|
+| Kubernetes `build/dependencies.yaml` | one file lists each dependency with version and the files that must carry it; Narwhal `sinks` follow the same model |
+| Talos | a release pins a coherent component set; compatibility is stated per release |
+| OpenShift release payload | an immutable payload lists every component image by digest; upgrade edges are explicit graph data (`upgradeFrom`) |
+| VMware Tanzu BOM | a per-release BOM file with component versions and image refs |
+| Helmfile lock (`helmfile.lock`) | resolved chart versions and digests committed beside the intent |
+| OpenVEX, CycloneDX VEX | machine-readable "affected / not affected / fixed" statements per product; target format for the optional VEX output |
+
+These are references for the shape of the design; their behaviour was not re-verified for this document.
+
+## 9. Open questions for the owner
+
+These are not decided. No answer is assumed above.
+
+1. Schema versioning: bump all manifests to `narwhal.versions/v2` at once, or accept v1 and v2 side by side until each component is modelled?
+2. Release BOM location and naming: `releases/vX.Y.Z.yaml` at the repo root is given; are portal tags (`portal/vX.Y.Z`) excluded from BOMs or pinned as a component?
+3. Who generates and commits the BOM at release time (release script, CI job, or a manual step), and does the release workflow need a status check for it?
+4. Should the CNCF conformance pin file (PR #1088, pending) be derived from the BOM or become a section of it?
+5. Does `security.decision` with `action: accept` need an expiry date, and what severity threshold blocks a release (this document proposes critical and high with an available fix)?
+6. Freshness limit for `asOf` and `checkedAt`: keep 90 days, or set per axis?
+7. Correction path for an immutable BOM that contains a wrong fact: new patch release, or an erratum file?
+8. Should VEX output (OpenVEX or CycloneDX VEX) be produced at all, and if so which format?

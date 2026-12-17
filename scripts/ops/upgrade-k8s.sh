@@ -8,6 +8,8 @@
 #   Escape hatch: follow docs/common/k8s-upgrade.md manual steps or run with --local per node.
 # D-K8SUP-ONE-MINOR: enforced in lib/k8s-upgrade.py (same-minor patch or exact +1 minor only).
 # D-K8SUP-COOLING: 7-day release cooling window (--release-date YYYY-MM-DD or matrix; --skip-cooling).
+# D-K8SUP-COOLING-OWNER: compatibility-matrix.json coolingExceptions lets ONE exact version through the window with a
+#   loud warning (owner decision: no cooling for OSS upgrades); any other fresh version still fails closed.
 # D-K8SUP-IMAGES: read-only image check in preflight; kubeadm config images pull before upgrade apply.
 # D-K8SUP-REPORT: publishes ConfigMap narwhal-k8s-upgrade-report in kube-system (label
 #   narwhal.io/upgrade-report=kubernetes, key report.json, schemaVersion "1", <= 512 KiB) via
@@ -289,6 +291,9 @@ run_preflight() {
   # 4. 7-day release cooling window (D-K8SUP-COOLING)
   run_helper cooling "$TARGET" "$RELEASE_DATE" "$COMPAT_MATRIX_PATH" "$SKIP_COOLING" "$SKIP_COOLING_REASON" || true
   add_gate cooling_window "$GATE_RES" "$GATE_REASON"
+  if [[ "$GATE_RES" == "PASS" && "$GATE_REASON" == "COOLING EXCEPTION"* ]]; then
+    printf 'WARNING: %s\n' "$GATE_REASON" >&2
+  fi
   [[ "$GATE_RES" == "PASS" || "$GATE_RES" == "SKIP" ]] || fail_count=$((fail_count + 1))
 
   # 5. Deprecated APIs (D-K8SUP-DEPRECATED)

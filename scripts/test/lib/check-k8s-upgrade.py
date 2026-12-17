@@ -338,13 +338,16 @@ def check_static(texts: dict[str, str]) -> list[str]:
     if "scripts/ops/upgrade-k8s.sh" not in orch or "k8s-upgrade.md" not in orch:
         errs.append(f"{DOC_ORCH}: missing Wave 0 pointer to scripts/ops/upgrade-k8s.sh and k8s-upgrade.md")
 
-    # Prepared 1.35 -> 1.36 target (static readiness): matrix row, kubeadm image rows, per-minor APT path.
-    if '"1.36": {' not in texts[MATRIX].split('"supportPolicy"')[0]:
-        errs.append(f"{MATRIX}: supportedRows has no 1.36 row (upgrade-k8s.sh would refuse v1.36.x)")
-    img_rows = {ln.split("\t")[1].rsplit("/", 1)[-1].split(":")[0] for ln in texts[KUBEADM_IMAGES].splitlines() if ln.startswith("1.36\t")}
-    for need in ("pause", "etcd", "coredns"):
-        if need not in img_rows:
-            errs.append(f"{KUBEADM_IMAGES}: no 1.36 {need} row (image_availability gate would fail for v1.36.x)")
+    # Upgrade targets 1.35 -> 1.36 (live-upgraded 2026-12-14), 1.36 -> 1.37 (intermediate hop) and 1.37 -> 1.38
+    # (static default since 2026-12-17): matrix row, kubeadm image rows, per-minor APT path.
+    rows_text = texts[MATRIX].split('"supportPolicy"')[0]
+    for minor in ("1.36", "1.37", "1.38"):
+        if f'"{minor}": {{' not in rows_text:
+            errs.append(f"{MATRIX}: supportedRows has no {minor} row (upgrade-k8s.sh would refuse v{minor}.x)")
+        img_rows = {ln.split("\t")[1].rsplit("/", 1)[-1].split(":")[0] for ln in texts[KUBEADM_IMAGES].splitlines() if ln.startswith(f"{minor}\t")}
+        for need in ("pause", "etcd", "coredns"):
+            if need not in img_rows:
+                errs.append(f"{KUBEADM_IMAGES}: no {minor} {need} row (image_availability gate would fail for v{minor}.x)")
     if "core:/stable:/v${target_minor}/deb/Release.key" not in node:
         errs.append(f"{NODE}: APT repo path is not derived from the target minor")
 
@@ -367,6 +370,9 @@ def check_pure_logic(mod=None) -> list[str]:
         ("v1.35.7", "v1.35.8", "PASS"),
         ("v1.35.7", "v1.36.0", "PASS"),
         ("v1.35.7", "v1.37.0", "FAIL"),
+        ("v1.36.8", "v1.37.4", "PASS"),
+        ("v1.37.4", "v1.38.0", "PASS"),
+        ("v1.36.8", "v1.38.0", "FAIL"),
         ("v1.35.7", "v1.35.6", "FAIL"),
         ("v1.35.7", "v1.35.7", "FAIL"),
         ("v1.35.7", "v2.0.0", "FAIL"),
@@ -381,8 +387,24 @@ def check_pure_logic(mod=None) -> list[str]:
         errs.append("compat_matrix should PASS v1.35.8 against repo matrix")
     if mod.check_compat_matrix(ROOT / MATRIX, "v1.36.8")["result"] != "PASS":
         errs.append("compat_matrix should PASS v1.36.8 against repo matrix")
-    if mod.check_compat_matrix(ROOT / MATRIX, "v1.37.0")["result"] != "FAIL":
-        errs.append("compat_matrix should FAIL v1.37.0 (not in supportedRows)")
+    for ok_target in ("v1.37.4", "v1.38.0"):
+        if mod.check_compat_matrix(ROOT / MATRIX, ok_target)["result"] != "PASS":
+            errs.append(f"compat_matrix should PASS {ok_target} against repo matrix")
+    if mod.check_compat_matrix(ROOT / MATRIX, "v1.39.0")["result"] != "FAIL":
+        errs.append("compat_matrix should FAIL v1.39.0 (not in supportedRows)")
+    # D-K8SUP-COOLING-OWNER against the real matrix: only the exact v1.38.0 passes while fresh (2026-12-17, 1 day old).
+    fresh_day = date(2026, 12, 17)
+    # Deleting the entry once v1.38.0 has matured is the documented escape hatch: then the same fresh date must fail closed.
+    exc_real = mod.check_cooling("v1.38.0", "", ROOT / MATRIX, False, "", today=fresh_day)
+    if "v1.38.0" in (json.loads((ROOT / MATRIX).read_text(encoding="utf-8")).get("coolingExceptions") or {}):
+        if exc_real["result"] != "PASS" or "COOLING EXCEPTION" not in exc_real["reason"] or "D-K8SUP-COOLING-OWNER" not in exc_real["reason"]:
+            errs.append(f"cooling must PASS v1.38.0 through the real coolingExceptions entry with a loud reason: {exc_real}")
+    elif exc_real["result"] != "FAIL":
+        errs.append(f"cooling must fail closed for fresh v1.38.0 without a coolingExceptions entry: {exc_real}")
+    if mod.check_cooling("v1.38.1", "2026-12-16", ROOT / MATRIX, False, "", today=fresh_day)["result"] != "FAIL":
+        errs.append("cooling must still FAIL a different fresh version (v1.38.1) against the real matrix")
+    if mod.check_cooling("v1.37.4", "", ROOT / MATRIX, False, "", today=fresh_day)["result"] != "PASS":
+        errs.append("cooling must PASS v1.37.4 from the real releaseDates (8 days old)")
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td)
@@ -482,6 +504,38 @@ def check_pure_logic(mod=None) -> list[str]:
         )
         if mod.check_cooling("v1.35.8", "", m_dates, False, "", today=today)["result"] != "PASS":
             errs.append("cooling should read releaseDates from matrix when present")
+
+        # D-K8SUP-COOLING-OWNER: per-exact-version exception; exact version passes with a reason, everything else fails closed.
+        fresh = date(2026, 12, 17)
+        reason = "owner decision: no cooling window for OSS upgrades"
+        dates = {"v1.38.0": "2026-12-16", "v1.38.1": "2026-12-16"}
+        def exc_matrix(name, exceptions):
+            path = p / name
+            path.write_text(json.dumps({"schemaVersion": 2, "supportedRows": {}, "pinned": {}, "releaseDates": dates, "coolingExceptions": exceptions}), encoding="utf-8")
+            return path
+        m_exc = exc_matrix("matrix-exc.json", {"v1.38.0": {"decidedOn": "2026-12-17", "reason": reason}})
+        c_exc = mod.check_cooling("v1.38.0", "", m_exc, False, "", today=fresh)
+        if c_exc["result"] != "PASS" or "COOLING EXCEPTION" not in c_exc["reason"] or reason not in c_exc["reason"]:
+            errs.append(f"cooling exception: exact version must PASS and log the reason: {c_exc}")
+        if mod.check_cooling("v1.38.1", "", m_exc, False, "", today=fresh)["result"] != "FAIL":
+            errs.append("cooling exception must not cover another fresh version")
+        if mod.check_cooling("v1.38.2", "2026-12-16", m_exc, False, "", today=fresh)["result"] != "FAIL":
+            errs.append("cooling exception must not cover an unlisted patch")
+        if mod.check_cooling("v1.38.2", "", m_exc, False, "", today=fresh)["result"] != "FAIL":
+            errs.append("cooling exception must not cover an unknown release date")
+        for bad_name, bad_exc in (
+            ("empty-reason", {"v1.38.0": {"decidedOn": "2026-12-17", "reason": "  "}}),
+            ("missing-reason", {"v1.38.0": {"decidedOn": "2026-12-17"}}),
+            ("missing-decided", {"v1.38.0": {"reason": reason}}),
+            ("non-object", {"v1.38.0": reason}),
+            ("minor-key", {"v1.38": {"decidedOn": "2026-12-17", "reason": reason}}),
+            ("wildcard-key", {"v1.38.*": {"decidedOn": "2026-12-17", "reason": reason}}),
+            ("unprefixed-key", {"1.38.0": {"decidedOn": "2026-12-17", "reason": reason}}),
+        ):
+            if mod.check_cooling("v1.38.0", "", exc_matrix(f"matrix-{bad_name}.json", bad_exc), False, "", today=fresh)["result"] != "FAIL":
+                errs.append(f"cooling exception {bad_name} must fail closed")
+        if mod.check_cooling("v1.38.0", "", m_exc, False, "", today=date(2026, 12, 24))["result"] != "PASS":
+            errs.append("cooling exception: a matured version must PASS through the normal window")
 
         # Out-of-range pinned component -> FAIL
         m_bad = p / "matrix-bad.json"
@@ -680,6 +734,9 @@ BEHAVIOR_MUTATIONS = [
     ("kubelet_skew allows missing CLI nodes", HELPER, "if missing_from_cli:\n        problems.append", "if False:\n        problems.append"),
     ("cooling accepts unknown date", HELPER, 'if not raw_date:\n        return {\n            "result": "FAIL",', 'if not raw_date:\n        return {\n            "result": "PASS",'),
     ("cooling threshold weakened", HELPER, "COOLING_DAYS = 7", "COOLING_DAYS = 1"),
+    ("cooling exception ignored", HELPER, "if exc is not None:", "if False:"),
+    ("cooling exception accepts empty reason", HELPER, "if not exc_reason or not decided_on:", "if False:"),
+    ("cooling exception matches by prefix", HELPER, "exc = exceptions.get(target) if isinstance(exceptions, dict) else None", "exc = next((v for k, v in exceptions.items() if target.startswith(k)), None) if isinstance(exceptions, dict) else None"),
     ("deprecated_apis skips metric check", HELPER, "if rem is not None and rem <= tgt_mm:", "if False:"),
     ("oidc_config accepts missing oidc key", HELPER, "if set(oidc_keys) != set(OIDC_ALL_KEYS):", "if False:"),
     ("oidc_config accepts removed v1beta3 on v1.37+", HELPER, "and tgt_ver >= (1, 37, 0)", "and False"),
@@ -773,6 +830,10 @@ STATIC_MUTATIONS = [
     ("R471b registration removed", REG, "check R471b ", "# check R471b "),
     ("1.36 matrix row removed", MATRIX, '    "1.36": {\n      "cilium"', '    "1.35x": {\n      "cilium"'),
     ("1.36 kubeadm etcd row removed", KUBEADM_IMAGES, "1.36\tregistry.k8s.io/etcd:", "1.35\tregistry.k8s.io/etcd:"),
+    ("1.37 matrix row removed", MATRIX, '    "1.37": {\n      "cilium"', '    "1.35y": {\n      "cilium"'),
+    ("1.37 kubeadm etcd row removed", KUBEADM_IMAGES, "1.37\tregistry.k8s.io/etcd:", "1.35\tregistry.k8s.io/etcd:"),
+    ("1.38 matrix row removed", MATRIX, '    "1.38": {\n      "cilium"', '    "1.35z": {\n      "cilium"'),
+    ("1.38 kubeadm etcd row removed", KUBEADM_IMAGES, "1.38\tregistry.k8s.io/etcd:", "1.35\tregistry.k8s.io/etcd:"),
     ("APT path no longer per target minor", NODE, "core:/stable:/v${target_minor}/deb/Release.key", "core:/stable:/v1.35/deb/Release.key"),
 ]
 

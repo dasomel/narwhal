@@ -20,6 +20,7 @@ DATA = Path("docs/common/compatibility-matrix.json")
 PIN_CHECK = Path("scripts/test/lib/check-compatibility-pins.py")
 COMPONENTS = ("cilium", "csi-driver-nfs", "istio")
 VERSION = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
+SEMVER = re.compile(r"^v\d+\.\d+\.\d+$")
 POLICY_COMPONENTS = ("kubernetes", *COMPONENTS)
 STATUSES = ("supported", "maintenance", "deprecated", "unsupported", "unknown")
 LIVE = ("supported", "maintenance", "deprecated")
@@ -68,8 +69,10 @@ def parse_markdown(text):
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) != {"schemaVersion", "supportedRows", "pinned", "supportPolicy"}:
-        raise ValueError("top-level keys must be schemaVersion, supportedRows, pinned, supportPolicy")
+    required_keys = {"schemaVersion", "supportedRows", "pinned", "supportPolicy"}
+    optional_keys = {"releaseDates", "coolingExceptions"}
+    if not isinstance(data, dict) or not required_keys <= set(data) or set(data) - required_keys - optional_keys:
+        raise ValueError("top-level keys must be schemaVersion, supportedRows, pinned, supportPolicy (+ optional releaseDates, coolingExceptions)")
     if data["schemaVersion"] != 2:
         raise ValueError("schemaVersion must be 2")
     rows = data["supportedRows"]
@@ -92,7 +95,32 @@ def validate(data):
     if any(not isinstance(value, str) or not VERSION.fullmatch(value) for value in pinned.values()):
         raise ValueError("pinned versions must be numeric version strings")
     validate_policy(data["supportPolicy"])
+    validate_cooling(data)
     return len(rows)
+
+
+def validate_cooling(data):
+    """releaseDates / coolingExceptions feed scripts/ops/upgrade-k8s.sh (D-K8SUP-COOLING-OWNER): exact keys only."""
+    dates = data.get("releaseDates", {})
+    if not isinstance(dates, dict):
+        raise ValueError("releaseDates must be an object")
+    for key, value in dates.items():
+        if not SEMVER.fullmatch(key):
+            raise ValueError(f"releaseDates key {key!r} must be an exact vX.Y.Z")
+        parse_date(value, f"releaseDates.{key}")
+    exceptions = data.get("coolingExceptions", {})
+    if not isinstance(exceptions, dict):
+        raise ValueError("coolingExceptions must be an object")
+    for key, entry in exceptions.items():
+        if not SEMVER.fullmatch(key):
+            raise ValueError(f"coolingExceptions key {key!r} must be an exact vX.Y.Z (no minor, range or wildcard)")
+        if not isinstance(entry, dict) or set(entry) != {"decidedOn", "reason"}:
+            raise ValueError(f"coolingExceptions.{key}: keys must be decidedOn, reason")
+        parse_date(entry["decidedOn"], f"coolingExceptions.{key}.decidedOn")
+        if not isinstance(entry["reason"], str) or not entry["reason"].strip():
+            raise ValueError(f"coolingExceptions.{key}: reason must be a non-empty string")
+        if key not in dates:
+            raise ValueError(f"coolingExceptions.{key}: needs a releaseDates entry for the same exact version")
 
 
 def parse_date(value, label):
@@ -332,7 +360,21 @@ def mutation_verify():
     outside_pins = {**pins, "istio": "1.33.1"}
     outside_data = json.loads(data_text)
     outside_data["pinned"]["istio"] = "1.33.1"
+    def cooling_mutation(change):
+        changed = json.loads(data_text)
+        change(changed)
+        if changed == json.loads(data_text):
+            raise ValueError("cooling mutation changed nothing")
+        return json.dumps(changed), markdown, pins
+
     mutations = [
+        ("coolingExceptions empty reason", *cooling_mutation(lambda d: d["coolingExceptions"]["v1.38.0"].update(reason="  "))),
+        ("coolingExceptions minor key", *cooling_mutation(lambda d: d["coolingExceptions"].update({"v1.38": d["coolingExceptions"].pop("v1.38.0")}))),
+        ("coolingExceptions wildcard key", *cooling_mutation(lambda d: d["coolingExceptions"].update({"v1.38.*": d["coolingExceptions"].pop("v1.38.0")}))),
+        ("coolingExceptions without releaseDates", *cooling_mutation(lambda d: d["releaseDates"].pop("v1.38.0"))),
+        ("coolingExceptions bad decidedOn", *cooling_mutation(lambda d: d["coolingExceptions"]["v1.38.0"].update(decidedOn="soon"))),
+        ("coolingExceptions extra key", *cooling_mutation(lambda d: d["coolingExceptions"]["v1.38.0"].update(until="2027-01-01"))),
+        ("unknown top-level key", *cooling_mutation(lambda d: d.update(cooling={}))),
         ("JSON cell", data_text.replace('"min": "1.19"', '"min": "1.18"', 1), markdown, pins),
         ("Markdown cell", data_text, markdown.replace("`v1.19+`", "`v1.18+`", 1), pins),
         ("pin outside row", json.dumps(outside_data), markdown, outside_pins),
@@ -395,7 +437,7 @@ def mutation_verify():
         ("supportedRows Cilium minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "cilium", "releases", "1.17"))),
         ("supportedRows csi minor absent from policy", *policy_mutation(lambda p: drop(p, "components", "csi-driver-nfs", "releases", "4.11"))),
         ("EOL/EOS table status", data_text, markdown.replace("| `supported` | 2027-02-28 |", "| `maintenance` | 2027-02-28 |", 1), pins),
-        ("EOL/EOS table date", data_text, markdown.replace("2026-12-16", "2026-12-17", 1), pins),
+        ("EOL/EOS table date", data_text, markdown.replace("| 2026-12-16 | `upgrade-to:1.32` |", "| 2026-12-17 | `upgrade-to:1.32` |", 1), pins),
     ]
     whole = json.loads(data_text)
     del whole["supportPolicy"]
@@ -422,6 +464,13 @@ def mutation_verify():
         "supportedRows Cilium minor absent from policy": "supportedRows cilium 1.17 has no supportPolicy entry",
         "supportedRows csi minor absent from policy": "supportedRows csi-driver-nfs 4.11 has no supportPolicy entry",
         "supportPolicy removed": "top-level keys",
+        "coolingExceptions empty reason": "reason must be a non-empty string",
+        "coolingExceptions minor key": "must be an exact vX.Y.Z",
+        "coolingExceptions wildcard key": "must be an exact vX.Y.Z",
+        "coolingExceptions without releaseDates": "needs a releaseDates entry",
+        "coolingExceptions bad decidedOn": "invalid ISO date",
+        "coolingExceptions extra key": "keys must be decidedOn, reason",
+        "unknown top-level key": "top-level keys",
         "EOL/EOS table status": "differs from Markdown EOL/EOS table",
         "EOL/EOS table date": "differs from Markdown EOL/EOS table",
     }
@@ -445,9 +494,12 @@ def mutation_verify():
     if stale_markdown == markdown or json.dumps(stale) == data_text:
         raise ValueError("stale checkedAt mutation changed nothing")
     # The Istio EOL warnings need a pinned minor that still has an EOL date: replay the pre-upgrade 1.30.1 pin
-    # (the real pin 1.32 has eol null) so the proximity windows below keep a live subject.
-    legacy_pins = {**pins, "istio": "1.30.1"}
+    # (the real pin 1.32 has eol null) so the proximity windows below keep a live subject. The replay also pins
+    # Kubernetes 1.36.8: the 1.37/1.38 rows (default since 2026-12-17) start Istio at 1.32, so a 1.30 pin would fail
+    # its row instead of reaching the warning under test.
+    legacy_pins = {**pins, "kubernetes": "1.36.8", "istio": "1.30.1"}
     legacy = json.loads(data_text)
+    legacy["pinned"]["kubernetes"] = "1.36.8"
     legacy["pinned"]["istio"] = "1.30.1"
     legacy_text = json.dumps(legacy)
     # Row max 1.31 with a 1.30 pin recommending upgrade-to:1.32: outside the row range.

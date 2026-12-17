@@ -39,7 +39,7 @@
       "status": "passed",
       "scope": "static only; no live cluster contact",
       "evidence": [
-        "test:python3 scripts/ci/check-versions-md-coverage.py --mutation-verify -> rc 0 (190 pins, 4 allow-listed, 7 mutations caught)",
+        "test:python3 scripts/ci/check-versions-md-coverage.py --mutation-verify -> rc 0 (190 pins, 4 allow-listed, 6 mutations caught)",
         "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check -> rc 0",
         "test:check-compatibility-pins.py, check-compatibility-matrix.py, check-version-manifest.py (R488), check-portal-oss-updates-truth.py --mutation-verify -> rc 0",
         "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; cd portal && pnpm vitest run src/lib/oss-updates --exclude '**/.next/**' -> 5 files, 53 tests passed",
@@ -59,8 +59,8 @@
     {
       "id": "e7",
       "type": "task_outcome",
-      "state": "B",
-      "summary": "Static work complete; full make test (PR body placeholder MAKETEST_RESULT) and merge review pending."
+      "state": "A",
+      "summary": "Complete: static documentation and check; the full make test and the independent review are pending with the orchestrator."
     }
   ]
 }

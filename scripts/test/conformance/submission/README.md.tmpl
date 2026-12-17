@@ -1,0 +1,44 @@
+# Narwhal - Certified Kubernetes conformance @K8S_VERSION@
+
+Results of the CNCF Certified Kubernetes (Software Conformance) run for Narwhal
+(https://github.com/dasomel/narwhal) on Kubernetes @K8S_VERSION@.
+
+## Pinned versions
+
+| Item | Value |
+|------|-------|
+| Kubernetes | @K8S_VERSION@ |
+| Sonobuoy | @SONOBUOY_VERSION@ (`--mode=@RUN_MODE@`) |
+| Conformance image | `@CONFORMANCE_IMAGE@` |
+| [Conformance] tests at this tag | @CONFORMANCE_TEST_COUNT@ |
+| Narwhal commit | @NARWHAL_GIT_SHA@ |
+
+All pins live in `scripts/test/conformance/pinned-versions.env` in the Narwhal repository.
+
+## Reproduce
+
+Prerequisites: a macOS or Linux workstation with Vagrant, a supported hypervisor and `kubectl`.
+The certified configuration is the base cluster (Phase 1: kubeadm, Cilium and the base addons), not the
+full Narwhal platform (see "Deviations").
+
+```bash
+git clone https://github.com/dasomel/narwhal && cd narwhal
+git checkout @NARWHAL_GIT_SHA@
+# Phase 1 only: bring up the nodes with `vagrant up` (kubeadm + Cilium + base addons) and stop there.
+# Do NOT run scripts/up.sh Phase 2: it installs Kyverno and the platform layer.
+export CONFORMANCE_CONTEXT=<kube-context>
+scripts/test/conformance/run-conformance.sh install
+scripts/test/conformance/run-conformance.sh preflight   # server version must equal @K8S_VERSION@
+scripts/test/conformance/run-conformance.sh run         # sonobuoy run --mode=@RUN_MODE@ (hours)
+scripts/test/conformance/run-conformance.sh retrieve
+scripts/test/conformance/run-conformance.sh submission --tarball <retrieved tarball>
+```
+
+The run uses no focus or skip overrides: `E2E_FOCUS=\[Conformance\]` with an empty `E2E_SKIP`.
+
+## Deviations
+
+- Narwhal's full platform enforces Kyverno policies (hostPort, hostNetwork and privileged restrictions)
+  that block 3 conformance tests, so the certified configuration is the base cluster without the platform
+  layer. The platform layer is not part of this submission.
+- No conformance test was modified, skipped or re-labelled.

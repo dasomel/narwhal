@@ -1,15 +1,19 @@
-# CNCF Conformance rehearsal (Sonobuoy)
+# CNCF Conformance runner (Sonobuoy)
 
-Rehearsal runner for the CNCF Certified Kubernetes conformance suite (issue #453).
-Sonobuoy is pinned to **v0.57.5** and cached under
-`${XDG_CACHE_HOME:-~/.cache}/narwhal/sonobuoy/v0.57.5` after a SHA256 check.
+Runner for the CNCF Certified Kubernetes conformance suite (issue #453): rehearsals plus a pinned
+submission run. Every version (Kubernetes, Sonobuoy and its per-arch SHA256, conformance image digest,
+test count, submission dir, run mode) is in `pinned-versions.env`, kept consistent with the install
+default by R496; see `docs/common/cncf-conformance-pin.md`. Sonobuoy is cached under
+`${XDG_CACHE_HOME:-~/.cache}/narwhal/sonobuoy/<SONOBUOY_VERSION>` after a check against the pinned SHA256.
 
 ```bash
 export CONFORMANCE_CONTEXT=<kube-context>   # must equal `kubectl config current-context`
 scripts/test/conformance/run-conformance.sh install
 scripts/test/conformance/run-conformance.sh preflight
 scripts/test/conformance/run-conformance.sh dry-run        # E2E_DRYRUN=true, lists tests only
-scripts/test/conformance/run-conformance.sh run            # full certified-conformance (hours)
+scripts/test/conformance/run-conformance.sh rehearse       # full e2e-plugin-only run, any server version (hours)
+scripts/test/conformance/run-conformance.sh run            # SUBMISSION run, see below (hours)
+scripts/test/conformance/run-conformance.sh submission --tarball <file>   # assemble + verify, submits nothing
 scripts/test/conformance/run-conformance.sh retrieve       # CONFORMANCE_RUN_DIR=<dir> to reuse a run dir
 scripts/test/conformance/run-conformance.sh delete
 ```
@@ -23,9 +27,21 @@ warns loudly on a non-clean cluster, and lists Kyverno Enforce policies. `run` o
 needs `--allow-disruptive`: certified-conformance includes `[Serial]`/`[Disruptive]` tests
 (e.g. `NoExecuteTaintManager`) that taint nodes and can evict workloads.
 
+## Submission run (`run`) and `submission`
+
+`run` refuses unless the live server version equals `K8S_VERSION` exactly and no Kyverno CRDs exist, then
+runs `sonobuoy run --mode=certified-conformance --kube-conformance-image <pinned digest>` with the default
+plugins (`e2e` + `systemd-logs`). Use a clean Phase-1-only cluster (kubeadm + Cilium + base addons,
+`NARWHAL_TOPOLOGY=single` or `ha`), not the full platform: Kyverno blocks the hostPort/hostNetwork/privileged
+pods the suite creates. `submission --tarball <file>` writes `<results>/submission/<SUBMISSION_DIR>/` from
+the retrieved tarball plus `submission/README.md.tmpl` and `PRODUCT.yaml.tmpl`, then runs
+`verify-submission.py` (no skipped or failed `[Conformance]` test, exactly `CONFORMANCE_TEST_COUNT`
+executed, success summary at the end of `e2e.log`, no empty required PRODUCT.yaml field). It fails until the
+owner fills `version` and `contact_email_address`; it never pushes or opens a PR.
+
 ## What this is and is not
 
-- It is a rehearsal: it finds failures and environment gaps early. It is **not** certification evidence.
+- `dry-run` and `rehearse` are rehearsals: they find failures and environment gaps early and are **not** certification evidence.
 - The run uses no custom focus/skip (certification needs `E2E_FOCUS=\[Conformance\]` and an empty `E2E_SKIP`).
-- A real submission needs a clean multi-node install, results from that install, and the CNCF
-  participation form; a single-node or workload-bearing cluster will fail or skew multi-node tests.
+- A real submission needs a clean Phase-1-only install (multi-node preferred: a single-node cluster fails or skews
+  multi-node tests), results from that install and the owner decisions listed in `docs/common/cncf-conformance-pin.md`.

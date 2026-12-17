@@ -27,7 +27,7 @@ Always verify when researching new components/versions:
 1. Latest stable version (LTS or stable)
 2. Helm chart repo URL and chart version
 3. ARM64 image availability (multi-arch manifest)
-4. K8s 1.36 compatibility
+4. K8s 1.38 compatibility
 5. Breaking changes from previous version
 6. Dependencies (CRD, Operator, DB, etc.)
 7. Resource requirements (must fit Worker 8GB environment)

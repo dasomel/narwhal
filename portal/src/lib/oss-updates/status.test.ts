@@ -191,7 +191,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
   ]
 
   return {
-    serverVersion: { status: "ok", data: "v1.36.8" },
+    serverVersion: { status: "ok", data: "v1.38.0" },
     deployments: { status: "ok", data: deployments },
     daemonsets: { status: "ok", data: daemonsets },
     statefulsets: { status: "ok", data: statefulsets },
@@ -345,7 +345,7 @@ describe("getOssUpdateStatus — live cluster facts & reviewer reproductions", (
     const byName = new Map(res.rows.map((r) => [r.component, r]))
 
     expect(byName.get("Kubernetes")).toMatchObject({
-      running: { version: "1.36.8", rawTag: "v1.36.8", source: "/version", reason: null },
+      running: { version: "1.38.0", rawTag: "v1.38.0", source: "/version", reason: null },
       drift: "in-sync",
       cves: null,
       cveReason: "no-scan-for-running",

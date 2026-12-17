@@ -9,6 +9,7 @@ Wave 0 of [`upgrade-orchestration.md`](upgrade-orchestration.md). Replaces manua
 | `D-K8SUP-NOCONTROLLER` | Plain operator-host script over SSH (`--node`) or `--local`; no controller, DaemonSet, or Job; Portal never executes upgrades. | Operator runs the CLI from a host with SSH and kubeconfig access. | Run per-node steps locally with `--local <NAME>` or follow manual kubeadm recovery. |
 | `D-K8SUP-ONE-MINOR` | Target version (`vX.Y.Z`) must be a newer same-minor patch or exact `current minor + 1` (or `serverVersion == target` when `--resume` finds matching resumable state). Downgrades, no-ops, minor skips, and major jumps are refused. | Multi-minor jumps require separate sequential upgrade runs. | None in-script (deliberately fail-closed to match kubeadm skew policy). |
 | `D-K8SUP-COOLING` | Target release must be at least 7 days old (`--release-date YYYY-MM-DD` or `releaseDates` in `compatibility-matrix.json`, offline-safe). Unknown or `< 7`-day releases fail closed. | Operator supplies `--release-date` when the local matrix does not record release dates. | Pass `--skip-cooling [reason]` to skip with the reason recorded in the report. |
+| `D-K8SUP-COOLING-OWNER` | Narrow, auditable honouring of the owner's "no cooling window for OSS upgrades" decision (2026-12-13/17): `compatibility-matrix.json` `coolingExceptions` maps ONE exact `vX.Y.Z` to `{decidedOn, reason}`; that exact version passes the 7-day window with a gate reason starting `COOLING EXCEPTION` (also echoed to stderr). Same shape as `COOLING_EXCEPTIONS` in `scripts/ci/check-ci-tool-cooling.py`. The release date still comes from `releaseDates`. | Never a minor, range, wildcard or prefix match; an empty `reason`/missing `decidedOn` fails closed; any other fresh version still fails; R238 requires an exact key plus a matching `releaseDates` entry. Only `v1.38.0` is listed. | Delete the entry once the version is 7 days old (v1.38.0 matures `2026-12-23`); `--skip-cooling [reason]` remains the per-run override. |
 | `D-K8SUP-IMAGES` | Preflight verifies every `kubeadm config images list --kubernetes-version <target>` image (filtering stdout by image-ref regex; stderr separated so klog warnings never break parsing) is present locally (`crictl inspecti`, or `ctr -n k8s.io images ls -q` fallback when `crictl` is absent) or pullable via mirror/registry HTTP HEAD without pulling; `--apply` runs `kubeadm config images pull` before `kubeadm upgrade apply`. Note: pre-upgrade `kubeadm` reports `etcd`/`coredns` tags from its own version table; apply-time `kubeadm config images pull` with the upgraded `kubeadm` binary is the authoritative check. | Preflight never modifies containerd image storage; mirror/registry must answer OCI HEAD (or image already cached). | Pre-load images onto nodes with `kubeadm config images pull` or bundle import (`AIRGAP=1`). |
 | `D-K8SUP-REPORT` | Every run writes `report.json` (`schemaVersion: "1"`, `<= 512 KiB`) to ConfigMap `kube-system/narwhal-k8s-upgrade-report` with label `narwhal.io/upgrade-report=kubernetes` via resourceVersion-safe create/patch, preserving `lastPreflight`, `lastApply`, `lastVerify`, and `lastRollback` sub-objects so preflight never overwrites a newer apply/rollback report. Report write errors never mask the real exit code. | One ConfigMap write per run (even on `FAIL`); long gate reasons are deterministically truncated to stay under 512 KiB. | Inspect local copy at `${NARWHAL_UPGRADE_STATE_DIR:-$HOME/.narwhal/k8s-upgrade}/last-report.json`. |
 | `D-K8SUP-DEPRECATED` | Deprecated-API gate reads `apiserver_requested_deprecated_apis` from `kubectl get --raw /metrics` (offline/air-gap safe, no external tool). | Observes APIs requested since the current apiserver process started, not dormant manifests in Git. | Inspect `kubectl get --raw /metrics \| grep apiserver_requested_deprecated_apis` directly. |
@@ -31,7 +32,7 @@ Wave 0 of [`upgrade-orchestration.md`](upgrade-orchestration.md). Replaces manua
 
 ## Usage
 
-Every mode needs `--node` for **all** cluster nodes (the `kubelet_skew` gate refuses an incomplete list), and the target needs `--release-date` (or a `releaseDates` entry in the compatibility matrix) or `--skip-cooling <reason>`. The examples below use a shell array so each call lists the same nodes; adapt the names/IPs to `kubectl get nodes -o wide`.
+Every mode needs `--node` for **all** cluster nodes (the `kubelet_skew` gate refuses an incomplete list), and the target needs `--release-date` (or a `releaseDates` entry in the compatibility matrix, present for `v1.36.8`, `v1.37.4` and `v1.38.0`) or `--skip-cooling <reason>`. The examples below use a shell array so each call lists the same nodes; adapt the names/IPs to `kubectl get nodes -o wide`.
 
 ```bash
 # HA topology: 3 control planes + 1 worker (Vagrant: user vagrant, per-machine key, pinned host keys)
@@ -226,9 +227,9 @@ Example `data["report.json"]`:
 After a live cluster upgrade succeeds, synchronize pinned versions in the repository in the upgrade PR:
 `scripts/common/03-k8s-install.sh` (`K8S_VERSION`, `K8S_PATCH_VERSION`), `Vagrantfile`, `docs/common/compatibility-matrix.json`, `VERSIONS.md`, `node portal/scripts/gen-oss-versions.mjs`, and the air-gap bundle inventory (`scripts/airgap/`).
 
-## Prepared Target Releases (`v1.36.8` / `v1.37.4`)
+## Prepared Target Releases (`v1.36.8` / `v1.37.4` / `v1.38.0`)
 
-Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster also ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao and `v1.37` were not trialed live:
+Static readiness for `v1.38.0` verified on `2026-12-17` (digests re-measured with `crane digest`, amd64+arm64 present; `v1.38.0` GA `2026-12-16`). The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao, `v1.37` and `v1.38` were not trialed live on `2026-12-14`. Since `2026-12-17` `v1.38.0` is the default install (owner decision) and `v1.37.4` the mandatory intermediate hop (one minor per run, `D-K8SUP-ONE-MINOR`); the upgrade through both was executed live on `2026-12-17` (a fresh install was not), see [Two-hop upgrade](#two-hop-upgrade-of-the-single-node-cluster-v1368---v1374---v1380):
 
 - **`v1.36.8`** (released `2026-12-09`; APT `1.36.8-1.1` from `pkgs.k8s.io/core:/stable:/v1.36/deb/`; EOL `2027-06-28`, maintenance `2027-04-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`):
   - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
@@ -238,7 +239,7 @@ Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgra
   - `registry.k8s.io/kube-controller-manager:v1.36.8` — `sha256:8f920f0c0da7bc5b31e0135a4894aa9e3c57b77a68838499ec2035c11ef8c1f6`
   - `registry.k8s.io/kube-scheduler:v1.36.8` — `sha256:26efb6e760ab62325e2ae8f85098b1bab0808882e840c0771821deb816f5dc47`
   - `registry.k8s.io/kube-proxy:v1.36.8` — `sha256:ce6b96a1f74e2af3ab6d7f304d205477f5bf38033357510c3cb12f38f02290e8`
-- **`v1.37.4`** (released `2026-12-09`; APT `1.37.4-1.1` from `pkgs.k8s.io/core:/stable:/v1.37/deb/`; EOL `2027-10-28`, maintenance `2027-08-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`; blocked in `supportedRows` until Cilium `1.20` or newer is tested on `1.37`):
+- **`v1.37.4`** (released `2026-12-09`; APT `1.37.4-1.1` from `pkgs.k8s.io/core:/stable:/v1.37/deb/`; EOL `2027-10-28`, maintenance `2027-08-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`; intermediate hop of the two-hop upgrade, declared-compatible `1.37` row in `supportedRows`, not tested-runtime: Cilium `1.20.5` is upstream-untested on `1.37`):
   - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
   - `registry.k8s.io/etcd:3.7.0-0` — `sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5`
   - `registry.k8s.io/coredns/coredns:v1.14.6` — `sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea`
@@ -246,8 +247,78 @@ Static readiness verified on `2026-12-14`. The live `v1.35.7` -> `v1.36.8` upgra
   - `registry.k8s.io/kube-controller-manager:v1.37.4` — `sha256:4346f683d7ae1593d4a256cf6adb18acb80bacc99a147a10c1bab03d591c7c58`
   - `registry.k8s.io/kube-scheduler:v1.37.4` — `sha256:30b53ba2fbd7bfc563614875be6d6f7c17816c4203f4fcee4ce6224e26d5566e`
   - `registry.k8s.io/kube-proxy:v1.37.4` — `sha256:17f827b6639526fe989761cc7604025506189ed31cd16c9400c711cdf6bdce7f`
+- **`v1.38.0`** (released `2026-12-16`; APT `1.38.0-1.1` from `pkgs.k8s.io/core:/stable:/v1.38/deb/`, the only `1.38` patch published; EOL `2028-02-28`, maintenance `2027-12-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`, measured `2026-12-17`; static default install; declared-compatible `1.38` row, Cilium `1.20.5` upstream-untested):
+  - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
+  - `registry.k8s.io/etcd:3.7.3-0` — `sha256:0d27b9478551f431f82d1e0ddb6c87ad07ebae8b904c637f3a99213349523910`
+  - `registry.k8s.io/coredns/coredns:v1.15.0` — `sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26`
+  - `registry.k8s.io/kube-apiserver:v1.38.0` — `sha256:4939fc987833b4e0d2fd6b77252045271a5f119a47bd29d5d0021d6073e4fb6e`
+  - `registry.k8s.io/kube-controller-manager:v1.38.0` — `sha256:629cc70de3627e001248ac0d6743381d34ac301877d910e1cd2a80b518bd1847`
+  - `registry.k8s.io/kube-scheduler:v1.38.0` — `sha256:67955215c91b7dd24263ad16bdf42c49df3920fd6985a0b7547ce125cc2e98d3`
+  - `registry.k8s.io/kube-proxy:v1.38.0` — `sha256:7698f808fec0d57c4de4ae98ba971f2601d440a9085345bea0f65cde585591ac`
 - **Audit notes (`1.35 -> 1.36 -> 1.37`)**:
   - `RotateKubeletServerCertificate` stays Beta (`Default: true`) in `v1.36.8` and `v1.37.4`; `protectKernelDefaults` sysctls and `cap_net_bind_service` on `kube-apiserver` remain unchanged in `v1.36.8`.
   - `KubeletFineGrainedAuthz` is GA and locked on in `1.36` (falls back to `nodes/proxy` when fine-grained subresources are absent).
   - `kubeadm.k8s.io/v1beta3` is removed in `v1.37.0`; `scripts/ops/upgrade-k8s.sh` preflight refuses `v1beta3` when `TARGET >= v1.37.0` (`kubeadm config migrate` required; fresh clusters on `02-init-cluster.sh` already use `v1beta4`).
   - `containerd 2.4` is not present in the Ubuntu 26.04 (Resolute) apt archive: `Packages.gz` of `resolute`, `resolute-updates` and `resolute-security` (`main` and `universe`) on `archive.ubuntu.com` (amd64) and `ports.ubuntu.com/ubuntu-ports` (arm64) list only `containerd 2.2.2-0ubuntu1` / `-0ubuntu1.1` / `-0ubuntu1.2` (checked 2026-12-14; `config.toml` `version = 3`, runtime default unchanged); post-upgrade `02-containerd.sh` bumps `PAUSE_IMAGE` from `3.10.1` to `3.10.2` only when default `K8S_PATCH_VERSION` flips to `1.36.x`.
+- **Audit notes (`1.37 -> 1.38`, from `CHANGELOG-1.37.md`/`CHANGELOG-1.38.md`, read `2026-12-17`)**:
+  - etcd: `3.6.8-0` (1.36) -> `3.7.0-0` (1.37) is a **minor** jump at hop 1; `3.7.0-0` -> `3.7.3-0` (1.38) is a patch bump at hop 2. etcd `3.7` removed deprecated experimental flags, v2discovery and the v2 request path; Narwhal passes only `listen-metrics-urls` to etcd (`02-init-cluster.sh`), so no removed flag is in use.
+  - kubeadm automatic rollback of the etcd data directory was fixed only in the `1.38` changelog (backup was copied into a subdirectory instead of restored); the `1.37.4` kubeadm may still carry the bug (backport status not checked). Do not rely on kubeadm's automatic etcd rollback for hop 1: take your own snapshot first.
+  - `1.37`: kubelet embedded cAdvisor flags are removed and the kubelet fails to start if one is set (`--containerd`, `--containerd-namespace`, `--boot-id-file`, `--machine-id-file`, `--storage-driver-*`, `--event-storage-*`, `--global-housekeeping-interval`, `--log-cadvisor-usage`, `--enable-load-reader`, `--container-hints`, `--application-metrics-count-limit`); the repo sets none (only `--node-ip` in `KUBELET_EXTRA_ARGS`), but `grep` the node's `/var/lib/kubelet/kubeadm-flags.env` and `/etc/default/kubelet` before hop 1. Removed metrics `container_cpu_load_average_10s`, `container_cpu_load_d_average_10s`, `container_tasks_state` are not used by the repo.
+  - `1.37`: `eventRecordQPS: 0` now means unlimited (not set by the repo); kubeadm sets `KubeProxyConfiguration.mode=iptables` explicitly (the repo skips the kube-proxy addon, Cilium `kubeProxyReplacement=true`); kubeadm preflight warns when the runtime lacks CRI `RuntimeConfig` (containerd `2.2.2` is expected to implement it: confirm no warning).
+  - `1.38`: `go-jose v4.1.7` rejects OIDC JWKS RSA keys larger than 4096 bits, so an issuer with a bigger signing key stops authenticating. The repo uses the legacy `--oidc-*` apiserver flags (unchanged, not removed): before hop 2 confirm the Keycloak realm signing key is <= 4096 bits via `<issuer>/protocol/openid-connect/certs`.
+  - `1.38`: removed feature gates (`PodSchedulingReadiness`, `SeparateTaintEvictionController`, `DynamicResourceAllocation`, `CustomResourceFieldSelectors`, `CRDValidationRatcheting`, `RecoverVolumeExpansionFailure`, `SupplementalGroupsPolicy`, ...); the repo's only `--feature-gates` entry is `RotateKubeletServerCertificate=true` (controller-manager), still defined (Beta, default true) at `v1.37.4` and `v1.38.0`. `apidiscovery.k8s.io/v2beta1` is removed. Kubelet env-file values like `KEY='v'#x` are rejected; `/etc/subuid` ranges ending at or above `4294967295` must be shrunk (pods stuck in `ContainerCreating` must be deleted) — only relevant to `hostUsers: false` pods, none in the repo.
+  - `1.38`: deprecated metrics `apiserver_admission_webhook_rejection_count`/`_fail_open_count` (still emitted; the `_total` names replace them) are used by `gitops/resources/prometheus-alerts.yaml` and `check-admission-webhook-alerts.py`: not a blocker, migrate later. cel-go `v0.33` changes CEL compile-error text; Kyverno evaluates its own CEL, the repo has no `ValidatingAdmissionPolicy`.
+  - `kubeadm.k8s.io/v1beta3` was removed in `1.37`; `1.38` adds a disabled kubeadm `v1` API and keeps `v1beta4` served. The kube-apiserver static-pod patch keeps `NET_BIND_SERVICE` (`D-CP-APISERVER-FILECAP`); the `1.37`/`1.38` apiserver image binaries were not re-inspected for the file capability (adding the capability is harmless if the binary lacks it).
+  - containerd: upstream recommends `2.3.0+`/`2.4.0+` for `1.36`/`1.37` and lists nothing for `1.38`; the repo runs the Ubuntu archive `2.2.2` (no `2.3`/`2.4` package as of `2026-12-14`), already below the recommended matrix on `1.36`. The matrix is a recommendation, not a gate.
+
+## Two-hop upgrade of the single-node cluster (`v1.36.8` -> `v1.37.4` -> `v1.38.0`)
+
+`scripts/ops/upgrade-k8s.sh` allows exactly one minor per run (`D-K8SUP-ONE-MINOR`), so the local single-node `vagrant-narwhal` (`v1.36.8`) needs two runs. This procedure was **executed live on 2026-12-17** on the local single-node cluster (both hops PASS, trace `.agents/evals/traces/2026-12-k8s-1.38-default.json` event e4live); the notes marked *Live notes* below come from that run. Both targets are in `supportedRows` and `releaseDates`; hop 2 passes the cooling window only through the `v1.38.0` `coolingExceptions` entry (`D-K8SUP-COOLING-OWNER`), so no `--release-date` or `--skip-cooling` is needed. Single control plane: the API is down while `kubeadm upgrade apply` runs, so both applies need `--accept-downtime` and an approved window.
+
+**Before hop 1 (mandatory, off-node):**
+
+1. Velero backup and a CNPG backup (`Backup` custom resource for each cluster) completed and `Completed`/`Succeeded`; OpenBao snapshot current; all Argo CD apps `Synced`/`Healthy`.
+2. **etcd snapshot, independent of the script's own checkpoint** (etcd `3.6.8` -> `3.7.0` is a minor jump and the `1.37.4` kubeadm may still lose the etcd data directory on a failed upgrade): `ssh` to `master-1`, run `etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save /var/lib/narwhal/pre-1.37-etcd.db` (inside the etcd static-pod container via `crictl exec` when no host `etcdctl`), `etcdutl snapshot status` it, copy it off the node (`scp` to the operator host) and keep it until hop 2 is verified. It is the only supported way back to `3.6.8` after hop 1.
+3. Checks: `kubectl get --raw /readyz` is `ok`; `kubeadm-config` `ClusterConfiguration` is `kubeadm.k8s.io/v1beta4` (preflight refuses `v1beta3`); no cAdvisor flags in `/var/lib/kubelet/kubeadm-flags.env`; `cilium status --wait` healthy; read the upstream Cilium/Istio/cert-manager notes in [`compatibility-matrix.md`](compatibility-matrix.md) (all `untested` on `1.37`/`1.38`).
+
+```bash
+NODES=(--node narwhal-master-1=vagrant@192.168.56.10)   # the name MUST equal the cluster node name (kubectl get nodes), or preflight kubelet_skew fails
+SSH_ARGS=(--known-hosts ~/.narwhal/k8s-upgrade-known-hosts
+  --ssh-opt "IdentityFile=$PWD/.vagrant/machines/master-1/vmware_desktop/private_key")
+
+# Hop 1: v1.36.8 -> v1.37.4 (etcd 3.6.8 -> 3.7.0)
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --preflight --accept-downtime
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --apply --accept-downtime
+# Closing an unfinished run (post-verify never passed): re-run with the same target; a plain `--verify` does not close it.
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --apply --accept-downtime --resume   # only if the apply left the run open
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --verify --target v1.37.4
+```
+
+After hop 1, before hop 2: `kubectl get nodes` shows `v1.37.4`; `etcd` runs `registry.k8s.io/etcd:3.7.0-0` and is healthy; `cilium status --wait`; Argo CD apps `Synced`/`Healthy`; no pod in `CrashLoopBackOff`/`ContainerCreating` (`/etc/subuid` check for `1.38`); `scripts/test/verify-cluster.sh` with `NARWHAL_TOPOLOGY=single`; every `waypoint` Gateway (`kubectl get gateway -A`) is `Programmed` with a running waypoint Deployment (istio/istio#61940: the managed Gateway deployment controller wedges on newer Kubernetes; fixed after Istio 1.32.1); confirm the Keycloak realm signing key is <= 4096 bits; take a fresh etcd snapshot (`pre-1.38-etcd.db`) the same way.
+
+```bash
+# Hop 2: v1.37.4 -> v1.38.0 (etcd 3.7.0 -> 3.7.3). Cooling passes via the v1.38.0 coolingExceptions entry (logged as COOLING EXCEPTION).
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --preflight --accept-downtime
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --apply --accept-downtime
+# Closing an unfinished run (post-verify never passed): re-run with the same target; a plain `--verify` does not close it.
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --apply --accept-downtime --resume   # only if the apply left the run open
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --verify --target v1.38.0 [--with-conformance]
+```
+
+After hop 2: nodes `v1.38.0`, etcd `3.7.3-0`, CoreDNS `v1.15.0`; Argo CD apps `Synced`/`Healthy`; `verify-cluster.sh` (`NARWHAL_TOPOLOGY=single`) and `scripts/test/test-sso.sh` pass (OIDC login against the new apiserver); a test `Certificate` is issued by cert-manager (upstream states support up to `1.36` only); `cilium connectivity test` if the window allows. `--with-conformance` runs the Sonobuoy rehearsal runner only where it exists (`v1.38.0` has 467 conformance tests, `v1.37.4` 462, `v1.36.8` 443); it is not a certification.
+
+**Rollback:**
+
+- A failed run prints `ROLLBACK ALL-NODES COMMAND`; run it (`--rollback /var/lib/narwhal/k8s-upgrade/run.<timestamp>.<id>`). It restores manifests, patches, kubelet config and the previous `kubeadm`/`kubelet`/`kubectl` packages, but **refuses to downgrade `etcd.yaml` when the etcd minor differs** and never restores an etcd snapshot automatically.
+- Hop 2 failure (etcd `3.7.0` -> `3.7.3`, same minor): the rollback command is normally sufficient.
+- Hop 1 failure or a bad `1.37.4` after etcd moved to `3.7.0`: use the printed rollback, then restore the **pre-hop-1 snapshot** by hand with the `3.6.8-0` etcd image (`etcdutl snapshot restore` per `Rollback & Manual etcd Restore`; stop the etcd static pod first, restore into a new `--data-dir`, point `etcd.yaml` at it and at `registry.k8s.io/etcd:3.6.8-0`). Restoring an old snapshot discards every write since it was taken, so Velero/CNPG data written after the snapshot is recovered from their own backups.
+- Both hops passed live (2026-12-17); the default bump may merge after independent review.
+
+**Live notes (2026-12-17):**
+
+- Put the host key of every node in the file given to `--known-hosts` first (strict checking): `ssh-keyscan -t ed25519 <ip> >> ~/.narwhal/k8s-upgrade-known-hosts`, compare the fingerprint with the VM.
+- On a single control plane `--accept-downtime` is required for `--preflight` as well (`topology_rule`).
+- A run record whose post-verify never passed blocks the next `--apply` (`unfinished_run`). The 12-14 run to v1.36.8 stayed open because its `post_verify_cluster` failed while two Argo apps were Degraded. Close it with the SAME target plus `--apply --accept-downtime --resume`: the completed node steps are skipped and only the post gates re-run.
+- `post_verify_cluster` (`scripts/test/verify-cluster.sh`) can fail once right after an apply, while the kubelet restart is still settling pods; wait until no pod is non-Ready, then close the run with `--apply --accept-downtime --resume` for the same target (a plain `--verify` does not update the run record).
+- A Degraded Argo app caused by an old PartiallyFailed Velero `Backup` is cleared by deleting the backup with a `DeleteBackupRequest` (`velero.io/v1`, `spec.backupName`), not with `kubectl delete backup`: Velero's backup-sync re-creates a plain-deleted Backup from the bucket.
+- Measured window: hop 1 about 8 minutes of API downtime in total, hop 2 similar; etcd moved 3.6.8 -> 3.7.0 -> 3.7.3 with no data-dir rollback needed.

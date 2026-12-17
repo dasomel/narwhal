@@ -356,7 +356,7 @@ def mutation_verify(files):
          "must come after `containerd config default`", regex=True)
     case("sandbox patch heredoc deleted", SCRIPT, "<<'PYSANDBOX'", "<<'PYOTHER'", "PYSANDBOX must be invoked")
     case("images.txt pause dropped", IMAGES, "registry.k8s.io/pause:3.10.2\n", "", "must carry exactly one registry.k8s.io/pause pin")
-    case("kubeadm table pause literal 3.10", KUBEADM_TABLE, "registry.k8s.io/pause:3.10.2\n", "registry.k8s.io/pause:3.10\n", f"pause pins differ: {KUBEADM_TABLE}")
+    case("kubeadm table pause literal 3.10", KUBEADM_TABLE, "1.38\tregistry.k8s.io/pause:3.10.2\n", "1.38\tregistry.k8s.io/pause:3.10\n", f"pause pins differ: {KUBEADM_TABLE}")
     case("digest table pause differs", DIGESTS, "registry.k8s.io/pause:3.10.2", "registry.k8s.io/pause:3.10.0", "pause pins differ")
     case("config_path colon", SCRIPT, 'r\'\\1"/etc/containerd/certs.d"\'', 'r\'\\1"/etc/containerd/certs.d:/etc/docker/certs.d"\'', "config_path must be the single directory")
     case("config_path patch dropped", SCRIPT, "re.sub(\n    r'(?<![\\w])(config_path", "re.sub(\n    r'(?<![\\w])(never_config_path", "config_path must be the single directory")

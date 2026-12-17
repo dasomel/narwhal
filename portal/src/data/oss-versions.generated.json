@@ -4,7 +4,7 @@
     {
       "component": "Kubernetes",
       "section": "Core Components",
-      "version": "1.36.8",
+      "version": "1.38.0",
       "chartVersion": null
     },
     {
@@ -16,19 +16,19 @@
     {
       "component": "kubeadm",
       "section": "Core Components",
-      "version": "1.36.8",
+      "version": "1.38.0",
       "chartVersion": null
     },
     {
       "component": "kubelet",
       "section": "Core Components",
-      "version": "1.36.8",
+      "version": "1.38.0",
       "chartVersion": null
     },
     {
       "component": "kubectl",
       "section": "Core Components",
-      "version": "1.36.8",
+      "version": "1.38.0",
       "chartVersion": null
     },
     {

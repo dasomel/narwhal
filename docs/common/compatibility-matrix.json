@@ -1,6 +1,16 @@
 {
   "schemaVersion": 2,
   "supportedRows": {
+    "1.38": {
+      "cilium": {"min": "1.20"},
+      "csi-driver-nfs": {"min": "4.13"},
+      "istio": {"min": "1.32", "max": "1.32"}
+    },
+    "1.37": {
+      "cilium": {"min": "1.20"},
+      "csi-driver-nfs": {"min": "4.13"},
+      "istio": {"min": "1.32", "max": "1.32"}
+    },
     "1.36": {
       "cilium": {"min": "1.20"},
       "csi-driver-nfs": {"min": "4.13"},
@@ -23,17 +33,28 @@
     }
   },
   "pinned": {
-    "kubernetes": "1.36.8",
+    "kubernetes": "1.38.0",
     "cilium": "1.20.5",
     "csi-driver-nfs": "4.13.6",
     "istio": "1.32.1"
+  },
+  "releaseDates": {
+    "v1.36.8": "2026-12-09",
+    "v1.37.4": "2026-12-09",
+    "v1.38.0": "2026-12-16"
+  },
+  "coolingExceptions": {
+    "v1.38.0": {
+      "decidedOn": "2026-12-17",
+      "reason": "owner decision 2026-12-13/17 (D-K8SUP-COOLING-OWNER): no cooling window applies to OSS upgrades; Kubernetes v1.38.0 (GA 2026-12-16) is the default install and the second hop of the 1.36.8 -> 1.37.4 -> 1.38.0 upgrade; matures 2026-12-23"
+    }
   },
   "supportPolicy": {
     "asOf": "2026-12-08",
     "components": {
       "kubernetes": {
         "source": "https://kubernetes.io/releases/patch-releases/",
-        "checkedAt": "2026-12-08",
+        "checkedAt": "2026-12-17",
         "policy": "Per-minor EOL dates from the patch-release schedule; maintenance mode precedes EOL.",
         "releases": {
           "1.33": {
@@ -63,6 +84,12 @@
             "eol": "2027-10-28",
             "recommendation": "stay",
             "maintenanceFrom": "2027-08-28"
+          },
+          "1.38": {
+            "status": "supported",
+            "eol": "2028-02-28",
+            "recommendation": "stay",
+            "maintenanceFrom": "2027-12-28"
           }
         }
       },

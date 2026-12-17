@@ -15,7 +15,7 @@
 
 ## Repository evidence and issue corrections
 
-- `VERSIONS.md` records Kubernetes v1.38.0 (static default; the live cluster still runs v1.36.8). The repository policy says its current
+- `VERSIONS.md` records Kubernetes v1.38.0 (default; the live single-node cluster was upgraded to v1.38.0 on 2026-12-17). The repository policy says its current
   cluster does not establish DRA support; the issue's Kubernetes v1.36 statement
   therefore does not describe this repository's deployed baseline.
 - `docs/common/gpu-partitioning-policy.md` defines proposed portable fields

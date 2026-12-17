@@ -229,7 +229,7 @@ After a live cluster upgrade succeeds, synchronize pinned versions in the reposi
 
 ## Prepared Target Releases (`v1.36.8` / `v1.37.4` / `v1.38.0`)
 
-Static readiness for `v1.38.0` verified on `2026-12-17` (digests re-measured with `crane digest`, amd64+arm64 present; `v1.38.0` GA `2026-12-16`). The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao, `v1.37` and `v1.38` were not trialed live. Since `2026-12-17` `v1.38.0` is the static default install (owner decision) and `v1.37.4` the mandatory intermediate hop (one minor per run, `D-K8SUP-ONE-MINOR`); neither is live-verified, see [Two-hop upgrade](#two-hop-upgrade-of-the-single-node-cluster-v1368---v1374---v1380):
+Static readiness for `v1.38.0` verified on `2026-12-17` (digests re-measured with `crane digest`, amd64+arm64 present; `v1.38.0` GA `2026-12-16`). The live `v1.35.7` -> `v1.36.8` upgrade of the local single-node vagrant-narwhal cluster ran on `2026-12-14` (`scripts/ops/upgrade-k8s.sh`, post gates PASS; trace `.agents/evals/traces/2026-12-k8s-1-36-readiness.json` e2live). HA topology, airgap/Kakao, `v1.37` and `v1.38` were not trialed live on `2026-12-14`. Since `2026-12-17` `v1.38.0` is the default install (owner decision) and `v1.37.4` the mandatory intermediate hop (one minor per run, `D-K8SUP-ONE-MINOR`); the upgrade through both was executed live on `2026-12-17` (a fresh install was not), see [Two-hop upgrade](#two-hop-upgrade-of-the-single-node-cluster-v1368---v1374---v1380):
 
 - **`v1.36.8`** (released `2026-12-09`; APT `1.36.8-1.1` from `pkgs.k8s.io/core:/stable:/v1.36/deb/`; EOL `2027-06-28`, maintenance `2027-04-28`; multi-arch `linux/amd64,linux/arm64` index digests via `crane`):
   - `registry.k8s.io/pause:3.10.2` — `sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4`
@@ -287,8 +287,10 @@ SSH_ARGS=(--known-hosts ~/.narwhal/k8s-upgrade-known-hosts
   --ssh-opt "IdentityFile=$PWD/.vagrant/machines/master-1/vmware_desktop/private_key")
 
 # Hop 1: v1.36.8 -> v1.37.4 (etcd 3.6.8 -> 3.7.0)
-scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --preflight
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --preflight --accept-downtime
 scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --apply --accept-downtime
+# Closing an unfinished run (post-verify never passed): re-run with the same target; a plain `--verify` does not close it.
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.37.4 --apply --accept-downtime --resume   # only if the apply left the run open
 scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --verify --target v1.37.4
 ```
 
@@ -296,8 +298,10 @@ After hop 1, before hop 2: `kubectl get nodes` shows `v1.37.4`; `etcd` runs `reg
 
 ```bash
 # Hop 2: v1.37.4 -> v1.38.0 (etcd 3.7.0 -> 3.7.3). Cooling passes via the v1.38.0 coolingExceptions entry (logged as COOLING EXCEPTION).
-scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --preflight
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --preflight --accept-downtime
 scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --apply --accept-downtime
+# Closing an unfinished run (post-verify never passed): re-run with the same target; a plain `--verify` does not close it.
+scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --target v1.38.0 --apply --accept-downtime --resume   # only if the apply left the run open
 scripts/ops/upgrade-k8s.sh --kubeconfig ~/.kube/config "${NODES[@]}" "${SSH_ARGS[@]}" --verify --target v1.38.0 [--with-conformance]
 ```
 

@@ -10,7 +10,7 @@
 
 ## Repository baseline
 
-`VERSIONS.md` pins Kubernetes v1.38.0 as the default install (the live cluster still runs v1.36.8);
+`VERSIONS.md` pins Kubernetes v1.38.0 as the default install (the live single-node cluster was upgraded to v1.38.0 on 2026-12-17);
 the issue's Kubernetes v1.36 beta statement is not evidence that Narwhal runs 1.36.
 The repository search for DRA device classes, GPU resource keys, MIG profiles, and
 time-slicing configuration found no active implementation. The `resourceclaims` entries

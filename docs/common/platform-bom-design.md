@@ -231,15 +231,15 @@ P2-2 is not defined in this design. The audit script (P2-5) is the only step tha
 
 These are references for the shape of the design; their behaviour was not re-verified for this document.
 
-## 9. Open questions for the owner
+## 9. Decisions of the owner (2026-12-18)
 
-These are not decided. No answer is assumed above.
+The open questions of the first draft were answered on 2026-12-18. They are fixed inputs for the implementation.
 
-1. Schema versioning: bump all manifests to `narwhal.versions/v2` at once, or accept v1 and v2 side by side until each component is modelled?
-2. Release BOM location and naming: `releases/vX.Y.Z.yaml` at the repo root is given; are portal tags (`portal/vX.Y.Z`) excluded from BOMs or pinned as a component?
-3. Who generates and commits the BOM at release time (release script, CI job, or a manual step), and does the release workflow need a status check for it?
-4. Should the CNCF conformance pin file (PR #1088, pending) be derived from the BOM or become a section of it?
-5. Does `security.decision` with `action: accept` need an expiry date, and what severity threshold blocks a release (this document proposes critical and high with an available fix)?
-6. Freshness limit for `asOf` and `checkedAt`: keep 90 days, or set per axis?
-7. Correction path for an immutable BOM that contains a wrong fact: new patch release, or an erratum file?
-8. Should VEX output (OpenVEX or CycloneDX VEX) be produced at all, and if so which format?
+1. **Schema:** all manifests move to `narwhal.versions/v2` at once (no v1/v2 coexistence); P2-4 migrates the whole set in one PR and the checker rejects v1 afterwards.
+2. **Portal tags are part of the BOM:** the BOM includes the portal release (`portal/vX.Y.Z`, image digest) as a component.
+3. **BOM generation:** the release script generates and commits `releases/vX.Y.Z.yaml`; the release workflow gets a status check that the file exists and matches the manifests at the tagged commit.
+4. **CNCF pin (recommended and adopted):** `scripts/test/conformance/pinned-versions.env` stays the runner-readable file but becomes a generated artifact derived from the BOM (`conformance:` section); R496 then checks derived values against the BOM instead of against two hand-edited sources.
+5. **`accept` decisions (recommended and adopted):** every `security.decision` with `action: accept` carries an `expires` date (default 90 days after `date`); an expired `accept` counts as no decision. A release is blocked by an advisory of severity critical or high with an existing `fixedIn` above the pinned version and no unexpired decision.
+6. **Freshness (recommended and adopted):** per axis: `compat.declared[].asOf` warns after 90 days; `security.advisories[].checkedAt` warns after 30 days and blocks BOM generation after 60 days (advisories move faster than support statements).
+7. **Correcting a wrong immutable BOM:** a new patch release; the BOM file is never edited.
+8. **VEX (recommended and adopted):** emit OpenVEX (consumable by Trivy) from the recorded `security.decision` entries, optional output of P2-5; CycloneDX VEX is not produced.

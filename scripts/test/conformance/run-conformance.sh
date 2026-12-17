@@ -16,10 +16,11 @@ set -euo pipefail
 #   preflight   context guard, node readiness, headroom, image, cleanliness, Kyverno
 #   dry-run     preflight, then a certified-conformance run with E2E_DRYRUN=true (any server version)
 #   rehearse    preflight, then a full e2e-plugin-only run (any server version; rehearsal, not evidence)
-#   run         SUBMISSION run: refuses unless the server version == K8S_VERSION and no Kyverno CRDs exist,
+#   run         SUBMISSION run: refuses unless the server version == K8S_VERSION and no *.kyverno.io CRD exists,
 #               then `sonobuoy run --mode=certified-conformance` with the pinned image digest and the
 #               default plugins (e2e + systemd-logs); refuses a non-clean cluster unless --allow-disruptive.
-#               Use a clean Phase-1-only cluster (kubeadm + Cilium + base addons), NOT the full platform.
+#               Use a clean Phase-1-only cluster (kubeadm + Cilium + base addons; pods only in PHASE1_NAMESPACES),
+#               NOT the full platform.
 #   retrieve    fetch + extract results, record the environment manifest
 #   submission  assemble a local cncf/k8s-conformance directory from a retrieved tarball and verify it
 #               (needs --tarball <file>; PRODUCT.yaml from --product-yaml <file> or the template)
@@ -37,6 +38,7 @@ HERE="${REPO_ROOT}/scripts/test/conformance"
 . "${HERE}/pinned-versions.env"
 : "${K8S_VERSION:?pinned-versions.env}" "${SONOBUOY_VERSION:?pinned-versions.env}" "${CONFORMANCE_IMAGE:?pinned-versions.env}"
 : "${CONFORMANCE_TEST_COUNT:?pinned-versions.env}" "${SUBMISSION_DIR:?pinned-versions.env}" "${RUN_MODE:?pinned-versions.env}"
+: "${PHASE1_NAMESPACES:?pinned-versions.env}"
 CACHE_DIR="${SONOBUOY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/narwhal/sonobuoy/${SONOBUOY_VERSION}}"
 SONOBUOY="${CACHE_DIR}/sonobuoy"
 RESULTS_BASE="${CONFORMANCE_RESULTS_DIR:-${HOME}/narwhal-conformance}"
@@ -52,24 +54,49 @@ die() { echo "[conformance] ERROR: $*" >&2; exit 1; }
 
 kc() { kubectl --context "${CTX}" "$@"; }
 
+# One EXIT trap removes every temp dir, also when die fires inside a function (bash 3.2: empty arrays and set -u).
+TMP_DIRS=()
+cleanup() { local d; for d in ${TMP_DIRS[@]+"${TMP_DIRS[@]}"}; do rm -rf "${d}"; done; }
+mk_tmp() { TMPD="$(mktemp -d)"; TMP_DIRS+=("${TMPD}"); }
+
+git_sha() { git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown; }
+
+# stdin: `kubectl get pods -A --no-headers`; prints "<namespace>=<pods> ..." for every namespace that is neither a
+# Phase 1 namespace (PHASE1_NAMESPACES, pinned-versions.env) nor the sonobuoy namespace this runner creates.
+pods_outside_phase1() {
+  awk -v allow="${PHASE1_NAMESPACES},sonobuoy" 'BEGIN { n = split(allow, a, ","); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+    !($1 in ok) { c[$1]++ } END { for (k in c) print k "=" c[k] }' | sort | tr '\n' ' '
+}
+
+# Sets KYVERNO_PRESENT from the CRD list; any *.kyverno.io CRD counts. An API/RBAC error aborts instead of
+# being read as "absent" (a failed `get crd <name>` cannot tell NotFound from Forbidden).
+detect_kyverno() {
+  local crds
+  crds="$(kc get crd -o name 2>&1)" || die "cannot list CRDs (API or RBAC error), so Kyverno presence is unknown: ${crds}"
+  if grep -q '\.kyverno\.io$' <<<"${crds}"; then KYVERNO_PRESENT=true; else KYVERNO_PRESENT=false; fi
+}
+
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
   else shasum -a 256 "$1" | awk '{print $1}'; fi
 }
 
 cmd_install() {
-  if [ -x "${SONOBUOY}" ] && "${SONOBUOY}" version --short 2>/dev/null | grep -qF "${SONOBUOY_VERSION#v}"; then
-    log "sonobuoy ${SONOBUOY_VERSION} already installed at ${SONOBUOY}"
-    return 0
+  if [ -x "${SONOBUOY}" ]; then
+    local have
+    have="$("${SONOBUOY}" version --short 2>/dev/null || true)"
+    if grep -qF "${SONOBUOY_VERSION#v}" <<<"${have}"; then
+      log "sonobuoy ${SONOBUOY_VERSION} already installed at ${SONOBUOY}"
+      return 0
+    fi
   fi
-  local os arch asset base tmp pinvar
+  local os arch asset base pinvar
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) die "unsupported OS $(uname -s)" ;; esac
   case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) die "unsupported arch $(uname -m)" ;; esac
   asset="sonobuoy_${SONOBUOY_VERSION#v}_${os}_${arch}.tar.gz"
   base="https://github.com/vmware-tanzu/sonobuoy/releases/download/${SONOBUOY_VERSION}"
-  tmp="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '${tmp}'" RETURN
+  mk_tmp
+  local tmp="${TMPD}"
   log "downloading ${asset}"
   curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"
   local want got
@@ -126,27 +153,29 @@ cmd_preflight() {
   fi
 
   # (5) cleanliness
-  local extra
-  extra="$(kc get pods -A --no-headers | awk '$1 !~ /^(kube-system|kube-public|kube-node-lease|default|sonobuoy)$/ {print $1}' | sort | uniq -c | awk '{print $2 "=" $1}' | tr '\n' ' ')"
+  local extra pods
+  pods="$(kc get pods -A --no-headers)"
+  extra="$(pods_outside_phase1 <<<"${pods}")"
   if [ -n "${extra}" ]; then
     CLEAN=false
     echo "[conformance] ################################################################" >&2
-    warn "NON-CLEAN cluster: pods outside kube-system/kube-public/kube-node-lease/default/sonobuoy: ${extra}"
+    warn "NON-CLEAN cluster: pods outside the Phase 1 namespaces (${PHASE1_NAMESPACES}) and sonobuoy: ${extra}"
     warn "certified-conformance includes [Serial]/[Disruptive] tests (e.g. NoExecuteTaintManager taint"
     warn "tests) that cordon/taint nodes and can EVICT these workloads. Use a disposable cluster."
     echo "[conformance] ################################################################" >&2
   else
-    log "cluster is clean (no workloads outside system namespaces)"
+    log "cluster is clean (pods only in the Phase 1 namespaces and sonobuoy)"
   fi
 
   # (6) Kyverno enforce policies
-  if kc get crd clusterpolicies.kyverno.io >/dev/null 2>&1; then
-    KYVERNO_PRESENT=true
+  detect_kyverno
+  if [ "${KYVERNO_PRESENT}" = true ]; then
     local enforce
-    enforce="$(kc get clusterpolicies.kyverno.io -o jsonpath='{range .items[?(@.spec.validationFailureAction=="Enforce")]}{.metadata.name}{"\n"}{end}')"
+    enforce="$(kc get clusterpolicies.kyverno.io -o jsonpath='{range .items[?(@.spec.validationFailureAction=="Enforce")]}{.metadata.name}{"\n"}{end}' 2>&1)" ||
+      die "Kyverno CRDs exist but ClusterPolicies cannot be listed: ${enforce}"
     if [ -n "${enforce}" ]; then
       warn "Kyverno ClusterPolicies in Enforce mode (may reject conformance test pods):"
-      echo "${enforce}" | sed 's/^/    /' >&2
+      while IFS= read -r line; do echo "    ${line}" >&2; done <<<"${enforce}"
     else
       log "no Kyverno ClusterPolicy in Enforce mode (spec.validationFailureAction)"
     fi
@@ -184,7 +213,7 @@ cmd_retrieve() {
   {
     echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "context: ${CTX}"
-    echo "narwhal_git_sha: $(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "narwhal_git_sha: $(git_sha)"
     echo "kubectl_version:"
     kc version -o yaml
     echo "sonobuoy_version: $("${SONOBUOY}" version --short 2>/dev/null | tr '\n' ' ')"
@@ -256,12 +285,11 @@ cmd_submission() {
   local out="${RESULTS_BASE}/submission/${SUBMISSION_DIR}" g="plugins/e2e/results/global" sha tmp
   case "${out}" in "${REPO_ROOT}"/*) die "submission dir must be outside the repo: ${out}" ;; esac
   mkdir -p "${out}"
-  tmp="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '${tmp}'" RETURN
+  mk_tmp
+  tmp="${TMPD}"
   tar -xzf "${TARBALL}" -C "${tmp}" "${g}/e2e.log" "${g}/junit_01.xml" || die "tarball lacks ${g}/e2e.log or junit_01.xml"
   cp "${tmp}/${g}/e2e.log" "${tmp}/${g}/junit_01.xml" "${out}/"
-  sha="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
+  sha="$(git_sha)"
   sed -e "s|@K8S_VERSION@|${K8S_VERSION}|g" -e "s|@SONOBUOY_VERSION@|${SONOBUOY_VERSION}|g" \
     -e "s|@RUN_MODE@|${RUN_MODE}|g" -e "s|@CONFORMANCE_IMAGE@|${CONFORMANCE_IMAGE}|g" \
     -e "s|@CONFORMANCE_TEST_COUNT@|${CONFORMANCE_TEST_COUNT}|g" -e "s|@NARWHAL_GIT_SHA@|${sha}|g" \
@@ -269,7 +297,7 @@ cmd_submission() {
   if [ -n "${PRODUCT_YAML}" ]; then cp "${PRODUCT_YAML}" "${out}/PRODUCT.yaml"
   elif [ ! -f "${out}/PRODUCT.yaml" ]; then cp "${HERE}/submission/PRODUCT.yaml.tmpl" "${out}/PRODUCT.yaml"; fi
   log "assembled ${out}"
-  python3 -I "${HERE}/verify-submission.py" "${out}" "${CONFORMANCE_TEST_COUNT}" ||
+  python3 -I "${HERE}/verify-submission.py" "${out}" "${CONFORMANCE_TEST_COUNT}" "${TARBALL}" "${K8S_VERSION}" "${CONFORMANCE_IMAGE}" ||
     die "submission directory NOT valid (fill PRODUCT.yaml, then re-run with --product-yaml or edit ${out}/PRODUCT.yaml)"
   log "verified; copy ${out} into a cncf/k8s-conformance fork yourself (nothing is pushed or submitted)"
 }
@@ -282,7 +310,8 @@ cmd_delete() {
 
 main() {
   local cmd="${1:-}"
-  [ -n "${cmd}" ] || { sed -n '4,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [ -n "${cmd}" ] || { awk 'NR >= 4 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 2; }
+  trap cleanup EXIT
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -308,4 +337,5 @@ main() {
   esac
 }
 
-main "$@"
+# Sourcing the file (R496 unit-tests pods_outside_phase1 and detect_kyverno) must not run anything.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

@@ -12,12 +12,13 @@
 | `CONFORMANCE_TEST_COUNT` | `467` | `grep -c '^- testname:'` over `test/conformance/testdata/conformance.yaml` at the tag; the submission must execute exactly this many unskipped tests |
 | `SUBMISSION_DIR` | `v1.38/narwhal` | Directory in the `cncf/k8s-conformance` PR; the minor must match `K8S_VERSION` |
 | `RUN_MODE` | `certified-conformance` | `sonobuoy run --mode=certified-conformance` per the CNCF instructions |
+| `PHASE1_NAMESPACES` | `kube-system`, `kube-public`, `kube-node-lease`, `default`, `platform-system`, `nfs-quota-agent` | Namespaces with pods on a Phase-1-only cluster, derived from `scripts/cluster/04-addons.sh` (metrics-server, csi-driver-nfs), `install-kubelet-csr-approver.sh` and `05-nfs-quota-agent.sh`; the runner's cleanliness allow-list (plus `sonobuoy`). Add a namespace only after finding the Phase 1 script that creates pods in it; R496 checks that, and unit-tests the filter |
 
 CNCF accepts only the current minor and the two prior. R496 computes that window from the newest minor in `docs/common/compatibility-matrix.json` `supportedRows` (assumes the matrix's newest row is the newest upstream GA).
 
 ## What `certified-conformance` runs (Sonobuoy v0.57.6, `cmd/sonobuoy/app/modes.go`)
 
-Focus `\[Conformance\]`, no skip list, "the entire conformance suite, even disruptive tests", plus the default plugins `e2e` and `systemd-logs`. `systemd-logs` is a privileged DaemonSet and the `[Disruptive]` tests taint nodes, so the submission run belongs on a clean Phase-1-only cluster (kubeadm, Cilium and the base addons, `NARWHAL_TOPOLOGY=single` or `ha`), not on the full platform: Kyverno blocks the hostPort/hostNetwork/privileged pods the suite creates. The runner's `rehearse` and `dry-run` commands (e2e plugin only) stay available for any cluster and are never evidence.
+Focus `\[Conformance\]`, no skip list, "the entire conformance suite, even disruptive tests", plus the default plugins `e2e` and `systemd-logs`. `systemd-logs` is a privileged DaemonSet and the `[Disruptive]` tests taint nodes, so the submission run belongs on a clean Phase-1-only cluster (kubeadm, Cilium and the base addons), not on the full platform: Kyverno blocks the hostPort/hostNetwork/privileged pods the suite creates (a small number of tests; the exact list is to be measured with a dry-run on the full platform before submission, no count is claimed here). `NARWHAL_TOPOLOGY=ha` is the expected base-cluster path; `single` is unverified for conformance and a single node skews multi-node tests, so no topology is a verified certified configuration yet. A bare `vagrant up` is not equivalent to `scripts/up.sh` ([AGENTS.md](../../AGENTS.md)) but stops after Phase 1: the `phase2-platform` provisioner is `run: "never"` and its auto-trigger was removed (D7). The cleanliness preflight treats pods in `PHASE1_NAMESPACES` (plus `sonobuoy`) as clean; anything else, such as Kyverno or Argo CD pods, makes the cluster non-clean. The runner's `rehearse` and `dry-run` commands (e2e plugin only) stay available for any cluster and are never evidence.
 
 ## Bumping when the default Kubernetes moves
 
@@ -28,10 +29,11 @@ Focus `\[Conformance\]`, no skip list, "the entire conformance suite, even disru
 
 ## Submission procedure (owner, not automated)
 
-`run-conformance.sh run` on the clean cluster, `retrieve`, then `submission --tarball <file>` assembles `<results>/submission/<SUBMISSION_DIR>/` (e2e.log, junit_01.xml, README.md, PRODUCT.yaml) outside the repo and verifies: no skipped or failed `[Conformance]` test, exactly `CONFORMANCE_TEST_COUNT` executed, the e2e.log success summary, no empty required PRODUCT.yaml field. Copying the directory into a `cncf/k8s-conformance` fork and opening the PR is manual (one PR per Kubernetes version).
+`run-conformance.sh run` on the clean cluster, `retrieve`, then `submission --tarball <file>` assembles `<results>/submission/<SUBMISSION_DIR>/` (e2e.log, junit_01.xml, README.md, PRODUCT.yaml) outside the repo and verifies: no skipped or failed `[Conformance]` test, exactly `CONFORMANCE_TEST_COUNT` executed, the e2e.log success summary, the PRODUCT.yaml shape (email, https URLs, `type`, a real version string instead of `x`/`TODO`) and provenance against the tarball: `resources/cluster/serverversion.json` `gitVersion` must equal `K8S_VERSION` and `plugins/e2e/definition.json` `Definition.spec.image` must equal `CONFORMANCE_IMAGE` (locations from the Sonobuoy v0.57.6 source: `pkg/client/results/reader.go`, `pkg/plugin/driver/base.go`, the FAQ), failing closed when either is missing. Copying the directory into a `cncf/k8s-conformance` fork and opening the PR is manual (one PR per Kubernetes version).
 
 ## Not done
 
 - No conformance test was run, no cluster touched, no tag or release created, no PR opened against `cncf/k8s-conformance`.
-- The e2e.log summary check is written from the Ginkgo summary format and is unverified against a real Sonobuoy log until the first run.
+- The e2e.log summary check is written from the Ginkgo summary format, and the two provenance locations come from the Sonobuoy source and docs; both are unverified against a real Sonobuoy tarball until the first run (a mismatch fails closed, fix the check by reading the real tarball).
+- The number of conformance tests Kyverno blocks on the full platform has not been measured; run `dry-run` there before submission.
 - Owner decisions pending: `contact_email_address`, product `version` (and the matching Git tag), PRODUCT.yaml `type` (template default `installer`; alternatives `distribution`, `hosted platform`), optional `product_logo_url` (svg, ai or eps).

@@ -24,8 +24,10 @@ full Narwhal platform (see "Deviations").
 ```bash
 git clone https://github.com/dasomel/narwhal && cd narwhal
 git checkout @NARWHAL_GIT_SHA@
-# Phase 1 only: bring up the nodes with `vagrant up` (kubeadm + Cilium + base addons) and stop there.
-# Do NOT run scripts/up.sh Phase 2: it installs Kyverno and the platform layer.
+# Phase 1 only (kubeadm + Cilium + base addons): `vagrant up` runs the Phase 1 provisioners and stops there;
+# the `phase2-platform` provisioner is `run: "never"` and its auto-trigger was removed (D7). A bare `vagrant up`
+# is still not equivalent to `scripts/up.sh` (the full platform path): never run `scripts/up.sh` Phase 2 here,
+# it installs Kyverno and the platform layer.
 export CONFORMANCE_CONTEXT=<kube-context>
 scripts/test/conformance/run-conformance.sh install
 scripts/test/conformance/run-conformance.sh preflight   # server version must equal @K8S_VERSION@
@@ -39,6 +41,7 @@ The run uses no focus or skip overrides: `E2E_FOCUS=\[Conformance\]` with an emp
 ## Deviations
 
 - Narwhal's full platform enforces Kyverno policies (hostPort, hostNetwork and privileged restrictions)
-  that block 3 conformance tests, so the certified configuration is the base cluster without the platform
-  layer. The platform layer is not part of this submission.
+  that block a small number of conformance tests (hostPort / hostNetwork; the exact list is measured with a
+  dry-run on the full platform before submission), so the certified configuration is the base cluster
+  without the platform layer. The platform layer is not part of this submission.
 - No conformance test was modified, skipped or re-labelled.

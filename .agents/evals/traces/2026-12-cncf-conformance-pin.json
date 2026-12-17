@@ -32,7 +32,7 @@
     {
       "id": "e3",
       "type": "observation",
-      "summary": "Design: `run` is now the submission run (no --plugin restriction, --kube-conformance-image pinned digest, refuses unless server version == K8S_VERSION and Kyverno CRDs are absent); the former e2e-plugin-only full run is the separate `rehearse` subcommand, dry-run unchanged. `submission --tarball` only assembles a local directory outside the repo and verifies it; it fails while PRODUCT.yaml version or contact_email_address is empty (owner decisions, never invented)."
+      "summary": "Design: `run` is now the submission run (no --plugin restriction, --kube-conformance-image pinned digest, refuses unless server version == K8S_VERSION and Kyverno CRDs are absent); the former e2e-plugin-only full run is the separate `rehearse` subcommand, dry-run unchanged. `submission --tarball` only assembles a local directory outside the repo and verifies it (PRODUCT.yaml shape and tarball provenance); it fails while PRODUCT.yaml version or contact_email_address is empty (owner decisions, never invented)."
     },
     {
       "id": "e3r",
@@ -50,17 +50,17 @@
       "status": "passed",
       "scope": "Static checks and a local synthetic-tarball exercise of the submission subcommand; no cluster.",
       "evidence": [
-        "test:python3 scripts/test/lib/check-conformance-pins.py --mutation-verify -> rc 0 (40 pin mutations and 10 verify-submission mutations rejected with the expected reason)",
-        "test:bash -n scripts/test/conformance/run-conformance.sh -> rc 0; shellcheck --severity=warning: only the pre-existing SC2337 on the sonobuoy version grep remains (same finding on the base file); no new warnings",
+        "test:python3 scripts/test/lib/check-conformance-pins.py --mutation-verify -> rc 0 (57 pin mutations and 28 verify-submission mutations rejected with the expected reason; includes Phase-1 namespace filter and Kyverno detection exercised by sourcing the runner under /bin/bash with a stub kubectl)",
+        "test:bash -n scripts/test/conformance/run-conformance.sh -> rc 0; shellcheck -x run-conformance.sh -> clean (the runner is a new file on main; SC2337/SC2001 style findings fixed by capturing output before grep -q)",
         "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check -> rc 0; check-version-manifest.py --mutation-verify (R488) -> rc 0",
         "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0",
-        "test:run-conformance.sh submission --tarball <synthetic 467-test tarball> -> rc 1 with the template PRODUCT.yaml (version and contact_email_address empty), rc 0 with a filled copy"
+        "test:run-conformance.sh submission --tarball <synthetic 467-test tarball with serverversion.json and plugins/e2e/definition.json> -> rc 1 with the template PRODUCT.yaml, rc 1 with a PRODUCT.yaml of version x / email notanemail / website_url nope, rc 1 when the tarball server gitVersion differs from K8S_VERSION, rc 0 with a valid PRODUCT.yaml and matching tarball"
       ]
     },
     {
       "id": "e5",
       "type": "limitation",
-      "summary": "Not verified: any real Sonobuoy run, the e2e.log success-summary regex against a real Sonobuoy log (written from the Ginkgo summary format), `sonobuoy run --kube-conformance-image` with a tag@digest reference on a cluster, and the claim that Kyverno blocks exactly 3 conformance tests (stated in the README template from the owner brief). The full make test was not run by this lane (MAKETEST_RESULT pending in the PR body)."
+      "summary": "Not verified: any real Sonobuoy run, the e2e.log success-summary regex against a real Sonobuoy log (written from the Ginkgo summary format), `sonobuoy run --kube-conformance-image` with a tag@digest reference on a cluster, the two provenance locations (resources/cluster/serverversion.json gitVersion, plugins/e2e/definition.json Definition.spec.image; read from the Sonobuoy v0.57.6 source and docs, check fails closed when missing) against a real tarball, and how many conformance tests Kyverno blocks on the full platform (unmeasured, no count is claimed; run a dry-run on the full platform before submission). NARWHAL_TOPOLOGY=single is not a verified certified configuration. The full make test was not run by this lane after the review fixes."
     },
     {
       "id": "e6",

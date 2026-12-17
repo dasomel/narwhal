@@ -113,9 +113,9 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 <!-- versions:begin table=Observability (generated from versions/*.yaml; edit there, run make versions) -->
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Prometheus | chart 96.3.0 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
+| Prometheus | chart 96.4.0 (operator v0.95.2, Prometheus v3.17.0, Alertmanager v0.35.1) | Metrics collection (kube-prometheus-stack); SSA for CRDs. Chart 90 moved control-plane ServiceMonitors from `bearerTokenFile`/`caFile` to a chart-created ServiceAccount token Secret (`prometheus.serviceAccount.createTokenSecret`) + `kube-root-ca.crt`; etcd :2381 stays unauthenticated via `kubeEtcd.serviceMonitor.authorization: null` |
 | Grafana | 13.x (bundled with prometheus-stack) | Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.1.0). Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell; dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar env since chart 15) |
-| Loki | v3.7.11 (chart 22.1.1, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.14.3) |
+| Loki | v3.7.11 (chart 22.2.0, grafana-community) | Log aggregation. Chart 18.4.0 -> 22.0.1 (majors 19-22) needed no values change for the Monolithic/S3/TSDB values; S3/TSDB storage read as-is, no data migration. `loki-sc-rules` sidecar image now follows the chart (kiwigrid/k8s-sidecar 2.15.0) |
 | Grafana Alloy (k8s-monitoring) | chart 4.6.4 / alloy-operator 0.11.0 / Alloy app v1.23.0 | Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all metrics/events/exporter features left at their default `false` to avoid duplicating prometheus-stack |
 | Tempo | v3.1.2 (chart 3.2.2, grafana-community) | Distributed tracing. Monolithic 3.x (live-store + backend scheduler/worker replace ingester + compactor, no Kafka). The vParquet2 pin is lifted: gate a cluster that already has data with `scripts/verify/tempo-block-version-audit.py` (docs/runbooks/tempo-3-upgrade.md); no downgrade, 3.1 writes vParquet5 |
 <!-- versions:end -->
@@ -256,6 +256,20 @@ old vs new differs only in chart/app labels and the `loki-sc-rules` sidecar imag
 2026-12-15: Loki chart 22.0.1 -> 22.1.0 (app stays v3.7.11). The chart diff is the unused `rollout-operator`
 subchart 0.56.0 -> 0.57.0 (appVersion v0.43.0) only; `helm template` with the Narwhal values differs in the
 `helm.sh/chart` label alone (RBAC stays configmaps-only, retention, canary and sidecar unchanged).
+
+2026-12-17: kube-prometheus-stack chart 96.3.0 -> 96.4.0 (crossing 96.3.1; operator v0.95.2, Prometheus v3.17.0, Alertmanager
+v0.35.1, Grafana image 13.4.0-distroless and the grafana subchart 15.1.0 unchanged). The only content changes are
+prometheus-node-exporter subchart 6.0.0 -> 6.0.1 (whitespace-only template edits, same image), new optional
+`prometheusOperator.admissionWebhooks.patch.activeDeadlineSeconds`/`backoffLimit` (default null, not set here, so the
+admission create/patch Jobs render unchanged). `crds/` is byte-identical to 96.3.0, so the SSA CRD apply is a no-op;
+`helm template` with the Narwhal values differs only in chart labels and one whitespace character in the node-exporter DaemonSet.
+
+2026-12-17: Loki chart 22.1.1 -> 22.2.0 (minor; app stays v3.7.11, kubeVersion stays >=1.25.0-0). The only chart change is the
+`loki-sc-rules` sidecar default image kiwigrid/k8s-sidecar 2.14.3 -> 2.15.0 (docker.io index digest sha256:86c1d2ef..., linux/amd64 +
+linux/arm64, identical on quay.io; the grafana subchart sidecar stays quay.io 2.14.3). 2.15.0 fixes WATCH_SERVER_TIMEOUT /
+WATCH_CLIENT_TIMEOUT parsing: WATCH_CLIENT_TIMEOUT from the environment is now honoured and must exceed WATCH_SERVER_TIMEOUT, else it is
+raised to server+6 with a warning. The chart renders 60/60, so the sidecar will log that warning and use 66; no values change.
+`helm template` with the Narwhal values differs in the `helm.sh/chart` label and that image tag alone (RBAC, retention, canary unchanged).
 
 2026-12-16: k8s-monitoring chart 4.6.3 -> 4.6.4 (bundles alloy-operator 0.10.0 -> 0.11.0, operator image 1.16.0 -> 1.17.0; Alloy
 app stays v1.23.0, the latest stable). 4.6.4 adds optional `cri.maxPartialLineSize`/`maxPartialLineSizeTruncate` for the

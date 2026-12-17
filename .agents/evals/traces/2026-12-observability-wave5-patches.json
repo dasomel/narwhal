@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-observability-wave5-patches-20261217",
+  "task": "Prepare (static only) the wave-5 patch upgrades: kube-prometheus-stack 96.3.0 -> 96.4.0 and Loki chart 22.1.1 -> 22.2.0 (loki-sc-rules sidecar kiwigrid/k8s-sidecar 2.14.3 -> 2.15.0), one commit per component, across GitOps pins, bootstrap script, VERSIONS.md, compatibility matrix, license policy, air-gap inventory/digests, portal OSS metadata/acceptance owners and the R418 static check.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-observability-wave5-patches.json",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/notification-channels.md",
+      "docs/common/storage-protection-policy.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/loki.yaml",
+      "gitops/charts/narwhal-apps/templates/prometheus-stack.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/test/lib/check-loki-canary-disabled.py",
+      "scripts/test/lib/check-rbac-monitoring-secrets.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation only; no live cluster, Gitea or Argo CD access. Targets verified against upstream on 2026-12-17: Helm repo index.yaml (kube-prometheus-stack newest 96.4.0 created 2026-12-16T19:59Z, crossing 96.3.1; grafana-community loki newest 22.2.0 created 2026-12-16T23:07Z, app 3.7.11) and the GitHub releases API (kiwigrid/k8s-sidecar 2.15.0 stable). The reported grafana subchart 15.1.0 -> 15.2.0 move is not in 96.4.0 (Chart.lock still 15.1.0). The operator stays v0.95.2 (96.4.0 ships appVersion v0.95.2)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "helm pull of old and new charts, diff -r of the chart trees and helm template of each Application's valuesObject (old vs new). kube-prometheus-stack 96.4.0: prometheus-node-exporter subchart 6.0.0 -> 6.0.1 (whitespace-only template edits, same image), new optional prometheusOperator.admissionWebhooks.patch.activeDeadlineSeconds/backoffLimit (default null, unset here), crds/ byte-identical; rendered diff = chart labels plus one whitespace character in the node-exporter DaemonSet, no image, RBAC, probe or Job change. Loki 22.2.0: only values.yaml sidecar.image.tag 2.14.3 -> 2.15.0 and Chart.lock; rendered diff = helm.sh/chart label and the loki-sc-rules image tag. k8s-sidecar 2.15.0 now honours WATCH_CLIENT_TIMEOUT from the environment and requires it to exceed WATCH_SERVER_TIMEOUT (else raised to server+6 with a warning); the chart renders 60/60, so one warning and an effective 66 are expected.",
+      "evidence": [
+        "artifact:crane digest docker.io/kiwigrid/k8s-sidecar:2.15.0 and quay.io/kiwigrid/k8s-sidecar:2.15.0 -> sha256:86c1d2efd9a9d9283d560c3d77b854a61f7676617ab8fccbfd054983e1927255 (index with linux/amd64 + linux/arm64)",
+        "artifact:helm template old vs new with the repo valuesObject for prometheus-stack and loki; diffs described in this event"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Bumped targetRevision/--version pins (prometheus-stack.yaml, loki.yaml, 08-2-monitoring.sh), VERSIONS.md rows and history, compatibility matrix (md and ko), gitops READMEs, license-policy artifacts, acceptance-rule owner strings, status.test.ts live-facts fixture, images.txt and image-digests.tsv for docker.io/kiwigrid/k8s-sidecar:2.15.0 (the quay.io 2.14.3 copy used by the grafana subchart is unchanged), and regenerated oss-versions.generated.json. R418 hard-coded versions moved to the new pins and their 'bumped without re-diff' mutation targets to 96.5.0 and 22.3.0 so they stay real mutations."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation; live trial not done",
+      "evidence": [
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check and check-version-manifest.py --mutation-verify -> rc 0; node portal/scripts/gen-oss-versions.mjs --check -> rc 0",
+        "test:check-rbac-monitoring-secrets.py (R418) and --mutation-verify -> rc 0 with offline helm renders verified against the 96.4.0 and 22.2.0 charts; check-trace-k8s-attributes.py --mutation-verify, check-loki-canary-disabled.py, check-compatibility-matrix.py and check-compatibility-pins.py (each --mutation-verify), check-portal-oss-updates-truth.py -> rc 0",
+        "test:scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify, check-license-policy.py, check-chart-upstream-sources.py -> rc 0; python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:portal vitest run (240 files, 4207 passed, 1 todo) and pnpm typecheck -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "scope_check",
+      "summary": "Kubernetes 1.36/1.37 support, read from upstream and left untested: kube-prometheus-stack and Loki Chart.yaml kubeVersion '>=1.25.0-0' (no upper bound); upstream names no 1.36/1.37 statement. The local cluster is v1.36.8 and has not run these versions."
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not done: live trial on the cluster, bastion mirroring of docker.io/kiwigrid/k8s-sidecar:2.15.0, K8s 1.37, and the full make test (orchestrator). The orchestrator adds the live-trial event."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Static preparation is complete and verified; live trial and full make test are pending."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Static preparation complete as scoped; the live trial and the full make test have not happened (e6)."
+    }
+  ]
+}

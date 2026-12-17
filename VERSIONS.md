@@ -15,7 +15,7 @@ Components and versions used in this project.
 | Component | Version | Description |
 |-----------|---------|-------------|
 | Kubernetes | v1.38.0 | Container orchestration. Default install pin is `v1.38.0` (`2026-12-16`, maintenance `2027-12-28`, EOL `2028-02-28` per the upstream release schedule; owner decision 2026-12-17, **upgrade path live-verified 2026-12-17, fresh install verified statically only**; `kubeadm.k8s.io/v1beta3` removed in `1.37`, fresh installs already use `v1beta4`). The local single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to `v1.36.8` on `2026-12-14` and on `2026-12-17` to `v1.38.0` in two `scripts/ops/upgrade-k8s.sh` hops (`v1.36.8` -> `v1.37.4` -> `v1.38.0`, one minor per run, both PASS; etcd `3.6.8` -> `3.7.0` -> `3.7.3`; take an etcd snapshot first, see `docs/common/k8s-upgrade.md`); it now runs `v1.38.0`. A fresh install, a conformance run, HA/airgap and kube-bench were not exercised. `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`). Cilium `1.20.5` is upstream-untested on `1.37` and `1.38` (its matrix covers `1.33`-`1.36`), cert-manager `v1.21.3` states support up to `1.36`, and Istio `1.32.1` has the open waypoint Gateway controller issue istio/istio#61940 (fix after `1.32.1`); all stay **untested**, not supported |
-| containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; Ubuntu 26.04 Resolute apt archive serves `2.2.2-0ubuntu1.2` on amd64+arm64 and has no 2.4 package as of 2026-12-14, config.toml `version = 3`; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
+| containerd | repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (a node measurement on 2026-11-03 showed 2.2.2; 2.3.x LTS noted upstream then, not rechecked) | Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh does not pin a version; Ubuntu 26.04 Resolute apt archive serves `2.2.2-0ubuntu1.2` on amd64+arm64 and has no 2.4 package as of 2026-12-14, config.toml `version = 3`; 1.7.x + runc 1.3 wedges pods under AppArmor, 2026-07-26; R469 guards this) |
 | kubeadm | v1.38.0 | Cluster bootstrap tool |
 | kubelet | v1.38.0 | Node agent |
 | kubectl | v1.38.0 | CLI tool |
@@ -188,6 +188,52 @@ Velero schedule `includedResources` is the generated readable API inventory; new
 | VMware Fusion | 26H1 | Virtualization provider (validated local path: Apple Silicon arm64, box 0.3.1) |
 | Ubuntu | 26.04 LTS | Base OS (dasomel/ubuntu-26.04-xfs v0.3.1, Resolute, kernel 7.0.0-42; vmware_desktop arm64 from the kube-ready-box GitHub Pages catalog). Supported node OS: Ubuntu 24.04 and 26.04 only (`scripts/common/lib.sh` `require_supported_os`, D-959-OS-GUARD); any other OS fails before the apt-based node scripts (Vagrant) or the Kakao scripts (ssh preflight, `scripts/cloud/lib-ssh.sh`) change a node unless `NARWHAL_ALLOW_UNSUPPORTED_OS=1` is exported on the operator host (forwarded to the nodes; loud warning, unsupported) |
 <!-- versions:end -->
+
+## Kubernetes Control-Plane Images
+
+The images `kubeadm` pulls for the default minor (`v1.38.0`). This table is hand-maintained (no generator markers): the pins live in `scripts/airgap/lib/kubeadm-images.tsv` (pause, etcd, CoreDNS per minor, D-994-KUBEADM-TAGS, R475) and follow `K8S_PATCH_VERSION` for the four `kube-*` images (`Vagrantfile`, `scripts/cluster/02-init-cluster.sh`, `scripts/common/03-k8s-install.sh`, `versions/kubernetes.yaml`; the generator `scripts/airgap/01-generate-image-list.sh` expands them into `scripts/airgap/images.txt`). Multi-arch index digests for every row are in `scripts/airgap/lib/image-digests.tsv` and, for pause/etcd/CoreDNS, also in `versions/kubernetes.yaml` (R488 compares both). `R497` (`scripts/ci/check-versions-md-coverage.py`) keeps these rows in step with the pins.
+
+| Component | Version | Description |
+|-----------|---------|-------------|
+| kube-apiserver | v1.38.0 | `registry.k8s.io/kube-apiserver:v1.38.0`. Hardening patch `scripts/ops/lib/kubeadm-patches/kube-apiserver+strategic.yaml` (D-CP-STATIC-POD-SC, D-CP-READONLY-ROOTFS, R439); D-CP-APISERVER-FILECAP keeps `NET_BIND_SERVICE` because the `1.35.7` and `1.36.8` binaries carry `cap_net_bind_service=ep` — **not re-measured for the `v1.38.0` image** |
+| kube-controller-manager | v1.38.0 | `registry.k8s.io/kube-controller-manager:v1.38.0`. Patch `scripts/ops/lib/kubeadm-patches/kube-controller-manager+strategic.yaml` (D-CP-STATIC-POD-SC, D-CP-READONLY-ROOTFS) |
+| kube-scheduler | v1.38.0 | `registry.k8s.io/kube-scheduler:v1.38.0`. Patch `scripts/ops/lib/kubeadm-patches/kube-scheduler+strategic.yaml` (D-CP-STATIC-POD-SC, D-CP-READONLY-ROOTFS) |
+| kube-proxy | v1.38.0 | `registry.k8s.io/kube-proxy:v1.38.0`, listed in `images.txt` by the generator but never run: `kubeadm init --skip-phases=addon/kube-proxy` (`scripts/cluster/02-init-cluster.sh`) because Cilium replaces it |
+| etcd (kubeadm control plane) | 3.7.3-0 | `registry.k8s.io/etcd:3.7.3-0` (`1.37` hop `3.7.0-0`, `1.36` `3.6.8-0`, `1.35` `3.6.6-0` in `kubeadm-images.tsv`). Distinct from `etcd (APISIX)` above. Opt-in hardening patch `scripts/ops/lib/kubeadm-patches/etcd+strategic.yaml` (D-CP-ETCD-DAC, D-CP-ETCD-OPTIN: applied only with `--component etcd`, an etcd restart takes a single-node API down) |
+| CoreDNS | v1.15.0 | `registry.k8s.io/coredns/coredns:v1.15.0` (`1.37` `v1.14.6`, `1.36` `v1.14.2`, `1.35` `v1.13.1`), pin in `kubeadm-images.tsv` |
+| pause | 3.10.2 | `registry.k8s.io/pause:3.10.2`, kubeadm `PauseVersion` and the containerd sandbox image: `PAUSE_IMAGE` in `scripts/common/02-containerd.sh` (D-976-PAUSE-SOURCE, D-976-SANDBOX-PATCH, R469 requires it to equal the `images.txt` pin) |
+
+### Kubernetes support window and cooling exception
+
+Source: `docs/common/compatibility-matrix.json` (`releaseDates`, `coolingExceptions`, `supportPolicy`, checked `2026-12-17` against `https://kubernetes.io/releases/patch-releases/`); the markdown view is `docs/common/compatibility-matrix.md` / `-ko.md`.
+
+- Release dates: `v1.36.8` and `v1.37.4` on `2026-12-09`, `v1.38.0` (GA) on `2026-12-16`.
+- Per-minor window (maintenance from, EOL): `1.35` `2026-12-28`, `2027-02-28`; `1.36` `2027-04-28`, `2027-06-28`; `1.37` `2027-08-28`, `2027-10-28`; `1.38` `2027-12-28`, `2028-02-28`. `1.33` (EOL `2026-06-28`) and `1.34` (EOL `2026-10-27`) are unsupported.
+- Cooling: `scripts/ops/upgrade-k8s.sh` enforces a 7-day release cooling window (D-K8SUP-COOLING, `scripts/ops/lib/k8s-upgrade.py`). `coolingExceptions` lets one exact version through: `v1.38.0`, decided `2026-12-17` (D-K8SUP-COOLING-OWNER, owner decision 2026-12-13/17: no cooling window for OSS upgrades; the window would end `2026-12-23`).
+- Companion windows in the same file: Istio `1.30` EOL `2026-12-16` (expected; `1.31`/`1.32` have no published date), Cilium keeps the last three minors upstream (`1.18`-`1.20` at check time).
+
+## Chart-Default, Helper and Transient Images
+
+Images and optional pins that are not a platform component of their own. Hand-maintained (no generator markers). Unless a row says otherwise the image is a chart default captured by `scripts/airgap/01-generate-image-list.sh --live` into `scripts/airgap/images.txt`, with its digest in `scripts/airgap/lib/image-digests.tsv` and its license in `scripts/airgap/lib/component-licenses.tsv`; the parent chart pin is in the component's row above.
+
+| Component | Version | Description |
+|-----------|---------|-------------|
+| Kubernetes Dashboard | 7.14.0 (chart) | Vendored chart `gitops/charts/kubernetes-dashboard/` (the upstream Helm index returns 404), Argo template `gitops/charts/narwhal-apps/templates/kubernetes-dashboard.yaml` (`devtools`, Istio ambient opt-out labels). Images from `gitops/charts/kubernetes-dashboard/values.yaml`: `dashboard-web` 1.7.0, `dashboard-api` 1.14.0, `dashboard-auth` 1.4.0, `dashboard-metrics-scraper` 1.2.2 (`docker.io/kubernetesui/*`) |
+| Kong (Dashboard proxy) | 3.9.5 | D-955-PIN: the chart default `kong:3.9` floats, so `kubernetes-dashboard.yaml` pins `3.9.5@sha256:68befe56...` (`effectiveSemver: "3.9.5"`); a bump edits that template, `images.txt`, the `manifest-pin` row in `image-digests.tsv` and the R461 literals in `scripts/test/lib/check-image-pin-policy.py` together. Internal proxy only (ingress controller, LoadBalancer and manager disabled; APISIX owns the edge) |
+| Calico | v3.31.3 | Optional CNI, not the default and not in the air-gap bundle: `CNI_PLUGIN=calico` with `CALICO_VERSION` in `scripts/cluster/03-cni-install.sh` (the default is `CNI_PLUGIN=cilium`) |
+| Cilium Envoy | v1.39.6 | `quay.io/cilium/cilium-envoy:v1.39.6-<build>-<sha>` (full tag in `images.txt`), the Envoy DaemonSet of the Cilium `v1.20.5` chart; hardening in `scripts/cluster/03-cni-install.sh` (D-CILIUM-HARDENING) |
+| Hubble UI | v0.13.6 | `quay.io/cilium/hubble-ui` and `hubble-ui-backend` of the Cilium `v1.20.5` chart; read-only rootfs in `scripts/cluster/03-cni-install.sh` (D-CILIUM-RO-ROOTFS) |
+| csi-driver-nfs sidecars | csi-provisioner v6.3.0 | `registry.k8s.io/sig-storage/`: csi-provisioner `v6.3.0`, csi-resizer `v2.2.1`, csi-snapshotter `v8.6.0`, csi-node-driver-registrar `v2.17.0`, livenessprobe `v2.19.0`, plugin `nfsplugin:v4.13.6`; tags come from the csi-driver-nfs chart (`4.13.6`, `versions/csi-driver-nfs.yaml`), sidecar hardening by the post-renderer `scripts/cluster/lib/helm-plugins/csi-nfs-postrender/csi-nfs-postrender.sh` (D-CSI-NFS-POSTRENDER, D-CIS-E1-CSI-NFS-GID, D-CSI-NFS-NFS-ROOTFS) |
+| kube-state-metrics | v2.21.0 | `registry.k8s.io/kube-state-metrics/kube-state-metrics`, subchart of kube-prometheus-stack (`gitops/charts/narwhal-apps/templates/prometheus-stack.yaml`: D-KSM-RBAC, D-COST-LABELS) |
+| node-exporter | v1.13.1 | `quay.io/prometheus/node-exporter:v1.13.1-distroless`, prometheus-node-exporter subchart 6.0.1 of kube-prometheus-stack (hardening values in `prometheus-stack.yaml`) |
+| prometheus-config-reloader | v0.95.2 | `quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2`, the same version as the operator. `images.txt` also lists `v0.94.2`, added next to `v0.95.2` in #1046 by a live capture; no manifest references it (inferred: a not yet rolled pod at capture time; prune candidate) |
+| kube-webhook-certgen | 1.11.2 | `ghcr.io/jkroepke/kube-webhook-certgen:1.11.2`; no repo manifest overrides it (consumer inferred: the admission-webhook patch Job of the kube-prometheus-stack chart, not verified in-repo) |
+| registry.k8s.io kubectl | v1.34.13 | `registry.k8s.io/kubectl:v1.34.13` captured in `images.txt` as a chart default (consumer not verified); `gitops/charts/narwhal-apps/templates/velero.yaml` overrides the Velero chart's kubectl image to `docker.io/alpine/k8s:1.31.4` (next row) |
+| alpine/k8s | 1.31.4 | `docker.io/alpine/k8s:1.31.4@sha256:9c4976d4...` shell + kubectl image for the Velero chart (`velero.yaml`), `gitops/resources/ghost-pod-reaper.yaml` and the CIS recorder `scripts/ops/render-cis-benchmark.py` (`RECORDER`); transient image in the generator's `TRANSIENT_IMAGES` |
+| alpine/git | v2.54.0 | `docker.io/alpine/git:v2.54.0@sha256:0b5f57d2...`, portal build helper; `portal-pin` row in `image-digests.tsv` (frozen on purpose), transient image in `scripts/airgap/01-generate-image-list.sh` |
+| kaniko | v1.24.0 | `gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd...`, in-cluster image builder; transient image in `scripts/airgap/01-generate-image-list.sh` |
+| busybox | 1.36 | `docker.io/library/busybox:1.36`: DNS probe pod in `scripts/cluster/10-dnsmasq.sh` and NFS write check in `scripts/verify/nfs-nonroot-write-check.sh`. `images.txt` also carries bare `busybox:1.28` (legacy live capture, normalised by `05-load-images.sh`/`06-configure-mirrors.sh`) and `docker.io/library/busybox:1.38.0` (live capture, digest re-pushed upstream 2026-12-15, see lessons-log); neither is referenced by a repo manifest |
+| registry (bootstrap) | 2 | `docker.io/library/registry:2` air-gap bootstrap registry: `AIRGAP_BOOTSTRAP_REGISTRY_IMAGE` in `scripts/airgap/00-config.sh`, `scripts/airgap/04-bootstrap-registry-k8s.yaml`; floating major tag by design |
 
 ## Frozen this cycle (airgap refresh 2026-06-15)
 

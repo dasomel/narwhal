@@ -67,7 +67,7 @@ docker.io/istio/install-cni:1.32.1-distroless	sha256:ffe623c9d4742a4694fa248b033
 docker.io/istio/pilot:1.32.1-distroless	sha256:15caa91e49ec980a1af89548969ca910463b4741a8877577eb4505e431dd03a5	2026-12-13T11:17:33Z	crane digest
 docker.io/istio/proxyv2:1.32.1-distroless	sha256:5976dcf69ffe7e8881d940e26ff9db8d7f293db1beb9a97ad29c64956a40ca67	2026-12-13T11:17:33Z	crane digest
 docker.io/istio/ztunnel:1.32.1	sha256:3198862415adf48452464d5516b6ca47cf0a7f6cbe3ea384d4b9367635ebcab8	2026-12-13T11:17:33Z	crane digest
-docker.io/kiwigrid/k8s-sidecar:2.14.3	sha256:52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880	2026-12-13T19:12:43Z	crane digest
+docker.io/kiwigrid/k8s-sidecar:2.15.0	sha256:86c1d2efd9a9d9283d560c3d77b854a61f7676617ab8fccbfd054983e1927255	2026-12-17T00:38:18Z	crane digest
 docker.io/kubernetesui/dashboard-api:1.14.0	sha256:96a702cfd3399d9eba23b3d37b09f798a4f51fcd8c8dfa8552c7829ade9c4aff	2026-09-28T12:06:18Z	crane digest
 docker.io/kubernetesui/dashboard-auth:1.4.0	sha256:53e9917898bf98ff2de91f7f9bdedd3545780eb3ac72158889ae031136e9eeff	2026-09-28T12:06:18Z	crane digest
 docker.io/kubernetesui/dashboard-metrics-scraper:1.2.2	sha256:5154b68252bd601cf85092b6413cb9db224af1ef89cb53009d2070dfccd30775	2026-09-28T12:06:18Z	crane digest

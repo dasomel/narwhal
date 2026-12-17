@@ -142,7 +142,7 @@ function liveClusterInventoryFixture(): OssClusterInventory {
     wl("storage", "seaweedfs-master", [["seaweedfs", "chrislusf/seaweedfs:4.58"]]),
     wl("iam", "keycloak", [["keycloak", "quay.io/keycloak/keycloak:26.8.3"]]),
     wl("storage", "openbao", [["openbao", "quay.io/openbao/openbao:2.7.3"]]),
-    wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.11"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.14.3"]]),
+    wl("monitoring", "loki", [["loki", "docker.io/grafana/loki:3.7.11"], ["loki-sc-rules", "docker.io/kiwigrid/k8s-sidecar:2.15.0"]]),
     wl("monitoring", "tempo", [["tempo", "docker.io/grafana/tempo:3.1.2"]]),
   ]
   const pods: OssPodSpecItem[] = [
@@ -212,7 +212,7 @@ function liveArgoApps() {
     ["kyverno", "3.10.0"],
     ["falco", "9.2.2"],
     ["velero", "12.2.6"],
-    ["loki", "22.1.1"],
+    ["loki", "22.2.0"],
     ["tempo", "3.2.2"],
     ["harbor", "1.20.0"],
     ["headlamp", "0.46.0"],

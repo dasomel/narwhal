@@ -290,7 +290,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.lokiCpuLimit",
-      "owner": "loki 22.1.1 / v3.7.11 (gitops/charts/narwhal-apps/templates/loki.yaml)",
+      "owner": "loki 22.2.0 / v3.7.11 (gitops/charts/narwhal-apps/templates/loki.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {

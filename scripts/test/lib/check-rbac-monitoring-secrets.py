@@ -2,7 +2,7 @@
 """R418: Monitoring RBAC secrets access removal (CIS 5.1.2, Trivy KSV041).
 
 Pins:
-1. loki-clusterrole (D-LOKI-RBAC, chart 22.1.1): sidecar.rules.resource=configmap,
+1. loki-clusterrole (D-LOKI-RBAC, chart 22.2.0): sidecar.rules.resource=configmap,
    rbac.useExistingRole=loki-clusterrole, extraObjects ClusterRole with only configmaps.
 2. prometheus-stack-grafana-clusterrole (D-GRAFANA-RBAC, kube-prometheus-stack 96.4.0):
    grafana.sidecar.{dashboards,datasources}.resource=configmap,
@@ -138,10 +138,10 @@ def check_prom_dict(label: str, vals: dict[str, Any]) -> list[str]:
 
 def check_texts(texts: dict[str, str]) -> list[str]:
     errs: list[str] = []
-    if not re.search(r"^\s*targetRevision:\s*22\.1\.1\s*$", texts["loki"], re.M):
-        errs.append("loki.yaml targetRevision changed from 22.1.1")
-    if not re.search(r"helm upgrade --install loki[^\n]*\\\n(?:[^\n]*\\\n)*?\s*--version 22\.1\.1", texts["boot"]):
-        errs.append("08-2-monitoring.sh loki --version changed from 22.1.1")
+    if not re.search(r"^\s*targetRevision:\s*22\.2\.0\s*$", texts["loki"], re.M):
+        errs.append("loki.yaml targetRevision changed from 22.2.0")
+    if not re.search(r"helm upgrade --install loki[^\n]*\\\n(?:[^\n]*\\\n)*?\s*--version 22\.2\.0", texts["boot"]):
+        errs.append("08-2-monitoring.sh loki --version changed from 22.2.0")
     if not re.search(r"helm upgrade --install loki[^\n]*\\\n(?:[^\n]*\\\n)*?\s*-f /tmp/loki-values\.yaml[ \t;]", texts["boot"]):
         errs.append("08-2-monitoring.sh loki install must pass -f /tmp/loki-values.yaml")
     if not re.search(r"^\s*targetRevision:\s*96\.4\.0\s*$", texts["prom"], re.M):
@@ -181,7 +181,7 @@ def find_chart(root: Path, dir_name: str, tgz_name: str) -> Path | None:
 
 
 def verify_helm_renders(root: Path, texts: dict[str, str]) -> bool:
-    loki_chart = find_chart(root, "loki", "loki-22.1.1.tgz")
+    loki_chart = find_chart(root, "loki", "loki-22.2.0.tgz")
     prom_chart = find_chart(root, "kube-prometheus-stack", "kube-prometheus-stack-96.4.0.tgz")
     if not (loki_chart and prom_chart):
         return False
@@ -230,8 +230,8 @@ def verify_helm_renders(root: Path, texts: dict[str, str]) -> bool:
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
-    ("loki chart version bumped without re-verify", "loki", "targetRevision: 22.1.1", "targetRevision: 22.2.0"),
-    ("bootstrap loki version bumped without re-verify", "boot", "--version 22.1.1", "--version 22.2.0"),
+    ("loki chart version bumped without re-verify", "loki", "targetRevision: 22.2.0", "targetRevision: 22.3.0"),
+    ("bootstrap loki version bumped without re-verify", "boot", "--version 22.2.0", "--version 22.3.0"),
     ("gitops loki sidecar.rules.resource reverted to both", "loki", "            resource: configmap\n", "            resource: both\n"),
     ("gitops loki rbac.useExistingRole dropped", "loki", "          useExistingRole: loki-clusterrole\n", "          useExistingRole: \"\"\n"),
     ("gitops loki extraObjects grants secrets", "loki", '                resources: ["configmaps"]\n', '                resources: ["configmaps", "secrets"]\n'),

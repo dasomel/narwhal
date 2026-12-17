@@ -65,20 +65,26 @@
       "summary": "Kubernetes 1.36/1.37 support, read from upstream and left untested: kube-prometheus-stack and Loki Chart.yaml kubeVersion '>=1.25.0-0' (no upper bound); upstream names no 1.36/1.37 statement. The local cluster is v1.36.8 and has not run these versions."
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-17 KST, by the orchestrator, one component per Gitea push (Loki first). Charts loki 22.2.0 and kube-prometheus-stack 96.4.0 published to the in-cluster Gitea registry (201); the Gitea copies of loki.yaml and prometheus-stack.yaml were identical to main before the push. Loki: Argo Synced/Healthy on 22.2.0, loki-0 rolled once and is 2/2 Ready on grafana/loki:3.7.11 with loki-sc-rules on kiwigrid/k8s-sidecar:2.15.0 (Initial sync complete); the loki log shows two level=error lines right at the restart (memberlist fast-join found no seed, empty ring) which are start-up noise on a single instance. kube-prometheus-stack 96.4.0: Argo Synced/Healthy, no pod restarts (labels and one whitespace character only); Prometheus API: 196 alert rules all health ok, 27 active targets all up."
+    },
+    {
       "id": "e6",
       "type": "limitation",
-      "summary": "Not done: live trial on the cluster, bastion mirroring of docker.io/kiwigrid/k8s-sidecar:2.15.0, K8s 1.37, and the full make test (orchestrator). The orchestrator adds the live-trial event."
+      "summary": "Not done: bastion mirroring of docker.io/kiwigrid/k8s-sidecar:2.15.0, observing the predicted 66-second effective watch timeout warning, K8s 1.37/1.38, and the full make test (orchestrator)."
     },
     {
       "id": "e7",
       "type": "completion_claim",
-      "summary": "Static preparation is complete and verified; live trial and full make test are pending."
+      "summary": "Wave-5 observability branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: bastion mirroring, full make test."
     },
     {
       "id": "e8",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Static preparation complete as scoped; the live trial and the full make test have not happened (e6)."
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
     }
   ]
 }

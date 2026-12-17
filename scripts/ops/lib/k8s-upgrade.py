@@ -370,6 +370,15 @@ def check_cooling(
                     "result": "FAIL",
                     "reason": f"coolingExceptions entry for {target} needs a non-empty reason and decidedOn (D-K8SUP-COOLING-OWNER)",
                 }
+            try:
+                decided_date = date.fromisoformat(decided_on) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", decided_on) else None
+            except ValueError:
+                decided_date = None
+            if decided_date is None or decided_date > now_date:
+                return {
+                    "result": "FAIL",
+                    "reason": f"coolingExceptions entry for {target} has decidedOn {decided_on!r}: expected a real YYYY-MM-DD date not in the future (D-K8SUP-COOLING-OWNER)",
+                }
             return {
                 "result": "PASS",
                 "reason": f"COOLING EXCEPTION (D-K8SUP-COOLING-OWNER, decided {decided_on}): {target} released {raw_date} ({date_source}) is {age_days} day(s) old (< {COOLING_DAYS}-day cooling window) but compatibility-matrix.json coolingExceptions allows exactly this version: {exc_reason}",

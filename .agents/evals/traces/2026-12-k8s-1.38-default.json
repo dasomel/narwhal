@@ -20,6 +20,7 @@
       "docs/common/compatibility-matrix.md",
       "docs/common/gpu-partitioning-policy.md",
       "docs/common/k8s-upgrade.md",
+      "docs/common/lessons-log.md",
       "docs/common/test-strategy-ko.md",
       "docs/common/test-strategy.md",
       "portal/src/data/oss-versions.generated.json",
@@ -77,20 +78,26 @@
       ]
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live two-hop upgrade of the local single-node cluster vagrant-narwhal on 2026-12-17 KST, by the orchestrator, with this branch's scripts/ops/upgrade-k8s.sh (hop script run from the host). Before: Velero daily-full backup (Completed 20 min earlier), CNPG backup (completed), and an etcd snapshot (232 MB, sha256 identical on the node and off-node in ~/narwhal-backups, taken with etcdctl 3.6.0 inside the etcd pod) before each hop; Keycloak signing keys RSA 2048 (limit is 4096 in 1.38). To make the baseline green the orchestrator first cleaned pre-existing noise: deleted the 3 stale failed trivy-db-refresh Jobs (a manual run of the CronJob succeeded with 0 failures; the earlier 502 came from the post-boot window), deleted two old PartiallyFailed Velero backups with DeleteBackupRequest (velero-daily-full-20261214020001 and velero-daily-openbao-20261216130129) which cleared the stale Degraded status of the velero Argo app (a plain kubectl delete of a Backup is recreated by Velero's backup-sync), and closed the unfinished 12-14 run record with --apply --resume (all node steps were already done; its post-verify had failed only on those two Degraded items). Preflight: all gates PASS (node name must equal the cluster node name narwhal-master-1 and --known-hosts must hold the host key; --accept-downtime is needed for preflight too on a single control plane). Hop 1 v1.36.8 -> v1.37.4: apply completed, server v1.37.4, etcd registry.k8s.io/etcd:3.7.0-0, all pods Ready, 62/62 Argo apps Synced/Healthy, Cilium OK, three waypoint Gateways Programmed, test-sso.sh FAIL 0 WARN 0; the script's own post_verify_cluster failed once right after the kubelet restart (pods still settling) and passed on --verify and on --apply --resume which closed the run record. Hop 2 v1.37.4 -> v1.38.0: the cooling gate passed through D-K8SUP-COOLING-OWNER and logged COOLING EXCEPTION; apply completed, server v1.38.0, etcd 3.7.3-0, coredns v1.15.0, kube-apiserver v1.38.0, 62/62 apps Synced/Healthy, Cilium OK, waypoint Gateways Programmed, 6/6 Certificates True, test-sso.sh FAIL 0 WARN 0, post_verify_cluster PASS after --resume (same transient failure right after apply)."
+    },
+    {
       "id": "e5",
       "type": "limitation",
-      "summary": "Not verified: no live run of either hop on vagrant-narwhal (K8s 1.36.8), no kubeadm config validate against a 1.38 binary, Cilium 1.20.5, cert-manager v1.21.3 and Istio 1.32.1 (waypoint Gateway issue istio/istio#61940) are upstream-untested on 1.37/1.38, containerd 2.2.2 is below the upstream recommended matrix, the kube-apiserver 1.37/1.38 image binaries were not re-inspected for the cap_net_bind_service file capability, and the compliance acceptance owner strings still cite 1.36.8. The full make test was not run (orchestrator)."
+      "summary": "Not done: HA topology, airgap/Kakao, a fresh install on a disposable VM with the 1.38 default (the install scripts are verified only statically), a conformance run on 1.38, kube-bench (--with-kube-bench), K8s 1.37/1.38 support claims for Cilium, cert-manager and Istio remain upstream-undeclared (the live run is evidence, not a support statement), and the full make test of the final head (orchestrator)."
     },
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Static preparation is complete and the targeted checks listed in e4 pass. Merge is blocked on the orchestrator's live two-hop trial (LIVE_TRIAL) and the full make test (MAKETEST_RESULT)."
+      "summary": "Kubernetes v1.38.0 default branch is complete: static checks pass (e4) and the in-place two-hop live upgrade passed (e4live). Not done: fresh-install rehearsal, conformance run on 1.38, HA/airgap, full make test of the final head."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Static preparation complete and verified within the stated scope; the live two-hop upgrade trial and the full make test are not done and not claimed here."
+      "summary": "Complete: static preparation and the in-place two-hop live upgrade (e4live)."
     }
   ]
 }

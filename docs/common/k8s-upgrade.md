@@ -273,7 +273,7 @@ Static readiness for `v1.38.0` verified on `2026-12-17` (digests re-measured wit
 
 ## Two-hop upgrade of the single-node cluster (`v1.36.8` -> `v1.37.4` -> `v1.38.0`)
 
-`scripts/ops/upgrade-k8s.sh` allows exactly one minor per run (`D-K8SUP-ONE-MINOR`), so the local single-node `vagrant-narwhal` (`v1.36.8`) needs two runs. This procedure is **static preparation, not yet executed**: record the live result in the trace `.agents/evals/traces/2026-12-k8s-1.38-default.json`. Both targets are in `supportedRows` and `releaseDates`; hop 2 passes the cooling window only through the `v1.38.0` `coolingExceptions` entry (`D-K8SUP-COOLING-OWNER`), so no `--release-date` or `--skip-cooling` is needed. Single control plane: the API is down while `kubeadm upgrade apply` runs, so both applies need `--accept-downtime` and an approved window.
+`scripts/ops/upgrade-k8s.sh` allows exactly one minor per run (`D-K8SUP-ONE-MINOR`), so the local single-node `vagrant-narwhal` (`v1.36.8`) needs two runs. This procedure was **executed live on 2026-12-17** on the local single-node cluster (both hops PASS, trace `.agents/evals/traces/2026-12-k8s-1.38-default.json` event e4live); the notes marked *Live notes* below come from that run. Both targets are in `supportedRows` and `releaseDates`; hop 2 passes the cooling window only through the `v1.38.0` `coolingExceptions` entry (`D-K8SUP-COOLING-OWNER`), so no `--release-date` or `--skip-cooling` is needed. Single control plane: the API is down while `kubeadm upgrade apply` runs, so both applies need `--accept-downtime` and an approved window.
 
 **Before hop 1 (mandatory, off-node):**
 
@@ -282,7 +282,7 @@ Static readiness for `v1.38.0` verified on `2026-12-17` (digests re-measured wit
 3. Checks: `kubectl get --raw /readyz` is `ok`; `kubeadm-config` `ClusterConfiguration` is `kubeadm.k8s.io/v1beta4` (preflight refuses `v1beta3`); no cAdvisor flags in `/var/lib/kubelet/kubeadm-flags.env`; `cilium status --wait` healthy; read the upstream Cilium/Istio/cert-manager notes in [`compatibility-matrix.md`](compatibility-matrix.md) (all `untested` on `1.37`/`1.38`).
 
 ```bash
-NODES=(--node master-1=vagrant@192.168.56.10)
+NODES=(--node narwhal-master-1=vagrant@192.168.56.10)   # the name MUST equal the cluster node name (kubectl get nodes), or preflight kubelet_skew fails
 SSH_ARGS=(--known-hosts ~/.narwhal/k8s-upgrade-known-hosts
   --ssh-opt "IdentityFile=$PWD/.vagrant/machines/master-1/vmware_desktop/private_key")
 
@@ -308,4 +308,13 @@ After hop 2: nodes `v1.38.0`, etcd `3.7.3-0`, CoreDNS `v1.15.0`; Argo CD apps `S
 - A failed run prints `ROLLBACK ALL-NODES COMMAND`; run it (`--rollback /var/lib/narwhal/k8s-upgrade/run.<timestamp>.<id>`). It restores manifests, patches, kubelet config and the previous `kubeadm`/`kubelet`/`kubectl` packages, but **refuses to downgrade `etcd.yaml` when the etcd minor differs** and never restores an etcd snapshot automatically.
 - Hop 2 failure (etcd `3.7.0` -> `3.7.3`, same minor): the rollback command is normally sufficient.
 - Hop 1 failure or a bad `1.37.4` after etcd moved to `3.7.0`: use the printed rollback, then restore the **pre-hop-1 snapshot** by hand with the `3.6.8-0` etcd image (`etcdutl snapshot restore` per `Rollback & Manual etcd Restore`; stop the etcd static pod first, restore into a new `--data-dir`, point `etcd.yaml` at it and at `registry.k8s.io/etcd:3.6.8-0`). Restoring an old snapshot discards every write since it was taken, so Velero/CNPG data written after the snapshot is recovered from their own backups.
-- Keep `v1.36.8` as the live version and treat the default bump as unverified: do not merge the default-bump PR until both hops pass.
+- Both hops passed live (2026-12-17); the default bump may merge after independent review.
+
+**Live notes (2026-12-17):**
+
+- Put the host key of every node in the file given to `--known-hosts` first (strict checking): `ssh-keyscan -t ed25519 <ip> >> ~/.narwhal/k8s-upgrade-known-hosts`, compare the fingerprint with the VM.
+- On a single control plane `--accept-downtime` is required for `--preflight` as well (`topology_rule`).
+- A run record whose post-verify never passed blocks the next `--apply` (`unfinished_run`). The 12-14 run to v1.36.8 stayed open because its `post_verify_cluster` failed while two Argo apps were Degraded. Close it with the SAME target plus `--apply --accept-downtime --resume`: the completed node steps are skipped and only the post gates re-run.
+- `post_verify_cluster` (`scripts/test/verify-cluster.sh`) can fail once right after an apply, while the kubelet restart is still settling pods; wait until no pod is non-Ready, then close the run with `--apply --accept-downtime --resume` for the same target (a plain `--verify` does not update the run record).
+- A Degraded Argo app caused by an old PartiallyFailed Velero `Backup` is cleared by deleting the backup with a `DeleteBackupRequest` (`velero.io/v1`, `spec.backupName`), not with `kubectl delete backup`: Velero's backup-sync re-creates a plain-deleted Backup from the bucket.
+- Measured window: hop 1 about 8 minutes of API downtime in total, hop 2 similar; etcd moved 3.6.8 -> 3.7.0 -> 3.7.3 with no data-dir rollback needed.

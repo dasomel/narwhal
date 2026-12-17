@@ -13,7 +13,7 @@ require_supported_os
 # different clusters, which makes "clean install works" unfalsifiable; and
 # scripts/airgap/01-generate-image-list.sh parses this same value out of the Vagrantfile
 # to build the offline bundle, so the bundle was assembled for a version nothing runs.
-K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.36.8}"
+K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.38.0}"
 # D-1056-MINOR-FROM-PATCH: the apt repo minor is derived from the patch, never a literal of its own.
 # A separate "${K8S_VERSION:-1.35}" outlived the 1.36 default bump, so a caller that passed neither
 # variable would have asked the v1.35 repo for 1.36.8 (and failed). Cost: a caller that sets only

@@ -15,7 +15,7 @@ DOMAIN="${DOMAIN:-local.narwhal.internal}"
 # version — so offline it only printed a warning, but it meant the control plane version
 # was decided by a network lookup that nothing pinned. Same value 03-k8s-install.sh pins
 # the packages to, so config and binaries cannot disagree.
-K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.36.8}"
+K8S_PATCH_VERSION="${K8S_PATCH_VERSION:-1.38.0}"
 
 # Compute master-1's real IP
 MASTER1_IP="${MASTER_IP_BASE}0"

@@ -90,7 +90,7 @@ Packer 빌드 [kube-ready-box](https://github.com/dasomel/kube-ready-box)의 산
 
 ## Features
 
-- **Kubernetes v1.36** - 업스트림 지원 릴리스 브랜치. 기본 로컬 프로파일은 HA(컨트롤 플레인 3대 + 워커 3대, 컨트롤 플레인 1대 장애 허용)이며, HA를 보장하지 않는 개발용 single-node 프로파일도 제공합니다.
+- **Kubernetes v1.38** - 업스트림 지원 릴리스 브랜치. 기본 로컬 프로파일은 HA(컨트롤 플레인 3대 + 워커 3대, 컨트롤 플레인 1대 장애 허용)이며, HA를 보장하지 않는 개발용 single-node 프로파일도 제공합니다.
 - **GitOps** - ArgoCD + Gitea (App-of-Apps 패턴)
 - **SSO** - Keycloak OIDC (APISIX openid-connect plugin 경유, 앱 연동: ArgoCD, Grafana, Gitea, Harbor, Headlamp)
 - **Observability** - Prometheus, Grafana, Loki, Tempo, Hubble
@@ -175,7 +175,7 @@ vagrant destroy -f
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.36.x | 컨테이너 오케스트레이션 |
+| Kubernetes | v1.38.x | 컨테이너 오케스트레이션 |
 | Cilium | v1.19.x | CNI + kube-proxy 대체 |
 | Hubble | v1.19.x | 네트워크 관측성 |
 | kube-vip | v1.3.x | 컨트롤 플레인 VIP HA |
@@ -424,7 +424,7 @@ velero backup get
 `Vagrantfile` 변수:
 
 ```ruby
-K8S_VERSION = "1.36"           # Kubernetes version
+K8S_VERSION = "1.38"           # Kubernetes version
 MASTER_COUNT = 3               # Master nodes (HA, 1 fault tolerance)
 WORKER_COUNT = 3               # Worker nodes
 MASTER_MEMORY = 6144           # Master RAM (MB) - control-plane + DaemonSets headroom

@@ -131,7 +131,7 @@
     },
     {
       "kind": "chart",
-      "artifact": "kube-prometheus-stack@96.3.0",
+      "artifact": "kube-prometheus-stack@96.4.0",
       "license": "NOASSERTION",
       "reason": "Helm chart license is not mapped by the bundle SBOM",
       "reviewer": "supply-chain",

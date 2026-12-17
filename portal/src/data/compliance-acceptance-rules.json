@@ -276,7 +276,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.grafanaUid472",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -304,7 +304,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.prometheusUidAndCpuLimit",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -849,7 +849,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.verifiednodeExporterHost",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-11-23"
     },
     {
@@ -1461,7 +1461,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1475,7 +1475,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1489,7 +1489,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1503,7 +1503,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {
@@ -1517,7 +1517,7 @@
       ],
       "class": "accept",
       "reasonKey": "compliance.acceptedReason.kubeSystemScrapeServices",
-      "owner": "kube-prometheus-stack 96.3.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
+      "owner": "kube-prometheus-stack 96.4.0 (gitops/charts/narwhal-apps/templates/prometheus-stack.yaml)",
       "reviewedAt": "2026-12-01"
     },
     {

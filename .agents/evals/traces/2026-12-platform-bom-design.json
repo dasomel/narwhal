@@ -22,6 +22,16 @@
       "summary": "Read AGENTS.md, version-manifest.md, upgrade-orchestration.md, the head of compatibility-matrix.md, compatibility-matrix.json keys, upgrade-waves.json (21 components, 45 NOT_YET_MODELLED) and versions/*.yaml on origin/main c5867495. R489 and manifest.py resolve exist only on the chore/version-manifest-p2-1 branch and R497 and the CNCF pin file (PR #1088) are not on main, so the document marks them pending."
     },
     {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Measured on origin/main c5867495 on 2026-12-18: the platform versions live in five hand-maintained places (VERSIONS.md, versions/*.yaml with 7 manifests, compatibility-matrix.json with 3 components per K8s minor, 84 hand-written matrix rows, airgap tsvs and Argo templates); a first scan found 23 images.txt version strings absent from VERSIONS.md; the cluster's 24 Trivy VulnerabilityReports mostly describe old image versions; upgrade-waves.json models 21 components and lists 45 as NOT_YET_MODELLED."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "Documentation only: the design that closes these gaps (platform BOM per release, compat and security data in the manifests, generated matrix, owner decisions of 2026-12-18) is written down; no schema, check or generated file changes in this PR, so nothing is fixed in behaviour yet."
+    },
+    {
       "id": "e3",
       "type": "regression_verification",
       "status": "passed",

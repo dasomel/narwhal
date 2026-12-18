@@ -37,10 +37,10 @@ Related gaps:
 
 2. **`live-ok` needs an evidence file.** A `tested` entry with status `live-ok` is refused by the validator unless `evidence` points to an existing file or trace event. Static results use `tested-static` (vocabulary already defined in the matrix status table).
 3. **Untested stays untested.** Absence of a `tested` entry renders as `untested`. An upstream listing never upgrades a cell to tested.
-4. **Facts are data, prose is a field.** (Decision 1) Hand-written observation notes are kept as a `notes:` field per component or row and appended by the generator. Notes live in the manifest, not in free text outside it.
+4. **Facts are data, prose is a field.** Hand-written observation notes are kept as a `notes:` field per component or row and appended by the generator. Notes live in the manifest, not in free text outside it.
 5. **Immutable releases, mutable head.** (Decision 3, Decision 7) `versions/*.yaml` is the live head and changes freely. A release BOM is written once at release time and never edited.
 6. **Security decisions are explicit.** (Decision 5) Security facts are recorded automatically; the decision to pin or bump after a review is an owner-approved manifest entry, never an automatic action.
-7. **Staged merge into one source.** (Decision 2) The portal keeps reading the generated JSON. The generator emits that JSON from the manifests at the end of P2, so the portal needs no change.
+7. **Staged merge into one source.** The portal keeps reading the generated JSON. The generator emits that JSON from the manifests at the end of P2, so the portal needs no change.
 
 ## 3. Data model
 
@@ -90,12 +90,13 @@ security:
       severity: high             # critical | high | medium | low
       source: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx
   minSafe: "1.20.6"              # lowest version with no unresolved high/critical advisory
-  decision:                      # owner-approved, see section 5
-    date: 2026-12-18
-    action: pin                  # pin | bump | accept
-    # expires: 2027-03-18       # required when action is accept (default date + 90 days)
-    reason: <why>
-    approvedBy: owner
+  decision:                      # list keyed by advisory id; owner-approved, see section 5
+    - advisory: GHSA-xxxx-xxxx-xxxx
+      action: pin                # pin | bump | accept
+      reason: <why>
+      decidedOn: 2026-12-18
+      expires: 2027-03-18        # required for pin and accept (default decidedOn + 90 days)
+      approvedBy: owner
 notes:
   - date: 2026-12-14
     text: <hand-written observation; the generator appends it to the matrix row>
@@ -109,11 +110,11 @@ Field rules:
 | `compat.tested[]` | `evidence` must resolve to a file in the repo (a trace id, event or runbook). `live-ok` without it is a validation error. `topology` is required. |
 | `compat.requires[]` | `reason` required. Enforced by the upgrade gates that already read policy, not by upstream claims. |
 | `security.advisories[]` | `id`, `fixedIn`, `affects`, `severity`, `checkedAt`, `source` all required. `severity` is `critical`, `high`, `medium` or `low`. `fixedIn` may be `none` while upstream has no fix (section 5, step 4). |
-| `security.minSafe` | Derived hint, checked against `advisories`; a manifest `version` below it needs a `decision`. |
-| `security.decision` | `date`, `action`, `reason`, `approvedBy` required; `expires` (ISO date) is required when `action: accept` and an expired `accept` counts as no decision (default `date` + 90 days). Never written by a script. |
+| `security.minSafe` | Derived hint, checked against `advisories`; a manifest `version` below it needs a `decision` entry for each advisory that raised it. |
+| `security.decision[]` | One entry per advisory, keyed by `advisory` (an `id` in `security.advisories`). `advisory`, `action` (`pin`, `bump` or `accept`), `reason`, `decidedOn`, `approvedBy` required; `expires` (ISO date) is required for `pin` and `accept` (default `decidedOn` + 90 days) and an expired entry counts as no decision. A decision covers only the advisory it names, so an old entry never unblocks a later advisory. Never written by a script. |
 | `notes[]` | `date` and `text`; appended in order to the generated row. Korean text goes in `text_ko` (optional). |
 
-Only components in `upgrade-waves.json` `components` (21) get `compat` data first (section 6, P2-4). P2-4 migrates ALL manifests to v2 in one PR: the existing 7 from main plus the 63 imported by P2-1 once it is merged. Components without compat data carry `compat: {declared: none}` explicitly and stay in `NOT_YET_MODELLED` until they are modelled. After that PR the checker rejects v1.
+Only components in `upgrade-waves.json` `components` (21) get `compat` data first (section 6, P2-4). P2-4 migrates ALL manifests to v2 in one PR: 64 manifests in total (7 on main + 57 added by P2-1, once it is merged). Components without compat data carry `compat: {declared: none}` explicitly and stay in `NOT_YET_MODELLED` until they are modelled. After that PR the checker rejects v1.
 
 ### 3.2 Platform release BOM
 
@@ -127,7 +128,7 @@ generatedAt: 2026-12-18
 kubernetes:
   default: "1.38.0"
   supportedMinors: ["1.35", "1.36", "1.37", "1.38"]
-conformance:                          # source of scripts/test/conformance/pinned-versions.env (3.3, Decision 4)
+conformance:                          # copied from the `conformance` block of versions/kubernetes.yaml (3.3, Decision 4)
   kubernetes: "1.38.0"
   sonobuoy:
     version: <version>
@@ -143,7 +144,7 @@ components:
       - ref: quay.io/cilium/cilium:v1.20.5
         digest: sha256:<index digest>
     compat: {tested: [{k8s: "1.36", status: live-ok, evidence: <ref>}]}
-    security: {minSafe: "1.20.6", decision: {date: 2026-12-18, action: pin}}
+    security: {minSafe: "1.20.6", decision: [{advisory: GHSA-xxxx-xxxx-xxxx, action: pin, decidedOn: 2026-12-18, expires: 2027-03-18}]}
   - name: narwhal-portal               # Decision 2: the portal release is a component
     version: "<X.Y.Z of git tag portal/vX.Y.Z>"
     images:
@@ -165,7 +166,7 @@ Rules:
 ### 3.3 Relation to `versions/kubernetes.yaml` and the CNCF pin file
 
 - `versions/kubernetes.yaml` already holds the per-minor patch and kubeadm image digests; the BOM copies `kubernetes.default` and `supportedMinors` from `versions/platform.yaml` and does not restate patches.
-- The CNCF pin file `scripts/test/conformance/pinned-versions.env` and its check R496 are on main (PR #1088, merged). Per Decision 4 the BOM gets a `conformance:` section (Kubernetes version, Sonobuoy version and sha256 per platform, conformance image digest, test count, submission dir) and the `.env` file becomes a **generated artifact** derived from it; the runner keeps reading the same file. Its constant keys (`RUN_MODE`, `PHASE1_NAMESPACES`) are emitted unchanged. R496 then checks the derived values against the BOM instead of against two hand-edited sources.
+- The CNCF pin file `scripts/test/conformance/pinned-versions.env` and its check R496 are on main (PR #1088, merged). Per Decision 4 the conformance data (Kubernetes version, Sonobuoy version and sha256 per platform, conformance image digest, test count, submission dir) moves into a head manifest: a `conformance` block in `versions/kubernetes.yaml`, imported once from the current `.env` in P2-5. The BOM copies that block into its `conformance:` section at release time, like every other fact. The `.env` file becomes a **generated artifact** derived from the head manifest block, not from the BOM (the BOM exists only at release time, the runner needs the file at head); the runner keeps reading the same file, and a hand-edited `.env` is rejected by the generation check. Its constant keys (`RUN_MODE`, `PHASE1_NAMESPACES`) are emitted unchanged. R496 then asserts `K8S_VERSION` equals `versions/kubernetes.yaml` and the other derived values equal the manifest block, instead of checking two hand-edited sources.
 - `kubernetes.supportedMinors` in the BOM is the join key for the matrix: one matrix column per supported minor.
 
 ## 4. Generated outputs and drift gates
@@ -179,9 +180,9 @@ Everything below is generated from `versions/*.yaml` (head) or `releases/*.yaml`
 | `compatibility-matrix.json` | `compat.requires`/`declared` ranges, `platform.yaml` | `scripts/ops/upgrade-k8s.sh` | gen check plus the existing matrix and pin checks |
 | `scripts/airgap/images.txt`, `image-digests.tsv` | `images[]` of every manifest | air-gap bundle scripts | gen check (P2-3); byte-sorted body since P2-0b |
 | `releases/vX.Y.Z.yaml` | head manifests, generated and committed by the release script | humans, auditors, release workflow | release workflow status check: the file exists and equals a regeneration from the manifests at the tagged commit (Decision 3, P2-5) |
-| `scripts/test/conformance/pinned-versions.env` | `conformance:` section of the BOM | `run-conformance.sh`, R496 | R496 checks the derived values against the BOM (Decision 4, P2-5) |
+| `scripts/test/conformance/pinned-versions.env` | `conformance` block of `versions/kubernetes.yaml` (head manifest) | `run-conformance.sh`, R496 | generation check rejects a hand-edited file; R496 checks the values against the manifest block (Decision 4, P2-5) |
 | portal `oss-versions` JSON | manifests | portal (unchanged) (Decision 2) | `portal/scripts/gen-oss-versions.mjs --check` stays; generator replaces its input (P2-5) |
-| SBOM / VEX (optional) | `security.advisories`, `decision` | scanners, auditors | OpenVEX or CycloneDX VEX validity; optional (P2-5) |
+| SBOM / VEX (optional) | `security.advisories`, `decision[]` | scanners, auditors | OpenVEX or CycloneDX VEX validity; optional (P2-5) |
 
 Checks that keep the data honest:
 
@@ -190,7 +191,7 @@ Checks that keep the data honest:
 | R488 | on main | each manifest `sinks` still carry the authoritative value; no leftover old pin ([version-manifest.md](version-manifest.md)) |
 | R489 | pending PR (P2-1 branch) | VERSIONS.md regions equal the generator output; `manifest.py resolve` regenerates after a merge conflict |
 | R492 | planned in [version-manifest.md](version-manifest.md) | a further generator check named there; scope to be confirmed when it lands |
-| R496 | on main (PR #1088) | CNCF pin file consistency; to be switched from two hand-edited sources to the BOM `conformance:` section (Decision 4, P2-5) |
+| R496 | on main (PR #1088) | CNCF pin file consistency; to be switched from two hand-edited sources to the `conformance` block of `versions/kubernetes.yaml` (Decision 4, P2-5) |
 | R497 | on main (PR #1089) | every pinned version is stated in VERSIONS.md or sits in the reasoned allow-list |
 | new, proposed | this design | schema validation of `compat`/`security`; `live-ok` requires evidence; releases immutable; advisory freshness warning and block; v1 manifests rejected after P2-4 |
 
@@ -216,9 +217,9 @@ scan -> record facts -> owner decision -> gate -> freshness
 
 1. **Scan the pinned artifact, not the cluster.** Run Trivy against each pinned image digest from the BOM (`image@sha256:...`), and query osv.dev and GitHub Security Advisories for the upstream package and chart. Scanning by digest makes the result reproducible and tied to the release.
    - Cluster `VulnerabilityReport` objects are **not acceptable evidence**: the about two dozen reports found (23 on 2026-12-18) are stale and many describe old image versions.
-2. **Record facts.** A script (not an agent's judgement) writes `security.advisories[]` with `id`, `fixedIn`, `affects`, `checkedAt`, `source`, and recomputes `minSafe`. Recording a fact never changes a pin.
-3. **Owner decision.** (Decision 5) For any advisory affecting the pinned version, the owner decides `pin`, `bump` or `accept` and the decision is committed as `security.decision` with `date` and `reason`. A bump is then an ordinary upgrade (narwhal-version-upgrade skill); `accept` keeps the vulnerable version, states why and carries an `expires` date (default 90 days after `date`); an expired `accept` counts as no decision. No automation bumps or accepts.
-4. **Release gate.** A release is blocked by an advisory with severity critical or high, an existing `fixedIn` greater than the pinned version, and no unexpired `security.decision`. Medium and low warn only. When there is no upstream fix (`fixedIn: none`), a critical or high advisory does not block by itself but REQUIRES a `security.decision` (`accept` with `expires`, or `pin`) before a BOM can be generated, so it cannot pass silently.
+2. **Record facts.** A script (not an agent's judgement) writes `security.advisories[]` with `id`, `severity`, `fixedIn`, `affects`, `checkedAt`, `source`, and recomputes `minSafe`. It never writes `security.decision[]` and recording a fact never changes a pin.
+3. **Owner decision.** (Decision 5) For any advisory affecting the pinned version, the owner decides `pin`, `bump` or `accept` and the decision is committed as an entry of `security.decision[]` that names the advisory (`advisory`, `action`, `reason`, `decidedOn`, `expires`). A bump is then an ordinary upgrade (narwhal-version-upgrade skill); `accept` keeps the vulnerable version and states why; both `accept` and `pin` carry an `expires` date (default 90 days after `decidedOn`), and an expired entry counts as no decision. No automation bumps or accepts.
+4. **Release gate.** A critical or high advisory with an existing `fixedIn` greater than the pinned version blocks the release unless a non-expired `security.decision[]` entry names that advisory id. A decision for one advisory never covers another. Medium and low warn only. When there is no upstream fix (`fixedIn: none`), a critical or high advisory does not block by itself but still REQUIRES a non-expired decision entry for that advisory id (`accept` or `pin`, each with `expires`) before a BOM can be generated, so it cannot pass silently.
 5. **Freshness, per axis (Decision 6).** `compat.declared[].asOf` warns after 90 days. `security.advisories[].checkedAt` warns after 30 days and blocks BOM generation after 60 days: a BOM is NOT generated when any `checkedAt` is older than 60 days.
 
 ## 6. Phased plan
@@ -229,8 +230,8 @@ Each phase is its own PR with the usual static checks and a trace; none contacts
 |---|---|---|---|
 | **P2-1** VERSIONS.md generation | `VERSIONS.md` rows imported as manifests and the file generated (**built on the P2-1 branch, no-op proven**; not yet on main) | no-op generation produces zero diff; R489 and its mutation check; full `make test` after a re-merge with main | revert the PR; `VERSIONS.md` is plain text again |
 | **P2-3** images and digests | `images.txt` and `image-digests.tsv` generated from `images[]` | generated output byte-equals the current files; R114, R116 and R461 and the air-gap unit tests pass | revert; the files are committed, so the air-gap bundle is unaffected |
-| **P2-4** compat schema and matrix | schema v2 (`compat`, `security`, `notes`) for ALL manifests in one PR (the existing 7 from main plus the 63 imported by P2-1 once merged; `compat: {declared: none}` where there is no compat data; the checker rejects v1 afterwards, Decision 1); the matrix md, ko and json generated, starting with the Kubernetes minors x the 21 modelled components, pin tables as generated regions (4.1); the existing 84 rows are imported into `notes` and `compat.declared` | generated JSON byte-equals current for `upgrade-k8s.sh` inputs; the matrix status-table checks pass; mutation tests for `live-ok` without evidence | revert; matrix files are committed and `upgrade-k8s.sh` reads the same JSON |
-| **P2-5** BOM and audit | BOM generator run by the release script, which commits `releases/vX.Y.Z.yaml`, plus a release workflow status check that the file exists and equals a regeneration from the manifests at the tagged commit (Decision 3); the portal release (`portal/vX.Y.Z`, image digest of `ghcr.io/dasomel/narwhal-portal`) as a BOM component (Decision 2); the `conformance:` section, `pinned-versions.env` generated from it and R496 checking against the BOM instead of two hand-edited sources (Decision 4); live cluster audit script (running images vs BOM, read-only); portal JSON generated from manifests; optional VEX output | BOM of the current release compared with `VERSIONS.md`; audit run on the local cluster reports drift as findings only; `gen-oss-versions.mjs --check` unchanged | revert generator PR; released BOM files stay as history; the portal keeps its committed JSON |
+| **P2-4** compat schema and matrix | schema v2 (`compat`, `security`, `notes`) for ALL manifests in one PR (64 manifests in total: 7 on main + 57 added by P2-1, once merged; `compat: {declared: none}` where there is no compat data; the checker rejects v1 afterwards, Decision 1); the matrix md, ko and json generated, starting with the Kubernetes minors x the 21 modelled components, pin tables as generated regions (4.1); the existing 84 rows are imported into `notes` and `compat.declared` | generated JSON byte-equals current for `upgrade-k8s.sh` inputs; the matrix status-table checks pass; mutation tests for `live-ok` without evidence | revert; matrix files are committed and `upgrade-k8s.sh` reads the same JSON |
+| **P2-5** BOM and audit | BOM generator run by the release script, which commits `releases/vX.Y.Z.yaml`, plus a release workflow status check that the file exists and equals a regeneration from the manifests at the tagged commit (Decision 3); the portal release (`portal/vX.Y.Z`, image digest of `ghcr.io/dasomel/narwhal-portal`) as a BOM component (Decision 2); the `conformance` block imported once from the current `pinned-versions.env` into `versions/kubernetes.yaml`, `pinned-versions.env` generated from that head block (a hand-edited file fails the generation check), the BOM copying the block at release time, and R496 checking against the manifest instead of two hand-edited sources (Decision 4); live cluster audit script (running images vs BOM, read-only); portal JSON generated from manifests; optional VEX output | BOM of the current release compared with `VERSIONS.md`; audit run on the local cluster reports drift as findings only; `gen-oss-versions.mjs --check` unchanged | revert generator PR; released BOM files stay as history; the portal keeps its committed JSON |
 
 P2-2 is not defined in this design. The audit script (P2-5) is the only step that needs a cluster, and only for read access.
 
@@ -243,7 +244,7 @@ P2-2 is not defined in this design. The audit script (P2-5) is the only step tha
 | Manifest drifts from the live cluster | P2-5 audit compares running images with the BOM; drift is a finding, not an automatic fix |
 | Generated-file merge conflicts between parallel PRs | `python3 scripts/versions/manifest.py resolve` regenerates fenced regions and refuses hand-merge cases; generated files are never merged by hand |
 | Evidence honesty (a `live-ok` claim without a run) | `live-ok` requires an existing evidence file; the validator has a mutation test; independent review checks the cited event |
-| Security decision recorded without owner approval | `security.decision.approvedBy` is required and changes to it appear in `versions/**`, which is a high-risk path in `.agents/evals/risk-policy.json` and needs a trace |
+| Security decision recorded without owner approval | `security.decision[].approvedBy` is required and changes to it appear in `versions/**`, which is a high-risk path in `.agents/evals/risk-policy.json` and needs a trace |
 | Notes lose context when moved into the manifest | the import keeps each note with its original date; the Korean twin is a `text_ko` field |
 | Immutable BOM contains a wrong fact | a wrong BOM is corrected by a new patch release only; the BOM file is never edited (Decision 7) |
 
@@ -267,8 +268,8 @@ The open questions of the first draft were answered on 2026-12-18. They are fixe
 1. **Schema:** all manifests move to `narwhal.versions/v2` at once (no v1/v2 coexistence); P2-4 migrates the whole set in one PR and the checker rejects v1 afterwards.
 2. **Portal tags are part of the BOM:** the BOM includes the portal release (`portal/vX.Y.Z`, image digest) as a component.
 3. **BOM generation:** the release script generates and commits `releases/vX.Y.Z.yaml`; the release workflow gets a status check that the file exists and matches the manifests at the tagged commit.
-4. **CNCF pin (recommended and adopted):** `scripts/test/conformance/pinned-versions.env` stays the runner-readable file but becomes a generated artifact derived from the BOM (`conformance:` section); R496 then checks derived values against the BOM instead of against two hand-edited sources.
-5. **`accept` decisions (recommended and adopted):** every `security.decision` with `action: accept` carries an `expires` date (default 90 days after `date`); an expired `accept` counts as no decision. A release is blocked by an advisory of severity critical or high with an existing `fixedIn` above the pinned version and no unexpired decision.
+4. **CNCF pin (recommended and adopted):** `scripts/test/conformance/pinned-versions.env` stays the runner-readable file but becomes a generated artifact derived from a `conformance` block in the head manifest `versions/kubernetes.yaml` (imported once from the current file in P2-5); the BOM copies the block at release time; R496 then checks derived values against the manifest instead of against two hand-edited sources, and a hand-edited `.env` is rejected.
+5. **`accept` decisions (recommended and adopted):** `security.decision` is a list keyed by advisory id; every entry with `action: accept` or `pin` carries an `expires` date (default 90 days after `decidedOn`) and an expired entry counts as no decision. A release is blocked by an advisory of severity critical or high with an existing `fixedIn` above the pinned version unless a non-expired entry names that advisory id; `fixedIn: none` also requires such an entry.
 6. **Freshness (recommended and adopted):** per axis: `compat.declared[].asOf` warns after 90 days; `security.advisories[].checkedAt` warns after 30 days and blocks BOM generation after 60 days (advisories move faster than support statements).
 7. **Correcting a wrong immutable BOM:** a new patch release; the BOM file is never edited.
-8. **VEX (recommended and adopted):** emit OpenVEX (consumable by Trivy) from the recorded `security.decision` entries, optional output of P2-5; CycloneDX VEX is not produced.
+8. **VEX (recommended and adopted):** emit OpenVEX (consumable by Trivy) from the recorded `security.decision[]` entries, optional output of P2-5; CycloneDX VEX is not produced.

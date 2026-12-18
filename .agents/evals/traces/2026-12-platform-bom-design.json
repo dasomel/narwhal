@@ -19,7 +19,7 @@
     {
       "id": "e2",
       "type": "analysis",
-      "summary": "Read AGENTS.md, version-manifest.md, upgrade-orchestration.md, the head of compatibility-matrix.md, compatibility-matrix.json keys, upgrade-waves.json (21 components, 45 NOT_YET_MODELLED) and versions/*.yaml on origin/main c5867495. R489 and manifest.py resolve exist only on the chore/version-manifest-p2-1 branch, so the document marks them pending; R497 (#1089) and the CNCF pin file with R496 (#1088) are merged on main and are described as such. Review round 1 aligned the document with section 9 (owner decisions 1 to 8)."
+      "summary": "Read AGENTS.md, version-manifest.md, upgrade-orchestration.md, the head of compatibility-matrix.md, compatibility-matrix.json keys, upgrade-waves.json (21 components, 45 NOT_YET_MODELLED) and versions/*.yaml on origin/main c5867495. R489 and manifest.py resolve exist only on the chore/version-manifest-p2-1 branch, so the document marks them pending; R497 (#1089) and the CNCF pin file with R496 (#1088) are merged on main and are described as such. Review round 1 aligned the document with section 9 (owner decisions 1 to 8). Review round 2 corrected the manifest count (64 on the P2-1 branch), moved the conformance source into a head manifest block, made security.decision a per-advisory list and fixed Decision references."
     },
     {
       "id": "e2r",

@@ -74,12 +74,12 @@
       "id": "e4live",
       "type": "live_verification",
       "status": "passed",
-      "summary": "Live trial on the local single-node cluster (K8s v1.38.0), 2026-12-18 KST, by the orchestrator. The Gitea copies of ghost-pod-reaper.yaml and velero.yaml equalled main; the Gitea copy of trivy-db-refresh.yaml differed from main only by a skopeo digest (c5902f01..., from an earlier live push; that digest is ALSO gone from quay.io) so the live CronJob only worked from the node image cache; all three branch files were pushed. trivy-db-refresh: Argo synced the CronJob to quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983...; a manual  pulled it (imageID sha256:497c4983...) and finished with 'failures: 0' (trivy-db promoted, trivy-java-db skipped-current). ghost-pod-reaper: CronJob moved to docker.io/alpine/k8s:1.37.4; a manual job completed ('Reaped count: 0', DRY_RUN=false, GRACE_MINUTES=15). Trial jobs deleted."
+      "summary": "Live trial on the local single-node cluster (K8s v1.38.0), 2026-12-18 KST, by the orchestrator. The Gitea copies of ghost-pod-reaper.yaml and velero.yaml equalled main; the Gitea copy of trivy-db-refresh.yaml differed from main only by a skopeo digest (c5902f01..., from an earlier live push; that digest is ALSO gone from quay.io) so the live CronJob only worked from the node image cache; all three branch files were pushed. trivy-db-refresh: Argo synced the CronJob to quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983...; a manual job created from the CronJob (kubectl create job --from=cronjob/trivy-db-refresh) pulled it (imageID sha256:497c4983...) and finished with 'failures: 0' (trivy-db promoted, trivy-java-db skipped-current). ghost-pod-reaper: CronJob moved to docker.io/alpine/k8s:1.37.4; a manual job completed ('Reaped count: 0', DRY_RUN=false, GRACE_MINUTES=15). Trial jobs deleted."
     },
     {
       "id": "e5",
       "type": "limitation",
-      "summary": "Not exercised live: alpine/git v2.56.1 (only used by the portal Kaniko build Job), the Velero kubectl helper (unused while upgradeCRDs=false), the curl 8.24.0 DNS probe (Kakao regression only), the portal dependency overrides (nothing runs until a portal release),  and  behaviour of the 1.37.4 helper beyond the reaper's own run, and the full make test of the final head (orchestrator)."
+      "summary": "Not exercised live: alpine/git v2.56.1 (only used by the portal Kaniko build Job), the Velero kubectl helper (unused while upgradeCRDs=false), the curl 8.24.0 DNS probe (Kakao regression only), the portal dependency overrides (nothing runs until a portal release), and the date -d and kubectl delete --force behaviour of the 1.37.4 helper beyond the reaper's own run, and the full make test of the final head (orchestrator)."
     },
     {
       "id": "e6",

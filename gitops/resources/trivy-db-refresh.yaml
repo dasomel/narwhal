@@ -29,8 +29,11 @@
 #   manifest reads), so the extra runs are cheap. Cost: the mirror can lag upstream by up to 6h.
 # D-SECDB-AUTO-IMAGE: quay.io/skopeo/stable (skopeo is the tool the manual flow uses; the image is
 #   multi-arch amd64+arm64, Fedora based with bash and coreutils, verified by listing its layers).
-#   Pinned by tag AND index digest (scripts/airgap/lib/image-digests.tsv); v1.25.1 is the newest
-#   published image (the v1.25.2 git tag has no quay.io/skopeo/stable image yet, 2026-12-14). The
+#   Pinned by tag AND index digest, frozen as a manifest-pin row in scripts/airgap/lib/image-digests.tsv
+#   (upstream re-pushes v1.25.1, so a tracked row failed the weekly drift gate, #1069); v1.25.1 is the newest
+#   published image (the v1.25.2 git tag has no quay.io/skopeo/stable image yet, 2026-12-14). The tag is
+#   the quay.io `v1.25.1-immutable` variant (2026-12-18): the mutable v1.25.1 was re-pushed and the first
+#   pinned digest became MANIFEST_UNKNOWN; an immutable tag cannot move, so the pin stays pullable. The
 #   cooling window no longer applies (owner decision 2026-12-13). The v1.25 image carries its
 #   policy.json under /usr/share/containers (not /etc/containers), still default insecureAcceptAnything.
 # D-SECDB-AUTO-STORAGE: the push is streamed (no full copy on node disk) and leaves the previous
@@ -86,7 +89,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: refresh
-              image: quay.io/skopeo/stable:v1.25.1@sha256:c5902f010284019d678d13c2b2b191a001681667702d27b2a26cd0413457992d
+              image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
               imagePullPolicy: IfNotPresent
               securityContext:
                 allowPrivilegeEscalation: false

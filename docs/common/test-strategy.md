@@ -175,7 +175,7 @@ per-component adapters are registered in `scripts/test/t2/`. The first adapter,
   `failure-injection-catalog.md`. This is a **T1 static preflight**;
   R88 confirms a PASS on the real chart, and R89 confirms that removing the CPU request with `yq` in a temp copy always FAILs.
 - `keycloak --mode runtime` does not pull; it uses only the locally preloaded
-  `quay.io/keycloak/keycloak:26.8.2` to start a `start-dev` container. On every run it
+  `quay.io/keycloak/keycloak:26.8.3` to start a `start-dev` container. On every run it
   creates an ephemeral realm/client/user/password, configures the groups and audience mappers, and then
   verifies the bare `groups` and client `aud` of a password grant access token.
 
@@ -272,7 +272,7 @@ failure/rollback injection and alert storm/notification failure are not implemen
   R19/R20/R33/R58-R60 (§3.1).
 - **Missing**: canary/staged upgrade automation, a preflight gate, zero/minimal-disruption
   verdicts, storing rollback evidence after an upgrade, and automatic verification of "combinations" in the version matrix (e.g. whether K8s
-  1.36.8 + Cilium 1.20.5 + Istio 1.32.1 run together) — today there are only per-component
+  1.38.0 + Cilium 1.20.5 + Istio 1.32.1 run together) — today there are only per-component
   1:1 version comparisons, and the concept of combination compatibility does not exist at all.
 
 ### 3.7 T7 — zero coverage

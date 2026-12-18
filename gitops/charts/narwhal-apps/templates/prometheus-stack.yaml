@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: kube-prometheus-stack
-    targetRevision: 96.2.1
+    targetRevision: 96.4.0
     helm:
       valuesObject:
         # D610-1: Cilium replaces kube-proxy; kubeadm etcd exposes HTTP metrics on 2381.
@@ -120,7 +120,7 @@ spec:
           prometheusSpec:
             scrapeClasses:
               - name: narwhal-no-auth
-            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): chart 96.2.1 defaults pod securityContext to
+            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): chart 96.4.0 defaults pod securityContext to
             # 1000:2000 (fsGroup 2000); prometheus-operator v0.95.2 sets no container-level UID/GID on
             # prometheus or config-reloader, so pod-level 10100:10100 moves all containers above 10000.
             # Cost: existing clusters must re-own the nfs-csi TSDB PVC from 1000:2000 to 10100:10100
@@ -356,7 +356,7 @@ spec:
               type: RuntimeDefault
         alertmanager:
           alertmanagerSpec:
-            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): move pod securityContext from chart 96.2.1
+            # D-E2-PROM-UID (CIS 5.7.3 KSV020/KSV021): move pod securityContext from chart 96.4.0
             # default 1000:2000 to platform UID/GID 10100:10100. Cost: existing clusters must re-own
             # the nfs-csi Alertmanager PVC via scripts/ops/migrate-pv-ownership.sh while paused/scaled
             # to 0. Escape hatch: revert this block and re-own the PVC back to 1000:2000.

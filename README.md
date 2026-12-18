@@ -108,7 +108,7 @@ the Kubernetes prerequisites pre-installed.
 
 ## Features
 
-- **Kubernetes v1.36** - Supported upstream release branch; default local profile is HA (3 control planes + 3 workers, tolerates 1 control-plane failure). A single-node local profile is available for development, without HA guarantees.
+- **Kubernetes v1.38** - Supported upstream release branch; default local profile is HA (3 control planes + 3 workers, tolerates 1 control-plane failure). A single-node local profile is available for development, without HA guarantees.
 - **GitOps** - ArgoCD + Gitea (App-of-Apps pattern)
 - **SSO** - Keycloak OIDC (via APISIX openid-connect plugin, App integration: ArgoCD, Grafana, Gitea, Harbor, Headlamp)
 - **Observability** - Prometheus, Grafana, Loki, Tempo, Hubble
@@ -195,7 +195,7 @@ a reader trusts is whichever they hit first.
 
 | Component | Version | Description |
 |-----------|---------|-------------|
-| Kubernetes | v1.36.x | Container orchestration |
+| Kubernetes | v1.38.x | Container orchestration |
 | Cilium | v1.19.x | CNI + kube-proxy replacement |
 | Hubble | v1.19.x | Network observability |
 | kube-vip | v1.3.x | Control plane VIP HA |
@@ -221,7 +221,7 @@ a reader trusts is whichever they hit first.
 | Kyverno | v1.18.x | Policy engine |
 | Headlamp | v0.46.x | Kubernetes UI |
 | APISIX | 3.15.x | API Gateway (TLS + OIDC) |
-| SeaweedFS | v4.57.x | Object storage (S3) |
+| SeaweedFS | v4.58.x | Object storage (S3) |
 | Velero | v1.19.x | Backup & Restore |
 
 ## Management Portal
@@ -445,7 +445,7 @@ velero backup get
 `Vagrantfile` variables:
 
 ```ruby
-K8S_VERSION = "1.36"           # Kubernetes version
+K8S_VERSION = "1.38"           # Kubernetes version
 MASTER_COUNT = 3               # Master nodes (HA, 1 fault tolerance)
 WORKER_COUNT = 3               # Worker nodes
 MASTER_MEMORY = 6144           # Master RAM (MB) - control-plane + DaemonSets headroom

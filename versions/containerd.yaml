@@ -7,7 +7,7 @@ doc:
   order: 20
   rows:
     - label: containerd
-      version: "repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (2.2.2 live 2026-11-03, 2.3.x LTS available)"
+      version: "repo default 2.x on both 24.04 (apt 2.2.1) and 26.04 (a node measurement on 2026-11-03 showed 2.2.2; 2.3.x LTS noted upstream then, not rechecked)"
       description: >-
         Container runtime (Ubuntu apt; `CONTAINERD_VERSION` is unset by default and 02-containerd.sh
         does not pin a version; Ubuntu 26.04 Resolute apt archive serves `2.2.2-0ubuntu1.2` on

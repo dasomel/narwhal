@@ -44,7 +44,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace monitoring \
     --create-namespace \
-    --version 96.2.1 \
+    --version 96.4.0 \
     --set kubeProxy.enabled=false \
     --set kubeEtcd.enabled=true \
     --set kubeEtcd.service.port=2381 \
@@ -211,7 +211,7 @@ chunksCache:
   enabled: false
 resultsCache:
   enabled: false
-# D-LOKI-CANARY-DISABLE: top-level key in chart 22.1.0 (not under monitoring)
+# D-LOKI-CANARY-DISABLE: top-level key in chart 22.2.0 (not under monitoring)
 lokiCanary:
   enabled: false
 test:
@@ -223,7 +223,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install loki "$(chart loki)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 22.1.0 \
+    --version 22.2.0 \
     -f /tmp/loki-values.yaml; then
     LOKI_OK=true; break
   fi
@@ -272,7 +272,7 @@ collectors:
     presets: [small, daemonset, filesystem-log-reader]
     includeDestinations:
       - tempo
-    # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0);
+    # D-ALLOY-IMAGE-PIN: pin the Alloy image (operator 0.10.0 would otherwise deploy its bundled v1.22.0, 0.11.0 v1.23.0);
     # same block as gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml.
     image:
       tag: v1.23.0
@@ -280,7 +280,7 @@ collectors:
       internalTrafficPolicy: Local
       labels:
         istio.io/use-waypoint: "none"
-    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.3 upstream default (same 9 rules as 4.2.0)
+    # D-ALLOY-RBAC (KSV041): Secret read removed. The k8s-monitoring 4.6.4 upstream default (same 9 rules as 4.2.0)
     # (collectors/upstream/alloy-values.yaml) grants core [configmaps, secrets] get/list/watch cluster-wide
     # "for remote.kubernetes.*". This collector has no remote.kubernetes.*, remoteConfig or Secret-backed
     # destination auth (rendered and live config.alloy contain none; loki.secretfilter only redacts log
@@ -594,7 +594,7 @@ for attempt in 1 2 3 4 5; do
   if helm upgrade --install k8s-monitoring "$(chart k8s-monitoring)" \
     --force-conflicts \
     --namespace monitoring \
-    --version 4.6.3 \
+    --version 4.6.4 \
     -f /tmp/k8s-monitoring-values.yaml; then
     K8S_MONITORING_OK=true; break
   fi

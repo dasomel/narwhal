@@ -88,7 +88,9 @@
       "seroval": "~1.6.11",
       "postcss": ">=8.5.10",
       "cookie": ">=0.7.0",
-      "ip-address": ">=10.1.1"
+      "ip-address": ">=10.1.1",
+      "cross-spawn": "^7.1.1",
+      "ws": "8.23.2"
     }
   }
 }

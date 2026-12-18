@@ -157,7 +157,7 @@ def mutations():
         ("bootstrap --set reopens lance", "boot", "--set s3.enabled=true \\\n", "--set s3.enabled=true \\\n    --set s3.lancePort=9101 \\\n"),
         ("lance ingress enabled", "app", "          lancePort: 0\n", "          lancePort: 0\n          lanceIngress:\n            enabled: true\n"),
         ("worker enabled", "app", "          lancePort: 0\n", "          lancePort: 0\n        worker:\n          enabled: true\n"),
-        ("chart pins diverge", "boot", "--version 4.57.0 ", "--version 4.56.0 "),
+        ("chart pins diverge", "boot", "--version 4.58.0 ", "--version 4.57.0 "),
         ("R494 wiring dropped", "reg", "check-seaweedfs-lance-off.py --mutation-verify", "check-seaweedfs-lance-off.py"),
     ]
 

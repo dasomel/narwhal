@@ -25,7 +25,7 @@ VERSIONS_ALIASES = {
 # Other rows intentionally use union semantics because their sources differ.
 EACH_SOURCE_ROWS = {
     "Istio ambient": ("1.32.1",),
-    "Backup": ("12.2.5", "1.15.0"),
+    "Backup": ("12.2.6", "1.15.0"),
 }
 
 
@@ -189,8 +189,8 @@ def mutation_verify(root):
 
     try:
         mutate([
-            (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "targetRevision: 12.2.5", "targetRevision: 99.0.0"),
-            (Path("scripts/cluster/08-4-storage.sh"), "--version 12.2.5", "--version 99.0.0"),
+            (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "targetRevision: 12.2.6", "targetRevision: 99.0.0"),
+            (Path("scripts/cluster/08-4-storage.sh"), "--version 12.2.6", "--version 99.0.0"),
         ], "Velero chart pin mutation")
         mutate([
             (Path("gitops/charts/narwhal-apps/templates/velero.yaml"), "velero-plugin-for-aws:v1.15.0", "velero-plugin-for-aws:v9.9.9"),

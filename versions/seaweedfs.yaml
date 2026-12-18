@@ -2,15 +2,15 @@ schema: narwhal.versions/v1
 name: seaweedfs
 kind: component
 status: imported
-version: v4.57
+version: v4.58
 doc:
   section: Storage
   order: 60
   rows:
     - label: SeaweedFS
-      version: "{version} (chart 4.57.0)"
+      version: "{version} (chart 4.58.0)"
       description: >-
-        S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.57");
+        S3-compatible object storage (Apache 2.0); image tag scheme = chart appVersion ("4.58");
         ARM64 needs nodeSelector override; no upstream Kubernetes 1.36/1.37 support matrix published
         (untested)
 sinks: []

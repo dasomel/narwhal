@@ -13,7 +13,7 @@ configuration resynchronization can stall after it is recreated
 ## Scope and actual dependency order
 
 APISIX is installed with chart `3.1.0`, and the current values use app `3.21.0` and Ingress
-Controller `1.8.0`. APISIX uses the etcd at `apisix-etcd.platform-system.svc.cluster.local:2379`
+Controller `1.8.4`. APISIX uses the etcd at `apisix-etcd.platform-system.svc.cluster.local:2379`
 as its configuration store, and the Controller watches the `ApisixRoute` CRD
 ([`apisix.yaml`](../../gitops/charts/narwhal-apps/templates/apisix.yaml),
 [`VERSIONS.md`](../../VERSIONS.md)). The gateway also uses a wildcard TLS Secret and
@@ -26,13 +26,13 @@ next step before the gate of the previous step passes.
 |---|---|---|
 | 0 | Kubernetes/Cilium, cert-manager, cluster DNS | API access, the Pod network, the `narwhal-wildcard-tls` Secret and `narwhal-ca-issuer` must be healthy. The detailed platform order follows [`upgrade-orchestration.md`](upgrade-orchestration.md). |
 | 1 | `apisix-etcd` | Upgrade/restart is currently forbidden. To proceed, a separate change must provide persistent storage and a verified snapshot/restore, and the empty-prefix recovery risk must be removed. Do not simply scale a single-member etcd to multiple members. |
-| 2 | Gateway and Ingress Controller of the APISIX chart | Review the compatibility of the changed chart/app/controller version combination in advance, then perform only one upgrade at a time. Controller `1.8.0` is designated as frozen in `VERSIONS.md`, so changing it requires a separate migration design, including the v2 transition, first. |
+| 2 | Gateway and Ingress Controller of the APISIX chart | Review the compatibility of the changed chart/app/controller version combination in advance, then perform only one upgrade at a time. Controller `1.8.4` is designated as frozen in `VERSIONS.md`, so changing it requires a separate migration design, including the v2 transition, first. |
 | 3 | Routes and TLS user traffic | The work closes only when synchronization of `ApisixRoute`, `ApisixUpstream` and `ApisixTls` in `narwhal-platform` and verification of actual representative paths pass. These resources are managed by [`apisix-routes.yaml`](../../gitops/charts/narwhal-platform/templates/apisix-routes.yaml) and `apisix-infra.yaml`. |
 
 Until the blocking condition of step 1 is resolved, do not run any change that could
 recreate the APISIX pods. The existing recovery document mentions the previous combination
 `apisix-ingress-controller 0.14.1`, but the current `VERSIONS.md` and `apisix.yaml` declare
-`1.8.0`. This version mismatch does not guarantee that the recovery procedure applies to the
+`1.8.4`. This version mismatch does not guarantee that the recovery procedure applies to the
 current combination, so it must be verified and corrected separately before the upgrade.
 
 ## Pre-run checkpoints and preflight
@@ -122,7 +122,7 @@ pins and values from the checkpoint to GitOps, and apply it through the approved
 procedure. Confirm that Argo CD applied the previous revision. A procedure that runs
 `helm rollback` directly inside the workload creates drift from the GitOps desired state,
 so it is not used.
-`apisix-etcd` may stay on 3.5.36 (a patch rollback is not required).
+`apisix-etcd` may stay on 3.5.37 (a patch rollback is not required).
    **Rollback below 3.21 (ordered; the etcd data carries `$ENC$v1$` secrets):** a pre-3.21
 gateway is expected to read those values as literal text (inferred, not measured: whether 3.15 only misreads them or fails config load was not tested), so the five `openid-connect` routes (`gitea`,
 `hubble`, `prometheus`, `alertmanager`, `nfs-quota-agent`) stop working until etcd holds

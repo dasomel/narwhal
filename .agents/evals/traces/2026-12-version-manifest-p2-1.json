@@ -14,6 +14,7 @@
       "AGENTS.md",
       "Makefile",
       "docs/common/version-manifest.md",
+      "scripts/ci/check-versions-md-coverage.py",
       "scripts/test/lib/check-version-manifest-gen.py",
       "scripts/test/lib/check-version-manifest.py",
       "scripts/test/regression-check-kakao.sh",
@@ -115,13 +116,35 @@
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "static, on the branch head before the PR; no live cluster",
+      "scope": "static, on the branch head before the PR; no live cluster; first run before the re-alignment with origin/main (see e4m for the merged state)",
       "evidence": [
         "test:git show origin/main:VERSIONS.md | shasum -a 256 equals shasum -a 256 VERSIONS.md after manifest.py gen --write (2764e904...29e2); gen --check -> rc 0; two consecutive gen --write runs leave the file unchanged",
         "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0 and portal/src/data/oss-versions.generated.json sha256 unchanged (d7cfc88f...09fb)",
         "test:python3 scripts/test/lib/check-version-manifest-gen.py --mutation-verify -> rc 0 (21 mutations rejected, 3 outside-the-markers edits accepted, 4 resolve scenarios on temporary git repositories)",
         "test:python3 scripts/test/lib/check-version-manifest.py --mutation-verify -> rc 0 (31 mutations); python3 scripts/versions/manifest.py check -> rc 0 (64 manifests)",
         "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; every scripts/test/lib check that greps VERSIONS.md -> rc 0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e3m",
+      "type": "design_decision",
+      "summary": "D-REALIGN-MAIN: the branch (cut at 843474c3) was re-aligned by merging origin/main (14 commits: K8s 1.38 default, security wave 1, 17 hand-written marker regions, R496/R497) instead of rebasing. Conflicts: .agents/skills/narwhal-version-upgrade/SKILL.md (kept item 9 of this branch, which names make versions and manifest.py resolve, plus main's item 10 on the CNCF pin), scripts/test/regression-check-kakao.sh (kept R489 and main's R496 side by side), versions/kubernetes.yaml (main's minors.1.38 block with the 1.38.0 image digests kept next to this branch's doc block; the Kubernetes row description replaced by main's current VERSIONS.md text so the generated table equals main). Facts (versions, pins, digests) come from main; the manifest structure comes from this branch. Escape hatch: git revert of the merge commit."
+    },
+    {
+      "id": "e3n",
+      "type": "bug_fix",
+      "summary": "After the merge python3 scripts/versions/manifest.py import re-derived the 57 imported manifests from main's VERSIONS.md (18 manifest files changed: apisix-etcd, apisix-ingress-controller, argocd, cert-manager, chaos-mesh, cloudnative-pg, containerd, grafana-alloy, grafana, keycloak-operator, keycloak, kube-prometheus-stack, loki, seaweedfs 4.58, skopeo v1.25.1-immutable, velero-ui, velero, kubernetes); gen --write then changed nothing. R497 failed for versions/nextjs.yaml (hint nextjs does not match the VERSIONS.md text Next.js), fixed with the alias nextjs -> next.js in scripts/ci/check-versions-md-coverage.py."
+    },
+    {
+      "id": "e4m",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static, on the merged tree (merge of origin/main into the branch); no live cluster, full make test not run here",
+      "evidence": [
+        "test:git diff origin/main -- VERSIONS.md portal/src/data/oss-versions.generated.json is empty (the generated tables equal main byte for byte; VERSIONS.md sha256 4935a062...3d51); python3 scripts/versions/manifest.py gen --write -> generated regions already up to date",
+        "test:python3 scripts/versions/manifest.py check -> rc 0 (64 manifests); R488 check-version-manifest.py --mutation-verify -> rc 0 (31 mutations); R489 check-version-manifest-gen.py --mutation-verify -> rc 0 (21 mutations rejected, 3 outside-the-markers edits accepted)",
+        "test:R496 check-conformance-pins.py --mutation-verify -> rc 0; R497 check-versions-md-coverage.py (plain and --mutation-verify) -> rc 0 (234 pinned versions, 3 allow-listed)",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; make validate -> rc 0"
       ]
     },
     {

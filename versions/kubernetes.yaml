@@ -1,13 +1,13 @@
 schema: narwhal.versions/v1
 name: kubernetes
 kind: os-package
-version: 1.36.8
+version: 1.38.0
 upstream: https://github.com/kubernetes/kubernetes
 packages:
   repo: "https://pkgs.k8s.io/core:/stable:/v{minor}/deb/"
   names: [kubeadm, kubelet, kubectl]
 # Source of the kubeadm-managed image tags in scripts/airgap/lib/kubeadm-images.tsv (D-994-KUBEADM-TAGS).
-# The default minor and the prepared 1.37 carry digests; R488 compares rows and the digest header line.
+# The live 1.36, the intermediate 1.37 and the default 1.38 carry digests; R488 compares rows and the digest header line.
 minors:
   "1.35":
     images:
@@ -32,6 +32,15 @@ minors:
         digest: sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
       - ref: registry.k8s.io/coredns/coredns:v1.14.6
         digest: sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
+  "1.38":
+    patch: v1.38.0
+    images:
+      - ref: registry.k8s.io/pause:3.10.2
+        digest: sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
+      - ref: registry.k8s.io/etcd:3.7.3-0
+        digest: sha256:0d27b9478551f431f82d1e0ddb6c87ad07ebae8b904c637f3a99213349523910
+      - ref: registry.k8s.io/coredns/coredns:v1.15.0
+        digest: sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
 doc:
   section: Core Components
   order: 10
@@ -39,11 +48,20 @@ doc:
     - label: Kubernetes
       version: "v{version}"
       description: >-
-        Container orchestration. Default install pin is `v1.36.8` (`2026-12-09`, EOL `2027-06-28`);
-        the local single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to
-        `v1.36.8` with `scripts/ops/upgrade-k8s.sh` on `2026-12-14` (`1.35` maintenance starts
-        `2026-12-28`, EOL `2027-02-28`). `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`,
-        `kubeadm.k8s.io/v1beta3` removed; Cilium `1.20` untested on `1.37`)
+        Container orchestration. Default install pin is `v1.38.0` (`2026-12-16`, maintenance
+        `2027-12-28`, EOL `2028-02-28` per the upstream release schedule; owner decision 2026-12-17,
+        **upgrade path live-verified 2026-12-17, fresh install verified statically only**;
+        `kubeadm.k8s.io/v1beta3` removed in `1.37`, fresh installs already use `v1beta4`). The local
+        single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to `v1.36.8` on
+        `2026-12-14` and on `2026-12-17` to `v1.38.0` in two `scripts/ops/upgrade-k8s.sh` hops
+        (`v1.36.8` -> `v1.37.4` -> `v1.38.0`, one minor per run, both PASS; etcd `3.6.8` -> `3.7.0`
+        -> `3.7.3`; take an etcd snapshot first, see `docs/common/k8s-upgrade.md`); it now runs
+        `v1.38.0`. A fresh install, a conformance run, HA/airgap and kube-bench were not exercised.
+        `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`). Cilium `1.20.5` is
+        upstream-untested on `1.37` and `1.38` (its matrix covers `1.33`-`1.36`), cert-manager
+        `v1.21.3` states support up to `1.36`, and Istio `1.32.1` has the open waypoint Gateway
+        controller issue istio/istio#61940 (fix after `1.32.1`); all stay **untested**, not
+        supported
     - label: kubeadm
       order: 30
       version: "v{version}"

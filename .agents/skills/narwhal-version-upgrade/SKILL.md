@@ -39,6 +39,7 @@ metadata:
 7. If a cluster is available, confirm the application-reported running version rather than inferring it from chart metadata.
 8. Finish with `narwhal-verification` and state any runtime gap.
 9. A portal-requested upgrade arrives as an issue generated from the portal's Settings > OSS updates tab (end-to-end flow: `docs/common/oss-update-process.md`). `make versions` regenerates `VERSIONS.md` and then runs `node portal/scripts/gen-oss-versions.mjs`; `version-check` CI enforces the latter with `--check`. After a conflicted merge run `python3 scripts/versions/manifest.py resolve`.
+10. A Kubernetes default bump (`versions/kubernetes.yaml`, Vagrantfile `K8S_PATCH_VERSION`) also bumps `scripts/test/conformance/pinned-versions.env`; R496 fails otherwise. Procedure: `docs/common/cncf-conformance-pin.md`.
 
 ## Verification
 

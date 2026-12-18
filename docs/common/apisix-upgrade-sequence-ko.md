@@ -12,7 +12,7 @@
 ## 적용 범위와 실제 의존 순서
 
 APISIX는 chart `3.1.0`으로 설치되며, 현재 값은 앱 `3.21.0`과 Ingress Controller
-`1.8.0`을 사용한다. APISIX는 `apisix-etcd.platform-system.svc.cluster.local:2379`의
+`1.8.4`을 사용한다. APISIX는 `apisix-etcd.platform-system.svc.cluster.local:2379`의
 etcd를 설정 저장소로 사용하고, Controller는 `ApisixRoute` CRD를 감시한다
 ([`apisix.yaml`](../../gitops/charts/narwhal-apps/templates/apisix.yaml),
 [`VERSIONS.md`](../../VERSIONS.md)). 게이트웨이는 wildcard TLS Secret과
@@ -25,12 +25,12 @@ etcd를 설정 저장소로 사용하고, Controller는 `ApisixRoute` CRD를 감
 |---|---|---|
 | 0 | Kubernetes/Cilium, cert-manager, 클러스터 DNS | API 접근, Pod 네트워크, `narwhal-wildcard-tls` Secret 및 `narwhal-ca-issuer`가 정상이어야 한다. 상세 플랫폼 순서는 [`upgrade-orchestration.md`](upgrade-orchestration.md)를 따른다. |
 | 1 | `apisix-etcd` | 현재는 업그레이드/재시작 금지. 진행하려면 별도 변경으로 지속 저장소와 검증된 snapshot/restore가 마련되고, 빈-prefix 복구 위험이 제거되어야 한다. 단일 멤버 etcd를 다중 멤버로 단순 scale 변경하지 않는다. |
-| 2 | APISIX chart의 gateway 및 Ingress Controller | 변경된 chart/app/controller 버전 조합을 사전 호환성 검토한 뒤 한 번에 한 업그레이드만 수행한다. Controller `1.8.0`은 `VERSIONS.md`에서 동결 대상으로 지정되어 있으므로, 이를 변경할 경우 v2 전환을 포함한 별도 migration 설계가 선행되어야 한다. |
+| 2 | APISIX chart의 gateway 및 Ingress Controller | 변경된 chart/app/controller 버전 조합을 사전 호환성 검토한 뒤 한 번에 한 업그레이드만 수행한다. Controller `1.8.4`은 `VERSIONS.md`에서 동결 대상으로 지정되어 있으므로, 이를 변경할 경우 v2 전환을 포함한 별도 migration 설계가 선행되어야 한다. |
 | 3 | 라우트와 TLS 사용자 트래픽 | `narwhal-platform`의 `ApisixRoute`, `ApisixUpstream`, `ApisixTls` 동기화 및 실제 대표 경로 검증이 통과해야 작업을 닫는다. 해당 리소스는 [`apisix-routes.yaml`](../../gitops/charts/narwhal-platform/templates/apisix-routes.yaml)과 `apisix-infra.yaml`이 관리한다. |
 
 단계 1의 차단 조건이 해소되기 전에는 APISIX pod 재생성 가능성이 있는 변경을
 실행하지 않는다. 기존 recovery 문서는 이전 조합 `apisix-ingress-controller 0.14.1`을
-언급하지만, 현재 `VERSIONS.md`와 `apisix.yaml`은 `1.8.0`을 선언한다. 이 버전
+언급하지만, 현재 `VERSIONS.md`와 `apisix.yaml`은 `1.8.4`을 선언한다. 이 버전
 불일치는 복구 절차의 현재 조합 적용성을 보장하지 않으므로, 업그레이드 전에 별도
 검증·정정해야 한다.
 
@@ -111,7 +111,7 @@ gateway 재시작은 route key와 API 데이터 경로 검증 전까지 금지�
 복구하는 새 변경을 만들고 승인된 Gitea push 절차로 반영한다. Argo CD가 이전
 revision을 적용했는지 확인한다. workload 내부에서 `helm rollback`을 직접 실행하는
 절차는 GitOps desired state와 drift를 만들므로 사용하지 않는다.
-`apisix-etcd`는 3.5.36에 둘 수 있다(patch rollback 불필요).
+`apisix-etcd`는 3.5.37에 둘 수 있다(patch rollback 불필요).
    **3.21 미만으로 rollback(순서 고정; etcd에 `$ENC$v1$` secret이 있음):** 3.21 미만
 gateway는 이 값을 문자열 그대로 읽을 것으로 추정되므로(측정 아님: 3.15가 잘못 읽기만 하는지 설정 로드에 실패하는지는 시험하지 않음), etcd가 평문 `$env://` 값을 다시 갖기 전까지
 `openid-connect` route 5개(`gitea`, `hubble`, `prometheus`, `alertmanager`,

@@ -14,13 +14,13 @@ spec:
   source:
     repoURL: http://gitea-http.devtools.svc.cluster.local:3000/api/packages/gitea-admin/helm
     chart: velero
-    targetRevision: 12.2.5
+    targetRevision: 12.2.6
     helm:
       skipCrds: true
       valuesObject:
-        # D-VELERO-IMAGE-TAG (2026-12-14): the newest vmware-tanzu chart (12.2.5) still ships appVersion
+        # D-VELERO-IMAGE-TAG (2026-12-14): the newest vmware-tanzu chart (12.2.6) still ships appVersion
         # 1.18.2, so the server/node-agent image tag is pinned over it to v1.19.0 (the chart renders
-        # `image.repository:image.tag` for both; helm template 12.0.3 -> 12.2.5 differs only by chart label,
+        # `image.repository:image.tag` for both; helm template 12.0.3 -> 12.2.6 differs only by chart label,
         # an optional PDB, a POD_NAME env, BSL caCertRef and the 1.18.2 tag). The chart's crds/ hold the 1.18.2
         # schema and 1.19 is NOT optional-fields-only: the 1.19 server writes DownloadRequest status.phase=Failed
         # (the 1.18 enum allows only New/Processed, so viewing the logs of a FailedValidation backup leaves
@@ -36,7 +36,7 @@ spec:
         # a chart ships 1.19 and bump targetRevision with it (strict plugin pairing: plugin v1.15.x = Velero 1.19.x).
         image:
           tag: v1.19.0
-        # Chart 12.2.5: additionalLabels selects this monitor in prometheus-stack.
+        # Chart 12.2.6: additionalLabels selects this monitor in prometheus-stack.
         metrics:
           enabled: true
           serviceMonitor:
@@ -139,7 +139,7 @@ spec:
           image:
             # docker.io: shell 포함 kubectl 이미지, ghcr.io/registry.k8s.io 대안 없음 (distroless)
             repository: docker.io/alpine/k8s
-            tag: "1.31.4"
+            tag: "1.37.4"
         deployNodeAgent: true
         nodeAgent:
           podVolumePath: /var/lib/kubelet/pods

@@ -125,10 +125,10 @@ UPSTREAM_PSS_CONTROLS: dict[str, tuple[tuple[str, str, str, tuple[str, ...]], ..
 }
 
 EXPECTED_SYSTEM_IMAGES = (
-    "registry.k8s.io/kube-apiserver:v1.36.8",
-    "registry.k8s.io/kube-controller-manager:v1.36.8",
-    "registry.k8s.io/kube-scheduler:v1.36.8",
-    "registry.k8s.io/coredns/coredns:v1.14.2",
+    "registry.k8s.io/kube-apiserver:v1.38.0",
+    "registry.k8s.io/kube-controller-manager:v1.38.0",
+    "registry.k8s.io/kube-scheduler:v1.38.0",
+    "registry.k8s.io/coredns/coredns:v1.15.0",
     "registry.k8s.io/metrics-server/metrics-server:v0.9.1",
     "registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0",
     "registry.k8s.io/sig-storage/csi-provisioner:v6.3.0",
@@ -149,10 +149,10 @@ EXPECTED_SYSTEM_IMAGES = (
 )
 
 MUST_NOT_EXCLUDE_IMAGES = (
-    "registry.k8s.io/etcd:3.5.36-0",
+    "registry.k8s.io/etcd:3.5.37-0",
     "docker.io/istio/proxyv2:1.32.1-distroless",
     "ghcr.io/dasomel/narwhal-portal:1.1.43",
-    "docker.io/alpine/k8s:1.31.4",
+    "docker.io/alpine/k8s:1.37.4",
     "quay.io/cilium/tetragon:v1.0.0",
     "registry.k8s.io/sig-storage/hostpathplugin:v1.0.0",
 )

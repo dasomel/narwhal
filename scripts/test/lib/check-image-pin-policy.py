@@ -10,7 +10,8 @@ deployed reference, with a frozen `manifest-pin` row in image-digests.tsv.
 Checks: images.txt has no floating tag outside a reasoned allowlist; kong and valkey are
 patch-tag@digest pinned and agree with image-digests.tsv (source manifest-pin); every deployed
 reference (dashboard values, portal valkey, argocd-redis, OpenBao snapshot job) carries the
-same pin; the refresh script treats manifest-pin as frozen. --mutation-verify proves each
+same pin; the trivy-db-refresh skopeo (#1069, re-pushed upstream like kong) is pinned the same way
+and its CronJob carries the images.txt tag@digest; the refresh script treats manifest-pin as frozen. --mutation-verify proves each
 rule fires.
 """
 import os
@@ -32,13 +33,13 @@ F = {
     "backup": "gitops/resources/openbao-backup.yaml",
     "db": "gitops/resources/narwhal-db.yaml",
     "cnpg": "scripts/cluster/07-cnpg.sh",
+    "trivy": "gitops/resources/trivy-db-refresh.yaml",
 }
 # Release-line tags that existed before #955. Each stays gated by its `crane digest` tsv row;
 # tightening them to patch tags + digests is a separate change (one image family per PR).
 LEGACY_LINE_TAGS = {
     "busybox:1.28": "pre-#955 release-line tag, drift still gated by its crane-digest row",
-    "chrislusf/seaweedfs:4.57": "SeaweedFS releases are major.minor only, so this is the full version",
-    "mirror.gcr.io/chrislusf/seaweedfs:4.40": "SeaweedFS releases are major.minor only, so this is the full version",
+    "chrislusf/seaweedfs:4.58": "SeaweedFS releases are major.minor only, so this is the full version",
     "docker.io/library/busybox:1.36": "pre-#955 release-line tag, drift still gated by its crane-digest row",
     "docker.io/library/registry:2": "pre-#955 major-line tag, drift still gated by its crane-digest row",
 }
@@ -58,6 +59,7 @@ SCAN_SKIP_PREFIXES = ("scripts/test/", "scripts/airgap/tests/")
 PINS = {  # images.txt ref -> (tsv ref, pinned-in text)
     "kong": ("kong", "3.9.5"),
     "valkey": ("docker.io/valkey/valkey", "9.2.2-alpine"),
+    "skopeo": ("quay.io/skopeo/stable", "v1.25.1-immutable"),
 }
 
 
@@ -127,6 +129,11 @@ def check(t, scan_files=None):
         used = re.findall(r"docker\.io/valkey/valkey:[^\s\"'`]+", code)
         if not used or (d and any(r != f"docker.io/valkey/valkey:9.2.2-alpine@{d}" for r in used)):
             p.append(f"[E] {F[key]} valkey reference must be docker.io/valkey/valkey:9.2.2-alpine@<images.txt digest>, found {used}")
+    d = digests.get("skopeo")
+    code = "\n".join(l for l in t["trivy"].splitlines() if not l.lstrip().startswith("#"))
+    used = re.findall(r"quay\.io/skopeo/stable:[^\s\"'`]+", code)
+    if not used or (d and any(r != f"quay.io/skopeo/stable:v1.25.1-immutable@{d}" for r in used)):
+        p.append(f"[J] {F['trivy']} skopeo image must be quay.io/skopeo/stable:v1.25.1-immutable@<images.txt digest>, found {used}")
     pg = [r for r in refs if r.startswith("ghcr.io/cloudnative-pg/postgresql:")]
     m = re.fullmatch(rf"(ghcr\.io/cloudnative-pg/postgresql:18\.7-system-trixie)@({DIGEST})", pg[0]) if len(pg) == 1 else None
     if not m:
@@ -244,6 +251,13 @@ MUTATIONS = (
     ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:899d3ed526b6"),
     ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:..."),
     ("cnpg", "POSTGRES_VERSION:-18.7-system-trixie@", "POSTGRES_VERSION:-18@"),
+    ("images", "\nquay.io/skopeo/stable:v1.25.1-immutable@sha256:", "\nquay.io/skopeo/stable:v1.25.1-immutable\n#"),
+    ("images", "quay.io/skopeo/stable:v1.25.1-immutable@", "quay.io/skopeo/stable:v1.25@"),
+    ("tsv", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281\t2026-12-18T07:37:43Z\tmanifest-pin\n",
+     "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281\t2026-12-18T07:37:43Z\tcrane digest\n"),
+    ("tsv", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:597c"),
+    ("trivy", "image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c", "image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:597c"),
+    ("trivy", "image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:", "image: quay.io/skopeo/stable:v1.25.1-immutable#"),
 )
 
 

@@ -176,7 +176,7 @@ R326(`check-cnpg-monitoring-alerts.py`)은 `prometheus-alerts.yaml` 안의 cloud
   R88은 실제 chart PASS, R89는 temp-copy에서 CPU request를 `yq`로 제거해 반드시 FAIL하는지
   확인한다.
 - `keycloak --mode runtime`은 pull하지 않고 로컬에 사전 적재된
-  `quay.io/keycloak/keycloak:26.8.2`만 사용해 `start-dev` 컨테이너를 기동한다. 매 실행마다
+  `quay.io/keycloak/keycloak:26.8.3`만 사용해 `start-dev` 컨테이너를 기동한다. 매 실행마다
   ephemeral realm/client/user/password를 만들고 groups 및 audience mapper를 설정한 뒤,
   password grant access token의 bare `groups`와 client `aud`를 검증한다.
 
@@ -273,7 +273,7 @@ TODO로 주석 처리된 채로 남아 있다 — 확인 완료, 알림 채널 �
   정적으로 이미 검증한다(§3.1).
 - **없음**: canary/staged upgrade 자동화, preflight 게이트, zero/minimal-disruption
   판정, upgrade 후 rollback evidence 저장, version matrix의 "조합"(예: K8s
-  1.36.8 + Cilium 1.20.5 + Istio 1.32.1가 같이 도는지) 자동 검증 — 지금은 컴포넌트별
+  1.38.0 + Cilium 1.20.5 + Istio 1.32.1가 같이 도는지) 자동 검증 — 지금은 컴포넌트별
   1:1 버전 비교만 있고 조합 호환성 개념 자체가 없다.
 
 ### 3.7 T7 — 커버리지 0

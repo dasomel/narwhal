@@ -8,10 +8,12 @@ doc:
   order: 10
   rows:
     - label: Velero
-      version: "{version} (chart 12.2.5)"
+      version: "{version} (chart 12.2.6)"
       description: >-
         Kubernetes backup & restore (keep upgradeCRDs:false for ARM64; chart 12 init image =
-        registry.k8s.io/kubectl; chart 12.2.5 ships app 1.18.2, so `image.tag: v1.19.0` is pinned
+        registry.k8s.io/kubectl; chart 12.2.6 ships app 1.18.2, so `image.tag: v1.19.0` is pinned
         over it; its 1.18 CRDs are skipped and the 1.19.0 CRDs ship from
-        `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS)
+        `gitops/resources/velero-crds.yaml`, D-VELERO-CRDS); 12.2.6 is the last release in the
+        frozen vmware-tanzu repo, newer charts ship from velero-io.github.io/helm-chart (source not
+        switched yet)
 sinks: []

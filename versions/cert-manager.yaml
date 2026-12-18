@@ -11,5 +11,5 @@ doc:
       version: "{version} (chart)"
       description: >-
         TLS certificate automation (container UID/GID now 65532/65532 — PSA check; upstream supports
-        Kubernetes 1.33-1.36, no 1.37 statement)
+        Kubernetes 1.33-1.36, no 1.37/1.38 statement)
 sinks: []

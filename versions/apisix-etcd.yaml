@@ -2,13 +2,13 @@ schema: narwhal.versions/v1
 name: apisix-etcd
 kind: component
 status: imported
-version: 3.5.36
+version: 3.5.37
 doc:
   section: Networking
   order: 50
   rows:
     - label: etcd (APISIX)
-      version: "{version} (`registry.k8s.io/etcd:3.5.36-0`)"
+      version: "{version} (`registry.k8s.io/etcd:3.5.37-0`)"
       description: >-
         APISIX configuration store (stay on 3.5 latest patch: `apache/apisix` 3.21.0 does not
         document etcd 3.6/3.7 support — `apisix/cli/env.lua` sets `min_etcd_version = "3.4.0"`,

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-chaos-apisix-patches-20261216",
+  "task": "Prepare three patch upgrades (no live trial yet): Chaos Mesh v2.8.9 -> v2.8.10 (chart 2.8.10), APISIX etcd registry.k8s.io/etcd 3.5.36-0 -> 3.5.37-0, APISIX Ingress Controller 1.8.0 -> 1.8.4 (chart 0.14.1, 2.x line stays frozen), across GitOps pins, explicit Chaos Mesh controller RBAC, bootstrap script, air-gap image/digest inventories, VERSIONS.md, compatibility matrix, portal data and R406/etcd/IC static checks.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-chaos-apisix-patches.json",
+      "VERSIONS.md",
+      "configs/license-policy.json",
+      "docs/README.md",
+      "docs/common/apisix-etcd-recovery.md",
+      "docs/common/apisix-upgrade-sequence-ko.md",
+      "docs/common/apisix-upgrade-sequence.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compliance-hardening.md",
+      "docs/runbooks/apisix-etcd-tls.md",
+      "docs/runbooks/apisix-ingress-2x-migration.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-apps/templates/apisix.yaml",
+      "gitops/charts/narwhal-apps/templates/chaos-mesh.yaml",
+      "gitops/charts/narwhal-apps/templates/trivy-operator.yaml",
+      "gitops/charts/narwhal-platform/templates/apisix-infra.yaml",
+      "gitops/resources/chaos-mesh-rbac.yaml",
+      "portal/src/data/compliance-acceptance-rules.json",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/i18n.ts",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/cluster/08-1-networking.sh",
+      "scripts/cluster/lib/recover-apisix-resource-sync.sh",
+      "scripts/ops/apisix-etcd-tls-rollout.sh",
+      "scripts/test/lib/check-chaos-mesh-scope.py",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "scripts/test/lib/check-kubeadm-image-tags.py",
+      "scripts/test/lib/test-apisix-etcd-tls-rollout.sh",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation, one commit per component. Targets verified against upstream on 2026-12-16 (GitHub releases API non-prerelease, chart repo index.yaml, crane digest/manifest amd64+arm64). Out of scope: any cluster, Gitea or Argo CD mutation, push, CHANGELOG/lessons-log history, existing traces; APISIX Ingress Controller 2.x stays frozen; etcd stays on the 3.5 line."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Audited release notes and diffs. Chaos Mesh 2.8.10: helm template 2.8.9 vs 2.8.10 with the repo values differs in CRDs (spec required on HTTPChaos/IOChaos/JVMChaos, PodIOChaos targets, StatusCheck CEL expression, minLength), the two image tags, and the validate-auth ValidatingWebhookConfiguration rule resources now ['*','workflownodes/status']; daemon/controller securityContext, probes, args and the images.registry default (cr.chaos-mesh.dev) are unchanged. Upstream #5320 makes validate-auth send a cluster-wide SubjectAccessReview verb 'use' on workflownodes and physicalmachinechaos for the controller, and #5333 makes the RemoteCluster controller update remoteclusters and remoteclusters/status; with rbac.create=false the repo's explicit ClusterRole lacked both. etcd 3.5.37: patch release (auth range_end fix, lease keepalive, rafthttp timeouts, bbolt 1.3.13, dependency CVE bumps); image is still distroless (/usr/local/bin/{etcd,etcdctl,etcdutl}), user 0 / cmd unchanged. IC 1.8.1-1.8.4: etcd-adapter bump, force hard delete, plugin_config_namespace (not in chart 0.14.1 CRDs), deletion-reference fix, workqueue Forget fix, process exits when provider init fails (1.8.4); helm template chart 0.14.1 with the 08-1 values differs only in the controller image; pkg/id/idgen.go (used by recover-apisix-resource-sync.sh) blob is identical in v1.8.0 and v1.8.4.",
+      "evidence": [
+        "artifact:crane digest ghcr.io/chaos-mesh/chaos-mesh:v2.8.10 -> sha256:1aacc737658ad6155038d4d67f8f869fde6187065034020f1da908c0f3edad10; chaos-daemon:v2.8.10 -> sha256:b1811ec6d08776391962fff1169c399e41cfdea26fa1782cd45645af0253ec1a (both linux/amd64+arm64)",
+        "artifact:crane digest registry.k8s.io/etcd:3.5.37-0 -> sha256:11cb830c35e5467abc6458bbff337423a80e2672d4b1f992eaf51d9b07452af9 (amd64, arm64, ppc64le, s390x)",
+        "artifact:crane digest apache/apisix-ingress-controller:1.8.4 -> sha256:5d279f14d0cc6b7f4413e8f7f4c86f91cc2698e6d15dbfc5d022eab3cc8a0246 (linux/amd64+arm64)",
+        "artifact:chaos-mesh/chaos-mesh v2.8.10 release notes, PR #5320 and #5333 diffs, pkg/webhook/validate_auth.go; apache/apisix-ingress-controller v1.8.1-v1.8.4 release notes and compare v1.8.0...v1.8.4; etcd-io/etcd CHANGELOG-3.5 v3.5.37"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Chaos Mesh: targetRevision 2.8.10 (images.registry=ghcr.io kept), gitops/resources/chaos-mesh-rbac.yaml ClusterRole gains update on remoteclusters, update on remoteclusters/status and use on physicalmachinechaos/workflownodes (mirrors the rules the chart renders with securityMode=true, clusterScoped=false); R406 allowlist and mutations extended (34). etcd: apisix-infra.yaml image tag, images.txt, image-digests.tsv, VERSIONS.md, runbooks, checks and fixtures that quote the tag. IC: image tag in apisix.yaml and 08-1-networking.sh, images.txt, image-digests.tsv, VERSIONS.md, docs, portal live-facts fixture; portal oss-versions.generated.json regenerated."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation only; no live trial has happened",
+      "summary": "Static verification of all three commits on the final tree, all exit 0: make validate; scripts/ci/check-version-consistency.sh; check-compatibility-matrix.py and check-compatibility-pins.py with --mutation-verify; R406 check-chaos-mesh-scope.py --mutation-verify (34 mutations rejected); check-license-policy.py; check-chart-upstream-sources.py; check-sbom-inventory-completeness.py; check-portal-oss-updates-truth.py --mutation-verify (28 rejected); analyze-upgrade-impact.py --mutation-verify (52 rejected); scripts/versions/manifest.py check; pytest scripts/airgap/tests (209 passed); gen-oss-versions.mjs --check; every check under scripts/test/lib and scripts/ci that greps etcd/apisix/chaos (--mutation-verify where supported, 82 files); markdownlint-changed.py --base origin/main; portal pnpm test (240 files, 4207 passed, 1 todo) and pnpm typecheck.",
+      "evidence": [
+        "test:/tmp/w4gw-run/verify.out 85 rc=0 lines, 0 failures",
+        "test:portal pnpm test -> 240 files, 4207 passed; pnpm typecheck -> rc 0",
+        "test:markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (k8s v1.36.8), 2026-12-16 KST, by the orchestrator. (1) Chaos Mesh 2.8.10: chart published to Gitea (201); Gitea copies of chaos-mesh.yaml and chaos-mesh-rbac.yaml equal to main; both pushed; Argo chaos-mesh Synced/Healthy; controller-manager ghcr.io/chaos-mesh/chaos-mesh:v2.8.10 and chaos-daemon v2.8.10, 0 restarts, 0 forbidden/error lines in 10 minutes; can-i use workflownodes and physicalmachinechaos: yes; a disposable pause pod in chaos-testing was deleted by a PodChaos pod-kill within 45 s (the controller is namespace-scoped: a first attempt in another namespace was not reconciled, as designed); objects removed. (2) apisix-etcd 3.5.37-0: scripts/ops/apisix-etcd-tls-rollout.sh backup first (in-PVC snapshot verified, 1111 keys, routes 26/26, upstreams 14/14, ssls 1/1); apisix-infra.yaml pushed (Gitea copy equal to main); Recreate roll took ~15 s; etcdctl endpoint health healthy, endpoint status version 3.5.37, /apisix keys present, a second backup afterwards shows the same sync counts 26/26, 14/14, 1/1; gateway hostnames grafana, argocd, keycloak, harbor answer 302. (3) APISIX Ingress Controller 1.8.4: the live Deployment is a Helm release (apisix-ingress-controller rev 3, chart 0.14.1), not Argo-managed, so it was upgraded with helm upgrade --reuse-values --set image.tag=1.8.4 --skip-crds from the node's chart copy: ready 1/1, 0 error lines; ApisixRoutes/Upstreams 29 ResourcesSynced and 2 ResourceSyncAborted (route and upstream nfs-quota-agent with a stale 503 'no healthy etcd endpoint' message from the etcd roll window; APISIX itself is in sync per the backup counts)."
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not done: a re-sync of the stale nfs-quota-agent status conditions (they persist until the resource changes or the controller resyncs), mirroring the four new digests to the bastion, K8s 1.37, Trivy re-scan on the new images and the full make test (orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Chaos Mesh 2.8.10, apisix-etcd 3.5.37 and APISIX IC 1.8.4 branch is complete: static checks pass and the in-place live trial passed (e4live). Not done: stale nfs-quota-agent status conditions, bastion mirroring, Trivy re-scan, full make test."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place live trial (e4live)."
+    }
+  ]
+}

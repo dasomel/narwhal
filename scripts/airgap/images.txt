@@ -26,14 +26,23 @@
 #     both pins together when intentionally upgrading a build-helper image.
 #
 # Last regenerated (--live): 2026-07-28 (from live cluster)
+#
+# BODY ORDER: the lines below are sorted in plain byte order (LC_ALL=C sort) with no comments or
+# blank lines among them, so the body can be generated deterministically. Notes that used to sit
+# between body lines live here:
+#   - redis: public.ecr.aws/docker/library/redis is intentionally absent from the body (it sat
+#     next to the quay.io/argoproj/argocd line); see EXCLUDED at the top.
+#   - docker.io/aquasec/kube-bench is listed for the CIS benchmark; it is the upstream Docker Hub
+#     image, measured by the orchestrator (amd64/arm64).
 
-apache/apisix-ingress-controller:1.8.0
+apache/apisix-ingress-controller:1.8.4
 apache/apisix:3.21.0-ubuntu
 busybox:1.28
-chrislusf/seaweedfs:4.57
+chrislusf/seaweedfs:4.58
 docker.gitea.com/gitea:28.4.0-rootless
-docker.io/alpine/git:v2.54.0@sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464
-docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036
+docker.io/alpine/git:v2.56.1@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1
+docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea
 docker.io/falcosecurity/falco:0.45.2
 docker.io/falcosecurity/falcosidekick:2.35.1
 docker.io/goharbor/harbor-core:v2.16.0
@@ -53,7 +62,7 @@ docker.io/istio/install-cni:1.32.1-distroless
 docker.io/istio/pilot:1.32.1-distroless
 docker.io/istio/proxyv2:1.32.1-distroless
 docker.io/istio/ztunnel:1.32.1
-docker.io/kiwigrid/k8s-sidecar:2.14.3
+docker.io/kiwigrid/k8s-sidecar:2.15.0
 docker.io/kubernetesui/dashboard-api:1.14.0
 docker.io/kubernetesui/dashboard-auth:1.4.0
 docker.io/kubernetesui/dashboard-metrics-scraper:1.2.2
@@ -66,24 +75,25 @@ docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e5576
 docker.io/velero/velero:v1.19.0
 gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
 ghcr.io/aquasecurity/node-collector:0.3.1
-ghcr.io/chaos-mesh/chaos-daemon:v2.8.9
-ghcr.io/chaos-mesh/chaos-mesh:v2.8.9
+ghcr.io/chaos-mesh/chaos-daemon:v2.8.10
+ghcr.io/chaos-mesh/chaos-mesh:v2.8.10
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0
 ghcr.io/cloudnative-pg/pgbouncer:1.26.1
 ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
 ghcr.io/dasomel/narwhal-portal:1.1.43
 ghcr.io/dasomel/nfs-quota-agent:v0.6.0
 ghcr.io/dexidp/dex:v2.46.0
-ghcr.io/grafana/alloy-operator:1.16.0
+ghcr.io/grafana/alloy-operator:1.17.0
 ghcr.io/headlamp-k8s/headlamp:v0.46.0
+ghcr.io/jkroepke/kube-webhook-certgen:1.11.2
 ghcr.io/kube-vip/kube-vip:v1.3.2
+ghcr.io/kyverno/readiness-checker:v1.20.0
+ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6
 kong:3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e
 mirror.gcr.io/aquasec/trivy-operator:0.37.0
 mirror.gcr.io/aquasec/trivy:0.77.0
-mirror.gcr.io/chrislusf/seaweedfs:4.40
-mirror.gcr.io/curlimages/curl:8.21.0
-# (public.ecr.aws/docker/library/redis intentionally absent — see EXCLUDED at the top)
-quay.io/argoproj/argocd:v3.6.6
+mirror.gcr.io/curlimages/curl:8.24.0
+quay.io/argoproj/argocd:v3.6.7
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359
 quay.io/cilium/cilium:v1.20.5
 quay.io/cilium/hubble-relay:v1.20.5
@@ -92,37 +102,34 @@ quay.io/cilium/hubble-ui:v0.13.6
 quay.io/cilium/operator-generic:v1.20.5
 quay.io/jetstack/cert-manager-cainjector:v1.21.3
 quay.io/jetstack/cert-manager-controller:v1.21.3
-quay.io/jetstack/cert-manager-webhook:v1.21.3
 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
-quay.io/keycloak/keycloak-operator:26.8.2
-quay.io/keycloak/keycloak:26.8.2
+quay.io/jetstack/cert-manager-webhook:v1.21.3
+quay.io/keycloak/keycloak-operator:26.8.3
+quay.io/keycloak/keycloak:26.8.3
 quay.io/kiwigrid/k8s-sidecar:2.14.3
 quay.io/metallb/controller:v0.16.2
 quay.io/metallb/speaker:v0.16.2
 quay.io/openbao/openbao:2.7.3
-ghcr.io/jkroepke/kube-webhook-certgen:1.11.2
 quay.io/prometheus-operator/prometheus-config-reloader:v0.94.2
 quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2
 quay.io/prometheus-operator/prometheus-operator:v0.95.2
 quay.io/prometheus/alertmanager:v0.35.1-distroless
 quay.io/prometheus/node-exporter:v1.13.1-distroless
 quay.io/prometheus/prometheus:v3.17.0-distroless
-quay.io/skopeo/stable:v1.25.1
-ghcr.io/kyverno/readiness-checker:v1.20.0
-ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6
+quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
 reg.kyverno.io/kyverno/background-controller:v1.20.0
 reg.kyverno.io/kyverno/cleanup-controller:v1.20.0
 reg.kyverno.io/kyverno/kyverno-cli:v1.20.0
 reg.kyverno.io/kyverno/kyverno:v1.20.0
 reg.kyverno.io/kyverno/kyvernopre:v1.20.0
 reg.kyverno.io/kyverno/reports-controller:v1.20.0
-registry.k8s.io/coredns/coredns:v1.14.2
-registry.k8s.io/etcd:3.5.36-0
-registry.k8s.io/etcd:3.6.8-0
-registry.k8s.io/kube-apiserver:v1.36.8
-registry.k8s.io/kube-controller-manager:v1.36.8
-registry.k8s.io/kube-proxy:v1.36.8
-registry.k8s.io/kube-scheduler:v1.36.8
+registry.k8s.io/coredns/coredns:v1.15.0
+registry.k8s.io/etcd:3.5.37-0
+registry.k8s.io/etcd:3.7.3-0
+registry.k8s.io/kube-apiserver:v1.38.0
+registry.k8s.io/kube-controller-manager:v1.38.0
+registry.k8s.io/kube-proxy:v1.38.0
+registry.k8s.io/kube-scheduler:v1.38.0
 registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0
 registry.k8s.io/kubectl:v1.34.13
 registry.k8s.io/metrics-server/metrics-server:v0.9.1
@@ -134,6 +141,3 @@ registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0
 registry.k8s.io/sig-storage/livenessprobe:v2.19.0
 registry.k8s.io/sig-storage/nfsplugin:v4.13.6
 velero/velero-plugin-for-aws:v1.15.0
-
-# CIS benchmark; upstream Docker Hub image measured by orchestrator (amd64/arm64).
-docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea

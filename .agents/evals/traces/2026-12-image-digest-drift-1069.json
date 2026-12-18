@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-image-digest-drift-1069-20261215",
+  "task": "Clear the 2026-12-14 Image Digest Drift failure (issue #1069): sync the refresh-image-digests.sh heredoc header with the committed image-digests.tsv header, refresh the moved crane-digest rows (keycloak, keycloak-operator, skopeo, busybox), and keep the R322 skopeo coupling consistent. Frozen portal-pin/manifest-pin rows are left untouched (they only warn).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-image-digest-drift-1069.json",
+      "docs/common/lessons-log.md",
+      "gitops/resources/trivy-db-refresh.yaml",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/refresh-image-digests.sh",
+      "scripts/test/lib/check-trivy-db-auto-refresh.py"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: issue #1069 (scheduled Image Digest Drift failure on main). Changed: refresh-image-digests.sh header heredoc line, image-digests.tsv rows for keycloak 26.8.2, keycloak-operator 26.8.2, skopeo v1.25.1 and busybox 1.38.0, the skopeo pin in gitops/resources/trivy-db-refresh.yaml, the matching R322 literals in check-trivy-db-auto-refresh.py, a lessons-log row, and this trace. Untouched: frozen pins alpine/git v2.54.0 (portal-pin) and cloudnative-pg postgresql 18.7-system-trixie (manifest-pin), and historical traces."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Reproduced from the failing scheduled run: refresh-image-digests.sh --check diffed the generated header (heredoc still said '<patch tag>@<digest> (kong, valkey)') against the committed TSV header (which also names the CNPG postgresql operand), and upstream re-pushes moved the keycloak, keycloak-operator and skopeo digests; busybox 1.38.0 moved again on 2026-12-15 (seen in the first branch dispatch).",
+      "evidence": [
+        "artifact:https://github.com/dasomel/narwhal/issues/1069",
+        "ci:image-digest-drift workflow_dispatch run 49439342187 on fix/image-digest-drift-1069 -> failed only on busybox 1.38.0"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Synced the heredoc header line with the committed TSV header, refreshed the four moved crane-digest rows, bumped the skopeo digest in the trivy-db-refresh CronJob and the R322 mutation literals together so the TSV/CronJob coupling holds, and recorded the incident in docs/common/lessons-log.md."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "image digest drift check on the branch head plus the R322/R461 static checks touched by the skopeo bump",
+      "evidence": [
+        "ci:image-digest-drift workflow_dispatch run 49439621020 on 6848fc7 -> success",
+        "test:python3 scripts/test/lib/check-trivy-db-auto-refresh.py -> PASS; --mutation-verify -> PASS (46 mutations rejected)",
+        "test:python3 scripts/test/lib/check-image-pin-policy.py --mutation-verify -> R461 ok (34 mutations rejected)",
+        "test:lessons-log three-column format check -> pass"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "quay.io/skopeo/stable:v1.25.1 behaves like a manifest-pin (its digest is coupled to the CronJob via R322) but is tracked as a crane-digest row, so the next upstream rebuild will fail the weekly drift gate again. Marking it manifest-pin is left for a separate change."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Complete for #1069: the drift check passes on the branch head, R322 and R461 checks pass, frozen pins unchanged. Not addressed: skopeo pin classification (e5)."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: drift dispatch succeeded on 6848fc7 and targeted static checks passed."
+    }
+  ]
+}

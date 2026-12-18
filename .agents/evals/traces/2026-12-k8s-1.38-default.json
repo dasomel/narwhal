@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-k8s-1-38-default-20261217",
+  "task": "Make Kubernetes v1.38.0 (GA 2026-12-16) the default install of Narwhal and prepare the two-hop existing-cluster upgrade v1.36.8 -> v1.37.4 -> v1.38.0 with scripts/ops/upgrade-k8s.sh: pins, airgap list/digests, kubeadm image table, versions manifests, compatibility matrix rows, an exact-version cooling exception (D-K8SUP-COOLING-OWNER), checks and the runbook. Static preparation only.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-k8s-1.38-default.json",
+      ".claude/agents/infra-scout.md",
+      ".claude/hooks/session-start.sh",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "README-ko.md",
+      "README.md",
+      "VERSIONS.md",
+      "Vagrantfile",
+      "docs/common/accelerator-backend-conformance-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.json",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/gpu-partitioning-policy.md",
+      "docs/common/k8s-upgrade.md",
+      "docs/common/lessons-log.md",
+      "docs/common/test-strategy-ko.md",
+      "docs/common/test-strategy.md",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/oss-updates/status.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/analyze-upgrade-impact-mutations.py",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/airgap/lib/kubeadm-images.tsv",
+      "scripts/cluster/02-init-cluster.sh",
+      "scripts/common/03-k8s-install.sh",
+      "scripts/ops/lib/k8s-upgrade.py",
+      "scripts/ops/upgrade-k8s.sh",
+      "scripts/test/lib/check-compatibility-matrix.py",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "scripts/test/lib/check-containerd-runtime-baseline.py",
+      "scripts/test/lib/check-k8s-upgrade.py",
+      "scripts/test/lib/check-kubeadm-image-tags.py",
+      "scripts/test/regression-check-kakao.sh",
+      "versions/kubernetes.yaml",
+      "versions/platform.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation (owner decision 2026-12-17). The static preparation phase made no cluster, Gitea or Argo CD contact and no push (the later live two-hop upgrade is event e4live). Fresh-install path (Vagrantfile, 02-init-cluster.sh, 03-k8s-install.sh, airgap) and upgrade path (upgrade-k8s.sh, matrix, runbook) both moved; 1.37.4 stays a valid intermediate target everywhere. Out of scope: compliance-acceptance owner strings and i18n coredns/etcd reason texts that still cite 1.36.8 / coredns v1.14.2 (measured on 1.36.8, not re-measured on 1.38)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured the target facts: crane digest of the seven kubeadm images for v1.38.0 (etcd 3.7.3-0, coredns v1.15.0, pause 3.10.2) matches the research file; kubernetes/website schedule.yaml gives 1.38 maintenance 2027-12-28 and EOL 2028-02-28 and v1.38.0 release date 2026-12-16. The cooling gate in scripts/ops/lib/k8s-upgrade.py refuses v1.38.0 (1 day old) with no override short of --release-date or --skip-cooling, which contradicts the owner's no-cooling decision and is unauditable.",
+      "evidence": [
+        "artifact:crane digest registry.k8s.io/{kube-apiserver,kube-controller-manager,kube-scheduler,kube-proxy}:v1.38.0, etcd:3.7.3-0, coredns/coredns:v1.15.0, pause:3.10.2 -> digests in scripts/airgap/lib/image-digests.tsv",
+        "artifact:/Users/m/narwhal-run/research/k8s-1.38-facts.md (pkgs.k8s.io 1.37.0-1.1..1.37.4-1.1 and 1.38.0-1.1; etcd 3.6.8 -> 3.7.0 -> 3.7.3; kubeadm v1beta3 removed in 1.37; 1.38 rejects OIDC JWKS RSA keys > 4096 bits)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Default pins to 1.38.0 (Vagrantfile K8S_VERSION 1.38, K8S_PATCH_VERSION, 02/03 script defaults, versions/*.yaml with a 1.38 digest block, VERSIONS.md, portal generated data and status fixture, READMEs, CHANGELOGs, airgap images.txt/image-digests.tsv/kubeadm-images.tsv rows for 1.37 and 1.38). compatibility-matrix.json gains declared 1.37 and 1.38 rows, releaseDates and coolingExceptions {v1.38.0: decidedOn, reason}; k8s-upgrade.py check_cooling honours only an exact version with a non-empty reason (PASS with a COOLING EXCEPTION reason, echoed to stderr by upgrade-k8s.sh), every other fresh version, minor/wildcard key or empty reason fails closed. check-compatibility-matrix.py validates the new keys; check-k8s-upgrade.py, check-kubeadm-image-tags.py, check-containerd-runtime-baseline.py, check-compliance-scan-coverage.py and analyze-upgrade-impact-mutations.py follow the new default with mutation cases. docs/common/k8s-upgrade.md gets the two-hop runbook (mandatory pre-hop etcd snapshot, Velero/CNPG backups, --accept-downtime, checks, rollback) and the 1.37/1.38 audit notes."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation only (this event ran no cluster contact; the live two-hop upgrade is recorded separately in e4live)",
+      "evidence": [
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check -> rc 0; check-version-manifest.py --mutation-verify (R488) -> rc 0 (31 mutations rejected)",
+        "test:check-compatibility-matrix.py (R238) and --mutation-verify -> rc 0; check-compatibility-pins.py --mutation-verify -> rc 0",
+        "test:check-k8s-upgrade.py (R471) --mutation-verify -> rc 0 (81 static + 23 behavioural = 104 mutations rejected: exact-version cooling exception passes with a reason, another fresh version fails, empty reason fails, non-date or future decidedOn fails, prefix match rejected)",
+        "test:check-kubeadm-image-tags.py (R475) --mutation-verify -> rc 0 (33 mutations); check-containerd-runtime-baseline.py --mutation-verify -> rc 0 (33); check-compliance-scan-coverage.py --mutation-verify -> rc 0 (40)",
+        "test:python3 scripts/airgap/lib/analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); check-license-policy.py and check-chart-upstream-sources.py -> rc 0; python3 -m pytest scripts/airgap/tests -> 209 passed",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; check-portal-oss-updates-truth.py --mutation-verify -> rc 0 (28 mutations); portal pnpm vitest run src/lib/oss-updates -> 53 passed; markdownlint-changed.py --base origin/main -> rc 0"
+      ]
+    },
+    {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live two-hop upgrade of the local single-node cluster vagrant-narwhal on 2026-12-17 KST, by the orchestrator, with this branch's scripts/ops/upgrade-k8s.sh (hop script run from the host). Before: Velero daily-full backup (Completed 20 min earlier), CNPG backup (completed), and an etcd snapshot (232 MB, sha256 identical on the node and off-node in ~/narwhal-backups, taken with etcdctl 3.6.0 inside the etcd pod) before each hop; Keycloak signing keys RSA 2048 (limit is 4096 in 1.38). To make the baseline green the orchestrator first cleaned pre-existing noise: deleted the 3 stale failed trivy-db-refresh Jobs (a manual run of the CronJob succeeded with 0 failures; the earlier 502 came from the post-boot window), deleted two old PartiallyFailed Velero backups with DeleteBackupRequest (velero-daily-full-20261214020001 and velero-daily-openbao-20261216130129) which cleared the stale Degraded status of the velero Argo app (a plain kubectl delete of a Backup is recreated by Velero's backup-sync), and closed the unfinished 12-14 run record with --apply --resume (all node steps were already done; its post-verify had failed only on those two Degraded items). Preflight: all gates PASS (node name must equal the cluster node name narwhal-master-1 and --known-hosts must hold the host key; --accept-downtime is needed for preflight too on a single control plane). Hop 1 v1.36.8 -> v1.37.4: apply completed, server v1.37.4, etcd registry.k8s.io/etcd:3.7.0-0, all pods Ready, 62/62 Argo apps Synced/Healthy, Cilium OK, three waypoint Gateways Programmed, test-sso.sh FAIL 0 WARN 0; the script's own post_verify_cluster failed once right after the kubelet restart (pods still settling) and passed on --verify and on --apply --resume which closed the run record. Hop 2 v1.37.4 -> v1.38.0: the cooling gate passed through D-K8SUP-COOLING-OWNER and logged COOLING EXCEPTION; apply completed, server v1.38.0, etcd 3.7.3-0, coredns v1.15.0, kube-apiserver v1.38.0, 62/62 apps Synced/Healthy, Cilium OK, waypoint Gateways Programmed, 6/6 Certificates True, test-sso.sh FAIL 0 WARN 0, post_verify_cluster PASS after --resume (same transient failure right after apply)."
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not done: HA topology, airgap/Kakao, a fresh install on a disposable VM with the 1.38 default (the install scripts are verified only statically), a conformance run on 1.38, kube-bench (--with-kube-bench), K8s 1.37/1.38 support claims for Cilium, cert-manager and Istio remain upstream-undeclared (the live run is evidence, not a support statement), and the full make test of the final head (orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Kubernetes v1.38.0 default branch is complete: static checks pass (e4) and the in-place two-hop live upgrade passed (e4live). Not done: fresh-install rehearsal, conformance run on 1.38, HA/airgap, full make test of the final head."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place two-hop live upgrade (e4live)."
+    }
+  ]
+}

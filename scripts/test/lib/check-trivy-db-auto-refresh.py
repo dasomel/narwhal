@@ -97,12 +97,14 @@ def static(root):
     for kind in ("requests", "limits"):
         assert {"cpu", "memory"} <= set(c["resources"].get(kind, {})), f"resources.{kind} needs cpu and memory"
 
-    m = re.fullmatch(r"(quay\.io/skopeo/stable:(v\d+\.\d+\.\d+))@(sha256:[0-9a-f]{64})", c["image"])
+    m = re.fullmatch(r"(quay\.io/skopeo/stable:(v\d+\.\d+\.\d+(?:-immutable)?))@(sha256:[0-9a-f]{64})", c["image"])
     assert m, f"image must be quay.io/skopeo/stable:<tag>@sha256:<digest>, got {c['image']}"
     tag_ref, digest = m.group(1), m.group(3)
     rows = [l.split("\t") for l in (root / DIGESTS).read_text().splitlines() if l.startswith(tag_ref + "\t")]
     assert len(rows) == 1 and rows[0][1] == digest, f"image-digests.tsv must pin {tag_ref} to {digest}"
-    assert tag_ref in (root / IMAGES).read_text().splitlines(), f"{tag_ref} missing from images.txt"
+    # #1069: upstream re-pushes the skopeo tag, so the row is a frozen manifest-pin (R461 [B][C][J]).
+    assert rows[0][3:4] == ["manifest-pin"], f"image-digests.tsv row {tag_ref} must be source manifest-pin, got {rows[0][3:]}"
+    assert f"{tag_ref}@{digest}" in (root / IMAGES).read_text().splitlines(), f"{tag_ref}@{digest} missing from images.txt"
 
     env = {e["name"]: e for e in c["env"]}
     for name, key in (("HARBOR_REGISTRY", "registry"), ("HARBOR_USERNAME", "username"), ("HARBOR_PASSWORD", "password")):
@@ -647,7 +649,7 @@ MUTATIONS = [
     ("TLS verification disabled", CRON, '--dest-cert-dir "${CERT_ROOT}/${HARBOR_REGISTRY}"', "--dest-tls-verify=false"),
     ("runs as root", CRON, "runAsNonRoot: true", "runAsNonRoot: false"),
     ("writable root filesystem", CRON, "readOnlyRootFilesystem: true", "readOnlyRootFilesystem: false"),
-    ("image unpinned", CRON, "@sha256:c5902f010284019d678d13c2b2b191a001681667702d27b2a26cd0413457992d", ""),
+    ("image unpinned", CRON, "@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281", ""),
     ("concurrent runs allowed", CRON, "concurrencyPolicy: Forbid", "concurrencyPolicy: Allow"),
     ("java-db tag drifts from security-db.txt", CRON, "ghcr.io/aquasecurity/trivy-java-db:1 \\", "ghcr.io/aquasecurity/trivy-java-db:2 \\"),
     ("size floor removed", CRON, "20000000", "0"),
@@ -689,7 +691,9 @@ MUTATIONS = [
     ("runbook anchor broken", ALERTS, "#보안-db-자동-갱신-d-secdb-auto", "#refresh"),
     ("runbook heading missing", README, RUNBOOK_HEADING, "### 다른 제목"),
     ("fetch prune does not delete", FETCH, 'rm -rf "${stale_dir}" ;;', "true ;;"),
-    ("digest table out of step", DIGESTS, "quay.io/skopeo/stable:v1.25.1\tsha256:c590", "quay.io/skopeo/stable:v1.25.1\tsha256:0000"),
+    ("digest table out of step", DIGESTS, "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:0000"),
+    ("digest row not frozen", DIGESTS, "2026-12-18T07:37:43Z\tmanifest-pin", "2026-12-18T07:37:43Z\tcrane digest"),
+    ("images.txt drops the skopeo digest", IMAGES, "quay.io/skopeo/stable:v1.25.1-immutable@sha256:", "quay.io/skopeo/stable:v1.25.1-immutable\n#"),
 ]
 
 

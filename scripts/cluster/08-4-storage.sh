@@ -177,7 +177,7 @@ for attempt in 1 2 3 4 5; do
     --force-conflicts \
     --namespace storage \
     --create-namespace \
-    --version 4.57.0 \
+    --version 4.58.0 \
     -f /tmp/seaweedfs-values.yaml \
     --set global.storageClass=nfs-csi \
     --set master.enabled=true \
@@ -629,7 +629,7 @@ echo "=== Installing Velero ==="
 kubectl create namespace storage --dry-run=client -o yaml | kubectl apply -f -
 
 cat > /tmp/velero-values.yaml << EOF
-# D-VELERO-IMAGE-TAG: chart 12.2.5 ships appVersion 1.18.2; pin v1.19.0 (see velero.yaml; CRDs: D-VELERO-CRDS).
+# D-VELERO-IMAGE-TAG: chart 12.2.6 ships appVersion 1.18.2; pin v1.19.0 (see velero.yaml; CRDs: D-VELERO-CRDS).
 image:
   tag: v1.19.0
 rbac:
@@ -711,7 +711,7 @@ kubectl:
   image:
     # docker.io: registry.k8s.io/kubectl은 distroless(shell 없음), ghcr.io 대안 부재
     repository: docker.io/alpine/k8s
-    tag: "1.31.4"
+    tag: "1.37.4"
 deployNodeAgent: true
 nodeAgent:
   podVolumePath: /var/lib/kubelet/pods
@@ -1032,7 +1032,7 @@ if [[ "${LEGACY_VELERO_ROLE_REF}" == cluster-admin ]]; then
 fi
 kubectl apply -f /home/vagrant/configs/gitops/resources/velero-server-rbac.yaml
 
-# D-VELERO-CRDS: chart 12.2.5 bundles the 1.18 CRD schema, which rejects the DownloadRequest Failed
+# D-VELERO-CRDS: chart 12.2.6 bundles the 1.18 CRD schema, which rejects the DownloadRequest Failed
 # phase the v1.19 server writes. Apply the 1.19.0 CRDs (gitops/resources/velero-crds.yaml, upstream files
 # pinned in binary-checksums.tsv) before the chart and render the chart with --skip-crds so its crds/ copy
 # never replaces them. Server-side apply with --force-conflicts: the manifest is ~170KB (over the
@@ -1050,7 +1050,7 @@ for attempt in 1 2 3 4 5; do
     --skip-crds \
     --namespace storage \
     --create-namespace \
-    --version 12.2.5 \
+    --version 12.2.6 \
     -f /tmp/velero-values.yaml; then
     VELERO_OK=true; break
   fi

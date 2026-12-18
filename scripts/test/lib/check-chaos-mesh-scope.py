@@ -20,7 +20,7 @@ FILES = {
     "reg": ROOT / "scripts/test/regression-check-kakao.sh",
 }
 NAMESPACE = "chaos-testing"
-EXPECTED_VERSION = "2.8.9"
+EXPECTED_VERSION = "2.8.10"
 SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
@@ -35,7 +35,7 @@ def rule(group: str, resources: str, verbs: str, *, name: str = "") -> dict:
     return result
 
 
-# Independent allowlist for the 2.8.9 call sites documented in chaos-mesh-rbac.yaml.
+# Independent allowlist for the 2.8.10 call sites documented in chaos-mesh-rbac.yaml.
 ROLES = {
     ("Role", f"{SA}-experiments"): [
         rule("chaos-mesh.org",
@@ -64,7 +64,9 @@ ROLES = {
     ("ClusterRole", f"{SA}-cluster"): [
         rule("", "nodes persistentvolumes", "get list watch"),
         rule("authorization.k8s.io", "subjectaccessreviews", "create"),
-        rule("chaos-mesh.org", "remoteclusters", "get list watch"),
+        rule("chaos-mesh.org", "remoteclusters", "get list watch update"),
+        rule("chaos-mesh.org", "remoteclusters/status", "update"),
+        rule("chaos-mesh.org", "physicalmachinechaos workflownodes", "use"),
     ],
 }
 
@@ -113,7 +115,7 @@ def check(texts: dict[str, str]) -> list[str]:
     if rev != EXPECTED_VERSION:
         errors.append(f"chaos-mesh targetRevision must be {EXPECTED_VERSION}, got {rev!r}")
     if (vo.get("images") or {}).get("registry") != "ghcr.io":
-        errors.append("valuesObject.images.registry must be 'ghcr.io' (chart 2.8.9 defaults to unmirrored cr.chaos-mesh.dev)")
+        errors.append("valuesObject.images.registry must be 'ghcr.io' (chart 2.8.10 defaults to unmirrored cr.chaos-mesh.dev)")
     for comp_key in ("chaosDaemon", "controllerManager", "dashboard", "dnsServer"):
         comp_reg = ((vo.get(comp_key) or {}).get("image") or {}).get("registry")
         if comp_reg not in (None, "", "ghcr.io"):
@@ -189,8 +191,8 @@ def check(texts: dict[str, str]) -> list[str]:
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
-    ("targetRevision drift", "app", "targetRevision: 2.8.9", "targetRevision: 2.8.3"),
-    ("images.registry removed (chart 2.8.9 cr.chaos-mesh.dev default)", "app", "            registry: ghcr.io\n", ""),
+    ("targetRevision drift", "app", "targetRevision: 2.8.10", "targetRevision: 2.8.3"),
+    ("images.registry removed (chart 2.8.10 cr.chaos-mesh.dev default)", "app", "            registry: ghcr.io\n", ""),
     ("images.registry cr.chaos-mesh.dev", "app", "registry: ghcr.io", "registry: cr.chaos-mesh.dev"),
     ("clusterScoped back to true", "app", "clusterScoped: false", "clusterScoped: true"),
     ("clusterScoped removed (chart default true)", "app", "          clusterScoped: false\n", ""),
@@ -215,7 +217,14 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("wildcard verb", "rbac", "verbs: [get, list, watch]", 'verbs: ["*"]'),
     ("wildcard resource", "rbac", "resources: [physicalmachines]", 'resources: ["*"]'),
     ("RemoteCluster rule dropped", "rbac",
-     "  - apiGroups: [chaos-mesh.org]\n    resources: [remoteclusters]\n    verbs: [get, list, watch]\n", ""),
+     "  - apiGroups: [chaos-mesh.org]\n    resources: [remoteclusters]\n    verbs: [get, list, watch, update]\n", ""),
+    ("RemoteCluster status update dropped", "rbac",
+     "  - apiGroups: [chaos-mesh.org]\n    resources: [remoteclusters/status]\n    verbs: [update]\n", ""),
+    ("validate-auth use verb dropped (v2.8.10 SAR on workflownodes)", "rbac",
+     "    resources: [physicalmachinechaos, workflownodes]\n    verbs: [use]\n",
+     "    resources: [physicalmachinechaos, workflownodes]\n    verbs: [get]\n"),
+    ("RemoteCluster delete added", "rbac", "verbs: [get, list, watch, update]\n  - apiGroups: [chaos-mesh.org]\n    resources: [remoteclusters/status]",
+     "verbs: [get, list, watch, update, delete]\n  - apiGroups: [chaos-mesh.org]\n    resources: [remoteclusters/status]"),
     ("Secret write added", "rbac", "resources: [secrets]\n    verbs: [get, list, watch]",
      "resources: [secrets]\n    verbs: [get, list, watch, patch]"),
     ("PVC reads moved to cluster scope", "rbac", "resources: [nodes, persistentvolumes]",
@@ -224,14 +233,14 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
      "    resources: [schedule, workflow]\n    verbs: [create, update]",
      "    resources: [schedule, workflow]\n    verbs: [create]"),
     ("images.txt chaos-daemon tag drift", "images",
-     "ghcr.io/chaos-mesh/chaos-daemon:v2.8.9", "ghcr.io/chaos-mesh/chaos-daemon:v2.8.3"),
+     "ghcr.io/chaos-mesh/chaos-daemon:v2.8.10", "ghcr.io/chaos-mesh/chaos-daemon:v2.8.3"),
     ("images.txt unused chaos-dashboard added while dashboard.create=false", "images",
-     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.9\n",
-     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.9\nghcr.io/chaos-mesh/chaos-dashboard:v2.8.9\n"),
+     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.10\n",
+     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.10\nghcr.io/chaos-mesh/chaos-dashboard:v2.8.10\n"),
     ("image-digests.tsv chaos-mesh row missing", "digests",
-     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.9\t", "ghcr.io/chaos-mesh/chaos-mesh:v2.8.3\t"),
+     "ghcr.io/chaos-mesh/chaos-mesh:v2.8.10\t", "ghcr.io/chaos-mesh/chaos-mesh:v2.8.3\t"),
     ("VERSIONS.md Chaos Mesh row drift", "versions",
-     "| Chaos Mesh | v2.8.9 (chart 2.8.9) |", "| Chaos Mesh | v2.8.3 (chart 2.8.3) |"),
+     "| Chaos Mesh | v2.8.10 (chart 2.8.10) |", "| Chaos Mesh | v2.8.3 (chart 2.8.3) |"),
     ("drop R406 wiring", "reg", "check R406 ", "check R9999 "),
 ]
 

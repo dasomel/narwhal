@@ -80,7 +80,7 @@ def check(docs, app, bootstrap, recorder):
       'namespace': 'security-system', 'jqPathExpressions': [
         'select(.metadata.labels["narwhal.io/compliance-tool"] == "kube-bench") | .data']}]
     main = pod['containers'][0]
-    assert main['image'] == begin['image'] == 'docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036'
+    assert main['image'] == begin['image'] == 'docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887'
     for container in (begin, main):
       sc = container['securityContext']
       assert sc['runAsNonRoot'] is True and type(sc['runAsUser']) is int and sc['runAsUser'] > 0
@@ -223,7 +223,7 @@ def main():
     mutate_doc('ServiceAccount', lambda s: s.update(automountServiceAccountToken=True))
     mutate_pod(lambda p: p.update(automountServiceAccountToken=True))
     mutate_pod(lambda p: p['initContainers'][1].update(image='docker.io/aquasec/kube-bench:v0.17.0'))
-    mutate_pod(lambda p: p['containers'][0].update(image='docker.io/alpine/k8s:1.31.4'))
+    mutate_pod(lambda p: p['containers'][0].update(image='docker.io/alpine/k8s:1.37.4'))
     mutate_pod(lambda p: p['initContainers'][1]['command'].__setitem__(2, 'kube-bench run --json'))
     mutate_pod(lambda p: p['initContainers'][1]['securityContext']['capabilities'].update(add=['SYS_ADMIN']))
     mutate_pod(lambda p: p['initContainers'][1]['securityContext']['capabilities'].update(drop=[]))

@@ -9,7 +9,7 @@ doc:
     - label: Grafana
       version: "13.x (bundled with prometheus-stack)"
       description: >-
-        Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.0.0).
+        Visualization / Dashboard (image `grafana/grafana:13.4.0-distroless`, grafana chart 15.1.0).
         Distroless image: read-only root with chart-managed `/tmp` emptyDir, no shell;
         dashboard/datasource reload via the sidecar `SCRIPT` hook (no admin credentials in sidecar
         env since chart 15)

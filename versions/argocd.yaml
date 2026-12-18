@@ -2,7 +2,7 @@ schema: narwhal.versions/v1
 name: argocd
 kind: component
 status: imported
-version: v3.6.6
+version: v3.6.7
 doc:
   section: Git / GitOps
   order: 20
@@ -23,7 +23,11 @@ doc:
         does not adopt it (D-ARGO-SERVER-RO). Upstream docs list Kubernetes 1.34-1.37 as tested for
         3.6 [tested Kubernetes
         versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/),
-        so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. Security
-        note 2026-07-06: the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical,
+        so the 1.37 target is inside the tested range. `dexidp/dex` bundled at v2.46.0. v3.6.7
+        (2026-12-15) changes only the `argocd` image tag in install.yaml (no manifest, RBAC, CRD or
+        Dex/redis change) and carries 2026-12-15 GHSA hardening: refuse implicit bare git repos,
+        refuse the Helm post-renderer in the kustomize Helm wrapper, escape status-badge SVG text,
+        stop forwarding client Argo CD headers to proxy-extension backends Security note 2026-07-06:
+        the 2026-05 advisories (CVE-2026-42880 ServerSideDiff secret leak Critical,
         CVE-2026-45737/45738) were patched at v3.4.2 and are included
 sinks: []

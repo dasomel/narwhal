@@ -371,7 +371,7 @@ spec:
           image:
             # docker.io: APISIX Ingress Controller 공식 이미지, ghcr.io/quay.io 대안 없음
             repository: apache/apisix-ingress-controller
-            tag: "1.8.0"
+            tag: "1.8.4"
           podLabels:
             istio.io/dataplane-mode: "none"
           config:

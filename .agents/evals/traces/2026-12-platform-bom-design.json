@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-platform-bom-design-20261218",
+  "task": "Add the platform BOM design document (English and Korean twin): one immutable release BOM per platform release, compatibility matrix generated from manifests, security facts and owner-approved decisions in the manifest, portal JSON generated at the end of P2. Documentation only; no code, no schema file, no generated file changes; no live cluster is touched.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-platform-bom-design.json",
+      "docs/common/platform-bom-design-ko.md",
+      "docs/common/platform-bom-design.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: two new docs under docs/common/ describing a design proposal using the owner decisions of 2026-12-18 as fixed inputs. Untouched: versions/*.yaml, scripts, schemas, compatibility matrix files, VERSIONS.md, portal, gitops. Open questions are listed for the owner and not answered."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "Read AGENTS.md, version-manifest.md, upgrade-orchestration.md, the head of compatibility-matrix.md, compatibility-matrix.json keys, upgrade-waves.json (21 components, 45 NOT_YET_MODELLED) and versions/*.yaml on origin/main c5867495. R489 and manifest.py resolve exist only on the chore/version-manifest-p2-1 branch, so the document marks them pending; R497 (#1089) and the CNCF pin file with R496 (#1088) are merged on main and are described as such. Review round 1 aligned the document with section 9 (owner decisions 1 to 8). Review round 2 corrected the manifest count (64 on the P2-1 branch), moved the conformance source into a head manifest block, made security.decision a per-advisory list and fixed Decision references."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Measured on origin/main c5867495 on 2026-12-18: the platform versions live in five hand-maintained places (VERSIONS.md, versions/*.yaml with 7 manifests, compatibility-matrix.json with 3 components per K8s minor, 84 hand-written matrix rows, airgap tsvs and Argo templates); a first scan found 23 images.txt version strings absent from VERSIONS.md; the cluster's about two dozen Trivy VulnerabilityReports (23 on 2026-12-18; 24 in an earlier count) mostly describe old image versions; upgrade-waves.json models 21 components and lists 45 as NOT_YET_MODELLED."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "Documentation only: the design that closes these gaps (platform BOM per release, compat and security data in the manifests, generated matrix, owner decisions of 2026-12-18) is written down; no schema, check or generated file changes in this PR, so nothing is fixed in behaviour yet."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static, docs only",
+      "evidence": [
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main",
+        "test:make validate"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "The YAML examples are illustrative and were not validated against a schema because none exists yet. Facts about prior-art projects were not re-verified. Independent review runs in the orchestrator lane before merge."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Design document and Korean twin added; no implementation claimed."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Docs-only change complete; no live trial because nothing executable changed."
+    }
+  ]
+}

@@ -11,6 +11,13 @@ Fixed decisions enforced here:
 - D-K8SUP-COOLING: 7-day release cooling gate using offline-safe --release-date or matrix releaseDates.
   Reason: avoid Day-0 regressions during the first 7 days after a Kubernetes release.
   Cost: fails closed when release date is unknown or < 7 days old. Escape hatch: --skip-cooling [reason].
+- D-K8SUP-COOLING-OWNER: the cooling gate honours the owner's "no cooling window for OSS upgrades" decision
+  (2026-12-13/17) only through a per-exact-version entry in compatibility-matrix.json `coolingExceptions`
+  ({"vX.Y.Z": {"decidedOn": "YYYY-MM-DD", "reason": "<non-empty>"}}), the same shape as COOLING_EXCEPTIONS in
+  scripts/ci/check-ci-tool-cooling.py. Reason: --release-date hacks and blanket --skip-cooling are unauditable.
+  Cost: the exception is a PASS that is logged loudly in the gate reason and the report; it covers one exact
+  version, never a minor or a range, and an empty reason fails closed. Escape hatch: delete the entry once the
+  version is >= 7 days old (it then passes the normal window anyway).
 - D-K8SUP-KUBE-BENCH: post-upgrade CIS check via cis-benchmark-recorder.sh when --with-kube-bench is given.
   Reason: verify upgrade preserved node CIS compliance without slowing default runs.
   Cost: requires cis-bench-* CronJobs in security-system. Escape hatch: SKIP unless --with-kube-bench.
@@ -309,13 +316,16 @@ def check_cooling(
     target_no_v = target.lstrip("v")
     date_source = ""
     raw_date = (release_date_str or "").strip()
-    if raw_date:
-        date_source = "--release-date"
-    elif matrix_path.is_file():
+    mdata: dict = {}
+    if matrix_path.is_file():
         try:
-            mdata = json.loads(matrix_path.read_text(encoding="utf-8"))
+            loaded = json.loads(matrix_path.read_text(encoding="utf-8"))
+            mdata = loaded if isinstance(loaded, dict) else {}
         except (OSError, json.JSONDecodeError):
             mdata = {}
+    if raw_date:
+        date_source = "--release-date"
+    else:
         rel_map = mdata.get("releaseDates") or mdata.get("kubernetesReleaseDates") or {}
         if isinstance(rel_map, dict):
             cand = rel_map.get(target) or rel_map.get(target_no_v) or ""
@@ -349,6 +359,30 @@ def check_cooling(
             "reason": f"{target} release date {raw_date} ({date_source}) is in the future relative to {now_date.isoformat()}",
         }
     if age_days < COOLING_DAYS:
+        # D-K8SUP-COOLING-OWNER: exact-version owner exception from the matrix, never a prefix/range match.
+        exceptions = mdata.get("coolingExceptions")
+        exc = exceptions.get(target) if isinstance(exceptions, dict) else None
+        if exc is not None:
+            exc_reason = str(exc.get("reason") or "").strip() if isinstance(exc, dict) else ""
+            decided_on = str(exc.get("decidedOn") or "").strip() if isinstance(exc, dict) else ""
+            if not exc_reason or not decided_on:
+                return {
+                    "result": "FAIL",
+                    "reason": f"coolingExceptions entry for {target} needs a non-empty reason and decidedOn (D-K8SUP-COOLING-OWNER)",
+                }
+            try:
+                decided_date = date.fromisoformat(decided_on) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", decided_on) else None
+            except ValueError:
+                decided_date = None
+            if decided_date is None or decided_date > now_date:
+                return {
+                    "result": "FAIL",
+                    "reason": f"coolingExceptions entry for {target} has decidedOn {decided_on!r}: expected a real YYYY-MM-DD date not in the future (D-K8SUP-COOLING-OWNER)",
+                }
+            return {
+                "result": "PASS",
+                "reason": f"COOLING EXCEPTION (D-K8SUP-COOLING-OWNER, decided {decided_on}): {target} released {raw_date} ({date_source}) is {age_days} day(s) old (< {COOLING_DAYS}-day cooling window) but compatibility-matrix.json coolingExceptions allows exactly this version: {exc_reason}",
+            }
         return {
             "result": "FAIL",
             "reason": f"{target} released {raw_date} ({date_source}) is {age_days} day(s) old (< {COOLING_DAYS}-day cooling window, D-K8SUP-COOLING; pass --skip-cooling [reason] to override)",

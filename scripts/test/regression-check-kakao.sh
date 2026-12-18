@@ -1422,7 +1422,7 @@ PYEOF
     mkdir -p "${mutable_tag_drift_tmp}/gitops/charts" "${mutable_tag_drift_tmp}/gitops/resources"
     cp -r gitops/charts/* "${mutable_tag_drift_tmp}/gitops/charts/"
     cp gitops/resources/*.yaml "${mutable_tag_drift_tmp}/gitops/resources/"
-    sed -i.bak 's#docker.io/alpine/k8s:1.31.4#docker.io/alpine/k8s:latest#' \
+    sed -i.bak 's#docker.io/alpine/k8s:1.37.4#docker.io/alpine/k8s:latest#' \
       "${mutable_tag_drift_tmp}/gitops/resources/ghost-pod-reaper.yaml"
     rm -f "${mutable_tag_drift_tmp}/gitops/resources/ghost-pod-reaper.yaml.bak"
     check_not R66 "check-no-mutable-tags.py catches a reintroduced :latest tag (2026-08-24)" \
@@ -3655,7 +3655,7 @@ PYEOF'
   check R405 "Pod-security Batch A: cert-manager (3 pods) runAsUser/runAsGroup 65532, MetalLB controller + trivy-server runAsGroup 65534 with seccomp kept, istiod top-level seccompProfile RuntimeDefault; GitOps and bootstrap identical and the istiod install consumes its values file, trivy-server builtInServerRegistryInsecure true with Harbor-only DB registries and a config-rev roll annotation; 22 mutations caught" \
     python3 scripts/test/lib/check-pod-security-batch-a.py --mutation-verify
   # 2026-11-25: D-OWN-CHAOS (R405 is claimed by fix/pod-security-batch-a)
-  check R406 "Chaos Mesh 2.8.9 limited to chaos-testing with images.registry=ghcr.io, explicit controller RBAC (incl. v2.8.5+ SAR create/update), non-root UID/GID 65532, and airgap/VERSIONS parity" \
+  check R406 "Chaos Mesh 2.8.10 limited to chaos-testing with images.registry=ghcr.io, explicit controller RBAC (incl. v2.8.5+ SAR create/update), non-root UID/GID 65532, and airgap/VERSIONS parity" \
     python3 scripts/test/lib/check-chaos-mesh-scope.py --mutation-verify
   check R409 "ArgoCD bootstrap removes only the ApplicationSet ClusterRole Secret/ConfigMap read rule (CIS 5.1.2/KSV041); three mutations rejected" \
     python3 scripts/test/lib/check-argocd-appset-secrets.py --mutation-verify
@@ -3709,7 +3709,7 @@ PYEOF'
   # 2026-11-28 (lane-c, D-CP-STATIC-POD-SC, D-CP-ETCD-DAC, D-CP-ETCD-OPTIN, D-CP-PATCH-ROLLBACK, D-KUBELET-KERNEL-DEFAULTS): control-plane static Pod kubeadm patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults
   check R426 "Control-plane static Pod securityContext patches (kube-scheduler/controller-manager/apiserver + opt-in --component etcd under D-CP-ETCD-OPTIN/D-CP-ETCD-DAC with etcd:etcd 0700 preserved, node-side crictl/ctr + healthz and etcdctl endpoint health check, pre-restore logs capture, /etc/kubernetes/patches backup/restore with legacy-backup refusal guard, KSV012/020/021 + etcd KSV022/106 + isolated kube-apiserver KSV022 NET_BIND_SERVICE file-capability rule) and CIS 4.2.6 kubelet protectKernelDefaults + sysctl ordering (lane-c)" \
     python3 scripts/test/lib/check-control-plane-static-pods-and-kubelet-defaults.py --mutation-verify
-  # R427 (lane KC): Keycloak 26.8.2 Secret permissions belong in iam Roles, not ClusterRoles.
+  # R427 (lane KC): Keycloak 26.8.3 Secret permissions belong in iam Roles, not ClusterRoles.
   check R427 "Keycloak operator Secret RBAC narrowed to iam and ConfigMap/Pod rules to iam while pinned non-Secret rules remain; 10 mutations rejected (lane KC)" \
     python3 scripts/test/lib/check-keycloak-operator-rbac.py --mutation-verify
   # 2026-11-28 (lane E1, D-CIS-E1-*): stateless UID/GID > 10000 remediation (R427 is pending in another PR).
@@ -3841,6 +3841,9 @@ PYEOF'
   # R489 (D-VERSION-MANIFEST, P2-1): the marker-delimited component tables of VERSIONS.md are generated from versions/*.yaml (`make versions`); the text outside the markers stays hand-written.
   check R489 "VERSIONS.md generation: every versions:begin/end region equals the render of versions/*.yaml (hand edit inside a row, version bump without make versions and swapped rows fail), the render is deterministic and idempotent, markers balanced with unique ids, every doc.section has a marker and every marker rows, no duplicate label, freeze.heldAt == version, imported/unbound/doc-only ratchets only shrink, no conflict marker in a manifest, wiring (make versions, version-check paths); edits OUTSIDE the markers pass (ownership proof); manifest.py resolve regenerates a conflict inside the markers and refuses one outside them or in a manifest (temporary git repos); 21 mutations rejected and 3 outside-the-markers edits accepted" \
     python3 scripts/test/lib/check-version-manifest-gen.py --mutation-verify
+  # R496 (#453, D-CNCF-PIN): scripts/test/conformance/pinned-versions.env is the single source of every version a CNCF Certified Kubernetes submission depends on (K8s patch, Sonobuoy + per-arch SHA256, conformance image digest, test count, submission dir, run mode); static only, nothing is run or submitted.
+  check R496 "CNCF conformance pins: pinned-versions.env K8S_VERSION == versions/kubernetes.yaml == Vagrantfile K8S_PATCH_VERSION and its minor is inside the CNCF window (newest supportedRows minor and the two prior), Sonobuoy checksums present and 64-hex for darwin/linux x arm64/amd64, image tag == K8S_VERSION with a sha256 digest, integer test count, SUBMISSION_DIR minor == K8S minor, RUN_MODE certified-conformance, the runner reads the pins (no literal or stale Sonobuoy version, server-version and Kyverno refusals, pinned image digest, no plugin restriction on the submission run), templates keep owner decisions empty, verify-submission.py rejects skipped/failed/miscounted/summary-less/empty-field submissions, R496 wired and the version-upgrade skill points at the pin doc" \
+    python3 scripts/test/lib/check-conformance-pins.py --mutation-verify
   # R476 (#1001, D-1001-PHASE1-MARKER, D-1001-CILIUM-WAIT): up.sh started Phase 2 on a Ready node whose Phase 1 had aborted at 03-cni-install (cilium status wait timed out on a cold image pull), so 04-addons never created the nfs-csi StorageClass and 07-cnpg failed 5 times on a Pending PVC. Every Phase 1 provisioner chain now starts with `07-phase1-marker.sh clear` and ends with `set` (/var/lib/narwhal/phase1-complete), up.sh re-provisions a Ready node without the marker and starts Phase 2 only when no node lacks it.
   check R476 "Phase 1 completion gate: each role's provisioner chain starts with the marker clear and ends with the marker set (master-1 after 05, master-2+ after 10-dnsmasq, workers after 10-worker-dns), the marker script clears/sets/rejects, up.sh's missing-node gate runs against a fake vagrant (three states present/absent/unreachable; unreachable counts as missing for the gate but is never provisioned or reloaded), a Ready node without the marker is re-provisioned within the MAX_ATTEMPTS loop, Phase 2 starts only with an empty missing list, the final error lists absent and unreachable nodes separately with the marker and exits 1, and the cilium status wait is a bounded fail-closed retry; 42 mutations rejected, each for its expected reason (#1001)" \
     python3 scripts/test/lib/check-phase1-completion-gate.py --mutation-verify
@@ -3850,7 +3853,7 @@ PYEOF'
     python3 scripts/test/lib/check-kcadm-password-argv.py --mutation-verify
 
   # R471 / R471b (#977, D-K8SUP-NOCONTROLLER/ONE-MINOR/COOLING/IMAGES/REPORT/DEPRECATED/SINGLE/KUBE-BENCH/ROLLBACK): gated Kubernetes upgrade script, report ConfigMap schema, and stubbed behavioural harness.
-  check R471 "Gated Kubernetes upgrade static contract & pure logic: 9 D-K8SUP-* decisions, read-only preflight (incl. cooling & image HEAD), ConfigMap narwhal-k8s-upgrade-report (schemaVersion 1, 512 KiB cap, last<Phase> preservation, resourceVersion-safe, rc preserved), PID-before-readyz, --patches forwarding, manual-only etcd restore, runbook/operations.md/upgrade-orchestration.md sync; 91 mutations (73 static + 18 behavioural; incl. D-K8SUP-HARDEN, D-K8SUP-KUBEADM-RETRY, D-K8SUP-LOCK, D-K8SUP-FINISHED, 1.37 v1beta3 guard) rejected (#977)" \
+  check R471 "Gated Kubernetes upgrade static contract & pure logic: 9 D-K8SUP-* decisions, read-only preflight (incl. cooling & image HEAD), ConfigMap narwhal-k8s-upgrade-report (schemaVersion 1, 512 KiB cap, last<Phase> preservation, resourceVersion-safe, rc preserved), PID-before-readyz, --patches forwarding, manual-only etcd restore, runbook/operations.md/upgrade-orchestration.md sync; 102 mutations (incl. D-K8SUP-COOLING-OWNER exact-version cooling exception) (73 static + 18 behavioural; incl. D-K8SUP-HARDEN, D-K8SUP-KUBEADM-RETRY, D-K8SUP-LOCK, D-K8SUP-FINISHED, 1.37 v1beta3 guard) rejected (#977)" \
     python3 scripts/test/lib/check-k8s-upgrade.py --mutation-verify
   if command -v yq >/dev/null 2>&1; then
     check R471b "Gated Kubernetes upgrade behavioural harness (stub kubectl/kubeadm/ssh/apt/pgrep/crictl/ctr under macOS /bin/bash): refuses minor skip/downgrade/injection/missing-yq/helper-crash/incomplete-nodes/single-CP, enforces 7-day cooling & read-only image check, passes --patches, drains CPs on >1 node with uncordon hint on failure, resumes from per-node sub-step incl. first-CP identical-manifest re-run, --with-kube-bench diff, preserves lastApply on preflight, --rollback restores APT sources/keyring before apt-get update & guards etcd minor mismatch without running etcdutl, accepts root:root 775 dirs, refuses non-root owner / o+w / non-root g+w dirs and missing backup sources with all-or-nothing preconditions (no apt/systemctl/file change), completes on re-run after a partial rollback, re-hardens kubelet unit modes after every package install/restore (missing unit or 644 modes FAIL), retries kubeadm upgrade once after local /readyz (twice-failed keeps the --resume hint), saves the report JSON locally when the ConfigMap publish fails, refuses a plain --apply over an unfinished checkpointed run (finished-state allows a new run; full rollback clears, subset rollback marks only restored nodes and per-node rollbacks that together cover every node close the run, refused rollback keeps state; refusal and failure print one combined all-nodes --rollback before the per-node ones), FAILs preflight on mixed versions / dirty dpkg --audit / missing hardening unit / low /var/lib/etcd space, runs mutating node actions under a node flock detached via systemd-run or setsid (held lock fails fast), prints rollback hints for every touched node workers-first, FAILs a step whose state write fails, runs only the exact run-conformance.sh runner, and prints the cross-minor addon recovery (#977)" \
@@ -3875,7 +3878,7 @@ PYEOF'
   check R485 "Keycloak init-image parity guard: no CR / same image / bypass pass, other image exits 1, kubectl API error fails closed; ordered after all CRD applies and before the operator apply; 7 mutations rejected (D-KC-INIT-PARITY)" \
     python3 scripts/test/lib/check-keycloak-init-parity.py --mutation-verify
 
-  # R486 (D-VELERO-CRDS): chart 12.2.5 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
+  # R486 (D-VELERO-CRDS): chart 12.2.6 bundles the 1.18 Velero CRDs; the v1.19.0 server needs the 1.19 ones.
   check R486 "Velero CRDs match the server tag (D-VELERO-CRDS): gitops/resources/velero-crds.yaml is byte for byte the 13 upstream v1.19.0 CRDs pinned by sha256 in binary-checksums.tsv (DownloadRequest Failed phase, PVR restoreType required, Restore/PVB 1.19 fields), image tag in velero.yaml, 08-4 and 07-save-binaries/refresh agree with the pinned CRD version and URLs, helm skipCrds/--skip-crds, 08-4 applies them server-side before helm, Application velero-crds (wave below velero, no prune, no finalizer, SSA); 31 mutations rejected; every CRD carries the Prune=false,Delete=false sync-options annotation and no other gitops/resources file carries a CRD (#1056, kubeconform skips CRDs)" \
     python3 scripts/test/lib/check-velero-crds.py --mutation-verify
 
@@ -3901,6 +3904,10 @@ PYEOF'
   # R495 (D-KUBEVIP-FOLLOWUPS, #1039): follow-ups of the #1036 review. MetalLB runs frrk8s.enabled=false, so chart 0.16.2 renders no frr-k8s/frr image and no inventory may carry one; kube-vip does not read vip_leaderelect<x>duration (it reads vip_leaseduration/vip_renewdeadline/vip_retryperiod), so those env names were no-ops whose 30/20/5 never applied; row order of two tsv files; the in-place rollout runbook keeps its not-verified disclaimer.
   check R495 "kube-vip/MetalLB follow-ups (D-KUBEVIP-FOLLOWUPS): no frr-k8s/frr image in images.txt, image-digests.tsv or component-licenses.tsv while frrk8s is disabled in GitOps and bootstrap; no vip_leaderelect<x>duration env in the kube-vip manifest generators and vip_leaderelection kept; manual-chart-sources.tsv and the leading helm/ run of component-licenses.tsv sorted; operations.md rollout runbook keeps the multi-node not-verified disclaimer; 12 mutations rejected" \
     python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify
+
+  # R497 (D-VERSIONS-MD-COVERAGE): VERSIONS.md states every version the repo pins (images.txt tags, Argo chart targetRevisions, vendored chart versions, binary-checksums.tsv, the default minor's kubeadm images, versions/*.yaml, <NAME>_VERSION script defaults) on a line that also names the pin, or the pin sits in scripts/ci/versions-md-coverage-allowlist.tsv with a reason; stale and redundant allow-list entries fail. Static; no cluster contact.
+  check R497 "VERSIONS.md coverage (D-VERSIONS-MD-COVERAGE): every pinned version is stated in VERSIONS.md next to its component name or allow-listed with a reason; stale/redundant allow-list entries, a dropped version and dropped wiring each fail" \
+    python3 scripts/ci/check-versions-md-coverage.py --mutation-verify
 }
 
 #=========================================
@@ -4056,7 +4063,7 @@ print(" ".join(out))
   # D-505-PROBE: match the controller mesh opt-out so the waypoint does not
   # replace its identity at the admin policy. No policy widening is needed.
   local probe="regression-probe-$$"
-  if kubectl -n platform-system run "${probe}" --image=mirror.gcr.io/curlimages/curl:8.21.0 --restart=Never \
+  if kubectl -n platform-system run "${probe}" --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
       --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
       --command -- sleep 120 >/dev/null 2>&1 \
     && kubectl -n platform-system wait --for=condition=Ready "pod/${probe}" --timeout=90s >/dev/null 2>&1; then

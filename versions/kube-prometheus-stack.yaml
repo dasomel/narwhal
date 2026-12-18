@@ -2,7 +2,7 @@ schema: narwhal.versions/v1
 name: kube-prometheus-stack
 kind: component
 status: imported
-version: 96.2.1
+version: 96.4.0
 doc:
   section: Observability
   order: 10

@@ -91,7 +91,6 @@ helm/nfs-quota-agent@0.0.0-main	dasomel/nfs-quota-agent	Apache-2.0	Chart package
 kong	Kong/kong	Apache-2.0	
 mirror.gcr.io/aquasec/trivy	aquasecurity/trivy	Apache-2.0	
 mirror.gcr.io/aquasec/trivy-operator	aquasecurity/trivy-operator	Apache-2.0	
-mirror.gcr.io/chrislusf/seaweedfs	seaweedfs/seaweedfs	Apache-2.0	
 mirror.gcr.io/curlimages/curl	curl/curl	curl	curl license (MIT-like); GitHub reports NOASSERTION
 quay.io/argoproj/argocd	argoproj/argo-cd	Apache-2.0	
 quay.io/cilium/cilium	cilium/cilium	Apache-2.0	

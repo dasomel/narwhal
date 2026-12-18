@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-versions-md-coverage-20261218",
+  "task": "Make VERSIONS.md state every version the repo pins (images.txt tags, Argo chart targetRevisions, vendored chart versions, binary-checksums.tsv, the default Kubernetes minor's kubeadm images, versions/*.yaml, script version defaults) and name where each pin and its version-specific fix lives; add the R497 static coverage check with an allow-list.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-versions-md-coverage.json",
+      "VERSIONS.md",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/ci/check-versions-md-coverage.py",
+      "scripts/ci/versions-md-coverage-allowlist.tsv",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: documentation and a static check only. No pin changes, no cluster, Gitea or Argo CD contact, no push, no full make test. The CNCF conformance pins (Sonobuoy, conformance image, scripts/test/conformance/pinned-versions.env) live in the open PR #1088 and are deliberately not added; they are a follow-up row after #1088 merges. Orphaned images.txt entries are documented and allow-listed, not removed."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Wrote scripts/ci/check-versions-md-coverage.py and ran it against the unchanged VERSIONS.md: a bare version-token match was too weak (busybox:1.28 and dex v2.46.0 passed because 1.28 sits in the compatibility matrix and dex in the ArgoCD row), so a pin now counts only when ONE line holds the version token and a name hint of the pin. With that rule the first run reported 40 uncovered pins: 23 from the lane brief plus dashboard-web 1.7.0, csi-resizer v2.2.1, nfsplugin v4.13.6, coredns v1.15.0, kube-apiserver/proxy/scheduler v1.38.0, busybox 1.28/1.36/1.38.0, registry:2, the keycloak CRD binaries, yq v4.55.1, kube-vip v1.3.2, Calico v3.31.3, CNPG chart 0.30.0 and the nfs-quota-agent commit pin. Several were false positives of the name hint (kube-vip, yq, CNPG chart, keycloak CRDs: the rows exist, the hint derivation was too narrow) and were fixed in the script; the rest were true gaps. Two images.txt entries (seaweedfs:4.40, curl:8.21.0) are orphans of the dropped KubeMetal integration (commit 68c56005 removed the manifests, not these lines).",
+      "evidence": [
+        "artifact:git grep of each uncovered image across gitops, scripts and csp located its pin file or showed it only in images.txt, image-digests.tsv and component-licenses.tsv",
+        "artifact:git log -S on seaweedfs:4.40 and curl:8.21.0 -> introduced by f1b1856a (KubeMetal), integration dropped by 68c56005"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "VERSIONS.md: new sections 'Kubernetes Control-Plane Images' (kube-apiserver, kube-controller-manager, kube-scheduler, kube-proxy v1.38.0, etcd 3.7.3-0, CoreDNS v1.15.0, pause 3.10.2 with pin files, digest sources and the D-CP-*, D-976-*, D-994-KUBEADM-TAGS decisions), 'Kubernetes support window and cooling exception' (release dates, per-minor maintenance/EOL, D-K8SUP-COOLING, D-K8SUP-COOLING-OWNER for v1.38.0 decided 2026-12-17) and 'Chart-Default, Helper and Transient Images' (Kubernetes Dashboard chart 7.14.0 and its four images, Kong 3.9.5 D-955-PIN, Calico v3.31.3, Cilium Envoy, Hubble UI, csi-driver-nfs sidecars, kube-state-metrics, node-exporter, config-reloader, certgen, kubectl, alpine/k8s, alpine/git, kaniko, busybox, registry:2). The containerd row no longer states '2.2.2 live 2026-11-03' as a current fact. New check scripts/ci/check-versions-md-coverage.py (R497, 190 pins, --mutation-verify) with a 4-entry allow-list, wired in regression-check-kakao.sh. Regenerated portal/src/data/oss-versions.generated.json (new rows are additive; the catalog looks rows up by name so nothing becomes unmapped)."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static only; no live cluster contact",
+      "evidence": [
+        "test:python3 scripts/ci/check-versions-md-coverage.py --mutation-verify -> rc 0 (190 pins, 4 allow-listed, 6 mutations caught)",
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check -> rc 0",
+        "test:check-compatibility-pins.py, check-compatibility-matrix.py, check-version-manifest.py (R488), check-portal-oss-updates-truth.py --mutation-verify -> rc 0",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; cd portal && pnpm vitest run src/lib/oss-updates --exclude '**/.next/**' -> 5 files, 53 tests passed",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0; python3 -m py_compile and bash -n on the new and edited scripts -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Static only; nothing was verified on a live cluster. R497 proves a version string sits on a line that also names the pin, not that the row is semantically right. Parents of chart-default images (certgen, kubectl v1.34.13, busybox 1.28/1.38.0, config-reloader v0.94.2) are inferred, not traced to a rendering chart, and are marked as inferred in VERSIONS.md. The D-CP-APISERVER-FILECAP capability evidence covers only the 1.35.7 and 1.36.8 images, not v1.38.0. Not done: the full make test (orchestrator), pruning the orphan and stale images.txt entries, and the Sonobuoy/conformance rows (follow-up after #1088)."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "VERSIONS.md now states every non-allow-listed pin and names the files that hold it; R497 keeps it that way. Targeted static checks pass; full make test and any live trial remain with the orchestrator."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static documentation and check; the full make test and the independent review are pending with the orchestrator."
+    }
+  ]
+}

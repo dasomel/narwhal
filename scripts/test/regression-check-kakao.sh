@@ -3901,6 +3901,10 @@ PYEOF'
   # R495 (D-KUBEVIP-FOLLOWUPS, #1039): follow-ups of the #1036 review. MetalLB runs frrk8s.enabled=false, so chart 0.16.2 renders no frr-k8s/frr image and no inventory may carry one; kube-vip does not read vip_leaderelect<x>duration (it reads vip_leaseduration/vip_renewdeadline/vip_retryperiod), so those env names were no-ops whose 30/20/5 never applied; row order of two tsv files; the in-place rollout runbook keeps its not-verified disclaimer.
   check R495 "kube-vip/MetalLB follow-ups (D-KUBEVIP-FOLLOWUPS): no frr-k8s/frr image in images.txt, image-digests.tsv or component-licenses.tsv while frrk8s is disabled in GitOps and bootstrap; no vip_leaderelect<x>duration env in the kube-vip manifest generators and vip_leaderelection kept; manual-chart-sources.tsv and the leading helm/ run of component-licenses.tsv sorted; operations.md rollout runbook keeps the multi-node not-verified disclaimer; 12 mutations rejected" \
     python3 scripts/test/lib/check-kube-vip-followups.py --mutation-verify
+
+  # R497 (D-VERSIONS-MD-COVERAGE): VERSIONS.md states every version the repo pins (images.txt tags, Argo chart targetRevisions, vendored chart versions, binary-checksums.tsv, the default minor's kubeadm images, versions/*.yaml, <NAME>_VERSION script defaults) on a line that also names the pin, or the pin sits in scripts/ci/versions-md-coverage-allowlist.tsv with a reason; stale and redundant allow-list entries fail. Static; no cluster contact.
+  check R497 "VERSIONS.md coverage (D-VERSIONS-MD-COVERAGE): every pinned version is stated in VERSIONS.md next to its component name or allow-listed with a reason; stale/redundant allow-list entries, a dropped version and dropped wiring each fail" \
+    python3 scripts/ci/check-versions-md-coverage.py --mutation-verify
 }
 
 #=========================================

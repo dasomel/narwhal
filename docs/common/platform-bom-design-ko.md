@@ -2,7 +2,7 @@
 
 [English](platform-bom-design.md) | 한국어
 
-상태: 설계 제안(문서 전용). 구현된 것은 없으며, 이 문서와 함께 스키마, 스크립트, 생성 파일은 바뀌지 않습니다. 2026-12-18 소유자 결정은 고정 입력이며 **[OD1]**~**[OD4]**로 표시합니다.
+상태: 설계 제안(문서 전용). 구현된 것은 없으며, 이 문서와 함께 스키마, 스크립트, 생성 파일은 바뀌지 않습니다. 2026-12-18 소유자 결정(9절, Decision 1~Decision 8)은 고정 입력이며 번호로 참조합니다.
 
 목표: 플랫폼 전체 버전 집합을 릴리스마다 YAML로 고정하고, 컴포넌트별 호환성 및 보안 수정 사실을 기록하며, 호환성 매트릭스를 그로부터 생성합니다.
 
@@ -23,7 +23,7 @@
 
 - [`upgrade-waves.json`](upgrade-waves.json)은 21개 컴포넌트를 모델링하고 45개는 `NOT_YET_MODELLED`에 있습니다. 모델링된 컴포넌트만으로 매트릭스를 생성하면 나머지는 조용히 빠집니다.
 - 보안 사실(수정 버전, 권고, 수용한 위험)이 어디에도 저장되지 않습니다. 고정된 버전이 알려진 권고와 대조되었는지, 언제인지, 취약한 핀을 왜 유지했는지 저장소에서 알 수 없습니다.
-- 클러스터의 Trivy `VulnerabilityReport`는 대체 근거가 될 수 없습니다. 감사에서 보고서 24개를 확인했고, 이후 업그레이드된 컴포넌트의 옛 이미지 버전에 대한 것이 많았습니다. 릴리스가 고정한 것이 아니라 과거에 실행된 것을 설명합니다.
+- 클러스터의 Trivy `VulnerabilityReport`는 대체 근거가 될 수 없습니다. 감사에서 보고서 약 24개(2026-12-18 기준 23개)를 확인했고, 이후 업그레이드된 컴포넌트의 옛 이미지 버전에 대한 것이 많았습니다. 릴리스가 고정한 것이 아니라 과거에 실행된 것을 설명합니다.
 
 ## 2. 원칙
 
@@ -37,16 +37,20 @@
 
 2. **`live-ok`는 증거 파일이 필요합니다.** 상태가 `live-ok`인 `tested` 항목은 `evidence`가 존재하는 파일 또는 trace 이벤트를 가리키지 않으면 검증기가 거부합니다. 정적 결과는 `tested-static`을 씁니다(매트릭스 상태 표에 이미 정의된 어휘).
 3. **테스트하지 않은 것은 테스트하지 않은 것입니다.** `tested` 항목이 없으면 `untested`로 표시합니다. 업스트림 목록이 셀을 tested로 올리지 않습니다.
-4. **사실은 데이터, 산문은 필드입니다.** **[OD2]** 손으로 쓴 관찰 노트는 컴포넌트 또는 행별 `notes:` 필드로 보관하고 생성기가 덧붙입니다. 노트는 매니페스트 밖 자유 텍스트가 아니라 매니페스트 안의 데이터입니다.
-5. **릴리스는 불변, head는 가변.** **[OD1]** `versions/*.yaml`은 살아있는 head로 자유롭게 바뀝니다. 릴리스 BOM은 릴리스 시점에 한 번 쓰이고 이후 수정되지 않습니다.
-6. **보안 결정은 명시적입니다.** **[OD3]** 보안 사실은 자동으로 기록하지만, 검토 후 핀을 유지할지 올릴지의 결정은 소유자가 승인한 매니페스트 항목이며 자동 동작이 아닙니다.
-7. **단일 소스로의 단계적 병합.** **[OD4]** 포털은 지금처럼 생성된 JSON을 읽습니다. 생성기가 P2 끝에서 매니페스트로부터 그 JSON을 내보내므로 포털 변경이 없습니다.
+4. **사실은 데이터, 산문은 필드입니다.** (Decision 1) 손으로 쓴 관찰 노트는 컴포넌트 또는 행별 `notes:` 필드로 보관하고 생성기가 덧붙입니다. 노트는 매니페스트 밖 자유 텍스트가 아니라 매니페스트 안의 데이터입니다.
+5. **릴리스는 불변, head는 가변.** (Decision 3, Decision 7) `versions/*.yaml`은 살아있는 head로 자유롭게 바뀝니다. 릴리스 BOM은 릴리스 시점에 한 번 쓰이고 이후 수정되지 않습니다.
+6. **보안 결정은 명시적입니다.** (Decision 5) 보안 사실은 자동으로 기록하지만, 검토 후 핀을 유지할지 올릴지의 결정은 소유자가 승인한 매니페스트 항목이며 자동 동작이 아닙니다.
+7. **단일 소스로의 단계적 병합.** (Decision 2) 포털은 지금처럼 생성된 JSON을 읽습니다. 생성기가 P2 끝에서 매니페스트로부터 그 JSON을 내보내므로 포털 변경이 없습니다.
 
 ## 3. 데이터 모델
 
 ### 3.1 컴포넌트 매니페스트 추가 항목
 
-기존 `versions/<name>.yaml`은 기존 키(`schema`, `name`, `kind`, `version`, `sinks`)를 유지합니다. 새 선택 키는 스키마 버전 상향(`narwhal.versions/v2`; 정확한 상향 규칙은 열린 질문, 9절)과 함께 추가됩니다. 모델링된 컴포넌트의 예(값은 예시):
+기존 `versions/<name>.yaml`은 기존 키(`schema`, `name`, `kind`, `version`, `sinks`)를 유지합니다. 모든 매니페스트가 v1/v2 병행 없이 한 번에 `narwhal.versions/v2`로 올라가며(Decision 1), 새 키는 컴포넌트별 선택입니다.
+
+매니페스트의 `schema: narwhal.versions/v2`는 [`compatibility-matrix.json`](compatibility-matrix.json)의 `schemaVersion: 2`와 무관합니다. 후자는 `scripts/ops/upgrade-k8s.sh`가 읽으며 2로 유지됩니다. 이 JSON은 P2-4에서 생성 산출물이 되지만 형태는 바뀌지 않습니다(P2-4가 `upgrade-k8s.sh` 입력의 바이트 동일성을 검증).
+
+모델링된 컴포넌트의 예(값은 예시):
 
 ```yaml
 schema: narwhal.versions/v2
@@ -83,11 +87,13 @@ security:
       fixedIn: "1.20.6"
       affects: "<1.20.6"
       checkedAt: 2026-12-18
+      severity: high             # critical | high | medium | low
       source: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx
   minSafe: "1.20.6"              # 미해결 high/critical 권고가 없는 가장 낮은 버전
   decision:                      # 소유자 승인, 5절 참조
     date: 2026-12-18
     action: pin                  # pin | bump | accept
+    # expires: 2027-03-18       # action이 accept일 때 필수(기본 date + 90일)
     reason: <사유>
     approvedBy: owner
 notes:
@@ -99,19 +105,19 @@ notes:
 
 | 필드 | 규칙 |
 |---|---|
-| `compat.declared[]` | `source`는 URL, `asOf`는 ISO 날짜이며 둘 다 필수. `asOf`가 신선도 한도(5절)보다 오래되면 생성기가 경고 |
+| `compat.declared[]` | `source`는 URL, `asOf`는 ISO 날짜이며 둘 다 필수. `asOf`가 90일보다 오래되면 생성기가 경고(5절) |
 | `compat.tested[]` | `evidence`는 저장소의 파일(trace id, 이벤트, 런북)로 해석되어야 함. 증거 없는 `live-ok`는 검증 오류. `topology` 필수 |
 | `compat.requires[]` | `reason` 필수. 업스트림 주장이 아니라 정책을 읽는 기존 업그레이드 게이트가 집행 |
-| `security.advisories[]` | `id`, `fixedIn`, `affects`, `checkedAt`, `source` 모두 필수. 업스트림에 수정이 없는 동안 `fixedIn`은 `none` 가능 |
+| `security.advisories[]` | `id`, `fixedIn`, `affects`, `severity`, `checkedAt`, `source` 모두 필수. `severity`는 `critical`, `high`, `medium`, `low`. 업스트림에 수정이 없는 동안 `fixedIn`은 `none` 가능(5절 4단계) |
 | `security.minSafe` | 파생 힌트로 `advisories`와 대조. 매니페스트 `version`이 이보다 낮으면 `decision` 필요 |
-| `security.decision` | `date`, `action`, `reason`, `approvedBy` 필수. 스크립트가 쓰지 않음 |
+| `security.decision` | `date`, `action`, `reason`, `approvedBy` 필수. `action: accept`이면 `expires`(ISO 날짜)도 필수이며 만료된 `accept`는 결정이 없는 것으로 봄(기본 `date` + 90일). 스크립트가 쓰지 않음 |
 | `notes[]` | `date`와 `text`. 생성된 행에 순서대로 덧붙임. 한국어 본문은 `text_ko`(선택) |
 
-`compat`은 먼저 `upgrade-waves.json`의 `components`(21개)에만 부여합니다(6절 P2-4). 나머지 45개는 모델링될 때까지 현재 `versions/` 형태와 `NOT_YET_MODELLED`에 남습니다.
+`compat` 데이터는 먼저 `upgrade-waves.json`의 `components`(21개)에만 부여합니다(6절 P2-4). P2-4는 모든 매니페스트를 한 PR에서 v2로 이전합니다. main의 기존 7개와 P2-1이 병합된 뒤 가져온 63개입니다. compat 데이터가 없는 컴포넌트는 `compat: {declared: none}`을 명시적으로 두고 모델링될 때까지 `NOT_YET_MODELLED`에 남습니다. 그 PR 이후 검사기는 v1을 거부합니다.
 
 ### 3.2 플랫폼 릴리스 BOM
 
-릴리스당 파일 하나(`releases/vX.Y.Z.yaml`)를 릴리스 시점에 생성하며 이후 불변입니다 **[OD1]**. `versions/platform.yaml`은 살아있는 head로 남고 `release` 필드를 유지합니다.
+릴리스당 파일 하나(`releases/vX.Y.Z.yaml`)를 릴리스 시점에 생성하며 릴리스 스크립트가 생성하며 이후 불변입니다(Decision 3, Decision 7). `versions/platform.yaml`은 살아있는 head로 남고 `release` 필드를 유지합니다.
 
 ```yaml
 schema: narwhal.bom/v1
@@ -121,7 +127,14 @@ generatedAt: 2026-12-18
 kubernetes:
   default: "1.38.0"
   supportedMinors: ["1.35", "1.36", "1.37", "1.38"]
-  conformance: PR #1088, pending      # CNCF 핀 파일 참조. 3.3 참조
+conformance:                          # scripts/test/conformance/pinned-versions.env의 원천(3.3, Decision 4)
+  kubernetes: "1.38.0"
+  sonobuoy:
+    version: <버전>
+    sha256: {darwin_arm64: <sha256>, darwin_amd64: <sha256>, linux_arm64: <sha256>, linux_amd64: <sha256>}
+  image: registry.k8s.io/conformance:v1.38.0@sha256:<index 다이제스트>
+  testCount: <정수>
+  submissionDir: v1.38/narwhal
 components:
   - name: cilium
     version: "1.20.5"
@@ -131,6 +144,11 @@ components:
         digest: sha256:<index digest>
     compat: {tested: [{k8s: "1.36", status: live-ok, evidence: <ref>}]}
     security: {minSafe: "1.20.6", decision: {date: 2026-12-18, action: pin}}
+  - name: narwhal-portal               # Decision 2: 포털 릴리스도 컴포넌트
+    version: "<git 태그 portal/vX.Y.Z의 X.Y.Z>"
+    images:
+      - ref: ghcr.io/dasomel/narwhal-portal:<X.Y.Z>
+        digest: sha256:<index 다이제스트>
   # ... 컴포넌트마다 한 항목
 upgradeFrom:                          # 이 릴리스로 들어오는 지원 업그레이드 간선
   - from: v1.5.0
@@ -147,7 +165,7 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 ### 3.3 `versions/kubernetes.yaml` 및 CNCF 핀 파일과의 관계
 
 - `versions/kubernetes.yaml`에는 minor별 패치와 kubeadm 이미지 다이제스트가 이미 있습니다. BOM은 `versions/platform.yaml`의 `kubernetes.default`와 `supportedMinors`를 복사하고 패치를 다시 적지 않습니다.
-- CNCF 적합성 핀 파일은 **PR #1088, pending**(main에 없음)입니다. 병합되면 **파생 산출물**이 되어 BOM(기본 minor, 패치, 러너 이미지 다이제스트)에서 생성되며 손으로 편집하지 않습니다. 그때까지 BOM은 텍스트 참조만 담습니다. 핀 파일을 파생으로 둘지 BOM의 한 섹션으로 만들지는 열린 질문입니다(9절).
+- CNCF 핀 파일 `scripts/test/conformance/pinned-versions.env`와 검사 R496은 main에 있습니다(PR #1088, 병합됨). Decision 4에 따라 BOM에 `conformance:` 섹션(Kubernetes 버전, Sonobuoy 버전과 플랫폼별 sha256, 적합성 이미지 다이제스트, 테스트 수, 제출 디렉터리)을 두고 `.env` 파일은 거기서 파생되는 **생성 산출물**이 됩니다. 러너는 같은 파일을 계속 읽습니다. 상수 키(`RUN_MODE`, `PHASE1_NAMESPACES`)는 그대로 출력합니다. R496은 손으로 편집하는 두 원천 대신 BOM과 파생값을 대조합니다.
 - BOM의 `kubernetes.supportedMinors`는 매트릭스의 조인 키입니다. 지원 minor마다 매트릭스 열 하나.
 
 ## 4. 생성 산출물과 드리프트 게이트
@@ -156,11 +174,13 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 
 | 산출물 | 생성 원천 | 소비자 | 게이트 |
 |---|---|---|---|
-| `VERSIONS.md` 표 | `versions/*.yaml` | 사람, `check-version-consistency.sh` | R489 생성 검사(P2-1, PR 대기) |
+| `VERSIONS.md` 표 | `versions/*.yaml` | 사람, `check-version-consistency.sh` | R489 생성 검사(P2-1, PR 대기), R497 커버리지 검사(main에 있음) |
 | `compatibility-matrix.md`, `-ko.md` | 컴포넌트별 `compat`, `notes`, `security` | 사람 | R489와 같은 방식의 생성 검사(P2-4) |
 | `compatibility-matrix.json` | `compat.requires`/`declared` 범위, `platform.yaml` | `scripts/ops/upgrade-k8s.sh` | 생성 검사와 기존 매트릭스/핀 검사 |
 | `scripts/airgap/images.txt`, `image-digests.tsv` | 모든 매니페스트의 `images[]` | 에어갭 번들 스크립트 | 생성 검사(P2-3). P2-0b 이후 본문은 바이트 정렬 |
-| 포털 `oss-versions` JSON | 매니페스트 | 포털(변경 없음) **[OD4]** | `portal/scripts/gen-oss-versions.mjs --check` 유지. 생성기가 그 입력을 대체(P2-5) |
+| `releases/vX.Y.Z.yaml` | head 매니페스트. 릴리스 스크립트가 생성해 커밋 | 사람, 감사자, 릴리스 워크플로 | 릴리스 워크플로 상태 검사: 태그된 커밋에서 파일이 존재하고 매니페스트로부터의 재생성과 같음(Decision 3, P2-5) |
+| `scripts/test/conformance/pinned-versions.env` | BOM의 `conformance:` 섹션 | `run-conformance.sh`, R496 | R496이 파생값을 BOM과 대조(Decision 4, P2-5) |
+| 포털 `oss-versions` JSON | 매니페스트 | 포털(변경 없음) (Decision 2) | `portal/scripts/gen-oss-versions.mjs --check` 유지. 생성기가 그 입력을 대체(P2-5) |
 | SBOM / VEX(선택) | `security.advisories`, `decision` | 스캐너, 감사자 | OpenVEX 또는 CycloneDX VEX 유효성. 선택(P2-5) |
 
 데이터를 정직하게 유지하는 검사:
@@ -170,14 +190,23 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 | R488 | main에 있음 | 각 매니페스트의 `sinks`가 권위 값을 계속 담고 옛 핀이 남지 않음([version-manifest.md](version-manifest.md)) |
 | R489 | PR 대기(P2-1 브랜치) | VERSIONS.md 영역이 생성기 출력과 같음. 병합 충돌 후 `manifest.py resolve`가 재생성 |
 | R492 | [version-manifest.md](version-manifest.md)에 계획됨 | 거기에 이름만 있는 또 다른 생성기 검사. 범위는 도입 시 확정 |
-| R497 | PR 대기 | VERSIONS.md 커버리지 검사(범위는 해당 PR 기준) |
-| 신규 제안 | 이 설계 | `compat`/`security` 스키마 검증, `live-ok`의 증거 요구, 릴리스 불변, 권고 신선도 경고 |
+| R496 | main에 있음(PR #1088) | CNCF 핀 파일 일관성. 손으로 편집하는 두 원천 대신 BOM `conformance:` 섹션을 대조하도록 전환(Decision 4, P2-5) |
+| R497 | main에 있음(PR #1089) | 고정된 모든 버전이 VERSIONS.md에 적혀 있거나 사유가 있는 허용 목록에 있음 |
+| 신규 제안 | 이 설계 | `compat`/`security` 스키마 검증, `live-ok`의 증거 요구, 릴리스 불변, 권고 신선도 경고와 차단, P2-4 이후 v1 매니페스트 거부 |
 
 생성기 규칙:
 
 - 출력은 결정적입니다(정렬된 키, `LC_ALL=C` 순서). 따라서 no-op 실행은 diff를 만들지 않습니다.
 - 생성 영역은 마커로 둘러싸며, 그 밖은 계속 수작업입니다.
 - 노트는 해당 행의 생성 셀 뒤에 `date` 순으로 덧붙입니다.
+
+### 4.1 생성 매트릭스와 마커 영역
+
+`VERSIONS.md`는 이미 `<!-- versions:begin table=... -->` 영역을 씁니다. 매트릭스 파일은 같은 구분 문법을 새 마커 id로 사용합니다.
+
+- `compatibility-matrix.md`와 `-ko.md`의 핀 표는 생성 영역이 됩니다. 관찰 서술은 마커 밖에 손으로 쓴 텍스트로 남습니다.
+- 매니페스트의 행별 `notes:` 데이터는 생성 표의 `Notes` 열로 렌더링됩니다(한국어 파일은 `text_ko`).
+- 매니페스트가 없는 컴포넌트는 모델링될 때까지 마커 밖의 손으로 쓴 행으로 남습니다. 그 행의 소유자는 메인테이너이며, 아직 모델링되지 않은 컴포넌트는 [`upgrade-waves.json`](upgrade-waves.json)의 `NOT_YET_MODELLED` 래칫이 추적합니다.
 
 ## 5. 보안 워크플로
 
@@ -186,11 +215,11 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 ```
 
 1. **클러스터가 아니라 고정된 산출물을 스캔합니다.** BOM의 각 이미지 다이제스트(`image@sha256:...`)에 Trivy를 실행하고, 업스트림 패키지와 차트에 대해 osv.dev와 GitHub Security Advisories를 조회합니다. 다이제스트로 스캔하면 결과가 재현 가능하고 릴리스에 묶입니다.
-   - 클러스터의 `VulnerabilityReport`는 **허용되는 증거가 아닙니다**: 확인된 24개 보고서는 오래되었고 다수가 옛 이미지 버전을 설명합니다.
+   - 클러스터의 `VulnerabilityReport`는 **허용되는 증거가 아닙니다**: 확인된 약 24개 보고서(2026-12-18 기준 23개)는 오래되었고 다수가 옛 이미지 버전을 설명합니다.
 2. **사실을 기록합니다.** 스크립트(에이전트의 판단이 아님)가 `id`, `fixedIn`, `affects`, `checkedAt`, `source`로 `security.advisories[]`를 쓰고 `minSafe`를 다시 계산합니다. 사실 기록은 핀을 바꾸지 않습니다.
-3. **소유자 결정.** **[OD3]** 고정 버전에 영향을 주는 권고마다 소유자가 `pin`, `bump`, `accept`를 정하고, 그 결정을 `date`와 `reason`이 있는 `security.decision`으로 커밋합니다. bump는 이후 일반 업그레이드(narwhal-version-upgrade 스킬)입니다. `accept`는 취약한 버전을 유지하며 이유를 적습니다. 자동으로 올리거나 수용하지 않습니다.
-4. **릴리스 게이트.** 컴포넌트가 심각도 critical 또는 high 권고를 가지고, `fixedIn`이 실제 존재하는 버전이며, 고정 버전이 그보다 낮고, 그 권고의 `checkedAt` 이후 `security.decision`이 없으면 BOM 생성이 실패합니다. medium과 low는 경고만 합니다. 수정이 없는 권고에 대한 `accept`에 만료일이 필요한지는 열린 질문입니다(9절).
-5. **신선도.** 한도보다 오래된 `checkedAt`과 `compat.declared[].asOf`는 경고합니다(매트릭스 정책은 `supportPolicy.checkedAt`에 이미 90일 경고를 두며, 같은 한도를 기본값으로 제안). 오래된 사실로 생성된 BOM은 헤더에 가장 오래된 `checkedAt`을 기록해 나이가 보이게 합니다.
+3. **소유자 결정.** (Decision 5) 고정 버전에 영향을 주는 권고마다 소유자가 `pin`, `bump`, `accept`를 정하고, 그 결정을 `date`와 `reason`이 있는 `security.decision`으로 커밋합니다. bump는 이후 일반 업그레이드(narwhal-version-upgrade 스킬)입니다. `accept`는 취약한 버전을 유지하며 이유를 적고 `expires` 날짜(기본 `date` + 90일)를 둡니다. 만료된 `accept`는 결정이 없는 것으로 봅니다. 자동으로 올리거나 수용하지 않습니다.
+4. **릴리스 게이트.** 심각도 critical 또는 high이고, 고정 버전보다 큰 `fixedIn`이 실제 존재하며, 만료되지 않은 `security.decision`이 없는 권고가 있으면 릴리스를 막습니다. medium과 low는 경고만 합니다. 업스트림 수정이 없을 때(`fixedIn: none`) critical/high 권고는 그것만으로 막지는 않지만 BOM을 생성하기 전에 `security.decision`(만료일이 있는 `accept` 또는 `pin`)을 반드시 요구하므로 조용히 통과할 수 없습니다.
+5. **신선도, 축별(Decision 6).** `compat.declared[].asOf`는 90일 후 경고합니다. `security.advisories[].checkedAt`은 30일 후 경고하고 60일 후 BOM 생성을 막습니다. 어떤 `checkedAt`이라도 60일보다 오래되면 BOM을 생성하지 않습니다.
 
 ## 6. 단계별 계획
 
@@ -200,8 +229,8 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 |---|---|---|---|
 | **P2-1** VERSIONS.md 생성 | `VERSIONS.md` 행을 매니페스트로 가져오고 파일 생성(**P2-1 브랜치에 구현, no-op 증명됨**. 아직 main에 없음) | no-op 생성이 diff 0, R489와 그 변이 검사, main 재병합 후 전체 `make test` | PR 되돌림. `VERSIONS.md`는 다시 일반 텍스트 |
 | **P2-3** 이미지/다이제스트 | `images[]`에서 `images.txt`와 `image-digests.tsv` 생성 | 생성 결과가 현재 파일과 바이트 동일, R114, R116, R461, 에어갭 단위 테스트 통과 | 되돌림. 파일이 커밋되어 있으므로 에어갭 번들 영향 없음 |
-| **P2-4** compat 스키마와 매트릭스 | 스키마 v2(`compat`, `security`, `notes`). Kubernetes minor x 모델링된 21개 컴포넌트부터 매트릭스 md, ko, json 생성. 기존 84행을 `notes`와 `compat.declared`로 가져옴 | `upgrade-k8s.sh` 입력 JSON이 현재와 바이트 동일, 매트릭스 상태 표 검사 통과, 증거 없는 `live-ok`에 대한 변이 테스트 | 되돌림. 매트릭스 파일은 커밋되어 있고 `upgrade-k8s.sh`는 같은 JSON을 읽음 |
-| **P2-5** BOM과 감사 | 릴리스 시점 BOM 생성기(`releases/vX.Y.Z.yaml`), 라이브 클러스터 감사 스크립트(실행 이미지 vs BOM, 읽기 전용), 매니페스트에서 포털 JSON 생성, 선택적 VEX 출력 | 현재 릴리스 BOM을 `VERSIONS.md`와 비교, 로컬 클러스터 감사는 드리프트를 발견 사항으로만 보고, `gen-oss-versions.mjs --check` 불변 | 생성기 PR 되돌림. 발행된 BOM 파일은 이력으로 남고 포털은 커밋된 JSON을 유지 |
+| **P2-4** compat 스키마와 매트릭스 | 모든 매니페스트에 한 PR로 스키마 v2(`compat`, `security`, `notes`) 적용(main의 기존 7개와 P2-1 병합 후 가져온 63개. compat 데이터가 없으면 `compat: {declared: none}`. 이후 검사기가 v1 거부, Decision 1). Kubernetes minor x 모델링된 21개 컴포넌트부터 매트릭스 md, ko, json 생성하며 핀 표는 생성 영역(4.1). 기존 84행을 `notes`와 `compat.declared`로 가져옴 | `upgrade-k8s.sh` 입력 JSON이 현재와 바이트 동일, 매트릭스 상태 표 검사 통과, 증거 없는 `live-ok`에 대한 변이 테스트 | 되돌림. 매트릭스 파일은 커밋되어 있고 `upgrade-k8s.sh`는 같은 JSON을 읽음 |
+| **P2-5** BOM과 감사 | 릴리스 스크립트가 실행하는 BOM 생성기가 `releases/vX.Y.Z.yaml`을 커밋하고, 릴리스 워크플로 상태 검사가 태그된 커밋에서 파일의 존재와 매니페스트로부터의 재생성과의 일치를 확인(Decision 3). 포털 릴리스(`portal/vX.Y.Z`, `ghcr.io/dasomel/narwhal-portal` 이미지 다이제스트)를 BOM 컴포넌트로 포함(Decision 2). `conformance:` 섹션, 거기서 생성되는 `pinned-versions.env`, 손으로 편집하는 두 원천 대신 BOM을 대조하는 R496(Decision 4). 라이브 클러스터 감사 스크립트(실행 이미지 vs BOM, 읽기 전용), 매니페스트에서 포털 JSON 생성, 선택적 VEX 출력 | 현재 릴리스 BOM을 `VERSIONS.md`와 비교, 로컬 클러스터 감사는 드리프트를 발견 사항으로만 보고, `gen-oss-versions.mjs --check` 불변 | 생성기 PR 되돌림. 발행된 BOM 파일은 이력으로 남고 포털은 커밋된 JSON을 유지 |
 
 P2-2는 이 설계에서 정의하지 않습니다. 클러스터가 필요한 것은 감사 스크립트(P2-5)뿐이며 읽기 접근만 합니다.
 
@@ -209,14 +238,14 @@ P2-2는 이 설계에서 정의하지 않습니다. 클러스터가 필요한 �
 
 | 위험 | 완화 |
 |---|---|
-| 약 63개 컴포넌트에 걸친 스키마 비대화 | `upgrade-waves.json`의 21개만 먼저 모델링. 나머지는 v1 형태 유지. 필드는 선택 |
+| 약 63개 컴포넌트에 걸친 스키마 비대화 | `upgrade-waves.json`의 21개만 먼저 모델링. 나머지는 명시적 `compat: {declared: none}`으로 v2에 이전. 필드는 선택 |
 | 선언된 사실의 노후화 | `asOf`/`checkedAt` 경고, 주기적 감사, 매트릭스가 선언 셀 옆에 나이를 표시 |
 | 매니페스트와 라이브 클러스터의 드리프트 | P2-5 감사가 실행 이미지와 BOM을 비교. 드리프트는 발견 사항이며 자동 수정이 아님 |
 | 병렬 PR 사이 생성 파일 병합 충돌 | `python3 scripts/versions/manifest.py resolve`가 마커 영역을 재생성하고 수작업 병합 사례는 거부. 생성 파일은 손으로 병합하지 않음 |
 | 증거의 정직성(실행 없는 `live-ok` 주장) | `live-ok`는 존재하는 증거 파일 필요. 검증기에 변이 테스트. 독립 리뷰가 인용된 이벤트를 확인 |
 | 소유자 승인 없는 보안 결정 기록 | `security.decision.approvedBy` 필수. 변경은 `.agents/evals/risk-policy.json`의 high 위험 경로인 `versions/**`에 나타나 trace 필요 |
 | 노트를 매니페스트로 옮길 때 맥락 손실 | 가져오기가 각 노트의 원래 날짜를 유지. 한국어 쌍은 `text_ko` 필드 |
-| 불변 BOM에 잘못된 사실이 들어감 | 수정은 새 릴리스 BOM 또는 옆의 정오표 파일이며 편집이 아님(형태는 열림, 9절) |
+| 불변 BOM에 잘못된 사실이 들어감 | 잘못된 BOM은 새 패치 릴리스로만 정정하며 BOM 파일은 편집하지 않음(Decision 7) |
 
 ## 8. 선행 사례
 

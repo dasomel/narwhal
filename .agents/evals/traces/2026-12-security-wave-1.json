@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-security-wave-1-20261218",
+  "task": "Security wave 1 (owner decision 2026-12-18, only what can be fixed inside the repo): recover the skopeo manifest-pin whose digest vanished from quay.io, bump alpine/git to v2.56.1 and alpine/k8s to 1.37.4, override cross-spawn and ws in the portal lockfile, drop the orphan seaweedfs 4.40 mirror and bump the curl probe image to 8.24.0, and record the findings with no in-repo fix in docs/common/security-review-2026-12-18.md.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-security-wave-1.json",
+      "VERSIONS.md",
+      "docs/common/compliance-hardening.md",
+      "docs/common/lessons-log.md",
+      "docs/common/security-review-2026-12-18.md",
+      "docs/common/troubleshooting.md",
+      "gitops/charts/narwhal-apps/templates/velero.yaml",
+      "gitops/resources/ghost-pod-reaper.yaml",
+      "gitops/resources/trivy-db-refresh.yaml",
+      "portal/THIRD-PARTY-NOTICES.md",
+      "portal/deploy/kaniko-build-job.yaml",
+      "portal/package.json",
+      "portal/pnpm-lock.yaml",
+      "portal/src/data/oss-versions.generated.json",
+      "scripts/airgap/01-generate-image-list.sh",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/component-licenses.tsv",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/ci/versions-md-coverage-allowlist.tsv",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/ops/render-cis-benchmark.py",
+      "scripts/test/lib/check-cis-benchmark.py",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "scripts/test/lib/check-image-pin-policy.py",
+      "scripts/test/lib/check-trivy-db-auto-refresh.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: static branch preparation on top of PR #1089 (R497). No cluster, Gitea or Argo CD contact, no push, no full make test, no portal release/tag/image build/GitOps pin bump. Not touched: Harbor, Dashboard, trivy-operator node-collector, kaniko, alloy-operator, velero-ui, registry:3, APISIX IC 2.x, accept decisions."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured on 2026-12-18 with Trivy 0.69.3 (DB 2026-12-17 13:12Z, arm64, CRITICAL,HIGH) over the 107 pinned digests plus trivy fs on portal/pnpm-lock.yaml (107/107 scans ok). Facts: (1) crane manifest quay.io/skopeo/stable:v1.25.1@sha256:37dc34c8... -> MANIFEST_UNKNOWN; the mutable tag v1.25.1 now resolves to a different index digest and was rebuilt 2026-12-18; v1.25.1-immutable (index sha256:497c4983..., amd64+arm64, built 2026-11-18) exists and scans 0 CRITICAL / 0 HIGH like the re-pushed tag. (2) alpine/git v2.54.0 11 CRITICAL / 44 HIGH, v2.56.1 0 / 1. (3) alpine/k8s 1.31.4 21 CRITICAL / 629 HIGH, 1.37.4 (newest published, no 1.38.x) 0 / 183. (4) portal lockfile: cross-spawn 7.0.6 CRITICAL CVE-2026-137199 plus 2 HIGH (fixed 7.1.0/7.1.1), ws 8.22.0 HIGH CVE-2026-140009 (fixed 8.23.0); tar is not in the lockfile but bundled in npm of the node:22-alpine base image, and the newest node:22-alpine (22.24.0) still scans with tar/cross-spawn findings. (5) mirror.gcr.io/chrislusf/seaweedfs:4.40 has no consumer (4.58 scans 0 CRITICAL); mirror.gcr.io/curlimages/curl:8.21.0 is referenced only by the DNS probe in scripts/test/regression-check-kakao.sh (curl 8.24.0 scans 0 CRITICAL / 2 HIGH).",
+      "evidence": [
+        "artifact:crane manifest quay.io/skopeo/stable:v1.25.1@sha256:37dc34c8... -> MANIFEST_UNKNOWN; crane digest :v1.25.1 -> sha256:467edb06...; :v1.25.1-immutable -> sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281",
+        "artifact:trivy image --platform linux/arm64 --scanners vuln --severity CRITICAL,HIGH on skopeo v1.25.1 and v1.25.1-immutable -> 0 findings each",
+        "artifact:/Users/m/narwhal-run/cve/REPORT.md sections 1, 2, 5, 6 (measured scan, outside the repo)",
+        "artifact:crane digest docker.io/alpine/git:v2.56.1 -> sha256:af4922c5...; docker.io/alpine/k8s:1.37.4 -> sha256:cab28545... (amd64+arm64); curlimages/curl:8.24.0 -> sha256:7e4453d5... (amd64+arm64)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "skopeo: CronJob, images.txt, image-digests.tsv manifest-pin row and the R461/R322 literals now pin quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983...; R322 regex accepts the -immutable suffix; lessons-log row records that a tag-plus-digest pin on a mutable tag broke silently. alpine/git v2.56.1 in portal/deploy/kaniko-build-job.yaml, images.txt, 01-generate-image-list.sh, portal-pin row, VERSIONS.md. alpine/k8s 1.37.4 in ghost-pod-reaper, velero chart kubectl image, 08-4-storage.sh, render-cis-benchmark.py RECORDER, images.txt, digest row, docs and checks. Portal: pnpm overrides cross-spawn ^7.1.1 (resolves 7.1.2) and ws 8.23.2 (8.23.3 is 2 days old; cooling gate satisfied without an exception), lockfile and THIRD-PARTY-NOTICES regenerated. Orphans: seaweedfs 4.40 removed everywhere, curl probe image bumped to 8.24.0. New docs/common/security-review-2026-12-18.md lists the findings with no fix; it records no accept decision."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static preparation only",
+      "evidence": [
+        "test:make validate; bash scripts/ci/check-version-consistency.sh; python3 scripts/versions/manifest.py check -> all rc 0",
+        "test:python3 scripts/ci/check-versions-md-coverage.py (+ --mutation-verify) -> rc 0 (R497, 189 pins, 3 allow-listed)",
+        "test:check-trivy-db-auto-refresh.py (R322) and check-image-pin-policy.py (R461), each plain and --mutation-verify -> rc 0",
+        "test:check-no-mutable-transient-images.py, check-kaniko-tag-portal-contract.sh, check-portal-build-inputs.py, check-cis-benchmark.py, render-cis-benchmark.py --check, check-compliance-scan-coverage.py, check-mirror-pins.py, check-compatibility-pins.py, check-portal-oss-updates-truth.py -> rc 0",
+        "test:check-license-policy.py, check-sbom-inventory-completeness.py, check-chart-upstream-sources.py -> rc 0; analyze-upgrade-impact.py --mutation-verify -> rc 0 (52 mutations rejected); python3 -m pytest scripts/airgap/tests -> rc 0 (209 passed)",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> rc 0; portal pnpm typecheck rc 0; pnpm vitest run --exclude '**/.next/**' -> 240 files, 4207 passed, 1 todo; node portal/scripts/check-lockfile-cooling.mjs origin/main -> rc 0 (2 new versions, all >= 7 days); generate-third-party-notices.mjs --strict regenerated THIRD-PARTY-NOTICES.md",
+        "test:markdownlint-changed.py --base origin/main -> rc 0; lessons-log 3-column format script -> rc 0; shellcheck on the touched scripts -> one pre-existing SC2337 warning in 08-4-storage.sh line 273, untouched by this change"
+      ]
+    },
+    {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (K8s v1.38.0), 2026-12-18 KST, by the orchestrator. The Gitea copies of ghost-pod-reaper.yaml and velero.yaml equalled main; the Gitea copy of trivy-db-refresh.yaml differed from main only by a skopeo digest (c5902f01..., from an earlier live push; that digest is ALSO gone from quay.io) so the live CronJob only worked from the node image cache; all three branch files were pushed. trivy-db-refresh: Argo synced the CronJob to quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983...; a manual job created from the CronJob (kubectl create job --from=cronjob/trivy-db-refresh) pulled it (imageID sha256:497c4983...) and finished with 'failures: 0' (trivy-db promoted, trivy-java-db skipped-current). ghost-pod-reaper: CronJob moved to docker.io/alpine/k8s:1.37.4; a manual job completed ('Reaped count: 0', DRY_RUN=false, GRACE_MINUTES=15). Trial jobs deleted."
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not exercised live: alpine/git v2.56.1 (only used by the portal Kaniko build Job), the Velero kubectl helper (unused while upgradeCRDs=false), the curl 8.24.0 DNS probe (Kakao regression only), the portal dependency overrides (nothing runs until a portal release), and the date -d and kubectl delete --force behaviour of the 1.37.4 helper beyond the reaper's own run, and the full make test of the final head (orchestrator)."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Security wave 1 branch is complete: static checks pass and the in-place live trial of the skopeo and alpine/k8s changes passed (e4live). Not exercised: alpine/git, curl probe, portal overrides, full make test."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete: static preparation and the in-place live trial of the skopeo and alpine/k8s changes (e4live)."
+    }
+  ]
+}

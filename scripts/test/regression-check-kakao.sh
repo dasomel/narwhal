@@ -1422,7 +1422,7 @@ PYEOF
     mkdir -p "${mutable_tag_drift_tmp}/gitops/charts" "${mutable_tag_drift_tmp}/gitops/resources"
     cp -r gitops/charts/* "${mutable_tag_drift_tmp}/gitops/charts/"
     cp gitops/resources/*.yaml "${mutable_tag_drift_tmp}/gitops/resources/"
-    sed -i.bak 's#docker.io/alpine/k8s:1.31.4#docker.io/alpine/k8s:latest#' \
+    sed -i.bak 's#docker.io/alpine/k8s:1.37.4#docker.io/alpine/k8s:latest#' \
       "${mutable_tag_drift_tmp}/gitops/resources/ghost-pod-reaper.yaml"
     rm -f "${mutable_tag_drift_tmp}/gitops/resources/ghost-pod-reaper.yaml.bak"
     check_not R66 "check-no-mutable-tags.py catches a reintroduced :latest tag (2026-08-24)" \
@@ -4060,7 +4060,7 @@ print(" ".join(out))
   # D-505-PROBE: match the controller mesh opt-out so the waypoint does not
   # replace its identity at the admin policy. No policy widening is needed.
   local probe="regression-probe-$$"
-  if kubectl -n platform-system run "${probe}" --image=mirror.gcr.io/curlimages/curl:8.21.0 --restart=Never \
+  if kubectl -n platform-system run "${probe}" --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
       --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
       --command -- sleep 120 >/dev/null 2>&1 \
     && kubectl -n platform-system wait --for=condition=Ready "pod/${probe}" --timeout=90s >/dev/null 2>&1; then

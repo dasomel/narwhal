@@ -454,13 +454,13 @@
     {
       "component": "alpine/k8s",
       "section": "Chart-Default, Helper and Transient Images",
-      "version": "1.31.4",
+      "version": "1.37.4",
       "chartVersion": null
     },
     {
       "component": "alpine/git",
       "section": "Chart-Default, Helper and Transient Images",
-      "version": "2.54.0",
+      "version": "2.56.1",
       "chartVersion": null
     },
     {

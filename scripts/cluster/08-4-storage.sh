@@ -711,7 +711,7 @@ kubectl:
   image:
     # docker.io: registry.k8s.io/kubectl은 distroless(shell 없음), ghcr.io 대안 부재
     repository: docker.io/alpine/k8s
-    tag: "1.31.4"
+    tag: "1.37.4"
 deployNodeAgent: true
 nodeAgent:
   podVolumePath: /var/lib/kubelet/pods

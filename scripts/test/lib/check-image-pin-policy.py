@@ -40,7 +40,6 @@ F = {
 LEGACY_LINE_TAGS = {
     "busybox:1.28": "pre-#955 release-line tag, drift still gated by its crane-digest row",
     "chrislusf/seaweedfs:4.58": "SeaweedFS releases are major.minor only, so this is the full version",
-    "mirror.gcr.io/chrislusf/seaweedfs:4.40": "SeaweedFS releases are major.minor only, so this is the full version",
     "docker.io/library/busybox:1.36": "pre-#955 release-line tag, drift still gated by its crane-digest row",
     "docker.io/library/registry:2": "pre-#955 major-line tag, drift still gated by its crane-digest row",
 }
@@ -60,7 +59,7 @@ SCAN_SKIP_PREFIXES = ("scripts/test/", "scripts/airgap/tests/")
 PINS = {  # images.txt ref -> (tsv ref, pinned-in text)
     "kong": ("kong", "3.9.5"),
     "valkey": ("docker.io/valkey/valkey", "9.2.2-alpine"),
-    "skopeo": ("quay.io/skopeo/stable", "v1.25.1"),
+    "skopeo": ("quay.io/skopeo/stable", "v1.25.1-immutable"),
 }
 
 
@@ -133,8 +132,8 @@ def check(t, scan_files=None):
     d = digests.get("skopeo")
     code = "\n".join(l for l in t["trivy"].splitlines() if not l.lstrip().startswith("#"))
     used = re.findall(r"quay\.io/skopeo/stable:[^\s\"'`]+", code)
-    if not used or (d and any(r != f"quay.io/skopeo/stable:v1.25.1@{d}" for r in used)):
-        p.append(f"[J] {F['trivy']} skopeo image must be quay.io/skopeo/stable:v1.25.1@<images.txt digest>, found {used}")
+    if not used or (d and any(r != f"quay.io/skopeo/stable:v1.25.1-immutable@{d}" for r in used)):
+        p.append(f"[J] {F['trivy']} skopeo image must be quay.io/skopeo/stable:v1.25.1-immutable@<images.txt digest>, found {used}")
     pg = [r for r in refs if r.startswith("ghcr.io/cloudnative-pg/postgresql:")]
     m = re.fullmatch(rf"(ghcr\.io/cloudnative-pg/postgresql:18\.7-system-trixie)@({DIGEST})", pg[0]) if len(pg) == 1 else None
     if not m:
@@ -252,13 +251,13 @@ MUTATIONS = (
     ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:899d3ed526b6"),
     ("db", "@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533", "@sha256:..."),
     ("cnpg", "POSTGRES_VERSION:-18.7-system-trixie@", "POSTGRES_VERSION:-18@"),
-    ("images", "\nquay.io/skopeo/stable:v1.25.1@sha256:", "\nquay.io/skopeo/stable:v1.25.1\n#"),
-    ("images", "quay.io/skopeo/stable:v1.25.1@", "quay.io/skopeo/stable:v1.25@"),
-    ("tsv", "quay.io/skopeo/stable:v1.25.1\tsha256:37dc34c850256a8db8175d0c24208c3b0deb61ecbbf8fb88df327332cf95fc84\t2026-12-14T21:01:28Z\tmanifest-pin\n",
-     "quay.io/skopeo/stable:v1.25.1\tsha256:37dc34c850256a8db8175d0c24208c3b0deb61ecbbf8fb88df327332cf95fc84\t2026-12-14T21:01:28Z\tcrane digest\n"),
-    ("tsv", "quay.io/skopeo/stable:v1.25.1\tsha256:37dc", "quay.io/skopeo/stable:v1.25.1\tsha256:47dc"),
-    ("trivy", "image: quay.io/skopeo/stable:v1.25.1@sha256:37dc", "image: quay.io/skopeo/stable:v1.25.1@sha256:47dc"),
-    ("trivy", "image: quay.io/skopeo/stable:v1.25.1@sha256:", "image: quay.io/skopeo/stable:v1.25.1#"),
+    ("images", "\nquay.io/skopeo/stable:v1.25.1-immutable@sha256:", "\nquay.io/skopeo/stable:v1.25.1-immutable\n#"),
+    ("images", "quay.io/skopeo/stable:v1.25.1-immutable@", "quay.io/skopeo/stable:v1.25@"),
+    ("tsv", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281\t2026-12-18T07:37:43Z\tmanifest-pin\n",
+     "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281\t2026-12-18T07:37:43Z\tcrane digest\n"),
+    ("tsv", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:497c", "quay.io/skopeo/stable:v1.25.1-immutable\tsha256:597c"),
+    ("trivy", "image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c", "image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:597c"),
+    ("trivy", "image: quay.io/skopeo/stable:v1.25.1-immutable@sha256:", "image: quay.io/skopeo/stable:v1.25.1-immutable#"),
 )
 
 

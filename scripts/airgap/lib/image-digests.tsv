@@ -45,8 +45,8 @@ apache/apisix:3.21.0-ubuntu	sha256:398ded33cde36b60ca7f5dd58e8d8132b41afffaf7ac4
 busybox:1.28	sha256:141c253bc4c3fd0a201d32dc1f493bcf3fff003b6df416dea4f41046e0f37d47	2026-09-28T12:06:18Z	crane digest
 chrislusf/seaweedfs:4.58	sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168	2026-12-16T13:02:55Z	crane digest
 docker.gitea.com/gitea:28.4.0-rootless	sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a	2026-12-13T17:43:04Z	crane digest
-docker.io/alpine/git:v2.54.0	sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464	2026-09-28T12:06:18Z	portal-pin
-docker.io/alpine/k8s:1.31.4	sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036	2026-09-28T12:06:18Z	crane digest
+docker.io/alpine/git:v2.56.1	sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1	2026-12-18T07:44:41Z	portal-pin
+docker.io/alpine/k8s:1.37.4	sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887	2026-12-18T07:49:12Z	crane digest
 docker.io/aquasec/kube-bench:v0.17.0	sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea	2026-12-13T13:55:00Z	crane digest
 docker.io/falcosecurity/falco:0.45.2	sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e	2026-12-13T14:05:00Z	crane digest
 docker.io/falcosecurity/falcosidekick:2.35.1	sha256:a9bb60d2c7742febd912315ca1155839abc0199bf322c58d3adbb8b0849fadb9	2026-12-13T14:05:00Z	crane digest
@@ -97,8 +97,7 @@ ghcr.io/postfinance/kubelet-csr-approver:v1.2.16	sha256:3a09df2f9e1e628863fccbe5
 kong:3.9.5	sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e	2026-12-07T16:36:16Z	manifest-pin
 mirror.gcr.io/aquasec/trivy-operator:0.37.0	sha256:4dfe61ed257069e865b695f4bf9b7a03c858507aa14a281358902c7716048a46	2026-12-13T13:45:00Z	crane digest
 mirror.gcr.io/aquasec/trivy:0.77.0	sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36	2026-12-13T13:45:00Z	crane digest
-mirror.gcr.io/chrislusf/seaweedfs:4.40	sha256:52194fba4fecd0083c842158b3a902ba6e04a63619b2b0efcd08007bdb6a4602	2026-09-28T12:06:18Z	crane digest
-mirror.gcr.io/curlimages/curl:8.21.0	sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13	2026-09-28T12:06:18Z	crane digest
+mirror.gcr.io/curlimages/curl:8.24.0	sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c	2026-12-18T07:52:56Z	crane digest
 quay.io/argoproj/argocd:v3.6.7	sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910	2026-12-16T00:00:00Z	crane digest
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359	sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7	2026-12-13T11:18:30Z	crane digest
 quay.io/cilium/cilium:v1.20.5	sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526	2026-12-13T11:18:30Z	crane digest
@@ -122,7 +121,7 @@ quay.io/prometheus-operator/prometheus-operator:v0.95.2	sha256:7986c2afa118c9dea
 quay.io/prometheus/alertmanager:v0.35.1-distroless	sha256:5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983	2026-12-13T19:19:02Z	crane digest
 quay.io/prometheus/node-exporter:v1.13.1-distroless	sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3	2026-12-13T19:19:02Z	crane digest
 quay.io/prometheus/prometheus:v3.17.0-distroless	sha256:733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7	2026-12-13T19:19:02Z	crane digest
-quay.io/skopeo/stable:v1.25.1	sha256:37dc34c850256a8db8175d0c24208c3b0deb61ecbbf8fb88df327332cf95fc84	2026-12-14T21:01:28Z	manifest-pin
+quay.io/skopeo/stable:v1.25.1-immutable	sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281	2026-12-18T07:37:43Z	manifest-pin
 reg.kyverno.io/kyverno/background-controller:v1.20.0	sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7	2026-12-13T12:53:29Z	crane digest
 reg.kyverno.io/kyverno/cleanup-controller:v1.20.0	sha256:0f9ce0c203561c52499e871a987ff987371f57385fcafe7af1a01dfd6db1feee	2026-12-13T12:53:29Z	crane digest
 reg.kyverno.io/kyverno/kyverno-cli:v1.20.0	sha256:bd2b8b7c9d550ecf04e0bacaf351adce2f82ce67fd3f291075edcee7f8ab4ab4	2026-12-13T12:53:29Z	crane digest

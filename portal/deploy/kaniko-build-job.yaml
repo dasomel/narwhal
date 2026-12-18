@@ -70,8 +70,8 @@ spec:
           # fallback: docker.io/alpine/git (same image, Docker Hub mirror)
           # Pinned per narwhal#52 D3-A; must move in lockstep with narwhal's
           # scripts/airgap/images.txt or the air-gap build job can't pull it.
-          # Digest pin (portal#23), resolved 2026-09-18 from docker.io/alpine/git:v2.54.0.
-          image: alpine/git:v2.54.0@sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464
+          # Digest pin (portal#23), resolved 2026-12-18 from docker.io/alpine/git:v2.56.1 (was v2.54.0, 2026-09-18).
+          image: alpine/git:v2.56.1@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1
           imagePullPolicy: IfNotPresent
           env:
             - name: GITEA_ADMIN_PASSWORD

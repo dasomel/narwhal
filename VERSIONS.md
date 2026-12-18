@@ -235,6 +235,16 @@ Images and optional pins that are not a platform component of their own. Hand-ma
 | busybox | 1.36 | `docker.io/library/busybox:1.36`: DNS probe pod in `scripts/cluster/10-dnsmasq.sh` and NFS write check in `scripts/verify/nfs-nonroot-write-check.sh`. `images.txt` also carries bare `busybox:1.28` (legacy live capture, normalised by `05-load-images.sh`/`06-configure-mirrors.sh`) and `docker.io/library/busybox:1.38.0` (live capture, digest re-pushed upstream 2026-12-15, see lessons-log); neither is referenced by a repo manifest |
 | registry (bootstrap) | 2 | `docker.io/library/registry:2` air-gap bootstrap registry: `AIRGAP_BOOTSTRAP_REGISTRY_IMAGE` in `scripts/airgap/00-config.sh`, `scripts/airgap/04-bootstrap-registry-k8s.yaml`; floating major tag by design |
 
+## CNCF Conformance Pins
+
+The versions that a CNCF Certified Kubernetes submission of Narwhal depends on. Hand-maintained (no generator markers): the single source is `scripts/test/conformance/pinned-versions.env`, kept equal to the install default by R496 (`scripts/test/lib/check-conformance-pins.py`); the procedure and the owner decisions still open (contact email, product version, type, logo) are in `docs/common/cncf-conformance-pin.md`. Nothing here has been run against a cluster yet.
+
+| Component | Version | Description |
+|-----------|---------|-------------|
+| Conformance Kubernetes version | v1.38.0 | The cluster under test must report exactly this server version (`K8S_VERSION`, equal to `versions/kubernetes.yaml` and `Vagrantfile` `K8S_PATCH_VERSION`); submission directory `v1.38/narwhal` |
+| Sonobuoy | v0.57.6 | Conformance runner CLI (`SONOBUOY_VERSION`); tarball SHA256 per platform in `pinned-versions.env`; run mode `certified-conformance` (plugins e2e and systemd-logs, focus `\[Conformance\]`, no skip list) |
+| Conformance e2e image | v1.38.0 | `registry.k8s.io/conformance:v1.38.0@sha256:c0986eb4...` (`CONFORMANCE_IMAGE`, multi-arch index digest measured 2026-12-17); 467 conformance tests at the v1.38.0 tag (`CONFORMANCE_TEST_COUNT`) |
+
 ## Frozen this cycle (airgap refresh 2026-06-15)
 
 These were intentionally NOT upgraded — each needs dedicated migration work, not an in-place bump:

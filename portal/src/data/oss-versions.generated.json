@@ -474,6 +474,24 @@
       "section": "Chart-Default, Helper and Transient Images",
       "version": "1.36",
       "chartVersion": null
+    },
+    {
+      "component": "Conformance Kubernetes version",
+      "section": "CNCF Conformance Pins",
+      "version": "1.38.0",
+      "chartVersion": null
+    },
+    {
+      "component": "Sonobuoy",
+      "section": "CNCF Conformance Pins",
+      "version": "0.57.6",
+      "chartVersion": null
+    },
+    {
+      "component": "Conformance e2e image",
+      "section": "CNCF Conformance Pins",
+      "version": "1.38.0",
+      "chartVersion": null
     }
   ]
 }

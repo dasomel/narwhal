@@ -122,7 +122,7 @@ quay.io/prometheus-operator/prometheus-operator:v0.95.2	sha256:7986c2afa118c9dea
 quay.io/prometheus/alertmanager:v0.35.1-distroless	sha256:5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983	2026-12-13T19:19:02Z	crane digest
 quay.io/prometheus/node-exporter:v1.13.1-distroless	sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3	2026-12-13T19:19:02Z	crane digest
 quay.io/prometheus/prometheus:v3.17.0-distroless	sha256:733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7	2026-12-13T19:19:02Z	crane digest
-quay.io/skopeo/stable:v1.25.1	sha256:37dc34c850256a8db8175d0c24208c3b0deb61ecbbf8fb88df327332cf95fc84	2026-12-14T21:01:28Z	manifest-pin
+quay.io/skopeo/stable:v1.25.1-immutable	sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281	2026-12-18T07:37:43Z	manifest-pin
 reg.kyverno.io/kyverno/background-controller:v1.20.0	sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7	2026-12-13T12:53:29Z	crane digest
 reg.kyverno.io/kyverno/cleanup-controller:v1.20.0	sha256:0f9ce0c203561c52499e871a987ff987371f57385fcafe7af1a01dfd6db1feee	2026-12-13T12:53:29Z	crane digest
 reg.kyverno.io/kyverno/kyverno-cli:v1.20.0	sha256:bd2b8b7c9d550ecf04e0bacaf351adce2f82ce67fd3f291075edcee7f8ab4ab4	2026-12-13T12:53:29Z	crane digest

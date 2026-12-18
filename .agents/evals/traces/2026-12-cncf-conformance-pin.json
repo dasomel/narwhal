@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-cncf-conformance-pin-20261217",
+  "task": "Pin every version that matters for a CNCF Certified Kubernetes submission of Narwhal (Kubernetes v1.38.0, Sonobuoy v0.57.6 + SHA256, conformance image digest, test count, submission dir, run mode) in scripts/test/conformance/pinned-versions.env, make run-conformance.sh read it with a server-version preflight and a certified-conformance submission run, add a local submission assembler/verifier and templates, and add R496 (check-conformance-pins.py) so a Kubernetes default bump must bump the pin. Scope: static preparation only.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cncf-conformance-pin.json",
+      ".agents/skills/narwhal-version-upgrade/SKILL.md",
+      "docs/common/cncf-conformance-pin.md",
+      "scripts/test/conformance/README.md",
+      "scripts/test/conformance/pinned-versions.env",
+      "scripts/test/conformance/run-conformance.sh",
+      "scripts/test/conformance/submission/PRODUCT.yaml.tmpl",
+      "scripts/test/conformance/submission/README.md.tmpl",
+      "scripts/test/conformance/verify-submission.py",
+      "scripts/test/lib/check-conformance-pins.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pinned every version a CNCF Certified Kubernetes submission depends on in scripts/test/conformance/pinned-versions.env (K8S_VERSION v1.38.0, Sonobuoy v0.57.6 with four tarball SHA256, conformance image digest, test count 467, SUBMISSION_DIR v1.38/narwhal, RUN_MODE certified-conformance); the runner reads it; added submission subcommand, verify-submission.py, PRODUCT.yaml/README templates, R496 check, docs/common/cncf-conformance-pin.md and a version-upgrade skill pointer. Static only: no conformance test run, no cluster, no push, no tag, no release, no PR to cncf/k8s-conformance."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "Measured 2026-12-17: the four Sonobuoy v0.57.6 tarballs were downloaded into a fresh mktemp -d and shasum -a 256 equals the release checksums file for each (never executed); crane digest registry.k8s.io/conformance:v1.38.0 = sha256:c0986eb4...; grep -c '^- testname:' on conformance.yaml at tag v1.38.0 = 467. Sonobuoy v0.57.6 cmd/sonobuoy/app/modes.go: certified-conformance = focus \\[Conformance\\], no skip, runs the whole suite including disruptive tests, with the default e2e and systemd-logs plugins."
+    },
+    {
+      "id": "e3",
+      "type": "observation",
+      "summary": "Design: `run` is now the submission run (no --plugin restriction, --kube-conformance-image pinned digest, refuses unless server version == K8S_VERSION and Kyverno CRDs are absent); the former e2e-plugin-only full run is the separate `rehearse` subcommand, dry-run unchanged. `submission --tarball` only assembles a local directory outside the repo and verifies it (PRODUCT.yaml shape and tarball provenance); it fails while PRODUCT.yaml version or contact_email_address is empty (owner decisions, never invented)."
+    },
+    {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "Before this change (origin/main + runner commits) the runner carried its own literal SONOBUOY_VERSION=0.57.5 and a checksum fetched from the release at run time, `run` accepted any server version and printed the implied image without pinning a digest, and nothing tied the conformance pin to versions/kubernetes.yaml or the Vagrantfile, so a Kubernetes default bump (v1.36 -> v1.38) left the conformance version unchecked. Observed by reading the base files; no conformance run."
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "Moved every pin into pinned-versions.env, made the runner source it, verify the tarball against the pinned SHA256, refuse a submission run unless the server version equals K8S_VERSION and Kyverno is absent, pass the pinned image digest, and added R496 so the pin cannot drift from the install default."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and a local synthetic-tarball exercise of the submission subcommand; no cluster.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-conformance-pins.py --mutation-verify -> rc 0 (57 pin mutations and 28 verify-submission mutations rejected with the expected reason; includes Phase-1 namespace filter and Kyverno detection exercised by sourcing the runner under /bin/bash with a stub kubectl)",
+        "test:bash -n scripts/test/conformance/run-conformance.sh -> rc 0; shellcheck -x run-conformance.sh -> clean (the runner is a new file on main; SC2337/SC2001 style findings fixed by capturing output before grep -q)",
+        "test:make validate -> rc 0; bash scripts/ci/check-version-consistency.sh -> rc 0; python3 scripts/versions/manifest.py check -> rc 0; check-version-manifest.py --mutation-verify (R488) -> rc 0",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc 0",
+        "test:run-conformance.sh submission --tarball <synthetic 467-test tarball with serverversion.json and plugins/e2e/definition.json> -> rc 1 with the template PRODUCT.yaml, rc 1 with a PRODUCT.yaml of version x / email notanemail / website_url nope, rc 1 when the tarball server gitVersion differs from K8S_VERSION, rc 0 with a valid PRODUCT.yaml and matching tarball"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not verified: any real Sonobuoy run, the e2e.log success-summary regex against a real Sonobuoy log (written from the Ginkgo summary format), `sonobuoy run --kube-conformance-image` with a tag@digest reference on a cluster, the two provenance locations (resources/cluster/serverversion.json gitVersion, plugins/e2e/definition.json Definition.spec.image; read from the Sonobuoy v0.57.6 source and docs, check fails closed when missing) against a real tarball, and how many conformance tests Kyverno blocks on the full platform (unmeasured, no count is claimed; run a dry-run on the full platform before submission). NARWHAL_TOPOLOGY=single is not a verified certified configuration. The full make test was not run by this lane after the review fixes."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Static pin, runner guards, templates, verifier, R496 and docs are in place and pass the targeted checks (e4); certification itself, the PRODUCT.yaml owner decisions (contact email, product version/tag, type, logo) and the cncf/k8s-conformance PR are not done."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static scope: pin, runner guards, verifier, templates, R496 and docs; no conformance run, no submission, owner decisions pending (e5, e6)."
+    }
+  ]
+}

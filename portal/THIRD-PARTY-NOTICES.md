@@ -26553,7 +26553,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 </details>
 
-### cross-spawn@7.0.6
+### cross-spawn@7.1.2
 
 - License: `MIT`
 - Author: André Cruz
@@ -38148,7 +38148,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 </details>
 
-### ws@8.22.0
+### ws@8.23.2
 
 - License: `MIT`
 - Author: Einar Otto Stangvik

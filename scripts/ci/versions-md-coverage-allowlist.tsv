@@ -1,6 +1,5 @@
 # R497 allow-list: pins that VERSIONS.md cannot state as a version. Columns: source<TAB>key<TAB>reason (20+ chars).
 # The key is the one R497 prints. R497 rejects stale entries (no such pin) and redundant ones (VERSIONS.md already states it).
 images	docker.io/library/registry:2	Floating major-only tag (no dotted version to locate in prose); the bootstrap registry is described in the 'registry (bootstrap)' row.
-images	mirror.gcr.io/chrislusf/seaweedfs:4.40	Orphan: no manifest references it since the KubeMetal integration was dropped (68c56005); the live SeaweedFS pin is 4.58. Prune candidate with its image-digests.tsv and component-licenses.tsv rows.
-images	mirror.gcr.io/curlimages/curl:8.21.0	Orphan: no manifest references it since the KubeMetal integration was dropped (68c56005). Prune candidate with its image-digests.tsv and component-licenses.tsv rows.
+images	mirror.gcr.io/curlimages/curl:8.24.0	Not a platform component: only the in-cluster DNS probe pod of scripts/test/regression-check-kakao.sh (T07) runs it, so VERSIONS.md has no row for it.
 binary	nfs-quota-agent:0b136533a460bbac5b212de353ed46f1750135ba	Source tarball pinned by commit, not by a version; the released version it builds (v0.6.0) is stated in the nfs-quota-agent row.

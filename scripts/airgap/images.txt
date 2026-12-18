@@ -92,8 +92,7 @@ ghcr.io/postfinance/kubelet-csr-approver:v1.2.16@sha256:3a09df2f9e1e628863fccbe5
 kong:3.9.5@sha256:68befe568d7fa6b97106cce18c619659529a065c6ae9d7717b77e906bf216e9e
 mirror.gcr.io/aquasec/trivy-operator:0.37.0
 mirror.gcr.io/aquasec/trivy:0.77.0
-mirror.gcr.io/chrislusf/seaweedfs:4.40
-mirror.gcr.io/curlimages/curl:8.21.0
+mirror.gcr.io/curlimages/curl:8.24.0
 quay.io/argoproj/argocd:v3.6.7
 quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359
 quay.io/cilium/cilium:v1.20.5

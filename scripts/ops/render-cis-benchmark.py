@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OPS = ROOT / 'scripts/ops'
 BENCH = 'docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea'
-RECORDER = 'docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036'
+RECORDER = 'docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887'
 HOSTS = {'var-lib-etcd': '/var/lib/etcd', 'var-lib-kubelet': '/var/lib/kubelet',
          'etc-systemd': '/etc/systemd', 'lib-systemd': '/lib/systemd',
          'etc-kubernetes': '/etc/kubernetes', 'etc-cni': '/etc/cni/net.d', 'usr-bin': '/usr/bin'}

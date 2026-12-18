@@ -41,7 +41,7 @@ kubectl logs -n kube-system kube-apiserver-master-1 --tail=50
 | 컨테이너 | 이미지 | 대안 |
 |-----------|--------|------|
 | etcd | `registry.k8s.io/etcd` | `kubectl exec -- etcdctl ...` 직접 호출 (sh -c 불가) |
-| kubectl | `registry.k8s.io/kubectl` | `docker.io/alpine/k8s:1.31.4` 사용 |
+| kubectl | `registry.k8s.io/kubectl` | `docker.io/alpine/k8s:1.37.4` 사용 |
 | kube-vip | `ghcr.io/kube-vip/kube-vip` | kubeconfig를 `/.kube/config`에 마운트 (HOME=/) |
 
 **musl/glibc 비호환**:
@@ -236,7 +236,7 @@ systemctl status dnsmasq
 kubectl get configmap coredns -n kube-system -o yaml | grep -A5 "local.narwhal.internal"
 
 # 3. Pod에서 DNS 테스트
-kubectl run -it --rm dns-test --image=alpine/k8s:1.31.4 --restart=Never -- nslookup keycloak.local.narwhal.internal
+kubectl run -it --rm dns-test --image=alpine/k8s:1.37.4 --restart=Never -- nslookup keycloak.local.narwhal.internal
 
 # 4. 노드 DNS 설정 확인
 resolvectl status | grep -A3 "DNS Servers"

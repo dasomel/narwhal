@@ -152,7 +152,7 @@ MUST_NOT_EXCLUDE_IMAGES = (
     "registry.k8s.io/etcd:3.5.37-0",
     "docker.io/istio/proxyv2:1.32.1-distroless",
     "ghcr.io/dasomel/narwhal-portal:1.1.43",
-    "docker.io/alpine/k8s:1.31.4",
+    "docker.io/alpine/k8s:1.37.4",
     "quay.io/cilium/tetragon:v1.0.0",
     "registry.k8s.io/sig-storage/hostpathplugin:v1.0.0",
 )

@@ -1045,7 +1045,7 @@ image tools (bash/kubectl/jq), server-version compatibility, API writes,
 selfHeal preservation and both-role live execution still need the trial in
 `.review/trial-plan-L2.md`; the one-off scan alone proves none of those paths.
 
-The recorder reuses the already inventoried `alpine/k8s:1.31.4` bash/kubectl
+The recorder reuses the already inventoried `alpine/k8s:1.37.4` bash/kubectl
 convention (`ghost-pod-reaper`). jq availability is inferred, not established by
 an existing job or runtime inspection in this lane; trial it before rollout.
 Workers omit the unused etcd directory mount. Its image is also inline digest-pinned in images.txt/TRANSIENT_IMAGES so the

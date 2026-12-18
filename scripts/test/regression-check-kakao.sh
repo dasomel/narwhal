@@ -1422,7 +1422,7 @@ PYEOF
     mkdir -p "${mutable_tag_drift_tmp}/gitops/charts" "${mutable_tag_drift_tmp}/gitops/resources"
     cp -r gitops/charts/* "${mutable_tag_drift_tmp}/gitops/charts/"
     cp gitops/resources/*.yaml "${mutable_tag_drift_tmp}/gitops/resources/"
-    sed -i.bak 's#docker.io/alpine/k8s:1.31.4#docker.io/alpine/k8s:latest#' \
+    sed -i.bak 's#docker.io/alpine/k8s:1.37.4#docker.io/alpine/k8s:latest#' \
       "${mutable_tag_drift_tmp}/gitops/resources/ghost-pod-reaper.yaml"
     rm -f "${mutable_tag_drift_tmp}/gitops/resources/ghost-pod-reaper.yaml.bak"
     check_not R66 "check-no-mutable-tags.py catches a reintroduced :latest tag (2026-08-24)" \

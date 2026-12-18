@@ -57,7 +57,7 @@ OUT_FILE="${1:-/dev/stdout}"
 TRANSIENT_IMAGES=$(cat <<'EOF'
 gcr.io/kaniko-project/executor:v1.24.0
 docker.io/alpine/git:v2.56.1
-docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036
+docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 velero/velero-plugin-for-aws:v1.15.0
 mirror.gcr.io/aquasec/trivy:0.77.0
 ghcr.io/aquasecurity/node-collector:0.3.1

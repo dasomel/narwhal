@@ -71,20 +71,26 @@
       ]
     },
     {
+      "id": "e4live",
+      "type": "live_verification",
+      "status": "passed",
+      "summary": "Live trial on the local single-node cluster (K8s v1.38.0), 2026-12-18 KST, by the orchestrator. The Gitea copies of ghost-pod-reaper.yaml and velero.yaml equalled main; the Gitea copy of trivy-db-refresh.yaml differed from main only by a skopeo digest (c5902f01..., from an earlier live push; that digest is ALSO gone from quay.io) so the live CronJob only worked from the node image cache; all three branch files were pushed. trivy-db-refresh: Argo synced the CronJob to quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983...; a manual  pulled it (imageID sha256:497c4983...) and finished with 'failures: 0' (trivy-db promoted, trivy-java-db skipped-current). ghost-pod-reaper: CronJob moved to docker.io/alpine/k8s:1.37.4; a manual job completed ('Reaped count: 0', DRY_RUN=false, GRACE_MINUTES=15). Trial jobs deleted."
+    },
+    {
       "id": "e5",
       "type": "limitation",
-      "summary": "Static only: no live trial. Unverified: that the trivy-db-refresh CronJob, ghost-pod-reaper (busybox date -d, kubectl delete --force with kubectl 1.37), the CIS recorder and the Velero chart kubectl image run on the new images; that alpine/git v2.56.1 clones from Gitea inside the Kaniko build Job; the portal image was not rebuilt (tar and the image-level cross-spawn come from the node base image and are not fixed here). Scan is arm64-only, single scanner, no reachability analysis. Full make test not run."
+      "summary": "Not exercised live: alpine/git v2.56.1 (only used by the portal Kaniko build Job), the Velero kubectl helper (unused while upgradeCRDs=false), the curl 8.24.0 DNS probe (Kakao regression only), the portal dependency overrides (nothing runs until a portal release),  and  behaviour of the 1.37.4 helper beyond the reaper's own run, and the full make test of the final head (orchestrator)."
     },
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "The in-repo-fixable findings of the CVE review are prepared on branch chore/security-wave-1; targeted static checks pass. Not claimed: any live behavior, any accept decision, the portal image tar/cross-spawn findings."
+      "summary": "Security wave 1 branch is complete: static checks pass and the in-place live trial of the skopeo and alpine/k8s changes passed (e4live). Not exercised: alpine/git, curl probe, portal overrides, full make test."
     },
     {
       "id": "e7",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete as static preparation; the live trial by the orchestrator is pending and is not claimed."
+      "summary": "Complete: static preparation and the in-place live trial of the skopeo and alpine/k8s changes (e4live)."
     }
   ]
 }

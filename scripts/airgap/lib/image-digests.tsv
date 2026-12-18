@@ -45,7 +45,7 @@ apache/apisix:3.21.0-ubuntu	sha256:398ded33cde36b60ca7f5dd58e8d8132b41afffaf7ac4
 busybox:1.28	sha256:141c253bc4c3fd0a201d32dc1f493bcf3fff003b6df416dea4f41046e0f37d47	2026-09-28T12:06:18Z	crane digest
 chrislusf/seaweedfs:4.58	sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168	2026-12-16T13:02:55Z	crane digest
 docker.gitea.com/gitea:28.4.0-rootless	sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a	2026-12-13T17:43:04Z	crane digest
-docker.io/alpine/git:v2.54.0	sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464	2026-09-28T12:06:18Z	portal-pin
+docker.io/alpine/git:v2.56.1	sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1	2026-12-18T07:44:41Z	portal-pin
 docker.io/alpine/k8s:1.31.4	sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036	2026-09-28T12:06:18Z	crane digest
 docker.io/aquasec/kube-bench:v0.17.0	sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea	2026-12-13T13:55:00Z	crane digest
 docker.io/falcosecurity/falco:0.45.2	sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e	2026-12-13T14:05:00Z	crane digest

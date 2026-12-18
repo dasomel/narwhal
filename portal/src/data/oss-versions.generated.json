@@ -460,7 +460,7 @@
     {
       "component": "alpine/git",
       "section": "Chart-Default, Helper and Transient Images",
-      "version": "2.54.0",
+      "version": "2.56.1",
       "chartVersion": null
     },
     {

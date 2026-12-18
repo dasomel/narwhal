@@ -56,7 +56,7 @@ OUT_FILE="${1:-/dev/stdout}"
 #     needs them. Keep this list in sync with the build/hook flows. -------------
 TRANSIENT_IMAGES=$(cat <<'EOF'
 gcr.io/kaniko-project/executor:v1.24.0
-docker.io/alpine/git:v2.54.0
+docker.io/alpine/git:v2.56.1
 docker.io/alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036
 velero/velero-plugin-for-aws:v1.15.0
 mirror.gcr.io/aquasec/trivy:0.77.0

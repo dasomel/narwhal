@@ -12,8 +12,8 @@
 
 | 소스 | 담는 내용 | 공백 |
 |---|---|---|
-| [`VERSIONS.md`](../../VERSIONS.md) | 약 63개 컴포넌트 행(핀, 차트 버전, 다이제스트) | 산문 표, 수작업 편집. 생성 기능은 브랜치에서 구현됐으나 main에는 없음(P2-1) |
-| `versions/*.yaml` ([version-manifest.md](version-manifest.md)) | 권위 값과 `sinks` | main 기준 약 63개 중 7개(`helm`, `cilium-cli`, `hubble-cli`, `csi-driver-nfs`, `valkey`, `kubernetes`, `platform`). P0는 읽기만 하며 생성하는 것이 없음 |
+| [`VERSIONS.md`](../../VERSIONS.md) | 약 63개 컴포넌트 행(핀, 차트 버전, 다이제스트) | P2-1(#1092, 2026-12-19 병합)부터 `versions/*.yaml`에서 생성. 64개 매니페스트는 가져온 상태(`sinks: []`)이므로 승격 전에는 권위 있는 값이 아님 |
+| `versions/*.yaml` ([version-manifest.md](version-manifest.md)) | 권위 값과 `sinks` | main에 매니페스트 64개: 싱크가 있는 권위 값 7개(`helm`, `cilium-cli`, `hubble-cli`, `csi-driver-nfs`, `valkey`, `kubernetes`, `platform`)와 `sinks: []`로 가져온 57개. `VERSIONS.md` 표는 이들로부터 생성됨(P2-1) |
 | [`compatibility-matrix.json`](compatibility-matrix.json) | `supportedRows`(Kubernetes minor당 3개 컴포넌트: cilium, csi-driver-nfs, istio), `pinned`, `releaseDates`, `coolingExceptions`, `supportPolicy` | `scripts/ops/upgrade-k8s.sh`가 읽음. 3개 컴포넌트만 다룸 |
 | [`compatibility-matrix.md`](compatibility-matrix.md), [`-ko.md`](compatibility-matrix-ko.md) | 손으로 쓴 표 행 84개(업스트림 지원, Narwhal 상태) | 자유 텍스트. 두 언어를 수작업으로 동기화. 관찰 기록의 기계 판독 위치가 없음 |
 | `scripts/airgap/images.txt`, `image-digests.tsv`, Argo CD 템플릿 | 이미지 참조와 다이제스트 | 같은 핀의 세 번째, 네 번째 사본. 파일별 검사로만 확인 |
@@ -114,7 +114,7 @@ notes:
 | `security.decision[]` | 권고마다 항목 하나, `advisory`(`security.advisories`의 `id`)가 키. `advisory`, `action`(`pin`, `bump`, `accept`), `reason`, `decidedOn`, `approvedBy` 필수. `pin`과 `accept`는 `expires`(ISO 날짜)도 필수(기본 `decidedOn` + 90일)이며 만료된 항목은 결정이 없는 것으로 봄. 결정은 이름을 적은 그 권고에만 적용되므로 오래된 항목이 이후 권고를 풀어주지 않음. 스크립트가 쓰지 않음 |
 | `notes[]` | `date`와 `text`. 생성된 행에 순서대로 덧붙임. 한국어 본문은 `text_ko`(선택) |
 
-`compat` 데이터는 먼저 `upgrade-waves.json`의 `components`(21개)에만 부여합니다(6절 P2-4). P2-4는 모든 매니페스트를 한 PR에서 v2로 이전합니다. 총 64개(main 7개 + P2-1이 추가한 57개, P2-1 병합 후)입니다. compat 데이터가 없는 컴포넌트는 `compat: {declared: none}`을 명시적으로 두고 모델링될 때까지 `NOT_YET_MODELLED`에 남습니다. 그 PR 이후 검사기는 v1을 거부합니다.
+`compat` 데이터는 먼저 `upgrade-waves.json`의 `components`(21개)에만 부여합니다(6절 P2-4). P2-4는 모든 매니페스트를 한 PR에서 v2로 이전합니다. 총 64개(P2-1 이전 main 7개 + P2-1이 추가한 57개, #1092로 병합)입니다. compat 데이터가 없는 컴포넌트는 `compat: {declared: none}`을 명시적으로 두고 모델링될 때까지 `NOT_YET_MODELLED`에 남습니다. 그 PR 이후 검사기는 v1을 거부합니다.
 
 ### 3.2 플랫폼 릴리스 BOM
 
@@ -175,7 +175,7 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 
 | 산출물 | 생성 원천 | 소비자 | 게이트 |
 |---|---|---|---|
-| `VERSIONS.md` 표 | `versions/*.yaml` | 사람, `check-version-consistency.sh` | R489 생성 검사(P2-1, PR 대기), R497 커버리지 검사(main에 있음) |
+| `VERSIONS.md` 표 | `versions/*.yaml` | 사람, `check-version-consistency.sh` | R489 생성 검사(P2-1, main에 있음), R497 커버리지 검사(main에 있음) |
 | `compatibility-matrix.md`, `-ko.md` | 컴포넌트별 `compat`, `notes`, `security` | 사람 | R489와 같은 방식의 생성 검사(P2-4) |
 | `compatibility-matrix.json` | `compat.requires`/`declared` 범위, `platform.yaml` | `scripts/ops/upgrade-k8s.sh` | 생성 검사와 기존 매트릭스/핀 검사 |
 | `scripts/airgap/images.txt`, `image-digests.tsv` | 모든 매니페스트의 `images[]` | 에어갭 번들 스크립트 | 생성 검사(P2-3). P2-0b 이후 본문은 바이트 정렬 |
@@ -189,7 +189,7 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 | 검사 | 상태 | 역할 |
 |---|---|---|
 | R488 | main에 있음 | 각 매니페스트의 `sinks`가 권위 값을 계속 담고 옛 핀이 남지 않음([version-manifest.md](version-manifest.md)) |
-| R489 | PR 대기(P2-1 브랜치) | VERSIONS.md 영역이 생성기 출력과 같음. 병합 충돌 후 `manifest.py resolve`가 재생성 |
+| R489 | main에 있음(P2-1, #1092) | VERSIONS.md 영역이 생성기 출력과 같음. 병합 충돌 후 `manifest.py resolve`가 재생성 |
 | R492 | [version-manifest.md](version-manifest.md)에 계획됨 | 거기에 이름만 있는 또 다른 생성기 검사. 범위는 도입 시 확정 |
 | R496 | main에 있음(PR #1088) | CNCF 핀 파일 일관성. 손으로 편집하는 두 원천 대신 `versions/kubernetes.yaml`의 `conformance` 블록을 대조하도록 전환(Decision 4, P2-5) |
 | R497 | main에 있음(PR #1089) | 고정된 모든 버전이 VERSIONS.md에 적혀 있거나 사유가 있는 허용 목록에 있음 |
@@ -228,9 +228,9 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 
 | 단계 | 변경 | 검증 | 롤백 |
 |---|---|---|---|
-| **P2-1** VERSIONS.md 생성 | `VERSIONS.md` 행을 매니페스트로 가져오고 파일 생성(**P2-1 브랜치에 구현, no-op 증명됨**. 아직 main에 없음) | no-op 생성이 diff 0, R489와 그 변이 검사, main 재병합 후 전체 `make test` | PR 되돌림. `VERSIONS.md`는 다시 일반 텍스트 |
+| **P2-1** VERSIONS.md 생성 | `VERSIONS.md` 행을 매니페스트로 가져오고 파일 생성(**#1092로 2026-12-19 병합, no-op 증명됨**. 가져온 64개 매니페스트는 아직 `sinks: []`이므로 승격 전에는 권위 있는 값이 아님) | no-op 생성이 diff 0, R489와 그 변이 검사, main 재병합 후 전체 `make test` | PR 되돌림. `VERSIONS.md`는 다시 일반 텍스트 |
 | **P2-3** 이미지/다이제스트 | `images[]`에서 `images.txt`와 `image-digests.tsv` 생성 | 생성 결과가 현재 파일과 바이트 동일, R114, R116, R461, 에어갭 단위 테스트 통과 | 되돌림. 파일이 커밋되어 있으므로 에어갭 번들 영향 없음 |
-| **P2-4** compat 스키마와 매트릭스 | 모든 매니페스트에 한 PR로 스키마 v2(`compat`, `security`, `notes`) 적용(총 64개: main 7개 + P2-1이 추가한 57개, P2-1 병합 후. compat 데이터가 없으면 `compat: {declared: none}`. 이후 검사기가 v1 거부, Decision 1). Kubernetes minor x 모델링된 21개 컴포넌트부터 매트릭스 md, ko, json 생성하며 핀 표는 생성 영역(4.1). 기존 84행을 `notes`와 `compat.declared`로 가져옴 | `upgrade-k8s.sh` 입력 JSON이 현재와 바이트 동일, 매트릭스 상태 표 검사 통과, 증거 없는 `live-ok`에 대한 변이 테스트 | 되돌림. 매트릭스 파일은 커밋되어 있고 `upgrade-k8s.sh`는 같은 JSON을 읽음 |
+| **P2-4** compat 스키마와 매트릭스 | 모든 매니페스트에 한 PR로 스키마 v2(`compat`, `security`, `notes`) 적용(총 64개: P2-1 이전 main 7개 + P2-1이 추가한 57개, #1092로 병합. compat 데이터가 없으면 `compat: {declared: none}`. 이후 검사기가 v1 거부, Decision 1). Kubernetes minor x 모델링된 21개 컴포넌트부터 매트릭스 md, ko, json 생성하며 핀 표는 생성 영역(4.1). 기존 84행을 `notes`와 `compat.declared`로 가져옴 | `upgrade-k8s.sh` 입력 JSON이 현재와 바이트 동일, 매트릭스 상태 표 검사 통과, 증거 없는 `live-ok`에 대한 변이 테스트 | 되돌림. 매트릭스 파일은 커밋되어 있고 `upgrade-k8s.sh`는 같은 JSON을 읽음 |
 | **P2-5** BOM과 감사 | 릴리스 스크립트가 실행하는 BOM 생성기가 `releases/vX.Y.Z.yaml`을 커밋하고, 릴리스 워크플로 상태 검사가 태그된 커밋에서 파일의 존재와 매니페스트로부터의 재생성과의 일치를 확인(Decision 3). 포털 릴리스(`portal/vX.Y.Z`, `ghcr.io/dasomel/narwhal-portal` 이미지 다이제스트)를 BOM 컴포넌트로 포함(Decision 2). 현재 `pinned-versions.env`에서 `versions/kubernetes.yaml`로 한 번 가져오는 `conformance` 블록, 그 head 블록에서 생성되는 `pinned-versions.env`(손으로 편집한 파일은 생성 검사 실패), 릴리스 시점에 블록을 복사하는 BOM, 손으로 편집하는 두 원천 대신 매니페스트를 대조하는 R496(Decision 4). 라이브 클러스터 감사 스크립트(실행 이미지 vs BOM, 읽기 전용), 매니페스트에서 포털 JSON 생성, 선택적 VEX 출력 | 현재 릴리스 BOM을 `VERSIONS.md`와 비교, 로컬 클러스터 감사는 드리프트를 발견 사항으로만 보고, `gen-oss-versions.mjs --check` 불변 | 생성기 PR 되돌림. 발행된 BOM 파일은 이력으로 남고 포털은 커밋된 JSON을 유지 |
 
 P2-2는 이 설계에서 정의하지 않습니다. 클러스터가 필요한 것은 감사 스크립트(P2-5)뿐이며 읽기 접근만 합니다.

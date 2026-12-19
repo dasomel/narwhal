@@ -1,6 +1,6 @@
 # Security review 2026-12-18: findings with no fix inside this repo
 
-Scope: owner decision of 2026-12-18, "security wave 1: only what can be fixed inside the repo". The fixable findings are in the branch `chore/security-wave-1` (skopeo pin recovery, alpine/git, alpine/k8s, portal `cross-spawn` and `ws`, orphan images). This page records what that wave deliberately did **not** fix, so the next reader can tell "not looked at" from "looked at, nothing to do yet".
+Scope: owner decision of 2026-12-18, "security wave 1: only what can be fixed inside the repo". The fixable findings are in PR #1091 (`chore/security-wave-1`) (skopeo pin recovery, alpine/git, alpine/k8s, portal `cross-spawn` and `ws`, orphan images). This page records what that wave deliberately did **not** fix, so the next reader can tell "not looked at" from "looked at, nothing to do yet".
 
 **Status: decision pending.** Nothing below was accepted, deferred or waived by anyone. Recording an accept needs a `security.decision` entry (schema v2, `docs/common/platform-bom-design.md` sections 5 and 9 on the `docs/platform-bom-design` branch): `accept` carries an `expires` date, default 90 days after `date`, and an expired accept counts as no decision. That mechanism is not merged yet, so this page is a record, not a decision.
 
@@ -55,6 +55,6 @@ Left alone on purpose (a fix exists but is not a drop-in):
 ## Not done in this wave
 
 - No accept, defer or waive decision was recorded for any row above; no `security.decision` exists yet.
-- No cluster contact. Live trial of the changed pins (skopeo, alpine/git, alpine/k8s, curl) is a separate step.
+- The scan itself used no cluster. A live trial was run afterwards on 2026-12-18: skopeo (the `trivy-db-refresh` manual job succeeded) and ghost-pod-reaper on alpine/k8s 1.37.4 (manual job completed, reaped 0). Not exercised live: alpine/git 2.56.1 (Kaniko build), curl 8.24.0 (probe), the Velero kubectl helper and the portal overrides.
 - No portal release, tag, image build or GitOps pin bump.
 - HIGH-only components (Dex, OpenBao, Hubble, Argo CD, Gitea, Headlamp, and others) were not re-scanned against newer tags.

@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: cilium
+kind: component
+status: imported
+version: v1.20.5
+doc:
+  section: Networking
+  order: 10
+  rows:
+    - label: Cilium
+      version: "{version}"
+      description: >-
+        CNI plugin (default), kube-proxy replacement
+sinks: []

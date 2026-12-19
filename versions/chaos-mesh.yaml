@@ -1,0 +1,18 @@
+schema: narwhal.versions/v1
+name: chaos-mesh
+kind: component
+status: imported
+version: v2.8.10
+doc:
+  section: Addons
+  order: 30
+  rows:
+    - label: Chaos Mesh
+      version: "{version} (chart 2.8.10)"
+      description: >-
+        Chaos engineering add-on (`chaos-testing` namespace-scoped, `dashboard.create=false`,
+        `dnsServer.create=false`, explicit RBAC via `chaos-mesh-rbac.yaml`,
+        `images.registry=ghcr.io` overriding chart 2.8.10's `cr.chaos-mesh.dev` default; upstream
+        supports Kubernetes 1.35–1.37 and e2e-tests 1.35 & 1.37 per
+        `chaos-mesh.org/supported-releases`, Narwhal 1.37 untested)
+sinks: []

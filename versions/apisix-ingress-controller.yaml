@@ -1,0 +1,26 @@
+schema: narwhal.versions/v1
+name: apisix-ingress-controller
+kind: component
+status: imported
+version: 1.8.4
+freeze:
+  heldAt: 1.8.4
+  since: "2026-06-15"
+  reason: >-
+    v2.2.0 (chart 1.5.2) replaces static config with `GatewayProxy`+`IngressClass`, requires Gateway
+    API v1.6.0 experimental CRDs (Narwhal pins standard v1.6.3), warns of ADC diff-loop cache
+    invalidation in etcd mode vs Experimental standalone mode, removes `ApisixClusterConfig`, adds 6
+    CRDs/RBAC changes, and needs a blue-green live trial
+    (`docs/runbooks/apisix-ingress-2x-migration.md`)
+doc:
+  section: Networking
+  order: 40
+  rows:
+    - label: APISIX Ingress Controller
+      version: "{version}"
+      description: >-
+        K8s CRD controller for APISIX (latest 1.x patch; 2.x **frozen** — v2.2.0 / chart 1.5.2
+        requires `GatewayProxy`+`IngressClass`, Gateway API experimental CRDs, ADC full-sync
+        cutover, and blue-green live trial; see `docs/runbooks/apisix-ingress-2x-migration.md`;
+        1.36/1.37 untested)
+sinks: []

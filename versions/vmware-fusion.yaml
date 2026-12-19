@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: vmware-fusion
+kind: doc-only
+status: imported
+doc:
+  section: Base Infrastructure
+  order: 30
+  rows:
+    - label: VMware Fusion
+      version: "26H1"
+      description: >-
+        Virtualization provider (validated local path: Apple Silicon arm64, box 0.3.1)
+sinks: []

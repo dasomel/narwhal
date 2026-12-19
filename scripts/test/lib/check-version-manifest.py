@@ -7,7 +7,7 @@ place the repo repeats it (sinks). This check runs scripts/versions/manifest.py 
   (a leftover old pin next to the new one fails),
 - the cross-checks (platform Kubernetes default == kubernetes.yaml, minors == kubeadm-images.tsv),
 - R488 to stay wired into regression-check-kakao.sh and versions/** to stay a high-risk path.
-P0 reads only: nothing is generated from the manifests (R489/R492 are reserved for P2).
+The sinks are only read here; R489 (check-version-manifest-gen.py) covers the VERSIONS.md tables generated from the manifests.
 --mutation-verify proves each rule fires on an in-memory copy. Run from the repo root."""
 import importlib.util
 import re

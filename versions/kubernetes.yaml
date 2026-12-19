@@ -41,6 +41,42 @@ minors:
         digest: sha256:0d27b9478551f431f82d1e0ddb6c87ad07ebae8b904c637f3a99213349523910
       - ref: registry.k8s.io/coredns/coredns:v1.15.0
         digest: sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
+doc:
+  section: Core Components
+  order: 10
+  rows:
+    - label: Kubernetes
+      version: "v{version}"
+      description: >-
+        Container orchestration. Default install pin is `v1.38.0` (`2026-12-16`, maintenance
+        `2027-12-28`, EOL `2028-02-28` per the upstream release schedule; owner decision 2026-12-17,
+        **upgrade path live-verified 2026-12-17, fresh install verified statically only**;
+        `kubeadm.k8s.io/v1beta3` removed in `1.37`, fresh installs already use `v1beta4`). The local
+        single-node cluster `vagrant-narwhal` was live-upgraded from `v1.35.7` to `v1.36.8` on
+        `2026-12-14` and on `2026-12-17` to `v1.38.0` in two `scripts/ops/upgrade-k8s.sh` hops
+        (`v1.36.8` -> `v1.37.4` -> `v1.38.0`, one minor per run, both PASS; etcd `3.6.8` -> `3.7.0`
+        -> `3.7.3`; take an etcd snapshot first, see `docs/common/k8s-upgrade.md`); it now runs
+        `v1.38.0`. A fresh install, a conformance run, HA/airgap and kube-bench were not exercised.
+        `1.37` latest is `v1.37.4` (`2026-12-09`, EOL `2027-10-28`). Cilium `1.20.5` is
+        upstream-untested on `1.37` and `1.38` (its matrix covers `1.33`-`1.36`), cert-manager
+        `v1.21.3` states support up to `1.36`, and Istio `1.32.1` has the open waypoint Gateway
+        controller issue istio/istio#61940 (fix after `1.32.1`); all stay **untested**, not
+        supported
+    - label: kubeadm
+      order: 30
+      version: "v{version}"
+      description: >-
+        Cluster bootstrap tool
+    - label: kubelet
+      order: 40
+      version: "v{version}"
+      description: >-
+        Node agent
+    - label: kubectl
+      order: 50
+      version: "v{version}"
+      description: >-
+        CLI tool
 sinks:
   - path: Vagrantfile
     match: '^K8S_VERSION = "{minor}"$'

@@ -1,0 +1,69 @@
+# VERSIONS.md row label -> versions/<name>.yaml (D-VERSION-MANIFEST, P2-1). Read by `manifest.py import` only;
+# kubeadm, kubelet and kubectl share the kubernetes manifest, the frozen row shares the APISIX Ingress Controller one.
+
+Kubernetes: kubernetes
+containerd: containerd
+kubeadm: kubernetes
+kubelet: kubernetes
+kubectl: kubernetes
+Cilium: cilium
+Cilium CLI: cilium-cli
+APISIX: apisix
+APISIX Ingress Controller: apisix-ingress-controller
+etcd (APISIX): apisix-etcd
+MetalLB: metallb
+Gateway API CRDs: gateway-api
+Hubble: hubble
+Hubble CLI: hubble-cli
+kube-vip: kube-vip
+Istio: istio
+ztunnel: ztunnel
+istio-cni: istio-cni
+NFS Server: nfs-server
+NFS Client: nfs-client
+quota tools: quota-tools
+csi-driver-nfs: csi-driver-nfs
+nfs-quota-agent: nfs-quota-agent
+SeaweedFS: seaweedfs
+CloudNative-PG: cloudnative-pg
+PostgreSQL: postgresql
+Keycloak: keycloak
+Keycloak Operator: keycloak-operator
+K8s OIDC: k8s-oidc
+cert-manager: cert-manager
+OpenBao: openbao
+kube-bench: kube-bench
+kubelet-csr-approver: kubelet-csr-approver
+Kyverno: kyverno
+trivy-operator: trivy-operator
+Trivy: trivy
+Falco: falco
+Falcosidekick: falcosidekick
+Velero: velero
+velero-plugin-for-aws: velero-plugin-for-aws
+velero-ui: velero-ui
+Prometheus: kube-prometheus-stack
+Grafana: grafana
+Loki: loki
+Grafana Alloy (k8s-monitoring): grafana-alloy
+Tempo: tempo
+Gitea: gitea
+ArgoCD: argocd
+Harbor: harbor
+skopeo (trivy-db-refresh): skopeo
+IDP Portal: idp-portal
+Next.js: nextjs
+NextAuth.js: nextauth
+Valkey (portal): valkey
+TanStack Query: tanstack-query
+Headlamp: headlamp
+Helm: helm
+metrics-server: metrics-server
+Chaos Mesh: chaos-mesh
+jq: jq
+yq: yq
+sshpass: sshpass
+Vagrant: vagrant
+VirtualBox: virtualbox
+VMware Fusion: vmware-fusion
+Ubuntu: ubuntu

@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: metallb
+kind: component
+status: imported
+version: v0.16.2
+doc:
+  section: Networking
+  order: 60
+  rows:
+    - label: MetalLB
+      version: "{version} (chart)"
+      description: >-
+        Bare-metal LoadBalancer (L2 mode; default backend FRR→FRR-K8s, no impact on L2;
+        CVE-2026-33186 / GO-2026-5856 fixed)
+sinks: []

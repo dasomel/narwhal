@@ -1,0 +1,25 @@
+schema: narwhal.versions/v1
+name: apisix
+kind: component
+status: imported
+version: 3.21.0
+doc:
+  section: Networking
+  order: 30
+  rows:
+    - label: APISIX
+      version: "{version} (app) / 3.1.0 (chart)"
+      description: >-
+        API Gateway, OIDC authentication. Cap lifted 2026-12-14: 3.16+ openid-connect `ssl_verify:
+        true` default works with `apisix.ssl.ssl_trusted_certificate:
+        /usr/local/apisix/conf/cert/narwhal/tls.crt` (`lua_ssl_trusted_certificate`,
+        `lua_ssl_verify_depth 5`, mounted readOnly from `narwhal-root-ca-secret`). Chart 3.0+
+        auto-generates Admin API keys only when `apisix.admin.credentials.secretName` is unset
+        (Narwhal supplies `apisix-admin-key` with explicit `admin`/`viewer` roles required by 3.21);
+        chart 3.1.0 renders top-level `podLabels`. APISIX Runtime 1.4.3 / NGINX 1.31.9 (10 CVEs
+        fixed); 3.21 `$ENC$v1$` encryption marker: take `apisix-etcd-tls-rollout.sh backup` before
+        upgrading; rollback below 3.21 needs the ordered IC re-sync or snapshot restore in
+        `docs/common/apisix-upgrade-sequence.md`. Upstream chart 3.1.0 e2e CI runs on Kubernetes
+        v1.37.0 (`apache/apisix-helm-chart` `.github/workflows/ci.yaml` at `apisix-3.1.0`); Narwhal
+        1.36/1.37 untested
+sinks: []

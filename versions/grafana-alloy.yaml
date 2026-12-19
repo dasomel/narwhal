@@ -1,0 +1,16 @@
+schema: narwhal.versions/v1
+name: grafana-alloy
+kind: component
+status: imported
+version: 4.6.4
+doc:
+  section: Observability
+  order: 40
+  rows:
+    - label: Grafana Alloy (k8s-monitoring)
+      version: "chart {version} / alloy-operator 0.11.0 / Alloy app v1.23.0"
+      description: >-
+        Log collector — replaces Promtail (EOL 2026-03-02). Logs-only (`podLogsViaLoki`); all
+        metrics/events/exporter features left at their default `false` to avoid duplicating
+        prometheus-stack
+sinks: []

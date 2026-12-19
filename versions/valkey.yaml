@@ -7,6 +7,25 @@ images:
   - ref: docker.io/valkey/valkey:{version}
     digest: sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     pin: manifest-pin
+doc:
+  section: IDP Portal
+  order: 40
+  rows:
+    - label: Valkey (portal)
+      version: "{version}"
+      description: >-
+        Portal-dedicated cache, argocd-redis and the OpenBao snapshot job
+        (`docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a`,
+        amd64+arm64, pinned tag@digest, R461). Crosses 9.0/9.1/9.2: RDB format moved from
+        `REDIS0011` (v11 in 8.1) to `VALKEY080` (9.0/9.1) and `VALKEY081` (v81 in 9.2), which Valkey
+        8.1 rejects under default `rdb-version-check strict`; both `narwhal-portal-valkey` and
+        `argocd-redis` run cache-only (`--save "" --appendonly no`, no PVC) and `openbao-snapshot`
+        runs `openssl cms` only, so no RDB/AOF migration applies and rollback loses only volatile
+        cache/ledger keys (`D-372-VOLATILE`). 9.1+ DB-scoped ACLs default to `alldbs` and 9.1+
+        `tls-auto-reload-interval` stays disabled (0, D5/R247). Harbor's PVC-backed `harbor-redis-0`
+        uses chart-owned `docker.io/goharbor/valkey-photon:v2.16.0` separately. Upstream states no
+        Kubernetes version matrix (`valkey-io/valkey`, `valkey-io/valkey-container`): 1.36/1.37
+        untested
 sinks:
   - path: gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml
     match: '^\s+image: docker\.io/valkey/valkey:{version}@{images.0.digest}$'

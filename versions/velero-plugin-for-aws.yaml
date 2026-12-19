@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: velero-plugin-for-aws
+kind: component
+status: imported
+version: v1.15.0
+doc:
+  section: Backup
+  order: 20
+  rows:
+    - label: velero-plugin-for-aws
+      version: "{version}"
+      description: >-
+        S3-compatible storage plugin (strict pairing w/ Velero 1.19)
+sinks: []

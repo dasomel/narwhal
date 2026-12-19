@@ -33,7 +33,7 @@ metadata:
 ## Workflow
 
 1. Read `AGENTS.md`, `docs/common/agent-operational-rules.md`, the issue/spec, and the closest existing component implementation.
-2. Determine current ownership across provisioning scripts, GitOps applications/resources, configuration, images, and `VERSIONS.md` before creating new files.
+2. Determine current ownership across provisioning scripts, GitOps applications/resources, configuration, images, and `VERSIONS.md` before creating new files. A new component needs a `versions/<name>.yaml` with a `doc` row (the `VERSIONS.md` tables are generated: `make versions`, see `docs/common/version-manifest.md`).
 3. Check ARM64/AMD64 image availability and avoid mutable tags.
 4. Make the smallest coherent component change. Preserve existing script ordering and GitOps source-of-truth boundaries.
 5. Update every inventory/source that the component lifecycle actually owns; do not create a second deployment path for the same resource.

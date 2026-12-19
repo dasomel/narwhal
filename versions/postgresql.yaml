@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: postgresql
+kind: component
+status: imported
+version: "18.7"
+doc:
+  section: Database
+  order: 20
+  rows:
+    - label: PostgreSQL
+      version: "{version} (`18.7-system-trixie`, digest-pinned)"
+      description: >-
+        Database (HA, unified narwhal-db)
+sinks: []

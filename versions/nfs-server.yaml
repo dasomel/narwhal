@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: nfs-server
+kind: doc-only
+status: imported
+doc:
+  section: Storage
+  order: 10
+  rows:
+    - label: NFS Server
+      version: "apt package"
+      description: >-
+        nfs-kernel-server
+sinks: []

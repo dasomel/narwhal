@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: hubble
+kind: component
+status: imported
+version: v1.20.5
+doc:
+  section: Networking
+  order: 80
+  rows:
+    - label: Hubble
+      version: "{version}"
+      description: >-
+        Cilium observability (UI + Relay)
+sinks: []

@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: nfs-quota-agent
+kind: component
+status: imported
+version: v0.6.0
+doc:
+  section: Storage
+  order: 50
+  rows:
+    - label: nfs-quota-agent
+      version: "{version}"
+      description: >-
+        NFS project quota enforcement
+sinks: []

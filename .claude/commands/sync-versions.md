@@ -14,7 +14,7 @@ Compares and synchronizes versions between VERSIONS.md and actual scripts/manife
 
 ## Tasks
 
-1. Parse VERSIONS.md to extract version list
+1. Parse VERSIONS.md to extract version list (its component tables are generated from `versions/*.yaml`: fix a mismatch in the manifest and run `make versions`, never by editing a table row)
 2. Extract versions from each script/manifest
 3. Report mismatches
 4. (Optional) Suggest auto-update

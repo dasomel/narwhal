@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: tanstack-query
+kind: doc-only
+status: imported
+doc:
+  section: IDP Portal
+  order: 50
+  rows:
+    - label: TanStack Query
+      version: "5.x"
+      description: >-
+        Server state management / polling
+sinks: []

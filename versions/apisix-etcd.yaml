@@ -1,0 +1,19 @@
+schema: narwhal.versions/v1
+name: apisix-etcd
+kind: component
+status: imported
+version: 3.5.37
+doc:
+  section: Networking
+  order: 50
+  rows:
+    - label: etcd (APISIX)
+      version: "{version} (`registry.k8s.io/etcd:3.5.37-0`)"
+      description: >-
+        APISIX configuration store (stay on 3.5 latest patch: `apache/apisix` 3.21.0 does not
+        document etcd 3.6/3.7 support — `apisix/cli/env.lua` sets `min_etcd_version = "3.4.0"`,
+        `docs/en/latest/installation-guide.md` defers to "a supported etcd release", and upstream CI
+        tests 3.5.x; furthermore etcd's v3.5→v3.6 guide requires 3.5.32+ first, which this bump
+        satisfies from 3.5.31; distroless amd64+arm64 verified via `crane`; no K8s API dependency,
+        1.36/1.37 untested)
+sinks: []

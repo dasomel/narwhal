@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'VERSIONS.md'
+      - 'versions/**'
       - 'scripts/**'
       - 'gitops/**'
       - 'Vagrantfile'

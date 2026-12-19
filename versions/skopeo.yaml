@@ -1,0 +1,20 @@
+schema: narwhal.versions/v1
+name: skopeo
+kind: component
+status: imported
+version: v1.25.1
+doc:
+  section: Registry
+  order: 20
+  rows:
+    - label: skopeo (trivy-db-refresh)
+      version: "{version}"
+      description: >-
+        `quay.io/skopeo/stable:v1.25.1-immutable` (immutable tag + index digest; the mutable v1.25.1
+        was re-pushed and its first digest disappeared, 2026-12-18) in
+        `gitops/resources/trivy-db-refresh.yaml`, the CronJob that mirrors
+        `ghcr.io/aquasecurity/trivy-db:2` and `trivy-java-db:1` into Harbor `trivy-db` every 6h
+        (D-SECDB-AUTO, #585; not rendered for provider kakao). Fedora based, amd64+arm64, bash and
+        coreutils present (layers listed 2026-12-14). v1.25.2 (2026-11-16) is a git tag only; no
+        `quay.io/skopeo/stable:v1.25.2` image exists yet
+sinks: []

@@ -1,4 +1,4 @@
-.PHONY: help fmt lint validate test security license license-offline sbom build package e2e clean release attest
+.PHONY: help fmt lint validate test security license license-offline sbom build package e2e clean release attest versions
 
 # Portfolio common vocabulary (narwhal#162/#161): help/fmt/lint/validate/test/security/
 # license/sbom/build/package/e2e/clean/release/attest. Every target below either wraps a
@@ -9,6 +9,7 @@ help:
 	@echo "Targets:"
 	@echo "  lint      shellcheck + yamllint (same as CI)"
 	@echo "  validate  Vagrantfile syntax + GitOps YAML parse (same as CI)"
+	@echo "  versions  regenerate the VERSIONS.md tables and portal oss-versions JSON from versions/*.yaml"
 	@echo "  test      static regression suite; prints the live-cluster commands"
 	@echo "  security  lightweight hardcoded-password/private-key grep (see Makefile for scope)"
 	@echo "  license   re-resolve component-licenses.tsv against upstream + enforce license policy"
@@ -35,6 +36,10 @@ validate:
 		if yq eval '.' "$$f" > /dev/null; then echo "OK: $$f"; else echo "FAIL: $$f"; fail=1; fi; \
 	done; \
 	exit $$fail
+
+versions:
+	python3 scripts/versions/manifest.py gen --write
+	node portal/scripts/gen-oss-versions.mjs
 
 test:
 	@report_path_192="$$(mktemp)"; \

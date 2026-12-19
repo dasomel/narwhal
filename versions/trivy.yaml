@@ -1,0 +1,15 @@
+schema: narwhal.versions/v1
+name: trivy
+kind: component
+status: imported
+version: 0.77.0
+doc:
+  section: Security
+  order: 70
+  rows:
+    - label: Trivy
+      version: "{version}"
+      description: >-
+        Scanner image used by `trivy-operator` (ClientServer mode via built-in `trivy-server`,
+        `node-collector:0.3.1`, embedded `trivy-checks`)
+sinks: []

@@ -1,0 +1,14 @@
+schema: narwhal.versions/v1
+name: nextauth
+kind: component
+status: imported
+version: 5.0.0-beta.32
+doc:
+  section: IDP Portal
+  order: 30
+  rows:
+    - label: NextAuth.js
+      version: "{version}"
+      description: >-
+        OIDC authentication (Keycloak provider)
+sinks: []

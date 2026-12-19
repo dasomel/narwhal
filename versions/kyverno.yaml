@@ -1,0 +1,18 @@
+schema: narwhal.versions/v1
+name: kyverno
+kind: component
+status: imported
+version: v1.20.0
+doc:
+  section: Security
+  order: 50
+  rows:
+    - label: Kyverno
+      version: "{version} (chart 3.10.0)"
+      description: >-
+        Policy management (CVE-2026-4789 / -41323 fixed). 1.20 no longer executes the legacy
+        `kyverno.io` ClusterPolicy/Policy/CleanupPolicy/PolicyException (the repo ships
+        `policies.kyverno.io/v1` CEL policies, D-KYV-CEL); the chart blocks install/upgrade while
+        legacy policy objects exist. Upstream tests Kubernetes v1.34-v1.37
+        (kyverno.io/docs/installation/releases)
+sinks: []

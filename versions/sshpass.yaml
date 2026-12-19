@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: sshpass
+kind: doc-only
+status: imported
+doc:
+  section: Utilities
+  order: 30
+  rows:
+    - label: sshpass
+      version: "apt package"
+      description: >-
+        SSH password authentication (pre-installed in box)
+sinks: []

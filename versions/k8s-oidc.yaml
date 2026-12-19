@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: k8s-oidc
+kind: doc-only
+status: imported
+doc:
+  section: Identity & Access
+  order: 30
+  rows:
+    - label: K8s OIDC
+      version: "-"
+      description: >-
+        API Server OIDC integration (Keycloak issuer)
+sinks: []

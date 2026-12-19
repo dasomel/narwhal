@@ -42,7 +42,7 @@ def core(version):
 
 GENERIC = {"library", "stable", "docker", "kube", "operator", "controller", "generic", "install", "server", "version",
            "chart", "patch", "default", "latest", "ghcr", "quay", "gcr", "registry", "mirror"}
-ALIAS = {"k8s": ["kubernetes", "kubeadm", "kubelet"], "cnpg": ["cloudnative-pg"]}
+ALIAS = {"k8s": ["kubernetes", "kubeadm", "kubelet"], "cnpg": ["cloudnative-pg"], "nextjs": ["next.js"]}
 
 
 def hints(key):

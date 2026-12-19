@@ -1,0 +1,13 @@
+schema: narwhal.versions/v1
+name: jq
+kind: doc-only
+status: imported
+doc:
+  section: Utilities
+  order: 10
+  rows:
+    - label: jq
+      version: "apt package"
+      description: >-
+        JSON processor (pre-installed in box)
+sinks: []

@@ -2,11 +2,14 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "narwhal-docs-versioning-nits-20261219",
-  "task": "Fix review nits after P2-1 (#1092) and security wave 1 (#1091): the platform BOM design doc (EN and KO) still described P2-1 and R489 as pending, version-manifest.md lacked the component kind, security-review-2026-12-18.md said no live trial had run, and the VERSIONS.md metrics-server row named a Helm chart that is not installed. Documentation plus one generated-row text fix; no script, check or cluster change.",
+  "task": "Fix review nits after P2-1 (#1092) and security wave 1 (#1091): the platform BOM design doc (EN and KO) still described P2-1 and R489 as pending, version-manifest.md lacked the component kind, security-review-2026-12-18.md said no live trial had run, and the VERSIONS.md metrics-server row named a Helm chart that is not installed. Documentation plus one generated-row text fix and the matching compatibility-matrix cells (EN and KO); no script, check or cluster change.",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-docs-versioning-nits.json",
       "VERSIONS.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/lessons-log.md",
       "docs/common/platform-bom-design-ko.md",
       "docs/common/platform-bom-design.md",
       "docs/common/security-review-2026-12-18.md",
@@ -42,8 +45,14 @@
         "test:python3 scripts/versions/manifest.py check",
         "test:python3 scripts/test/lib/check-version-manifest-gen.py",
         "test:python3 scripts/ci/check-versions-md-coverage.py",
-        "test:node portal/scripts/gen-oss-versions.mjs --check"
+        "test:node portal/scripts/gen-oss-versions.mjs --check",
+        "test:python3 scripts/test/lib/check-compatibility-pins.py --mutation-verify"
       ]
+    },
+    {
+      "id": "e3b",
+      "type": "bug_fix",
+      "summary": "The full make test caught a regression this lane introduced: R229 (check-compatibility-pins.py) failed because the compatibility matrix 'Other major add-ons' row still listed VERSIONS.md-only tokens metrics-server chart 3.14.0 and app 0.9.0, which the reworded VERSIONS.md metrics-server row no longer contains. The earlier static checks did not run R229. Fixed by dropping that chart clause in docs/common/compatibility-matrix.md and compatibility-matrix-ko.md and noting that metrics-server v0.9.1 comes from the checksum-pinned components.yaml (scripts/cluster/04-addons.sh, already a cited source); the check was not weakened. check-compatibility-pins.py now passes, including --mutation-verify. Lessons-log row added."
     },
     {
       "id": "e4",

@@ -2,7 +2,7 @@
 
 English | [한국어](platform-bom-design-ko.md)
 
-Status: design proposal (docs only). Only P2-1 (#1092) is implemented; the schema v2, the BOM generator and the release script are not, and no schema, script or generated file changes with this document. The owner decisions of 2026-12-18 (section 9, Decision 1 to Decision 8) are fixed inputs and are referenced by number.
+Status: design proposal (docs only). Only P2-1 (#1092) is implemented; the schema v2, the BOM generator and the release script are not, and no schema, script or generated file changes with this document. The owner decisions of 2026-12-18 (section 9, Decision 1 to Decision 8) and of 2026-12-20 (section 10, Decision 9 to Decision 17) are fixed inputs and are referenced by number.
 
 Goal: pin the whole platform version set per release as YAML, with per-component compatibility and security-fix facts, and generate the compatibility matrix from it.
 
@@ -273,3 +273,17 @@ The open questions of the first draft were answered on 2026-12-18. They are fixe
 6. **Freshness (recommended and adopted):** per axis: `compat.declared[].asOf` warns after 90 days; `security.advisories[].checkedAt` warns after 30 days and blocks BOM generation after 60 days (advisories move faster than support statements).
 7. **Correcting a wrong immutable BOM:** a new patch release; the BOM file is never edited.
 8. **VEX (recommended and adopted):** emit OpenVEX (consumable by Trivy) from the recorded `security.decision[]` entries, optional output of P2-5; CycloneDX VEX is not produced.
+
+## 10. Owner decisions of 2026-12-20 (recommended answers applied)
+
+The owner answered "apply the recommended answers" to the decisions that were still open after section 9. They are fixed inputs, numbered after Decision 8.
+
+9. **Portal manifests live in the root `versions/`**, not `portal/versions/`: same schema v2 and the same generator as the platform (Decision 1). Reason: one schema, one checker, one generated matrix. Follow-up: P2-4 (schema migration).
+10. **Portal compatibility declaration:** each portal release declares `requires.kubernetes` (minimum minor) and `tested` ranges; when the supported range shrinks, the portal minor (or higher) version is bumped. Reason: a narrower range is a user-visible compatibility change. Follow-up: portal release owner, with the P2-4 manifest.
+11. **No separate portal approval step for BOM inclusion:** the release script of Decision 3 includes the portal; the portal tag keeps its existing independent-review gate. Reason: the gate already approves the artifact the BOM pins. Follow-up: release script (P2-5).
+12. **Node major (currently 22) changes are an owner decision;** a check (planned P-A follow-up) must keep `engines`/`packageManager`, the Dockerfile base image and the CI `node-version` equal. Reason: three hand-edited copies drift silently. Follow-up: P-A check, to be assigned an R-id in its own PR.
+13. **npm advisories need a `security.decision` entry** (pin or accept with `expires`, Decision 5) only for runtime-bundled packages of severity high or critical; devDependencies warn only. Reason: build-time packages do not ship in the image. Follow-up: security-workflow check (section 5).
+14. **The dead bun install branch and the `oven/bun` base image are removed** from `portal/Dockerfile`. Reason: unused code path and an unpinned extra base image. Follow-up: separate PR `chore/portal-drop-bun-branch`.
+15. **Freshness limits of Decision 6 are confirmed as the owner values:** 30 days warn and 60 days block for security data, 90 days for declared `asOf`. Reason: owner confirmation of the adopted recommendation. Follow-up: none; the P2-5 gates use these values.
+16. **Pin-float gate:** an Argo CD Application `targetRevision` must be an exact version or SHA (no `*`, ranges, `HEAD` or floating branch names) except an explicit allowlist. Reason: a floating revision makes a release BOM unreproducible. Follow-up: static check in a separate PR `chore/target-revision-pin-gate` (the R-id is assigned there). containerd: pin the installed version in `scripts/common/02-containerd.sh` once the exact packaged version is measured on a cluster node; this is blocked (SSH from the host to master-1 is currently denied), so it is an open item and no version is decided here.
+17. **Closing and open items:** PR #1080 (K8s 1.37.4 default) is closed as superseded by #1087 (K8s 1.38.0 default). The `release/1.5.0` remote branch is not touched (a release branch needs an explicit owner statement). `PRODUCT.yaml` contact and product fields and any cncf/k8s-conformance submission PR remain open owner items: no recommended default exists and the submission is outward-facing.

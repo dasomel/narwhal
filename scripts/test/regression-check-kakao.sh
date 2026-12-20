@@ -3912,6 +3912,10 @@ PYEOF'
   # R498 (D-ACCEPT-PIN-TIE): the accept-reason texts that state a kubeadm/etcd/coredns version as a current measurement drifted from the pins twice (kubeadm 1.36.8 / etcd 3.6.8-0 stayed in the portal UI after the cluster moved to 1.38.0). Static; scoped to explicit claim locations, not a repo-wide grep.
   check R498 "accept-reason pin tie (D-ACCEPT-PIN-TIE): every kubeadm/Kubernetes X.Y.Z, registry.k8s.io/etcd and coredns tag claimed as current in portal i18n.ts (ko and en), the compliance-acceptance-rules.json owners and the compliance-hardening.md table rows equals Vagrantfile K8S_PATCH_VERSION and the kubeadm-images.tsv etcd/coredns rows; ko and en agree on claims and dates; an image-tag claim carries a YYYY-MM-DD measurement date; a claim-count floor per source stops a refactor from disabling the check; 20 mutations rejected" \
     python3 scripts/test/lib/check-accept-reason-pins.py --mutation-verify
+
+  # R499 (D-TR-PIN): an earlier pin-float audit found no generic gate against a floating Argo CD targetRevision (`*`, ranges, `latest`, HEAD or a branch on a chart, a missing targetRevision) or a repo-qualified `helm pull|install` without --version / a /latest/ or main-branch `kubectl apply -f` URL; only per-chart checks (R497 coverage, cert-manager preflight) read some of them.
+  check R499 "targetRevision pins (D-TR-PIN): every Helm chart source under gitops/ and scripts/ is an exact version, every git source is a 40-hex SHA/exact tag or sits in the reasoned in-cluster-Gitea HEAD allowlist (value, repoURL shape and exact count per glob), a source with no targetRevision fails, remote helm pull/install/upgrade/template needs an exact --version, kubectl apply of a /latest/ or main-branch URL and floating chart-source URLs fail unless allowlisted with a reason; exact source counts (23 chart / 44 git) so a stopped extractor fails; stale allowlist rows fail; 30 mutations rejected" \
+    python3 scripts/test/lib/check-target-revision-pins.py --mutation-verify
 }
 
 #=========================================

@@ -63,8 +63,7 @@ worker에서 OOM 없이 file sync/HMR로 동작합니다.
 Skaffold가 Kaniko를 이용해 **Narwhal 클러스터 안에서 이미지를 빌드**하고, Harbor에 push한 뒤 `devtools/idp-portal` Deployment를 갱신합니다. 로컬 Docker/Docker Desktop이 필요하지 않습니다.
 
 > **패키지 매니저: pnpm** (`packageManager: pnpm@10.27.0`, `pnpm-lock.yaml` 커밋됨 — 지원되는 유일한 플로우).
-> `Dockerfile`/`Dockerfile.dev`는 `bun.lock`이 존재하면 빌드 시 Bun(1.3.13+)을 자동 사용하도록
-> 되어 있으나, 이 저장소는 `bun.lock`을 커밋하지 않으므로 실제로는 항상 pnpm 경로를 탄다.
+> `Dockerfile`/`Dockerfile.dev`는 pnpm만 사용한다(Bun 설치 분기와 `oven/bun` 베이스는 제거됨).
 
 ---
 

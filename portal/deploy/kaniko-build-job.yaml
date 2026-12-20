@@ -17,7 +17,6 @@
 #   Harbor host/repository prefix and optional SemVer tag are replaced at apply-time.
 #
 # Live-build caveats (cannot verify without a running cluster):
-#   - oven/bun:1.3.13-alpine must be pullable inside the cluster (Docker Hub rate limits may apply).
 #   - node:22-alpine must be pullable (same concern).
 #   - Kaniko multi-stage builds with --use-new-run=false (default) work on ARM64;
 #     snapshot mode=redo is not needed unless the alpine multi-stage copy fails.

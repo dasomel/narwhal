@@ -433,7 +433,7 @@ def check_all(
         "build-evidence missing or mismatched dockerfileSha256"
     )
     base_images = ev.get("baseImages")
-    assert isinstance(base_images, list) and len(base_images) == 2 and all(
+    assert isinstance(base_images, list) and len(base_images) == 1 and all(
         re.match(r"^[^@\s]+@sha256:[0-9a-f]{64}$", b) for b in base_images
     ), f"build-evidence baseImages invalid: {base_images!r}"
     assert re.match(r"^gcr\.io/kaniko-project/executor:[^@\s]+@sha256:[0-9a-f]{64}$", str(ev.get("builderImage", ""))), (

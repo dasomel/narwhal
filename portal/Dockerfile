@@ -1,8 +1,8 @@
-# digest pin (portal#23): node:22-alpine, digest resolved 2026-09-18 via
+# digest pin (portal#23): node:22-alpine, digest resolved 2026-12-19 (Node 22.24.0) via
 #   registry-1.docker.io/v2/library/node/manifests/22-alpine
 # Re-pin by re-running that manifest HEAD (or `docker pull` + `docker images --digests`)
 # whenever the base image needs a version bump — never drop back to a mutable tag alone.
-FROM node:22-alpine@sha256:b6f26b36c8ff49624cfdac716b8ea1138d606df02586a77d364bb5536a634f85 AS base
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable

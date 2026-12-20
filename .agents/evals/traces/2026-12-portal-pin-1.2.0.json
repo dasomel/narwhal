@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.2.0",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.2.0",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/README.md",
+      "gitops/README-ko.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "versions/idp-portal.yaml",
+      "VERSIONS.md",
+      "SECURITY.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "portal/src/data/oss-versions.generated.json",
+      ".agents/evals/traces/2026-12-portal-pin-1.2.0.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: every functional place the 1.1.43 pin commit touched now moves 1.1.43 -> 1.2.0; no portal application code changes. Root CHANGELOG.md/-ko.md are deliberately untouched (the stale Unreleased pin bullet is removed by the separate chore/platform-changelog-cleanup branch); history (lessons-log, traces, portal CHANGELOG) and scripts/test/fixtures/kyverno is unchanged; portal/src/lib/kisa-live-controls.test.ts image strings follow the pin because the R210 single-pin check scans them."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The GitOps chart still pinned 1.1.43 after the owner-approved portal 1.2.0 release was published (GitHub Release portal/v1.2.0, tag on 960357d1).",
+      "evidence": [
+        "test:git grep -n narwhal-portal:1.1.43 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> line 489 matched before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Replaced the pin in the chart, versions/idp-portal.yaml (status imported, sinks [] unchanged), the generated VERSIONS.md row (manifest.py gen --write), SECURITY.md, gitops READMEs, compatibility matrices, airgap images.txt, image-digests.tsv (OCI index digest, same convention as the 1.1.43 row), the R388 scan-coverage list and the regenerated oss-versions.generated.json. The live rollout is NOT part of this change."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks on the worker host; full make test deferred to the orchestrator; nothing applied to a cluster and nothing pushed.",
+      "summary": "Targeted checks listed in evidence returned rc=0; the digest was re-read from GHCR and the signature verified by the orchestrator measurements.",
+      "evidence": [
+        "test:crane digest ghcr.io/dasomel/narwhal-portal:1.2.0 -> sha256:9999bd236e770f04cfc2e394b6ac63437303085c35feb3fad2673acb8149cf3f (worker, 2026-12-21)",
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub on the digest -> rc=0 (orchestrator-measured, 2026-12-20/21)",
+        "test:node portal/scripts/gen-oss-versions.mjs --check -> oss-versions.generated.json is in sync with VERSIONS.md; python3 scripts/versions/manifest.py check -> rc=0",
+        "test:R210 single-pin check body (scripts/test/regression-check-kakao.sh, run directly) -> one version 1.2.0; failed with {1.1.43, 1.2.0} before the test strings were moved"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The 1.2.0 portal pin is prepared in a local commit and is consistent across manifests, docs, generated data and air-gap lists. It is not pushed and full make test has not been run by this worker. The live rollout (bastion mirror sync, Gitea push, ArgoCD sync), in-cluster image verification and live checks have NOT happened; none of that is claimed here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin commit prepared; full make test and live rollout pending)."
+    }
+  ]
+}

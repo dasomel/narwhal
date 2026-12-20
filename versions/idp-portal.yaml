@@ -2,7 +2,7 @@ schema: narwhal.versions/v1
 name: idp-portal
 kind: component
 status: imported
-version: 1.1.43
+version: 1.2.0
 doc:
   section: IDP Portal
   order: 10
@@ -11,7 +11,7 @@ doc:
       version: "{version}"
       description: >-
         Custom Next.js developer portal (Next.js 16.5.1). Deployed from
-        `ghcr.io/dasomel/narwhal-portal:1.1.43` (pinned, public GHCR — was in-cluster Kaniko→Harbor
+        `ghcr.io/dasomel/narwhal-portal:1.2.0` (pinned, public GHCR — was in-cluster Kaniko→Harbor
         `:latest`). Upgrade = bump the tag in `gitops/.../narwhal-portal-k8s.yaml`. In-cluster
         Kaniko build kept as optional dev tool (`docs/common/developer-kaniko-builds.md`)
 sinks: []

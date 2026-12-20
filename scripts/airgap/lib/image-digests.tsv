@@ -85,7 +85,7 @@ ghcr.io/chaos-mesh/chaos-mesh:v2.8.10	sha256:1aacc737658ad6155038d4d67f8f869fde6
 ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0	sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e	2026-12-13T13:58:38Z	crane digest
 ghcr.io/cloudnative-pg/pgbouncer:1.26.1	sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b	2026-12-13T13:47:54Z	crane digest
 ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie	sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28	2026-12-13T14:07:10Z	manifest-pin
-ghcr.io/dasomel/narwhal-portal:1.1.43	sha256:c7737ab9d3ee41ec7f17bbf8909cbf48fd24c44eda9127dbbe2031c4feefa3b8	2026-12-06T05:06:28Z	crane digest
+ghcr.io/dasomel/narwhal-portal:1.2.0	sha256:9999bd236e770f04cfc2e394b6ac63437303085c35feb3fad2673acb8149cf3f	2026-12-20T15:05:20Z	crane digest
 ghcr.io/dasomel/nfs-quota-agent:v0.6.0	sha256:d0989c71904ace5e1c7c8ce232ff78036e98c37ddef7663347fa574b3e361181	2026-12-13T16:35:40Z	crane digest
 ghcr.io/dexidp/dex:v2.46.0	sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777	2026-12-13T12:17:21Z	crane digest
 ghcr.io/grafana/alloy-operator:1.17.0	sha256:b4e6e74d3d48edd2387bd5655de0ce264c3ea33d7182fe7fe9a8470be2c90e25	2026-12-16T13:10:00Z	crane digest

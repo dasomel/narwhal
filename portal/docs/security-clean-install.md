@@ -447,6 +447,6 @@ curl -s -o /dev/null -w '%{http_code}' https://portal.local.narwhal.internal/api
 ## 부록: 추가 권장 후속 작업
 
 - **Valkey CVE-2025-49844 ("RediShell", CVSS 10.0)** — Valkey/Redis 서버 자체 패치 버전 사용 확인 (이미지 `valkey/valkey:9.2.2-alpine`의 보안 패치 라인 점검)
-- **Dockerfile 베이스 이미지 digest pin** — `node:22-alpine`, `oven/bun:1.3.13-alpine` digest 추출 후 Dockerfile/Dockerfile.dev 1번째·2번째 FROM 절에 적용
+- **Dockerfile 베이스 이미지 digest pin** — `node:22-alpine`, `oven/bun:1.3.13-alpine` digest 추출 후 Dockerfile/Dockerfile.dev 1번째·2번째 FROM 절에 적용 (이력: bun 이미지는 1.2.0에서 제거되어 현재 FROM은 `node:22-alpine` 하나)
 - **Makefile `:latest` 태그 푸시 정책** — immutable tag(SHA 또는 semver) 정책으로 전환
 - **추후 CSP 강화** — 현재 `script-src 'unsafe-inline'`. nonce 기반으로 전환(`src/proxy.ts`에서 nonce 발급 후 layout/heads에 주입)

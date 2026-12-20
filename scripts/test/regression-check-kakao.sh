@@ -3908,6 +3908,10 @@ PYEOF'
   # R497 (D-VERSIONS-MD-COVERAGE): VERSIONS.md states every version the repo pins (images.txt tags, Argo chart targetRevisions, vendored chart versions, binary-checksums.tsv, the default minor's kubeadm images, versions/*.yaml, <NAME>_VERSION script defaults) on a line that also names the pin, or the pin sits in scripts/ci/versions-md-coverage-allowlist.tsv with a reason; stale and redundant allow-list entries fail. Static; no cluster contact.
   check R497 "VERSIONS.md coverage (D-VERSIONS-MD-COVERAGE): every pinned version is stated in VERSIONS.md next to its component name or allow-listed with a reason; stale/redundant allow-list entries, a dropped version and dropped wiring each fail" \
     python3 scripts/ci/check-versions-md-coverage.py --mutation-verify
+
+  # R498 (D-ACCEPT-PIN-TIE): the accept-reason texts that state a kubeadm/etcd/coredns version as a current measurement drifted from the pins twice (kubeadm 1.36.8 / etcd 3.6.8-0 stayed in the portal UI after the cluster moved to 1.38.0). Static; scoped to explicit claim locations, not a repo-wide grep.
+  check R498 "accept-reason pin tie (D-ACCEPT-PIN-TIE): every kubeadm/Kubernetes X.Y.Z, registry.k8s.io/etcd and coredns tag claimed as current in portal i18n.ts (ko and en), the compliance-acceptance-rules.json owners and the compliance-hardening.md table rows equals Vagrantfile K8S_PATCH_VERSION and the kubeadm-images.tsv etcd/coredns rows; ko and en agree on claims and dates; an image-tag claim carries a YYYY-MM-DD measurement date; a claim-count floor per source stops a refactor from disabling the check; 20 mutations rejected" \
+    python3 scripts/test/lib/check-accept-reason-pins.py --mutation-verify
 }
 
 #=========================================

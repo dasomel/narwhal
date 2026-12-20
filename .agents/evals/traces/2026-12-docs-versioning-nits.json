@@ -38,7 +38,7 @@
       "id": "e3",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "static, docs and generated rows; no cluster",
+      "scope": "static, docs and generated rows; no cluster; the R229 evidence entry was added after the cd6d7740 fix (see e3b) and is a post-fix rerun",
       "evidence": [
         "test:make validate",
         "test:python3 scripts/ci/markdownlint-changed.py --base origin/main",
@@ -52,7 +52,7 @@
     {
       "id": "e3b",
       "type": "bug_fix",
-      "summary": "The full make test caught a regression this lane introduced: R229 (check-compatibility-pins.py) failed because the compatibility matrix 'Other major add-ons' row still listed VERSIONS.md-only tokens metrics-server chart 3.14.0 and app 0.9.0, which the reworded VERSIONS.md metrics-server row no longer contains. The earlier static checks did not run R229. Fixed by dropping that chart clause in docs/common/compatibility-matrix.md and compatibility-matrix-ko.md and noting that metrics-server v0.9.1 comes from the checksum-pinned components.yaml (scripts/cluster/04-addons.sh, already a cited source); the check was not weakened. check-compatibility-pins.py now passes, including --mutation-verify. Lessons-log row added."
+      "summary": "The full make test caught a regression this lane introduced: R229 (check-compatibility-pins.py) failed because the compatibility matrix 'Other major add-ons' row still listed VERSIONS.md-only tokens metrics-server chart 3.14.0 and app 0.9.0, which the reworded VERSIONS.md metrics-server row no longer contains. The earlier static checks did not run R229. Fixed by dropping that chart clause in docs/common/compatibility-matrix.md and compatibility-matrix-ko.md and noting that metrics-server v0.9.1 comes from the checksum-pinned components.yaml (scripts/cluster/04-addons.sh, already a cited source); the check was not weakened. check-compatibility-pins.py now passes, including --mutation-verify. Lessons-log row added. Full make test: first run 601 PASS / 1 FAIL (R229), rerun after the fix rc=0 with 602 PASS / 0 FAIL; origin/main (#1093) was merged afterwards without a whole-tree rerun (disjoint files)."
     },
     {
       "id": "e4",

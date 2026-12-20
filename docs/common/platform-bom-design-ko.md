@@ -2,7 +2,7 @@
 
 [English](platform-bom-design.md) | 한국어
 
-상태: 설계 제안(문서 전용). 구현된 것은 없으며, 이 문서와 함께 스키마, 스크립트, 생성 파일은 바뀌지 않습니다. 2026-12-18 소유자 결정(9절, Decision 1~Decision 8)은 고정 입력이며 번호로 참조합니다.
+상태: 설계 제안(문서 전용). 구현된 것은 P2-1(#1092)뿐이며, 스키마 v2, BOM 생성기, 릴리스 스크립트는 아직 없고 이 문서와 함께 스키마, 스크립트, 생성 파일은 바뀌지 않습니다. 2026-12-18 소유자 결정(9절, Decision 1~Decision 8)은 고정 입력이며 번호로 참조합니다.
 
 목표: 플랫폼 전체 버전 집합을 릴리스마다 YAML로 고정하고, 컴포넌트별 호환성 및 보안 수정 사실을 기록하며, 호환성 매트릭스를 그로부터 생성합니다.
 
@@ -12,7 +12,7 @@
 
 | 소스 | 담는 내용 | 공백 |
 |---|---|---|
-| [`VERSIONS.md`](../../VERSIONS.md) | 약 63개 컴포넌트 행(핀, 차트 버전, 다이제스트) | P2-1(#1092, 2026-12-19 병합)부터 `versions/*.yaml`에서 생성. 64개 매니페스트는 가져온 상태(`sinks: []`)이므로 승격 전에는 권위 있는 값이 아님 |
+| [`VERSIONS.md`](../../VERSIONS.md) | 약 63개 컴포넌트 행(핀, 차트 버전, 다이제스트) | P2-1(#1092, 2026-12-19 병합)부터 `versions/*.yaml`에서 생성. 가져온 57개 매니페스트는 `sinks: []`이므로 승격 전에는 권위 있는 값이 아님 |
 | `versions/*.yaml` ([version-manifest.md](version-manifest.md)) | 권위 값과 `sinks` | main에 매니페스트 64개: 싱크가 있는 권위 값 7개(`helm`, `cilium-cli`, `hubble-cli`, `csi-driver-nfs`, `valkey`, `kubernetes`, `platform`)와 `sinks: []`로 가져온 57개. `VERSIONS.md` 표는 이들로부터 생성됨(P2-1) |
 | [`compatibility-matrix.json`](compatibility-matrix.json) | `supportedRows`(Kubernetes minor당 3개 컴포넌트: cilium, csi-driver-nfs, istio), `pinned`, `releaseDates`, `coolingExceptions`, `supportPolicy` | `scripts/ops/upgrade-k8s.sh`가 읽음. 3개 컴포넌트만 다룸 |
 | [`compatibility-matrix.md`](compatibility-matrix.md), [`-ko.md`](compatibility-matrix-ko.md) | 손으로 쓴 표 행 84개(업스트림 지원, Narwhal 상태) | 자유 텍스트. 두 언어를 수작업으로 동기화. 관찰 기록의 기계 판독 위치가 없음 |
@@ -228,7 +228,7 @@ upgradeFrom:                          # 이 릴리스로 들어오는 지원 업
 
 | 단계 | 변경 | 검증 | 롤백 |
 |---|---|---|---|
-| **P2-1** VERSIONS.md 생성 | `VERSIONS.md` 행을 매니페스트로 가져오고 파일 생성(**#1092로 2026-12-19 병합, no-op 증명됨**. 가져온 64개 매니페스트는 아직 `sinks: []`이므로 승격 전에는 권위 있는 값이 아님) | no-op 생성이 diff 0, R489와 그 변이 검사, main 재병합 후 전체 `make test` | PR 되돌림. `VERSIONS.md`는 다시 일반 텍스트 |
+| **P2-1** VERSIONS.md 생성 | `VERSIONS.md` 행을 매니페스트로 가져오고 파일 생성(**#1092로 2026-12-19 병합, no-op 증명됨**. 가져온 57개 매니페스트는 아직 `sinks: []`이므로 승격 전에는 권위 있는 값이 아님) | no-op 생성이 diff 0, R489와 그 변이 검사, main 재병합 후 전체 `make test` | PR 되돌림. `VERSIONS.md`는 다시 일반 텍스트 |
 | **P2-3** 이미지/다이제스트 | `images[]`에서 `images.txt`와 `image-digests.tsv` 생성 | 생성 결과가 현재 파일과 바이트 동일, R114, R116, R461, 에어갭 단위 테스트 통과 | 되돌림. 파일이 커밋되어 있으므로 에어갭 번들 영향 없음 |
 | **P2-4** compat 스키마와 매트릭스 | 모든 매니페스트에 한 PR로 스키마 v2(`compat`, `security`, `notes`) 적용(총 64개: P2-1 이전 main 7개 + P2-1이 추가한 57개, #1092로 병합. compat 데이터가 없으면 `compat: {declared: none}`. 이후 검사기가 v1 거부, Decision 1). Kubernetes minor x 모델링된 21개 컴포넌트부터 매트릭스 md, ko, json 생성하며 핀 표는 생성 영역(4.1). 기존 84행을 `notes`와 `compat.declared`로 가져옴 | `upgrade-k8s.sh` 입력 JSON이 현재와 바이트 동일, 매트릭스 상태 표 검사 통과, 증거 없는 `live-ok`에 대한 변이 테스트 | 되돌림. 매트릭스 파일은 커밋되어 있고 `upgrade-k8s.sh`는 같은 JSON을 읽음 |
 | **P2-5** BOM과 감사 | 릴리스 스크립트가 실행하는 BOM 생성기가 `releases/vX.Y.Z.yaml`을 커밋하고, 릴리스 워크플로 상태 검사가 태그된 커밋에서 파일의 존재와 매니페스트로부터의 재생성과의 일치를 확인(Decision 3). 포털 릴리스(`portal/vX.Y.Z`, `ghcr.io/dasomel/narwhal-portal` 이미지 다이제스트)를 BOM 컴포넌트로 포함(Decision 2). 현재 `pinned-versions.env`에서 `versions/kubernetes.yaml`로 한 번 가져오는 `conformance` 블록, 그 head 블록에서 생성되는 `pinned-versions.env`(손으로 편집한 파일은 생성 검사 실패), 릴리스 시점에 블록을 복사하는 BOM, 손으로 편집하는 두 원천 대신 매니페스트를 대조하는 R496(Decision 4). 라이브 클러스터 감사 스크립트(실행 이미지 vs BOM, 읽기 전용), 매니페스트에서 포털 JSON 생성, 선택적 VEX 출력 | 현재 릴리스 BOM을 `VERSIONS.md`와 비교, 로컬 클러스터 감사는 드리프트를 발견 사항으로만 보고, `gen-oss-versions.mjs --check` 불변 | 생성기 PR 되돌림. 발행된 BOM 파일은 이력으로 남고 포털은 커밋된 JSON을 유지 |

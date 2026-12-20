@@ -2,7 +2,7 @@
 
 Scope: owner decision of 2026-12-18, "security wave 1: only what can be fixed inside the repo". The fixable findings are in PR #1091 (`chore/security-wave-1`) (skopeo pin recovery, alpine/git, alpine/k8s, portal `cross-spawn` and `ws`, orphan images). This page records what that wave deliberately did **not** fix, so the next reader can tell "not looked at" from "looked at, nothing to do yet".
 
-**Status: decision pending.** Nothing below was accepted, deferred or waived by anyone. Recording an accept needs a `security.decision` entry (schema v2, `docs/common/platform-bom-design.md` sections 5 and 9 on the `docs/platform-bom-design` branch): `accept` carries an `expires` date, default 90 days after `date`, and an expired accept counts as no decision. That mechanism is not merged yet, so this page is a record, not a decision.
+**Status: decision pending.** Nothing below was accepted, deferred or waived by anyone. Recording an accept needs a `security.decision` entry (schema v2, `docs/common/platform-bom-design.md` sections 5 and 9): `accept` carries an `expires` date, default 90 days after `date`, and an expired accept counts as no decision. That mechanism is not merged yet, so this page is a record, not a decision.
 
 ## Scan method and its limits
 

@@ -8,12 +8,20 @@ to the pin, so they stayed at 1.36.8 after the cluster moved to 1.38.0 (twice; l
 D-ACCEPT-PIN-SCOPE: only the explicit current-claim locations in CLAIM_SOURCES are scanned, never a
   repo-wide grep. lessons-log, traces, CHANGELOGs and the history paragraphs of compliance-hardening.md
   legitimately cite old versions ("kubeadm 1.35", "etcd:3.6.6-0") and are out of scope by construction.
-  Cost: a new current-claim location needs a CLAIM_SOURCES row. Escape: none; the claim-count floors
-  fail when a selector silently stops matching.
+  Cost: a new current-claim location needs a CLAIM_SOURCES row. Escape: none.
+D-ACCEPT-PIN-EXACT: each source carries the EXACT claim count found when the check was written, not a floor.
+  A floor with 1-2 of slack let one claim silently stop matching (reworded "K8s 1.36.8", "**1.36.8**",
+  a short `coredns:` tag) and still pass; with equality that drops the count and fails. Cost: adding or
+  removing a legitimate claim needs a one-number bump in CLAIM_SOURCES (the message says so). Rejected:
+  per-key/per-rule allowlists (84 owners and 9 md lines would each need a listed identity, brittle on every
+  reword); a regex-derived "rules that should have a claim" count (circular, shares the extractor's blind spots).
 D-ACCEPT-PIN-DERIVE: the authoritative pins are the Vagrantfile K8S_PATCH_VERSION and, for that minor, the
   etcd and coredns rows of scripts/airgap/lib/kubeadm-images.tsv (R475 ties that table to the rest of the
   bundle). A claim is `kubeadm|Kubernetes X.Y[.Z]` (X.Y = minor), `registry.k8s.io/etcd:<tag>` or
-  `etcd X.Y.Z-N`, and `registry.k8s.io/coredns/coredns:<tag>`; each must equal the pin.
+  `etcd X.Y.Z-N`, and `registry.k8s.io/coredns/coredns:<tag>`; each must equal the pin. Also read: `K8s`
+  for Kubernetes, `**`/backticks/`v` around the version, and the short image forms `etcd:<tag>` and
+  `coredns:<tag>` (what compliance-hardening.md:112 writes) when not preceded by a path/name character, so
+  `bitnami/etcd:`, `apisix-etcd:` and `etcd:etcd 0700` (user:group) are not claims.
 D-ACCEPT-PIN-PAIR: a reason lives twice in i18n.ts (ko and en). The two must carry the same claim set and
   the same measurement dates, else one language is stale.
 D-ACCEPT-PIN-DATE: a reason that cites an image tag (etcd/coredns) is a measurement of that image and must
@@ -21,6 +29,9 @@ D-ACCEPT-PIN-DATE: a reason that cites an image tag (etcd/coredns) is a measurem
   measurement). A rule with a version claim in its owner needs a well-formed reviewedAt.
 D-ACCEPT-PIN-TIE: bumping the K8s patch/minor or the table makes every claim fail with a message telling
   the bumper to re-measure; the check proves agreement, not that the measurement was redone.
+
+Known limit: a bare `etcd X.Y.Z-N` (space form) is read as the control-plane etcd even if a text meant
+another component's etcd; no such text exists in the scoped sources, and a hit is a loud false positive.
 
 Not covered: whether a claim is still TRUE on the live cluster (that is the re-measurement), the other
 claims in the texts (capabilities, UIDs), and non-control-plane versions (chart versions have their own
@@ -41,18 +52,18 @@ RULES = "portal/src/data/compliance-acceptance-rules.json"
 DOC = "docs/common/compliance-hardening.md"
 FILES = (VAGRANT, TABLE, I18N, RULES, DOC)
 
-# D-ACCEPT-PIN-SCOPE: (file, selector, floor). Floors are the claim counts found when this check was written
-# minus a little slack for edits; they exist so a refactor cannot silently turn the check into a no-op.
+# D-ACCEPT-PIN-SCOPE / D-ACCEPT-PIN-EXACT: (file, selector, exact claim count).
 CLAIM_SOURCES = (
     (I18N, 'every `"compliance.acceptedReason.*": "..."` line, ko block and en block', 10),
-    (RULES, "every `owner` string of every rule list", 60),
-    (DOC, "markdown table rows (`|`) plus the `Root runtime acceptance` and `kube-system/ReplicaSet/coredns` bullets", 8),
+    (RULES, "every `owner` string of every rule list", 84),
+    (DOC, "markdown table rows (`|`) plus the `Root runtime acceptance` and `kube-system/ReplicaSet/coredns` bullets", 10),
 )
-FLOORS = {src: floor for src, _sel, floor in CLAIM_SOURCES}
+EXPECTED = {src: n for src, _sel, n in CLAIM_SOURCES}
 
-KUBE = re.compile(r"(?:[Kk]ubeadm|Kubernetes) `?v?(\d+\.\d+(?:\.\d+)?)")
-ETCD = re.compile(r"registry\.k8s\.io/etcd:([0-9][0-9A-Za-z._-]*)|\betcd (\d+\.\d+\.\d+-\d+)")
-COREDNS = re.compile(r"registry\.k8s\.io/coredns/coredns:([0-9A-Za-z][0-9A-Za-z._-]*)")
+KUBE = re.compile(r"(?:[Kk]ubeadm|Kubernetes|K8s)[`*]* [`*]*v?(\d+\.\d+(?:\.\d+)?)")
+NOPATH = r"(?<![\w/.-])"  # short image forms only when no path/registry/other-component name precedes
+ETCD = re.compile(r"registry\.k8s\.io/etcd:([0-9][0-9A-Za-z._-]*)|" + NOPATH + r"etcd:(\d[0-9A-Za-z._-]*)|\betcd (\d+\.\d+\.\d+-\d+)")
+COREDNS = re.compile(r"(?:registry\.k8s\.io/coredns/coredns|" + NOPATH + r"coredns):(v?[0-9][0-9A-Za-z._-]*|[0-9A-Za-z][0-9A-Za-z._-]*)")
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 KEYLINE = re.compile(r'^\s*"(compliance\.acceptedReason\.[A-Za-z0-9_]+)":\s*"(.*)",?\s*$')
 RETEST = (
@@ -70,7 +81,7 @@ def clean(tag):
 def extract(text):
     """Sorted unique (kind, value) claims in one reason text."""
     found = {("kubeadm", m.group(1)) for m in KUBE.finditer(text)}
-    found |= {("etcd", clean(m.group(1) or m.group(2))) for m in ETCD.finditer(text)}
+    found |= {("etcd", clean(m.group(1) or m.group(2) or m.group(3))) for m in ETCD.finditer(text)}
     found |= {("coredns", clean(m.group(1))) for m in COREDNS.finditer(text)}
     return sorted(found)
 
@@ -184,8 +195,8 @@ def evaluate(files):
         return errors, {}
     counts = {I18N: check_i18n(files, pins, errors), RULES: check_rules(files, pins, errors), DOC: check_doc(files, pins, errors)}
     for src, count in counts.items():
-        if count < FLOORS[src]:
-            errors.append(f"{src}: found {count} version claims, floor is {FLOORS[src]}; the claim selector in CLAIM_SOURCES no longer matches the file")
+        if count != EXPECTED[src]:
+            errors.append(f"{src}: found {count} version claims, expected exactly {EXPECTED[src]}; a claim stopped matching (reworded?) or one was added/removed: fix the text or the extractor, or bump the count in CLAIM_SOURCES")
     return errors, counts
 
 
@@ -230,6 +241,13 @@ def mutation_verify(files):
     case("h2) rule owners renamed away", [ALL(RULES, '"owner":', '"ownerX":')], f"{RULES}: found 0 version claims")
     case("h3) md claim table rows lose their pipes", [ALL(DOC, "\n| kube-system |", "\nkube-system |"), ALL(DOC, "\n| ClusterRoleBinding/kubeadm:", "\nClusterRoleBinding/kubeadm:")], f"{DOC}: found")
     case("h4) i18n en marker gone", [one(I18N, "export const en:", "export const xx:")], "marker not found")
+
+    case("i) md short coredns tag drifts (`coredns:v1.15.0` form)", [one(DOC, "`coredns:v1.15.0`", "`coredns:v1.14.2`")], "claims coredns v1.14.2 but the pin is v1.15.0")
+    case("i2) md short etcd tag drifts (no registry prefix)", [one(DOC, "registry.k8s.io/etcd:3.7.3-0, no file", "etcd:3.6.8-0, no file")], "claims etcd 3.6.8-0 but the pin is 3.7.3-0")
+    case("i3) rule owner worded `K8s X.Y.Z`", [FIRST(RULES, "Kubernetes 1.38.0 (scripts/common/03-k8s-install.sh)", "K8s 1.36.8 (scripts/common/03-k8s-install.sh)")], "owner claims kubeadm/Kubernetes 1.36.8 but the pin is 1.38.0")
+    case("i4) md version split by bold markers", [one(DOC, "Kubeadm 1.38.0 runs etcd (", "Kubeadm **1.36.8** runs etcd (")], "claims kubeadm/Kubernetes 1.36.8 but the pin is 1.38.0")
+    case("i5) one md claim stops matching (count drops by one)", [one(DOC, "Kubeadm 1.38.0 runs etcd (", "Kubeadm  1.38.0 runs etcd (")], f"{DOC}: found 9 version claims, expected exactly 10")
+    case("i6) one rule owner claim stops matching", [FIRST(RULES, "Kubernetes 1.38.0 (scripts/common/03-k8s-install.sh)", "Kubernetes  1.38.0 (scripts/common/03-k8s-install.sh)")], f"{RULES}: found 83 version claims, expected exactly 84")
 
     for label, mutated, expect in cases:
         found, _ = evaluate(mutated)

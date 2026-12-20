@@ -311,7 +311,7 @@
       "component": "metrics-server",
       "section": "Addons",
       "version": "0.9.1",
-      "chartVersion": "3.14.0"
+      "chartVersion": null
     },
     {
       "component": "Chaos Mesh",

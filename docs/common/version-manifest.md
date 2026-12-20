@@ -18,7 +18,7 @@ Create `versions/<name>.yaml` (the file name equals `name`; the first key is `sc
 
 | Key | Meaning |
 |---|---|
-| `kind` | `binary`, `helm-chart`, `image` or `os-package`; the matching section (`files`, `chart`, `images`, `packages`) is required |
+| `kind` | `binary`, `helm-chart`, `image` or `os-package`; the matching section (`files`, `chart`, `images`, `packages`) is required. `component` and `doc-only` are only for `status: imported` manifests (below) |
 | `version` | the authoritative value, a quoted string (`1.36` unquoted is a YAML float and is rejected) |
 | `files` | binaries: `name`, `arches`, `url` template (`{version}`, `{arch}`), `sha256` per arch (a `pending-` placeholder is rejected) |
 | `chart` | `name`, `repo`; `version` defaults to the manifest version |
@@ -28,6 +28,7 @@ Create `versions/<name>.yaml` (the file name equals `name`; the first key is `sc
 | `status` | `imported`: the manifest only carries its `VERSIONS.md` row; R489 ratchets the count down |
 | `freeze` | `{heldAt, since, reason}`: the row in the Frozen table; `heldAt` must equal `version` |
 | `doc` | `{section, order, rows:[{label, version, description}]}`: the table row(s). `section` names a `versions:begin table=<section>` marker; rows sort by `order` (a row may carry its own `order`), then manifest name. A `{version}` / `{version_nov}` template in a row `version` binds the cell to the manifest version (`v{version}` and `chart {version}` are fine); any other text is literal. `description` is rendered verbatim (YAML `>-` folding is fine) |
+| `kind: component` | an imported component whose pin is not (yet) modelled as binary, chart, image or package: it carries a `version` and its `VERSIONS.md` row, and no matching section |
 | `kind: doc-only` | a row with no version (apt packages, `-`, `13.x`, `2.4+`); no `version` key |
 
 Sink forms:

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-docs-versioning-nits-20261219",
+  "task": "Fix review nits after P2-1 (#1092) and security wave 1 (#1091): the platform BOM design doc (EN and KO) still described P2-1 and R489 as pending, version-manifest.md lacked the component kind, security-review-2026-12-18.md said no live trial had run, and the VERSIONS.md metrics-server row named a Helm chart that is not installed. Documentation plus one generated-row text fix and the matching compatibility-matrix cells (EN and KO); no script, check or cluster change.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-docs-versioning-nits.json",
+      "VERSIONS.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/lessons-log.md",
+      "docs/common/platform-bom-design-ko.md",
+      "docs/common/platform-bom-design.md",
+      "docs/common/security-review-2026-12-18.md",
+      "docs/common/version-manifest.md",
+      "portal/src/data/oss-versions.generated.json",
+      "versions/metrics-server.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope: wording fixes in five docs, the metrics-server manifest row text and its two generated outputs (VERSIONS.md via make versions, portal oss-versions.generated.json). Untouched: scripts, checks, schemas, other manifests, gitops, any merged trace (2026-12-security-wave-1.json is merged history), the metrics-server pin itself (v0.9.1)."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Measured on origin/main d4ade4ff: platform-bom-design.md lines 15, 16, 178, 192, 231 (and KO twins) say P2-1/R489 are pending or not on main although #1092 merged 2026-12-19 and R489 exists; KINDS in scripts/versions/manifest.py includes component, 45 of 64 manifests use it, version-manifest.md did not list it; scripts/cluster/04-addons.sh installs a checksum-pinned upstream components.yaml (METRICS_SERVER_VERSION v0.9.1), and the only chart 3.x copy is the disabled kubernetes-dashboard sub-chart (3.13.0), so the VERSIONS.md text 'chart 3.14.0' described nothing that is installed."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "Stale statements corrected: P2-1/R489 now described as merged (#1092), imported manifests still carry sinks: [] so they are not authoritative until promoted; kind component documented; the security review page now says the scan used no cluster and lists what the 2026-12-18 live trial did and did not exercise; the metrics-server row now states the real install method (upstream components.yaml, v0.9.1) instead of a chart version. Future phases (P2-3 and later) were not touched."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static, docs and generated rows; no cluster; the R229 evidence entry was added after the cd6d7740 fix (see e3b) and is a post-fix rerun",
+      "evidence": [
+        "test:make validate",
+        "test:python3 scripts/ci/markdownlint-changed.py --base origin/main",
+        "test:python3 scripts/versions/manifest.py check",
+        "test:python3 scripts/test/lib/check-version-manifest-gen.py",
+        "test:python3 scripts/ci/check-versions-md-coverage.py",
+        "test:node portal/scripts/gen-oss-versions.mjs --check",
+        "test:python3 scripts/test/lib/check-compatibility-pins.py --mutation-verify"
+      ]
+    },
+    {
+      "id": "e3b",
+      "type": "bug_fix",
+      "summary": "The full make test caught a regression this lane introduced: R229 (check-compatibility-pins.py) failed because the compatibility matrix 'Other major add-ons' row still listed VERSIONS.md-only tokens metrics-server chart 3.14.0 and app 0.9.0, which the reworded VERSIONS.md metrics-server row no longer contains. The earlier static checks did not run R229. Fixed by dropping that chart clause in docs/common/compatibility-matrix.md and compatibility-matrix-ko.md and noting that metrics-server v0.9.1 comes from the checksum-pinned components.yaml (scripts/cluster/04-addons.sh, already a cited source); the check was not weakened. check-compatibility-pins.py now passes, including --mutation-verify. Lessons-log row added. Full make test: first run 601 PASS / 1 FAIL (R229), rerun after the fix rc=0 with 602 PASS / 0 FAIL; origin/main (#1093) was merged afterwards without a whole-tree rerun (disjoint files)."
+    },
+    {
+      "id": "e4",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "Live-trial claims in security-review-2026-12-18.md come from the owner brief of 2026-12-19 and were not re-observed in this lane. Full make test and independent review run in the orchestrator lane before merge."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Review nits fixed as listed; no behaviour, pin or check changed."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Docs and generated-row text only; no live trial because nothing executable changed."
+    }
+  ]
+}

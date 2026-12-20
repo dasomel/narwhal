@@ -13,7 +13,7 @@ D-ACCEPT-PIN-EXACT: each source carries the EXACT claim count found when the che
   A floor with 1-2 of slack let one claim silently stop matching (reworded "K8s 1.36.8", "**1.36.8**",
   a short `coredns:` tag) and still pass; with equality that drops the count and fails. Cost: adding or
   removing a legitimate claim needs a one-number bump in CLAIM_SOURCES (the message says so). Rejected:
-  per-key/per-rule allowlists (84 owners and 9 md lines would each need a listed identity, brittle on every
+  per-key/per-rule allowlists (84 owners and the 8 md lines carrying 10 claims would each need a listed identity, brittle on every
   reword); a regex-derived "rules that should have a claim" count (circular, shares the extractor's blind spots).
 D-ACCEPT-PIN-DERIVE: the authoritative pins are the Vagrantfile K8S_PATCH_VERSION and, for that minor, the
   etcd and coredns rows of scripts/airgap/lib/kubeadm-images.tsv (R475 ties that table to the rest of the
@@ -29,6 +29,9 @@ D-ACCEPT-PIN-DATE: a reason that cites an image tag (etcd/coredns) is a measurem
   measurement). A rule with a version claim in its owner needs a well-formed reviewedAt.
 D-ACCEPT-PIN-TIE: bumping the K8s patch/minor or the table makes every claim fail with a message telling
   the bumper to re-measure; the check proves agreement, not that the measurement was redone.
+
+Known limit: the exact count cannot see a reword that drops one claim in a source while the same edit adds
+another there (net zero); only a net change fails, and every claim that still matches is still compared to the pin.
 
 Known limit: a bare `etcd X.Y.Z-N` (space form) is read as the control-plane etcd even if a text meant
 another component's etcd; no such text exists in the scoped sources, and a hit is a loud false positive.
@@ -63,9 +66,11 @@ EXPECTED = {src: n for src, _sel, n in CLAIM_SOURCES}
 KUBE = re.compile(r"(?:[Kk]ubeadm|Kubernetes|K8s)[`*]* [`*]*v?(\d+\.\d+(?:\.\d+)?)")
 NOPATH = r"(?<![\w/.-])"  # short image forms only when no path/registry/other-component name precedes
 ETCD = re.compile(r"registry\.k8s\.io/etcd:([0-9][0-9A-Za-z._-]*)|" + NOPATH + r"etcd:(\d[0-9A-Za-z._-]*)|\betcd (\d+\.\d+\.\d+-\d+)")
-COREDNS = re.compile(r"(?:registry\.k8s\.io/coredns/coredns|" + NOPATH + r"coredns):(v?[0-9][0-9A-Za-z._-]*|[0-9A-Za-z][0-9A-Za-z._-]*)")
+# D-ACCEPT-PIN-DERIVE: the tag must start with a digit (optionally v + digit) like etcd's, so `coredns:coredns` (user:group) is no claim.
+COREDNS = re.compile(r"(?:registry\.k8s\.io/coredns/coredns|" + NOPATH + r"coredns):(v?[0-9][0-9A-Za-z._-]*)")
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 KEYLINE = re.compile(r'^\s*"(compliance\.acceptedReason\.[A-Za-z0-9_]+)":\s*"(.*)",?\s*$')
+COUNT_ONLY = "version claims, expected exactly"  # marks the exact-count error so main() can tell it from pin drift
 RETEST = (
     "These texts are measurements of the pinned control plane: re-measure them read-only on the cluster, update "
     "the version and the date in portal/src/lib/i18n.ts (ko AND en), the rule owners in "
@@ -196,8 +201,14 @@ def evaluate(files):
     counts = {I18N: check_i18n(files, pins, errors), RULES: check_rules(files, pins, errors), DOC: check_doc(files, pins, errors)}
     for src, count in counts.items():
         if count != EXPECTED[src]:
-            errors.append(f"{src}: found {count} version claims, expected exactly {EXPECTED[src]}; a claim stopped matching (reworded?) or one was added/removed: fix the text or the extractor, or bump the count in CLAIM_SOURCES")
+            errors.append(f"{src}: found {count} version claims, expected exactly {EXPECTED[src]}; a claim stopped matching (reworded?) or one was added/removed: fix the text or the extractor, or bump this source's count in CLAIM_SOURCES in scripts/test/lib/check-accept-reason-pins.py")
     return errors, counts
+
+
+def summary(errors):
+    """Last FAIL line; the re-measure advice only when something other than the exact count is off."""
+    drift = any(COUNT_ONLY not in e for e in errors)
+    return f"FAIL {len(errors)} accept-reason pin problem(s)." + (f" {RETEST}" if drift else "")
 
 
 def mutation_verify(files):
@@ -249,11 +260,31 @@ def mutation_verify(files):
     case("i5) one md claim stops matching (count drops by one)", [one(DOC, "Kubeadm 1.38.0 runs etcd (", "Kubeadm  1.38.0 runs etcd (")], f"{DOC}: found 9 version claims, expected exactly 10")
     case("i6) one rule owner claim stops matching", [FIRST(RULES, "Kubernetes 1.38.0 (scripts/common/03-k8s-install.sh)", "Kubernetes  1.38.0 (scripts/common/03-k8s-install.sh)")], f"{RULES}: found 83 version claims, expected exactly 84")
 
+    # count-only: every readable claim still agrees with the pins, only the exact count is off -> no re-measure advice
+    count_only = dict(files)
+    count_only[DOC] = count_only[DOC].replace("Kubeadm 1.38.0 runs etcd (", "Kubeadm  1.38.0 runs etcd (", 1)
+    errs, _ = evaluate(count_only)
+    line = summary(errs)
+    if len(errs) != 1 or "CLAIM_SOURCES in scripts/test/lib/check-accept-reason-pins.py" not in errs[0] or "re-measure" in line:
+        raise AssertionError(f"count-only mismatch must yield one self-locating count error and no RETEST text: {errs} / {line}")
+    drifted = dict(files)
+    drifted[VAGRANT] = drifted[VAGRANT].replace('K8S_PATCH_VERSION = "1.38.0"', 'K8S_PATCH_VERSION = "1.38.1"', 1)
+    if "re-measure" not in summary(evaluate(drifted)[0]):
+        raise AssertionError("version drift must keep the RETEST text")
+
     for label, mutated, expect in cases:
         found, _ = evaluate(mutated)
         if not any(expect in e for e in found):
             raise AssertionError(f"mutation survived or wrong reason: {label} (expected {expect!r}, got {found})")
-    print(f"PASS --mutation-verify rejected all {len(cases)} R498 mutations with the expected reason")
+
+    # coredns:coredns (user:group) is not a claim: appended to a scoped line it changes nothing
+    ugid = dict(files)
+    ugid[DOC] = ugid[DOC].replace("`coredns:v1.15.0`", "`coredns:v1.15.0` (owner coredns:coredns)", 1)
+    found, _ = evaluate(ugid)
+    if found:
+        raise AssertionError(f"`coredns:coredns` must not count as a claim: {found}")
+    total = len(cases) + 2
+    print(f"PASS --mutation-verify rejected all {len(cases)} R498 mutations with the expected reason, plus the count-only message and the coredns:coredns non-claim ({total} cases)")
 
 
 def main():
@@ -268,7 +299,7 @@ def main():
         for err in errors:
             print(f"FAIL {err}", file=sys.stderr)
         if errors:
-            print(f"FAIL {len(errors)} accept-reason pin problem(s). {RETEST}", file=sys.stderr)
+            print(summary(errors), file=sys.stderr)
             return 1
         print(f"PASS accept-reason version claims agree with the kubeadm pins ({counts[I18N]} i18n ko+en, {counts[RULES]} rule owners, {counts[DOC]} compliance-hardening.md claims)")
         if args.mutation_verify:

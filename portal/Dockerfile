@@ -7,37 +7,22 @@ ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
 
-# digest pin (portal#23): oven/bun:1.3.13-alpine, digest resolved 2026-09-18 via
-#   registry-1.docker.io/v2/oven/bun/manifests/1.3.13-alpine
-# Bun binary을 별도 stage에서 가져옴 (curl 설치보다 훨씬 빠름)
-FROM oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349 AS bun-source
-
-# 의존성 설치: bun.lock 있으면 bun 사용 (3-5x ↑), 없으면 pnpm fallback
+# Dependencies: pnpm only. pnpm 10 blocks dependency install scripts by default and
+# pnpm-workspace.yaml pins that with an empty onlyBuiltDependencies, so the install runs
+# no third-party lifecycle scripts. The lockfile is frozen: a drifted lockfile fails the build.
 FROM base AS deps
 WORKDIR /app
-COPY --from=bun-source /usr/local/bin/bun /usr/local/bin/bun
-COPY package.json bun.lock* pnpm-lock.yaml* ./
-# --ignore-scripts on the bun path is not optional. pnpm 10 blocks dependency install
-# scripts by default and pnpm-workspace.yaml pins that with an empty
-# onlyBuiltDependencies; bun does NOT, so the two branches would apply different trust
-# policies to the same dependency graph. There is no bun.lock in the repo today, which
-# makes this the dangerous kind of gap: nothing exercises the branch, so nothing would
-# notice when someone adds one.
-RUN if [ -f bun.lock ]; then \
-      echo "==> bun install" && bun install --frozen-lockfile --ignore-scripts; \
-    else \
-      echo "==> pnpm install (fallback)" && pnpm install --frozen-lockfile; \
-    fi
+COPY package.json pnpm-lock.yaml* ./
+RUN pnpm install --frozen-lockfile
 
 FROM base AS builder
 WORKDIR /app
-COPY --from=bun-source /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ARG GIT_SHA=dev
 ENV GIT_SHA=${GIT_SHA}
-RUN if [ -f bun.lock ]; then bun run build; else pnpm build; fi
+RUN pnpm build
 
 FROM base AS runner
 WORKDIR /app

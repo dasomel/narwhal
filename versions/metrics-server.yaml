@@ -8,8 +8,9 @@ doc:
   order: 20
   rows:
     - label: metrics-server
-      version: "{version} (chart 3.14.0)"
+      version: "{version} (`components.yaml`)"
       description: >-
-        Resource metrics (chart 3.14.0 carries app 0.9.0; no chart ships 0.9.1 yet; the install uses
-        the v0.9.1 manifest, so the chart version has no effect)
+        Resource metrics (installed from the checksum-pinned upstream `components.yaml`, rewritten
+        into `platform-system` by `04-addons.sh`; no metrics-server Helm chart is installed, the
+        `kubernetes-dashboard` sub-chart copy is disabled)
 sinks: []

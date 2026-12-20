@@ -2,7 +2,7 @@
 
 English | [한국어](platform-bom-design-ko.md)
 
-Status: design proposal (docs only). Nothing here is implemented; no schema, script or generated file changes with this document. The owner decisions of 2026-12-18 (section 9, Decision 1 to Decision 8) are fixed inputs and are referenced by number.
+Status: design proposal (docs only). Only P2-1 (#1092) is implemented; the schema v2, the BOM generator and the release script are not, and no schema, script or generated file changes with this document. The owner decisions of 2026-12-18 (section 9, Decision 1 to Decision 8) are fixed inputs and are referenced by number.
 
 Goal: pin the whole platform version set per release as YAML, with per-component compatibility and security-fix facts, and generate the compatibility matrix from it.
 
@@ -12,8 +12,8 @@ Versions and compatibility facts live in five hand-maintained places, plus a six
 
 | Source | What it holds | Gap |
 |---|---|---|
-| [`VERSIONS.md`](../../VERSIONS.md) | about 63 component rows (pins, chart versions, digests) | prose table, edited by hand; generation is built on a branch but not on main (P2-1) |
-| `versions/*.yaml` ([version-manifest.md](version-manifest.md)) | authoritative value plus `sinks` | 7 of about 63 components on main (`helm`, `cilium-cli`, `hubble-cli`, `csi-driver-nfs`, `valkey`, `kubernetes`, `platform`); P0 only reads, nothing is generated |
+| [`VERSIONS.md`](../../VERSIONS.md) | about 63 component rows (pins, chart versions, digests) | generated from `versions/*.yaml` since P2-1 (#1092, merged 2026-12-19); the 57 imported manifests have `sinks: []`, so they are not authoritative until promoted |
+| `versions/*.yaml` ([version-manifest.md](version-manifest.md)) | authoritative value plus `sinks` | 64 manifests on main: 7 authoritative with sinks (`helm`, `cilium-cli`, `hubble-cli`, `csi-driver-nfs`, `valkey`, `kubernetes`, `platform`) and 57 imported with `sinks: []`; the `VERSIONS.md` tables are generated from them (P2-1) |
 | [`compatibility-matrix.json`](compatibility-matrix.json) | `supportedRows` (3 components per Kubernetes minor: cilium, csi-driver-nfs, istio), `pinned`, `releaseDates`, `coolingExceptions`, `supportPolicy` | read by `scripts/ops/upgrade-k8s.sh`; covers 3 components only |
 | [`compatibility-matrix.md`](compatibility-matrix.md) and [`-ko.md`](compatibility-matrix-ko.md) | 84 hand-written table rows with upstream support and Narwhal status | free text; two languages kept in sync by hand; observations have no machine-readable home |
 | `scripts/airgap/images.txt`, `image-digests.tsv`, Argo CD templates | image refs and digests | a third and fourth copy of the same pins, checked only by per-file checks |
@@ -114,7 +114,7 @@ Field rules:
 | `security.decision[]` | One entry per advisory, keyed by `advisory` (an `id` in `security.advisories`). `advisory`, `action` (`pin`, `bump` or `accept`), `reason`, `decidedOn`, `approvedBy` required; `expires` (ISO date) is required for `pin` and `accept` (default `decidedOn` + 90 days) and an expired entry counts as no decision. A decision covers only the advisory it names, so an old entry never unblocks a later advisory. Never written by a script. |
 | `notes[]` | `date` and `text`; appended in order to the generated row. Korean text goes in `text_ko` (optional). |
 
-Only components in `upgrade-waves.json` `components` (21) get `compat` data first (section 6, P2-4). P2-4 migrates ALL manifests to v2 in one PR: 64 manifests in total (7 on main + 57 added by P2-1, once it is merged). Components without compat data carry `compat: {declared: none}` explicitly and stay in `NOT_YET_MODELLED` until they are modelled. After that PR the checker rejects v1.
+Only components in `upgrade-waves.json` `components` (21) get `compat` data first (section 6, P2-4). P2-4 migrates ALL manifests to v2 in one PR: 64 manifests in total (7 on main before P2-1 + 57 added by P2-1, merged as #1092). Components without compat data carry `compat: {declared: none}` explicitly and stay in `NOT_YET_MODELLED` until they are modelled. After that PR the checker rejects v1.
 
 ### 3.2 Platform release BOM
 
@@ -175,7 +175,7 @@ Everything below is generated from `versions/*.yaml` (head) or `releases/*.yaml`
 
 | Output | Generated from | Consumer | Gate |
 |---|---|---|---|
-| `VERSIONS.md` tables | `versions/*.yaml` | humans, `check-version-consistency.sh` | R489 gen check (P2-1, pending PR); R497 coverage check (on main) |
+| `VERSIONS.md` tables | `versions/*.yaml` | humans, `check-version-consistency.sh` | R489 gen check (P2-1, on main); R497 coverage check (on main) |
 | `compatibility-matrix.md` and `-ko.md` | `compat`, `notes`, `security` of each component | humans | gen check, same style as R489 (P2-4) |
 | `compatibility-matrix.json` | `compat.requires`/`declared` ranges, `platform.yaml` | `scripts/ops/upgrade-k8s.sh` | gen check plus the existing matrix and pin checks |
 | `scripts/airgap/images.txt`, `image-digests.tsv` | `images[]` of every manifest | air-gap bundle scripts | gen check (P2-3); byte-sorted body since P2-0b |
@@ -189,7 +189,7 @@ Checks that keep the data honest:
 | Check | State | Role |
 |---|---|---|
 | R488 | on main | each manifest `sinks` still carry the authoritative value; no leftover old pin ([version-manifest.md](version-manifest.md)) |
-| R489 | pending PR (P2-1 branch) | VERSIONS.md regions equal the generator output; `manifest.py resolve` regenerates after a merge conflict |
+| R489 | on main (P2-1, #1092) | VERSIONS.md regions equal the generator output; `manifest.py resolve` regenerates after a merge conflict |
 | R492 | planned in [version-manifest.md](version-manifest.md) | a further generator check named there; scope to be confirmed when it lands |
 | R496 | on main (PR #1088) | CNCF pin file consistency; to be switched from two hand-edited sources to the `conformance` block of `versions/kubernetes.yaml` (Decision 4, P2-5) |
 | R497 | on main (PR #1089) | every pinned version is stated in VERSIONS.md or sits in the reasoned allow-list |
@@ -228,9 +228,9 @@ Each phase is its own PR with the usual static checks and a trace; none contacts
 
 | Phase | What changes | How verified | Rollback |
 |---|---|---|---|
-| **P2-1** VERSIONS.md generation | `VERSIONS.md` rows imported as manifests and the file generated (**built on the P2-1 branch, no-op proven**; not yet on main) | no-op generation produces zero diff; R489 and its mutation check; full `make test` after a re-merge with main | revert the PR; `VERSIONS.md` is plain text again |
+| **P2-1** VERSIONS.md generation | `VERSIONS.md` rows imported as manifests and the file generated (**merged as #1092 on 2026-12-19, no-op proven**; the 57 imported manifests still have `sinks: []`, so they are not authoritative until promoted) | no-op generation produces zero diff; R489 and its mutation check; full `make test` after a re-merge with main | revert the PR; `VERSIONS.md` is plain text again |
 | **P2-3** images and digests | `images.txt` and `image-digests.tsv` generated from `images[]` | generated output byte-equals the current files; R114, R116 and R461 and the air-gap unit tests pass | revert; the files are committed, so the air-gap bundle is unaffected |
-| **P2-4** compat schema and matrix | schema v2 (`compat`, `security`, `notes`) for ALL manifests in one PR (64 manifests in total: 7 on main + 57 added by P2-1, once merged; `compat: {declared: none}` where there is no compat data; the checker rejects v1 afterwards, Decision 1); the matrix md, ko and json generated, starting with the Kubernetes minors x the 21 modelled components, pin tables as generated regions (4.1); the existing 84 rows are imported into `notes` and `compat.declared` | generated JSON byte-equals current for `upgrade-k8s.sh` inputs; the matrix status-table checks pass; mutation tests for `live-ok` without evidence | revert; matrix files are committed and `upgrade-k8s.sh` reads the same JSON |
+| **P2-4** compat schema and matrix | schema v2 (`compat`, `security`, `notes`) for ALL manifests in one PR (64 manifests in total: 7 on main before P2-1 + 57 added by P2-1, merged as #1092; `compat: {declared: none}` where there is no compat data; the checker rejects v1 afterwards, Decision 1); the matrix md, ko and json generated, starting with the Kubernetes minors x the 21 modelled components, pin tables as generated regions (4.1); the existing 84 rows are imported into `notes` and `compat.declared` | generated JSON byte-equals current for `upgrade-k8s.sh` inputs; the matrix status-table checks pass; mutation tests for `live-ok` without evidence | revert; matrix files are committed and `upgrade-k8s.sh` reads the same JSON |
 | **P2-5** BOM and audit | BOM generator run by the release script, which commits `releases/vX.Y.Z.yaml`, plus a release workflow status check that the file exists and equals a regeneration from the manifests at the tagged commit (Decision 3); the portal release (`portal/vX.Y.Z`, image digest of `ghcr.io/dasomel/narwhal-portal`) as a BOM component (Decision 2); the `conformance` block imported once from the current `pinned-versions.env` into `versions/kubernetes.yaml`, `pinned-versions.env` generated from that head block (a hand-edited file fails the generation check), the BOM copying the block at release time, and R496 checking against the manifest instead of two hand-edited sources (Decision 4); live cluster audit script (running images vs BOM, read-only); portal JSON generated from manifests; optional VEX output | BOM of the current release compared with `VERSIONS.md`; audit run on the local cluster reports drift as findings only; `gen-oss-versions.mjs --check` unchanged | revert generator PR; released BOM files stay as history; the portal keeps its committed JSON |
 
 P2-2 is not defined in this design. The audit script (P2-5) is the only step that needs a cluster, and only for read access.

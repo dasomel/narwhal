@@ -204,7 +204,7 @@ Measured on 2026-12-17 and 2026-12-21; each result belongs to the run named in i
   disk 60 GB):** `scripts/up.sh` from `origin/main` `fa07f168`; Phase 1 took 13 minutes, Phase 2
   completed on its first attempt, about 1 hour in total. Result: node v1.38.0 Ready, Cilium v1.20.5, Argo CD
   applications 62/62 Synced/Healthy, Portal `narwhal-portal:1.2.0` (digest `sha256:9999bd23...`) ready with
-  `/api/health/ready` 200, `verify-cluster.sh` 133 PASS / 0 FAIL / 3 WARN (after the Trivy step below),
+  `/api/health/ready` 200, `verify-cluster.sh` 133 PASS / 0 FAIL / 3 WARN (after the Trivy step below; the WARNs are the known kubelet hardening gap (CIS 4.2.6/4.2.12/4.2.13), the VIP API endpoint not answering on a single node (the check falls back to the node-local address) and the OpenBao snapshot recipient),
   `test-sso.sh` 144 PASS / 0 FAIL, `verify-backup.sh` 16 PASS / 1 FAIL / 4 WARN. The one FAIL is the
   OpenBao snapshot recipient, which is activated per cluster (`docs/runbooks/openbao-snapshot-backup.md`).
 - **Trivy DB on a fresh install:** `trivy-server` stays in CrashLoopBackOff and `verify-cluster.sh`

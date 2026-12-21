@@ -205,7 +205,7 @@ Kubernetes 1.38.0이 기본 설치 버전이 되었다(2026-12-17에 `scripts/op
   60 GB):** `origin/main` `fa07f168`에서 `scripts/up.sh` 실행. Phase 1은 13분, Phase 2는 첫 시도에
   완료, 전체 약 1시간. 결과: 노드 v1.38.0 Ready, Cilium v1.20.5, Argo CD 애플리케이션 62/62
   Synced/Healthy, Portal `narwhal-portal:1.2.0`(digest `sha256:9999bd23...`)이 준비되어
-  `/api/health/ready` 200, `verify-cluster.sh` 133 PASS / 0 FAIL / 3 WARN(아래 Trivy 절차 이후),
+  `/api/health/ready` 200, `verify-cluster.sh` 133 PASS / 0 FAIL / 3 WARN(아래 Trivy 절차 이후; WARN은 알려진 kubelet 하드닝 격차(CIS 4.2.6/4.2.12/4.2.13), 단일 노드에서 VIP API 엔드포인트가 응답하지 않아 노드 로컬 주소로 대체한 것, OpenBao 스냅샷 수신자입니다),
   `test-sso.sh` 144 PASS / 0 FAIL, `verify-backup.sh` 16 PASS / 1 FAIL / 4 WARN. FAIL 1건은 클러스터마다
   활성화하는 OpenBao 스냅샷 수신자 키이다(`docs/runbooks/openbao-snapshot-backup.md`).
 - **신규 설치의 Trivy DB:** Trivy DB를 Harbor로 복사하기 전까지 `trivy-server`는 CrashLoopBackOff

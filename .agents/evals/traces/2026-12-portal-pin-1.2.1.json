@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.2.1",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.2.1",
+  "changeContext": {
+    "paths": [
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "gitops/README.md",
+      "gitops/README-ko.md",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "versions/idp-portal.yaml",
+      "VERSIONS.md",
+      "SECURITY.md",
+      "docs/common/compatibility-matrix.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "portal/src/data/oss-versions.generated.json",
+      ".agents/evals/traces/2026-12-portal-pin-1.2.1.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: every functional place the 1.2.0 pin commit touched now moves 1.2.0 -> 1.2.1; no portal application code changes. Root CHANGELOG.md/-ko.md are deliberately untouched (their 1.2.0 mentions describe the already-released platform release notes, and the 1.2.0 pin commit did not edit them); history (lessons-log, traces, portal CHANGELOG) is unchanged; portal/src/lib/kisa-live-controls.test.ts image strings follow the pin because the R210 single-pin check scans them."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The GitOps chart still pinned 1.2.0 after portal 1.2.1 was released (tag portal/v1.2.1 on commit afc7964e3886a9dd97a068a830dfae5c0ff32061; publish workflow run 50815684038 concluded success).",
+      "evidence": [
+        "test:git grep -n narwhal-portal:1.2.0 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> line 489 matched before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Replaced the pin in the chart, versions/idp-portal.yaml (status imported, sinks [] unchanged), the generated VERSIONS.md row and oss-versions.generated.json (make versions), SECURITY.md, gitops READMEs, compatibility matrices, airgap images.txt, image-digests.tsv (OCI index digest sha256:5ee52349...9a11, linux/amd64 + linux/arm64 + attestations; timestamp column = publish run completion time 2026-12-21T14:00:25Z), and the R388 scan-coverage list. The live rollout is NOT part of this change."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Targeted static checks on the worker host; full make test deferred to the orchestrator; nothing applied to a cluster and nothing pushed.",
+      "summary": "Targeted static checks on the worker host (results recorded in the worker report); full make test deferred to the orchestrator; nothing applied to a cluster and nothing pushed.",
+      "evidence": [
+        "test:image ghcr.io/dasomel/narwhal-portal:1.2.1 index digest sha256:5ee52349f7176a06aa6315e50baa1b1babc614e8d62a36cf866ec01fffe49a11 (orchestrator-measured, 2026-12-21)",
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub on the digest -> rc=0 (orchestrator-measured, 2026-12-21)",
+        "test:gh run view 50815684038 -> conclusion success, updatedAt 2026-12-21T14:00:25Z (worker, 2026-12-21)",
+        "test:make versions regenerated VERSIONS.md and oss-versions.generated.json; python3 scripts/versions/manifest.py check run by the worker"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The 1.2.1 portal pin is prepared in a local commit and is consistent across manifests, docs, generated data and air-gap lists. It is not pushed and full make test has not been run by this worker. NOT verified: rollout of 1.2.1 to the local cluster (bastion mirror sync, Gitea push, ArgoCD sync, in-cluster image verification) and the runtime behavior of the OpenTelemetry dependency bump in 1.2.1 (deployment sets OTEL_ENABLED=\"false\" per portal/CHANGELOG.md; that changelog also records that OTEL_ENABLED=true fails on @opentelemetry/api 1.9.1, same as 1.2.0, so tracing is not exercised and not verified here)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (pin commit prepared; full make test, live rollout and OpenTelemetry runtime behavior pending)."
+    }
+  ]
+}

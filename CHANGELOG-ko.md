@@ -9,6 +9,8 @@
 
 ## [Unreleased]
 
+- **베이스 box 핀이 kube-ready-box 0.3.9로 올라갑니다.** `dasomel/ubuntu-26.04-xfs`가 0.3.1에서 0.3.9로 올라가며(커널 7.0.0-42 -> 7.0.0-48, 릴리스 증거는 스캔 PASS, 수정 가능한 항목 없음), 같은 GitHub Pages 카탈로그로 받아 옵니다(D-BOX-CATALOG). 0.3.9에서의 클린 설치 검증은 아직 진행 전입니다.
+
 ## [1.6.0] - 2026-12-21
 
 Kubernetes 1.38.0이 기본 설치 버전이 되었다(2026-12-17에 `scripts/ops/upgrade-k8s.sh`로 1.36.8 ->

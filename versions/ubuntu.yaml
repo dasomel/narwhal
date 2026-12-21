@@ -10,7 +10,7 @@ doc:
     - label: Ubuntu
       version: "{version} LTS"
       description: >-
-        Base OS (dasomel/ubuntu-26.04-xfs v0.3.1, Resolute, kernel 7.0.0-42; vmware_desktop arm64
+        Base OS (dasomel/ubuntu-26.04-xfs v0.3.9, Resolute, kernel 7.0.0-48; vmware_desktop arm64
         from the kube-ready-box GitHub Pages catalog). Supported node OS: Ubuntu 24.04 and 26.04
         only (`scripts/common/lib.sh` `require_supported_os`, D-959-OS-GUARD); any other OS fails
         before the apt-based node scripts (Vagrant) or the Kakao scripts (ssh preflight,

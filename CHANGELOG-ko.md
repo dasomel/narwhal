@@ -9,12 +9,22 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-21
+
+Kubernetes 1.38.0이 기본 설치 버전이 되었다(2026-12-17에 `scripts/ops/upgrade-k8s.sh`로 1.36.8 ->
+1.37.4 -> 1.38.0 두 단계 실제 업그레이드). v1.5.0 이후 30개가 넘는 OSS 구성요소를 올렸다. 버전 매니페스트,
+생성되는 `VERSIONS.md` 표, 고정 가드 R488, R489, R496-R499가 고정 값의 일관성을 지키고, 보안 1차 묶음이
+이미지 취약점을 수정하며, Portal 1.2.0(2026-12-20 출시, digest `sha256:9999bd236e77...cf3f`)을 고정한다.
+검증 결과와 알려진 한계는 끝부분에 있다.
+
+### 변경
+
 - **버전 매니페스트, 생성되는 VERSIONS.md 표, 핀 가드 (R488, R489, R497, R498, R499; #1067, #1089, #1092, #1095, #1100):** `versions/*.yaml`(스키마 `narwhal.versions/v1`, 매니페스트 64개)이 컴포넌트별 버전과 그 버전을 가져야 하는 sink(경로와 정규식)를 담고, `scripts/versions/manifest.py`(`check`, `sinks`, `gen`, `import`)와 `make versions`가 `VERSIONS.md`의 표시된 표 영역 17개와 포털 `oss-versions.generated.json`을 매니페스트에서 재생성한다. R488은 매니페스트와 sink를 검증하고(변이 31건, `check-version-consistency.sh`가 놓친 단일 소비처의 잘못된 핀을 잡는다), R489는 생성 영역이 새로 생성한 결과와 같을 것을 요구하며(마커 밖 편집은 허용), R497은 `images.txt`, Argo CD `targetRevision`, 벤더링 차트, `binary-checksums.tsv`, 기본 마이너의 kubeadm 이미지, `<NAME>_VERSION` 스크립트 기본값에서 발견되는 모든 핀이 이를 명시한 `VERSIONS.md` 행에 나타나도록 요구하고(컨트롤 플레인 이미지, Kubernetes 지원 기간, 차트 기본/보조 이미지 섹션 추가), R498은 Compliance 허용 사유의 버전 주장을 kubeadm 핀에 묶고, R499는 떠다니는 Argo CD `targetRevision`(`*`, 범위, `HEAD`, `latest`, 브랜치 이름)과 고정되지 않은 `helm`/`kubectl apply -f` 설치 소스를 실패시킨다. 설계와 소유자 결정은 `docs/common/platform-bom-design.md`, `docs/common/version-manifest.md`에 있다. 릴리스 BOM 생성은 이 변경에 포함되지 않는다.
 - **CNCF conformance 입력 고정과 제출물 조립기 추가 (R496, #453; #1088):** `scripts/test/conformance/pinned-versions.env`가 Kubernetes v1.38.0, Sonobuoy v0.57.6(플랫폼별 SHA256), `registry.k8s.io/conformance:v1.38.0` 이미지(digest), conformance 테스트 467개를 고정하고, R496은 Kubernetes 기본값 변경이 핀을 두고 가는 것을 실패시킨다. `run-conformance.sh run`은 제출용 실행(서버가 정확히 고정된 버전을 보고하고 Kyverno가 없을 때만 실행), `rehearse`는 e2e 전용 전체 실행, `dry-run`은 선택된 conformance 테스트를 실행하지 않고 목록만 만들며(`E2E_DRYRUN=true`), `submission --tarball <file>`은 로컬 제출 디렉터리를 조립해 검증한다. 정적 작업만 수행했다: conformance 실행도, cncf/k8s-conformance 제출도 하지 않았다.
 - **보안 1차 정비와 이미지 digest 드리프트 (#1091, #1073, #1079):** skopeo는 변경 불가 태그 `quay.io/skopeo/stable:v1.25.1-immutable`을 digest로 고정하고(가변 `v1.25.1`이 다시 push되어 기존 digest가 MANIFEST_UNKNOWN을 반환), 동결된 `manifest-pin`(R461, R322)이라 upstream 재push는 주간 Image Digest Drift 게이트를 실패시키지 않고 경고만 낸다. `alpine/git` v2.54.0 -> v2.56.1(포털 빌드 보조), `alpine/k8s` 1.31.4 -> 1.37.4(ghost-pod-reaper, Velero 차트 kubectl 이미지, `08-4-storage.sh`, CIS 기록기), 포털 pnpm overrides(`cross-spawn`, `ws`), 고아 `seaweedfs:4.40` 이미지 제거와 `curlimages/curl` 8.24.0 상향이 포함되고, upstream 수정이 없는 항목은 `docs/common/security-review-2026-12-18.md`에 기록했다. 2026-12-14 digest 드리프트(keycloak 26.8.2, keycloak-operator 26.8.2, skopeo, `image-digests.tsv` 헤더)도 해소했다(#1073).
 - **v1.5.0 이후 OSS 업그레이드 묶음 (#1021, #1022, #1025, #1026, #1031-#1033, #1036, #1038, #1041, #1042, #1044-#1046, #1049, #1050, #1063-#1065, #1081-#1086):** Kubernetes v1.35.7 -> v1.38.0과 Kyverno -> v1.20.0은 별도 항목이다. Cilium v1.19.4 -> v1.20.5(Hubble v1.20.5, CLI v0.20.3), Istio v1.30.1 -> v1.32.1, cert-manager v1.20.2 -> v1.21.3, Gateway API CRD v1.5.1 -> v1.6.3, MetalLB v0.16.1 -> v0.16.2, kube-vip v1.1.2 -> v1.3.2, csi-driver-nfs 4.13.2 -> 4.13.6, APISIX 3.15.0 -> 3.21.0(차트 3.1.0, Narwhal CA 신뢰로 openid-connect `ssl_verify` 상한 해제), APISIX Ingress Controller 1.8.0 -> 1.8.4, APISIX etcd 3.5.31 -> 3.5.37, Argo CD v3.4.4 -> v3.6.7, Keycloak과 Operator 26.5.7 -> 26.8.3(CR `v2beta1`로 이전), OpenBao v2.5.4 -> v2.7.3, CloudNative-PG v1.29.1 -> v1.31.0과 PostgreSQL 18.3 -> 18.7, Harbor v2.15.1 -> v2.16.0(공식 멀티 아키텍처 이미지), Gitea v1.26.2 -> v28.4.0(upstream 버전 체계 변경), Velero v1.18.1 -> v1.19.0(AWS 플러그인 v1.15.0, velero-ui v0.12.0), SeaweedFS v4.34 -> v4.58, Valkey 8 -> 9.2.2(포털 캐시, argocd-redis, OpenBao 스냅샷 Job), kube-prometheus-stack 차트 86.2.3 -> 96.4.0(Grafana 12 -> 13), Loki v3.7.3 -> v3.7.11(차트 22.2.0), Tempo v2.9.0 -> v3.1.2(vParquet2 고정 해제), Grafana Alloy v1.17.0 -> v1.23.0(alloy-operator 0.11.0), trivy-operator 0.37.0과 Trivy 0.77.0, kube-bench v0.17.0, Falco v0.45.2, Chaos Mesh v2.8.10, nfs-quota-agent v0.6.0, metrics-server v0.9.1, Helm v4.3.3, yq v4.55.1이 포함된다. 정확한 핀과 컴포넌트별 비고는 `VERSIONS.md`에 있다.
 - **업그레이드 중 발견한 수정 (#1030, #1047, #1048, #1052, #1053, #1057, #1059, #1060, #1061, #1068):** `reconcile-cilium-hardening.sh --apply`는 운영자의 preflight 확인과 `upgradeCompatibility` 없이는 Cilium 마이너 업그레이드를 거부한다(D-1023-MINOR-GUARD). 노드 `yq`를 v4.54.3(현재 v4.55.1)으로 올려 csi-nfs post-renderer가 파싱되게 했고, `03-k8s-install.sh`는 오래된 1.35 폴백 대신 `K8S_PATCH_VERSION`에서 apt 저장소 마이너를 도출한다. Velero 1.19에는 nodes `get, list`와 DataUploadResult 정리를 위한 네임스페이스 한정 `configmaps` `deletecollection` Role이 추가되고(D-VELERO-RBAC-119) Velero CRD에는 `Prune=false,Delete=false`가 붙는다. SeaweedFS는 `s3.lancePort: 0`으로 새 S3 Lance 리스너를 꺼 둔다(D-SWFS-LANCE-OFF). 사용하지 않는 frr-k8s·frr 이미지는 airgap 목록과 라이선스 표에서 제거했고, `upgrade-k8s.sh`는 미완료 실행을 stale로 판정하기 전에 접근 불가 노드를 센다. Compliance 허용 사유, 허용 규칙 owner, 기대 시스템 이미지는 더 이상 1.35 시절 kubeadm 값을 인용하지 않으며, Tempo 검사는 Go에서 유효한 `GOMEMLIMIT` 파서를 쓴다. R226과 R235는 웹훅 템플릿을 저장소 상대 경로로 분류하고(#1029, #1037), 라이브 `verify-cluster.sh`의 kcadm은 읽기 전용 루트 파일시스템을 위해 `/tmp` 아래 실행별 `--config`를 쓴다(#1020).
-- **기본 설치를 Kubernetes v1.38.0으로 변경, 업그레이드 경로는 2026-12-17 실제 검증, 신규 설치는 정적 검증만 (`K8S_VERSION` 1.38, `K8S_PATCH_VERSION` 1.38.0; 2026-12-17 소유자 결정):** 로컬 single-node `vagrant-narwhal` 클러스터는 2026-12-17에 `scripts/ops/upgrade-k8s.sh` 두 번(v1.36.8 -> v1.37.4 -> v1.38.0, etcd 3.6.8 -> 3.7.0 -> 3.7.3, 먼저 etcd 스냅샷; 두 단계 모두 PASS)으로 실제 업그레이드되어 현재 v1.38.0이다. 절차는 `docs/common/k8s-upgrade.md`에 있다. 1.38 신규 설치, conformance 실행, HA/airgap, kube-bench는 수행하지 않았다. Vagrantfile, `02-init-cluster.sh`, `03-k8s-install.sh`, `versions/*.yaml`, `VERSIONS.md`, README 쌍, airgap 목록·digest 표·kubeadm 이미지 표(1.37·1.38 행), 생성된 포털 데이터가 1.38.0으로 바뀌고, 호환성 매트릭스에 선언형 1.37·1.38 행이 추가된다(Cilium 1.20.5는 1.37/1.38에서 upstream 미검증, cert-manager는 1.36까지만 명시, Istio 1.32.1은 waypoint Gateway 컨트롤러 이슈 istio/istio#61940가 열려 있음). 업그레이드 게이트는 매트릭스의 정확한 버전별 `releaseDates`·`coolingExceptions`를 읽는다: v1.38.0만 기록된 소유자 예외(D-K8SUP-COOLING-OWNER)로 7일 쿨링을 통과하고 다른 최신 버전은 계속 fail-closed이다.
+- **기본 설치를 Kubernetes v1.38.0으로 변경, 업그레이드 경로는 2026-12-17 실제 검증, 신규 설치는 2026-12-21 리허설, 검증 절 참조 (`K8S_VERSION` 1.38, `K8S_PATCH_VERSION` 1.38.0; 2026-12-17 소유자 결정):** 로컬 single-node `vagrant-narwhal` 클러스터는 2026-12-17에 `scripts/ops/upgrade-k8s.sh` 두 번(v1.36.8 -> v1.37.4 -> v1.38.0, etcd 3.6.8 -> 3.7.0 -> 3.7.3, 먼저 etcd 스냅샷; 두 단계 모두 PASS)으로 실제 업그레이드되어 현재 v1.38.0이다. 절차는 `docs/common/k8s-upgrade.md`에 있다. conformance 실행, HA, airgap, kube-bench는 수행하지 않았다. 신규 설치 결과는 검증 절에 있다. Vagrantfile, `02-init-cluster.sh`, `03-k8s-install.sh`, `versions/*.yaml`, `VERSIONS.md`, README 쌍, airgap 목록·digest 표·kubeadm 이미지 표(1.37·1.38 행), 생성된 포털 데이터가 1.38.0으로 바뀌고, 호환성 매트릭스에 선언형 1.37·1.38 행이 추가된다(Cilium 1.20.5는 1.37/1.38에서 upstream 미검증, cert-manager는 1.36까지만 명시, Istio 1.32.1은 waypoint Gateway 컨트롤러 이슈 istio/istio#61940가 열려 있음). 업그레이드 게이트는 매트릭스의 정확한 버전별 `releaseDates`·`coolingExceptions`를 읽는다: v1.38.0만 기록된 소유자 예외(D-K8SUP-COOLING-OWNER)로 7일 쿨링을 통과하고 다른 최신 버전은 계속 fail-closed이다.
 - **로컬 클러스터를 Kubernetes v1.36.8로 실제 업그레이드하고 `upgrade-k8s.sh`를 수정함 (#1051; 위 항목의 1.38.0이 이후 기본값):** `vagrant-narwhal`을 `scripts/ops/upgrade-k8s.sh`로 v1.35.7에서 업그레이드했다(etcd 체크포인트, `kubeadm upgrade apply`, post gate, Argo CD 앱 62/62 `Synced`/`Healthy`, `test-sso.sh` 143 PASS / 0 FAIL). airgap 목록과 digest 표는 v1.36.8 `kube-*` 이미지와 `pause:3.10.2`, `etcd:3.6.8-0`, `coredns:v1.14.2`를 담고, 호환성 매트릭스는 `kubernetes` 1.36.8을 고정한다. 실제 실행에서 업그레이드 스크립트도 고쳤다: 체크포인트 디렉터리가 어느 노드에도 없는 상태 항목은 stale로 보고하고(여전히 fail-closed), `post_verify_cluster`는 측정한 토폴로지(컨트롤 플레인 1대·노드 1대이면 `single`)를 `verify-cluster.sh`에 전달하며, `post_apiserver_mirror_pods`는 static Pod 재시작 직후 제한된 시간 동안 재조회한다(R471/R471b).
 - **Kyverno 1.19.2 -> 1.20.0 업그레이드 (차트 3.9.2 -> 3.10.0):** 아래 CEL 정책 전환으로 가능해진 2단계 중 두 번째. 1.20은 legacy `kyverno.io` 정책 kind를 더 이상 실행하지 않고, 생성·수정을 거부하며(조회·삭제는 가능, CRD는 유지), 차트가 `pre-install,pre-upgrade` hook Job(`kyverno-check-legacy-policies`, `kyverno-cli check-legacy-policies`)을 추가해 `ClusterPolicy`/`Policy`/`CleanupPolicy`/`ClusterCleanupPolicy`/`kyverno.io` `PolicyException`이 하나라도 있으면 sync를 실패시킨다. 따라서 라이브 ClusterPolicy를 먼저 없애야 한다(우회값 `upgrade.acknowledgeLegacyPoliciesNotEnforced`는 의도적으로 설정하지 않음). `kyverno.io/ClusterPolicy`는 `AppProject/platform` 화이트리스트(14개 kind)와 Argo CD `ClusterPolicy` ignoreDifferences 커스터마이징에서 빠진다. 이미지는 digest 고정 멀티 아키텍처(amd64, arm64, arm, s390x)이며 업스트림 테스트 대상 Kubernetes는 v1.34-v1.37이다([Kyverno releases](https://kyverno.io/docs/installation/releases/)).
 - **Kyverno 1.20이 ClusterPolicy 실행을 중단하기 전에 정책을 policies.kyverno.io CEL 타입으로 전환 (R480, D-KYV-CEL):** Kyverno 1.20은 `kyverno.io`의 ClusterPolicy·Policy·CleanupPolicy·PolicyException을 더 이상 평가하지 않고, 이들이 남아 있으면 차트 설치도 거부한다. 라이브 ClusterPolicy 11개(와 배포되지 않는 `narwhal-portal-job-restrictions`)를 같은 이름·Enforce(`Deny`)/Audit 모드·background 플래그·네임스페이스 범위의 `ValidatingPolicy` 11(미배포 포함 12), `MutatingPolicy` 2, `ImageValidatingPolicy` 1로 바꿨다. ephemeralContainers를 보는 Enforce 정책 3개는 `pods/ephemeralcontainers`용 `<이름>-ephemeral` 동반 정책을 두어 본 정책이 파드 컨트롤러 autogen을 유지한다. `scripts/test/fixtures/kyverno/`에 Kyverno CLI 픽스처(허용/거부 파드·컨트롤러, seccomp·headlamp 변형, Node를 모킹한 node guard, portal 서비스 계정, 서명된 실제 portal 이미지를 검증하는 선택형 레지스트리 테스트)를 두고 `check-kyverno-cel-policies.py`가 CLI(>= 1.19)로 실행하며 정적 가드와 변형 23건을 확인한다. 정책 Application은 `ignoreDifferences`가 필요 없고(CEL 타입은 webhook 기본값이 없음), AppProject 화이트리스트와 portal ClusterRole에 새 kind가 추가되며, portal은 CEL 정책·`Kyverno*Policy` 리포트 source·`policies.kyverno.io` PolicyException을 기존 것과 함께 읽는다. 알려진 차이는 `docs/common/lessons-log.md`에 정리했다.
@@ -181,6 +191,48 @@
 - **Kyverno 서명 Audit 대상을 서명 경로가 있는 포털 저장소로 한정함(#683).** `devtools`를 포함하고 미서명 타사·Narwhal 이미지는 제외하며 digest 변환 없이 태그를 허용한다. CycloneDX 검사는 유지한다. 라이브 확인: 타사 이미지 위반은 멈췄고, Kyverno는 포털 서명을 찾지 못한다고 보고한다. Cosign v3가 서명을 OCI referrer로 저장하는데 Kyverno 1.18.1이 이를 검증하지 못했다(#684, 레거시 형식 Cosign 서명과 CycloneDX 증명 게시(#745, #746, #749) 후 2026-11-19 종료). Audit 전용이다.
 
 - **포털을 `narwhal-portal:1.2.0`으로 고정함 (출시된 v1.5.0의 1.1.15에서 변경; 1.1.16부터 1.1.43까지는 중간 핀).** 1.1.16부터 1.2.0까지의 포털 변경 사항은 `portal/CHANGELOG.md`에 정리되어 있다. 이미지 `ghcr.io/dasomel/narwhal-portal:1.2.0`은 cosign으로 서명되어 있고(공개 키 `scripts/airgap/keys/cosign.pub`) linux/amd64와 linux/arm64를 포함한 이미지 인덱스로 게시되어 있다(digest `sha256:9999bd236e770f04cfc2e394b6ac63437303085c35feb3fad2673acb8149cf3f`, `crane digest`로 측정했고 저장소 키로 `cosign verify`가 rc=0을 반환했다, 모두 2026-12-21). 이 핀의 라이브 롤아웃은 주장하지 않는다.
+
+### 검증
+
+2026-12-17과 2026-12-21에 측정했다. 각 결과는 해당 항목에 적힌 실행에만 해당한다.
+
+- **실제 업그레이드 경로(2026-12-17, 오래 운영한 로컬 single-node 클러스터):**
+  `scripts/ops/upgrade-k8s.sh`로 v1.36.8에서 v1.37.4를 거쳐 v1.38.0으로 올렸고, 먼저 백업했다(Velero
+  daily-full, CNPG 백업, etcd 스냅샷). 두 단계 모두 PASS. 최종 상태: 노드 v1.38.0, etcd 3.7.3-0,
+  CoreDNS v1.15.0, Argo CD 애플리케이션 62/62 Synced/Healthy, Certificate 6/6 Ready, `test-sso.sh`
+  0 FAIL 0 WARN.
+- **신규 설치 리허설(2026-12-21, 일회용 single-node VM, `NARWHAL_TOPOLOGY=single`, NFS 데이터 디스크
+  60 GB):** `origin/main` `fa07f168`에서 `scripts/up.sh` 실행. Phase 1은 13분, Phase 2는 첫 시도에
+  완료, 전체 약 1시간. 결과: 노드 v1.38.0 Ready, Cilium v1.20.5, Argo CD 애플리케이션 62/62
+  Synced/Healthy, Portal `narwhal-portal:1.2.0`(digest `sha256:9999bd23...`)이 준비되어
+  `/api/health/ready` 200, `verify-cluster.sh` 133 PASS / 0 FAIL / 3 WARN(아래 Trivy 절차 이후),
+  `test-sso.sh` 144 PASS / 0 FAIL, `verify-backup.sh` 16 PASS / 1 FAIL / 4 WARN. FAIL 1건은 클러스터마다
+  활성화하는 OpenBao 스냅샷 수신자 키이다(`docs/runbooks/openbao-snapshot-backup.md`).
+- **신규 설치의 Trivy DB:** Trivy DB를 Harbor로 복사하기 전까지 `trivy-server`는 CrashLoopBackOff
+  상태이고 `verify-cluster.sh`는 FAIL 2건을 낸다. `trivy-db-refresh` CronJob(`17 */6 * * *`)이 첫
+  실행에서 복사하며, 바로 하려면
+  `kubectl create job --from=cronjob/trivy-db-refresh <name> -n security-system`를 실행한다. 그 뒤
+  `trivy-server`를 재시작하면 점검이 통과했다. 이 수동 Job으로 불변 skopeo 이미지가 신규 설치에서
+  동작함도 확인했다.
+- **저장소 테스트:** #1102에 기록된 전체 `make test`는 머지 전 head `4ee4af65`에서 604 PASS, 0 FAIL이었다.
+  머지 커밋에서는 다시 실행하지 않았다.
+
+### 알려진 한계
+
+- **이 릴리즈에서 air-gap 설치는 검증하지 않았다:** air-gap 번들 빌드와 `AIRGAP=1` 설치 모두 실행하지
+  않았다. air-gap이 아닌 설치에도 차트, 바이너리, 매니페스트가 든 번들 디렉터리가 필요하다
+  (`scripts/airgap/check-bundle.sh`). 번들을 같은 위치에서 다시 만들면 이전 차트 `.tgz`가 정리되지
+  않고, `scripts/common/lib-charts.sh`의 `chart()`는 glob 순서의 첫 번째 일치 파일(보통 가장 오래된
+  버전)을 고른다. 설치 전에 오래된 버전을 지운다.
+- **HA(3+3) 토폴로지는 이번 릴리즈 주기에 실행하지 않았다:** 실제 클러스터와 리허설 모두 single-node였다.
+- **1.38 CNCF conformance는 실행하지 않았다:** 실행기와 고정 값은 있으나(#1088, R496) conformance 실행도
+  제출도 하지 않았다(위의 conformance 항목 참조).
+- **운영자 조치가 필요한 신규 설치 단계:** 검증 절의 Trivy DB 복사와 클러스터별 OpenBao 스냅샷 수신자
+  설정.
+- **이 릴리즈에서 실제 검증을 마치지 못한 항목**(#1101에서 이어받은 미해결 항목): Harbor, OpenBao,
+  Keycloak의 PV 소유자와 Trivy 결과(CIS 5.7.3 Lane E2), KSV125 레지스트리 신뢰 결정, APISIX 노드 파일
+  권한과 노드 파일 권한의 신규 설치 검증, 감사 로그 수집량·compactor 삭제·경보 발화, `OSS_UPDATES_UPSTREAM`의
+  실제 값, Istio·Keycloak·Cilium 항목의 Trivy 재스캔.
 
 ## [1.5.0] - 2026-11-14
 
@@ -1216,7 +1268,8 @@ Vagrant (arm64) 및 Kakao Cloud (amd64) 환경 모두에서 에어갭이 "이미
 - 토폴로지: 단일 노드 → 3m+3w (Master NoSchedule, Worker에서 플랫폼 앱 실행)
 - NFS StorageClass: 계층적 subDir + 최적화된 mountOptions
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/dasomel/narwhal/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/dasomel/narwhal/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/dasomel/narwhal/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/dasomel/narwhal/compare/v1.2.0...v1.3.0

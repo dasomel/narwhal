@@ -9,6 +9,8 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+- **Base box pin moves to kube-ready-box 0.3.9.** `dasomel/ubuntu-26.04-xfs` goes from 0.3.1 to 0.3.9 (kernel 7.0.0-42 -> 7.0.0-48; the release evidence reports scan PASS with no fixable findings), resolved through the same GitHub Pages catalog (D-BOX-CATALOG). The clean-install verification on 0.3.9 is pending.
+
 ## [1.6.0] - 2026-12-21
 
 Kubernetes 1.38.0 becomes the default install (live two-hop upgrade 1.36.8 -> 1.37.4 -> 1.38.0 on

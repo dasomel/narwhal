@@ -1009,31 +1009,31 @@ scripts/test/check-bootstrap-helm-drift.sh --release=apisix-ingress-controller
 ### 사본 만들기
 
 ```bash
-vagrant box list | grep ubuntu-26.04-xfs            # 캐시 확인: (vmware_desktop, 0.3.1, (arm64))
+vagrant box list | grep ubuntu-26.04-xfs            # 캐시 확인: (vmware_desktop, 0.3.9, (arm64))
 mkdir -p ~/box-backup && cd ~/box-backup            # 저장소 밖에서 실행 (cwd에 Vagrantfile이 있으면 package.name이 출력명을 바꿀 수 있음)
-vagrant box repackage dasomel/ubuntu-26.04-xfs vmware_desktop 0.3.1   # ./package.box 생성
+vagrant box repackage dasomel/ubuntu-26.04-xfs vmware_desktop 0.3.9   # ./package.box 생성
 shasum -a 256 package.box | tee package.box.sha256
 ```
 
-`repackage`는 압축 해제된 캐시 디렉터리를 다시 `tar.gz`로 묶는다(Vagrant 2.4.9 소스: `bsdtar -czf`). 그래서 이 해시는 **카탈로그의 sha256(원본 자산 `ubuntu-26.04-xfs-vmware`의 해시)과 일치하지 않는 것이 정상**이다. 사본의 무결성은 위에서 기록한 자체 해시로 확인하고, 카탈로그 값은 원본 자산을 직접 받아 비교할 때만 쓴다.
+`repackage`는 압축 해제된 캐시 디렉터리를 다시 `tar.gz`로 묶는다(Vagrant 2.4.9 소스: `bsdtar -czf`). 그래서 이 해시는 **카탈로그의 sha256(원본 자산 `ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.9.box`의 해시)과 일치하지 않는 것이 정상**이다. 사본의 무결성은 위에서 기록한 자체 해시로 확인하고, 카탈로그 값은 원본 자산을 직접 받아 비교할 때만 쓴다.
 
 ```bash
-curl -fsSL https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json | jq -r '.versions[] | select(.version=="0.3.1") | .providers[] | "\(.name) \(.architecture) \(.checksum)"'
-curl -fL -o ubuntu-26.04-xfs-vmware-0.3.1.box https://github.com/dasomel/kube-ready-box/releases/download/v0.3.1/ubuntu-26.04-xfs-vmware
-shasum -a 256 ubuntu-26.04-xfs-vmware-0.3.1.box     # 카탈로그 vmware_desktop(arm64) 값과 같아야 한다
+curl -fsSL https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json | jq -r '.versions[] | select(.version=="0.3.9") | .providers[] | "\(.name) \(.architecture) \(.checksum)"'
+curl -fL -o ubuntu-26.04-xfs-vmware-0.3.9.box https://github.com/dasomel/kube-ready-box/releases/download/v0.3.9/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.9.box
+shasum -a 256 ubuntu-26.04-xfs-vmware-0.3.9.box     # 카탈로그 vmware_desktop(arm64) 값과 같아야 한다
 ```
 
 원본 자산을 받아 두면 이것이 카탈로그 해시로 검증되는 가장 믿을 만한 사본이다.
 
 ### 사본에서 복원
 
-`.box` 파일을 바로 `vagrant box add --name dasomel/ubuntu-26.04-xfs package.box` 하면 버전이 `0`으로 등록되어 Vagrantfile의 `box_version = "0.3.1"`을 만족하지 못하고, `--box-version`은 로컬 파일에서 거부된다(Vagrant 2.4.9에서 확인). 버전을 지키려면 로컬 메타데이터 JSON을 거친다.
+`.box` 파일을 바로 `vagrant box add --name dasomel/ubuntu-26.04-xfs package.box` 하면 버전이 `0`으로 등록되어 Vagrantfile의 `box_version = "0.3.9"`을 만족하지 못하고, `--box-version`은 로컬 파일에서 거부된다(Vagrant 2.4.9에서 확인). 버전을 지키려면 로컬 메타데이터 JSON을 거친다.
 
 ```bash
 cat > box-meta.json <<EOF
-{"name":"dasomel/ubuntu-26.04-xfs","versions":[{"version":"0.3.1","providers":[{"name":"vmware_desktop","url":"file://$PWD/package.box","checksum_type":"sha256","checksum":"$(cut -d' ' -f1 package.box.sha256)","architecture":"arm64","default_architecture":true}]}]}
+{"name":"dasomel/ubuntu-26.04-xfs","versions":[{"version":"0.3.9","providers":[{"name":"vmware_desktop","url":"file://$PWD/package.box","checksum_type":"sha256","checksum":"$(cut -d' ' -f1 package.box.sha256)","architecture":"arm64","default_architecture":true}]}]}
 EOF
-vagrant box add --name dasomel/ubuntu-26.04-xfs box-meta.json   # 'Successfully added box ... (v0.3.1)' 확인
+vagrant box add --name dasomel/ubuntu-26.04-xfs box-meta.json   # 'Successfully added box ... (v0.3.9)' 확인
 vagrant box list | grep ubuntu-26.04-xfs
 ```
 

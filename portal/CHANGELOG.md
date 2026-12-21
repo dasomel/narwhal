@@ -9,6 +9,17 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-21
+
+Patch release: portal dependency bumps only; no source change.
+
+### Changed
+
+- **OpenTelemetry packages (#1075):** `@opentelemetry/auto-instrumentations-node` 0.83.1 to 0.84.1, `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-node` 0.301.2 to 0.302.0, `@opentelemetry/resources` 3.1.1 to 3.1.2. To satisfy the 7-day lockfile cooling gate the lock keeps `@opentelemetry/resource-detector-aws` 3.2.1, `@opentelemetry/resource-detector-container` 0.9.3 and `systeminformation` 5.33.34 (via `instrumentation-host-metrics`), which the new ranges accept; newer releases were less than 7 days old. The OpenTelemetry 3.1.x packages declare a peer `@opentelemetry/api` `>=1.10.0 <1.11.0` (already true for 1.2.0), while the lock still resolves `@opentelemetry/api` 1.9.1 (pnpm reports the unmet peer when it resolves or updates the lock). Measured in review: with api 1.9.1, loading `@opentelemetry/sdk-node` throws (`SeverityNumber` is missing) on this release and on 1.2.0, so `OTEL_ENABLED=true` would fail in `src/instrumentation.ts`; the deployment sets `OTEL_ENABLED="false"`, so nothing changes at runtime. Adding `@opentelemetry/api` 1.10.0 as a direct dependency is the follow-up before tracing is enabled; runtime tracing was not exercised against a cluster.
+- **`shadcn` 4.23.0 to 4.24.1 (#1076)** and **`tailwind-merge` 3.7.1 to 3.7.3 (#1077):** tooling and styling-utility patch/minor bumps; `src/components/ui/` was not regenerated.
+- **`@tanstack/react-query` 5.108.4 to 5.108.7 (#1078):** the specifier is an exact pin because 5.108.8 and 5.108.9 had not passed the 7-day cooling gate; `@tanstack/query-core` locks to 5.108.7 as well. `@tanstack/react-query-devtools` stays at 5.108.4.
+- Verified for this release: `pnpm lint`, `pnpm typecheck`, `pnpm test` (240 files, 4207 passed, 1 todo), `pnpm build` and `scripts/harness-rules.sh` pass; browser and live-cluster behavior were not re-verified. Not released as a deployment: the GitOps pin is a separate change.
+
 ## [1.2.0] - 2026-12-20
 
 Minor release: a Kyverno 1.20 compatible policy view, a fail-closed single-use ledger for node tuning approvals, input validation for tenant creation, a LimitRange-aware PVC expansion preflight, Next.js 16.5.1, and a Node 22.24.0 runtime base image.
@@ -1249,7 +1260,8 @@ management dashboard built with Next.js 16 and React 19.
   - Skaffold development profile configured for live Hot Module Replacement (HMR) and container
     file syncing.
 
-[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.2.0...HEAD
+[Unreleased]: https://github.com/dasomel/narwhal/compare/portal/v1.2.1...HEAD
+[1.2.1]: https://github.com/dasomel/narwhal/compare/portal/v1.2.0...portal/v1.2.1
 [1.2.0]: https://github.com/dasomel/narwhal/compare/portal/v1.1.43...portal/v1.2.0
 [1.1.43]: https://github.com/dasomel/narwhal/compare/portal/v1.1.42...portal/v1.1.43
 [1.1.42]: https://github.com/dasomel/narwhal/compare/portal/v1.1.41...portal/v1.1.42

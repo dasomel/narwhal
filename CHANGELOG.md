@@ -14,7 +14,7 @@ English | [한국어](CHANGELOG-ko.md)
 Kubernetes 1.38.0 becomes the default install (live two-hop upgrade 1.36.8 -> 1.37.4 -> 1.38.0 on
 2026-12-17; `scripts/ops/upgrade-k8s.sh`), and more than 30 OSS components are upgraded since v1.5.0.
 Version manifests, generated `VERSIONS.md` tables and the pin guards R488, R489 and R496-R499 keep the
-pins consistent, security wave 1 fixes image findings, and Portal 1.2.0 (released 2026-12-20, digest
+pins consistent, security wave 1 fixes the image findings that have an upstream fix, and Portal 1.2.0 (released 2026-12-20, digest
 `sha256:9999bd236e77...cf3f`) is pinned. Verification and known limitations are listed at the end.
 
 ### Changes
@@ -201,15 +201,15 @@ Measured on 2026-12-17 and 2026-12-21; each result belongs to the run named in i
   CNPG backup, etcd snapshot); both hops PASS. End state: node v1.38.0, etcd 3.7.3-0, CoreDNS v1.15.0,
   Argo CD applications 62/62 Synced/Healthy, 6/6 Certificates Ready, `test-sso.sh` 0 FAIL 0 WARN.
 - **Fresh install rehearsal (2026-12-21, disposable single-node VM, `NARWHAL_TOPOLOGY=single`, NFS data
-  disk 60 GB):** `scripts/up.sh` from `origin/main` `fa07f168`; Phase 1 took 13 minutes, Phase 2
-  completed on its first attempt, about 1 hour in total. Result: node v1.38.0 Ready, Cilium v1.20.5, Argo CD
+  disk 60 GB):** `scripts/up.sh` from `main` at `fa07f168`; Phase 1 took 13 minutes, Phase 2
+  completed on its first attempt, under an hour in total (an earlier launch from a reused bundle had failed in Phase 1 because stale older chart files were installed; see Known limitations). Result: node v1.38.0 Ready, Cilium v1.20.5, Argo CD
   applications 62/62 Synced/Healthy, Portal `narwhal-portal:1.2.0` (digest `sha256:9999bd23...`) ready with
   `/api/health/ready` 200, `verify-cluster.sh` 133 PASS / 0 FAIL / 3 WARN (after the Trivy step below; the WARNs are the known kubelet hardening gap (CIS 4.2.6/4.2.12/4.2.13), the VIP API endpoint not answering on a single node (the check falls back to the node-local address) and the OpenBao snapshot recipient),
   `test-sso.sh` 144 PASS / 0 FAIL, `verify-backup.sh` 16 PASS / 1 FAIL / 4 WARN. The one FAIL is the
   OpenBao snapshot recipient, which is activated per cluster (`docs/runbooks/openbao-snapshot-backup.md`).
 - **Trivy DB on a fresh install:** `trivy-server` stays in CrashLoopBackOff and `verify-cluster.sh`
   reports 2 FAIL until the Trivy DB has been copied into Harbor. The `trivy-db-refresh` CronJob
-  (`17 */6 * * *`) does it on its first run, or run
+  (`17 */6 * * *`) does it on its first run (which can be up to six hours after install), or run
   `kubectl create job --from=cronjob/trivy-db-refresh <name> -n security-system`. After that and a restart
   of `trivy-server` the check passed. The manual job also confirmed that the immutable skopeo image works
   on a fresh install.

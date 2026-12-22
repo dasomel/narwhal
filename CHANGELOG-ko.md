@@ -9,6 +9,7 @@
 
 ## [Unreleased]
 
+- **새로 설치할 때 Argo CD가 반쯤만 구성된 채 진행되지 않습니다(R500, D-ARGO-CRD-ESTABLISHED).** 클린 설치에서 `13-argocd.sh`의 AppProject 적용이 `no matches for kind "AppProject"`로 한 번 실패했는데 Phase 2가 그대로 진행되어 `default` 프로젝트만 남아 루트 Application `idp-apps`가 거부되었고 다른 Application은 생성되지 않았습니다. 이제 13은 Argo CD CRD 세 개가 Established가 될 때까지 기다리고(대기가 실패해도 경고만 출력) AppProject 적용을 재시도하며(12회, 5초 간격, 마지막에는 여전히 실패 처리), `13-argocd.sh`가 `CRITICAL_SCRIPTS`에 들어가 13이 실패하면 Phase 2가 멈춥니다(다시 실행). CRD 지연이라는 원인은 추정이며 증명되지 않았고, 실제 새 설치에서는 아직 검증하지 못했습니다.
 - **베이스 box 핀이 kube-ready-box 0.3.9로 올라갑니다.** `dasomel/ubuntu-26.04-xfs`가 0.3.1에서 0.3.9로 올라가며(커널 7.0.0-42 -> 7.0.0-48, 릴리스 증거는 스캔 PASS, 수정 가능한 항목 없음), 같은 GitHub Pages 카탈로그로 받아 옵니다(D-BOX-CATALOG). 0.3.9에서의 클린 설치 검증은 아직 진행 전입니다.
 
 ## [1.6.0] - 2026-12-21

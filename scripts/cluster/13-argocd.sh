@@ -120,12 +120,40 @@ echo "Creating AppProjects (platform, tenants)..."
 # 08-1-networking.sh and 08-6-tls-routes.sh use. Not manifest(), which resolves
 # remote manifests fetched into the airgap bundle; this file lives in the repo.
 #
-# Fail closed. Without these projects every Application below is rejected, and that
-# surfaces as "app-of-apps never syncs" with no indication why.
-if ! kubectl apply -n devtools -f /home/vagrant/configs/gitops/resources/argocd-projects.yaml; then
-  echo "ERROR: could not create the AppProjects; every Application would be rejected" >&2
+# Fail closed. Without these projects the root Application idp-apps is rejected, so no
+# other Application is created, and that surfaces as "app-of-apps never syncs" with no
+# indication why.
+#
+# D-ARGO-CRD-ESTABLISHED: a clean install once failed here right after the server-side apply
+# with `no matches for kind "AppProject" in version "argoproj.io/v1alpha1"`, leaving only
+# the `default` project and the root Application idp-apps rejected (2026-12-22). The cause is
+# INFERRED from the message and timing (CRD establishment / client discovery lag), not proven;
+# the failure is intermittent. So wait for the three Argo CRDs to be Established, then retry
+# the apply, because Established does not guarantee kubectl's discovery already lists the kind.
+# A failed wait (CRD not there yet returns NotFound at once, or an API blip) only warns: under
+# `set -e` it would otherwise exit before the retry and without the ERROR line, so the bounded,
+# fail-closed apply retry below decides. Cost: up to 3x120s of wait plus 12x5s of retry on a
+# failing cluster, nothing when healthy. Escape hatch: revert this block.
+# R500-BEGIN
+echo "Waiting for the Argo CD CRDs to be established..."
+for crd in applications applicationsets appprojects; do
+  kubectl wait --for=condition=Established "crd/${crd}.argoproj.io" --timeout=120s ||
+    echo "WARN: crd/${crd}.argoproj.io not Established; the AppProject apply retry decides" >&2
+done
+appprojects_applied=false
+for attempt in {1..12}; do
+  if kubectl apply -n devtools -f /home/vagrant/configs/gitops/resources/argocd-projects.yaml; then
+    appprojects_applied=true
+    break
+  fi
+  echo "AppProject apply failed (attempt ${attempt}/12), retrying in 5s..." >&2
+  sleep 5
+done
+if [[ "${appprojects_applied}" != "true" ]]; then
+  echo "ERROR: could not create the AppProjects; the root Application would be rejected" >&2
   exit 1
 fi
+# R500-END
 
 # Upstream ArgoCD policies are not repo-owned. Append HBONE to each port-restricted
 # rule so its existing source peers continue to constrain the new port.

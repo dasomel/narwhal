@@ -9,6 +9,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+- **A fresh install no longer continues with a half-configured Argo CD (R500; D-ARGO-CRD-ESTABLISHED).** A clean install once failed `13-argocd.sh` at the AppProject apply with `no matches for kind "AppProject"` and Phase 2 carried on, leaving only the `default` project, so the root Application `idp-apps` was rejected and no other Application was created. 13 now waits for the three Argo CD CRDs to be Established (a failing wait only warns) and retries the AppProject apply (12 attempts, 5s apart, still fail closed), and `13-argocd.sh` joins `CRITICAL_SCRIPTS`, so a 13 failure stops Phase 2 (re-run it). The CRD-lag cause is inferred, not proven, and the fix has not been exercised on a live fresh install.
 - **Base box pin moves to kube-ready-box 0.3.9.** `dasomel/ubuntu-26.04-xfs` goes from 0.3.1 to 0.3.9 (kernel 7.0.0-42 -> 7.0.0-48; the release evidence reports scan PASS with no fixable findings), resolved through the same GitHub Pages catalog (D-BOX-CATALOG). The clean-install verification on 0.3.9 is pending.
 
 ## [1.6.0] - 2026-12-21

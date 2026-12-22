@@ -1,5 +1,5 @@
 "use client"
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { useSession } from "next-auth/react"
 import { useT } from "@/lib/i18n-client"
@@ -26,10 +26,13 @@ interface HistoryEntry extends ArgoRevisionFields {
 interface ServiceActionsProps {
   name: string
   history?: HistoryEntry[]
+  /** #1117: Argo CD refuses to roll back such an app. */
+  autoSync: boolean
 }
 
-export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
+export function ServiceActions({ name, history = [], autoSync }: ServiceActionsProps) {
   const t = useT()
+  const autoSyncNoteId = useId()
   const { data: session } = useSession()
   const role = (session?.user as { role?: string })?.role ?? "guest"
   const canSync = role === "cluster-admin" || role === "developer"
@@ -55,7 +58,7 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
       const { url, init } = rollbackRequest(name, historyId)
       return fetch(url, init).then(async (r) => {
         if (!r.ok) {
-          const msg = await rollbackErrorMessage(r)
+          const msg = await rollbackErrorMessage(r, { auto_sync_enabled: t("svcAction.rollbackAutoSync") })
           throw msg ? new RollbackOutcomeError(msg) : new Error(r.statusText)
         }
         return r.json()
@@ -92,7 +95,8 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
   }
 
   const isBusy = syncMutation.isPending || rollbackMutation.isPending
-  const rollbackEntry = history.find((h) => h.id === selectedId)
+  // Undefined while auto-sync is on, so a dialog opened before a refetch cannot confirm either.
+  const rollbackEntry = autoSync ? undefined : history.find((h) => h.id === selectedId)
 
   return (
     <>
@@ -112,7 +116,9 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
             <select
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value === "" ? "" : Number(e.target.value))}
-              className="text-sm border border-border rounded-md px-2 py-1.5 bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+              disabled={autoSync}
+              aria-describedby={autoSync ? autoSyncNoteId : undefined}
+              className="text-sm border border-border rounded-md px-2 py-1.5 bg-background focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <option value="">{t("svcAction.selectRevision")}</option>
               {history.map((h) => (
@@ -124,6 +130,7 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
             <button
               onClick={handleRollback}
               disabled={isBusy || !rollbackEntry}
+              aria-describedby={autoSync ? autoSyncNoteId : undefined}
               className="inline-flex items-center px-3 py-1.5 rounded-md bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {rollbackMutation.isPending ? "..." : t("svcAction.rollback")}
@@ -135,6 +142,12 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
           <Badge className={feedback.ok ? "bg-narwhal-success/15 text-narwhal-success" : "bg-narwhal-danger/15 text-narwhal-danger"}>
             {feedback.msg}
           </Badge>
+        )}
+
+        {canRollback && autoSync && history.length > 0 && (
+          <p id={autoSyncNoteId} className="w-0 min-w-full text-xs text-muted-foreground">
+            {t("svcAction.rollbackAutoSync")}
+          </p>
         )}
       </div>
 

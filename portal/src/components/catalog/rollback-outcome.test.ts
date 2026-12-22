@@ -31,4 +31,14 @@ describe("rollbackErrorMessage (#47)", () => {
     expect(await rollbackErrorMessage(res(JSON.stringify({ outcome: "unknown", error: "   " })))).toBeNull()
     expect(await rollbackErrorMessage(res(JSON.stringify({ outcome: "unknown", error: "x".repeat(1_000_000) })))).toBeNull()
   })
+
+  // #1117: a known code is replaced by the caller's translated text; anything else keeps the server text.
+  it.each([
+    ["rejected", "auto_sync_enabled", "translated"],
+    ["rejected", "something_else", "server text"],
+    ["unknown", "auto_sync_enabled", "server text"],
+  ])("outcome %s with code %s -> %s", async (outcome, code, expected) => {
+    const r = res(JSON.stringify({ outcome, code, error: "server text" }))
+    expect(await rollbackErrorMessage(r, { auto_sync_enabled: "translated" })).toBe(expected)
+  })
 })

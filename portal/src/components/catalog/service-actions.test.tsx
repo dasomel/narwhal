@@ -68,13 +68,13 @@ const { POST } = await import("@/app/api/catalog/[name]/rollback/route")
 const { ServiceActions } = await import("./service-actions")
 
 /** Renders with `selected` chosen; dialog actions are [sync, rollback], as are the mutations. */
-function render(selected: number) {
+function render(selected: number, autoSync = false) {
   ui.selected = selected
   ui.mutations.length = 0
   ui.actions.length = 0
   ui.mutate.mockClear()
   const history = [{ id: 2, revision: "aaa111", deployedAt: "2026-09-01T00:00:00Z" }]
-  const html = renderToStaticMarkup(<ServiceActions name="checkout-api" history={history} />)
+  const html = renderToStaticMarkup(<ServiceActions name="checkout-api" history={history} autoSync={autoSync} />)
   return { html, rollback: ui.mutations[1], confirm: ui.actions[1] }
 }
 
@@ -123,5 +123,15 @@ describe("ServiceActions rollback", () => {
   ])("with history id %s selected, disables the Rollback button: %s", (selected, disabled) => {
     const button = render(selected).html.match(/<button[^>]*>svcAction\.rollback<\/button>/)![0]
     expect(button.includes('disabled=""')).toBe(disabled)
+  })
+
+  // #1117: Argo CD refuses the rollback while automated sync is on.
+  it("cannot be confirmed for an app with automated sync, even with an entry selected", () => {
+    const { html, confirm } = render(2, true)
+    expect(html).toMatch(/<select[^>]*disabled=""/)
+    expect(html.match(/<button[^>]*>svcAction\.rollback<\/button>/)![0]).toContain('disabled=""')
+    expect(confirm.disabled).toBe(true)
+    confirm.onClick()
+    expect(ui.mutate).not.toHaveBeenCalled()
   })
 })

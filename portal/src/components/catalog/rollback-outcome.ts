@@ -7,13 +7,18 @@ const MAX_ERROR_CHARS = 300
 /**
  * #47: reads a non-OK rollback response defensively (never throws) and returns the server's
  * `error` text only for outcome "unknown"/"rejected"; otherwise null (caller shows generic). Render as text.
+ * #1117: a rejected response whose `code` is in `translated` returns that text instead.
  */
-export async function rollbackErrorMessage(res: Response): Promise<string | null> {
+export async function rollbackErrorMessage(
+  res: Response,
+  translated: Record<string, string> = {},
+): Promise<string | null> {
   try {
     const text = await res.text()
     if (text.length > MAX_BODY_CHARS) return null // oversized body: never parse/render it
     const body: unknown = JSON.parse(text)
-    const { outcome, error } = (body ?? {}) as { outcome?: unknown; error?: unknown }
+    const { outcome, error, code } = (body ?? {}) as { outcome?: unknown; error?: unknown; code?: unknown }
+    if (outcome === "rejected" && typeof code === "string" && Object.hasOwn(translated, code)) return translated[code]
     if ((outcome === "unknown" || outcome === "rejected") && typeof error === "string") {
       const msg = error.trim()
       if (msg) return msg.length > MAX_ERROR_CHARS ? `${msg.slice(0, MAX_ERROR_CHARS - 1)}…` : msg

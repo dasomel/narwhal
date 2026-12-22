@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n-client"
 import { apiFetchJson } from "@/lib/scope-guard"
 import type { ArgoApp } from "@/lib/argocd"
 import { revisionLabel } from "@/lib/argo-revision"
+import { isAutoSyncEnabled } from "@/lib/argo-sync-policy"
 import { PodLogsViewer } from "./pod-logs-viewer"
 import { ServiceQualityTab } from "./service-quality-tab"
 import { ServiceDependenciesTab } from "./service-dependencies-tab"
@@ -89,7 +90,7 @@ export function ServiceDetail() {
           {app.status.sync.status}
         </Badge>
         <div className="ml-auto">
-          <ServiceActions name={app.metadata.name} history={history} />
+          <ServiceActions name={app.metadata.name} history={history} autoSync={isAutoSyncEnabled(app.spec.syncPolicy)} />
         </div>
       </div>
 

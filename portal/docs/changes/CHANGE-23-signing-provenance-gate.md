@@ -14,23 +14,25 @@ This is a stand-alone draft proposal kept next to the portal docs, unlike the pa
 
 ## Problem
 
-narwhal#362's first four acceptance criteria are done (dasomel/narwhal-portal#168 and dasomel/narwhal-portal#169): the
+narwhal#362's first three acceptance criteria are done (dasomel/narwhal-portal#168 and dasomel/narwhal-portal#169): the
 Gitea admin password no longer appears in a clone URL, build input images (kaniko executor,
-alpine/git) are digest-pinned, every image maps to one source commit SHA and digest, and a
-build-evidence record captures source revision, lockfile hash, builder digests, and image digest.
+alpine/git) are digest-pinned, and every image maps to one source commit SHA and digest. The
+build-evidence criterion is partly done: the record captures source revision, lockfile hash, builder
+digests, and image digest, but no SBOM reference or signature.
 The evidence record's `sbom` and `signature` fields are explicit — but honest:
 `{"status": "not-generated"}` and `{"status": "not-signed"}` (still emitted by
 `portal/scripts/kaniko-build.sh` on main).
 
-The remaining four ACs assume a signature/attestation/verification pipeline for the Kaniko path
+The remaining five ACs assume a signature/attestation/verification pipeline for the Kaniko path
 that does not exist yet:
 
 - narwhal has a `verify-image-signatures` Kyverno `ImageValidatingPolicy`
   (`gitops/resources/kyverno-policies.yaml`). It now holds the real public key and already covers
   the `devtools` namespace where the portal runs. What it still lacks for a gate:
   - `validationActions: [Audit]` — a violation is logged, not blocked;
-  - `required: false` on `validationConfigurations` — even with `Enforce`, an image with *no*
-    signature passes; the policy only rejects a signature that exists and fails verification;
+  - `required: false` on `validationConfigurations` — its effect on an unsigned image under `Enforce`
+    is untested. In Audit an in-scope image was reported as `fail` with `no signatures found`
+    (2026-11-16, `docs/common/supply-chain-policy.md`);
   - its scope is `ghcr.io/dasomel/narwhal-portal:*` and `@sha256:*` references only
     (`matchImageReferences`, `D-KYVERNO-VERIFY-SCOPE`), so the Kaniko job pod, which runs the
     kaniko executor image, is not matched by it.
@@ -60,7 +62,7 @@ that does not exist yet:
 
 ## Intent
 
-Close narwhal#362's remaining four ACs for the Kaniko-built image specifically, using the
+Close narwhal#362's remaining five ACs for the Kaniko-built image specifically, using the
 key-management model narwhal#35 already designed (static public key / trusted x509 CA, chosen for
 air-gap compatibility — `docs/common/supply-chain-policy.md` §6) and the GitHub Actions path
 already implements — without attempting narwhal#35's full platform-wide rollout (every
@@ -176,7 +178,7 @@ image-producing pipeline, not just the portal's).
 | Source / API / command | `portal/scripts/kaniko-build.sh`, `portal/deploy/kaniko-build-job.yaml` (SBOM + sign steps); rollback by digest in the existing rollback path |
 | Dependencies / lockfiles | Kaniko job image needs `cosign` and an SBOM generator (e.g. `syft`) available — likely a new init/sidecar container with a pinned, digest-referenced image, following the existing kaniko-executor/alpine-git pinning convention (narwhal#254/#261) |
 | Runtime / toolchain | New signing/attestation step adds build-job wall-clock time; needs a timeout budget check against `JOB_TIMEOUT` (`portal/scripts/kaniko-build.sh`) |
-| CI / CD | `scripts/test/lib/check-kyverno-signed-image-policy.py` (R74/R75 family) already compares the inlined key with `scripts/airgap/keys/cosign.pub` (R75c) and rejects `Enforce` / `required` changes (R75e–i) — those checks must be updated deliberately when the policy flips |
+| CI / CD | `scripts/test/lib/check-kyverno-signed-image-policy.py` (R74/R75 family) already compares the inlined key with `scripts/airgap/keys/cosign.pub` (R75c) and rejects changes to `Enforce`, `required`, the image scope, the `devtools` coverage and the digest settings (R75e–i) — those checks must be updated deliberately when the policy flips |
 | Release / packaging | GitHub Actions release signing (`portal-docker-publish.yml`) is unaffected — this only extends the same model to the Kaniko path |
 | Generated output | Build-evidence JSON schema (dasomel/narwhal-portal#169) gains real `sbom`/`signature` values; consumers of the "not-generated"/"not-signed" literal strings (if any exist — grep before assuming none do) need updating |
 | Security / supply chain | This *is* the security change. The private key never enters this repo's automation — CI/agent-run steps only ever use the public key or a securely-injected signing credential the human already provisioned, matching the GitHub Actions path's existing `COSIGN_PRIVATE_KEY`/`COSIGN_PASSWORD` secret pattern |

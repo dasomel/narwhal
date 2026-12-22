@@ -35,7 +35,7 @@ interface ServiceActionsProps {
   autoSync: boolean
   /** #1117: Argo CD refused a rollback for that reason, possibly before `autoSync` caught up. */
   autoSyncRefused: boolean
-  onAutoSyncRefusal: (refused: boolean) => void
+  onAutoSyncRefused: () => void
 }
 
 export function ServiceActions({
@@ -43,7 +43,7 @@ export function ServiceActions({
   history = [],
   autoSync,
   autoSyncRefused,
-  onAutoSyncRefusal,
+  onAutoSyncRefused,
 }: ServiceActionsProps) {
   const t = useT()
   const autoSyncNoteId = useId()
@@ -83,7 +83,7 @@ export function ServiceActions({
     // #47: only server-classified unknown/rejected text is shown; everything else stays generic.
     onError: (err) => {
       // #1117: the sentence is too long for the badge; the notice below the controls shows it.
-      if (err instanceof AutoSyncRefusedError) return onAutoSyncRefusal(true)
+      if (err instanceof AutoSyncRefusedError) return onAutoSyncRefused()
       setFeedback({ ok: false, msg: err instanceof RollbackOutcomeError ? err.message : t("svcAction.error") })
     },
   })
@@ -109,9 +109,7 @@ export function ServiceActions({
     setRollbackDialogOpen(false)
     setFeedback(null)
     // A refetch can drop the selected entry from history while the dialog is open.
-    if (!rollbackEntry) return
-    onAutoSyncRefusal(false)
-    rollbackMutation.mutate(rollbackEntry.id)
+    if (rollbackEntry) rollbackMutation.mutate(rollbackEntry.id)
   }
 
   const isBusy = syncMutation.isPending || rollbackMutation.isPending

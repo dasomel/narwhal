@@ -50,14 +50,17 @@ export function ServiceDetail() {
   const t = useT()
   const { name } = useParams<{ name: string }>()
   const [activeTab, setActiveTab] = useState<Tab>("overview")
-  // #1117: kept here, not in ServiceActions, so it survives the error card a failed refetch shows.
-  const [autoSyncRefused, setAutoSyncRefused] = useState(false)
+  // #1117: `dataUpdatedAt` of the result on screen when Argo CD refused a rollback for auto-sync.
+  const [refusedAt, setRefusedAt] = useState<number | null>(null)
 
-  const { data, isLoading, error, refetch } = useQuery<DetailResponse>({
+  const { data, dataUpdatedAt, isLoading, error, refetch } = useQuery<DetailResponse>({
     queryKey: ["catalog", name],
     queryFn: ({ signal }) => apiFetchJson<DetailResponse>(`/api/catalog/${name}`, { signal }),
     refetchInterval: 15_000,
   })
+
+  // A failed refetch keeps the explanation; any successful one lets the app's spec decide.
+  const autoSyncRefused = refusedAt === dataUpdatedAt
 
   if (isLoading && !data) {
     return <DataState state="loading" onRetry={() => { void refetch() }} />
@@ -98,9 +101,9 @@ export function ServiceDetail() {
             history={history}
             autoSync={isAutoSyncEnabled(app.spec.syncPolicy)}
             autoSyncRefused={autoSyncRefused}
-            onAutoSyncRefusal={(refused) => {
-              setAutoSyncRefused(refused)
-              if (refused) void refetch()
+            onAutoSyncRefused={() => {
+              setRefusedAt(dataUpdatedAt)
+              void refetch() // cancels a fetch already in flight, whose result could be older
             }}
           />
         </div>

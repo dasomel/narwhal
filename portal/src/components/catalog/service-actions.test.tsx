@@ -97,7 +97,7 @@ function render(selected: number, autoSync = false, { history = HISTORY, refused
       history={history}
       autoSync={autoSync}
       autoSyncRefused={refused}
-      onAutoSyncRefusal={ui.refusal}
+      onAutoSyncRefused={ui.refusal}
     />,
   )
   return { html, rollback: ui.mutations[1], confirm: ui.actions[1] }
@@ -185,7 +185,7 @@ describe("ServiceActions rollback", () => {
     const err = await rollback.mutationFn(2).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(AutoSyncRefusedError)
     rollback.onError(err)
-    expect(ui.refusal).toHaveBeenCalledWith(true)
+    expect(ui.refusal).toHaveBeenCalledTimes(1)
     expect(ui.setFeedback).not.toHaveBeenCalled()
   })
 
@@ -195,11 +195,9 @@ describe("ServiceActions rollback", () => {
     expect(ui.refusal).not.toHaveBeenCalled()
   })
 
-  it("keeps explaining a refusal until the next attempt, even if the refetched app looks manual", () => {
-    const { html, confirm } = render(2, false, { refused: true })
+  it("explains a refusal while the app still looks manual, leaving the control usable", () => {
+    const { html } = render(2, false, { refused: true })
     expect(html).toMatch(NOTICE)
     expect(html).not.toMatch(/<select[^>]*disabled=""/)
-    confirm.onClick()
-    expect(ui.refusal).toHaveBeenCalledWith(false)
   })
 })

@@ -2,32 +2,46 @@
 
 - Change class: `D`
 - Owner: (unassigned)
-- Related issue: narwhal-portal#54 (cluster-side half); prior work: narwhal-portal#134 (ArgoCD/Gitea read-path typed errors), narwhal-portal#176 (K8s 401/403 → `K8sCredentialError`)
+- Related issue: narwhal#382 (formerly dasomel/narwhal-portal#54; cluster-side half); prior work: dasomel/narwhal-portal#134 (ArgoCD/Gitea read-path typed errors), dasomel/narwhal-portal#176 (K8s 401/403 → `K8sCredentialError`), PRs narwhal#938 and narwhal#944 (portal reads provider credentials as re-read files)
 - Status: `Draft`
 - Accepted by / date: —
 
+Facts re-checked against main on 2026-12-23.
+
+This is a stand-alone draft proposal kept in `docs/changes/`, unlike the packages under
+`templates/change/<id>/`; scope acceptance is still pending.
+
 ## Problem
 
-`scripts/cluster/13-2-narwhal-portal-bindings.sh` provisions three provider credentials for the
-portal as long-lived, static secrets:
+`scripts/cluster/13-2-narwhal-portal-bindings.sh` and the scripts it works with provision four
+provider credentials for the portal. State on main:
 
-- **ArgoCD**: `ARGOCD_TOKEN` minted via `POST /api/v1/account/portal-main/token` with
-  `{"expiresIn":0}` — literally no expiry (line ~487).
+- **ArgoCD**: `ARGOCD_TOKEN` is minted in 13-2 via `POST /api/v1/account/narwhal-portal/token`
+  with `{"expiresIn":0,"id":"portal-main"}` — literally no expiry (the token-mint block that sets
+  `ARGOCD_TOKEN`; verified live afterwards, result in `ARGOCD_TOKEN_OK`).
 - **Keycloak admin**: `KEYCLOAK_ADMIN_CLIENT_SECRET` is a client-credentials secret generated
-  once by `ensure_keycloak_client` and written into `narwhal-portal-secrets` (line ~583). The
-  *access token* the portal exchanges it for is already short-lived and refreshed at 80% of its
-  life client-side (portal-side gap analysis, 2026-09-29) — the secret itself never rotates.
-- **APISIX admin key**: `apisix-admin-key` is a static value baked into APISIX's own config via
-  `gitops/charts/narwhal-apps/templates/apisix.yaml:208` (`admin_key:`) and read by
-  `scripts/cluster/08-1-networking.sh:317`. Rotating it means changing APISIX's own admin-API
-  auth, not just the portal's copy.
-- **Gitea**: portal#54's gap analysis found no narwhal-side Gitea token mint/injection at all —
-  the access path (if any) needs a separate provisioning review before this change can include it.
+  once by `ensure_keycloak_client` for `narwhal-portal-admin` and written into
+  `narwhal-portal-secrets`. The *access token* the portal exchanges it for is already short-lived
+  and refreshed client-side (portal-side gap analysis, 2026-09-29, historic) — the secret itself
+  never rotates.
+- **APISIX admin key**: no longer static or well-known. `08-1-networking.sh` generates the keys
+  into the `apisix-admin-key` Secret (D-apisix-key, narwhal#400) and
+  `scripts/cluster/rotate-apisix-admin-key.sh` rotates them with verification and rollback, but it
+  restarts the portal at the end (re-syncs `narwhal-portal-secrets`, then restarts it). Only
+  restart-free rotation remains.
+- **Gitea**: `14-gitops-bootstrap.sh` mints a `portal-selfservice` token (scope
+  `write:repository`, user `portal-gitops`) and passes it to the portal as `GITEA_TOKEN`. The
+  request carries no expiry, so the token never expires; that is the real gap.
 
-A leaked or long-retained value here grants standing access with no rotation path short of
-re-running cluster bootstrap, which is the least-privilege / rotation gap narwhal-portal#54 calls
-out. This repo owns issuance for all four; the portal can only consume what this side provisions
-(see narwhal-portal AGENTS.md: portal treats this repo as read-only for provider identity).
+A leaked or long-retained value here grants standing access with no bounded lifetime. This repo
+owns issuance for all four, and the portal now lives in this repo (`portal/`), consuming what this
+side provisions.
+
+The portal-side prerequisite is done: the portal mounts the Keycloak admin, Gitea, ArgoCD and APISIX
+credentials as files (`*_FILE` variables and the `provider-credentials` volume in
+`gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml`) and re-reads them
+(`portal/src/lib/provider-secret.ts`, `portal/src/lib/cluster-credential-files.ts`;
+narwhal#938 and narwhal#944). `envFrom` stays alongside as a rollout-order guard.
 
 ## Intent
 
@@ -41,18 +55,19 @@ green check.
 ## Scope
 
 - In scope: ArgoCD account token issuance/renewal; Keycloak admin client secret rotation;
-  APISIX admin key rotation feasibility and, if supported without a larger APISIX change, its
-  implementation; Gitea token provisioning review (mint or explicitly declare "no portal-facing
-  Gitea credential exists" and remove the dead assumption from portal's gap analysis).
-- Affected users/systems: `scripts/cluster/13-2-narwhal-portal-bindings.sh`, `08-1-networking.sh`,
-  `narwhal-portal-secrets` (multiple writers — see lessons-log on #243/#253), ArgoCD account
-  config, Keycloak realm client `narwhal-portal-admin`, APISIX admin API config, any narwhal-portal
-  code that reads these secrets (consumer-side changes land in that repo, not here).
+  restart-free APISIX admin key rotation (the rotation itself exists in
+  `rotate-apisix-admin-key.sh`); giving the Gitea `portal-selfservice` token an expiry and renewal.
+- Affected users/systems: `scripts/cluster/13-2-narwhal-portal-bindings.sh`,
+  `scripts/cluster/08-1-networking.sh`, `scripts/cluster/rotate-apisix-admin-key.sh`,
+  `scripts/cluster/14-gitops-bootstrap.sh`, `narwhal-portal-secrets` (multiple writers — see
+  lessons-log on narwhal#243/#253), ArgoCD account config, Keycloak realm client
+  `narwhal-portal-admin`, APISIX admin API config, and the portal code that reads these secrets
+  (`portal/src/lib/provider-secret.ts`).
 
 ## Non-goals
 
 - Kubernetes API credentials (already projected-SA-token based; portal-side typed-error work is
-  narwhal-portal#176, already merged).
+  dasomel/narwhal-portal#176, already merged).
 - Changing what the portal *does* with a credential once obtained (retry/refresh logic lives in
   narwhal-portal).
 - Introducing a general secrets-manager (OpenBao already exists and is out of scope for portal's
@@ -66,16 +81,15 @@ green check.
   expiry without a portal restart.
 - `REQ-002` — Keycloak's `narwhal-portal-admin` client secret can be regenerated and propagated to
   the running portal without restarting unrelated portal components.
-- `REQ-003` — APISIX admin key rotation is either implemented, or explicitly documented as
-  deferred with the concrete blocker (e.g. requires an APISIX config reload path this repo doesn't
-  yet have) and a follow-up issue filed.
-- `REQ-004` — Gitea's actual credential-provisioning state is determined and documented; if a
-  portal-facing Gitea credential should exist but doesn't, provisioning is added; if none is
-  required, the assumption in narwhal-portal#54 is corrected there.
+- `REQ-003` — APISIX admin key rotation completes without restarting the portal (the existing
+  `rotate-apisix-admin-key.sh` rotation restarts it), or the remaining blocker is documented and a
+  follow-up issue filed.
+- `REQ-004` — the Gitea `portal-selfservice` token minted by `14-gitops-bootstrap.sh` carries a
+  finite expiry and is renewed before it lapses.
 - `REQ-005` — No rotation path requires manual `kubectl` intervention as its only recovery; each
   has an idempotent script entry point re-runnable via the existing bootstrap tooling.
 - `REQ-006` — Rotation failure is distinguishable from rotation success in script output/logs
-  (matches the existing `ARGOCD_TOKEN_OK` pattern at line 517-520 — extend, don't replace).
+  (matches the existing `ARGOCD_TOKEN_OK` pattern in 13-2 — extend, don't replace).
 
 ## Acceptance scenarios
 
@@ -85,37 +99,34 @@ green check.
 - Given the portal's ArgoCD account token is within a defined renewal window of expiry
 - When the rotation mechanism runs (script re-run or scheduled job — decided during implementation)
 - Then a new token with a fresh `expiresIn` is minted, verified against the ArgoCD API (same
-  pattern as the existing verification at line ~489-501), and written to `narwhal-portal-secrets`
-  without deleting keys other writers own (see #243/#253 lessons-log entry on `create|apply`
-  erasing sibling keys)
+  pattern as the existing verification right after the mint in 13-2), and written to `narwhal-portal-secrets`
+  without deleting keys other writers own (see narwhal#243/#253 lessons-log entry on
+  `create|apply` erasing sibling keys)
 
 ### `AC-002` — Keycloak admin secret rotates without a portal restart
 
 - Covers: `REQ-002`, `REQ-006`
 - Given a rotation is triggered for the `narwhal-portal-admin` client secret
 - When the new secret is generated via Keycloak's admin API and written to the Secret
-- Then the portal's next credential read (per its existing per-call/refresh pattern, not
-  module-load caching) picks up the new secret without a pod restart, and the old secret is
-  invalidated at Keycloak
+- Then the portal's next credential read (it re-reads the mounted `KEYCLOAK_ADMIN_CLIENT_SECRET_FILE`)
+  picks up the new secret without a pod restart, and the old secret is invalidated at Keycloak
 
-### `AC-003` — APISIX key rotation is implemented or its blocker is on record
+### `AC-003` — APISIX key rotation is restart-free
 
 - Covers: `REQ-003`
-- Given APISIX's admin key is defined by its own static config today
+- Given `rotate-apisix-admin-key.sh` already rotates the keys but restarts the portal
 - When this change is implemented
-- Then either rotation works end-to-end (new key issued, APISIX reloaded, portal secret updated,
-  old key rejected), or a filed follow-up issue names the specific missing capability (e.g. no
-  APISIX config-reload automation in this repo yet) and this AC is marked `deferred` with that
-  issue linked
+- Then rotation works end-to-end without a portal restart (new key issued, APISIX reloaded, mounted
+  portal secret updated and re-read, old key rejected), or a filed follow-up issue names the
+  specific missing capability and this AC is marked `deferred` with that issue linked
 
-### `AC-004` — Gitea credential state is resolved, not assumed
+### `AC-004` — Gitea token has a bounded lifetime
 
 - Covers: `REQ-004`
-- Given no narwhal-side Gitea token provisioning was found for the portal
+- Given `14-gitops-bootstrap.sh` mints `portal-selfservice` with no expiry
 - When this change is implemented
-- Then either a Gitea token is minted/injected following the same verified-write pattern as
-  ArgoCD, or the review concludes none is needed and narwhal-portal#54's gap analysis is corrected
-  with a comment linking this decision
+- Then the token is minted with a finite expiry, verified, and renewed before it lapses, following
+  the same verified-write pattern as ArgoCD
 
 ## Architecture and decisions
 
@@ -125,8 +136,8 @@ green check.
   existing provider APIs, not a new architectural pattern; revisit if APISIX rotation (`AC-003`)
   turns out to need a new reload/control-plane mechanism.
 - Alternatives and important trade-offs:
-  - **ArgoCD**: mint with a short TTL (e.g. 1h, matching the OpenBao role TTL pattern already used
-    at line ~329-340) plus a renewal script entry, vs. a long TTL (e.g. 24h) that reduces renewal
+  - **ArgoCD**: mint with a short TTL (e.g. 1h, matching the OpenBao role `token_ttl="1h"` already
+    set in 13-2) plus a renewal script entry, vs. a long TTL (e.g. 24h) that reduces renewal
     frequency but widens the exposure window. Lean toward the shorter TTL — renewal is already a
     solved pattern in this script (`ensure_keycloak_client`-style idempotent helpers).
   - **Keycloak**: regenerate-in-place (breaks any credential minted before rotation immediately)
@@ -135,37 +146,38 @@ green check.
     would need application-side handling the portal doesn't have; default to immediate
     regeneration and accept a brief portal-side 401→refresh cycle (already handled per the
     2026-09-29 gap analysis: 403 forces one refresh/retry).
-  - **APISIX**: rotating the admin key requires either an APISIX hot-reload of its static config
-    (`admin_key` in `apisix.yaml`) or moving to APISIX's own key-rotation feature if the deployed
-    version supports it — needs a version/feature check before committing to an approach.
+  - **APISIX**: `rotate-apisix-admin-key.sh` already replaces the Secret, restarts APISIX and the
+    ingress controller and restarts the portal. Making it restart-free means dropping the portal
+    restart now that the portal re-reads the mounted file; the APISIX/IC restarts stay unless a
+    reload path exists — needs a check before committing to an approach.
 
 ## Change impact
 
 | Area | Impact / evidence needed |
 |---|---|
-| Source / API / command | `scripts/cluster/13-2-narwhal-portal-bindings.sh`, `08-1-networking.sh`; possible new rotation entry point (script flag or separate script) |
+| Source / API / command | `scripts/cluster/13-2-narwhal-portal-bindings.sh`, `14-gitops-bootstrap.sh`, `rotate-apisix-admin-key.sh`; possible new rotation entry point (script flag or separate script) |
 | Dependencies / lockfiles | N/A — bash/kubectl/curl, no new deps expected |
 | Runtime / toolchain | ArgoCD/Keycloak/APISIX admin API calls at rotation time; must not require cluster downtime |
-| CI / CD | New/extended regression check(s) for rotation idempotency, mirroring `R219`/`R220`-style checks from #243/#253 |
+| CI / CD | New/extended regression check(s) for rotation idempotency, mirroring `R219`/`R220`-style checks from narwhal#243/#253 |
 | Release / packaging | N/A |
-| Generated output | `narwhal-portal-secrets` gains no new *keys* (existing ones get new values) — verify against every other writer of that Secret (13-2 and 14; see AGENTS.md-adjacent lessons-log) |
+| Generated output | `narwhal-portal-secrets` gains no new *keys* (existing ones get new values) — verify against every other writer of that Secret (13-2, 14 and `rotate-apisix-admin-key.sh`; see lessons-log) |
 | Security / supply chain | This *is* the security change — reduces standing-credential exposure; must not log/print any secret value (matches existing `${#ARGOCD_TOKEN} chars` length-only logging convention) |
 | Offline / air-gap | Rotation must work against the in-cluster ArgoCD/Keycloak/APISIX, not an external service — no new air-gap dependency expected |
 | Documentation / operations | `docs/common/agent-operational-rules.md` gains an entry if a new durable rule emerges; runbook note on how/when rotation runs (manual re-run vs. scheduled) |
-| Portfolio / downstream repositories | narwhal-portal#54 tracks the consumer-side AC; this Change Package is the producer-side prerequisite it's currently blocked on |
+| Portfolio / downstream repositories | narwhal#382 tracks the portal consumer side, whose file-mount prerequisite is done; this Change Package covers the remaining producer-side lifetime and rotation work |
 
 ## Verification plan
 
 | Acceptance ID | Verification method | Environment | Expected evidence |
 |---|---|---|---|
-| `AC-001` | Live re-run of the rotation path against the running cluster; verify old token rejected, new token accepted by ArgoCD API | Live 6-VM cluster (vagrant) | Before/after `curl` against ArgoCD API with each token; script log showing verified issuance (matching existing `attempt` retry pattern) |
+| `AC-001` | Live re-run of the rotation path against the running cluster; verify old token rejected, new token accepted by ArgoCD API | Live local cluster (vagrant, single-node) | Before/after `curl` against ArgoCD API with each token; script log showing verified issuance (matching existing `attempt` retry pattern) |
 | `AC-002` | Live rotation; portal pod NOT restarted; portal's next API call succeeds with new secret | Live cluster + running portal pod | Portal request log / `K8sCredentialError`-style typed result showing no manual restart occurred; Keycloak admin API confirms old secret invalid |
-| `AC-003` | Either live rotation end-to-end, or documented deferral with linked follow-up issue | Live cluster (if implemented) | Follow-up issue link if deferred; otherwise same before/after pattern as AC-001 |
-| `AC-004` | Repository + live review; either a working mint/verify cycle or a recorded "not needed" decision | Static (grep/read) + live if a mint path is added | Comment on narwhal-portal#54 linking the resolution either way |
+| `AC-003` | Live rotation with the portal pod not restarted, or documented deferral with linked follow-up issue | Live cluster (if implemented) | Follow-up issue link if deferred; otherwise same before/after pattern as AC-001 |
+| `AC-004` | Live mint with expiry, verify against Gitea, renew before expiry | Live cluster | Before/after token check against the Gitea API; script log showing verified issuance |
 
 Static/unit checks alone are insufficient for AC-001/002/003 — this is exactly the class of change
 where a green regression suite has previously masked a live-only failure in this repo (see
-lessons-log: #243 seam-writer collision, #251 live RBAC gaps, #261 skopeo tag+digest rejection).
+lessons-log: narwhal#243 seam-writer collision, #251 live RBAC gaps, #261 skopeo tag+digest rejection).
 Every AC above requires live evidence, not just a new static check.
 
 ## Rollout, rollback and recovery
@@ -180,10 +192,9 @@ Every AC above requires live evidence, not just a new static check.
 - Data/configuration recovery: `narwhal-portal-secrets` is namespaced and re-appliable; no data
   loss risk beyond a transient credential mismatch, recoverable by re-running the provisioning
   script.
-- Compatibility or migration obligations: none for existing portal versions — rotation is
-  transparent to a portal that already re-reads credentials per call (K8s/OpenBao pattern);
-  confirm ArgoCD/Keycloak/APISIX client code in narwhal-portal does the same before implementing,
-  or that becomes a portal-side prerequisite PR first.
+- Compatibility or migration obligations: the portal re-reads the mounted provider credential
+  files (narwhal#938, #944), so rotation is transparent to a current portal. An older portal image
+  ignores the `*_FILE` variables and keeps the `envFrom` value until restarted.
 
 ## Evidence and durable synchronization
 
@@ -195,7 +206,7 @@ Every AC above requires live evidence, not just a new static check.
   agent-operational-rules.md` if a generalizable rule emerges (e.g. "rotation scripts must verify
   against the live provider API before writing the Secret," matching the existing ArgoCD
   verification pattern).
-- ADR/evidence/portfolio records to update: narwhal-portal#54 comment thread, cross-linking each
+- ADR/evidence/portfolio records to update: narwhal#382 comment thread, cross-linking each
   provider PR as its AC closes.
 
 ## Review record
@@ -209,7 +220,8 @@ Every AC above requires live evidence, not just a new static check.
     (Affects whether `AC-001`'s renewal is atomic or has an overlap window.)
   - What Keycloak admin-API capability actually exists for *secret* rotation vs. just *token*
     refresh — needs a version check against the deployed Keycloak realm before implementation.
-  - APISIX admin key rotation feasibility is genuinely unknown pending a look at the deployed
-    APISIX version's reload/hot-config capabilities — `AC-003` may resolve to `deferred`.
-  - Gitea: is there *any* portal-facing Gitea credential today? The portal-side gap analysis found
-    none; confirm before assuming this needs new provisioning rather than a corrected assumption.
+  - Can `rotate-apisix-admin-key.sh` drop its portal restart (and which of its APISIX/ingress
+    controller restarts are unavoidable)? `AC-003` may resolve to `deferred`.
+  - Gitea: which expiry and renewal mechanism fits `portal-selfservice` (token API `expires`
+    support on the deployed Gitea, and the idempotent delete-and-reissue already in
+    `14-gitops-bootstrap.sh`) — check against the deployed Gitea version.

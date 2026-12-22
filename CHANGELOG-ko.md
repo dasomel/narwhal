@@ -9,6 +9,7 @@
 
 ## [Unreleased]
 
+- **설치가 콘솔 출력에 자격 증명을 쓰지 않습니다(R501, D-NO-SECRET-OUTPUT).** 호스트는 그 출력을 로그 파일(모드 0644)에 보관하는데, `13-argocd.sh`가 Argo CD 초기 관리자 비밀번호를, `kubeadm init --upload-certs`가 bootstrap 토큰과 certificate key를 출력하고 있었습니다. 이제 `13-argocd.sh`는 비밀번호를 읽는 `kubectl` 명령을 출력하고, `02-init-cluster.sh`는 kubeadm 출력에서 토큰과 키를 가리며, `14-gitops-bootstrap.sh`는 오류 시 Gitea 토큰 응답을 가린 뒤 출력합니다. R501은 설치 스크립트가 비밀 값 변수를 출력하거나, 캡처되지 않은 비밀 출력 명령을 실행하거나, `set -x`로 추적하면 실패하며, 정적 검사라 외부 도구의 출력은 보지 못합니다. 이 변경 전에 설치를 실행했다면 Argo CD 관리자 비밀번호와 남아 있는 설치 로그는 노출된 것으로 보고 비밀번호를 교체하고 오래된 로그를 삭제하세요.
 - **새로 설치할 때 Argo CD가 반쯤만 구성된 채 진행되지 않습니다(R500, D-ARGO-CRD-ESTABLISHED).** 클린 설치에서 `13-argocd.sh`의 AppProject 적용이 `no matches for kind "AppProject"`로 한 번 실패했는데 Phase 2가 그대로 진행되어 `default` 프로젝트만 남아 루트 Application `idp-apps`가 거부되었고 다른 Application은 생성되지 않았습니다. 이제 13은 Argo CD CRD 세 개가 Established가 될 때까지 기다리고(대기가 실패해도 경고만 출력) AppProject 적용을 재시도하며(12회, 5초 간격, 마지막에는 여전히 실패 처리), `13-argocd.sh`가 `CRITICAL_SCRIPTS`에 들어가 13이 실패하면 Phase 2가 멈춥니다(다시 실행). CRD 지연이라는 원인은 추정이며 증명되지 않았고, 실제 새 설치에서는 아직 검증하지 못했습니다.
 - **베이스 box 핀이 kube-ready-box 0.3.9로 올라갑니다.** `dasomel/ubuntu-26.04-xfs`가 0.3.1에서 0.3.9로 올라가며(커널 7.0.0-42 -> 7.0.0-48, 릴리스 증거는 스캔 PASS, 수정 가능한 항목 없음), 같은 GitHub Pages 카탈로그로 받아 옵니다(D-BOX-CATALOG). 0.3.9에서의 클린 설치 검증은 아직 진행 전입니다.
 

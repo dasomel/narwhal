@@ -352,7 +352,16 @@ else
   touch /var/lib/narwhal/kubelet-serving-tls/bootstrap-pending
   yq 'del(select(.kind == "KubeletConfiguration").serverTLSBootstrap)' \
     /tmp/kubeadm-config.yaml > /tmp/kubeadm-initial-config.yaml
-  sudo kubeadm init --config=/tmp/kubeadm-initial-config.yaml --skip-phases=addon/kube-proxy --upload-certs
+  # D-NO-SECRET-OUTPUT (R501): kubeadm prints the bootstrap token, the upload-certs key and a ready-made
+  # join command, and the host keeps this output in 0644 log files. Redact those values on the way out;
+  # the join material itself is still written to the join files below. pipefail keeps kubeadm's exit status.
+  # Cost: only the known kubeadm shapes are redacted. Escape hatch: read the live values on master-1.
+  sudo kubeadm init --config=/tmp/kubeadm-initial-config.yaml --skip-phases=addon/kube-proxy --upload-certs 2>&1 \
+    | sed -u -E \
+      -e 's/(Using token:)[[:space:]]*[^[:space:]]+/\1 <redacted>/' \
+      -e 's/(--token|--certificate-key)([[:space:]=]+)[^[:space:]\\]+/\1\2<redacted>/g' \
+      -e '/Using certificate key:[[:space:]]*$/{' -e n -e 's/^.*$/<redacted>/' -e '}' \
+      -e 's/(Using certificate key:)[[:space:]]*[^[:space:]]+/\1 <redacted>/'
 fi
 
 # Bound the apiserver's heap before anything else lands on this node. kubeadm gives it no

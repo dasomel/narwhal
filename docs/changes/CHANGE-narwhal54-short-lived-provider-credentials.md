@@ -144,8 +144,8 @@ green check.
     vs. dual-secret overlap window (old secret valid until a grace period expires). Keycloak's
     admin API supports immediate regeneration only for client secrets AFAIK — an overlap window
     would need application-side handling the portal doesn't have; default to immediate
-    regeneration and accept a brief portal-side 401→refresh cycle (already handled per the
-    2026-09-29 gap analysis: 403 forces one refresh/retry).
+    regeneration and accept a brief portal-side 401→refresh cycle (already handled:
+    `portal/src/lib/keycloak-client.ts` refreshes and retries once on 401).
   - **APISIX**: `rotate-apisix-admin-key.sh` already replaces the Secret, restarts APISIX and the
     ingress controller and restarts the portal. Making it restart-free means dropping the portal
     restart now that the portal re-reads the mounted file; the APISIX/IC restarts stay unless a
@@ -198,8 +198,9 @@ Every AC above requires live evidence, not just a new static check.
 
 ## Evidence and durable synchronization
 
-- Evidence location/format: `.agents/evals/traces/` behavior-contract trace per provider PR (this
-  touches `scripts/cluster/**`, which is a high-risk path under `.agents/evals/risk-policy.json`).
+- Evidence location/format: `.agents/evals/traces/` behavior-contract trace per provider PR. The
+  gate does not require one for `scripts/cluster/**`, which `.agents/evals/risk-policy.json` does not
+  list as high-risk; this package asks for it because the change handles credentials.
 - Tests or checks that become durable regression controls: static idempotency checks per provider
   in `scripts/test/regression-check-kakao.sh`, next free R-id per provider PR.
 - Documentation to update: this file's Status/Review record as each AC lands; `docs/common/

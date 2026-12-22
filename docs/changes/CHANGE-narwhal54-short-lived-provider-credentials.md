@@ -2,7 +2,7 @@
 
 - Change class: `D`
 - Owner: (unassigned)
-- Related issue: narwhal#382 (formerly dasomel/narwhal-portal#54; cluster-side half); prior work: dasomel/narwhal-portal#134 (ArgoCD/Gitea read-path typed errors), dasomel/narwhal-portal#176 (K8s 401/403 → `K8sCredentialError`), PRs narwhal#938 and narwhal#944 (portal reads provider credentials as re-read files)
+- Related issue: narwhal#382 (formerly dasomel/narwhal-portal#54; cluster-side half); prior work: dasomel/narwhal-portal#134 (ArgoCD/Gitea read-path typed errors), dasomel/narwhal-portal#176 (K8s 401/403 → `K8sCredentialError`), PRs narwhal#938 (typed, fail-closed credential errors) and narwhal#944 (provider credentials mounted as files and re-read on rotation)
 - Status: `Draft`
 - Accepted by / date: —
 
@@ -40,8 +40,8 @@ side provisions.
 The portal-side prerequisite is done: the portal mounts the Keycloak admin, Gitea, ArgoCD and APISIX
 credentials as files (`*_FILE` variables and the `provider-credentials` volume in
 `gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml`) and re-reads them
-(`portal/src/lib/provider-secret.ts`, `portal/src/lib/cluster-credential-files.ts`;
-narwhal#938 and narwhal#944). `envFrom` stays alongside as a rollout-order guard.
+(`portal/src/lib/provider-secret.ts`; narwhal#944). Typed, fail-closed credential errors came
+earlier with narwhal#938. `envFrom` stays alongside as a rollout-order guard.
 
 ## Intent
 
@@ -69,7 +69,7 @@ green check.
 - Kubernetes API credentials (already projected-SA-token based; portal-side typed-error work is
   dasomel/narwhal-portal#176, already merged).
 - Changing what the portal *does* with a credential once obtained (retry/refresh logic lives in
-  narwhal-portal).
+  `portal/`).
 - Introducing a general secrets-manager (OpenBao already exists and is out of scope for portal's
   provider credentials specifically — the portal's OpenBao *client* credential is already
   projected/short-lived per the 2026-09-29 gap analysis).
@@ -193,7 +193,7 @@ Every AC above requires live evidence, not just a new static check.
   loss risk beyond a transient credential mismatch, recoverable by re-running the provisioning
   script.
 - Compatibility or migration obligations: the portal re-reads the mounted provider credential
-  files (narwhal#938, #944), so rotation is transparent to a current portal. An older portal image
+  files (narwhal#944), so rotation is transparent to a current portal. An older portal image
   ignores the `*_FILE` variables and keeps the `envFrom` value until restarted.
 
 ## Evidence and durable synchronization

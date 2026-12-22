@@ -182,4 +182,20 @@ describe("POST /api/catalog/[name]/rollback outcome mapping (#47, fetch-level)",
     expect(JSON.stringify(vi.mocked(pushEvent).mock.calls)).not.toContain(FAKE_HOST)
     expect(JSON.stringify(vi.mocked(pushEvent).mock.calls)).not.toContain(FAKE_TOKEN)
   })
+
+  // #1117: the refusal stays Argo CD's; the route only adds a code the UI can translate.
+  it.each([
+    ["automated sync", { automated: {} }, 400, "auto_sync_enabled"],
+    ["automated.enabled false", { automated: { enabled: false } }, 400, undefined],
+    ["automated sync, another status", { automated: {} }, 409, undefined],
+  ])("rejected rollback with %s", async (_label, syncPolicy, status, code) => {
+    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? json({}, status) : json({ ...app, spec: { ...app.spec, syncPolicy } }, 200),
+    )
+    const res = await call()
+    expect(res.status).toBe(status)
+    expect(res.body).toMatchObject({ success: false, outcome: "rejected", error: `ArgoCD rejected the rollback (HTTP ${status})` })
+    expect(res.body.code).toBe(code)
+    expect(posts()).toHaveLength(1)
+  })
 })

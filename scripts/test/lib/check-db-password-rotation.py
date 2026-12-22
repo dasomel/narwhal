@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 LIB = "scripts/common/lib.sh"
@@ -117,6 +118,12 @@ ok = "-w" in sys.argv and "-h" in sys.argv and os.environ.get("PGPASSWORD") == j
 sys.exit(0 if ok else 2)
 '''
 
+# The scripts poll up to 60 times and every stub call starts Python: cap the polls, or a case takes minutes under load.
+SEQ = """#!/bin/sh
+last=$2; [ "$last" -le 3 ] || last=3
+i=$1; while [ "$i" -le "$last" ]; do echo "$i"; i=$((i + 1)); done
+"""
+
 APPS = {
     "harbor": {"secret": "harbor-db-credentials", "key": "password", "src": "harbor-password"},
     "keycloak": {"secret": "keycloak-db-secret", "key": "password", "src": "keycloak-password"},
@@ -137,7 +144,7 @@ def run(src, app, state, prelude=""):
     spec = APPS[app]
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        for name, body in (("kubectl", STUB), ("psql", PSQL), ("sleep", "#!/bin/sh\nexit 0\n")):
+        for name, body in (("kubectl", STUB), ("psql", PSQL), ("sleep", "#!/bin/sh\nexit 0\n"), ("seq", SEQ)):
             (d / name).write_text(body)
             (d / name).chmod(0o755)
         (d / "state.json").write_text(json.dumps(state))
@@ -271,19 +278,17 @@ def main():
     if errs:
         return 1
     if "--mutation-verify" in sys.argv:
-        survived = 0
-        for label, path, old, new in mutations():
+        def survives(mutation):
+            label, path, old, new = mutation
             if src[path].count(old) < 1:
-                print(f"FAIL: mutation '{label}' no longer applies")
-                survived += 1
-                continue
-            mutated = dict(src)
-            mutated[path] = src[path].replace(old, new, 1)
-            caught = bool(check(mutated))
-            if not caught:
-                print(f"FAIL: mutation '{label}' was not caught")
-                survived += 1
+                return f"FAIL: mutation '{label}' no longer applies"
+            found = check({**src, path: src[path].replace(old, new, 1)})
+            return None if found else f"FAIL: mutation '{label}' was not caught"
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            survived = [line for line in pool.map(survives, mutations()) if line]
         if survived:
+            print("\n".join(survived))
             return 1
         print(f"mutations caught: {len(mutations())}")
     print("OK: database password rotation reaches Harbor, Gitea and Keycloak and fails closed (#1129)")

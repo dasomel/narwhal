@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n-client"
 import { apiFetchJson } from "@/lib/scope-guard"
 import type { ArgoApp } from "@/lib/argocd"
 import { revisionLabel } from "@/lib/argo-revision"
+import { isAutoSyncEnabled } from "@/lib/argo-sync-policy"
 import { PodLogsViewer } from "./pod-logs-viewer"
 import { ServiceQualityTab } from "./service-quality-tab"
 import { ServiceDependenciesTab } from "./service-dependencies-tab"
@@ -49,12 +50,17 @@ export function ServiceDetail() {
   const t = useT()
   const { name } = useParams<{ name: string }>()
   const [activeTab, setActiveTab] = useState<Tab>("overview")
+  // #1117: `dataUpdatedAt` of the result on screen when Argo CD refused a rollback for auto-sync.
+  const [refusedAt, setRefusedAt] = useState<number | null>(null)
 
-  const { data, isLoading, error, refetch } = useQuery<DetailResponse>({
+  const { data, dataUpdatedAt, isLoading, error, refetch } = useQuery<DetailResponse>({
     queryKey: ["catalog", name],
     queryFn: ({ signal }) => apiFetchJson<DetailResponse>(`/api/catalog/${name}`, { signal }),
     refetchInterval: 15_000,
   })
+
+  // A failed refetch keeps the explanation; any successful one lets the app's spec decide.
+  const autoSyncRefused = refusedAt === dataUpdatedAt
 
   if (isLoading && !data) {
     return <DataState state="loading" onRetry={() => { void refetch() }} />
@@ -64,6 +70,7 @@ export function ServiceDetail() {
     return (
       <Card className="p-8 text-center">
         <DataState state="unavailable" onRetry={() => { void refetch() }} />
+        {autoSyncRefused && <p className="text-sm text-muted-foreground mt-2">{t("svcAction.rollbackAutoSync")}</p>}
         <Link href="/catalog" className="text-blue-600 hover:underline text-sm mt-2 inline-block">
           {t("catalog.backToList")}
         </Link>
@@ -89,7 +96,16 @@ export function ServiceDetail() {
           {app.status.sync.status}
         </Badge>
         <div className="ml-auto">
-          <ServiceActions name={app.metadata.name} history={history} />
+          <ServiceActions
+            name={app.metadata.name}
+            history={history}
+            autoSync={isAutoSyncEnabled(app.spec.syncPolicy)}
+            autoSyncRefused={autoSyncRefused}
+            onAutoSyncRefused={() => {
+              setRefusedAt(dataUpdatedAt)
+              void refetch() // cancels a fetch already in flight, whose result could be older
+            }}
+          />
         </div>
       </div>
 

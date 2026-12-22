@@ -6,6 +6,7 @@ import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, HttpClientErro
 import type { DependencyState } from "./dependency-health"
 import { invalidateProviderSecret, readProviderSecret } from "./provider-secret"
 import { appRevisionLabel } from "./argo-revision"
+import type { ArgoSyncPolicy } from "./argo-sync-policy"
 
 function argocdUrl(): string {
   return getDependencyUrl("ARGOCD_URL", "http://localhost:8080")
@@ -59,6 +60,7 @@ export interface ArgoApp {
     project?: string
     source?: { repoURL?: string; targetRevision?: string; chart?: string; path?: string }
     destination?: { server?: string; name?: string; namespace?: string }
+    syncPolicy?: ArgoSyncPolicy
   }
   status: {
     // Multi-source apps carry `revisions` and omit `revision` (here, in syncResult and in history).

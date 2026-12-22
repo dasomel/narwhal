@@ -22,10 +22,11 @@ Fails when: a password is in the SQL text; a bind value is missing, reordered or
 first statement is not `SET log_min_messages = panic;`, or the setting is changed or reset later; a PASSWORD clause
 takes anything but current_setting of its own user; a set_config result is selected raw (it would print the
 password); the psql that receives the SQL lacks `-v ON_ERROR_STOP=1`, echoes (-a, -b, -e, -E, --echo-*, ECHO=) or
-redirects its output; or a psql command line carries a password.
+redirects its output anywhere in the pipeline (2>&1 excepted) or filters it with a further pipe; the SQL opens a new
+session (\\c, \\connect), which would not be quiet; or a psql command line carries a password.
 
-Limits (honest): only the ensure-databases block and psql lines of 07-cnpg.sh are read. postInitSQL in the Cluster
-manifest and gitops/resources/narwhal-db.yaml are NOT covered.
+Limits (honest): only the ensure-databases block and psql lines of 07-cnpg.sh are read, and a redirect of an
+enclosing block or `exec` is not seen. The Cluster manifests and the step's failure handling are R503's job.
 
 Usage: check-cnpg-server-log-secrets.py [--mutation-verify]
 """
@@ -44,7 +45,7 @@ QUIET = "SET log_min_messages = panic;"
 
 def build_sql(text: str) -> str:
     """Run the script's own lines from the first *_PW_B64 assignment (or ENSURE_SQL) to the end of the heredoc."""
-    m = re.search(r"^  (?:[A-Z]+_PW_B64=|ENSURE_SQL=).*?^ENDSQL\n\)$", text, re.M | re.S)
+    m = re.search(r"^ *(?:[A-Z]+_PW_B64=|ENSURE_SQL=).*?^ENDSQL\n\)$", text, re.M | re.S)
     if not m:
         raise ValueError("ENSURE_SQL block not found")
     prelude = "".join(f'{a.upper()}_DB_PASS="$FAKE_{a.upper()}"\n' for a in APPS)
@@ -57,6 +58,11 @@ def build_sql(text: str) -> str:
     return out.stdout
 
 
+def strip_comments(line: str) -> str:
+    """Drop a `--` SQL comment, but not a `--` inside quotes."""
+    return re.sub(r"""('[^']*'|"[^"]*")|--.*""", lambda m: m.group(1) or "", line).strip()
+
+
 def problems(text: str) -> list[str]:
     try:
         sql = build_sql(text)
@@ -64,7 +70,7 @@ def problems(text: str) -> list[str]:
         return [str(e)]
     found = []
     b64 = {a: base64.b64encode(v.encode()).decode() for a, v in FAKE.items()}
-    lines = [ln.strip() for ln in sql.splitlines() if ln.strip() and not ln.strip().startswith("--")]
+    lines = [s for s in map(strip_comments, sql.splitlines()) if s]
     code = "\n".join(lines)
     for a in APPS:
         if FAKE[a] in sql or "FAKE" in sql:
@@ -86,9 +92,21 @@ def problems(text: str) -> list[str]:
         found.append("log_min_messages is changed or reset after the first statement")
     if re.search(r"^\\(un)?set\s+(ON_ERROR_STOP|ECHO)", code, re.M):
         found.append("the SQL changes ON_ERROR_STOP or ECHO")
+    if re.search(r"\\c(onnect)?(?![A-Za-z])", code):
+        found.append("the SQL opens a new session (\\c), which starts without the quiet setting")
     joined = re.sub(r"\\\n\s*", " ", text)
-    feeds = re.findall(r'"\$\{ENSURE_SQL\}"\s*\|[^\n]*?\bpsql\b([^\n;]*)', joined)
-    found += psql_problems(feeds[0]) if len(feeds) == 1 else ["the SQL is not piped to exactly one psql"]
+    # The whole pipeline, from the SQL to the end of the command: `2>/dev/null` on kubectl hides the errors too.
+    pipes = re.findall(r'[^\n;]*"\$\{ENSURE_SQL\}"\s*\|[^\n;]*', joined)
+    pipes = [re.split(r"&&|\|\|", p.replace("2>&1", ""))[0] for p in pipes]
+    feeds = [m.group(1) for p in pipes if (m := re.search(r"\bpsql\b(.*)", p))]
+    if len(feeds) != 1:
+        found.append("the SQL is not piped to exactly one psql")
+    else:
+        if ">" in pipes[0]:
+            found.append("the pipeline output is redirected: it is the only place this session's errors appear")
+        if pipes[0].count("|") != 1:
+            found.append("the pipeline has a further pipe, which can hide psql errors")
+        found += psql_problems(feeds[0])
     for ln in joined.splitlines():
         if re.match(r"(?!\s*#).*\bpsql\b", ln) and re.search(r"_PASS\b|_PASS\}|_PW_B64", ln.split("psql", 1)[1]):
             found.append("a psql command line carries a password")
@@ -98,10 +116,10 @@ def problems(text: str) -> list[str]:
 def psql_problems(args: str) -> list[str]:
     """Options of the psql that receives the SQL: errors must stop it and nothing may echo a statement."""
     found, tokens = [], shlex.split(args)
-    if "-v ON_ERROR_STOP=1" not in " ".join(tokens) or args.count("ON_ERROR_STOP") != 1:
+    joined = " ".join(tokens)
+    if not re.search(r"(?:-[a-zA-Z]*v ?|--(?:set|variable)[= ])ON_ERROR_STOP=1(?![\w])", joined) \
+            or joined.count("ON_ERROR_STOP") != 1:
         found.append("psql runs without -v ON_ERROR_STOP=1")
-    if ">" in args:
-        found.append("psql output is redirected: it is the only place this session's errors appear")
     skip = False
     for tok in tokens:
         if skip:
@@ -141,6 +159,11 @@ def mutants(text: str) -> dict[str, str]:
         **{f"psql {flag}": tx(run, f"{run} {flag}") for flag in
            ("-a", "-e", "-b", "-E", "-qa", "--echo-all", "--echo-errors", "--echo-queries", "-v ECHO=all")},
         "psql errors discarded": tx("-v VERBOSITY=terse; then", "-v VERBOSITY=terse 2>/dev/null; then"),
+        "kubectl exec errors discarded before psql": tx('"${PRIMARY_POD}" -- \\\n        psql', '"${PRIMARY_POD}" 2>/dev/null -- \\\n        psql'),
+        "stderr of the SQL producer discarded": tx('"${ENSURE_SQL}" | kubectl', '"${ENSURE_SQL}" 2>/dev/null | kubectl'),
+        "psql output filtered by a further pipe": tx("-v VERBOSITY=terse; then", "-v VERBOSITY=terse 2>&1 | grep -v ERROR; then"),
+        "new session with \\c": tx("DO \\$\\$", "\\c harbor\nDO \\$\\$"),
+        "new session with \\connect": tx("DO \\$\\$", "\\connect harbor\nDO \\$\\$"),
         "literal password back in CREATE USER": tx(cur, lit),
         "literal password back in ALTER USER": tx(f"ALTER USER harbor WITH PASSWORD %L', {cur}", f"ALTER USER harbor WITH PASSWORD %L', {lit}"),
         "password in an SQL statement outside the block": tx("\\$\\$;\n", "\\$\\$;\nALTER USER harbor WITH PASSWORD '${HARBOR_DB_PASS}';\n"),
@@ -149,6 +172,19 @@ def mutants(text: str) -> dict[str, str]:
         "bind values swapped": tx("'${HARBOR_PW_B64}' '${GITEA_PW_B64}'", "'${GITEA_PW_B64}' '${HARBOR_PW_B64}'"),
         "set_config result printed": tx("false) IS NOT NULL AS harbor", "false) AS harbor"),
         "password on the psql command line": tx(run, 'psql -U postgres -v pw="${HARBOR_DB_PASS}" -v ON_ERROR_STOP=1'),
+    }
+
+
+def harmless(text: str) -> dict[str, str]:
+    """Edits that change nothing the server or the operator sees; each must still pass."""
+    def tx(old: str, new: str) -> str:
+        assert old in text, f"harmless anchor drifted: {old[:50]!r}"
+        return text.replace(old, new, 1)
+
+    return {
+        "--set=ON_ERROR_STOP=1": tx("-v ON_ERROR_STOP=1", "--set=ON_ERROR_STOP=1"),
+        "2>&1 on psql": tx("-v VERBOSITY=terse; then", "-v VERBOSITY=terse 2>&1; then"),
+        "trailing SQL comment naming log_min_messages": tx(QUIET, QUIET + " -- log_min_messages stays panic"),
     }
 
 
@@ -166,6 +202,11 @@ def main(argv: list[str]) -> int:
                 print(f"FAIL mutation '{name}' was not caught")
                 return 1
             print(f"OK mutation caught: {name}")
+        for name, edited in harmless(text).items():
+            if problems(edited):
+                print(f"FAIL harmless edit '{name}' was rejected: {problems(edited)}")
+                return 1
+            print(f"OK harmless edit accepted: {name}")
     return 0
 
 

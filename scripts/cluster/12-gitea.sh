@@ -199,15 +199,13 @@ GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea \
 
 # D-1129-GITEA (#1129): the helm upgrade and rollout wait above only warn when they fail, which would leave the
 # old password in app.ini while this script reported success. A changed value changes the chart's checksum/config
-# annotation, so a successful upgrade restarts the pod by itself; read back what that pod merged.
+# annotation, so a successful upgrade restarts the pod by itself. `gitea admin auth list` makes Gitea read its
+# own app.ini and log in to the database. The file is not parsed here: Gitea quotes some values ("...", `...`,
+# triple quotes), and the role accepts only the current password, so a successful login proves it is that one.
 gitea_db_current=false
 if [ -n "${GITEA_POD}" ]; then
   for attempt in 1 2 3 4 5; do
-    if printf '%s\n' "${GITEA_DB_PASS}" | kubectl exec -i -n devtools "${GITEA_POD}" -c gitea -- sh -c '
-        IFS= read -r want || exit 1
-        have=$(sed -n "/^\[database\]/,/^\[[a-z]/s/^PASSWD[[:space:]]*=[[:space:]]*//p" /data/gitea/conf/app.ini)
-        have=${have#\`}; have=${have%\`}
-        [ -n "${have}" ] && [ "${have}" = "${want}" ]' >/dev/null 2>&1; then
+    if kubectl exec -n devtools "${GITEA_POD}" -c gitea -- /app/gitea/gitea admin auth list >/dev/null 2>&1; then
       gitea_db_current=true
       break
     fi
@@ -219,7 +217,7 @@ if [ "${gitea_db_current}" != true ]; then
   echo "  Check: helm status gitea -n devtools; kubectl get pods -n devtools -l app.kubernetes.io/name=gitea" >&2
   exit 1
 fi
-echo "Gitea DB password verified (role login and running app.ini)"
+echo "Gitea DB password verified (role login and database login from the running Gitea)"
 
 if [ -n "${GITEA_POD}" ]; then
   # Create narwhal organization for group→team mapping

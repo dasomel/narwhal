@@ -1,9 +1,9 @@
 # Runbook: rotate the harbor, gitea or keycloak database password (#1129)
 
-Status: not yet trialled end to end with the three applications. The database behaviour in section 1 was measured on a
-throwaway CloudNativePG cluster (operand 18.7, one instance plus a PgBouncer pooler). What Harbor, Gitea and Keycloak
-do on a changed password is read from their charts and the operator source. Run it only with the cluster owner's
-approval (`AGENTS.md` Boundaries), one application at a time, and finish each one before the next.
+Status: trialled 2026-12-23 on a throwaway single-node k3s cluster (CloudNativePG 18.7 with one instance and a
+PgBouncer pooler, Harbor chart 1.20.0, Gitea chart 12.7.0, Keycloak operator 26.8.3). Not trialled on a Narwhal
+cluster: no Argo CD, ingress, ambient mesh, NetworkPolicy or second database instance. Run it only with the cluster
+owner's approval (`AGENTS.md` Boundaries), one application at a time, and finish each one before the next.
 
 ## 1. What happens during a rotation
 
@@ -16,7 +16,7 @@ The source of truth is `database/narwhal-db-credentials` (keys `harbor-password`
 | Gitea | PVC `app.ini`, merged from the chart's inline-config Secret | `12-gitea.sh`: the chart's `checksum/config` changes, so the pod restarts (`Recreate`) | does not own Gitea |
 | Keycloak | `iam/keycloak-db-secret` | operator 26.8.3 hashes the Secret into the pod template and restarts the pod | owns the Keycloak CR, not this Secret |
 
-Measured on the throwaway database, directly on `narwhal-db-rw` and through `narwhal-db-pooler-rw`:
+Measured on the database, directly on `narwhal-db-rw` and through `narwhal-db-pooler-rw`:
 
 - Sessions that are already open keep working after the role password changes.
 - New logins with the old password fail at once; new logins with the new password work at once.
@@ -27,13 +27,14 @@ a new one. That can be minutes later, or not until its next restart. A working U
 
 ## 2. What is interrupted
 
-Durations have not been measured for any application.
+Measured on the throwaway cluster with one probe a second (an authenticated read and a write), images already pulled.
+Expect longer on a loaded cluster.
 
-| Application | Interruption |
-|---|---|
-| Harbor | `harbor-core` rolling update. API, login and push/pull authorization depend on it. With the chart's rolling update the old pod should stay until the new one is Ready |
-| Gitea | Down from the old pod stopping until the new one is Ready (`Recreate`, one replica). Argo CD cannot fetch charts meanwhile |
-| Keycloak | Single instance: SSO and new logins are down while the pod restarts |
+| Application | Interruption seen | Script run time |
+|---|---|---|
+| Harbor | `harbor-core` rolling update: at most one failed probe (about 1 s) per rotation, five rotations | `08-5-registry.sh` 12 to 44 s |
+| Gitea | About 7 s with no answer (`Recreate`, one replica), three rotations. Argo CD cannot fetch charts meanwhile | `12-gitea.sh` about 30 s |
+| Keycloak | Single instance: SSO down 9 to 24 s. The operator starts the restart 40 to 70 s after the Secret changes | `11-keycloak.sh` 79 to 89 s |
 
 ## 3. Prepare
 
@@ -90,17 +91,19 @@ Then log in to the Harbor UI and open a project (both read the database).
 ```bash
 secret_patch iam keycloak-db-secret "password=${new}"
 kubectl rollout status statefulset/keycloak -n iam --timeout=600s
+for i in $(seq 1 30); do pods_env_is iam app=keycloak keycloak KC_DB_PASSWORD "${new}" && break; sleep 10; done
+kubectl rollout status statefulset/keycloak -n iam --timeout=600s
 pods_env_is iam app=keycloak keycloak KC_DB_PASSWORD "${new}" && echo "keycloak has the new password"
 ```
 
-The operator may take a little while to start the rollout, so repeat the last two commands if the check fails at once.
-If it still fails after 5 minutes: `kubectl delete pod -n iam keycloak-0`, then repeat them. Then log in through SSO.
+The operator takes up to about a minute to start, so the loop waits for it. If the last line prints nothing:
+`kubectl delete pod -n iam keycloak-0`, then run the last three lines again. Then log in through SSO.
 
 ### Gitea
 
 Gitea has no safe hand edit (the password sits inside a multi-line chart Secret), so run its script. It needs the
 bundled charts in `/home/vagrant/charts`. It checks the login first, upgrades the release, and fails unless the
-running pod's `app.ini` has the new value.
+running Gitea can log in to its database (`gitea admin auth list`).
 
 ```bash
 bash /home/vagrant/scripts/cluster/12-gitea.sh
@@ -133,10 +136,10 @@ A Phase 2 re-run also converges: `07-cnpg.sh` sets the three role passwords from
 the role does not accept and leaves the application's copy unchanged. Differences from the short path:
 
 - All three applications are off their password at the same time, for much longer.
-- Until [#1128](https://github.com/dasomel/narwhal/issues/1128) is merged, `07-cnpg.sh` on an installed cluster must be
-  followed by `14-gitops-bootstrap.sh`, which restores the GitOps form of the database cluster.
 - `08-5-registry.sh` and `11-keycloak.sh` apply their bootstrap form of Harbor and Keycloak, which Argo CD then
   reverts, with further restarts.
+- `08-5-registry.sh` restarts `harbor-core` on every run, changed password or not, because `helm upgrade` renders a
+  new `checksum/secret`.
 - `08-5-registry.sh` is not a critical script: in a Phase 2 run its failure is only a `WARN` line. Read the output for
   `ERROR:` or run it on its own.
 

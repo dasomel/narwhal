@@ -2,7 +2,7 @@
 """R505 (D-1129, #1129): a changed database password in narwhal-db-credentials reaches Harbor, Gitea and Keycloak.
 
 Runs the real blocks of 08-5-registry.sh, 11-keycloak.sh and 12-gitea.sh with the real lib.sh, against a stateful
-kubectl stub. The stub runs the scripts' own in-container `sh -c` programs (psql login, env compare, app.ini read),
+kubectl stub. The stub runs the scripts' own in-container `sh -c` programs (psql login, env compare),
 so a broken program fails here too. Cases per app: changed, unchanged, stopped half way, empty value, rejected
 login, restart that does not take. No password may appear on any argv. --mutation-verify breaks the sources and
 expects the check to fail. No cluster needed.
@@ -89,9 +89,10 @@ elif argv[0] == "exec":
     if pod == "narwhal-db-1":
         pass
     elif pod == "gitea-pod":
-        ini = d + "/app.ini"
-        open(ini, "w").write("[server]\nPASSWD = other\n[database]\nDB_TYPE = postgres\nPASSWD = " + st["pods"]["gitea"] + "\n[security]\nPASSWD = x\n")
-        cmd = [c.replace("/data/gitea/conf/app.ini", ini) for c in cmd]
+        # `gitea admin auth list` logs in with the password the pod's app.ini holds
+        if cmd != ["/app/gitea/gitea", "admin", "auth", "list"]:
+            sys.stderr.write("stub: unexpected gitea command\n"); sys.exit(9)
+        sys.exit(0 if st["pods"]["gitea"] == st["roles"]["gitea"] else 1)
     else:
         app = pod[:-4]
         env[{"harbor": "POSTGRESQL_PASSWORD", "keycloak": "KC_DB_PASSWORD"}[app]] = st["pods"][app]
@@ -197,7 +198,7 @@ def cases(app):
     else:
         out += [
             ("upgrade merged the new value", state_for(app, NEW, NEW, None, NEW), True, None, 0),
-            ("upgrade failed, app.ini stale", state_for(app, NEW, NEW, None, OLD), False, None, 0),
+            ("upgrade failed, Gitea still on the old password", state_for(app, NEW, NEW, None, OLD), False, None, 0),
         ]
     return out
 
@@ -247,8 +248,8 @@ def mutations():
         ("keycloak stale pod accepted", KEYCLOAK, '  echo "  Check: kubectl get pods -n iam; kubectl logs -n iam -l app=keycloak --tail=50" >&2\n  exit 1', "  :"),
         ("keycloak password back on argv", KEYCLOAK, 'echo "DB auth verified OK"', 'echo "DB auth verified OK"\nkubectl exec -n database narwhal-db-1 -- env PGPASSWORD="${KEYCLOAK_DB_PASS}" true || true'),
         ("gitea gate removed", GITEA, 'if ! db_login_ok gitea gitea "${GITEA_DB_PASS}"; then', "if false; then"),
-        ("gitea stale app.ini accepted", GITEA, '  exit 1\nfi\necho "Gitea DB password verified', '  :\nfi\necho "Gitea DB password verified'),
-        ("gitea reads any PASSWD line", GITEA, r'/^\[database\]/,/^\[[a-z]/s/', "s/"),
+        ("gitea stale password accepted", GITEA, '  exit 1\nfi\necho "Gitea DB password verified', '  :\nfi\necho "Gitea DB password verified'),
+        ("gitea database login not checked", GITEA, "/app/gitea/gitea admin auth list >/dev/null 2>&1", "true"),
         ("lib login over the trusted local socket", LIB, "psql -w -h narwhal-db-rw.database.svc.cluster.local", "psql -w"),
         ("lib empty password reaches psql", LIB, 'echo "db_login_ok: empty password for role ${role}" >&2\n    return 1', "return 0"),
         ("lib stale pod counted as current", LIB, '[ "${have}" = "${want}" ]\' sh "${var}"', "true' sh \"${var}\""),

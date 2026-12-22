@@ -172,7 +172,9 @@ echo "Configuring Harbor offline security DB project..."
 
 # Wait for Harbor to be ready before API calls
 echo "Waiting for Harbor core pod..."
-kubectl wait --for=condition=Ready pod -l app=harbor,component=core -n devtools --timeout=300s || true
+# rollout status, not `kubectl wait pod -l`: after a rollout the old pod can still be terminating, and waiting on
+# it for Ready runs the whole 300s (measured while rotating, #1129).
+kubectl rollout status deployment/harbor-core -n devtools --timeout=300s || true
 
 # Wait for Harbor API to respond via internal ClusterIP
 # (harbor.local.narwhal.internal DNS is not yet available — dnsmasq runs at step 10)

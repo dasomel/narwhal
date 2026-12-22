@@ -325,29 +325,47 @@ else
 
   # Build idempotent SQL: create user+db only when absent, set password unconditionally
   # (password update is safe because the secret already holds the correct value)
+  # D-NO-SECRET-SERVERLOG (#1122, R502): two protections, each covers what the other cannot.
+  # 1. The passwords travel as bind parameters, never as SQL text, because the crash report (postmaster) and the
+  #    deadlock report (the OTHER session) print the statement and no setting of this session controls them.
+  #    base64 keeps quotes and backslashes out of psql argument parsing. Cost: psql 16+ (\bind).
+  # 2. SET log_min_messages = panic, first: this session writes nothing to the server log. CONTEXT carries the
+  #    nested CREATE/ALTER USER with its password, and the statement/duration logs carry the bind values.
+  #    log_error_verbosity = terse is NOT enough: CNPG forces log_destination=csvlog, which writes DETAIL and
+  #    CONTEXT at any verbosity.
+  # Accepted cost: errors of this session are no longer in the server log. psql still prints them, so keep
+  # ON_ERROR_STOP and never add -a, -b, -e or -E. Escape hatch: drop the SET and accept passwords in the pod log.
+  HARBOR_PW_B64=$(printf '%s' "${HARBOR_DB_PASS}" | base64 | tr -d '\n')
+  GITEA_PW_B64=$(printf '%s' "${GITEA_DB_PASS}" | base64 | tr -d '\n')
+  KEYCLOAK_PW_B64=$(printf '%s' "${KEYCLOAK_DB_PASS}" | base64 | tr -d '\n')
   ENSURE_SQL=$(cat <<ENDSQL
+SET log_min_messages = panic;
+SELECT set_config('narwhal.harbor_pw', convert_from(decode(\$1, 'base64'), 'UTF8'), false) IS NOT NULL AS harbor,
+       set_config('narwhal.gitea_pw', convert_from(decode(\$2, 'base64'), 'UTF8'), false) IS NOT NULL AS gitea,
+       set_config('narwhal.keycloak_pw', convert_from(decode(\$3, 'base64'), 'UTF8'), false) IS NOT NULL AS keycloak
+\bind '${HARBOR_PW_B64}' '${GITEA_PW_B64}' '${KEYCLOAK_PW_B64}' \g
 DO \$\$
 BEGIN
   -- harbor
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'harbor') THEN
-    EXECUTE format('CREATE USER harbor WITH PASSWORD %L', '${HARBOR_DB_PASS}');
+    EXECUTE format('CREATE USER harbor WITH PASSWORD %L', current_setting('narwhal.harbor_pw'));
     RAISE NOTICE 'Created user harbor';
   ELSE
-    EXECUTE format('ALTER USER harbor WITH PASSWORD %L', '${HARBOR_DB_PASS}');
+    EXECUTE format('ALTER USER harbor WITH PASSWORD %L', current_setting('narwhal.harbor_pw'));
   END IF;
   -- gitea
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gitea') THEN
-    EXECUTE format('CREATE USER gitea WITH PASSWORD %L', '${GITEA_DB_PASS}');
+    EXECUTE format('CREATE USER gitea WITH PASSWORD %L', current_setting('narwhal.gitea_pw'));
     RAISE NOTICE 'Created user gitea';
   ELSE
-    EXECUTE format('ALTER USER gitea WITH PASSWORD %L', '${GITEA_DB_PASS}');
+    EXECUTE format('ALTER USER gitea WITH PASSWORD %L', current_setting('narwhal.gitea_pw'));
   END IF;
   -- keycloak
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'keycloak') THEN
-    EXECUTE format('CREATE USER keycloak WITH PASSWORD %L', '${KEYCLOAK_DB_PASS}');
+    EXECUTE format('CREATE USER keycloak WITH PASSWORD %L', current_setting('narwhal.keycloak_pw'));
     RAISE NOTICE 'Created user keycloak';
   ELSE
-    EXECUTE format('ALTER USER keycloak WITH PASSWORD %L', '${KEYCLOAK_DB_PASS}');
+    EXECUTE format('ALTER USER keycloak WITH PASSWORD %L', current_setting('narwhal.keycloak_pw'));
   END IF;
 END
 \$\$;

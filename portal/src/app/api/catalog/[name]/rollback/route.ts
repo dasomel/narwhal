@@ -12,6 +12,7 @@ import {
   getOperationOutcome,
   rollbackArgoApp,
 } from "@/lib/argocd"
+import { isAutoSyncEnabled } from "@/lib/argo-sync-policy"
 import { assertK8sName, ValidationError, toValidationErrorBody } from "@/lib/validation"
 import { beginOperation, completeOperation, failOperation } from "@/lib/operation-context"
 import { invalidateFor } from "@/lib/cache-invalidation"
@@ -41,12 +42,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ name: s
     )
   }
 
+  let autoSync = false
   try {
     const app = await assertAppAccessible(name, {
       role: session.user.role,
       groups: session.groups,
       teams: session.teams,
     })
+    autoSync = isAutoSyncEnabled(app.spec.syncPolicy)
     const ctx = await beginOperation({
       request: req,
       session,
@@ -132,7 +135,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ name: s
     }
     // #47: ArgoCD answered 4xx -> NOT accepted; surface its status class (400/404/409...).
     if (err instanceof ArgoRollbackRejectedError) {
-      return NextResponse.json({ success: false, outcome: "rejected", error: err.message }, { status: err.status })
+      // #1117: Argo CD answers its auto-sync refusal (FailedPrecondition) with HTTP 400; the code comes
+      // from the app's spec, never from the error text.
+      const code = autoSync && err.status === 400 ? "auto_sync_enabled" : undefined
+      return NextResponse.json({ success: false, outcome: "rejected", code, error: err.message }, { status: err.status })
     }
     // #47: POST sent, result unknown -> the rollback MAY have been applied. 502 + outcome:"unknown"
     // (not 500 "Rollback failed", not 200 pending: nothing was acknowledged). Clients verify via

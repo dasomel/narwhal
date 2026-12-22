@@ -44,13 +44,16 @@ custom function, an `eval`, a `{ }` or ( ) group piped to tee, or any last pipel
 grep, ssh); a command behind `env`, `xargs`, `timeout`, a leading redirection or a command held in a variable (only a
 variable named *sudo* is skipped); text inside a quoted string run elsewhere (ssh "...", bash -c '...'); a heredoc on
 `sed` or another printer, or one whose `|` ends the opening line; a $( ) holding a `case` pattern; `$'...'` with an
-escaped quote (it can hide what follows); backticks; `printf -v` and `read` renames; output of third-party tools (helm NOTES, chart
+escaped quote (it can hide what follows); backticks; `\\echo`; a `builtin`, `coproc` or `time -p` prefix; an `A+=` or
+`A[0]=` prefix; a blank inside `${x:-a b}` in an assignment prefix; `| sudo VAR=x tee`; a quoted device after tee
+(`tee "/dev/tty" >/dev/null`), or tee's argument on a continuation line; `printf -v` and `read` renames; output of third-party tools (helm NOTES, chart
 hooks, psql without -v ON_ERROR_STOP); Python and other non-.sh files (including scripts/ops/*.py and scripts/airgap/lib
 /*.py run during an install), the Vagrantfile's inline provisioners, portal/scripts and the scripts inside gitops/ YAML.
 Also not caught: `kubectl create token` captured into a variable that is then printed (only the bare/echoed forms are
 seen) and `kubectl get secret -o json | jq` printed through a function. The allow-listed xtrace restore trusts that
 XTRACE_WAS_ON is not reassigned after the guard line. Flagged although
-harmless (loud, so it is noticed): a secret that a command before the `tee` consumes (`echo "$X" | login | tee log`). Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. A message that
+harmless (loud, so it is noticed): a secret that a command before the `tee` consumes (`echo "$X" | login | tee log`), and
+an array literal such as `a=(echo "$PW")`. Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. A message that
 merely contains the text `set -x` is not flagged (tracing is matched at command position only). Static only: it proves no
 known shape is present, not that no credential reaches the log. Every exemption is in ALLOW with a reason.
 
@@ -71,8 +74,8 @@ EMITTER = re.compile(r"^(sudo\s+)?(kubectl\s+[^|;&]*get secrets?\b|openssl rand|
 SINK = re.compile(r"\s*&?\s*(?:sudo(?:\s+-u\s+\S+|\s+-\S+)*\s+)?(?:tee\b|cat\b(?:\s+(?:-\S*|\d?>\S*))*\s*$)")
 # tee writes these to the console even when its own stdout is discarded
 TEE_CONSOLE = re.compile(r"\btee\b[^|;&\n]*\s(?:/dev/(?:stderr|tty)\b|>\(\s*cat\b)")
-# options and env assignments between sudo and its command
-SUDO_ARGS = re.compile(r"(?:[ \t]+(?:-[ug][ \t]+\S+|-\S+|\w+=[^ \t\n\"'$]*))*")
+# options between sudo and its command (env assignments go through the assignment-prefix branch)
+SUDO_ARGS = re.compile(r"(?:[ \t]+(?:-[ug][ \t]+\S+|-\S+))*")
 SUDO_VAR = re.compile(r"\$\{?\w*(?:SUDO|sudo)\w*\}?(?=[ \t])")
 WORD_KEEPS_CMD_POS = {"then", "do", "else", "elif", "if", "while", "until", "!", "sudo", "exec", "time", "command"}
 TRACE = re.compile(r"\bset(?:\s+-[a-zA-Z]+(?:\s+pipefail)?)*\s+-[a-zA-Z]*x|\bset\b[^;|&\n]*\s-[a-zA-Z]*o\s+xtrace|\b(?:ba)?sh\s+-[a-z]*x\b|BASH_XTRACEFD|\bcurl\s[^|;\n]*\s(-v|--verbose)\b|\bhelm\s[^|;\n]*--debug\b")
@@ -194,7 +197,8 @@ def commands(t: str):
                 frames[-1][0] -= 1
             else:
                 q = frames.pop()[1]
-        elif c in "\n;|&{()":  # an unframed `)` ends a case pattern: a command follows on the same line
+        # an unframed `)` ends a case pattern: a command follows on the same line. The `{` of `${x}` starts nothing.
+        elif c in "\n;|&{()" and not (c == "{" and t[i - 1] == "$"):
             cmd, assign = True, None
         elif c in " \t":
             if assign == len(frames):
@@ -481,6 +485,11 @@ def mutants(texts: dict[str, str]) -> dict[str, tuple[dict[str, str], str]]:
         ("tee into >(cat), stdout discarded", 'echo "$NW_PASSWORD" | tee >(cat) >/dev/null', "echo prints"),
         ("heredoc on tee /dev/stderr", "tee /dev/stderr >/dev/null <<EOF\n$NW_PASSWORD\nEOF", "console heredoc names"),
         ("hyphenated heredoc delimiter", "cat <<END-OF-X\n$NW_PASSWORD\nEND-OF-X", "console heredoc names"),
+        ("apostrophe in a hyphenated heredoc body", "cat <<END-OF-X >/tmp/f\nit's\nEND-OF-X\necho \"$NW_PASSWORD\"", "echo prints"),
+        ("echo behind a ${} assignment prefix", 'LANG=${L} echo "$NW_PASSWORD"', "echo prints"),
+        ("echo behind a ${:-} assignment prefix", 'A=${B:-x} echo "$NW_PASSWORD"', "echo prints"),
+        ("echo behind a sudo env assignment", 'sudo HOME=$H echo "$NW_PASSWORD"', "echo prints"),
+        ("heredoc on tee behind a sudo env assignment", "sudo HOME=$H tee /etc/x <<EOF\n$NW_PASSWORD\nEOF", "console heredoc names"),
         ("apostrophe in an earlier heredoc", "python3 - <<'PY'\nr'[^\"\\']'\nPY\necho \"$NW_PASSWORD\"", "echo prints"),
         ("echo inside a heredoc fed to bash", "bash <<EOF\necho $NW_PASSWORD\nEOF", "echo prints"),
         ("`)` and `>` quoted inside $( ) in quotes", 'echo "$(printf "a)>b") $NW_PASSWORD"', "echo prints"),

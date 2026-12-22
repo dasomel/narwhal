@@ -80,7 +80,8 @@ else
 fi
 
 # D-CNPG-NO-PLAINTEXT (#1124, R503): stop before the operator or the Cluster is touched. An empty password would
-# clear the role's password with exit 0. Recovery: set the key in the Secret and re-run this script.
+# clear the role's password with exit 0. Recovery: put the application's current
+# password back in the Secret (a new one cuts Harbor off, #1129; its copy is devtools/harbor-db-credentials), re-run.
 for app in harbor gitea keycloak; do
   case "${app}" in
     harbor) app_pass="${HARBOR_DB_PASS}" ;;
@@ -88,7 +89,7 @@ for app in harbor gitea keycloak; do
     keycloak) app_pass="${KEYCLOAK_DB_PASS}" ;;
   esac
   if [ -z "${app_pass}" ]; then
-    echo "ERROR: database/narwhal-db-credentials key ${app}-password is missing or empty; set it and re-run 07-cnpg.sh." >&2
+    echo "ERROR: database/narwhal-db-credentials key ${app}-password is missing or empty. Put back the password the application uses now, not a new one (#1129), then re-run 07-cnpg.sh." >&2
     exit 1
   fi
 done

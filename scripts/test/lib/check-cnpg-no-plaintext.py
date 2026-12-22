@@ -115,7 +115,7 @@ def run_step(text: str, pods: str, rcs: str, empty: str = ""):
     check, step = blocks(text)
     if not check or not step:
         return None
-    with tempfile.TemporaryDirectory() as state:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as state:
         env = {"PATH": "/usr/bin:/bin", "STATE": state, "PODS": pods, "RCS": rcs,
                **{f"{a.upper()}_DB_PASS": "" if a == empty else FAKE[a] for a in APPS}}
         try:
@@ -247,7 +247,7 @@ def mutants(files: dict[str, str]) -> dict[str, dict[str, str]]:
             "      postInitSQL: [\"ALTER USER a PASSWORD 'x'\"]\n"},
         "empty password check removed": tx(STEP, check, "if false; then"),
         "keycloak password not checked": tx(STEP, "for app in harbor gitea keycloak; do", "for app in harbor gitea; do"),
-        "empty password only warns": tx(STEP, "re-run 07-cnpg.sh.\" >&2\n    exit 1", "re-run 07-cnpg.sh.\" >&2\n    :"),
+        "empty password only warns": tx(STEP, "then re-run 07-cnpg.sh.\" >&2\n    exit 1", "then re-run 07-cnpg.sh.\" >&2\n    :"),
         "failure only warns": tx(STEP, "then re-run 07-cnpg.sh.\" >&2\n  exit 1", "then re-run 07-cnpg.sh.\" >&2"),
         "SQL failure ignored": tx(STEP, "-v VERBOSITY=terse; then", "-v VERBOSITY=terse || true; then"),
         "no retry": tx(STEP, "for attempt in 1 2 3 4 5 6; do", "for attempt in 6; do"),

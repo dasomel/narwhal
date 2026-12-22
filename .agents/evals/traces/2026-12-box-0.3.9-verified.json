@@ -5,6 +5,7 @@
   "task": "Record the measured clean-install result on kube-ready-box 0.3.9 in place of the pending statements",
   "changeContext": {
     "paths": [
+      "Vagrantfile",
       "versions/vmware-fusion.yaml",
       "versions/falco.yaml",
       "VERSIONS.md",
@@ -26,13 +27,15 @@
       "summary": "The docs said the clean install on 0.3.9 was pending and still named 0.3.1 as the validated box; the evidence JSON lists only yq under binaries_scanned for ubuntu-26.04-xfs, so 'scan PASS' covers that binary only.",
       "evidence": [
         "test:gh release download v0.3.9 -R dasomel/kube-ready-box -p v0.3.9-evidence.json, ubuntu-26.04-xfs vmware_desktop and virtualbox: scan PASS, fixable {}, binaries_scanned ['usr/local/bin/yq'] (author lane, 2026-12-22)",
-        "runtime:orchestrator install logs under /Users/m/narwhal-run/cleaninstall (up-attempt1.log, up-attempt2.log, up.log, keep/*.log), figures as reported by the orchestrator, 2026-12-22"
+        "runtime:install logs /Users/m/narwhal-run/cleaninstall/up-attempt1.log (13-argocd.sh failure L3988-3994, host up.sh process gone mid Phase 2), up-attempt2.log (cilium status --wait gave up L10328, apt lock L10386, vagrant reload --provision L10392, Phase 1 done L11673, up.sh gone in 08-1 L11803) and up.log (re-run, Phase 2 rc 0), verified by the orchestrator",
+        "runtime:live observation by the orchestrator on 2026-12-22, VM since destroyed, no log kept: kernel 7.0.0-48, Falco 1/1 Ready with two TOCTOU warnings, 61 of 62 Argo CD Applications Synced/Healthy with chaos-mesh Progressing, portal digest and health 200, manual trivy-db-refresh and trivy-server restart; the log shows trivy-server-0 CrashLoopBackOff and a failed scan pod, and the Trivy DB as cause of the two verify-cluster FAILs is the orchestrator's reading",
+        "test:scripts/test/verify-cluster.sh L1599-1606 accepts Progressing in its health check, so 'All 62 ArgoCD apps Synced+Healthy' does not prove every app was Healthy (author lane, 2026-12-22)"
       ]
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Replaced the pending statements with the measured result and its caveats: two VMs (VM 1 destroyed after the 13-argocd.sh AppProject failure fixed later in #1115; on VM 2 the host up.sh process disappeared during 08-1, cause unknown, and a re-run of scripts/up.sh finished with rc 0), test-sso 144/0, verify-cluster 131/2/3 then 133/0/3 after a manual trivy-db-refresh and trivy-server restart, verify-backup 1 FAIL (per-cluster recipient ConfigMap) and 4 WARN, 61 of 62 Argo CD apps Synced/Healthy (chaos-mesh Progressing, not re-checked), Falco 1/1 Ready with only the two expected arm64 TOCTOU warnings."
+      "summary": "Replaced the pending statements with the measured history and its caveats: VM 1 failed 13-argocd.sh (AppProject apply, fixed later in #1115) and its host up.sh process disappeared, VM destroyed; VM 2 needed a Phase 1 retry (cilium status --wait gave up with hubble-relay/hubble-ui Pending, cause not investigated, apt lock failure, vagrant reload --provision), its host up.sh process disappeared during 08-1 (cause unknown), and re-running scripts/up.sh finished Phase 2 rc 0. Results on VM 2: test-sso 144/0, verify-cluster 133/0/3 after a manual Trivy DB fix, verify-backup 1 FAIL and 4 WARN; kernel, Falco, Argo CD and portal figures are labelled as live observations without a surviving log. The 'scan PASS' wording is qualified to the yq binary in the Vagrantfile comment, CHANGELOG and lessons-log. Commit e06329b4 and portal 1.2.1 come from the removed install worktree."
     },
     {
       "id": "e4",
@@ -48,7 +51,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The docs now state the measured outcome with its interruption caveat. NOT covered and stated as such: HA topology, air-gap install, VirtualBox/amd64, and the #1115 fix (merged after this install). The numbers come from the orchestrator's logs and were not re-run here."
+      "summary": "The docs now state the measured outcome with its interruption history. NOT covered and stated as such: HA topology, air-gap install, VirtualBox/amd64, and the #1115 fix (merged after this install). Log-backed: the failure and retry sequence and the test-sso/verify results as read from up*.log by the orchestrator; live observations with no surviving log are labelled as such. Nothing was re-run in this lane."
     },
     {
       "id": "e6",

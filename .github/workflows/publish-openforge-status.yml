@@ -41,7 +41,7 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
-    uses: dasomel/openforge/.github/workflows/publish-project-status.yml@0276924d288d3426ad2c2c09f5b9878a86c68d11
+    uses: dasomel/openforge/.github/workflows/publish-project-status.yml@3bd88fa2065ed23560e77ed101f928b46161ba55
     with:
       project: narwhal
       repository: dasomel/narwhal

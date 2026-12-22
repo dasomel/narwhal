@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-openforge-status-pin-20261223",
+  "task": "Bump the OpenForge status publisher pin in publish-openforge-status.yml to 3bd88fa2",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/publish-openforge-status.yml",
+      ".agents/evals/traces/2026-12-openforge-status-pin.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One pin changes: the reusable workflow publish-project-status.yml, from 0276924d to 3bd88fa2 (openforge main on 2026-12-23). The trigger guard, inputs, permissions, the secret and the agent-eval pin stay as they are. The job receives OPENFORGE_STATUS_TOKEN, so the called revision was read before the change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Reading the old revision shows that it creates a new branch and a new OpenForge PR for every run and does not regenerate the portfolio wiki.",
+      "evidence": [
+        "repo:dasomel/openforge/.github/workflows/publish-project-status.yml@0276924d -> 'gh pr create' with branch portfolio-status/<project>-<run id>"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The new revision updates an open automation PR through scripts/publish-automation-pr.py (fast-forward pushes only, foreign commits left alone, the token-bearing remote never printed), regenerates the wiki, and requires revision to be a 7-40 character hex SHA. This caller passes workflow_run.head_sha or github.sha, which are commit SHAs and not tag names."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "caller contract, trigger guard, runner egress exemption and workflow syntax",
+      "summary": "The workflow_call inputs, secrets and permissions are the same in both revisions; the guard unit test, R453 with mutations, the immutable input check and actionlint exit 0.",
+      "evidence": [
+        "test:python3 -m unittest scripts.ci.tests.test_publish_openforge_status_guard -> exit 0",
+        "test:python3 scripts/test/lib/check-runner-egress.py --mutation-verify -> exit 0",
+        "test:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> exit 0",
+        "test:actionlint .github/workflows/publish-openforge-status.yml -> exit 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The pin points to the new revision and the caller satisfies its contract. The publish workflow was not run, because a run opens a PR in OpenForge."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete and verified within the stated scope (pin and trace; no live publish run)"
+    }
+  ]
+}

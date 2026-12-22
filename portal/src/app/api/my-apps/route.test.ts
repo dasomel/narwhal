@@ -274,3 +274,19 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     expect(cacheSet).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("GET /api/my-apps — multi-source applications (#1118)", () => {
+  it("shows every revision in the app list and the timeline", async () => {
+    vi.mocked(auth).mockResolvedValue(platformUserA as never)
+    const revisions = ["1234567890123456789012345678901234567890", "v1.20.20"]
+    const app = fakeApp("platform-app", "platform", "platform-system")
+    app.status.sync.revisions = revisions
+    app.status.history = [{ id: 1, revisions, deployedAt: "2026-01-01T00:00:00Z" }]
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [app], state: "ok" })
+
+    const body: MyAppsResponse = await (await GET()).json()
+
+    expect(body.scopedApps[0].revision).toBe("1234567, v1.20.20")
+    expect(body.scopedEvents.map((e) => e.description)).toContain("Deployed revision 1234567, v1.20.20")
+  })
+})

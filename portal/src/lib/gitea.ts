@@ -3,6 +3,7 @@ import { assertHttpsInProduction, getDependencyUrl, isProduction } from "./confi
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy } from "./http-client"
 import { invalidateProviderSecret, readProviderSecret } from "./provider-secret"
 import { hasTenantNamespacePrefix, isValidNamespaceName, isValidTeamId } from "./tenant-ids"
+import { isGitSha } from "./argo-revision"
 
 // Gitea client for the one thing the portal writes: a namespace request.
 //
@@ -127,8 +128,7 @@ function logGatewayRedirect(err: GiteaGatewayRedirectError): void {
   console.error(`[gitea] ${err.message}`)
 }
 
-/** An Argo CD history revision is a commit only if it looks like a git SHA; Helm chart versions (86.2.3, v1.20.2) are not. */
-export const isGitSha = (revision: string): boolean => /^[0-9a-f]{7,40}$/i.test(revision)
+export { isGitSha }
 
 async function api<T>(path: string, init: RequestInit): Promise<T> {
   const token = getGiteaToken()

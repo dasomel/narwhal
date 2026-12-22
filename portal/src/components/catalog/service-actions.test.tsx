@@ -74,8 +74,8 @@ function render(selected: number) {
   ui.actions.length = 0
   ui.mutate.mockClear()
   const history = [{ id: 2, revision: "aaa111", deployedAt: "2026-09-01T00:00:00Z" }]
-  renderToStaticMarkup(<ServiceActions name="checkout-api" history={history} />)
-  return { rollback: ui.mutations[1], confirm: ui.actions[1] }
+  const html = renderToStaticMarkup(<ServiceActions name="checkout-api" history={history} />)
+  return { html, rollback: ui.mutations[1], confirm: ui.actions[1] }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -114,5 +114,14 @@ describe("ServiceActions rollback", () => {
     expect(confirm.disabled).toBe(true)
     confirm.onClick()
     expect(ui.mutate).not.toHaveBeenCalled()
+  })
+
+  // #1118: the outer button follows the same rule as the dialog action.
+  it.each([
+    [2, false],
+    [9, true],
+  ])("with history id %s selected, disables the Rollback button: %s", (selected, disabled) => {
+    const button = render(selected).html.match(/<button[^>]*>svcAction\.rollback<\/button>/)![0]
+    expect(button.includes('disabled=""')).toBe(disabled)
   })
 })

@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react"
 import { useT } from "@/lib/i18n-client"
 import { RollbackOutcomeError, rollbackErrorMessage } from "./rollback-outcome"
 import { rollbackRequest } from "./rollback-request"
+import { revisionLabel, type ArgoRevisionFields } from "@/lib/argo-revision"
 import { Badge } from "@/components/ui/badge"
 import {
   AlertDialog,
@@ -17,21 +18,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 
-interface HistoryEntry {
+interface HistoryEntry extends ArgoRevisionFields {
   id: number
-  revision?: string
-  revisions?: string[]
   deployedAt: string
 }
 
 interface ServiceActionsProps {
   name: string
   history?: HistoryEntry[]
-}
-
-// Multi-source apps record `revisions` and omit `revision`.
-function revisionLabel(entry: HistoryEntry): string {
-  return entry.revision ?? entry.revisions?.join(", ") ?? "-"
 }
 
 export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
@@ -123,13 +117,13 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
               <option value="">{t("svcAction.selectRevision")}</option>
               {history.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {revisionLabel(h)} — {new Date(h.deployedAt).toLocaleDateString()}
+                  {revisionLabel(h, { short: true }) ?? "-"} — {new Date(h.deployedAt).toLocaleString()}
                 </option>
               ))}
             </select>
             <button
               onClick={handleRollback}
-              disabled={isBusy || selectedId === ""}
+              disabled={isBusy || !rollbackEntry}
               className="inline-flex items-center px-3 py-1.5 rounded-md bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {rollbackMutation.isPending ? "..." : t("svcAction.rollback")}
@@ -167,7 +161,7 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
             <AlertDialogTitle>{t("svcAction.rollback")}</AlertDialogTitle>
             <AlertDialogDescription>
               {rollbackEntry
-                ? t("svcAction.confirmRollback", { name, revision: revisionLabel(rollbackEntry) })
+                ? t("svcAction.confirmRollback", { name, revision: revisionLabel(rollbackEntry) ?? "-" })
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { getArgoAppsResult } from "@/lib/argocd"
+import { appRevisionLabel } from "@/lib/argo-revision"
 import { auth } from "@/lib/auth"
 import { appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 import type { ArgoCDResponse, ArgoCDApp } from "@/types/api"
@@ -28,7 +29,7 @@ export async function GET(): Promise<NextResponse<ArgoCDResponse | { error: stri
         project: a.spec.project ?? "default",
         syncStatus: (a.status.sync.status as ArgoCDApp["syncStatus"]) ?? "Unknown",
         healthStatus: (a.status.health.status as ArgoCDApp["healthStatus"]) ?? "Progressing",
-        revision: a.status.sync.revision?.slice(0, 7) ?? a.status.history?.at(-1)?.revision?.slice(0, 7) ?? null,
+        revision: appRevisionLabel(a.status),
         lastSyncedAt: a.status.operationState?.finishedAt ?? a.status.history?.at(-1)?.deployedAt ?? null,
       }))
 

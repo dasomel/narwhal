@@ -5,6 +5,7 @@ import { getDependencyUrl, isProduction } from "./config"
 import { fetchWithPolicy, readJsonWithPolicy, readTextWithPolicy, HttpClientError, type HttpClientErrorKind } from "./http-client"
 import type { DependencyState } from "./dependency-health"
 import { invalidateProviderSecret, readProviderSecret } from "./provider-secret"
+import { appRevisionLabel } from "./argo-revision"
 
 function argocdUrl(): string {
   return getDependencyUrl("ARGOCD_URL", "http://localhost:8080")
@@ -60,19 +61,21 @@ export interface ArgoApp {
     destination?: { server?: string; name?: string; namespace?: string }
   }
   status: {
-    sync: { status: string; revision?: string }
+    // Multi-source apps carry `revisions` and omit `revision` (here, in syncResult and in history).
+    sync: { status: string; revision?: string; revisions?: string[] }
     health: { status: string; message?: string }
     operationState?: {
       phase?: string
       message?: string
       startedAt?: string
       finishedAt?: string
-      syncResult?: { revision?: string }
+      syncResult?: { revision?: string; revisions?: string[] }
     }
     reconciledAt?: string
     history?: Array<{
       id: number
-      revision: string
+      revision?: string
+      revisions?: string[]
       deployedAt: string
       source?: { repoURL?: string; targetRevision?: string }
     }>
@@ -279,7 +282,7 @@ export function appToCatalogService(app: ArgoApp): CatalogService {
     project: app.spec.project ?? "default",
     namespace: app.spec.destination?.namespace ?? "default",
     repoURL: app.spec.source?.repoURL ?? "",
-    revision: app.status.sync.revision?.slice(0, 7) ?? lastHistory?.revision?.slice(0, 7) ?? "-",
+    revision: appRevisionLabel(app.status) ?? "-",
     syncStatus: app.status.sync.status,
     healthStatus: app.status.health.status,
     lastDeployed: lastHistory?.deployedAt ?? app.status.operationState?.finishedAt ?? null,
@@ -364,7 +367,7 @@ export async function syncArgoApp(name: string): Promise<SyncResult> {
   return {
     name: app.metadata.name,
     syncStatus: app.status.sync.status,
-    revision: app.status.sync.revision?.slice(0, 7) ?? app.status.history?.at(-1)?.revision?.slice(0, 7) ?? null,
+    revision: appRevisionLabel(app.status),
   }
 }
 

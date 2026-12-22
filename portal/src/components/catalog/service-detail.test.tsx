@@ -12,13 +12,13 @@ vi.mock("@/lib/i18n-client", () => ({ useT: () => (key: string) => key }))
 import { useQuery } from "@tanstack/react-query"
 import { ServiceDetail } from "./service-detail"
 
-function render(history: unknown[]) {
+function render(history: unknown[], sync: unknown = { status: "Synced" }) {
   vi.mocked(useQuery).mockReturnValue({
     data: {
       app: {
         metadata: { name: "checkout-api" },
         spec: {},
-        status: { sync: { status: "Synced" }, health: { status: "Healthy" }, history },
+        status: { sync, health: { status: "Healthy" }, history },
       },
       alerts: [],
     },
@@ -44,5 +44,28 @@ describe("ServiceDetail rollback control", () => {
   it("labels a multi-source entry with its revisions", () => {
     const html = render([{ id: 3, revisions: ["1.2.3", "ccc333"], deployedAt: "2026-09-03T00:00:00Z" }])
     expect(html).toContain('<option value="3">1.2.3, ccc333 — ')
+  })
+})
+
+// #1118: multi-source apps carry `revisions` and omit `revision`.
+describe("ServiceDetail revisions", () => {
+  const sha = "1234567890123456789012345678901234567890"
+
+  it("shows a multi-source entry's revisions in the Deploy History card, shortening only git SHAs", () => {
+    const html = render([{ id: 3, revisions: [sha, "v1.20.20"], deployedAt: "2026-09-03T00:00:00Z" }])
+    expect(html).toContain('<span class="font-mono text-muted-foreground">1234567, v1.20.20</span>')
+  })
+
+  it("tells two same-day deployments apart by short SHA and time", () => {
+    const times = ["2026-09-03T01:00:00Z", "2026-09-03T05:00:00Z"]
+    const html = render(times.map((deployedAt, id) => ({ id, revision: sha, deployedAt })))
+    for (const [id, at] of times.entries()) {
+      expect(html).toContain(`<option value="${id}">1234567 — ${new Date(at).toLocaleString()}</option>`)
+    }
+  })
+
+  it("shows a multi-source app's sync revisions in the revision card", () => {
+    const html = render([], { status: "Synced", revisions: [sha, "2.8.10"] })
+    expect(html).toContain('<span class="text-sm font-mono">1234567, 2.8.10</span>')
   })
 })

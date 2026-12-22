@@ -46,7 +46,7 @@ test("cluster-admin reviews global effective permissions, opens a scoped catalog
   const response = await syncResponse
   expect(response.status()).toBe(200)
   const body = await response.json()
-  expect(body).toMatchObject({ success: true, app: { syncStatus: "Synced", revision: "verifie" } })
+  expect(body).toMatchObject({ success: true, app: { syncStatus: "Synced", revision: "verified-sync-revision" } })
   expect(body.pending).toBeUndefined()
   await expect(page.getByText("동기화 요청이 전송되었습니다.", { exact: true })).toBeVisible()
 

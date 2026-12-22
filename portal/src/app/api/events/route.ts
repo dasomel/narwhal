@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppsResult } from "@/lib/argocd"
+import { revisionLabel } from "@/lib/argo-revision"
 import { getAlerts } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -131,7 +132,7 @@ export async function GET(request: Request) {
             id: `deploy-${app.metadata.name}-${h.id}`,
             type: "deploy",
             title: `${app.metadata.name}`,
-            description: `Deployed revision ${h.revision?.slice(0, 7) ?? "unknown"}`,
+            description: `Deployed revision ${revisionLabel(h, { short: true }) ?? "unknown"}`,
             timestamp: h.deployedAt,
             severity: "success",
           },

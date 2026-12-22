@@ -3924,6 +3924,10 @@ PYEOF'
   # R501 (D-NO-SECRET-OUTPUT): the host keeps install output in 0644 log files; 13-argocd.sh printed the Argo CD initial admin password and `kubeadm init --upload-certs` prints the bootstrap token and certificate key (both measured in a clean-install log). The house pattern is to print the kubectl command that retrieves a secret, never the value.
   check R501 "no credential value in install output (D-NO-SECRET-OUTPUT): no install script (up.sh, common, cluster, cloud) echo/printf/console-heredocs a secret-valued variable or a secret-reading command substitution, runs an uncaptured secret emitter, traces with set -x, or runs kubeadm init without --skip-token-print, --skip-certificate-key-print and a sed redaction of token and certificate key; messages that name a Secret or print the retrieval command pass; static, name-based, the real kubeadm init sed pipeline is run over a fake transcript (no secret survives, other lines identical, stderr merged, exit status kept), psql with ON_ERROR_STOP needs VERBOSITY=terse, limits in the docstring; 27 mutations caught" \
     python3 scripts/test/lib/check-install-output-secrets.py --mutation-verify
+
+  # R502 (D-NO-SECRET-SERVERLOG): the ensure-databases DO block of 07-cnpg.sh carried three passwords as literals, so the PostgreSQL server log (CNPG pod log) got them on a failed or slow block, a deadlock or a backend crash (reproduced on PostgreSQL 18.7, #1122).
+  check R502 "no database password in the PostgreSQL server log (D-NO-SECRET-SERVERLOG): the ensure-databases SQL of 07-cnpg.sh, built by running the script lines under bash with fake passwords, holds no password text, binds them base64 encoded and in order, takes every PASSWORD from current_setting, sets log_error_verbosity = terse first and only once, never selects a set_config result raw, and no psql command line carries one; stubbed, no PostgreSQL in the suite, postInitSQL and narwhal-db.yaml not covered; 12 mutations caught" \
+    python3 scripts/test/lib/check-cnpg-server-log-secrets.py --mutation-verify
 }
 
 #=========================================

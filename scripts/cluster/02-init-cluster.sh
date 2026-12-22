@@ -353,10 +353,12 @@ else
   yq 'del(select(.kind == "KubeletConfiguration").serverTLSBootstrap)' \
     /tmp/kubeadm-config.yaml > /tmp/kubeadm-initial-config.yaml
   # D-NO-SECRET-OUTPUT (R501): kubeadm prints the bootstrap token, the upload-certs key and a ready-made
-  # join command, and the host keeps this output in 0644 log files. Redact those values on the way out;
+  # join command, and the host keeps this output in 0644 log files. The two --skip-*-print flags make kubeadm
+  # withhold them; the sed is a second layer in case a kubeadm version still prints one of the known shapes;
   # the join material itself is still written to the join files below. pipefail keeps kubeadm's exit status.
-  # Cost: only the known kubeadm shapes are redacted. Escape hatch: read the live values on master-1.
-  sudo kubeadm init --config=/tmp/kubeadm-initial-config.yaml --skip-phases=addon/kube-proxy --upload-certs 2>&1 \
+  # Cost: the console no longer shows a ready-made join command. Escape hatch: read the live values on master-1.
+  sudo kubeadm init --config=/tmp/kubeadm-initial-config.yaml --skip-phases=addon/kube-proxy \
+    --skip-token-print --skip-certificate-key-print --upload-certs 2>&1 \
     | sed -u -E \
       -e 's/(Using token:)[[:space:]]*[^[:space:]]+/\1 <redacted>/' \
       -e 's/(--token|--certificate-key)([[:space:]=]+)[^[:space:]\\]+/\1\2<redacted>/g' \

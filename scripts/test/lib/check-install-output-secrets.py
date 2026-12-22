@@ -18,12 +18,13 @@ finds command-position statements and fails on:
      `kubeadm init --upload-certs` log: `Using token:`, the key on the line AFTER `Using certificate key:`, an inline
      key, `kubeadm join --token X \` blocks, `--certificate-key KEY`, a `sha256:` CA hash). No fake secret may survive,
      the line count and every non-secret line (including the sha256 hash) must be unchanged, and kubeadm's exit status
-     must propagate. It runs the platform sed (BSD on macOS, GNU in CI) and fails, never skips, if sed rejects it;
+     must propagate. The statement must also pass --skip-token-print and --skip-certificate-key-print, so kubeadm
+     itself withholds the values and the sed is only a second layer. It runs the platform sed (BSD on macOS, GNU in CI) and fails, never skips, if sed rejects it;
   5. shell tracing as a command (set -x, set -o xtrace, bash -x), BASH_XTRACEFD, curl -v/--verbose, helm --debug;
   6. a psql that is fed SQL (-v ON_ERROR_STOP) without `-v VERBOSITY=terse`: a failed CREATE/ALTER USER prints the
      statement, with the password, in CONTEXT.
 Secret-valued variable = assigned from a command substitution that reads a Secret (get secret ... base64/jsonpath .data,
-except the `2>&1 >file` stderr-capture idiom), runs openssl rand / bao operator init / kubeadm token|upload-certs / a
+except the `2>&1 >file` stderr-capture idiom), runs openssl rand / generate_password / reads /dev/urandom / bao operator init / kubeadm token|upload-certs / a
 Gitea /tokens POST, calls read_secret_field for a pass/secret/token/key field or create_keycloak_client, or copies one
 such variable without a command substitution (B=${A}-x, fixpoint); or whose name ends in a strict credential suffix and
 is assigned a non-literal. Taint is scoped to the file and function; strict-suffix names are global. A function whose
@@ -52,7 +53,7 @@ GLOBS = ["scripts/up.sh", "scripts/common/*.sh", "scripts/cluster/*.sh", "script
 STRICT_NAME = re.compile(r"(PASSWORD|PASSWD|_PASS|_TOKEN|API_KEY|ADMIN_KEY|VIEWER_KEY|UNSEAL_KEY|CERT_KEY|CLIENT_SECRET)$")
 NOT_VALUE_NAME = re.compile(r"(_FILE|_PATH|_DIR|_NAME|_USER|_LEN|_ARG|_REGEX)$")
 SECRET_SRC = re.compile(
-    r"(get secrets? [^)]*(base64|jsonpath=.?\{\.data)|base64 -d|openssl rand|bao operator init|kubeadm token create"
+    r"(get secrets? [^)]*(base64|jsonpath=.?\{\.data)|base64 -d|openssl rand|generate_password\b|/dev/urandom|bao operator init|kubeadm token create"
     r"|upload-certs|create token|/tokens[\"']?\s|read_secret_field\s+\S+\s+\S+\s+\S*(?:pass|secret|token|key)|create_keycloak_client\b)")
 EMITTER = re.compile(r"^(sudo\s+)?(kubectl\s+[^|;&]*get secrets?\b|openssl rand|kubeadm token create|kubeadm init phase upload-certs|bao operator init|base64 -d|kubectl\s+[^|;&]*create token)")
 WORD_KEEPS_CMD_POS = {"then", "do", "else", "elif", "if", "while", "until", "!", "sudo", "exec", "time", "command"}
@@ -339,6 +340,9 @@ def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
             if not piped or (tail and tail[0] in ("base64", "tr", "cut", "awk", "sed", "head", "cat", "xargs", "jq")):
                 add("emit", text[:30], f"line {line}: secret emitter reaches the console uncaptured: {text.strip()[:60]!r}")
         if re.match(r"(sudo\s+)?kubeadm init\b(?!\s+phase)", text):
+            for flag in ("--skip-token-print", "--skip-certificate-key-print"):
+                if flag not in text.split():
+                    add("kubeadm", flag, f"line {line}: kubeadm init without {flag}: kubeadm prints the value itself")
             for msg in kubeadm_problems(text):
                 add("kubeadm", msg, f"line {line}: kubeadm init pipeline: {msg}")
     return out
@@ -384,6 +388,10 @@ def mutants(texts: dict[str, str]) -> dict[str, dict[str, str]]:
         "kubeadm: break the `Using token:` rule": tx(k, "(Using token:)", "(Using tokens:)"),
         "kubeadm: drop the inline certificate-key rule": tx(k, "-e '}' \\\n      -e 's/(Using certificate key:)[[:space:]]*[^[:space:]]+/\\1 <redacted>/'", "-e '}'"),
         "kubeadm: drop 2>&1": tx(k, "--upload-certs 2>&1 \\\n", "--upload-certs \\\n"),
+        "kubeadm: drop --skip-token-print": tx(k, " --skip-token-print", ""),
+        "kubeadm: drop --skip-certificate-key-print": tx(k, " --skip-certificate-key-print", ""),
+        "generate_password value echoed": tx(a, orig, 'NEWPW=$(generate_password)\necho "$NEWPW"'),
+        "/dev/urandom value echoed": tx(a, orig, 'ENCV=$(head -c 32 /dev/urandom | base64)\necho "$ENCV"'),
         "psql without VERBOSITY=terse": tx("scripts/cluster/07-cnpg.sh", " -v VERBOSITY=terse", ""),
         "heredoc to stderr (cat >&2)": tx(a, orig, get + "cat >&2 <<EOF\nPassword: ${ARGOCD_PASSWORD}\nEOF"),
         "here-string to the console": tx(a, orig, get + 'cat <<<"${ARGOCD_PASSWORD}"'),

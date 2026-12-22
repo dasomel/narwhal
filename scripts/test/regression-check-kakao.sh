@@ -3934,6 +3934,9 @@ PYEOF'
   # R504 (D-CNPG-ONE-SPEC, #1128): 07 and narwhal-db.yaml set different backup paths, retention and Velero exclusion for one Cluster.
   check R504 "one narwhal-db spec (D-CNPG-ONE-SPEC): the Cluster heredoc of 07-cnpg.sh equals the Cluster in gitops/resources/narwhal-db.yaml field by field, with an empty allow-list and no expansion but POSTGRES_VERSION; static, no live object; 11 mutations caught" \
     python3 scripts/test/lib/check-cnpg-spec-parity.py --mutation-verify
+  # R507 (D-CNPG-BARMAN-132, #1136): CNPG 1.32 removes in-tree barmanObjectStore, the only backup of narwhal-db.
+  check R507 "CNPG operator stays below 1.32 while backups are in-tree (D-CNPG-BARMAN-132): the CNPG chart pinned in 07-cnpg.sh and manual-chart-sources.tsv is a reviewed one whose appVersion equals the operator image tag in scripts/airgap/images.txt (missing or non-plain tag fails); from 1.32 no Cluster in gitops/ or a 07-cnpg.sh heredoc may keep backup.barmanObjectStore and every ScheduledBackup needs method: plugin or volumeSnapshot; parsed YAML, static; 23 mutations caught, 5 passing cases" \
+    python3 scripts/test/lib/check-cnpg-barman-132.py --mutation-verify
 }
 
 #=========================================

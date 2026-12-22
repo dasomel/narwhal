@@ -3926,7 +3926,7 @@ PYEOF'
     python3 scripts/test/lib/check-install-output-secrets.py --mutation-verify
 
   # R502 (D-NO-SECRET-SERVERLOG): the ensure-databases DO block of 07-cnpg.sh carried three passwords as literals, so the PostgreSQL server log (CNPG pod log) got them on a failed or slow block, a deadlock or a backend crash (reproduced on PostgreSQL 18.7, #1122).
-  check R502 "no database password in the PostgreSQL server log (D-NO-SECRET-SERVERLOG): the ensure-databases SQL of 07-cnpg.sh, built by running the script lines under bash with fake passwords, holds no password text, binds them base64 encoded and in order, takes every PASSWORD from current_setting, sets log_error_verbosity = terse first and only once, never selects a set_config result raw, and no psql command line carries one; stubbed, no PostgreSQL in the suite, postInitSQL and narwhal-db.yaml not covered; 12 mutations caught" \
+  check R502 "no database password in the PostgreSQL server log (D-NO-SECRET-SERVERLOG): the ensure-databases SQL of 07-cnpg.sh, built by running the script lines under bash with fake passwords, holds no password text, binds them base64 encoded and in order, takes every PASSWORD from current_setting, sets log_min_messages = panic as the first statement and never changes it (log_error_verbosity = terse does not affect csvlog), never selects a set_config result raw; its psql has ON_ERROR_STOP=1, no echo option and no redirect, and no psql command line carries a password; stubbed, no PostgreSQL in the suite, postInitSQL and narwhal-db.yaml not covered; 26 mutations caught" \
     python3 scripts/test/lib/check-cnpg-server-log-secrets.py --mutation-verify
 }
 

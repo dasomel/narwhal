@@ -50,6 +50,8 @@ export function ServiceDetail() {
   const t = useT()
   const { name } = useParams<{ name: string }>()
   const [activeTab, setActiveTab] = useState<Tab>("overview")
+  // #1117: kept here, not in ServiceActions, so it survives the error card a failed refetch shows.
+  const [autoSyncRefused, setAutoSyncRefused] = useState(false)
 
   const { data, isLoading, error, refetch } = useQuery<DetailResponse>({
     queryKey: ["catalog", name],
@@ -65,6 +67,7 @@ export function ServiceDetail() {
     return (
       <Card className="p-8 text-center">
         <DataState state="unavailable" onRetry={() => { void refetch() }} />
+        {autoSyncRefused && <p className="text-sm text-muted-foreground mt-2">{t("svcAction.rollbackAutoSync")}</p>}
         <Link href="/catalog" className="text-blue-600 hover:underline text-sm mt-2 inline-block">
           {t("catalog.backToList")}
         </Link>
@@ -90,7 +93,16 @@ export function ServiceDetail() {
           {app.status.sync.status}
         </Badge>
         <div className="ml-auto">
-          <ServiceActions name={app.metadata.name} history={history} autoSync={isAutoSyncEnabled(app.spec.syncPolicy)} />
+          <ServiceActions
+            name={app.metadata.name}
+            history={history}
+            autoSync={isAutoSyncEnabled(app.spec.syncPolicy)}
+            autoSyncRefused={autoSyncRefused}
+            onAutoSyncRefusal={(refused) => {
+              setAutoSyncRefused(refused)
+              if (refused) void refetch()
+            }}
+          />
         </div>
       </div>
 

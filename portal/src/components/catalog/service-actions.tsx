@@ -3,7 +3,12 @@ import { useId, useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { useSession } from "next-auth/react"
 import { useT } from "@/lib/i18n-client"
-import { RollbackOutcomeError, rollbackErrorMessage } from "./rollback-outcome"
+import {
+  AutoSyncRefusedError,
+  isAutoSyncRefusal,
+  RollbackOutcomeError,
+  rollbackErrorMessage,
+} from "./rollback-outcome"
 import { rollbackRequest } from "./rollback-request"
 import { revisionLabel, type ArgoRevisionFields } from "@/lib/argo-revision"
 import { Badge } from "@/components/ui/badge"
@@ -28,9 +33,18 @@ interface ServiceActionsProps {
   history?: HistoryEntry[]
   /** #1117: Argo CD refuses to roll back such an app. */
   autoSync: boolean
+  /** #1117: Argo CD refused a rollback for that reason, possibly before `autoSync` caught up. */
+  autoSyncRefused: boolean
+  onAutoSyncRefusal: (refused: boolean) => void
 }
 
-export function ServiceActions({ name, history = [], autoSync }: ServiceActionsProps) {
+export function ServiceActions({
+  name,
+  history = [],
+  autoSync,
+  autoSyncRefused,
+  onAutoSyncRefusal,
+}: ServiceActionsProps) {
   const t = useT()
   const autoSyncNoteId = useId()
   const { data: session } = useSession()
@@ -58,7 +72,8 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
       const { url, init } = rollbackRequest(name, historyId)
       return fetch(url, init).then(async (r) => {
         if (!r.ok) {
-          const msg = await rollbackErrorMessage(r, { auto_sync_enabled: t("svcAction.rollbackAutoSync") })
+          if (await isAutoSyncRefusal(r)) throw new AutoSyncRefusedError()
+          const msg = await rollbackErrorMessage(r)
           throw msg ? new RollbackOutcomeError(msg) : new Error(r.statusText)
         }
         return r.json()
@@ -66,8 +81,11 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
     },
     onSuccess: () => setFeedback({ ok: true, msg: t("svcAction.rollbackOk") }),
     // #47: only server-classified unknown/rejected text is shown; everything else stays generic.
-    onError: (err) =>
-      setFeedback({ ok: false, msg: err instanceof RollbackOutcomeError ? err.message : t("svcAction.error") }),
+    onError: (err) => {
+      // #1117: the sentence is too long for the badge; the notice below the controls shows it.
+      if (err instanceof AutoSyncRefusedError) return onAutoSyncRefusal(true)
+      setFeedback({ ok: false, msg: err instanceof RollbackOutcomeError ? err.message : t("svcAction.error") })
+    },
   })
 
   function handleSync() {
@@ -91,12 +109,17 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
     setRollbackDialogOpen(false)
     setFeedback(null)
     // A refetch can drop the selected entry from history while the dialog is open.
-    if (rollbackEntry) rollbackMutation.mutate(rollbackEntry.id)
+    if (!rollbackEntry) return
+    onAutoSyncRefusal(false)
+    rollbackMutation.mutate(rollbackEntry.id)
   }
 
   const isBusy = syncMutation.isPending || rollbackMutation.isPending
   // Undefined while auto-sync is on, so a dialog opened before a refetch cannot confirm either.
   const rollbackEntry = autoSync ? undefined : history.find((h) => h.id === selectedId)
+
+  const showAutoSyncNote = canRollback && (autoSyncRefused || (autoSync && history.length > 0))
+  const describedBy = showAutoSyncNote ? autoSyncNoteId : undefined
 
   return (
     <>
@@ -117,7 +140,7 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value === "" ? "" : Number(e.target.value))}
               disabled={autoSync}
-              aria-describedby={autoSync ? autoSyncNoteId : undefined}
+              aria-describedby={describedBy}
               className="text-sm border border-border rounded-md px-2 py-1.5 bg-background focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <option value="">{t("svcAction.selectRevision")}</option>
@@ -130,7 +153,7 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
             <button
               onClick={handleRollback}
               disabled={isBusy || !rollbackEntry}
-              aria-describedby={autoSync ? autoSyncNoteId : undefined}
+              aria-describedby={describedBy}
               className="inline-flex items-center px-3 py-1.5 rounded-md bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {rollbackMutation.isPending ? "..." : t("svcAction.rollback")}
@@ -144,7 +167,7 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
           </Badge>
         )}
 
-        {canRollback && autoSync && history.length > 0 && (
+        {showAutoSyncNote && (
           <p id={autoSyncNoteId} className="w-0 min-w-full text-xs text-muted-foreground">
             {t("svcAction.rollbackAutoSync")}
           </p>
@@ -173,9 +196,11 @@ export function ServiceActions({ name, history = [], autoSync }: ServiceActionsP
           <AlertDialogHeader>
             <AlertDialogTitle>{t("svcAction.rollback")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {rollbackEntry
-                ? t("svcAction.confirmRollback", { name, revision: revisionLabel(rollbackEntry) ?? "-" })
-                : ""}
+              {autoSync
+                ? t("svcAction.rollbackAutoSync")
+                : rollbackEntry
+                  ? t("svcAction.confirmRollback", { name, revision: revisionLabel(rollbackEntry) ?? "-" })
+                  : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -44,8 +44,15 @@ Expect longer on a loaded cluster.
 
 ## 3. Prepare
 
-Run on `master-1` (`vagrant ssh master-1`, then `sudo -u vagrant bash`). On a Kakao cluster use the same script paths
-on the first control-plane node.
+Run on the first control-plane node, the same paths on both providers, as a user who can write `/home/vagrant` and
+read `/home/vagrant/.kube/config-local`:
+
+- Vagrant: `vagrant ssh master-1`, then `sudo -u vagrant bash`.
+- Kakao: `ssh` to the node as `ubuntu`, then `sudo -i` (root), not `vagrant`: `stage-kakao-nodes.sh` gives
+  `/home/vagrant` to `ubuntu`, so `vagrant` cannot create the old-password file there. Phase 2 also runs these scripts
+  as root. Read from the scripts, not trialled on a Kakao node.
+
+Use the same user for every later block, the resume block and the rollback included.
 
 `lib.sh` turns on `set -euo pipefail`, so a failing command ends the shell it was sourced in. Start a nested shell
 first; if it closes, start another and use the resume block.
@@ -64,14 +71,23 @@ old=$(read_secret_field narwhal-db-credentials database "${APP}-password")
 if [ -e "${oldfile}" ]; then
   echo "STOP: ${oldfile} exists. A rotation is unfinished: use the resume block, do not overwrite it."
 elif db_login_ok "${APP}" "${APP}" "${old}"; then
-  (umask 077; set -C; printf '%s\n' "${old}" > "${oldfile}") && echo "current password works, saved to ${oldfile}"
+  if (umask 077; set -C; printf '%s\n' "${old}" > "${oldfile}") && [ "$(cat "${oldfile}")" = "${old}" ]; then
+    echo "current password works, saved to ${oldfile}"
+  else
+    echo "STOP: could not save the old password to ${oldfile} (wrong user?). Nothing changed; closing this shell."
+    rm -f "${oldfile}"
+    exit 1
+  fi
 else
   echo "STOP: the current password does not work, nothing saved (section 7)"
 fi
 ```
 
-Stop here on `STOP`. The file holds the old password for the rollback. It survives a dead shell, a lost SSH session
-and a reboot, so remove it when the rotation is finished (end of section 5 or 6).
+Stop here on `STOP`. A failed save also removes what it wrote and closes the nested shell, so that no later step runs
+without a rollback copy; fix the cause and start again with `bash`.
+
+The file holds the old password for the rollback. It survives a dead shell, a lost SSH session and a reboot, so remove
+it when the rotation is finished (end of section 5 or 6).
 
 Resume in a new shell (instead of the block above; `new` is what `narwhal-db-credentials` holds now):
 
@@ -83,6 +99,7 @@ oldfile=/home/vagrant/db-rotate-${APP}.old
 primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary -o jsonpath='{.items[0].metadata.name}')
 new=$(read_secret_field narwhal-db-credentials database "${APP}-password")
 old=$(cat "${oldfile}")
+[ -n "${old}" ] || echo "STOP: ${oldfile} is empty, there is no rollback copy: do not use section 6"
 ```
 
 Then find your state in section 7.
@@ -191,12 +208,20 @@ On `STOP`, do not run the script: update the checkout to the version the cluster
 version migrates its database one way), or find out why the two URLs differ. Afterwards open a repository in the UI
 and check that Argo CD applications are still `Synced`.
 
-When all checks pass: `rm "${oldfile}"`.
+When all checks pass: `rm "${oldfile}"`. After the last application, check that no old password is left (no output):
+
+```bash
+find /home/vagrant -maxdepth 1 -name 'db-rotate-*.old'
+```
 
 ## 6. Roll back
 
 Put the old value back the same way: `new=$(cat "${oldfile}")`, then repeat section 4 from step 2 and the
-application's part of section 5. When all checks pass: `rm "${oldfile}"`.
+application's part of section 5. When all checks pass: `rm "${oldfile}"`, then check that nothing is left (no output):
+
+```bash
+find /home/vagrant -maxdepth 1 -name 'db-rotate-*.old'
+```
 
 ## 7. If it stops half way
 
@@ -228,6 +253,7 @@ the role does not accept and leaves the application's copy unchanged. Difference
   `helm upgrade` renders a new `checksum/secret`. It restarts jobservice once more after core is verified when
   `harbor-db-credentials` changed since jobservice was last stamped.
 - `08-5-registry.sh` is not a critical script: in a Phase 2 run its failure is only a `WARN` line. Read the output for
-  `ERROR:` or run it on its own.
+  `ERROR:` or run it on its own. On its own it needs the cluster's `DOMAIN` in the environment too: its
+  `HARBOR_REGISTRY` default is `harbor.${DOMAIN}`, else `harbor.local.narwhal.internal`.
 
 Not covered here: the `narwhal` owner password (key `password`) and the S3, admin and OIDC credentials.

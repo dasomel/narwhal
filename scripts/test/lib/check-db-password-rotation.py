@@ -116,15 +116,18 @@ elif argv[0] == "exec":
     if pod == "narwhal-db-1":
         pass
     elif pod.startswith("narwhal-db-"):
-        sys.stderr.write("error: unable to upgrade connection: container not found\n"); sys.exit(1)
+        # error text may carry a password: nothing may repeat it
+        sys.stderr.write("error: unable to upgrade connection: container not found %s\n" % st["roles"]); sys.exit(1)
     elif pod == "gitea-pod":
         # `gitea admin auth list` logs in with the password the pod's app.ini holds; any other command just runs
         if cmd == ["/app/gitea/gitea", "admin", "auth", "list"]:
             if st["pods"]["gitea"] == st["roles"]["gitea"]:
                 sys.exit(0)
-            # the real command prints the cause on stdout; stderr only has kubectl's line
-            print('Command error: pq: password authentication failed for user "gitea" (28P01)')
-            sys.stderr.write("command terminated with exit code 1\n"); sys.exit(1)
+            # the real command prints the cause on stdout; stderr only has kubectl's line. Both carry the passwords
+            # here: neither may reach the output.
+            pws = st["pods"]["gitea"] + " " + st["roles"]["gitea"]
+            print('Command error: pq: password authentication failed for user "gitea" (28P01) ' + pws)
+            sys.stderr.write("command terminated with exit code 1 " + pws + "\n"); sys.exit(1)
     else:
         app = pod[:-4]
         value = st["pods"][app]
@@ -157,7 +160,10 @@ with open(d + "/argv.log", "a") as f:
 role = sys.argv[sys.argv.index("-U") + 1]
 ok = "-w" in sys.argv and "-h" in sys.argv and os.environ.get("PGPASSWORD") == json.load(open(d + "/state.json"))["roles"][role]
 if not ok:
-    sys.stderr.write('psql: error: FATAL:  password authentication failed for user "%s"\n' % role)
+    # the password on both streams: db_login_ok may classify this text, never repeat it
+    print(os.environ.get("PGPASSWORD"))
+    sys.stderr.write('psql: error: FATAL:  password authentication failed for user "%s" %s\n'
+                     % (role, os.environ.get("PGPASSWORD")))
 sys.exit(0 if ok else 2)
 '''
 
@@ -269,7 +275,6 @@ def harbor_extras(src, caught):
     """jobservice, the runbook's Harbor block and db_login_ok's primary lookup."""
     errs = []
     # (label, state, ok, jobservice restarts)
-    rotated = dict(role_pw=NEW, wanted=NEW)
     script = [
         ("jobservice after a rotation", state_for("harbor", NEW, NEW, OLD, OLD), True, 1),
         ("jobservice read the old core", state_for("harbor", NEW, NEW, OLD, NEW, pods={"harbor": NEW, "jobservice": OLD}), True, 1),
@@ -388,6 +393,10 @@ def mutations():
          "gitea upgrade failed, Gitea still on the old password: expected failure"),
         ("gitea cause read from stderr only", GITEA, "admin auth list 2>&1); then", "admin auth list 2>&1 >/dev/null); then",
          "the cause is not named"),
+        ("gitea raw error text printed", GITEA, '  echo "  Check: helm status gitea',
+         '  echo "${gitea_db_error}" >&2\n  echo "  Check: helm status gitea', "a password was printed"),
+        ("lib raw psql error printed", LIB, '    echo "  DB login as ${role}: ${why}',
+         '    echo "${err:-}" >&2\n    echo "  DB login as ${role}: ${why}', "a password was printed"),
         ("harbor jobservice never restarted", HARBOR, "if ! harbor_jobservice_sync; then", "if false; then",
          "jobservice does not hold the current password"),
         ("runbook jobservice never restarted", RUNBOOK, "  harbor_jobservice_sync && echo", "  echo",

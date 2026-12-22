@@ -191,7 +191,8 @@ Vagrant.configure("2") do |config|
   # this repo has never run, so the validated path is vmware_desktop on arm64 (the virtualbox blocks below
   # are unvalidated on 0.3.x). 0.3.1 = 0.3.0 + installer GRUB
   # args removed and leftover installer kernels purged (same kernel 7.0.0-42). 0.3.9 = kernel 7.0.0-48,
-  # scan PASS with no fixable findings (kube-ready-box v0.3.9 evidence).
+  # scan PASS with no fixable findings, but the evidence lists only the yq binary as scanned
+  # (kube-ready-box v0.3.9 evidence).
   config.vm.box_url = "https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json"
   config.vm.box_check_update = true
 

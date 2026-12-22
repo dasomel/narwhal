@@ -11,6 +11,8 @@ import { DataState } from "@/components/ui/data-state"
 import { useT } from "@/lib/i18n-client"
 import { apiFetchJson } from "@/lib/scope-guard"
 import type { ArgoApp } from "@/lib/argocd"
+import { revisionLabel } from "@/lib/argo-revision"
+import { isAutoSyncEnabled } from "@/lib/argo-sync-policy"
 import { PodLogsViewer } from "./pod-logs-viewer"
 import { ServiceQualityTab } from "./service-quality-tab"
 import { ServiceDependenciesTab } from "./service-dependencies-tab"
@@ -48,12 +50,17 @@ export function ServiceDetail() {
   const t = useT()
   const { name } = useParams<{ name: string }>()
   const [activeTab, setActiveTab] = useState<Tab>("overview")
+  // #1117: `dataUpdatedAt` of the result on screen when Argo CD refused a rollback for auto-sync.
+  const [refusedAt, setRefusedAt] = useState<number | null>(null)
 
-  const { data, isLoading, error, refetch } = useQuery<DetailResponse>({
+  const { data, dataUpdatedAt, isLoading, error, refetch } = useQuery<DetailResponse>({
     queryKey: ["catalog", name],
     queryFn: ({ signal }) => apiFetchJson<DetailResponse>(`/api/catalog/${name}`, { signal }),
     refetchInterval: 15_000,
   })
+
+  // A failed refetch keeps the explanation; any successful one lets the app's spec decide.
+  const autoSyncRefused = refusedAt === dataUpdatedAt
 
   if (isLoading && !data) {
     return <DataState state="loading" onRetry={() => { void refetch() }} />
@@ -63,6 +70,7 @@ export function ServiceDetail() {
     return (
       <Card className="p-8 text-center">
         <DataState state="unavailable" onRetry={() => { void refetch() }} />
+        {autoSyncRefused && <p className="text-sm text-muted-foreground mt-2">{t("svcAction.rollbackAutoSync")}</p>}
         <Link href="/catalog" className="text-blue-600 hover:underline text-sm mt-2 inline-block">
           {t("catalog.backToList")}
         </Link>
@@ -88,7 +96,16 @@ export function ServiceDetail() {
           {app.status.sync.status}
         </Badge>
         <div className="ml-auto">
-          <ServiceActions name={app.metadata.name} />
+          <ServiceActions
+            name={app.metadata.name}
+            history={history}
+            autoSync={isAutoSyncEnabled(app.spec.syncPolicy)}
+            autoSyncRefused={autoSyncRefused}
+            onAutoSyncRefused={() => {
+              setRefusedAt(dataUpdatedAt)
+              void refetch() // cancels a fetch already in flight, whose result could be older
+            }}
+          />
         </div>
       </div>
 
@@ -134,7 +151,7 @@ export function ServiceDetail() {
             <CardTitle className="text-xs text-muted-foreground font-normal">{t("catalog.revision")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-0">
-            <span className="text-sm font-mono">{app.status.sync.revision?.slice(0, 12) ?? "-"}</span>
+            <span className="text-sm font-mono">{app.status.sync.revision?.slice(0, 12) ?? revisionLabel(app.status.sync, { short: true }) ?? "-"}</span>
           </CardContent>
         </Card>
         <Card>
@@ -211,7 +228,7 @@ export function ServiceDetail() {
             {history.map((h) => (
               <div key={h.id} className="flex items-center gap-3 text-xs">
                 <span className="w-2 h-2 rounded-full bg-green-500 shrink-0" />
-                <span className="font-mono text-muted-foreground">{h.revision?.slice(0, 7)}</span>
+                <span className="font-mono text-muted-foreground">{revisionLabel(h, { short: true }) ?? "-"}</span>
                 <span className="text-muted-foreground">{new Date(h.deployedAt).toLocaleString()}</span>
               </div>
             ))}

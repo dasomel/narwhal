@@ -32,9 +32,11 @@ Narwhal 프로젝트는 CloudNative-PG Operator를 사용하여 단일 통합 Po
 
 | 데이터베이스 | Owner | 비밀번호 | 사용처 |
 |--------------|-------|----------|--------|
-| keycloak | keycloak | keycloak-db-password | Keycloak IAM/SSO |
-| harbor | harbor | harbor-db-password | Harbor 컨테이너 레지스트리 |
-| gitea | gitea | gitea-db-password | Gitea Git 서버 |
+| keycloak | keycloak | Secret `narwhal-db-credentials` 키 `keycloak-password` | Keycloak IAM/SSO |
+| harbor | harbor | Secret `narwhal-db-credentials` 키 `harbor-password` | Harbor 컨테이너 레지스트리 |
+| gitea | gitea | Secret `narwhal-db-credentials` 키 `gitea-password` | Gitea Git 서버 |
+
+사용자와 데이터베이스는 `scripts/cluster/07-cnpg.sh`의 ensure-databases 단계만 만든다(D-CNPG-NO-PLAINTEXT, #1124). `Cluster` 객체에는 비밀번호가 없으며, `gitops/resources/narwhal-db.yaml`만으로 Cluster를 다시 만들었다면 07-cnpg.sh를 실행해야 한다. 이때 이전 클러스터의 WAL이 같은 백업 경로에 남아 있으면 새 클러스터의 WAL 아카이빙이 실패할 수 있다(소스에서 읽은 내용, 미검증, #1130). 이 단계는 비밀번호가 비어 있거나 primary가 없거나 SQL이 재시도 후에도 실패하면 Phase 2를 중단하며, 원인을 고치고 07-cnpg.sh를 다시 실행하면 된다.
 
 ## 접속 방법
 
@@ -83,15 +85,10 @@ jdbc:postgresql://narwhal-db-rw.database.svc.cluster.local:5432/keycloak
 | shared_buffers | 256MB | 공유 버퍼 크기 |
 | effective_cache_size | 768MB | OS 캐시 크기 추정값 |
 | work_mem | 8MB | 정렬/해시 작업 메모리 |
-| maintenance_work_mem | 128MB | VACUUM 등 유지보수 메모리 |
 | max_connections | 200 | 최대 동시 연결 수 |
 | max_wal_size | 1GB | WAL 최대 크기 |
-| min_wal_size | 512MB | WAL 최소 크기 |
-| checkpoint_timeout | 15min | 체크포인트 간격 |
-| archive_timeout | 300s | WAL 아카이빙 타임아웃 |
-| random_page_cost | 1.1 | SSD 최적화 (기본값 4.0) |
-| effective_io_concurrency | 200 | SSD 병렬 I/O |
-| log_min_duration_statement | 1000ms | 1초 이상 쿼리 로깅 |
+
+위 다섯 값만 설정하고 나머지는 CNPG/PostgreSQL 기본값이다(`gitops/resources/narwhal-db.yaml`과 `07-cnpg.sh`가 동일, D-CNPG-ONE-SPEC, #1128). 따라서 `log_min_duration_statement`는 꺼져 있어 느린 쿼리는 로그에 남지 않는다.
 
 ### PgBouncer 설정
 
@@ -275,9 +272,6 @@ kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pg_terminat
 ```bash
 # 1초 이상 실행된 쿼리 확인
 kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pid, now() - pg_stat_activity.query_start AS duration, query FROM pg_stat_activity WHERE state = 'active' AND now() - pg_stat_activity.query_start > interval '1 second';"
-
-# 로그에서 느린 쿼리 검색
-kubectl logs narwhal-db-1 -n database | grep "duration:"
 ```
 
 ### CNPG 베이스 백업 경보 대응

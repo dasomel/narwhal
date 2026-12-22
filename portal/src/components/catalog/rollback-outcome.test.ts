@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { rollbackErrorMessage } from "./rollback-outcome"
+import { isAutoSyncRefusal, rollbackErrorMessage } from "./rollback-outcome"
 
 const res = (body: string, status = 502) => new Response(body, { status })
 
@@ -30,5 +30,19 @@ describe("rollbackErrorMessage (#47)", () => {
   it("returns null for whitespace-only error and for an oversized body", async () => {
     expect(await rollbackErrorMessage(res(JSON.stringify({ outcome: "unknown", error: "   " })))).toBeNull()
     expect(await rollbackErrorMessage(res(JSON.stringify({ outcome: "unknown", error: "x".repeat(1_000_000) })))).toBeNull()
+  })
+
+  // #1117
+  it.each([
+    ["rejected", "auto_sync_enabled", true],
+    ["rejected", "something_else", false],
+    ["unknown", "auto_sync_enabled", false],
+  ])("outcome %s with code %s is an auto-sync refusal: %s", async (outcome, code, expected) => {
+    const r = res(JSON.stringify({ outcome, code, error: "server text" }))
+    expect(await isAutoSyncRefusal(r)).toBe(expected)
+    expect(await rollbackErrorMessage(r)).toBe("server text") // the body is still readable
+  })
+  it.each(["<html>", "null", ""])("is not an auto-sync refusal for body %j", async (body) => {
+    expect(await isAutoSyncRefusal(res(body))).toBe(false)
   })
 })

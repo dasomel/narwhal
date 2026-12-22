@@ -270,7 +270,7 @@ argocd_token_resp="$(curl -s -X POST "http://localhost:3000/api/v1/users/${ARGOC
 ARGOCD_GIT_TOKEN="$(printf '%s' "${argocd_token_resp}" | grep -o '"sha1":"[^"]*"' | cut -d'"' -f4 || true)"
 if [ -z "${ARGOCD_GIT_TOKEN}" ]; then
   echo "ERROR: could not mint a read:repository token for ${ARGOCD_GIT_USER}" >&2
-  echo "       Gitea response: ${argocd_token_resp}" >&2
+  echo "       Gitea response: $(printf '%s' "${argocd_token_resp}" | sed -E 's/("(sha1|token)"[[:space:]]*:[[:space:]]*")[^"]*/\1<redacted>/g')" >&2
   exit 1
 fi
 
@@ -319,7 +319,7 @@ portal_token_resp="$(curl -s -X POST "http://localhost:3000/api/v1/users/${PORTA
 PORTAL_GIT_TOKEN="$(printf '%s' "${portal_token_resp}" | grep -o '"sha1":"[^"]*"' | cut -d'"' -f4 || true)"
 if [ -z "${PORTAL_GIT_TOKEN}" ]; then
   echo "ERROR: could not mint a write:repository token for ${PORTAL_GIT_USER}" >&2
-  echo "       Gitea response: ${portal_token_resp}" >&2
+  echo "       Gitea response: $(printf '%s' "${portal_token_resp}" | sed -E 's/("(sha1|token)"[[:space:]]*:[[:space:]]*")[^"]*/\1<redacted>/g')" >&2
   exit 1
 fi
 

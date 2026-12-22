@@ -543,9 +543,6 @@ kubectl patch deployment argocd-redis -n devtools --type strategic -p '{
 }' || true
 kubectl rollout status deployment argocd-redis -n devtools --timeout=180s || true
 
-# Get initial admin password
-ARGOCD_PASSWORD=$(kubectl -n devtools get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d 2>/dev/null || echo "unknown")
-
 echo "=== ArgoCD Installation Done ==="
 
 echo ""
@@ -557,7 +554,7 @@ echo "Access:"
 echo "  kubectl port-forward svc/argocd-server -n devtools 8443:443"
 echo "  URL: https://localhost:8443"
 echo "  User: admin"
-echo "  Password: ${ARGOCD_PASSWORD}"
+echo "  Password: kubectl -n devtools get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
 echo ""
 echo "OIDC Login: Use Keycloak credentials (realm: narwhal)"
 echo ""

@@ -245,7 +245,7 @@ export function DoraMetricsWidget() {
                         <TableCell className="py-2 text-xs font-semibold">{deploy.app}</TableCell>
                         <TableCell className="py-2 text-xs">
                           <code className="font-mono text-xs text-muted-foreground bg-muted px-1 py-0.5 rounded">
-                            {deploy.revision.slice(0, 7)}
+                            {deploy.revision}
                           </code>
                         </TableCell>
                         <TableCell className="py-2 text-right text-xs text-muted-foreground whitespace-nowrap">

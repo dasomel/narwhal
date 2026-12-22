@@ -146,6 +146,8 @@ spec:
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:${POSTGRES_VERSION}
 
+  # D-CNPG-NO-PLAINTEXT (#1124, R503): no user, password or app database here. The Cluster object is readable without
+  # Secret access; the ensure-databases step below is the only place that creates harbor, gitea and keycloak.
   bootstrap:
     initdb:
       database: narwhal
@@ -153,19 +155,6 @@ spec:
       dataChecksums: true
       secret:
         name: narwhal-db-credentials
-      postInitSQL:
-        # Create additional users
-        - CREATE USER harbor WITH PASSWORD '${HARBOR_DB_PASS}'
-        - CREATE USER gitea WITH PASSWORD '${GITEA_DB_PASS}'
-        - CREATE USER keycloak WITH PASSWORD '${KEYCLOAK_DB_PASS}'
-        # Create additional databases
-        - CREATE DATABASE harbor OWNER harbor
-        - CREATE DATABASE gitea OWNER gitea
-        - CREATE DATABASE keycloak OWNER keycloak
-        # Grant privileges
-        - GRANT ALL PRIVILEGES ON DATABASE harbor TO harbor
-        - GRANT ALL PRIVILEGES ON DATABASE gitea TO gitea
-        - GRANT ALL PRIVILEGES ON DATABASE keycloak TO keycloak
 
   storage:
     size: 20Gi
@@ -305,40 +294,44 @@ kubectl wait --for=condition=Ready pod -l "cnpg.io/cluster=narwhal-db,role=prima
   -n database --timeout=120s || true
 
 #=========================================
-# Ensure all required databases exist (idempotent post-bootstrap guarantee)
-# CNPG postInitSQL runs ONCE at cluster creation; if the primary restarts mid-bootstrap
-# those DBs are never created and re-applying the CR won't re-run bootstrap.
-# This step is safe to run on every script execution: each statement is guarded by an
-# existence check and is a no-op when the DB/role already exists.
+# Ensure all required users and databases exist (idempotent)
+# D-CNPG-NO-PLAINTEXT (#1124, R503): the only place that creates the harbor, gitea and keycloak users and databases
+# and sets their passwords. Each statement is guarded by an existence check, so re-running is safe.
+# Fails closed (07 is a critical script, Phase 2 stops): an empty password would clear the role's password with
+# exit 0, and without these users Harbor, Gitea and Keycloak cannot log in. Recovery: fix the cause, re-run 07.
+# Escape hatch: create the users by hand and remove 07-cnpg.sh from CRITICAL_SCRIPTS in 06-phase2-start.sh.
 #=========================================
 echo "=== Ensuring required databases exist (idempotent) ==="
 
-# Find the primary pod
-PRIMARY_POD=$(kubectl get pod -n database \
-  -l "cnpg.io/cluster=narwhal-db,role=primary" \
-  -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
+for app in harbor gitea keycloak; do
+  case "${app}" in
+    harbor) app_pass="${HARBOR_DB_PASS}" ;;
+    gitea) app_pass="${GITEA_DB_PASS}" ;;
+    keycloak) app_pass="${KEYCLOAK_DB_PASS}" ;;
+  esac
+  if [ -z "${app_pass}" ]; then
+    echo "ERROR: database/narwhal-db-credentials key ${app}-password is missing or empty; set it and re-run 07-cnpg.sh." >&2
+    exit 1
+  fi
+done
+unset app app_pass
 
-if [ -z "${PRIMARY_POD}" ]; then
-  echo "WARN: Could not find primary pod for narwhal-db; skipping ensure-databases step"
-else
-  echo "Primary pod: ${PRIMARY_POD}"
-
-  # Build idempotent SQL: create user+db only when absent, set password unconditionally
-  # (password update is safe because the secret already holds the correct value)
-  # D-NO-SECRET-SERVERLOG (#1122, R502): two protections, each covers what the other cannot.
-  # 1. The passwords travel as bind parameters, never as SQL text, because the crash report (postmaster) and the
-  #    deadlock report (the OTHER session) print the statement and no setting of this session controls them.
-  #    base64 keeps quotes and backslashes out of psql argument parsing. Cost: psql 16+ (\bind).
-  # 2. SET log_min_messages = panic, first: this session writes nothing to the server log. CONTEXT carries the
-  #    nested CREATE/ALTER USER with its password, and the statement/duration logs carry the bind values.
-  #    log_error_verbosity = terse is NOT enough: CNPG forces log_destination=csvlog, which writes DETAIL and
-  #    CONTEXT at any verbosity.
-  # Accepted cost: errors of this session are no longer in the server log. psql still prints them, so keep
-  # ON_ERROR_STOP and never add -a, -b, -e or -E. Escape hatch: drop the SET and accept passwords in the pod log.
-  HARBOR_PW_B64=$(printf '%s' "${HARBOR_DB_PASS}" | base64 | tr -d '\n')
-  GITEA_PW_B64=$(printf '%s' "${GITEA_DB_PASS}" | base64 | tr -d '\n')
-  KEYCLOAK_PW_B64=$(printf '%s' "${KEYCLOAK_DB_PASS}" | base64 | tr -d '\n')
-  ENSURE_SQL=$(cat <<ENDSQL
+# Build idempotent SQL: create user+db only when absent, set password unconditionally
+# (password update is safe because the secret already holds the correct value)
+# D-NO-SECRET-SERVERLOG (#1122, R502): two protections, each covers what the other cannot.
+# 1. The passwords travel as bind parameters, never as SQL text, because the crash report (postmaster) and the
+#    deadlock report (the OTHER session) print the statement and no setting of this session controls them.
+#    base64 keeps quotes and backslashes out of psql argument parsing. Cost: psql 16+ (\bind).
+# 2. SET log_min_messages = panic, first: this session writes nothing to the server log. CONTEXT carries the
+#    nested CREATE/ALTER USER with its password, and the statement/duration logs carry the bind values.
+#    log_error_verbosity = terse is NOT enough: CNPG forces log_destination=csvlog, which writes DETAIL and
+#    CONTEXT at any verbosity.
+# Accepted cost: errors of this session are no longer in the server log. psql still prints them, so keep
+# ON_ERROR_STOP and never add -a, -b, -e or -E. Escape hatch: drop the SET and accept passwords in the pod log.
+HARBOR_PW_B64=$(printf '%s' "${HARBOR_DB_PASS}" | base64 | tr -d '\n')
+GITEA_PW_B64=$(printf '%s' "${GITEA_DB_PASS}" | base64 | tr -d '\n')
+KEYCLOAK_PW_B64=$(printf '%s' "${KEYCLOAK_DB_PASS}" | base64 | tr -d '\n')
+ENSURE_SQL=$(cat <<ENDSQL
 SET log_min_messages = panic;
 SELECT set_config('narwhal.harbor_pw', convert_from(decode(\$1, 'base64'), 'UTF8'), false) IS NOT NULL AS harbor,
        set_config('narwhal.gitea_pw', convert_from(decode(\$2, 'base64'), 'UTF8'), false) IS NOT NULL AS gitea,
@@ -378,20 +371,40 @@ GRANT ALL PRIVILEGES ON DATABASE keycloak TO keycloak;
 ENDSQL
 )
 
-  # VERBOSITY=terse (R501): a failed CREATE/ALTER USER would otherwise print the statement, with the password, in CONTEXT.
-  # Pipe SQL to psql via stdin (kubectl exec -i). The CNPG postgres container
-  # has a READ-ONLY root filesystem, so we must NOT copy a file into the pod
-  # (kubectl cp / tar fails with "Read-only file system").
-  if printf '%s\n' "${ENSURE_SQL}" | kubectl exec -i -n database "${PRIMARY_POD}" -- \
-      psql -U postgres -v ON_ERROR_STOP=1 -v VERBOSITY=terse; then
-    echo "Ensure-databases step completed successfully"
+# VERBOSITY=terse (R501): a failed CREATE/ALTER USER would otherwise print the statement, with the password, in CONTEXT.
+# Pipe SQL to psql via stdin (kubectl exec -i). The CNPG postgres container
+# has a READ-ONLY root filesystem, so we must NOT copy a file into the pod
+# (kubectl cp / tar fails with "Read-only file system").
+# Bounded retry with a fresh primary lookup each time: a switchover right after bootstrap is legitimate.
+ENSURE_OK=false
+PRIMARY_POD=""
+for attempt in 1 2 3 4 5 6; do
+  PRIMARY_POD=$(kubectl get pod -n database \
+    -l "cnpg.io/cluster=narwhal-db,role=primary" \
+    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
+  if [ -z "${PRIMARY_POD}" ]; then
+    echo "  no primary pod for narwhal-db yet (attempt ${attempt}/6)"
   else
-    echo "WARN: ensure-databases step failed; databases may need manual creation"
+    echo "Primary pod: ${PRIMARY_POD}"
+    if printf '%s\n' "${ENSURE_SQL}" | kubectl exec -i -n database "${PRIMARY_POD}" -- \
+        psql -U postgres -v ON_ERROR_STOP=1 -v VERBOSITY=terse; then
+      ENSURE_OK=true
+      break
+    fi
+    echo "  ensure-databases SQL failed (attempt ${attempt}/6)"
   fi
+  if [ "${attempt}" -lt 6 ]; then sleep 10; fi
+done
 
-  kubectl exec -n database "${PRIMARY_POD}" -- \
-    psql -U postgres -c "\l" 2>/dev/null | grep -E "harbor|gitea|keycloak" || true
+if [ "${ENSURE_OK}" != "true" ]; then
+  echo "ERROR: ensure-databases step failed; harbor, gitea and keycloak users or databases may be missing." >&2
+  echo "ERROR: check 'kubectl get cluster,pods -n database', then re-run 07-cnpg.sh." >&2
+  exit 1
 fi
+echo "Ensure-databases step completed successfully"
+
+kubectl exec -n database "${PRIMARY_POD}" -- \
+  psql -U postgres -c "\l" 2>/dev/null | grep -E "harbor|gitea|keycloak" || true
 
 #=========================================
 # Create PgBouncer Connection Pooler

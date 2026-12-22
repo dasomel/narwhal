@@ -32,9 +32,11 @@ Narwhal 프로젝트는 CloudNative-PG Operator를 사용하여 단일 통합 Po
 
 | 데이터베이스 | Owner | 비밀번호 | 사용처 |
 |--------------|-------|----------|--------|
-| keycloak | keycloak | keycloak-db-password | Keycloak IAM/SSO |
-| harbor | harbor | harbor-db-password | Harbor 컨테이너 레지스트리 |
-| gitea | gitea | gitea-db-password | Gitea Git 서버 |
+| keycloak | keycloak | Secret `narwhal-db-credentials` 키 `keycloak-password` | Keycloak IAM/SSO |
+| harbor | harbor | Secret `narwhal-db-credentials` 키 `harbor-password` | Harbor 컨테이너 레지스트리 |
+| gitea | gitea | Secret `narwhal-db-credentials` 키 `gitea-password` | Gitea Git 서버 |
+
+사용자와 데이터베이스는 `scripts/cluster/07-cnpg.sh`의 ensure-databases 단계만 만든다(D-CNPG-NO-PLAINTEXT, #1124). `Cluster` 객체에는 비밀번호가 없으며, `gitops/resources/narwhal-db.yaml`만으로 Cluster를 다시 만들었다면 07-cnpg.sh를 실행해야 한다. 이 단계는 비밀번호가 비어 있거나 primary가 없거나 SQL이 재시도 후에도 실패하면 Phase 2를 중단하며, 원인을 고치고 07-cnpg.sh를 다시 실행하면 된다.
 
 ## 접속 방법
 

@@ -360,11 +360,12 @@ GRANT ALL PRIVILEGES ON DATABASE keycloak TO keycloak;
 ENDSQL
 )
 
+  # VERBOSITY=terse (R501): a failed CREATE/ALTER USER would otherwise print the statement, with the password, in CONTEXT.
   # Pipe SQL to psql via stdin (kubectl exec -i). The CNPG postgres container
   # has a READ-ONLY root filesystem, so we must NOT copy a file into the pod
   # (kubectl cp / tar fails with "Read-only file system").
   if printf '%s\n' "${ENSURE_SQL}" | kubectl exec -i -n database "${PRIMARY_POD}" -- \
-      psql -U postgres -v ON_ERROR_STOP=1; then
+      psql -U postgres -v ON_ERROR_STOP=1 -v VERBOSITY=terse; then
     echo "Ensure-databases step completed successfully"
   else
     echo "WARN: ensure-databases step failed; databases may need manual creation"

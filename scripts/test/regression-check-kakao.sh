@@ -3920,6 +3920,10 @@ PYEOF'
   # R500 (D-ARGO-CRD-ESTABLISHED): a clean install failed 13-argocd.sh's AppProject apply with `no matches for kind "AppProject"` right after the install manifest was applied, and Phase 2 went on with only the `default` project, so the root Application idp-apps was rejected and no other Application was created. The CRD-lag cause is inferred, not proven.
   check R500 "Argo CD CRD wait (D-ARGO-CRD-ESTABLISHED): 13-argocd.sh waits for the applications/applicationsets/appprojects CRDs before a bounded, fail-closed AppProject apply retry (stub kubectl: 2 failures then success = rc 0, always failing = nonzero with ERROR), and 13-argocd.sh is critical and runs before 14 (06 run loop run with stub scripts stops after a failing 13), a failing kubectl wait only warns; 18 mutations caught" \
     python3 scripts/test/lib/check-argocd-appproject-crd-wait.py --mutation-verify
+
+  # R501 (D-NO-SECRET-OUTPUT): the host keeps install output in 0644 log files; 13-argocd.sh printed the Argo CD initial admin password and `kubeadm init --upload-certs` prints the bootstrap token and certificate key (both measured in a clean-install log). The house pattern is to print the kubectl command that retrieves a secret, never the value.
+  check R501 "no credential value in install output (D-NO-SECRET-OUTPUT): no install script (up.sh, common, cluster, cloud) echo/printf/console-heredocs a secret-valued variable or a secret-reading command substitution, runs an uncaptured secret emitter, traces with set -x, or runs kubeadm init without --skip-token-print, --skip-certificate-key-print and a sed redaction of token and certificate key; messages that name a Secret or print the retrieval command pass; static, name-based, the real kubeadm init sed pipeline is run over a fake transcript (no secret survives, other lines identical, stderr merged, exit status kept), psql with ON_ERROR_STOP needs VERBOSITY=terse, limits in the docstring; 27 mutations caught" \
+    python3 scripts/test/lib/check-install-output-secrets.py --mutation-verify
 }
 
 #=========================================

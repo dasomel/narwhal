@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-argocd-appproject-crd-race",
+  "task": "Stop a fresh install from ending with a half-configured Argo CD: wait for the Argo CD CRDs, retry the AppProject apply, make 13-argocd.sh critical",
+  "changeContext": {
+    "paths": [
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "scripts/cluster/06-phase2-start.sh",
+      "scripts/cluster/13-argocd.sh",
+      "scripts/test/regression-check-kakao.sh",
+      "scripts/test/lib/check-argocd-appproject-crd-wait.py",
+      ".agents/evals/traces/2026-12-argocd-appproject-crd-race.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changes: 13-argocd.sh (CRD Established waits and a bounded AppProject apply retry, still fail closed), 06-phase2-start.sh (13-argocd.sh added to CRITICAL_SCRIPTS), new check R500 registered in regression-check-kakao.sh, lessons-log row, parallel CHANGELOG bullets, this trace. Not touched: 14-gitops-bootstrap.sh, the AppProject manifest, the host up.sh process that disappeared in both clean-install attempts (separate, cause unknown, not attributed to this race)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Clean install attempt 1 (2026-12-22): after `appprojects.argoproj.io serverside-applied`, the AppProject apply failed with `no matches for kind AppProject`, 13 was non-critical so Phase 2 continued, only AppProject default existed and Application idp-apps was InvalidSpecError. Intermittent: the next attempt and the 2026-12-21 rehearsal did not hit it. CRD establishment / discovery lag is INFERRED from the message and timing, not proven.",
+      "evidence": [
+        "test:/Users/m/narwhal-run/cleaninstall/up-attempt1.log lines 3922 and 3987-3995 (orchestrator-observed, 2026-12-22)"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "13 now runs kubectl wait --for=condition=Established on crd/applications, applicationsets and appprojects .argoproj.io (120s each), then retries the AppProject apply 12 times 5s apart with kubectl stderr visible and the existing ERROR plus exit 1 after the last attempt. 13-argocd.sh joins CRITICAL_SCRIPTS between 12-gitea.sh and 13-2. Cost: a 13 failure now stops Phase 2 (re-run is the documented path). Idempotency read of 13: server-side/apply, merge patches and rollout restarts only; the pod waits end in || true. Not run against any cluster."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static and stub-kubectl checks on the worktree; no cluster, no full make test (orchestrator runs it).",
+      "summary": "R500 plain and --mutation-verify (9 mutations) rc 0; bash -n rc 0 on both scripts; shellcheck findings on 13-argocd.sh (0) and 06-phase2-start.sh (17) equal origin/main; R289 check-phase2-critical-11-3, check-argocd-appset-secrets, check-argocd-privilege-split-stage1, check-cis-e1-stateless-uid, check-keycloak-permanent-admin, check-kisa-node-trust-psa-rbac, check-ci-parity and make validate rc 0.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-argocd-appproject-crd-wait.py --mutation-verify rc 0 (executor, 2026-12-22)",
+        "test:make validate rc 0; check-ci-parity.py PASS (executor, 2026-12-22)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The code and its static/stub checks are in place. NOT verified: the fix has not been exercised on a live fresh install, and the race itself was not reproduced, so that it removes the failure is expected, not observed. The full make test is pending with the orchestrator."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope; live fresh-install confirmation pending."
+    }
+  ]
+}

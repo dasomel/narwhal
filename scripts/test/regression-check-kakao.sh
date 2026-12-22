@@ -3916,6 +3916,10 @@ PYEOF'
   # R499 (D-TR-PIN): an earlier pin-float audit found no generic gate against a floating Argo CD targetRevision (`*`, ranges, `latest`, HEAD or a branch on a chart, a missing targetRevision) or a repo-qualified `helm pull|install` without --version / a /latest/ or main-branch `kubectl apply -f` URL; only per-chart checks (R497 coverage, cert-manager preflight) read some of them.
   check R499 "targetRevision pins (D-TR-PIN): every Helm chart source under gitops/ and scripts/ is an exact version, every git source is a 40-hex SHA/exact tag or sits in the reasoned in-cluster-Gitea HEAD allowlist (value, repoURL shape and exact count per glob), a source with no targetRevision fails, remote helm pull/install/upgrade/template needs an exact --version, kubectl apply of a /latest/ or main-branch URL and floating chart-source URLs fail unless allowlisted with a reason; exact source counts (23 chart / 44 git) so a stopped extractor fails; stale allowlist rows fail; 30 mutations rejected" \
     python3 scripts/test/lib/check-target-revision-pins.py --mutation-verify
+
+  # R500 (D-ARGO-CRD-ESTABLISHED): a clean install failed 13-argocd.sh's AppProject apply with `no matches for kind "AppProject"` right after the install manifest was applied, and Phase 2 went on with only the `default` project, so every Application was rejected. The CRD-lag cause is inferred, not proven.
+  check R500 "Argo CD CRD wait (D-ARGO-CRD-ESTABLISHED): 13-argocd.sh waits for the applications/applicationsets/appprojects CRDs before a bounded, fail-closed AppProject apply retry (stub kubectl: 2 failures then success = rc 0, always failing = nonzero with ERROR), and 13-argocd.sh is critical and runs before 14; 9 mutations caught" \
+    python3 scripts/test/lib/check-argocd-appproject-crd-wait.py --mutation-verify
 }
 
 #=========================================

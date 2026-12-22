@@ -12,12 +12,12 @@ vi.mock("@/lib/i18n-client", () => ({ useT: () => (key: string) => key }))
 import { useQuery } from "@tanstack/react-query"
 import { ServiceDetail } from "./service-detail"
 
-function render(history: unknown[], sync: unknown = { status: "Synced" }) {
+function render(history: unknown[], sync: unknown = { status: "Synced" }, spec: object = {}) {
   vi.mocked(useQuery).mockReturnValue({
     data: {
       app: {
         metadata: { name: "checkout-api" },
-        spec: {},
+        spec,
         status: { sync, health: { status: "Healthy" }, history },
       },
       alerts: [],
@@ -68,4 +68,26 @@ describe("ServiceDetail revisions", () => {
     const html = render([], { status: "Synced", revisions: [sha, "2.8.10"] })
     expect(html).toContain('<span class="text-sm font-mono">1234567, 2.8.10</span>')
   })
+})
+
+// #1117: Argo CD refuses to roll back an app with automated sync.
+describe("ServiceDetail rollback with automated sync", () => {
+  const history = [{ id: 0, revision: "aaa111", deployedAt: "2026-09-01T00:00:00Z" }]
+
+  it.each([{}, { enabled: true }])("disables the control and says why: automated %o", (automated) => {
+    const html = render(history, undefined, { syncPolicy: { automated } })
+    const id = html.match(/<p id="([^"]+)"[^>]*>svcAction\.rollbackAutoSync<\/p>/)![1]
+    expect(html).toMatch(new RegExp(`<select[^>]*disabled=""[^>]*aria-describedby="${id}"`))
+    expect(html.match(/<button[^>]*>svcAction\.rollback<\/button>/)![0]).toContain(`aria-describedby="${id}"`)
+  })
+
+  it.each([{}, { syncPolicy: {} }, { syncPolicy: { automated: { enabled: false } } }])(
+    "leaves the control usable: spec %o",
+    (spec) => {
+      const html = render(history, undefined, spec)
+      expect(html).not.toContain("svcAction.rollbackAutoSync")
+      expect(html).not.toContain("aria-describedby")
+      expect(html).not.toMatch(/<select[^>]*disabled=""/)
+    },
+  )
 })

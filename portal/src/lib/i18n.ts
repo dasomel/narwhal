@@ -409,6 +409,7 @@ export const ko = {
   "svcAction.confirmRollback": "'{name}' 서비스를 리비전 {revision}으로 롤백하시겠습니까?",
   "svcAction.syncOk": "동기화 요청이 전송되었습니다.",
   "svcAction.rollbackOk": "롤백 요청이 전송되었습니다.",
+  "svcAction.rollbackAutoSync": "롤백을 사용할 수 없습니다. 자동 동기화가 켜진 앱은 Argo CD가 롤백을 거부합니다. 되돌리려면 Git에서 해당 변경을 revert하세요.",
   "svcAction.error": "오류가 발생했습니다.",
 
   // secrets table
@@ -2123,6 +2124,7 @@ export const en: Record<keyof typeof ko, string> = {
   "svcAction.confirmRollback": "Rollback '{name}' to revision {revision}?",
   "svcAction.syncOk": "Sync request sent.",
   "svcAction.rollbackOk": "Rollback request sent.",
+  "svcAction.rollbackAutoSync": "Rollback is unavailable: Argo CD refuses it while automated sync is enabled. To go back, revert the change in Git.",
   "svcAction.error": "An error occurred.",
 
   // secrets table

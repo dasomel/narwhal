@@ -16,6 +16,14 @@
 - **카탈로그 롤백 컨트롤 (#1116):** 결함이 두 개였다. `service-detail.tsx`가 `ServiceActions`에 `history`를 넘기지 않아 컨트롤이 렌더링된 적이 없었다. 이제 배포 이력 카드와 같은 목록을 넘긴다. 요청 필드 이름도 틀렸다. UI는 `{ historyId }`를 보냈지만 `POST /api/catalog/[name]/rollback`은 `{ id }`를 요구한다. 이제 UI는 `rollbackRequest()`로 요청을 만들며 API 계약은 바꾸지 않았다. `revision` 대신 `revisions`를 갖는 multi-source 앱의 항목은 그 값으로 표시한다. Argo CD는 자동 동기화를 켠 앱의 롤백을 거부하며, 라우트는 이를 거절(HTTP 400)로 알린다. 소스를 읽어 발견했고 실행 중인 포털에서는 확인하지 않았다.
 - **multi-source Argo CD 앱 (#1118):** multi-source 앱의 배포 이력, sync status, sync result는 `revision` 없이 `revisions`를 갖는데 `ArgoApp` 타입에는 선언되어 있지 않았다. 7일 기간 안에 multi-source 배포가 있으면 `GET /api/governance/dora`가 예외를 던지고 배포 0건으로 응답했다. 이제 그런 배포도 건수에 포함하고 revision 목록으로 표시한다. 커밋은 조회하지 않으므로 lead time이 없다(revision 중 git SHA가 있으면 알 수 없음, 없으면 해당 없음). 카탈로그, 서비스 상세, Argo CD, My Apps, 이벤트 화면은 빈 값이나 `-` 대신 revision 목록을 보여 주고, 도메인 services 프로젝션은 `lastDeploy.revision: null`을 반환한다. 카탈로그, Argo CD, My Apps, 이벤트, 배포 이력, DORA 화면은 이제 git SHA만 줄이므로 긴 chart 버전을 7자로 자르지 않는다. 서비스 상세의 revision 카드는 단일 revision을 여전히 12자로, 도메인 services 프로젝션은 7자로 자른다. 응답 값이 바뀐다: sync API인 `POST /api/catalog/[name]/sync`와 `POST /api/argocd/sync`의 `app.revision`, 그리고 그 operation 이벤트 메시지의 revision은 SHA가 아닌 revision을 전체 값으로 담는다(이전: 앞 7자). `GET /api/argocd`, `/api/my-apps`, `GET /api/catalog`의 `revision`, `GET /api/governance/dora`의 `recent[].revision`, `GET /api/events`의 배포 설명도 같다. 롤백 선택 목록은 짧은 SHA와 날짜·시각을 보여 주고, 선택한 항목이 이력에서 사라지면 Rollback 버튼을 비활성화한다. 소스를 읽어 발견했고 단위 테스트에서만 재현했다.
 
+### Security
+
+- **Next.js 16.5.1 -> 16.5.2:** 2026-12-15에 공개된 권고를 고친다. 포털 구조에 해당하는 것은 GHSA-88fg-wmqf-r2vf다. `GET`만 export하는 스트리밍 Route Handler에 자동 `HEAD` 요청이 오면 메모리가 누적되며, 포털은 이런 SSE 라우트 두 개(`/api/events/stream`, `/api/service-graph/stream`)를 자체 호스팅한다. 둘 다 스트리밍 전에 인증을 검사한다. 포털에서 재현하지는 않았다.
+
+### Changed
+
+- **의존성 업데이트:** `tw-animate-css` 1.4.0 -> 1.5.0, `postcss` 8.5.29 -> 8.5.35(`source-map-js` 1.3.0 포함), 개발 도구 `eslint-config-next` 16.5.2, `@playwright/test` 1.66.0, `vite` 8.4.4, `@tanstack/react-query-devtools` 5.108.7, `@types/node` 22.20.8, `@types/react` 19.3.4. 7일 cooling 기간이 지나지 않은 버전은 올리지 않았다.
+
 ## [1.2.1] - 2026-12-21
 
 패치 릴리스: 포털 의존성 업데이트만 포함하며 소스 변경은 없다.

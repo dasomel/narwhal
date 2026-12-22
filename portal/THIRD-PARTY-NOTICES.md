@@ -3055,7 +3055,7 @@ the full license text.
 
 </details>
 
-### @next/env@16.5.1
+### @next/env@16.5.2
 
 - License: `MIT`
 - Author: Next.js Team
@@ -19947,7 +19947,7 @@ SOFTWARE.
 
 </details>
 
-### @playwright/test@1.65.2
+### @playwright/test@1.66.0
 
 - License: `Apache-2.0`
 - Author: Microsoft Corporation
@@ -22539,7 +22539,7 @@ MIT License
 
 </details>
 
-### @types/node@22.20.7
+### @types/node@22.20.8
 
 - License: `MIT`
 - Homepage: <https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node>
@@ -22704,7 +22704,7 @@ MIT License
 
 </details>
 
-### @types/react@19.3.3
+### @types/react@19.3.4
 
 - License: `MIT`
 - Homepage: <https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react>
@@ -33266,7 +33266,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 </details>
 
-### next@16.5.1
+### next@16.5.2
 
 - License: `MIT`
 - Homepage: <https://nextjs.org>
@@ -34199,7 +34199,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 </details>
 
-### playwright@1.65.2
+### playwright@1.66.0
 
 - License: `Apache-2.0`
 - Author: Microsoft Corporation
@@ -34426,7 +34426,7 @@ available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/b
 
 </details>
 
-### playwright-core@1.65.2
+### playwright-core@1.66.0
 
 - License: `Apache-2.0`
 - Author: Microsoft Corporation
@@ -34653,7 +34653,7 @@ available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/b
 
 </details>
 
-### postcss@8.5.29
+### postcss@8.5.35
 
 - License: `MIT`
 - Author: Andrey Sitnik
@@ -36480,7 +36480,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 </details>
 
-### source-map-js@1.2.2
+### source-map-js@1.3.0
 
 - License: `BSD-3-Clause`
 - Author: Valentin 7rulnik Semirulnik
@@ -37406,7 +37406,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 </details>
 
-### tw-animate-css@1.4.0
+### tw-animate-css@1.5.0
 
 - License: `MIT`
 - Author: Luca Bosin

@@ -6,13 +6,20 @@ The host keeps install output in log files (mode 0644). Two real leaks were meas
 bootstrap token, the upload-certs key and a ready-made join command. The house pattern is to print the kubectl command
 that retrieves a secret, never the value.
 
-Scanned: scripts/up.sh, scripts/common/*.sh, scripts/cluster/**/*.sh, scripts/cloud/*.sh. A quote- and $( )-aware scan
-finds command-position statements and fails on:
-  1. echo/printf that reaches the console (not in $( ), no pipe, no file redirect; >&2 counts as console) and names a
-     secret-valued variable, or contains a command substitution that reads/generates a secret;
-  2. `cat <<EOF` heredocs to the console whose body names a secret-valued variable;
+Scanned: every scripts/**/*.sh except scripts/test/ (test and operator checks; show-credentials.sh prints credentials on
+purpose). That is what an install runs (up.sh, the Vagrantfile provisioners, 06-phase2-start.sh, provision-kakao.sh and
+what they call in common, cluster, cloud, gitops, airgap, ops and verify) plus the operator-only scripts that live in the
+same directories (airgap bundle build, most of ops), scanned too so no hand-kept list can go stale. A quote-, heredoc-
+and $( )-aware scan finds command-position statements and fails on:
+  1. echo/printf that reaches the console and names a secret-valued variable, or contains a command substitution that
+     reads/generates a secret. Console means: not in $( ), and either no pipe and no file redirect (>&2, /dev/stderr,
+     /dev/stdout, /dev/tty count as console) or piped last into `cat` or `tee` without stdout redirected away;
+  2. a `cat`/`tee` heredoc or here-string that reaches the console (same definition, so `cat <<EOF | sudo tee FILE` fails
+     and `... | sudo tee FILE >/dev/null` passes) and names a secret-valued variable, or (unquoted delimiter) holds a
+     secret-reading substitution;
   3. a bare secret emitter (kubectl get secret ... | base64 -d, openssl rand, kubeadm token create, kubeadm init phase
-     upload-certs, bao operator init) whose pipeline is not captured, redirected or consumed by a non-printing tool;
+     upload-certs, bao operator init) whose pipeline is not captured, redirected or consumed by a non-printing tool, or ends
+     in a console `tee`;
   4. `kubeadm init` whose real pipeline fails a behavioural test: the statement is extracted from 02-init-cluster.sh and
      run under bash with a fake kubeadm (stdout and stderr both carry fake secrets in the shape of a real
      `kubeadm init --upload-certs` log: `Using token:`, the key on the line AFTER `Using certificate key:`, an inline
@@ -20,7 +27,7 @@ finds command-position statements and fails on:
      the line count and every non-secret line (including the sha256 hash) must be unchanged, and kubeadm's exit status
      must propagate. The statement must also pass --skip-token-print and --skip-certificate-key-print, so kubeadm
      itself withholds the values and the sed is only a second layer. It runs the platform sed (BSD on macOS, GNU in CI) and fails, never skips, if sed rejects it;
-  5. shell tracing as a command (set -x, set -o xtrace, bash -x), BASH_XTRACEFD, curl -v/--verbose, helm --debug;
+  5. shell tracing as a command (set -x, set -o xtrace, bash -x, a -x shebang), BASH_XTRACEFD, curl -v/--verbose, helm --debug;
   6. a psql that is fed SQL (-v ON_ERROR_STOP) without `-v VERBOSITY=terse`: a failed CREATE/ALTER USER prints the
      statement, with the password, in CONTEXT.
 Secret-valued variable = assigned from a command substitution that reads a Secret (get secret ... base64/jsonpath .data,
@@ -32,15 +39,18 @@ every call sits inside $( ) returns a value, so its echo/printf is not console o
 (a sed redaction) is removed before the check. Messages that merely name a Secret or print a retrieval command pass:
 those variables hold names and the retrieval command is quoted text, not a substitution.
 
-Limits (honest): name-based across files, not scope-aware; a value written to a file and `cat`ed, printed through
-`tee`, a custom function or an `eval`, a multi-line $( ) holding a `case` pattern, backticks, `printf -v`, and output of
-third-party tools (helm NOTES, chart hooks, psql without -v ON_ERROR_STOP) are NOT seen. Known blind spots, not
-caught: `kubectl create token` captured into a variable that is then printed (only the bare/echoed forms are seen),
-`kubectl get secret -o json | jq` printed through a function, `echo "$X" | tee`, a secret passed to a helper that
-prints it. Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. The old false positive on a message
-that merely contains the text `set -x` is fixed (tracing is matched at command position only). A variable renamed through printf -v or read is not
-followed. Static only: it proves no known shape is present, not that no credential reaches the log. Every exemption is
-in ALLOW with a reason.
+Limits (honest): name-based across files, not scope-aware. NOT seen: a value written to a file and `cat`ed; printed by a
+custom function, an `eval`, a `{ }` or ( ) group piped to tee, or any last pipeline stage other than cat/tee (sed, head,
+grep, ssh); a command behind `FOO=1 cmd` or `sudo -u x cmd` (only the tee/cat stage may carry sudo options); text inside
+a quoted string run elsewhere (ssh "...", bash -c '...'); a heredoc on `sed` or another printer; a multi-line $( )
+holding a `case` pattern; backticks; `printf -v` and `read` renames; output of third-party tools (helm NOTES, chart
+hooks, psql without -v ON_ERROR_STOP); Python and other non-.sh files (including scripts/ops/*.py and scripts/airgap/lib
+/*.py run during an install), the Vagrantfile's inline provisioners, portal/scripts and the scripts inside gitops/ YAML.
+Also not caught: `kubectl create token` captured into a variable that is then printed (only the bare/echoed forms are
+seen) and `kubectl get secret -o json | jq` printed through a function. The allow-listed xtrace restore trusts that
+XTRACE_WAS_ON is set only from `$-`. Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. A message that
+merely contains the text `set -x` is not flagged (tracing is matched at command position only). Static only: it proves no
+known shape is present, not that no credential reaches the log. Every exemption is in ALLOW with a reason.
 
 Usage: check-install-output-secrets.py [--mutation-verify]
 """
@@ -49,22 +59,29 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-GLOBS = ["scripts/up.sh", "scripts/common/*.sh", "scripts/cluster/*.sh", "scripts/cluster/lib/*.sh", "scripts/cloud/*.sh"]
+NOT_INSTALL = "scripts/test/"  # test and operator checks; show-credentials.sh prints credentials on purpose
 STRICT_NAME = re.compile(r"(PASSWORD|PASSWD|_PASS|_TOKEN|API_KEY|ADMIN_KEY|VIEWER_KEY|UNSEAL_KEY|CERT_KEY|CLIENT_SECRET)$")
 NOT_VALUE_NAME = re.compile(r"(_FILE|_PATH|_DIR|_NAME|_USER|_LEN|_ARG|_REGEX)$")
 SECRET_SRC = re.compile(
     r"(get secrets? [^)]*(base64|jsonpath=.?\{\.data)|base64 -d|openssl rand|generate_password\b|/dev/urandom|bao operator init|kubeadm token create"
     r"|upload-certs|create token|/tokens[\"']?\s|read_secret_field\s+\S+\s+\S+\s+\S*(?:pass|secret|token|key)|create_keycloak_client\b)")
 EMITTER = re.compile(r"^(sudo\s+)?(kubectl\s+[^|;&]*get secrets?\b|openssl rand|kubeadm token create|kubeadm init phase upload-certs|bao operator init|base64 -d|kubectl\s+[^|;&]*create token)")
+SINK = re.compile(r"\s*&?\s*(?:sudo(?:\s+-u\s+\S+|\s+-\S+)*\s+)?(?:tee\b|cat\b(?:\s+(?:-\S*|\d?>\S*))*\s*$)")
 WORD_KEEPS_CMD_POS = {"then", "do", "else", "elif", "if", "while", "until", "!", "sudo", "exec", "time", "command"}
-TRACE = re.compile(r"\bset\s+-[a-zA-Z]*x|\bset\s+-o\s+xtrace|\b(?:ba)?sh\s+-[a-z]*x\b|BASH_XTRACEFD|\bcurl\s[^|;\n]*\s(-v|--verbose)\b|\bhelm\s[^|;\n]*--debug\b")
-# (relative path, rule, variable-or-text) -> reason. Empty on purpose: add only with a measured reason.
-ALLOW: dict[tuple[str, str, str], str] = {}
+TRACE = re.compile(r"\bset(?:\s+-[a-zA-Z]+(?:\s+pipefail)?)*\s+-[a-zA-Z]*x|\bset\b[^;|&\n]*\s-[a-zA-Z]*o\s+xtrace|\b(?:ba)?sh\s+-[a-z]*x\b|BASH_XTRACEFD|\bcurl\s[^|;\n]*\s(-v|--verbose)\b|\bhelm\s[^|;\n]*--debug\b")
+# (relative path, rule, variable-or-text; for "trace" the whole stripped source line) -> reason. Add only with a measured reason.
+ALLOW: dict[tuple[str, str, str], str] = {
+    ("scripts/airgap/lib/push-security-db.sh", "trace", '[[ "${XTRACE_WAS_ON}" -eq 1 ]] && set -x'):
+        "restore only: XTRACE_WAS_ON=1 solely when `$-` already held x (the case line turns tracing off around the login)",
+}
 
 
-def stmt_end(t: str, i: int) -> tuple[int, bool, str, str]:
-    """From statement start i: (end, piped, redirect 'none'|'file'|'console', text). Quote/paren aware."""
-    q, par, piped, red, j = None, 0, False, "none", i
+def stmt_end(t: str, i: int) -> tuple[int, bool, str, str, bool]:
+    """From statement start i: (end, piped, redirect 'none'|'file'|'console', text, sink). Quote/paren/comment aware; a
+    $( ) inside double quotes opens its own quoting level. sink: the last pipeline stage is cat or tee and its stdout
+    is not redirected away, so what is piped in reaches the console."""
+    q, frames, par, piped, red, j = None, [], 0, False, "none", i
+    stage, stage_red = None, "none"
     while j < len(t):
         c = t[j]
         if c == "\\" and q != "'":
@@ -74,9 +91,13 @@ def stmt_end(t: str, i: int) -> tuple[int, bool, str, str]:
             if c == q:
                 q = None
             elif q == '"' and t.startswith("$(", j):
-                par += 1
-                j += 1
+                frames.append(par)
+                q, par, j = None, par + 1, j + 1
             j += 1
+            continue
+        if c == "#" and t[j - 1] in " \t\n":
+            while j < len(t) and t[j] != "\n":
+                j += 1
             continue
         if c in "'\"":
             q = c
@@ -89,24 +110,30 @@ def stmt_end(t: str, i: int) -> tuple[int, bool, str, str]:
             if par == 0:
                 break
             par -= 1
+            if frames and frames[-1] == par:
+                frames.pop()
+                q = '"'
         elif par == 0:
             if c == "\n" or c == ";" or t.startswith("&&", j) or t.startswith("||", j):
                 break
-            if c == "|":
-                piped = True
+            if c == "|" and t[j - 1] != ">":
+                piped, stage, stage_red = True, j + 1, "none"
             elif c == ">" and not (j > i and t[j - 1].isdigit() and t[j - 1] != "1"):
-                rest = t[j + 1:j + 12]
-                if rest.startswith("&2") or rest.startswith("/dev/stderr"):
+                rest = t[j + 1:j + 20].lstrip(">|").lstrip()
+                if rest.startswith("&2") or re.match(r"[\"']?/dev/(stderr|stdout|tty)\b", rest):
                     red = "console" if red == "none" else red
+                    stage_red = "console" if stage_red == "none" else stage_red
                 elif not rest.startswith("&1"):
-                    red = "file"
+                    red = stage_red = "file"
         j += 1
-    return j, piped, red, t[i:j]
+    sink = stage is not None and stage_red != "file" and bool(SINK.match(t[stage:j]))
+    return j, piped, red, t[i:j], sink
 
 
 def commands(t: str):
-    """Yield (pos, depth, word, end, piped, redirect, text) for each command-position statement."""
-    q, frames, cmd, i, n = None, [], True, 0, len(t)
+    """Yield (pos, depth, word, end, piped, redirect, text, sink) for each command-position statement. A heredoc body is
+    scanned on its own (it may be run by `bash <<EOF` or ssh), so its quotes cannot hide the code after it."""
+    q, frames, cmd, i, n, docs = None, [], True, 0, len(t), []
     while i < n:
         c = t[i]
         if q:
@@ -127,6 +154,19 @@ def commands(t: str):
         if c == "#" and (i == 0 or t[i - 1] in " \t\n"):
             while i < n and t[i] != "\n":
                 i += 1
+            continue
+        if c == "<" and (m := HEREDOC.match(t, i)) and t[i - 1] != "<":
+            docs.append(m.group(2))
+            i = m.end()
+            continue
+        if c == "\n" and docs:
+            start = i + 1
+            for word in docs:
+                if e := re.compile(rf"^[ \t]*{word}$", re.M).search(t, start):
+                    for pos, depth, w, end, *rest in commands(t[start:e.start()]):
+                        yield (start + pos, len(frames) + depth, w, start + end, *rest)
+                    start = e.end() + 1
+            docs, cmd, i = [], True, max(start, i + 1)
             continue
         if c in "'\"":
             q = c
@@ -154,12 +194,13 @@ def commands(t: str):
                 i += len(w)
                 continue
             else:
-                end, piped, red, text = stmt_end(t, i)
-                yield i, len(frames), w, end, piped, red, text
+                end, piped, red, text, sink = stmt_end(t, i)
+                yield i, len(frames), w, end, piped, red, text, sink
                 cmd = False
         i += 1
 
 
+HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([A-Za-z_]\w*)\1")
 FUNC = re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{", re.M)
 
 
@@ -223,7 +264,7 @@ def value_functions(texts: dict[str, str]) -> set[str]:
     calls: dict[str, list[bool]] = {}
     names = {n for t in texts.values() for n, _, _ in functions(t)}
     for t in texts.values():
-        for _, depth, w, _e, _p, _r, text in commands(t):
+        for _, depth, w, _e, _p, _r, text, _s in commands(t):
             if w in names and not re.match(r"[\w-]+\s*\(\)", text):
                 calls.setdefault(w, []).append(depth > 0)
     return {n for n, c in calls.items() if all(c)}
@@ -307,37 +348,46 @@ def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
         if (rel, rule, key) not in ALLOW:
             out.append(f"{rel}: {msg}")
 
+    if re.match(r"#!.*\s-[a-zA-Z]*x\b", t):
+        add("trace", "shebang", "shebang turns on shell tracing")
     if "BASH_XTRACEFD" in re.sub(r"(^|\s)#.*", "", t):
         add("trace", "BASH_XTRACEFD", "BASH_XTRACEFD can print credentials")
-    for pos, depth, w, end, piped, red, text in commands(t):
+    for pos, depth, w, end, piped, red, text, sink in commands(t):
         line = t.count("\n", 0, pos) + 1
         fn = scope_of(fns, pos)
         tn = taint_for(taint, rel, fn)
         returned = fn in valuefns and red != "console"
         m = TRACE.search(text) if w in ("set", "bash", "sh", "curl", "helm") else None
         if m:
-            add("trace", m.group(0), f"line {line}: shell tracing/verbose flag can print credentials: {m.group(0)!r}")
+            source = t[t.rfind("\n", 0, pos) + 1:].split("\n", 1)[0].strip()
+            add("trace", source, f"line {line}: shell tracing/verbose flag can print credentials: {m.group(0)!r}")
         if w != "echo" and re.search(r"\bpsql\s", text) and "ON_ERROR_STOP" in text and "VERBOSITY=terse" not in text:
             add("psql", "terse", f"line {line}: psql fed SQL without -v VERBOSITY=terse (CONTEXT prints the failing statement)")
-        to_cat = bool(re.search(r"\|\s*cat\s*$", text))
-        if w in ("echo", "printf") and depth == 0 and (not piped or to_cat) and red != "file" and not returned and not text.startswith("printf -v"):
+        console = sink if piped else red != "file"
+        subst = r"\$\([^)]*" + SECRET_SRC.pattern
+        if w in ("echo", "printf") and depth == 0 and console and not returned and not text.startswith("printf -v"):
             bad = refs(text, tn)
             if bad:
                 add("print", bad[0], f"line {line}: {w} prints secret-valued variable(s) {bad}")
-            elif re.search(r"\$\([^)]*" + SECRET_SRC.pattern, text):
+            elif re.search(subst, strip_redacted(text)):
                 add("print", "subst", f"line {line}: {w} prints the output of a command substitution that reads a secret")
-        if w == "cat" and depth == 0 and "<<<" in text and not piped and red != "file" and not returned:
+        if w in ("cat", "tee") and depth == 0 and "<<<" in text and console and not returned:
             bad = refs(text, tn)
             if bad:
                 add("herestring", bad[0], f"line {line}: console here-string names secret-valued variable(s) {bad}")
-        if w == "cat" and depth == 0 and "<<" in text and "<<<" not in text and not piped and red != "file" and not returned:
-            body = re.search(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)^\s*\1$", t[pos:], re.S | re.M)
-            bad = refs(body.group(2), tn) if body else []
+            elif re.search(subst, strip_redacted(text)):
+                add("herestring", "subst", f"line {line}: console here-string holds a command substitution that reads a secret")
+        if w in ("cat", "tee") and depth == 0 and "<<" in text and "<<<" not in text and console and not returned:
+            body = re.search(r"<<-?\s*(\\|['\"])?(\w+)['\"]?[^\n]*\n(.*?)^\s*\2$", t[pos:], re.S | re.M)
+            bad = refs(body.group(3), tn) if body else []
             if bad:
                 add("heredoc", bad[0], f"line {line}: console heredoc names secret-valued variable(s) {bad}")
-        if EMITTER.match(text) and depth == 0 and red == "none" and not returned:
+            elif body and not body.group(1) and re.search(subst, strip_redacted(body.group(3))):
+                add("heredoc", "subst", f"line {line}: console heredoc holds a command substitution that reads a secret")
+        if EMITTER.match(text) and depth == 0 and not returned:
             tail = re.split(r"\|", text)[-1].strip().split()
-            if not piped or (tail and tail[0] in ("base64", "tr", "cut", "awk", "sed", "head", "cat", "xargs", "jq")):
+            raw = red == "none" and (not piped or (tail and tail[0] in ("base64", "tr", "cut", "awk", "sed", "head", "cat", "xargs", "jq")))
+            if raw or sink:
                 add("emit", text[:30], f"line {line}: secret emitter reaches the console uncaptured: {text.strip()[:60]!r}")
         if re.match(r"(sudo\s+)?kubeadm init\b(?!\s+phase)", text):
             for flag in ("--skip-token-print", "--skip-certificate-key-print"):
@@ -349,15 +399,18 @@ def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
 
 
 def load() -> dict[str, str]:
-    return {str(p.relative_to(ROOT)): p.read_text() for g in GLOBS for p in sorted(ROOT.glob(g))}
+    found = {str(p.relative_to(ROOT)): p for p in sorted(ROOT.glob("scripts/**/*.sh"))}
+    return {rel: p.read_text() for rel, p in found.items() if not rel.startswith(NOT_INSTALL)}
 
 
-def problems(texts: dict[str, str]) -> list[str]:
+def problems(texts: dict[str, str], only: set[str] | None = None) -> list[str]:
+    """only: check just these files (taint and value functions still come from all of them)."""
     taint, vf = taint_map(texts), value_functions(texts)
-    return [p for rel, t in texts.items() for p in file_problems(rel, t, taint, vf)]
+    return [p for rel, t in texts.items() if only is None or rel in only for p in file_problems(rel, t, taint, vf)]
 
 
-def mutants(texts: dict[str, str]) -> dict[str, dict[str, str]]:
+def mutants(texts: dict[str, str]) -> dict[str, tuple[dict[str, str], str]]:
+    """name -> (changed files, text the finding must contain, so that each mutation fails for its own reason)."""
     a, k, g = "scripts/cluster/13-argocd.sh", "scripts/cluster/02-init-cluster.sh", "scripts/cluster/14-gitops-bootstrap.sh"
     orig = 'echo "  Password: kubectl -n devtools get secret argocd-initial-admin-secret -o jsonpath=\'{.data.password}\' | base64 -d"'
     get = 'ARGOCD_PASSWORD=$(kubectl -n devtools get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d 2>/dev/null || echo "unknown")\n'
@@ -370,35 +423,84 @@ def mutants(texts: dict[str, str]) -> dict[str, dict[str, str]]:
     def ap(path: str, extra: str) -> dict[str, str]:
         return {path: texts[path] + "\n" + extra + "\n"}
 
+    pw = 'NW_PASSWORD="$(openssl rand -hex 8)"\n'
+    sec = "$(kubectl -n x get secret y -o jsonpath='{.data.password}' | base64 -d)"
+    db = "scripts/airgap/lib/push-security-db.sh"
+    restore = '[[ "${XTRACE_WAS_ON}" -eq 1 ]] && set -x'
+    scope = {f"a secret echoed in {f}": (ap(f, pw + 'echo "$NW_PASSWORD"'), f"{f}: line") for f in (
+        "scripts/up.sh", "scripts/common/lib.sh", "scripts/cluster/lib/apply-psa-labels.sh", "scripts/cloud/lib-ssh.sh",
+        "scripts/gitops/apply-topology.sh", "scripts/airgap/06-configure-mirrors.sh", db,
+        "scripts/ops/check-vm-disk.sh", "scripts/ops/lib/k8s-upgrade-node.sh", "scripts/verify/pod-cidr-consistency-check.sh")}
+    forms = {name: (ap(a, pw + extra), why) for name, extra, why in (
+        ("heredoc into sudo tee", "cat <<EOF | sudo tee /etc/x\n$NW_PASSWORD\nEOF", "console heredoc names"),
+        ("heredoc on tee itself", "sudo tee /etc/x <<EOF\n$NW_PASSWORD\nEOF", "console heredoc names"),
+        ("echo into tee -a", 'echo "$NW_PASSWORD" | tee -a /tmp/x', "echo prints"),
+        ("printf into sudo -u tee", "printf '%s' \"$NW_PASSWORD\" | sudo -u vagrant tee /tmp/x", "printf prints"),
+        ("tee to stderr", 'echo "$NW_PASSWORD" | tee /tmp/x >&2', "echo prints"),
+        ("here-string into tee", 'tee /tmp/x <<<"$NW_PASSWORD"', "console here-string names"),
+        ("secret emitter into tee", "openssl rand -hex 16 | sudo tee /tmp/x", "secret emitter"),
+        ("secret read inside a heredoc body", "cat <<EOF\n" + sec + "\nEOF", "console heredoc holds"),
+        ("secret read inside a here-string", 'cat <<<"' + sec + '"', "console here-string holds"),
+        ("redirect to /dev/stdout", 'echo "$NW_PASSWORD" > /dev/stdout', "echo prints"),
+        ("append to /dev/stderr", 'echo "$NW_PASSWORD" >> /dev/stderr', "echo prints"),
+        ("apostrophe in an earlier heredoc", "python3 - <<'PY'\nr'[^\"\\']'\nPY\necho \"$NW_PASSWORD\"", "echo prints"),
+        ("echo inside a heredoc fed to bash", "bash <<EOF\necho $NW_PASSWORD\nEOF", "echo prints"),
+        ("quotes inside $( ) before a later redirect", 'echo "$NW_PASSWORD $(cat "f")"\ntrue > /tmp/x', "echo prints"),
+        ("apostrophe in a trailing comment", 'echo "$NW_PASSWORD" # it\'s\ntrue > /tmp/x', "echo prints"),
+        ("set -eo xtrace", "set -eo xtrace", "shell tracing"),
+        ("set -x after pipefail", "set -euo pipefail -x", "shell tracing"),
+    )}
     return {
-        "reintroduce the original Password: ${ARGOCD_PASSWORD} line": tx(a, orig, get + 'echo "  Password: ${ARGOCD_PASSWORD}"'),
-        "printf variant": tx(a, orig, get + "printf 'Password: %s\\n' \"${ARGOCD_PASSWORD}\""),
-        "stderr variant (>&2)": tx(a, orig, get + 'echo "Password: ${ARGOCD_PASSWORD}" >&2'),
-        "renamed variable assigned from a Secret": tx(a, orig, get.replace("ARGOCD_PASSWORD", "ADMIN_THING") + 'echo "  Password: ${ADMIN_THING}"'),
-        "variable copied from a secret variable": tx(a, orig, get + 'COPY_OF_IT="${ARGOCD_PASSWORD}-x"\necho "Password: ${COPY_OF_IT}"'),
-        "heredoc to the console": tx(a, orig, get + "cat <<EOF\n  Password: ${ARGOCD_PASSWORD}\nEOF"),
-        "echo of an inline command substitution": tx(a, orig, 'echo "Password: $(kubectl -n devtools get secret x -o jsonpath=\'{.data.password}\' | base64 -d)"'),
-        "bare emitter on its own line": tx(a, orig, "kubectl -n devtools get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"),
-        "set -x added": ap(a, "set -x"),
-        "bash -x added": ap(a, "bash -x /tmp/foo.sh"),
-        "kubeadm init unredacted": tx(k, " 2>&1 \\\n    | sed -u -E", " 2>&1 \\\n    | cat # sed -u -E"),
-        "kubeadm init redaction without the certificate-key rule": tx(k, "(--token|--certificate-key)", "(--token)"),
-        "kubeadm init plain": ap(k, "sudo kubeadm init --config=/tmp/x.yaml"),
-        "kubeadm: drop the `n` that redacts the key line": tx(k, " -e n -e 's/^.*$/<redacted>/'", " -e 's/^.*$/<redacted>/'"),
-        "kubeadm: break the `Using token:` rule": tx(k, "(Using token:)", "(Using tokens:)"),
-        "kubeadm: drop the inline certificate-key rule": tx(k, "-e '}' \\\n      -e 's/(Using certificate key:)[[:space:]]*[^[:space:]]+/\\1 <redacted>/'", "-e '}'"),
-        "kubeadm: drop 2>&1": tx(k, "--upload-certs 2>&1 \\\n", "--upload-certs \\\n"),
-        "kubeadm: drop --skip-token-print": tx(k, " --skip-token-print", ""),
-        "kubeadm: drop --skip-certificate-key-print": tx(k, " --skip-certificate-key-print", ""),
-        "generate_password value echoed": tx(a, orig, 'NEWPW=$(generate_password)\necho "$NEWPW"'),
-        "/dev/urandom value echoed": tx(a, orig, 'ENCV=$(head -c 32 /dev/urandom | base64)\necho "$ENCV"'),
-        "psql without VERBOSITY=terse": tx("scripts/cluster/07-cnpg.sh", " -v VERBOSITY=terse", ""),
-        "heredoc to stderr (cat >&2)": tx(a, orig, get + "cat >&2 <<EOF\nPassword: ${ARGOCD_PASSWORD}\nEOF"),
-        "here-string to the console": tx(a, orig, get + 'cat <<<"${ARGOCD_PASSWORD}"'),
-        "echo piped into cat": tx(a, orig, get + 'echo "${ARGOCD_PASSWORD}" | cat'),
-        "kubectl create token on its own line": tx(a, orig, "kubectl -n devtools create token argocd-server"),
-        "token response echoed raw": tx(g, "$(printf '%s' \"${argocd_token_resp}\" | " + sed_red + ")", "${argocd_token_resp}"),
+        **scope,
+        **forms,
+        "shebang with -x": ({a: texts[a].replace("\n", " -x\n", 1)}, "shebang"),
+        "unconditional set -x in the allow-listed file": (ap(db, "set -x"), "'set -x'"),
+        "allow-listed restore loses its guard": (tx(db, restore, "true && set -x"), "'set -x'"),
+        "reintroduce the original Password: ${ARGOCD_PASSWORD} line": (tx(a, orig, get + 'echo "  Password: ${ARGOCD_PASSWORD}"'), 'echo prints'),
+        "printf variant": (tx(a, orig, get + "printf 'Password: %s\\n' \"${ARGOCD_PASSWORD}\""), 'printf prints'),
+        "stderr variant (>&2)": (tx(a, orig, get + 'echo "Password: ${ARGOCD_PASSWORD}" >&2'), 'echo prints'),
+        "renamed variable assigned from a Secret": (tx(a, orig, get.replace("ARGOCD_PASSWORD", "ADMIN_THING") + 'echo "  Password: ${ADMIN_THING}"'), "['ADMIN_THING']"),
+        "variable copied from a secret variable": (tx(a, orig, get + 'COPY_OF_IT="${ARGOCD_PASSWORD}-x"\necho "Password: ${COPY_OF_IT}"'), "['COPY_OF_IT']"),
+        "heredoc to the console": (tx(a, orig, get + "cat <<EOF\n  Password: ${ARGOCD_PASSWORD}\nEOF"), 'console heredoc names'),
+        "echo of an inline command substitution": (tx(a, orig, 'echo "Password: $(kubectl -n devtools get secret x -o jsonpath=\'{.data.password}\' | base64 -d)"'), 'echo prints the output'),
+        "bare emitter on its own line": (tx(a, orig, "kubectl -n devtools get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"), 'secret emitter'),
+        "set -x added": (ap(a, "set -x"), "'set -x'"),
+        "bash -x added": (ap(a, "bash -x /tmp/foo.sh"), "'bash -x'"),
+        "kubeadm init unredacted": (tx(k, " 2>&1 \\\n    | sed -u -E", " 2>&1 \\\n    | cat # sed -u -E"), 'kubeadm init pipeline'),
+        "kubeadm init redaction without the certificate-key rule": (tx(k, "(--token|--certificate-key)", "(--token)"), 'fake secrets survive'),
+        "kubeadm init plain": (ap(k, "sudo kubeadm init --config=/tmp/x.yaml"), 'kubeadm init without --skip-token-print'),
+        "kubeadm: drop the `n` that redacts the key line": (tx(k, " -e n -e 's/^.*$/<redacted>/'", " -e 's/^.*$/<redacted>/'"), 'fake secrets survive'),
+        "kubeadm: break the `Using token:` rule": (tx(k, "(Using token:)", "(Using tokens:)"), 'fake secrets survive'),
+        "kubeadm: drop the inline certificate-key rule": (tx(k, "-e '}' \\\n      -e 's/(Using certificate key:)[[:space:]]*[^[:space:]]+/\\1 <redacted>/'", "-e '}'"), 'fake secrets survive'),
+        "kubeadm: drop 2>&1": (tx(k, "--upload-certs 2>&1 \\\n", "--upload-certs \\\n"), '2>&1'),
+        "kubeadm: drop --skip-token-print": (tx(k, " --skip-token-print", ""), 'without --skip-token-print'),
+        "kubeadm: drop --skip-certificate-key-print": (tx(k, " --skip-certificate-key-print", ""), 'without --skip-certificate-key-print'),
+        "generate_password value echoed": (tx(a, orig, 'NEWPW=$(generate_password)\necho "$NEWPW"'), "['NEWPW']"),
+        "/dev/urandom value echoed": (tx(a, orig, 'ENCV=$(head -c 32 /dev/urandom | base64)\necho "$ENCV"'), "['ENCV']"),
+        "psql without VERBOSITY=terse": (tx("scripts/cluster/07-cnpg.sh", " -v VERBOSITY=terse", ""), 'VERBOSITY=terse'),
+        "heredoc to stderr (cat >&2)": (tx(a, orig, get + "cat >&2 <<EOF\nPassword: ${ARGOCD_PASSWORD}\nEOF"), 'console heredoc names'),
+        "here-string to the console": (tx(a, orig, get + 'cat <<<"${ARGOCD_PASSWORD}"'), 'console here-string'),
+        "echo piped into cat": (tx(a, orig, get + 'echo "${ARGOCD_PASSWORD}" | cat'), 'echo prints'),
+        "kubectl create token on its own line": (tx(a, orig, "kubectl -n devtools create token argocd-server"), 'secret emitter'),
+        "token response echoed raw": (tx(g, "$(printf '%s' \"${argocd_token_resp}\" | " + sed_red + ")", "${argocd_token_resp}"), 'argocd_token_resp'),
     }
+
+
+def harmless() -> str:
+    """Forms that send nothing secret to the console; none may be flagged."""
+    return "\n".join((
+        'NW_PASSWORD="$(openssl rand -hex 8)"',
+        "cat <<EOF | sudo tee /etc/x >/dev/null\n$NW_PASSWORD\nEOF",
+        "sudo tee /etc/x > /dev/null <<EOF\n$NW_PASSWORD\nEOF",
+        'echo "$NW_PASSWORD" | sudo tee -a /tmp/x >/dev/null 2>&1',
+        'echo "$NW_PASSWORD" | tee /tmp/x 1>/dev/null',
+        'echo "$NW_PASSWORD" | tee /tmp/x | wc -c >/dev/null',
+        'echo "$NW_PASSWORD" | cat > /tmp/x',
+        "openssl rand -hex 16 | sudo tee /tmp/x >/dev/null",
+        "cat <<'EOF'\n$(kubectl get secret y -o jsonpath='{.data.p}' | base64 -d)\nEOF",
+        'echo "failed: $(cat "f")" >&2\nuse "$NW_PASSWORD"',
+        'echo "never run this with set -x or curl -v"',
+    ))
 
 
 def main(argv: list[str]) -> int:
@@ -410,15 +512,18 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"OK no install script prints a secret value ({len(texts)} files scanned, {sum(len(v) for v in taint_map(texts).values())} secret-valued names tracked)")
     if "--mutation-verify" in argv:
-        for name, change in mutants(texts).items():
-            if not problems({**texts, **change}):
-                print(f"FAIL mutation '{name}' was not caught")
+        for name, (change, why) in mutants(texts).items():
+            got = problems({**texts, **change}, set(change))
+            if not any(why in p for p in got):
+                print(f"FAIL mutation '{name}' was not caught for its reason ({why!r}): {got[:2]}")
                 return 1
             print(f"OK mutation caught: {name}")
-        if problems({**texts, "scripts/cluster/13-argocd.sh": texts["scripts/cluster/13-argocd.sh"] + '\necho "never run this with set -x or curl -v"\n'}):
-            print("FAIL a message that merely contains the text `set -x` is flagged (false positive)")
+        a = "scripts/cluster/13-argocd.sh"
+        got = problems({**texts, a: texts[a] + "\n" + harmless() + "\n"}, {a})
+        if got:
+            print(f"FAIL a harmless form is flagged (false positive): {got}")
             return 1
-        print("OK a message containing the text `set -x` is not flagged")
+        print("OK harmless forms are not flagged (discarded tee, redirected cat, quoted heredoc, text naming `set -x`)")
     return 0
 
 

@@ -53,7 +53,9 @@ kubectl() {
   elif [ "$2" = -i ]; then cat > "$STATE/sql"; echo "$5" >> "$STATE/exec"; return "$(nth "$STATE/rc" "$RCS")"
   fi
 }
-sleep() { :; }
+# A retry loop without a bound ends here, not at the subprocess timeout (slow, and the killed run leaves children writing).
+SLEEPS=0
+sleep() { SLEEPS=$((SLEEPS + 1)); [ "$SLEEPS" -le 20 ] || { echo RUNAWAY-RETRY; exit 99; }; }
 '''
 
 

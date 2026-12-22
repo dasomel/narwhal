@@ -258,23 +258,49 @@ s3_identity_spec() {
 # over `kubectl exec -i` stdin into PGPASSWORD: not on any argv, and SCRAM never sends it to the server, so it
 # cannot reach the server log. An empty password is refused. Retries DB_LOGIN_ATTEMPTS times, 6s apart.
 db_login_ok() {
-  local role="$1" db="$2" pw="$3" primary attempt
+  local role="$1" db="$2" pw="$3" primary attempt err why attempts="${DB_LOGIN_ATTEMPTS:-10}"
   if [ -z "${pw}" ]; then
     echo "db_login_ok: empty password for role ${role}" >&2
     return 1
   fi
-  primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary \
-    -o jsonpath='{.items[0].metadata.name}') || return 1
-  for attempt in $(seq 1 "${DB_LOGIN_ATTEMPTS:-10}"); do
-    if printf '%s\n' "${pw}" | kubectl exec -i -n database "${primary}" -c postgres -- \
-        sh -c 'IFS= read -r PGPASSWORD && export PGPASSWORD && exec psql -w -h narwhal-db-rw.database.svc.cluster.local -U "$1" -d "$2" -c "SELECT 1"' \
-        sh "${role}" "${db}" >/dev/null 2>&1; then
+  for attempt in $(seq 1 "${attempts}"); do
+    # Looked up on every attempt, as 07-cnpg.sh does: a switchover moves the label and removes the old pod.
+    primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || primary=""
+    if [ -z "${primary}" ]; then
+      why="no primary pod for narwhal-db"
+    elif err=$(printf '%s\n' "${pw}" | kubectl exec -i -n database "${primary}" -c postgres -- \
+        sh -c 'echo db-login-exec >&2; IFS= read -r PGPASSWORD && export PGPASSWORD && exec psql -w -h narwhal-db-rw.database.svc.cluster.local -U "$1" -d "$2" -c "SELECT 1"' \
+        sh "${role}" "${db}" 2>&1 >/dev/null); then
       return 0
+    else
+      # The captured stderr is only classified, never printed.
+      case "${err}" in
+        *"password authentication failed"*) why="login rejected" ;;
+        *db-login-exec*) why="psql could not connect (not a password rejection)" ;;
+        *) why="cannot exec in primary pod ${primary}" ;;
+      esac
     fi
-    echo "  DB login as ${role} failed (attempt ${attempt}/${DB_LOGIN_ATTEMPTS:-10})" >&2
-    [ "${attempt}" -lt "${DB_LOGIN_ATTEMPTS:-10}" ] && sleep 6
+    echo "  DB login as ${role}: ${why} (attempt ${attempt}/${attempts})" >&2
+    [ "${attempt}" -lt "${attempts}" ] && sleep 6
   done
   return 1
+}
+
+# harbor_jobservice_sync: D-1129-JOBSERVICE (#1129). harbor-jobservice fetches the database config from harbor-core
+# when it starts and keeps its own pool, so it needs a restart after core has the new password, and nothing in the
+# pod shows which password it holds. Its pod template is stamped with the resourceVersion of harbor-db-credentials:
+# a changed Secret changes the template (restart), an unchanged one is a no-op patch (no restart), and a run that
+# stopped half way converges. Call it only AFTER harbor-core is verified, or jobservice reads the old value again.
+# Cost: one restart on the first run over an existing or fresh install; running jobs are interrupted. Argo CD does
+# not render the annotation, so it leaves it alone. Escape hatch: kubectl rollout restart deployment/harbor-jobservice.
+harbor_jobservice_sync() {
+  local version
+  version=$(kubectl get secret harbor-db-credentials -n devtools -o jsonpath='{.metadata.resourceVersion}') || return 1
+  [ -n "${version}" ] || return 1
+  kubectl patch deployment harbor-jobservice -n devtools \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"narwhal.io/db-secret-version\":\"${version}\"}}}}}" || return 1
+  kubectl rollout status deployment/harbor-jobservice -n devtools --timeout=600s
 }
 
 # pods_env_is <ns> <selector> <container> <VAR> <value>: D-1129-RUNNING-VALUE (#1129). 0 only when at least one

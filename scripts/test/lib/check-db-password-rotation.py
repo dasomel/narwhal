@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """R505 (D-1129, #1129): a changed database password in narwhal-db-credentials reaches Harbor, Gitea and Keycloak.
 
-Runs the real blocks of 08-5-registry.sh, 11-keycloak.sh and 12-gitea.sh with the real lib.sh, against a stateful
-kubectl stub. The stub runs the scripts' own in-container `sh -c` programs (psql login, env compare),
-so a broken program fails here too. Cases per app: changed, unchanged, stopped half way, empty value, rejected
-login, restart that does not take. No password may appear on any argv. --mutation-verify breaks the sources and
-expects the check to fail. No cluster needed.
+Runs the real blocks of 08-5-registry.sh, 11-keycloak.sh and 12-gitea.sh, and the Harbor block of the runbook, with
+the real lib.sh, against a stateful kubectl stub. The stub runs the scripts' own in-container `sh -c` programs (psql
+login, env compare), so a broken program fails here too. Cases per app: changed, unchanged, stopped half way, empty
+value, rejected login, restart that does not take. harbor-jobservice is modelled as a consumer that copies the value
+harbor-core holds when it (re)starts. db_login_ok also gets: no primary yet, a switchover, a pod that cannot be
+exec'd into. No password may appear on any argv. --mutation-verify breaks the sources and expects the check to fail.
+No cluster needed.
 """
 import base64
 import json
@@ -20,12 +22,13 @@ LIB = "scripts/common/lib.sh"
 HARBOR = "scripts/cluster/08-5-registry.sh"
 KEYCLOAK = "scripts/cluster/11-keycloak.sh"
 GITEA = "scripts/cluster/12-gitea.sh"
+RUNBOOK = "docs/runbooks/database-password-rotation.md"
 OLD, NEW = "OldPw0aaaaaaaaaaaaaaaaaa", "NewPw1bbbbbbbbbbbbbbbbbb"
 
 # (file, start marker, end marker): the end marker is not included.
 BLOCKS = {
     "harbor": [(HARBOR, "# Harbor DB password — provided by", "# D-HARBOR-OIDC-TRUST"),
-               (HARBOR, "# D-1129-HARBOR (#1129): harbor-core is", 'echo "Harbor installed"')],
+               (HARBOR, "# D-1129-HARBOR (#1129): in this chart", 'echo "Harbor installed"')],
     "keycloak": [(KEYCLOAK, 'KEYCLOAK_DB_PASS="$(kubectl', "# Install Keycloak Operator CRD"),
                  (KEYCLOAK, "kc_db_current=false", "# Verify HTTPS endpoint")],
     "gitea": [(GITEA, "# DB password — provided by", "# Install Gitea with Keycloak OIDC"),
@@ -53,32 +56,55 @@ def restart(app):
         secret, key = st["source"][app]
         st["pods"][app] = st["secrets"][secret][key]
     save()
+def restart_jobservice():
+    st["restarts"].append("jobservice")
+    # it asks harbor-core for the database config when it starts
+    if not st.get("jobservice_broken"):
+        st["pods"]["jobservice"] = st["pods"].get("harbor")
+    save()
+def changed(name):
+    st["versions"][name] = st["versions"].get(name, 1) + 1
 if argv[:2] == ["get", "secret"]:
     name = argv[2]
     if name not in st["secrets"]:
         sys.stderr.write("Error from server (NotFound): secrets\n"); sys.exit(1)
     path = opt("-o")
-    if path.startswith("jsonpath={.data."):
+    if path == "jsonpath={.metadata.resourceVersion}":
+        sys.stdout.write(str(st["versions"].get(name, 1)))
+    elif path.startswith("jsonpath={.data."):
         v = st["secrets"][name].get(path[len("jsonpath={.data."):-1])
         sys.stdout.write(enc(v) if v is not None else "")
 elif argv[0] == "create" and "-f" in argv:
     m = json.load(sys.stdin)
-    st["secrets"][m["metadata"]["name"]] = {k: dec(v) for k, v in m["data"].items()}; save()
+    st["secrets"][m["metadata"]["name"]] = {k: dec(v) for k, v in m["data"].items()}
+    changed(m["metadata"]["name"]); save()
 elif argv[:2] == ["patch", "secret"]:
     body = json.load(sys.stdin)
     data = st["secrets"][argv[2]]
+    before = dict(data)
     if isinstance(body, list):
         for o in body:
             data[o["path"].split("/")[-1]] = dec(o["value"])
     else:
         data.update({k: dec(v) for k, v in body["data"].items()})
+    if data != before:
+        changed(argv[2])
     save()
     # the Keycloak operator hashes watched Secrets into the pod template and rolls the pod
     if argv[2] == "keycloak-db-secret" and st.get("operator"):
         restart("keycloak")
+elif argv[:3] == ["patch", "deployment", "harbor-jobservice"]:
+    stamp = json.loads(opt("-p"))["spec"]["template"]["metadata"]["annotations"]["narwhal.io/db-secret-version"]
+    if stamp != st.get("stamp"):
+        st["stamp"] = stamp
+        restart_jobservice()
 elif argv[:2] == ["get", "pod"]:
     if "role=primary" in opt("-l"):
-        sys.stdout.write("narwhal-db-1")
+        name = st["primaries"].pop(0) if st.get("primaries") else st.get("primary", "narwhal-db-1")
+        save()
+        if not name:
+            sys.stderr.write("error: array index out of bounds\n"); sys.exit(1)
+        sys.stdout.write(name)
     else:
         app = "keycloak" if "keycloak" in opt("-l") else ("gitea" if "gitea" in opt("-l") else "harbor")
         if app in st["pods"]:
@@ -89,19 +115,34 @@ elif argv[0] == "exec":
     env = dict(os.environ)
     if pod == "narwhal-db-1":
         pass
+    elif pod.startswith("narwhal-db-"):
+        sys.stderr.write("error: unable to upgrade connection: container not found\n"); sys.exit(1)
     elif pod == "gitea-pod":
-        # `gitea admin auth list` logs in with the password the pod's app.ini holds
-        if cmd != ["/app/gitea/gitea", "admin", "auth", "list"]:
-            sys.stderr.write("stub: unexpected gitea command\n"); sys.exit(9)
-        sys.exit(0 if st["pods"]["gitea"] == st["roles"]["gitea"] else 1)
+        # `gitea admin auth list` logs in with the password the pod's app.ini holds; any other command just runs
+        if cmd == ["/app/gitea/gitea", "admin", "auth", "list"]:
+            if st["pods"]["gitea"] == st["roles"]["gitea"]:
+                sys.exit(0)
+            # the real command prints the cause on stdout; stderr only has kubectl's line
+            print('Command error: pq: password authentication failed for user "gitea" (28P01)')
+            sys.stderr.write("command terminated with exit code 1\n"); sys.exit(1)
     else:
         app = pod[:-4]
-        env[{"harbor": "POSTGRESQL_PASSWORD", "keycloak": "KC_DB_PASSWORD"}[app]] = st["pods"][app]
+        value = st["pods"][app]
+        if st.get("lag") and app in st["restarts"]:
+            st["lag"] -= 1; save()
+            value = "not-ready-yet"
+        env[{"harbor": "POSTGRESQL_PASSWORD", "keycloak": "KC_DB_PASSWORD"}[app]] = value
     sys.exit(subprocess.run(cmd, env=env).returncode)
 elif argv[:2] == ["rollout", "restart"]:
-    restart("harbor")
+    if "deployment/harbor-jobservice" in argv:
+        restart_jobservice()
+    else:
+        restart("harbor")
 elif argv[:2] == ["delete", "pod"]:
     restart("keycloak")
+elif argv[:3] == ["rollout", "status", "deployment/harbor-jobservice"]:
+    if st.get("jobservice_broken"):
+        sys.stderr.write("error: timed out waiting for the condition\n"); sys.exit(1)
 elif argv[0] in ("rollout", "wait"):
     pass
 else:
@@ -115,6 +156,8 @@ with open(d + "/argv.log", "a") as f:
     f.write("psql " + " ".join(sys.argv[1:]) + "\n")
 role = sys.argv[sys.argv.index("-U") + 1]
 ok = "-w" in sys.argv and "-h" in sys.argv and os.environ.get("PGPASSWORD") == json.load(open(d + "/state.json"))["roles"][role]
+if not ok:
+    sys.stderr.write('psql: error: FATAL:  password authentication failed for user "%s"\n' % role)
 sys.exit(0 if ok else 2)
 '''
 
@@ -140,17 +183,24 @@ def block(src, path, start, end):
     return text[a:b]
 
 
-def run(src, app, state, prelude=""):
+def runbook_harbor(src):
+    """The first bash block under '### Harbor': the commands an operator pastes."""
+    section = block(src, RUNBOOK, "### Harbor", "### Keycloak")
+    return section.split("```bash\n", 1)[1].split("```", 1)[0]
+
+
+def run(src, app, state, code=None, prelude=""):
     spec = APPS[app]
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         for name, body in (("kubectl", STUB), ("psql", PSQL), ("sleep", "#!/bin/sh\nexit 0\n"), ("seq", SEQ)):
-            (d / name).write_text(body)
+            (d / name).write_text(body.replace("#!/usr/bin/env python3", f"#!{sys.executable} -IS", 1))
             (d / name).chmod(0o755)
         (d / "state.json").write_text(json.dumps(state))
         (d / "argv.log").write_text("")
         (d / "lib.sh").write_text(src[LIB])
-        code = "\n".join(block(src, *b) for b in BLOCKS[app])
+        if code is None:
+            code = "\n".join(block(src, *b) for b in BLOCKS[app])
         script = f'set -euo pipefail\nsource "{d}/lib.sh"\n{prelude}\n{code}\necho BLOCK-DONE\n'
         env = dict(os.environ, STUB_DIR=str(d), PATH=f"{d}:{os.environ['PATH']}", DB_LOGIN_ATTEMPTS="2")
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=120)
@@ -163,8 +213,12 @@ def state_for(app, role_pw, wanted, copy, running, **extra):
     secrets = {"narwhal-db-credentials": {spec["src"]: wanted}}
     if spec["secret"] and copy is not None:
         secrets[spec["secret"]] = {spec["key"]: copy}
-    st = {"roles": {app: role_pw}, "secrets": secrets, "pods": {app: running}, "restarts": [],
+    st = {"roles": {app: role_pw}, "secrets": secrets, "pods": {app: running}, "restarts": [], "versions": {},
           "source": {app: [spec["secret"], spec["key"]]} if spec["secret"] else {}}
+    if app == "harbor":
+        # by default jobservice started after core with the value core runs, and carries the current stamp
+        st["pods"]["jobservice"] = running
+        st["stamp"] = "1"
     st.update(extra)
     return st
 
@@ -190,6 +244,7 @@ def cases(app):
             ("helm already rolled the pod", state_for(app, NEW, NEW, OLD, NEW), True, NEW, 0),
             ("first install", state_for(app, NEW, NEW, None, NEW), True, NEW, 0),
             ("restart does not take", state_for(app, NEW, NEW, OLD, OLD, restart_broken=True), False, NEW, 1),
+            ("new pod not readable at once", state_for(app, NEW, NEW, OLD, OLD, lag=1), True, NEW, 1),
         ]
     elif app == "keycloak":
         out += [
@@ -210,10 +265,74 @@ def cases(app):
     return out
 
 
-def check(src):
+def harbor_extras(src, caught):
+    """jobservice, the runbook's Harbor block and db_login_ok's primary lookup."""
     errs = []
-    for app, spec in APPS.items():
+    # (label, state, ok, jobservice restarts)
+    rotated = dict(role_pw=NEW, wanted=NEW)
+    script = [
+        ("jobservice after a rotation", state_for("harbor", NEW, NEW, OLD, OLD), True, 1),
+        ("jobservice read the old core", state_for("harbor", NEW, NEW, OLD, NEW, pods={"harbor": NEW, "jobservice": OLD}), True, 1),
+        ("jobservice unchanged re-run", state_for("harbor", OLD, OLD, OLD, OLD), True, 0),
+        ("jobservice never stamped", state_for("harbor", OLD, OLD, OLD, OLD, stamp=None), True, 1),
+        ("jobservice restart does not take", state_for("harbor", NEW, NEW, OLD, OLD, jobservice_broken=True), False, 1),
+    ]
+    for label, state, ok, restarts in script:
+        if caught(errs):
+            return errs
+        res, after, _, _ = run(src, "harbor", state)
+        if (res.returncode == 0) != ok:
+            errs.append(f"harbor {label}: rc={res.returncode}: {res.stderr.strip()[-160:]}")
+        if ok and after["pods"].get("jobservice") != state["roles"]["harbor"]:
+            errs.append(f"harbor {label}: jobservice does not hold the current password")
+        if not ok and "harbor-jobservice did not restart" not in res.stderr:
+            errs.append(f"harbor {label}: failed without naming jobservice")
+        if after["restarts"].count("jobservice") != restarts:
+            errs.append(f"harbor {label}: jobservice restarted {after['restarts'].count('jobservice')} times, expected {restarts}")
+
+    if caught(errs):
+        return errs
+    # the runbook's block: the Secret holds the old value, both pods run it, `new` is already on the role
+    res, after, argv, _ = run(src, "harbor", state_for("harbor", NEW, NEW, OLD, OLD), code=runbook_harbor(src),
+                              prelude=f"new={NEW}")
+    if res.returncode != 0 or after["pods"] != {"harbor": NEW, "jobservice": NEW}:
+        errs.append(f"runbook Harbor block: core or jobservice left without the new password (rc={res.returncode})")
+    if NEW in argv or NEW in res.stdout + res.stderr:
+        errs.append("runbook Harbor block: the password reached an argv or the output")
+    res, after, _, _ = run(src, "harbor", state_for("harbor", NEW, NEW, OLD, OLD, restart_broken=True),
+                           code=runbook_harbor(src), prelude=f"new={NEW}")
+    if "jobservice" in after["restarts"] or "STOP:" not in res.stdout:
+        errs.append("runbook Harbor block: jobservice restarted although core does not have the new password")
+
+    if caught(errs):
+        return errs
+    login = [
+        ("no primary at first", {"primaries": [""]}, True, "no primary pod"),
+        ("switchover", {"primaries": ["narwhal-db-0"]}, True, "cannot exec in primary pod narwhal-db-0"),
+        ("never a primary", {"primary": ""}, False, "no primary pod"),
+        ("primary cannot be exec'd", {"primary": "narwhal-db-0"}, False, "cannot exec in primary pod"),
+        ("rejected", {"roles": {"harbor": OLD}}, False, "login rejected"),
+    ]
+    for label, extra, ok, message in login:
+        state = state_for("harbor", NEW, NEW, OLD, OLD, **extra)
+        res, _, _, _ = run(src, "harbor", state, code=f"db_login_ok harbor harbor {NEW}")
+        if (res.returncode == 0) != ok or message not in res.stderr:
+            errs.append(f"login {label}: rc={res.returncode}, expected '{message}': {res.stderr.strip()[-160:]}")
+        if message != "login rejected" and "login rejected" in res.stderr:
+            errs.append(f"login {label}: reported as a rejected login")
+    return errs
+
+
+def check(src, apps=tuple(APPS), until=None):
+    """All findings; with `until`, stop at the first finding that contains it (a mutation needs only that one)."""
+    def caught(errs):
+        return until is not None and any(until in e for e in errs)
+
+    errs = []
+    for app, spec in ((a, APPS[a]) for a in apps):
         for label, state, ok, copy, restarts in cases(app):
+            if caught(errs):
+                return errs
             tag = f"{app} {label}"
             try:
                 res, after, argv, _ = run(src, app, state)
@@ -222,6 +341,8 @@ def check(src):
             done = res.returncode == 0 and "BLOCK-DONE" in res.stdout
             if done != ok:
                 errs.append(f"{tag}: expected {'success' if ok else 'failure'}, rc={res.returncode}: {res.stderr.strip()[-160:]}")
+            if label == "upgrade failed, Gitea still on the old password" and "Last error: password authentication failed" not in res.stderr:
+                errs.append(f"{tag}: the cause is not named")
             want = REFUSALS[app].get(label, "ERROR:")
             if not ok and want not in res.stderr:
                 errs.append(f"{tag}: failed without the message '{want}'")
@@ -229,13 +350,20 @@ def check(src):
                 got = after["secrets"].get(spec["secret"], {}).get(spec["key"])
                 if got != copy:
                     errs.append(f"{tag}: {spec['secret']} holds the wrong value")
-            if len(after["restarts"]) != restarts:
-                errs.append(f"{tag}: {len(after['restarts'])} restarts, expected {restarts}")
+            got = len([r for r in after["restarts"] if r != "jobservice"])
+            if got != restarts:
+                errs.append(f"{tag}: {got} restarts, expected {restarts}")
             for pw in (OLD, NEW):
                 if any(t in argv for t in (pw, base64.b64encode(pw.encode()).decode())):
                     errs.append(f"{tag}: a password reached a kubectl or psql argv")
                 if pw in res.stdout + res.stderr:
                     errs.append(f"{tag}: a password was printed")
+    if caught(errs):
+        return errs
+    try:
+        errs += harbor_extras(src, caught) if "harbor" in apps else []
+    except (ValueError, IndexError, subprocess.TimeoutExpired) as e:
+        errs.append(f"harbor extras: {e}")
     for path, text in src.items():
         if any("env PGPASSWORD=" in line and not line.lstrip().startswith("#") for line in text.splitlines()):
             errs.append(f"{path}: PGPASSWORD on a command line")
@@ -256,7 +384,29 @@ def mutations():
         ("keycloak password back on argv", KEYCLOAK, 'echo "DB auth verified OK"', 'echo "DB auth verified OK"\nkubectl exec -n database narwhal-db-1 -- env PGPASSWORD="${KEYCLOAK_DB_PASS}" true || true'),
         ("gitea gate removed", GITEA, 'if ! db_login_ok gitea gitea "${GITEA_DB_PASS}"; then', "if false; then"),
         ("gitea stale password accepted", GITEA, '  exit 1\nfi\necho "Gitea DB password verified', '  :\nfi\necho "Gitea DB password verified'),
-        ("gitea database login not checked", GITEA, "/app/gitea/gitea admin auth list >/dev/null 2>&1", "true"),
+        ("gitea database login not checked", GITEA, "-- /app/gitea/gitea admin auth list 2>&1", "-- true 2>&1",
+         "gitea upgrade failed, Gitea still on the old password: expected failure"),
+        ("gitea cause read from stderr only", GITEA, "admin auth list 2>&1); then", "admin auth list 2>&1 >/dev/null); then",
+         "the cause is not named"),
+        ("harbor jobservice never restarted", HARBOR, "if ! harbor_jobservice_sync; then", "if false; then",
+         "jobservice does not hold the current password"),
+        ("runbook jobservice never restarted", RUNBOOK, "  harbor_jobservice_sync && echo", "  echo",
+         "runbook Harbor block: core or jobservice left"),
+        ("runbook jobservice restarted before core is verified", RUNBOOK,
+         "if pods_env_is devtools app=harbor,component=core core POSTGRESQL_PASSWORD \"${new}\"; then", "if true; then",
+         "although core does not have"),
+        ("lib jobservice restarted on every run", LIB, '\\"${version}\\"', '\\"${version}-$RANDOM\\"',
+         "jobservice unchanged re-run: jobservice restarted 1"),
+        ("lib jobservice rollout not awaited", LIB, "kubectl rollout status deployment/harbor-jobservice -n devtools --timeout=600s", ":",
+         "jobservice restart does not take: rc=0"),
+        ("lib primary looked up once", LIB, "    primary=$(kubectl get pod -n database",
+         "    [ \"${attempt}\" -gt 1 ] || primary=$(kubectl get pod -n database", "login switchover"),
+        ("lib gives up without a primary", LIB, 'why="no primary pod for narwhal-db"', 'echo "no primary pod" >&2; return 1',
+         "login no primary at first"),
+        ("lib exec failure reported as rejected", LIB, '*) why="cannot exec in primary pod ${primary}" ;;',
+         '*) why="login rejected" ;;', "reported as a rejected login"),
+        ("harbor second check is a single attempt", HARBOR, "for attempt in $(seq 1 10); do\n      if pods_env_is",
+         "for attempt in 1; do\n      if pods_env_is", "harbor new pod not readable at once"),
         ("lib login over the trusted local socket", LIB, "psql -w -h narwhal-db-rw.database.svc.cluster.local", "psql -w"),
         ("lib empty password reaches psql", LIB, 'echo "db_login_ok: empty password for role ${role}" >&2\n    return 1', "return 0"),
         ("lib stale pod counted as current", LIB, '[ "${have}" = "${want}" ]\' sh "${var}"', "true' sh \"${var}\""),
@@ -266,8 +416,10 @@ def mutations():
 
 
 def load():
-    return {str(p): p.read_text(encoding="utf-8") for p in sorted(Path("scripts").rglob("*.sh"))
-            if not str(p).startswith("scripts/test/")}
+    src = {str(p): p.read_text(encoding="utf-8") for p in sorted(Path("scripts").rglob("*.sh"))
+           if not str(p).startswith("scripts/test/")}
+    src[RUNBOOK] = Path(RUNBOOK).read_text(encoding="utf-8")
+    return src
 
 
 def main():
@@ -279,10 +431,15 @@ def main():
         return 1
     if "--mutation-verify" in sys.argv:
         def survives(mutation):
-            label, path, old, new = mutation
+            label, path, old, new, *expect = mutation
             if src[path].count(old) < 1:
                 return f"FAIL: mutation '{label}' no longer applies"
-            found = check({**src, path: src[path].replace(old, new, 1)})
+            # a change in one app's file can only break that app's cases; lib.sh is shared
+            apps = {HARBOR: ("harbor",), RUNBOOK: ("harbor",), KEYCLOAK: ("keycloak",), GITEA: ("gitea",)}
+            found = check({**src, path: src[path].replace(old, new, 1)}, apps.get(path, tuple(APPS)),
+                          expect[0] if expect else "")
+            if expect and not any(expect[0] in e for e in found):
+                return f"FAIL: mutation '{label}' was not caught for its reason ({expect[0]}): {found[:3]}"
             return None if found else f"FAIL: mutation '{label}' was not caught"
 
         with ThreadPoolExecutor(max_workers=4) as pool:

@@ -56,7 +56,7 @@ fi
 # (the operator restarts it when the Secret changes). The password is no longer on the kubectl argv.
 echo "Verifying DB auth with the password to be synced..."
 if ! db_login_ok keycloak keycloak "${KEYCLOAK_DB_PASS}"; then
-  echo "ERROR: keycloak role cannot authenticate with the password from narwhal-db-credentials; keycloak-db-secret left unchanged. Check 07-cnpg.sh logs." >&2
+  echo "ERROR: could not log in to the database as keycloak with the password from narwhal-db-credentials (reason above); keycloak-db-secret left unchanged. If the login was rejected, check 07-cnpg.sh logs." >&2
   exit 1
 fi
 echo "DB auth verified OK"

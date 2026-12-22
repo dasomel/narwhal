@@ -1,9 +1,13 @@
 # Runbook: rotate the harbor, gitea or keycloak database password (#1129)
 
 Status: trialled 2026-12-23 on a throwaway single-node k3s cluster (CloudNativePG 18.7 with one instance and a
-PgBouncer pooler, Harbor chart 1.20.0, Gitea chart 12.7.0, Keycloak operator 26.8.3). Not trialled on a Narwhal
-cluster: no Argo CD, ingress, ambient mesh, NetworkPolicy or second database instance. Run it only with the cluster
-owner's approval (`AGENTS.md` Boundaries), one application at a time, and finish each one before the next.
+PgBouncer pooler, Harbor chart 1.20.0, Gitea chart 12.7.0, Keycloak operator 26.8.3). The same day, on k3s with two
+database instances: the Harbor steps with a job afterwards, the resume block, a login check during a switchover, and
+the Gitea steps with a non-default domain (Keycloak CR without its operator). Not trialled on a Narwhal cluster: no
+Argo CD, APISIX, ambient mesh or NetworkPolicy. Run it only with the cluster owner's approval (`AGENTS.md`
+Boundaries), one application at a time, and finish each one before the next.
+One operator at a time, and no Phase 2 run (`06-phase2-start.sh`, `provision-kakao.sh`, `vagrant provision`) or
+script from it in parallel.
 
 ## 1. What happens during a rotation
 
@@ -12,7 +16,7 @@ The source of truth is `database/narwhal-db-credentials` (keys `harbor-password`
 
 | Application | Copy it reads | Picks up a new value | Argo CD |
 |---|---|---|---|
-| Harbor (`harbor-core` only) | `devtools/harbor-db-credentials` | at container start, restart needed | owns Harbor, not this Secret |
+| Harbor (`harbor-core`, and `harbor-jobservice` through core) | `devtools/harbor-db-credentials` | core reads it at container start, jobservice asks core at its own start: restart both, core first | owns Harbor, not this Secret |
 | Gitea | PVC `app.ini`, merged from the chart's inline-config Secret | `12-gitea.sh`: the chart's `checksum/config` changes, so the pod restarts (`Recreate`) | does not own Gitea |
 | Keycloak | `iam/keycloak-db-secret` | operator 26.8.3 hashes the Secret into the pod template and restarts the pod | owns the Keycloak CR, not this Secret |
 
@@ -24,6 +28,8 @@ Measured on the database, directly on `narwhal-db-rw` and through `narwhal-db-po
 
 So from step 3 until the application restarts, it keeps serving on open connections and fails only when its pool opens
 a new one. That can be minutes later, or not until its next restart. A working UI is not evidence; run the checks.
+`harbor-jobservice` stays `Running` with the old password and its next job that needs a new connection (garbage
+collection, for example) fails with `password authentication failed`.
 
 ## 2. What is interrupted
 
@@ -32,26 +38,54 @@ Expect longer on a loaded cluster.
 
 | Application | Interruption seen | Script run time |
 |---|---|---|
-| Harbor | `harbor-core` rolling update: at most one failed probe (about 1 s) per rotation, five rotations | `08-5-registry.sh` 12 to 44 s |
+| Harbor | `harbor-core` rolling update: at most one failed probe (about 1 s) per rotation, five rotations. Then `harbor-jobservice` restarts: running jobs (GC, replication, scan) are interrupted | `08-5-registry.sh` 12 to 44 s (measured before the jobservice restart was added) |
 | Gitea | About 7 s with no answer (`Recreate`, one replica), three rotations. Argo CD cannot fetch charts meanwhile | `12-gitea.sh` about 30 s |
 | Keycloak | Single instance: SSO down 9 to 24 s. The operator starts the restart 40 to 70 s after the Secret changes | `11-keycloak.sh` 79 to 89 s |
 
 ## 3. Prepare
 
 Run on `master-1` (`vagrant ssh master-1`, then `sudo -u vagrant bash`). On a Kakao cluster use the same script paths
-on the first control-plane node. `lib.sh` turns on `set -euo pipefail`, so a failing command ends this shell.
+on the first control-plane node.
+
+`lib.sh` turns on `set -euo pipefail`, so a failing command ends the shell it was sourced in. Start a nested shell
+first; if it closes, start another and use the resume block.
+
+```bash
+bash
+```
 
 ```bash
 export KUBECONFIG=/home/vagrant/.kube/config-local
 source /home/vagrant/scripts/common/lib.sh
 APP=harbor   # harbor, gitea or keycloak
+oldfile=/home/vagrant/db-rotate-${APP}.old
 primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary -o jsonpath='{.items[0].metadata.name}')
 old=$(read_secret_field narwhal-db-credentials database "${APP}-password")
-db_login_ok "${APP}" "${APP}" "${old}" && echo "current password works"
-(umask 077; printf '%s\n' "${old}" > "/dev/shm/db-rotate-${APP}.old")
+if [ -e "${oldfile}" ]; then
+  echo "STOP: ${oldfile} exists. A rotation is unfinished: use the resume block, do not overwrite it."
+elif db_login_ok "${APP}" "${APP}" "${old}"; then
+  (umask 077; set -C; printf '%s\n' "${old}" > "${oldfile}") && echo "current password works, saved to ${oldfile}"
+else
+  echo "STOP: the current password does not work, nothing saved (section 7)"
+fi
 ```
 
-Stop here if the current password does not work: fix that first (section 7).
+Stop here on `STOP`. The file holds the old password for the rollback. It survives a dead shell, a lost SSH session
+and a reboot, so remove it when the rotation is finished (end of section 5 or 6).
+
+Resume in a new shell (instead of the block above; `new` is what `narwhal-db-credentials` holds now):
+
+```bash
+export KUBECONFIG=/home/vagrant/.kube/config-local
+source /home/vagrant/scripts/common/lib.sh
+APP=harbor   # the application you were rotating
+oldfile=/home/vagrant/db-rotate-${APP}.old
+primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary -o jsonpath='{.items[0].metadata.name}')
+new=$(read_secret_field narwhal-db-credentials database "${APP}-password")
+old=$(cat "${oldfile}")
+```
+
+Then find your state in section 7.
 
 ## 4. Change the password
 
@@ -59,7 +93,8 @@ Use `generate_password` (letters and digits only). `12-gitea.sh` passes the valu
 characters such as `,` and `{` as syntax.
 
 ```bash
-# 1. New value, never typed and never on a command line
+# 1. New value, never typed. Harbor and Keycloak: never on a command line. Gitea: 12-gitea.sh passes it to
+#    `helm --set`, so it is in the node's process list while the script runs (#1137)
 new=$(generate_password)
 # 2. Source of truth first: if you stop here, the role still has the old password and nothing is broken
 secret_patch database narwhal-db-credentials "${APP}-password=${new}"
@@ -77,14 +112,37 @@ This is the short path: it does not re-run Phase 2.
 
 ### Harbor
 
+`harbor-core` first, and `harbor-jobservice` only after core is verified (it asks core for the password).
+
 ```bash
 secret_patch devtools harbor-db-credentials "password=${new}"
 kubectl rollout restart deployment/harbor-core -n devtools
 kubectl rollout status deployment/harbor-core -n devtools --timeout=600s
-pods_env_is devtools app=harbor,component=core core POSTGRESQL_PASSWORD "${new}" && echo "harbor-core has the new password"
+if pods_env_is devtools app=harbor,component=core core POSTGRESQL_PASSWORD "${new}"; then
+  echo "harbor-core has the new password"
+  harbor_jobservice_sync && echo "harbor-jobservice restarted"
+else
+  echo "STOP: harbor-core does not have the new password; run this block again"
+fi
 ```
 
-Then log in to the Harbor UI and open a project (both read the database).
+Verify with a job that reads the database, a dry-run garbage collection (it deletes nothing). It takes the admin
+password from `harbor-secrets`; if that was changed in the UI, use **Clean Up > Dry run** there instead.
+
+```bash
+core_ip=$(kubectl get svc harbor-core -n devtools -o jsonpath='{.spec.clusterIP}')
+harbor_api() {
+  printf 'user = "admin:%s"\n' "$(read_secret_field harbor-secrets devtools HARBOR_ADMIN_PASSWORD)" |
+    curl -sS -K - "$@"
+}
+harbor_api -o /dev/null -w 'dry-run GC request: HTTP %{http_code}\n' -H 'Content-Type: application/json' \
+  -d '{"schedule":{"type":"Manual"},"parameters":{"dry_run":true}}' "http://${core_ip}/api/v2.0/system/gc/schedule"
+sleep 30
+harbor_api "http://${core_ip}/api/v2.0/system/gc?page_size=1&sort=-creation_time"; echo
+```
+
+Expect `HTTP 201` and `"job_status":"Success"` with a `creation_time` from now. Then log in to the Harbor UI and
+open a project.
 
 ### Keycloak
 
@@ -105,18 +163,40 @@ Gitea has no safe hand edit (the password sits inside a multi-line chart Secret)
 bundled charts in `/home/vagrant/charts`. It checks the login first, upgrades the release, and fails unless the
 running Gitea can log in to its database (`gitea admin auth list`).
 
+The script applies its own defaults for everything not in the environment: `DOMAIN` (`local.narwhal.internal`, wrong
+on Kakao and with a custom `BASE_DOMAIN`), `POD_NETWORK_CIDR`, `GITEA_VERSION` and `GITEA_CHART_VERSION`. Take them
+from the live cluster; this block runs the script only if they agree with it:
+
 ```bash
-bash /home/vagrant/scripts/cluster/12-gitea.sh
+gitea_ini() { kubectl get secret gitea-inline-config -n devtools -o "jsonpath={.data.$1}" | base64 -d | sed -n "s/^$2=//p"; }
+root_url=$(gitea_ini server ROOT_URL)
+export DOMAIN=${root_url#https://gitea.}; DOMAIN=${DOMAIN%/}
+export POD_NETWORK_CIDR=$(gitea_ini security REVERSE_PROXY_TRUSTED_PROXIES)
+sso_url=$(kubectl get keycloak -n iam -o jsonpath='{.items[0].spec.hostname.hostname}')
+image=$(kubectl get deployment gitea -n devtools -o jsonpath='{.spec.template.spec.containers[0].image}')
+tag=${image##*:}; export GITEA_VERSION="v${tag%-rootless}"
+export GITEA_CHART_VERSION=$(helm list -n devtools -f '^gitea$' -o yaml | sed -n 's/^ *chart: gitea-//p')
+echo "DOMAIN=${DOMAIN} POD_NETWORK_CIDR=${POD_NETWORK_CIDR} ${GITEA_VERSION} chart ${GITEA_CHART_VERSION}"
+script=/home/vagrant/scripts/cluster/12-gitea.sh
+if [ -n "${POD_NETWORK_CIDR}" ] && [ "${sso_url}" = "https://keycloak.${DOMAIN}" ] &&
+   grep -qF "GITEA_VERSION:-${GITEA_VERSION}}" "${script}" &&
+   grep -qF "GITEA_CHART_VERSION:-${GITEA_CHART_VERSION}}" "${script}"; then
+  bash "${script}"
+else
+  echo "STOP: the live cluster and this checkout disagree (Keycloak: ${sso_url}, Gitea: ${root_url}); nothing changed"
+fi
 ```
 
-Then open a repository in the UI and check that Argo CD applications are still `Synced`.
+On `STOP`, do not run the script: update the checkout to the version the cluster runs (running another Gitea
+version migrates its database one way), or find out why the two URLs differ. Afterwards open a repository in the UI
+and check that Argo CD applications are still `Synced`.
 
-When all checks pass: `rm "/dev/shm/db-rotate-${APP}.old"`.
+When all checks pass: `rm "${oldfile}"`.
 
 ## 6. Roll back
 
-Put the old value back the same way: `new=$(cat "/dev/shm/db-rotate-${APP}.old")`, then repeat section 4 from step 2
-and the application's part of section 5.
+Put the old value back the same way: `new=$(cat "${oldfile}")`, then repeat section 4 from step 2 and the
+application's part of section 5. When all checks pass: `rm "${oldfile}"`.
 
 ## 7. If it stops half way
 
@@ -125,11 +205,17 @@ and the application's part of section 5.
 | Source Secret changed, role not | `db_login_ok` fails with the new value, the app still works | Run section 4 step 3 with the value from `read_secret_field` |
 | Role changed, application not | App works on open connections, `pods_env_is` fails | Run the application's part of section 5 |
 | Application Secret changed, not restarted | `pods_env_is` fails | Restart it (section 5) |
+| Harbor core restarted, jobservice not | UI works, jobs fail with `password authentication failed` | Run section 5's Harbor block again |
 | Source and role disagree and you do not know which is right | `db_login_ok` fails | Run section 4 again from step 1: it sets both to a fresh value |
 
-A new shell loses `new`: read it back with `new=$(read_secret_field narwhal-db-credentials database "${APP}-password")`.
+A new shell (after a failed command, `set -e`, or a lost session) loses the variables: run the resume block in
+section 3. Do not run the first block of section 3 again; it refuses while the old password file exists.
 
 ## 8. Using Phase 2 instead
+
+Set the cluster's `DOMAIN` for a manual Phase 2 run (the Gitea block above shows where to read it): without it,
+`06-phase2-start.sh` takes `BASE_DOMAIN` from `configs/cluster.env`, else `local.narwhal.internal`. On Kakao run it
+through `provision-kakao.sh` with the environment of the original install.
 
 A Phase 2 re-run also converges: `07-cnpg.sh` sets the three role passwords from `narwhal-db-credentials`, then
 `08-5-registry.sh`, `11-keycloak.sh` and `12-gitea.sh` sync, restart and verify. Each of the three refuses a password
@@ -138,8 +224,9 @@ the role does not accept and leaves the application's copy unchanged. Difference
 - All three applications are off their password at the same time, for much longer.
 - `08-5-registry.sh` and `11-keycloak.sh` apply their bootstrap form of Harbor and Keycloak, which Argo CD then
   reverts, with further restarts.
-- `08-5-registry.sh` restarts `harbor-core` on every run, changed password or not, because `helm upgrade` renders a
-  new `checksum/secret`.
+- `08-5-registry.sh` rolls `harbor-core` and `harbor-jobservice` on every run, changed password or not, because
+  `helm upgrade` renders a new `checksum/secret`. It restarts jobservice once more after core is verified when
+  `harbor-db-credentials` changed since jobservice was last stamped.
 - `08-5-registry.sh` is not a critical script: in a Phase 2 run its failure is only a `WARN` line. Read the output for
   `ERROR:` or run it on its own.
 

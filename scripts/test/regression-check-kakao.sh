@@ -3936,7 +3936,7 @@ PYEOF'
     python3 scripts/test/lib/check-cnpg-spec-parity.py --mutation-verify
 
   # R505 (D-1129, #1129): 08-5 wrote devtools/harbor-db-credentials only when absent, so a rotated password cut Harbor off its database.
-  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks and lib.sh db_login_ok/pods_env_is, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; 18 mutations caught" \
+  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks, the runbook Harbor block and lib.sh db_login_ok/pods_env_is/harbor_jobservice_sync, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; harbor-jobservice restarted after core; the primary looked up per attempt and exec failures not reported as rejections; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; 28 mutations caught" \
     python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 }
 

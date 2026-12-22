@@ -82,7 +82,7 @@ GITEA_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
 # D-1129-GITEA (#1129): the chart init MERGES this value into the PVC app.ini, so never write one the role
 # rejects. An empty or rejected value stops here and leaves the running Gitea as it is.
 if ! db_login_ok gitea gitea "${GITEA_DB_PASS}"; then
-  echo "ERROR: the gitea role does not accept narwhal-db-credentials/gitea-password; Gitea left unchanged. Run 07-cnpg.sh first." >&2
+  echo "ERROR: could not log in to the database as gitea with narwhal-db-credentials/gitea-password (reason above); Gitea left unchanged. If the login was rejected, run 07-cnpg.sh first." >&2
   exit 1
 fi
 
@@ -203,9 +203,10 @@ GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea \
 # own app.ini and log in to the database. The file is not parsed here: Gitea quotes some values ("...", `...`,
 # triple quotes), and the role accepts only the current password, so a successful login proves it is that one.
 gitea_db_current=false
+gitea_db_error=""
 if [ -n "${GITEA_POD}" ]; then
   for attempt in 1 2 3 4 5; do
-    if kubectl exec -n devtools "${GITEA_POD}" -c gitea -- /app/gitea/gitea admin auth list >/dev/null 2>&1; then
+    if gitea_db_error=$(kubectl exec -n devtools "${GITEA_POD}" -c gitea -- /app/gitea/gitea admin auth list 2>&1); then
       gitea_db_current=true
       break
     fi
@@ -213,8 +214,16 @@ if [ -n "${GITEA_POD}" ]; then
   done
 fi
 if [ "${gitea_db_current}" != true ]; then
-  echo "ERROR: the running Gitea does not have the password from narwhal-db-credentials/gitea-password." >&2
+  echo "ERROR: could not confirm that the running Gitea can log in to its database with narwhal-db-credentials/gitea-password." >&2
+  # Gitea's own error text (on stdout) may carry configuration: only a known cause is named, never the text itself.
+  case "${gitea_db_error}" in
+    *"password authentication failed"*) echo "  Last error: password authentication failed (app.ini holds another password)." >&2 ;;
+    *"connection refused"*|*"no such host"*|*"i/o timeout"*|*"deadline exceeded"*) echo "  Last error: the database was not reachable." >&2 ;;
+    *"unable to upgrade connection"*|*"error dialing backend"*|*"container not found"*) echo "  Last error: kubectl could not exec in the pod." >&2 ;;
+    *) [ -n "${GITEA_POD}" ] || echo "  No running Gitea pod was found." >&2 ;;
+  esac
   echo "  Check: helm status gitea -n devtools; kubectl get pods -n devtools -l app.kubernetes.io/name=gitea" >&2
+  echo "  Reason: kubectl exec -n devtools deploy/gitea -c gitea -- /app/gitea/gitea admin auth list" >&2
   exit 1
 fi
 echo "Gitea DB password verified (role login and database login from the running Gitea)"

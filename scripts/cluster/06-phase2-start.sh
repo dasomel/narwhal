@@ -177,8 +177,8 @@ CRITICAL_SCRIPTS=(
   "12-gitea.sh"
   # 13 installs Argo CD and creates the AppProjects `platform` and `tenants`. 14 creates
   # Applications that name project `platform`, so continuing after a 13 failure (a clean
-  # install lost the AppProject CRD race, 2026-12-22) left a cluster whose Applications were
-  # all rejected (D-ARGO-CRD-ESTABLISHED). Cost: a 13 failure now stops Phase 2; 13 is
+  # install lost the AppProject CRD race, 2026-12-22) left the root Application idp-apps
+  # rejected and no other Application created (D-ARGO-CRD-ESTABLISHED). Cost: a 13 failure now stops Phase 2; 13 is
   # re-runnable, so re-run Phase 2. Escape hatch: remove this entry from CRITICAL_SCRIPTS.
   "13-argocd.sh"
   # 13-2 builds narwhal-portal-secrets and the Valkey auth Secret that the TLS-only

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
 import { getCommitTimestamp, isGitSha } from "@/lib/gitea"
+import { revisionLabel, type ArgoRevisionFields } from "@/lib/argo-revision"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
@@ -196,7 +197,9 @@ export async function GET() {
     interface FlatDeploy {
       app: string
       namespace: string
-      revision: string
+      // Unset for a multi-source deployment, see below.
+      revision?: string
+      recorded: ArgoRevisionFields
       deployedAt: string
       deployedAtMs: number
       isLatest: boolean
@@ -219,6 +222,7 @@ export async function GET() {
             app: appName,
             namespace,
             revision: h.revision,
+            recorded: h,
             deployedAt: h.deployedAt,
             deployedAtMs,
             isLatest: i === history.length - 1,
@@ -233,8 +237,10 @@ export async function GET() {
 
     // Parallel fetch unique commit SHAs from Gitea. Chart-sourced apps record a Helm
     // chart version (86.2.3, v1.20.2) as the revision; that is not a commit, so it is
-    // never sent to Gitea.
-    const uniqueShas = Array.from(new Set(deployments.map(d => d.revision).filter(isGitSha)))
+    // never sent to Gitea. A multi-source deployment records one revision per source and
+    // nothing says which one was deployed, so none is looked up: it counts as a
+    // deployment without a lead time rather than borrowing one source's commit.
+    const uniqueShas = Array.from(new Set(deployments.flatMap(d => d.revision && isGitSha(d.revision) ? [d.revision] : [])))
     const commitTimeMap: Record<string, string | null> = {}
     await Promise.all(
       uniqueShas.map(async sha => {
@@ -278,7 +284,7 @@ export async function GET() {
         recent.push({
           app: d.app,
           namespace: d.namespace,
-          revision: d.revision.slice(0, 7),
+          revision: revisionLabel(d.recorded, { short: true }) ?? "-",
           deployedAt: d.deployedAt,
           status,
         })
@@ -298,13 +304,14 @@ export async function GET() {
       }
       const stats = appStatsMap[d.app]
       stats.deploys++
-      if (isGitSha(d.revision)) stats.hasGitRevision = true
+      // Multi-source with a git source: lead time is unknown, not inapplicable.
+      if ([d.revision, ...(d.recorded.revisions ?? [])].some(r => r && isGitSha(r))) stats.hasGitRevision = true
       if (stats.lastDeployedAtMs === null || d.deployedAtMs > stats.lastDeployedAtMs) {
         stats.lastDeployedAtMs = d.deployedAtMs
         stats.lastDeployedAt = d.deployedAt
       }
 
-      const commitDateStr = commitTimeMap[d.revision]
+      const commitDateStr = d.revision ? commitTimeMap[d.revision] : null
       if (commitDateStr) {
         const commitTimeMs = new Date(commitDateStr).getTime()
         // D2: Clamp clock skew to a measured zero; invalid timestamps remain unknown.

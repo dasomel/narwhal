@@ -149,7 +149,8 @@ function lastDeploy(app: ArgoApp): ServiceLastDeploy | null {
   const h = app.status?.history?.at(-1)
   const op = app.status?.operationState
   const deployedAt = h?.deployedAt ?? op?.finishedAt ?? null
-  const revision = (h?.revision ?? op?.syncResult?.revision ?? app.status?.sync?.revision ?? null)?.slice(0, 7) ?? null
+  // `||`, not `??`: a multi-source app has no single revision, and Argo CD reports "" in its syncResult.
+  const revision = (h?.revision || op?.syncResult?.revision || app.status?.sync?.revision)?.slice(0, 7) ?? null
   return deployedAt === null && revision === null ? null : { revision, deployedAt }
 }
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
+import { appRevisionLabel, revisionLabel } from "@/lib/argo-revision"
 import { getAlerts } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
@@ -189,7 +190,7 @@ function buildScopedEvents(
         id: `my-deploy-${app.metadata.name}-${h.id}`,
         type: "deploy",
         title: app.metadata.name,
-        description: `Deployed revision ${h.revision?.slice(0, 7) ?? "unknown"}`,
+        description: `Deployed revision ${revisionLabel(h, { short: true }) ?? "unknown"}`,
         timestamp: h.deployedAt,
         severity: "success",
       })
@@ -335,10 +336,7 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
         project: a.spec.project ?? "default",
         syncStatus: (a.status.sync.status as ArgoCDApp["syncStatus"]) ?? "Unknown",
         healthStatus: (a.status.health.status as ArgoCDApp["healthStatus"]) ?? "Progressing",
-        revision:
-          a.status.sync.revision?.slice(0, 7) ??
-          a.status.history?.at(-1)?.revision?.slice(0, 7) ??
-          null,
+        revision: appRevisionLabel(a.status),
         lastSyncedAt:
           a.status.operationState?.finishedAt ??
           a.status.history?.at(-1)?.deployedAt ??

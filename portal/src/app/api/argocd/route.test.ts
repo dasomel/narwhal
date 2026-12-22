@@ -93,3 +93,16 @@ describe("GET /api/argocd — scope enforcement", () => {
     expect(res.status).toBe(401)
   })
 })
+
+describe("GET /api/argocd — multi-source applications (#1118)", () => {
+  it("reports the sync revisions of a multi-source app", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const app = fakeApp("platform-app", "platform", "platform-system")
+    app.status.sync.revisions = ["1234567890123456789012345678901234567890", "v1.20.20"]
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [app], state: "ok" })
+
+    const body = await (await GET()).json()
+
+    expect(body.apps[0].revision).toBe("1234567, v1.20.20")
+  })
+})

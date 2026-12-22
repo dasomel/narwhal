@@ -297,3 +297,54 @@ describe("GET /api/governance/dora — ArgoCD dependency state", () => {
     expect(body.dependency).toEqual({ state: "ok" })
   })
 })
+
+// #1118: history entries of a multi-source app carry `revisions` and omit `revision`.
+describe("GET /api/governance/dora — multi-source applications (#1118)", () => {
+  const gitSha = "1234567890123456789012345678901234567890"
+
+  function multiSourceApp(name: string, revisions: string[]): ArgoApp {
+    const app = fakeApp(name, "platform", "platform-system", "unused")
+    app.status.history = [{ id: 1, revisions, deployedAt: app.status.history![0].deployedAt }]
+    return app
+  }
+
+  it("counts the deployment and labels its revisions, without picking one of them as the deployed commit", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [
+      fakeApp("platform-app", "platform", "platform-system", "aaaaaaa1111"),
+      multiSourceApp("chart-and-values", ["2.8.10", gitSha]),
+      multiSourceApp("charts-only", ["2.8.10", "v1.20.20"]),
+    ], state: "ok" })
+    vi.mocked(getCommitTimestamp).mockClear()
+
+    const body = await (await GET()).json()
+
+    expect(body.totalDeploys).toBe(3)
+    expect(vi.mocked(getCommitTimestamp).mock.calls.map(([sha]) => sha)).toEqual(["aaaaaaa1111"])
+    const revisions = Object.fromEntries(body.recent.map((d: { app: string; revision: string }) => [d.app, d.revision]))
+    expect(revisions["chart-and-values"]).toBe("2.8.10, 1234567")
+    expect(revisions["charts-only"]).toBe("2.8.10, v1.20.20")
+    const byApp = Object.fromEntries(body.perApp.map((a: { app: string }) => [a.app, a]))
+    expect(byApp["chart-and-values"]).toMatchObject({ deploys: 1, leadTimeMinutes: null, leadTimeApplicable: true })
+    expect(byApp["charts-only"]).toMatchObject({ deploys: 1, leadTimeMinutes: null, leadTimeApplicable: false })
+  })
+})
+
+describe("GET /api/governance/dora — multi-source source order (#1118)", () => {
+  it("does not look up the first source's commit when it is a git SHA", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const app = fakeApp("values-first", "platform", "platform-system", "unused")
+    app.status.history = [
+      { id: 1, revisions: ["1234567890123456789012345678901234567890", "2.8.10"], deployedAt: app.status.history![0].deployedAt },
+    ]
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [app], state: "ok" })
+    vi.mocked(getCommitTimestamp).mockClear()
+
+    const body = await (await GET()).json()
+
+    expect(getCommitTimestamp).not.toHaveBeenCalled()
+    expect(body.totalDeploys).toBe(1)
+    expect(body.leadTimeMinutes).toBeNull()
+    expect(body.perApp[0]).toMatchObject({ leadTimeMinutes: null, leadTimeApplicable: true })
+  })
+})

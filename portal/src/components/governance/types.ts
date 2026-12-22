@@ -57,7 +57,7 @@ export type DoraDeploymentOutcome = "Succeeded" | "Failed" | "Unknown"
 export interface DoraDeployment {
   app: string
   namespace: string
-  revision: string         // short sha (7)
+  revision: string         // label: short sha (7) or chart version; comma-joined for multi-source
   deployedAt: string
   status: DoraDeploymentOutcome
 }

@@ -11,6 +11,7 @@ import { DataState } from "@/components/ui/data-state"
 import { useT } from "@/lib/i18n-client"
 import { apiFetchJson } from "@/lib/scope-guard"
 import type { ArgoApp } from "@/lib/argocd"
+import { revisionLabel } from "@/lib/argo-revision"
 import { PodLogsViewer } from "./pod-logs-viewer"
 import { ServiceQualityTab } from "./service-quality-tab"
 import { ServiceDependenciesTab } from "./service-dependencies-tab"
@@ -134,7 +135,7 @@ export function ServiceDetail() {
             <CardTitle className="text-xs text-muted-foreground font-normal">{t("catalog.revision")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-0">
-            <span className="text-sm font-mono">{app.status.sync.revision?.slice(0, 12) ?? "-"}</span>
+            <span className="text-sm font-mono">{app.status.sync.revision?.slice(0, 12) ?? revisionLabel(app.status.sync, { short: true }) ?? "-"}</span>
           </CardContent>
         </Card>
         <Card>
@@ -211,7 +212,7 @@ export function ServiceDetail() {
             {history.map((h) => (
               <div key={h.id} className="flex items-center gap-3 text-xs">
                 <span className="w-2 h-2 rounded-full bg-green-500 shrink-0" />
-                <span className="font-mono text-muted-foreground">{h.revision?.slice(0, 7)}</span>
+                <span className="font-mono text-muted-foreground">{revisionLabel(h, { short: true }) ?? "-"}</span>
                 <span className="text-muted-foreground">{new Date(h.deployedAt).toLocaleString()}</span>
               </div>
             ))}

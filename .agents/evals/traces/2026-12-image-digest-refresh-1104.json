@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-image-digest-refresh-1104-20261223",
+  "task": "Review the moved busybox:1.38.0 tag and refresh its row in image-digests.tsv (#1104)",
+  "changeContext": {
+    "paths": [
+      "scripts/airgap/lib/image-digests.tsv",
+      ".agents/evals/traces/2026-12-image-digest-refresh-1104.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One ordinary (crane digest) row moved: docker.io/library/busybox:1.38.0. The frozen alpine/git, CNPG postgresql and kong pins also have rebuilt upstream tags; those are informational and are deliberately not bumped here."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The scheduled image-digest-drift run of 2026-12-21 failed with a diff on the busybox:1.38.0 row only.",
+      "evidence": [
+        "ci:https://github.com/dasomel/narwhal/actions/runs/50794932048 -> image-digests.tsv is stale or an upstream tag moved"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Row set to sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5. Comparing both indexes with crane shows that only the linux/riscv64 manifest and its attestation changed (rebuilt 2026-12-09, source docker-library/busybox); the linux/amd64 and linux/arm64 manifest digests are identical in the old and new index."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "digest table against upstream registries, mirror pins, image pin policy and version consistency",
+      "summary": "The full drift check, check-mirror-pins, check-image-pin-policy and check-version-consistency all exit 0 after the change.",
+      "evidence": [
+        "test:bash scripts/airgap/lib/refresh-image-digests.sh --check -> exit 0 image-digests.tsv is current",
+        "test:python3 scripts/test/lib/check-mirror-pins.py -> 49 checks passed",
+        "test:python3 scripts/test/lib/check-image-pin-policy.py -> R461 ok",
+        "test:bash scripts/ci/check-version-consistency.sh -> exit 0 All checked versions are consistent"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The digest table matches the upstream registries again, and the image content for the supported architectures is unchanged."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete and verified within the stated scope (digest row and trace; no bundle rebuild and no cluster rollout)"
+    }
+  ]
+}

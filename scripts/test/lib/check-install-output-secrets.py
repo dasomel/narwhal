@@ -41,14 +41,16 @@ those variables hold names and the retrieval command is quoted text, not a subst
 
 Limits (honest): name-based across files, not scope-aware. NOT seen: a value written to a file and `cat`ed; printed by a
 custom function, an `eval`, a `{ }` or ( ) group piped to tee, or any last pipeline stage other than cat/tee (sed, head,
-grep, ssh); a command behind `FOO=1 cmd` or `sudo -u x cmd` (only the tee/cat stage may carry sudo options); text inside
-a quoted string run elsewhere (ssh "...", bash -c '...'); a heredoc on `sed` or another printer; a multi-line $( )
-holding a `case` pattern; backticks; `printf -v` and `read` renames; output of third-party tools (helm NOTES, chart
+grep, ssh); a command behind `env`, `xargs`, `timeout`, a leading redirection or a command held in a variable (only a
+variable named *sudo* is skipped); text inside a quoted string run elsewhere (ssh "...", bash -c '...'); a heredoc on
+`sed` or another printer, or one whose `|` ends the opening line; a $( ) holding a `case` pattern; `$'...'` with an
+escaped quote (it can hide what follows); backticks; `printf -v` and `read` renames; output of third-party tools (helm NOTES, chart
 hooks, psql without -v ON_ERROR_STOP); Python and other non-.sh files (including scripts/ops/*.py and scripts/airgap/lib
 /*.py run during an install), the Vagrantfile's inline provisioners, portal/scripts and the scripts inside gitops/ YAML.
 Also not caught: `kubectl create token` captured into a variable that is then printed (only the bare/echoed forms are
 seen) and `kubectl get secret -o json | jq` printed through a function. The allow-listed xtrace restore trusts that
-XTRACE_WAS_ON is set only from `$-`. Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. A message that
+XTRACE_WAS_ON is not reassigned after the guard line. Flagged although
+harmless (loud, so it is noticed): a secret that a command before the `tee` consumes (`echo "$X" | login | tee log`). Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. A message that
 merely contains the text `set -x` is not flagged (tracing is matched at command position only). Static only: it proves no
 known shape is present, not that no credential reaches the log. Every exemption is in ALLOW with a reason.
 
@@ -67,9 +69,16 @@ SECRET_SRC = re.compile(
     r"|upload-certs|create token|/tokens[\"']?\s|read_secret_field\s+\S+\s+\S+\s+\S*(?:pass|secret|token|key)|create_keycloak_client\b)")
 EMITTER = re.compile(r"^(sudo\s+)?(kubectl\s+[^|;&]*get secrets?\b|openssl rand|kubeadm token create|kubeadm init phase upload-certs|bao operator init|base64 -d|kubectl\s+[^|;&]*create token)")
 SINK = re.compile(r"\s*&?\s*(?:sudo(?:\s+-u\s+\S+|\s+-\S+)*\s+)?(?:tee\b|cat\b(?:\s+(?:-\S*|\d?>\S*))*\s*$)")
+# tee writes these to the console even when its own stdout is discarded
+TEE_CONSOLE = re.compile(r"\btee\b[^|;&\n]*\s(?:/dev/(?:stderr|tty)\b|>\(\s*cat\b)")
+# options and env assignments between sudo and its command
+SUDO_ARGS = re.compile(r"(?:[ \t]+(?:-[ug][ \t]+\S+|-\S+|\w+=[^ \t\n\"'$]*))*")
+SUDO_VAR = re.compile(r"\$\{?\w*(?:SUDO|sudo)\w*\}?(?=[ \t])")
 WORD_KEEPS_CMD_POS = {"then", "do", "else", "elif", "if", "while", "until", "!", "sudo", "exec", "time", "command"}
 TRACE = re.compile(r"\bset(?:\s+-[a-zA-Z]+(?:\s+pipefail)?)*\s+-[a-zA-Z]*x|\bset\b[^;|&\n]*\s-[a-zA-Z]*o\s+xtrace|\b(?:ba)?sh\s+-[a-z]*x\b|BASH_XTRACEFD|\bcurl\s[^|;\n]*\s(-v|--verbose)\b|\bhelm\s[^|;\n]*--debug\b")
 # (relative path, rule, variable-or-text; for "trace" the whole stripped source line) -> reason. Add only with a measured reason.
+# the allow-listed restore only counts after this line set XTRACE_WAS_ON from `$-`
+XTRACE_GUARD = 'case "$-" in *x*) XTRACE_WAS_ON=1; set +x ;; *) XTRACE_WAS_ON=0 ;; esac'
 ALLOW: dict[tuple[str, str, str], str] = {
     ("scripts/airgap/lib/push-security-db.sh", "trace", '[[ "${XTRACE_WAS_ON}" -eq 1 ]] && set -x'):
         "restore only: XTRACE_WAS_ON=1 solely when `$-` already held x (the case line turns tracing off around the login)",
@@ -114,6 +123,9 @@ def stmt_end(t: str, i: int) -> tuple[int, bool, str, str, bool]:
                 frames.pop()
                 q = '"'
         elif par == 0:
+            if c == "\n" and stage is not None and re.fullmatch(r"\s*(?:#[^\n]*)?", t[stage:j]):
+                stage = j = j + 1  # `cmd |` at the end of a line: the pipeline goes on
+                continue
             if c == "\n" or c == ";" or t.startswith("&&", j) or t.startswith("||", j):
                 break
             if c == "|" and t[j - 1] != ">":
@@ -126,7 +138,7 @@ def stmt_end(t: str, i: int) -> tuple[int, bool, str, str, bool]:
                 elif not rest.startswith("&1"):
                     red = stage_red = "file"
         j += 1
-    sink = stage is not None and stage_red != "file" and bool(SINK.match(t[stage:j]))
+    sink = stage is not None and ((stage_red != "file" and bool(SINK.match(t[stage:j]))) or bool(TEE_CONSOLE.search(t[i:j])))
     return j, piped, red, t[i:j], sink
 
 
@@ -134,6 +146,7 @@ def commands(t: str):
     """Yield (pos, depth, word, end, piped, redirect, text, sink) for each command-position statement. A heredoc body is
     scanned on its own (it may be run by `bash <<EOF` or ssh), so its quotes cannot hide the code after it."""
     q, frames, cmd, i, n, docs = None, [], True, 0, len(t), []
+    assign = None  # frame depth of an assignment prefix (`A=1 cmd`): the next blank at that depth starts a command
     while i < n:
         c = t[i]
         if q:
@@ -181,26 +194,32 @@ def commands(t: str):
                 frames[-1][0] -= 1
             else:
                 q = frames.pop()[1]
-        elif c in "\n;|&{(":
-            cmd = True
+        elif c in "\n;|&{()":  # an unframed `)` ends a case pattern: a command follows on the same line
+            cmd, assign = True, None
         elif c in " \t":
-            pass
+            if assign == len(frames):
+                cmd, assign = True, None
+        elif cmd and (v := SUDO_VAR.match(t, i)):
+            i = v.end()
+            continue
         elif cmd:
-            m = re.match(r"[A-Za-z_][\w./-]*=?|!", t[i:])
+            m = re.match(r"(?:\.{0,2}/|[A-Za-z_])[\w./-]*=?|!", t[i:])
             w = m.group(0) if m else ""
             if w.endswith("=") or not w:
-                cmd = False
+                cmd, assign = False, len(frames) if w.endswith("=") else assign
             elif w in WORD_KEEPS_CMD_POS:
                 i += len(w)
+                if w == "sudo":
+                    i = SUDO_ARGS.match(t, i).end()
                 continue
             else:
                 end, piped, red, text, sink = stmt_end(t, i)
-                yield i, len(frames), w, end, piped, red, text, sink
+                yield i, len(frames), w.rsplit("/", 1)[-1], end, piped, red, text, sink
                 cmd = False
         i += 1
 
 
-HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([A-Za-z_]\w*)\1")
+HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([A-Za-z_][\w-]*)\1")
 FUNC = re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{", re.M)
 
 
@@ -360,10 +379,13 @@ def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
         m = TRACE.search(text) if w in ("set", "bash", "sh", "curl", "helm") else None
         if m:
             source = t[t.rfind("\n", 0, pos) + 1:].split("\n", 1)[0].strip()
-            add("trace", source, f"line {line}: shell tracing/verbose flag can print credentials: {m.group(0)!r}")
+            if "XTRACE_WAS_ON" in source and XTRACE_GUARD not in t[:pos]:
+                source = "before the guard: " + source
+            add("trace", source, f"line {line}: shell tracing/verbose flag can print credentials: {m.group(0)!r}"
+                + (" (before the XTRACE_WAS_ON guard)" if source.startswith("before the guard: ") else ""))
         if w != "echo" and re.search(r"\bpsql\s", text) and "ON_ERROR_STOP" in text and "VERBOSITY=terse" not in text:
             add("psql", "terse", f"line {line}: psql fed SQL without -v VERBOSITY=terse (CONTEXT prints the failing statement)")
-        console = sink if piped else red != "file"
+        console = sink if piped else red != "file" or (w == "tee" and bool(TEE_CONSOLE.match(text)))
         subst = r"\$\([^)]*" + SECRET_SRC.pattern
         if w in ("echo", "printf") and depth == 0 and console and not returned and not text.startswith("printf -v"):
             bad = refs(text, tn)
@@ -378,7 +400,7 @@ def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
             elif re.search(subst, strip_redacted(text)):
                 add("herestring", "subst", f"line {line}: console here-string holds a command substitution that reads a secret")
         if w in ("cat", "tee") and depth == 0 and "<<" in text and "<<<" not in text and console and not returned:
-            body = re.search(r"<<-?\s*(\\|['\"])?(\w+)['\"]?[^\n]*\n(.*?)^\s*\2$", t[pos:], re.S | re.M)
+            body = re.search(r"<<-?\s*(\\|['\"])?([\w-]+)['\"]?[^\n]*\n(.*?)^\s*\2$", t[pos:], re.S | re.M)
             bad = refs(body.group(3), tn) if body else []
             if bad:
                 add("heredoc", bad[0], f"line {line}: console heredoc names secret-valued variable(s) {bad}")
@@ -443,10 +465,27 @@ def mutants(texts: dict[str, str]) -> dict[str, tuple[dict[str, str], str]]:
         ("secret read inside a here-string", 'cat <<<"' + sec + '"', "console here-string holds"),
         ("redirect to /dev/stdout", 'echo "$NW_PASSWORD" > /dev/stdout', "echo prints"),
         ("append to /dev/stderr", 'echo "$NW_PASSWORD" >> /dev/stderr', "echo prints"),
+        ("echo in a case arm", 'case "$1" in\n  *) echo "$NW_PASSWORD" ;;\nesac', "echo prints"),
+        ("secret emitter in a case arm", 'case "$1" in\n  a|b) openssl rand -hex 8 ;;\nesac', "secret emitter"),
+        ("set -x in a case arm", 'case "$1" in\n  0) set -x ;;\nesac', "shell tracing"),
+        ("echo behind an assignment prefix", 'LANG=C echo "$NW_PASSWORD"', "echo prints"),
+        ("echo behind a quoted assignment prefix", 'A="x y" B=$(date) echo "$NW_PASSWORD"', "echo prints"),
+        ("echo called by path", '/bin/echo "$NW_PASSWORD"', "echo prints"),
+        ("echo behind sudo options", 'sudo -u vagrant -E echo "$NW_PASSWORD"', "echo prints"),
+        ("heredoc on sudo -E tee", "sudo -E tee /etc/x <<EOF\n$NW_PASSWORD\nEOF", "console heredoc names"),
+        ("sudo held in a variable", '${SUDO} tee /etc/x <<EOF\n$NW_PASSWORD\nEOF', "console heredoc names"),
+        ("tee on the line after the pipe", 'echo "$NW_PASSWORD" |\n  sudo tee /etc/x', "echo prints"),
+        ("tee after a pipe and a comment line", 'echo "$NW_PASSWORD" |\n  # why\n  tee /etc/x', "echo prints"),
+        ("tee to /dev/stderr, stdout discarded", 'echo "$NW_PASSWORD" | tee /dev/stderr >/dev/null', "echo prints"),
+        ("tee to /dev/tty, stdout discarded", 'echo "$NW_PASSWORD" | sudo tee /dev/tty > /dev/null', "echo prints"),
+        ("tee into >(cat), stdout discarded", 'echo "$NW_PASSWORD" | tee >(cat) >/dev/null', "echo prints"),
+        ("heredoc on tee /dev/stderr", "tee /dev/stderr >/dev/null <<EOF\n$NW_PASSWORD\nEOF", "console heredoc names"),
+        ("hyphenated heredoc delimiter", "cat <<END-OF-X\n$NW_PASSWORD\nEND-OF-X", "console heredoc names"),
         ("apostrophe in an earlier heredoc", "python3 - <<'PY'\nr'[^\"\\']'\nPY\necho \"$NW_PASSWORD\"", "echo prints"),
         ("echo inside a heredoc fed to bash", "bash <<EOF\necho $NW_PASSWORD\nEOF", "echo prints"),
-        ("quotes inside $( ) before a later redirect", 'echo "$NW_PASSWORD $(cat "f")"\ntrue > /tmp/x', "echo prints"),
-        ("apostrophe in a trailing comment", 'echo "$NW_PASSWORD" # it\'s\ntrue > /tmp/x', "echo prints"),
+        ("`)` and `>` quoted inside $( ) in quotes", 'echo "$(printf "a)>b") $NW_PASSWORD"', "echo prints"),
+        ("`)` and `;` quoted inside $( ) in quotes", 'echo "$(printf "a);b") $NW_PASSWORD"', "echo prints"),
+        ("apostrophe in a trailing comment", "echo \"$NW_PASSWORD\" # it's\ntrue ' > /tmp/x'", "echo prints"),
         ("set -eo xtrace", "set -eo xtrace", "shell tracing"),
         ("set -x after pipefail", "set -euo pipefail -x", "shell tracing"),
     )}
@@ -455,6 +494,7 @@ def mutants(texts: dict[str, str]) -> dict[str, tuple[dict[str, str], str]]:
         **forms,
         "shebang with -x": ({a: texts[a].replace("\n", " -x\n", 1)}, "shebang"),
         "unconditional set -x in the allow-listed file": (ap(db, "set -x"), "'set -x'"),
+        "allow-listed restore moved before the assignment": (tx(db, XTRACE_GUARD, restore + "\n" + XTRACE_GUARD), "before the XTRACE_WAS_ON guard"),
         "allow-listed restore loses its guard": (tx(db, restore, "true && set -x"), "'set -x'"),
         "reintroduce the original Password: ${ARGOCD_PASSWORD} line": (tx(a, orig, get + 'echo "  Password: ${ARGOCD_PASSWORD}"'), 'echo prints'),
         "printf variant": (tx(a, orig, get + "printf 'Password: %s\\n' \"${ARGOCD_PASSWORD}\""), 'printf prints'),
@@ -500,6 +540,9 @@ def harmless() -> str:
         "cat <<'EOF'\n$(kubectl get secret y -o jsonpath='{.data.p}' | base64 -d)\nEOF",
         'echo "failed: $(cat "f")" >&2\nuse "$NW_PASSWORD"',
         'echo "never run this with set -x or curl -v"',
+        'echo "$NW_PASSWORD" |\n  sudo tee /etc/x >/dev/null',
+        'echo "$NW_PASSWORD" | tee /dev/stdout >/dev/null',
+        'case "$1" in\n  *) echo ok ;;\nesac',
     ))
 
 

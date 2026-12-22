@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """R507 (D-CNPG-BARMAN-132, #1136): the CNPG operator does not reach 1.32 while the database is backed up in-tree.
 
-CNPG 1.32 removes `spec.backup.barmanObjectStore`, the only backup of narwhal-db. A ScheduledBackup without
-`method: plugin` uses the in-tree method too (the default is barmanObjectStore).
+CNPG 1.32 removes `spec.backup.barmanObjectStore`, the only backup of narwhal-db. From 1.32 a ScheduledBackup needs
+`method: plugin` or `volumeSnapshot`: the default is still barmanObjectStore, which 1.32 rejects. Source (main,
+unreleased, checked 2026-12-23): cloudnative-pg/cloudnative-pg@f3cdc453 api/v1/backup_types.go (BackupMethod) and
+docs/src/installation_upgrade.md "Upgrading to 1.32.0".
 
 07-cnpg.sh installs the chart and sets no operator image, so the chart's appVersion is what runs, and images.txt is
 what gets mirrored. CHARTS lists the reviewed chart versions with their appVersion; the chart pinned in 07-cnpg.sh and
@@ -10,7 +12,8 @@ in manual-chart-sources.tsv must be listed and agree with the operator image tag
 
 Limits (honest): static. CHARTS is written by hand from the chart, nothing here reads the chart. Not seen: a
 CNPG_CHART_VERSION set in the environment, an image override set on the helm command, a live object,
-`externalClusters[].barmanObjectStore`, or whether a plugin configuration works.
+`externalClusters[].barmanObjectStore`, the operator installed through an Argo CD Application, a Cluster left without
+any backup configuration, or whether a plugin or volume snapshot configuration works.
 
 Usage: check-cnpg-barman-132.py [--mutation-verify]
 """
@@ -31,25 +34,42 @@ TSV = "scripts/airgap/lib/manual-chart-sources.tsv"
 CHARTS = {"0.30.0": "1.31.0"}
 OPERATOR = "ghcr.io/cloudnative-pg/cloudnative-pg"
 REMOVED = (1, 32)
-WHY = "CNPG 1.32 removes in-tree barmanObjectStore, so the only database backup would stop working; see #1136"
+WHY = "CNPG 1.32 removes in-tree barmanObjectStore, so the only database backup would stop working"
+FIX = "Stay below 1.32 or migrate to the plugin (#1136)"
 
 
 def documents(path: str, text: str) -> list:
-    """CNPG Cluster and ScheduledBackup objects of a YAML file, or of the heredocs of a shell script."""
+    """CNPG Cluster and ScheduledBackup objects of a YAML file, or of the heredocs of a shell script.
+
+    Parsed document by document: one that cannot be parsed (a Helm template) is skipped unless it declares a CNPG
+    apiVersion.
+    """
     if path.endswith(".sh"):
         chunks = [m[2] for m in re.finditer(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)\n\s*\1\n", text, re.S)]
     else:
         chunks = [text]
-    return [d for c in chunks if "postgresql.cnpg.io/" in c for d in yaml.safe_load_all(c)
-            if isinstance(d, dict) and str(d.get("apiVersion")).startswith("postgresql.cnpg.io/")
-            and d.get("kind") in ("Cluster", "ScheduledBackup")]
+    found = []
+    for doc in (d for c in chunks for d in re.split(r"^---(?=\s|$)", c, flags=re.M)):
+        if "postgresql.cnpg.io/" not in doc:
+            continue
+        try:
+            d = yaml.safe_load(doc)
+        except yaml.YAMLError as e:
+            if re.search(r"^[ \t]*(?:- )?apiVersion:[ \t]*[\"']?postgresql\.cnpg\.io/", doc, re.M):
+                raise ValueError(f"{path}: a CNPG manifest does not parse: {e}") from e
+            continue
+        if (isinstance(d, dict) and str(d.get("apiVersion")).startswith("postgresql.cnpg.io/")
+                and d.get("kind") in ("Cluster", "ScheduledBackup")):
+            found.append(d)
+    return found
 
 
 def problems(files: dict[str, str], charts: dict[str, str] = CHARTS) -> list[str]:
     tags = re.findall(rf"^{re.escape(OPERATOR)}(?![\w./-])(.*)$", files[IMAGES], re.M)
     version = re.fullmatch(r":(\d+)\.(\d+)\.\d+(?:@sha256:[0-9a-f]{64})?", tags[0].strip()) if len(tags) == 1 else None
     if not version:
-        return [f"{IMAGES}: need exactly one {OPERATOR} line with a plain X.Y.Z tag, found {tags}"]
+        return [f"{IMAGES}: need exactly one {OPERATOR} line, holding only the image reference with a plain X.Y.Z "
+                f"tag (no trailing comment), found {tags}"]
 
     operator = tags[0].strip()[1:].split("@")[0]
     bad = []
@@ -58,17 +78,20 @@ def problems(files: dict[str, str], charts: dict[str, str] = CHARTS) -> list[str
         pins = re.findall(pattern, files[path], re.M)
         if len(pins) != 1:
             bad.append(f"{path}: need exactly one CNPG chart version pin, found {pins}")
-        elif charts.get(pins[0]) != operator:
-            bad.append(f"{path}: chart {pins[0]} installs operator {charts.get(pins[0], 'unknown (not reviewed)')}, "
-                       f"{IMAGES} pins {operator}: look up the new chart's appVersion in its Chart.yaml and add it to "
-                       f"CHARTS in scripts/test/lib/check-cnpg-barman-132.py. Why: {WHY}")
+        elif pins[0] not in charts:
+            bad.append(f"{path}: chart {pins[0]} installs operator unknown (not reviewed), {IMAGES} pins {operator}: "
+                       f"look up the new chart's appVersion in its Chart.yaml and add it to CHARTS in "
+                       f"scripts/test/lib/check-cnpg-barman-132.py. Why: {WHY} (#1136)")
+        elif charts[pins[0]] != operator:
+            bad.append(f"{path}: chart {pins[0]} installs operator {charts[pins[0]]}, {IMAGES} pins {operator}: bump "
+                       f"the chart pins ({STEP}, {TSV}) together with the operator image. Why: {WHY} (#1136)")
     if bad:
         return bad
 
     try:
         found = [(path, d) for path, text in files.items() if path not in (IMAGES, TSV) for d in documents(path, text)]
-    except yaml.YAMLError as e:
-        return [f"a CNPG manifest does not parse: {e}"]
+    except ValueError as e:
+        return [str(e)]
     seen = {(path, d["kind"]) for path, d in found}
     lost = [f"{p}: no {k} found, the check would pass without looking" for p, k in
             ((DB, "Cluster"), (STEP, "Cluster"), (STEP, "ScheduledBackup")) if (p, k) not in seen]
@@ -79,9 +102,10 @@ def problems(files: dict[str, str], charts: dict[str, str] = CHARTS) -> list[str
     for path, d in found:
         spec = d.get("spec") or {}
         if d["kind"] == "Cluster" and "barmanObjectStore" in (spec.get("backup") or {}):
-            out.append(f"{path}: Cluster still has backup.barmanObjectStore with operator {tags[0][1:]}: {WHY}")
-        if d["kind"] == "ScheduledBackup" and spec.get("method") != "plugin":
-            out.append(f"{path}: ScheduledBackup has no method: plugin with operator {tags[0][1:]}: {WHY}")
+            out.append(f"{path}: Cluster still has backup.barmanObjectStore with operator {tags[0][1:]}: {WHY}. {FIX}")
+        if d["kind"] == "ScheduledBackup" and spec.get("method") not in ("plugin", "volumeSnapshot"):
+            out.append(f"{path}: ScheduledBackup has no method: plugin or volumeSnapshot with operator "
+                       f"{tags[0][1:]}: {WHY}. {FIX}")
     return out
 
 
@@ -111,12 +135,22 @@ def mutants(files: dict[str, str]) -> list[tuple[str, dict[str, str], dict[str, 
     new, table = bumped(migrated, "1.32.0")
     db_tree = f"{DB}: Cluster still has backup.barmanObjectStore"
     step_tree = f"{STEP}: Cluster still has backup.barmanObjectStore"
-    no_plugin = f"{STEP}: ScheduledBackup has no method: plugin"
+    no_plugin = f"{STEP}: ScheduledBackup has no method: plugin or volumeSnapshot"
     bad_tag = ["plain X.Y.Z tag"]
     everything = [db_tree, step_tree, no_plugin]
     unknown = "chart 0.31.0 installs operator unknown (not reviewed)"
     differs = "chart 0.30.0 installs operator 1.31.0"
+    template = "gitops/charts/x/templates/x.yaml"
+    policy = ("{{- if .Values.enabled }}\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nspec:\n"
+              "  podSelector:\n    matchLabels:\n      postgresql.cnpg.io/cluster: db\n{{- end }}\n")
+    cluster = ("{{- if .Values.enabled }}\napiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n"
+               "  name: x\n{{- end }}\n")
     return [
+        ("templated NetworkPolicy passes", {**files, template: policy}, CHARTS, []),
+        ("templated Cluster", {**files, template: cluster}, CHARTS, [f"{template}: a CNPG manifest does not parse"]),
+        ("templated Cluster after a templated policy", {**files, template: f"{policy}---\n{cluster}"}, CHARTS,
+         [f"{template}: a CNPG manifest does not parse"]),
+        ("1.32.0 volumeSnapshot passes", tx(new, STEP, "  method: plugin\n", "  method: volumeSnapshot\n"), table, []),
         ("chart and image at 1.32.0, in-tree", *bumped(files, "1.32.0"), everything),
         ("chart and image at 1.32.3, in-tree", *bumped(files, "1.32.3"), everything),
         ("chart and image at 2.0.0, in-tree", *bumped(files, "2.0.0"), everything),

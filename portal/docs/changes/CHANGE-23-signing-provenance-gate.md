@@ -41,9 +41,13 @@ that does not exist yet:
   signs in its `sign` job, and the portal pin traces record `cosign verify --key
   scripts/airgap/keys/cosign.pub` rc=0 for the 1.2.0 and 1.2.1 images
   (`.agents/evals/traces/2026-12-portal-pin-1.2.0.json`, `...-1.2.1.json`).
-- In-cluster verification was not working at the last live measurement:
-  `docs/common/supply-chain-policy.md` records `no signatures found` for portal 1.1.15/1.1.16 on
-  2026-11-16 (narwhal#684, dual-signature fix since merged). This package did not re-measure it.
+- In-cluster verification works in Audit mode: on 2026-12-23 the local single-node cluster (Kyverno
+  1.20.0) reported `verify-image-signatures` `pass` in the PolicyReport of the running portal 1.2.1
+  pod, and the admission controller log shows both the cosign signature and the `sbom` attestation
+  being checked for that digest. The earlier failures (`no signatures found`, then
+  `no matching attestations`) were narwhal#684, closed 2026-11-19;
+  `docs/common/supply-chain-policy.md` still describes the older state. Rejection of an unsigned
+  image has not been tested, because the policy is Audit.
 - The Kaniko in-cluster build path (`portal/scripts/kaniko-build.sh`,
   `portal/deploy/kaniko-build-job.yaml`) has no SBOM generation and no signing step at all —
   distinct from the GitHub Actions release path, which already signs
@@ -154,11 +158,11 @@ image-producing pipeline, not just the portal's).
   the reviewer should confirm.
 - Alternatives and important trade-offs:
   - **Where SBOM generation runs**: inside the Kaniko job pod (adds a container/step to
-    `deploy/kaniko-build-job.yaml`, keeps everything in one place) vs. a separate post-build Job
+    `portal/deploy/kaniko-build-job.yaml`, keeps everything in one place) vs. a separate post-build Job
     triggered after Kaniko succeeds (smaller blast radius per pod, but adds a second Job to
     coordinate and a window where the pushed image is unsigned). Leaning toward inside the Kaniko
-    job's pipeline (same pattern the GitHub Actions `sign` job already uses: build, then sign, in
-    one job) — keeps one signing model instead of two.
+    job's pipeline: build, SBOM, then sign in one place. The GitHub Actions path does the same steps
+    in separate `build`, `sbom` and `sign` jobs, with the same static key.
   - **Signature required for which workloads**: setting `required: true` cluster-wide (not just
     for the portal) is explicitly narwhal#35's job, not this package's — scoping `required: true`
     to just the portal image references (the policy's existing `matchImageReferences`) avoids
@@ -205,8 +209,8 @@ green static suite has repeatedly missed exactly this class of defect on securit
   3. Add SBOM generation + signing to the Kaniko job (portal PR) — the image is now really signed,
      policy still Audit, so nothing is at risk yet.
   4. Flip the existing portal-only policy to `Enforce` / `required: true` (narwhal PR) — the first
-     point anything can actually be blocked. Needs in-cluster verification to work first
-     (narwhal#684).
+     point anything can actually be blocked. Test the rejection of an unsigned portal image first
+     (verification itself passed in Audit on 2026-12-23).
   5. Digest selection in the existing rollback path (portal PR).
   6. Extend `scripts/airgap/10-verify-image-signatures.sh` to run `cosign verify` and confirm the
      bundle carries the key (narwhal PR).
@@ -240,9 +244,9 @@ green static suite has repeatedly missed exactly this class of defect on securit
   per this repo's and narwhal's Class D workflow)*
 - Material changes after acceptance and re-review: —
 - Open questions or blockers:
-  - The signing key and secrets are no longer a blocker (see Rollout steps 1-2). The blocker for
-    `Enforce` is that in-cluster signature verification last measured as failing
-    (`docs/common/supply-chain-policy.md`, narwhal#684); not re-measured here.
+  - The signing key and secrets are no longer a blocker (see Rollout steps 1-2). In-cluster
+    verification passed in Audit on 2026-12-23; what is untested before `Enforce` is that an
+    unsigned or wrongly signed portal image is rejected.
   - Rollback exists by Argo CD history ID (`service-actions.tsx`, `rollbackArgoApp`); only selection
     by digest is missing. The UI posts `{historyId}` while the route reads `{id}` — confirm which
     is intended.

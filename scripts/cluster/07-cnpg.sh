@@ -40,6 +40,60 @@ for i in {1..30}; do
   sleep 10
 done
 
+# Create database namespace
+kubectl create namespace database --dry-run=client -o yaml | kubectl apply -f -
+
+# Create database credentials secrets (idempotent: reuse existing passwords)
+# D-authmig: narwhal-db-credentials bootstrap user changed from 'authentik' to 'narwhal'
+# (Authentik SSO removed; 'narwhal' is the neutral CNPG bootstrap owner)
+if ! kubectl get secret narwhal-db-credentials -n database &>/dev/null; then
+  NARWHAL_DB_PASS=$(generate_password)
+  HARBOR_DB_PASS=$(generate_password)
+  GITEA_DB_PASS=$(generate_password)
+  KEYCLOAK_DB_PASS=$(generate_password)
+  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
+  secret_create database narwhal-db-credentials \
+    username=narwhal \
+    password="${NARWHAL_DB_PASS}" \
+    harbor-password="${HARBOR_DB_PASS}" \
+    gitea-password="${GITEA_DB_PASS}" \
+    keycloak-password="${KEYCLOAK_DB_PASS}"
+  echo "DB credentials secret created with generated passwords"
+else
+  HARBOR_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
+    -o jsonpath='{.data.harbor-password}' | base64 -d)
+  GITEA_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
+    -o jsonpath='{.data.gitea-password}' | base64 -d)
+  # keycloak-password may be absent on clusters provisioned before this fix; add it if missing
+  kc_pass_b64=$(kubectl get secret narwhal-db-credentials -n database \
+      -o jsonpath='{.data.keycloak-password}' 2>/dev/null || true)
+  if [ -n "${kc_pass_b64}" ]; then
+    KEYCLOAK_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
+      -o jsonpath='{.data.keycloak-password}' | base64 -d)
+  else
+    KEYCLOAK_DB_PASS=$(generate_password)
+    # D-1006-SECRET-STDIN (#1006): the JSON patch goes over kubectl stdin (lib.sh secret_patch), not -p argv.
+    secret_patch --type json --op add database narwhal-db-credentials "keycloak-password=${KEYCLOAK_DB_PASS}"
+    echo "Added missing keycloak-password to existing narwhal-db-credentials secret"
+  fi
+  echo "DB credentials secret already exists, reusing existing passwords"
+fi
+
+# D-CNPG-NO-PLAINTEXT (#1124, R503): stop before the operator or the Cluster is touched. An empty password would
+# clear the role's password with exit 0. Recovery: set the key in the Secret and re-run this script.
+for app in harbor gitea keycloak; do
+  case "${app}" in
+    harbor) app_pass="${HARBOR_DB_PASS}" ;;
+    gitea) app_pass="${GITEA_DB_PASS}" ;;
+    keycloak) app_pass="${KEYCLOAK_DB_PASS}" ;;
+  esac
+  if [ -z "${app_pass}" ]; then
+    echo "ERROR: database/narwhal-db-credentials key ${app}-password is missing or empty; set it and re-run 07-cnpg.sh." >&2
+    exit 1
+  fi
+done
+unset app app_pass
+
 # Add CNPG Helm repo (retry for transient DNS timeouts, e.g. cloudnative-pg.github.io lookup failure)
 
 # Install CNPG Operator (no --wait: avoids atomic rollback on timeout)
@@ -85,45 +139,6 @@ sleep 15
 #=========================================
 echo "=== Creating Unified PostgreSQL HA Cluster (narwhal-db) ==="
 
-# Create database namespace
-kubectl create namespace database --dry-run=client -o yaml | kubectl apply -f -
-
-# Create database credentials secrets (idempotent: reuse existing passwords)
-# D-authmig: narwhal-db-credentials bootstrap user changed from 'authentik' to 'narwhal'
-# (Authentik SSO removed; 'narwhal' is the neutral CNPG bootstrap owner)
-if ! kubectl get secret narwhal-db-credentials -n database &>/dev/null; then
-  NARWHAL_DB_PASS=$(generate_password)
-  HARBOR_DB_PASS=$(generate_password)
-  GITEA_DB_PASS=$(generate_password)
-  KEYCLOAK_DB_PASS=$(generate_password)
-  # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
-  secret_create database narwhal-db-credentials \
-    username=narwhal \
-    password="${NARWHAL_DB_PASS}" \
-    harbor-password="${HARBOR_DB_PASS}" \
-    gitea-password="${GITEA_DB_PASS}" \
-    keycloak-password="${KEYCLOAK_DB_PASS}"
-  echo "DB credentials secret created with generated passwords"
-else
-  HARBOR_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
-    -o jsonpath='{.data.harbor-password}' | base64 -d)
-  GITEA_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
-    -o jsonpath='{.data.gitea-password}' | base64 -d)
-  # keycloak-password may be absent on clusters provisioned before this fix; add it if missing
-  kc_pass_b64=$(kubectl get secret narwhal-db-credentials -n database \
-      -o jsonpath='{.data.keycloak-password}' 2>/dev/null || true)
-  if [ -n "${kc_pass_b64}" ]; then
-    KEYCLOAK_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
-      -o jsonpath='{.data.keycloak-password}' | base64 -d)
-  else
-    KEYCLOAK_DB_PASS=$(generate_password)
-    # D-1006-SECRET-STDIN (#1006): the JSON patch goes over kubectl stdin (lib.sh secret_patch), not -p argv.
-    secret_patch --type json --op add database narwhal-db-credentials "keycloak-password=${KEYCLOAK_DB_PASS}"
-    echo "Added missing keycloak-password to existing narwhal-db-credentials secret"
-  fi
-  echo "DB credentials secret already exists, reusing existing passwords"
-fi
-
 # CNPG bootstrap uses narwhal-db-credentials directly (username/password fields)
 # S3 credentials: per-client random keys (D-s3auth). ensure_s3_identities (lib.sh) creates the
 # cnpg/loki/tempo/velero client Secrets plus the SeaweedFS server config; an existing random key
@@ -143,8 +158,17 @@ metadata:
   name: narwhal-db
   namespace: database
 spec:
+  # D-CNPG-ONE-SPEC (#1128, R504): this manifest equals the Cluster in gitops/resources/narwhal-db.yaml, which
+  # 14-gitops-bootstrap.sh applies over it. Rationale for every field is there; change both together. A difference
+  # here moves backups or restarts instances each time this script is re-run. Escape hatch: add the field to the
+  # reasoned allow-list of scripts/test/lib/check-cnpg-spec-parity.py.
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:${POSTGRES_VERSION}
+
+  # D-pvb-exclude (#431)
+  inheritedMetadata:
+    annotations:
+      backup.velero.io/backup-volumes-excludes: pgdata
 
   # D-CNPG-NO-PLAINTEXT (#1124, R503): no user, password or app database here. The Cluster object is readable without
   # Secret access; the ensure-databases step below is the only place that creates harbor, gitea and keycloak.
@@ -169,36 +193,19 @@ spec:
     limits:
       memory: "1Gi"
 
-  # PostgreSQL tuning (optimized for 3-app unified workload)
   postgresql:
     parameters:
-      # Memory
       shared_buffers: "256MB"
       effective_cache_size: "768MB"
       work_mem: "8MB"
-      maintenance_work_mem: "128MB"
-      # Connections
       max_connections: "200"
-      # WAL & Checkpoint
       max_wal_size: "1GB"
-      min_wal_size: "512MB"
-      checkpoint_timeout: "15min"
-      archive_timeout: "300s"
-      # Query planner
-      random_page_cost: "1.1"
-      effective_io_concurrency: "200"
-      # Logging
-      log_min_duration_statement: "1000"
-      log_checkpoints: "on"
-      log_connections: "on"
-      log_disconnections: "on"
 
-  # D-CNPG-MON (#600): enable PodMonitor kept in sync with gitops/resources/narwhal-db.yaml
+  # D-CNPG-MON (#600)
   monitoring:
     enablePodMonitor: true
 
-  # D-CNPG-RESTART-AMP: tolerant liveness (~120s instead of ~30s), readiness stays default. Rationale,
-  # cost and escape hatch: gitops/resources/narwhal-db.yaml (kept in sync).
+  # D-CNPG-RESTART-AMP
   probes:
     liveness:
       periodSeconds: 10
@@ -209,9 +216,18 @@ spec:
         connectionTimeout: 5000
         requestTimeout: 5000
 
+  # D-CNPG-AA-REQUIRED (#564), plus a disk-pressure toleration
+  affinity:
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+    tolerations:
+      - key: node.kubernetes.io/disk-pressure
+        operator: Exists
+        effect: NoSchedule
+
   backup:
     barmanObjectStore:
-      destinationPath: s3://cnpg-backup/
+      destinationPath: s3://cnpg-backup/narwhal-db
       endpointURL: http://seaweedfs-s3.storage.svc.cluster.local:8333
       s3Credentials:
         accessKeyId:
@@ -224,18 +240,7 @@ spec:
         compression: gzip
       data:
         compression: gzip
-        immediateCheckpoint: false
-    retentionPolicy: "30d"
-
-  # D-CNPG-AA-REQUIRED (#564): required hostname anti-affinity, see gitops/resources/narwhal-db.yaml
-  # (applied to the live Cluster by 14-gitops-bootstrap.sh). Plus tolerations for disk pressure.
-  affinity:
-    podAntiAffinityType: required
-    topologyKey: kubernetes.io/hostname
-    tolerations:
-      - key: node.kubernetes.io/disk-pressure
-        operator: Exists
-        effect: NoSchedule
+    retentionPolicy: "7d"
 EOF
 
 bash /home/vagrant/scripts/gitops/apply-topology.sh --cnpg "${CLUSTER_MANIFEST}"
@@ -299,22 +304,11 @@ kubectl wait --for=condition=Ready pod -l "cnpg.io/cluster=narwhal-db,role=prima
 # and sets their passwords. Each statement is guarded by an existence check, so re-running is safe.
 # Fails closed (07 is a critical script, Phase 2 stops): an empty password would clear the role's password with
 # exit 0, and without these users Harbor, Gitea and Keycloak cannot log in. Recovery: fix the cause, re-run 07.
-# Escape hatch: create the users by hand and remove 07-cnpg.sh from CRITICAL_SCRIPTS in 06-phase2-start.sh.
+# A failing 07 also skips the PgBouncer Pooler and the ScheduledBackup below, so there are no scheduled backups
+# until a run succeeds. Escape hatch: create the users by hand, remove 07-cnpg.sh from CRITICAL_SCRIPTS in
+# 06-phase2-start.sh, and apply the Pooler and ScheduledBackup by hand (removing the entry alone does not).
 #=========================================
 echo "=== Ensuring required databases exist (idempotent) ==="
-
-for app in harbor gitea keycloak; do
-  case "${app}" in
-    harbor) app_pass="${HARBOR_DB_PASS}" ;;
-    gitea) app_pass="${GITEA_DB_PASS}" ;;
-    keycloak) app_pass="${KEYCLOAK_DB_PASS}" ;;
-  esac
-  if [ -z "${app_pass}" ]; then
-    echo "ERROR: database/narwhal-db-credentials key ${app}-password is missing or empty; set it and re-run 07-cnpg.sh." >&2
-    exit 1
-  fi
-done
-unset app app_pass
 
 # Build idempotent SQL: create user+db only when absent, set password unconditionally
 # (password update is safe because the secret already holds the correct value)
@@ -326,6 +320,9 @@ unset app app_pass
 #    nested CREATE/ALTER USER with its password, and the statement/duration logs carry the bind values.
 #    log_error_verbosity = terse is NOT enough: CNPG forces log_destination=csvlog, which writes DETAIL and
 #    CONTEXT at any verbosity.
+# 3. lock_timeout and statement_timeout bound one attempt, so a blocked lock cannot hang Phase 2 and the retry runs.
+#    Measured on a local-disk kind cluster: CREATE DATABASE at most 27ms, ALTER ROLE 5ms; 10s and 60s leave room
+#    for slow NFS. Worst case with a held lock is about 6 x 10s plus 50s of sleep. Escape hatch: raise the values.
 # Accepted cost: errors of this session are no longer in the server log. psql still prints them, so keep
 # ON_ERROR_STOP and never add -a, -b, -e or -E. Escape hatch: drop the SET and accept passwords in the pod log.
 HARBOR_PW_B64=$(printf '%s' "${HARBOR_DB_PASS}" | base64 | tr -d '\n')
@@ -333,6 +330,8 @@ GITEA_PW_B64=$(printf '%s' "${GITEA_DB_PASS}" | base64 | tr -d '\n')
 KEYCLOAK_PW_B64=$(printf '%s' "${KEYCLOAK_DB_PASS}" | base64 | tr -d '\n')
 ENSURE_SQL=$(cat <<ENDSQL
 SET log_min_messages = panic;
+SET lock_timeout = '10s';
+SET statement_timeout = '60s';
 SELECT set_config('narwhal.harbor_pw', convert_from(decode(\$1, 'base64'), 'UTF8'), false) IS NOT NULL AS harbor,
        set_config('narwhal.gitea_pw', convert_from(decode(\$2, 'base64'), 'UTF8'), false) IS NOT NULL AS gitea,
        set_config('narwhal.keycloak_pw', convert_from(decode(\$3, 'base64'), 'UTF8'), false) IS NOT NULL AS keycloak

@@ -85,15 +85,10 @@ jdbc:postgresql://narwhal-db-rw.database.svc.cluster.local:5432/keycloak
 | shared_buffers | 256MB | 공유 버퍼 크기 |
 | effective_cache_size | 768MB | OS 캐시 크기 추정값 |
 | work_mem | 8MB | 정렬/해시 작업 메모리 |
-| maintenance_work_mem | 128MB | VACUUM 등 유지보수 메모리 |
 | max_connections | 200 | 최대 동시 연결 수 |
 | max_wal_size | 1GB | WAL 최대 크기 |
-| min_wal_size | 512MB | WAL 최소 크기 |
-| checkpoint_timeout | 15min | 체크포인트 간격 |
-| archive_timeout | 300s | WAL 아카이빙 타임아웃 |
-| random_page_cost | 1.1 | SSD 최적화 (기본값 4.0) |
-| effective_io_concurrency | 200 | SSD 병렬 I/O |
-| log_min_duration_statement | 1000ms | 1초 이상 쿼리 로깅 |
+
+위 다섯 값만 설정하고 나머지는 CNPG/PostgreSQL 기본값이다(`gitops/resources/narwhal-db.yaml`과 `07-cnpg.sh`가 동일, D-CNPG-ONE-SPEC, #1128). 따라서 `log_min_duration_statement`는 꺼져 있어 느린 쿼리는 로그에 남지 않는다.
 
 ### PgBouncer 설정
 
@@ -277,9 +272,6 @@ kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pg_terminat
 ```bash
 # 1초 이상 실행된 쿼리 확인
 kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pid, now() - pg_stat_activity.query_start AS duration, query FROM pg_stat_activity WHERE state = 'active' AND now() - pg_stat_activity.query_start > interval '1 second';"
-
-# 로그에서 느린 쿼리 검색
-kubectl logs narwhal-db-1 -n database | grep "duration:"
 ```
 
 ### CNPG 베이스 백업 경보 대응

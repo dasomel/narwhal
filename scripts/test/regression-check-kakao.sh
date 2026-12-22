@@ -3934,6 +3934,9 @@ PYEOF'
   # R504 (D-CNPG-ONE-SPEC, #1128): 07 and narwhal-db.yaml set different backup paths, retention and Velero exclusion for one Cluster.
   check R504 "one narwhal-db spec (D-CNPG-ONE-SPEC): the Cluster heredoc of 07-cnpg.sh equals the Cluster in gitops/resources/narwhal-db.yaml field by field, with an empty allow-list and no expansion but POSTGRES_VERSION; static, no live object; 11 mutations caught" \
     python3 scripts/test/lib/check-cnpg-spec-parity.py --mutation-verify
+  # R506 (D-CNPG-ARCHIVE-NAME, #1130): the recovery procedure gives a restored narwhal-db its own serverName; 07 and 14 keep it only while the repo sets none.
+  check R506 "no barman serverName in the repo definitions of narwhal-db (D-CNPG-ARCHIVE-NAME): neither gitops/resources/narwhal-db.yaml nor the 07-cnpg.sh heredoc sets one, so re-running them keeps the archive a recovered cluster writes to; static, no live object; 2 mutations caught" \
+    python3 scripts/test/lib/check-cnpg-archive-name.py --mutation-verify
 }
 
 #=========================================

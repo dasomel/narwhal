@@ -18,5 +18,5 @@ doc:
         render with `falco.grpc`). Kernel 7.0 (Ubuntu 26.04): upstream fixes
         falcosecurity/falco#3955, falcosecurity/libs#3086; observed 2026-11-03 on box 0.3.1 (kernel
         7.0.0-42 arm64): 6/6 Ready, only the expected arm64 startup warning for the missing
-        `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`)
+        `open`/`creat` TOCTOU tracepoints (no coverage loss, see `falco.yaml`); again 2026-12-22 on box 0.3.9 (kernel 7.0.0-48): 1/1 Ready, same two warnings
 sinks: []

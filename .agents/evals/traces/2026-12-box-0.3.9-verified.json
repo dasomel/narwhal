@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-box-0.3.9-verified",
+  "task": "Record the measured clean-install result on kube-ready-box 0.3.9 in place of the pending statements",
+  "changeContext": {
+    "paths": [
+      "versions/vmware-fusion.yaml",
+      "versions/falco.yaml",
+      "VERSIONS.md",
+      "CHANGELOG.md",
+      "CHANGELOG-ko.md",
+      "docs/common/lessons-log.md",
+      ".agents/evals/traces/2026-12-box-0.3.9-verified.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Documentation only: the vmware-fusion validated-box statement moves 0.3.1 -> 0.3.9 (VERSIONS.md regenerated with make versions), the Falco manifest gains a short 2026-12-22 observation, and the existing box 0.3.9 bullets in CHANGELOG.md and CHANGELOG-ko.md and the 2026-12-21 lessons-log row replace 'pending' with the measured outcome. Dated 0.3.1 observations are kept as history; no script, chart or Vagrantfile change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The docs said the clean install on 0.3.9 was pending and still named 0.3.1 as the validated box; the evidence JSON lists only yq under binaries_scanned for ubuntu-26.04-xfs, so 'scan PASS' covers that binary only.",
+      "evidence": [
+        "test:gh release download v0.3.9 -R dasomel/kube-ready-box -p v0.3.9-evidence.json, ubuntu-26.04-xfs vmware_desktop and virtualbox: scan PASS, fixable {}, binaries_scanned ['usr/local/bin/yq'] (author lane, 2026-12-22)",
+        "runtime:orchestrator install logs under /Users/m/narwhal-run/cleaninstall (up-attempt1.log, up-attempt2.log, up.log, keep/*.log), figures as reported by the orchestrator, 2026-12-22"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Replaced the pending statements with the measured result and its caveats: two VMs (VM 1 destroyed after the 13-argocd.sh AppProject failure fixed later in #1115; on VM 2 the host up.sh process disappeared during 08-1, cause unknown, and a re-run of scripts/up.sh finished with rc 0), test-sso 144/0, verify-cluster 131/2/3 then 133/0/3 after a manual trivy-db-refresh and trivy-server restart, verify-backup 1 FAIL (per-cluster recipient ConfigMap) and 4 WARN, 61 of 62 Argo CD apps Synced/Healthy (chaos-mesh Progressing, not re-checked), Falco 1/1 Ready with only the two expected arm64 TOCTOU warnings."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks only; no VM, cluster or full make test in this lane.",
+      "summary": "make versions is idempotent and leaves the same diff; manifest.py check, check-version-manifest.py, check-version-manifest-gen.py, check-compatibility-matrix.py, check-compatibility-pins.py, check-ci-parity.py, gen-oss-versions.mjs --check and make validate all rc 0.",
+      "evidence": [
+        "test:python3 scripts/versions/manifest.py check and the five scripts/test/lib checks rc 0 (author lane, 2026-12-22)",
+        "test:node portal/scripts/gen-oss-versions.mjs --check rc 0; make validate rc 0 (author lane, 2026-12-22)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The docs now state the measured outcome with its interruption caveat. NOT covered and stated as such: HA topology, air-gap install, VirtualBox/amd64, and the #1115 fix (merged after this install). The numbers come from the orchestrator's logs and were not re-run here."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope (documentation of a single-node, interrupted-but-completed install on box 0.3.9)."
+    }
+  ]
+}

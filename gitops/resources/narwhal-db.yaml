@@ -50,6 +50,9 @@ spec:
   # 2026-11-08). A fresh GitOps-only bootstrap now also creates 'narwhal' owned by 'narwhal', matching
   # narwhal-db-credentials.username and 07-cnpg.sh. Escape hatch: revert, or set
   # spec.monitoring.customQueriesConfigMap with an explicit target.
+  # D-CNPG-NO-PLAINTEXT (#1124, R503): no user, password or app database here; scripts/cluster/07-cnpg.sh
+  # (ensure-databases step) creates harbor, gitea and keycloak from Secret narwhal-db-credentials. A Cluster
+  # recreated from this file alone has none of them until 07-cnpg.sh is run.
   bootstrap:
     initdb:
       database: narwhal
@@ -57,13 +60,6 @@ spec:
       dataChecksums: true
       secret:
         name: narwhal-db-credentials
-      postInitSQL:
-        - CREATE USER harbor WITH PASSWORD 'harbor-db-password'
-        - CREATE USER gitea WITH PASSWORD 'gitea-db-password'
-        - CREATE DATABASE harbor OWNER harbor
-        - CREATE DATABASE gitea OWNER gitea
-        - GRANT ALL PRIVILEGES ON DATABASE harbor TO harbor
-        - GRANT ALL PRIVILEGES ON DATABASE gitea TO gitea
 
   storage:
     size: 20Gi

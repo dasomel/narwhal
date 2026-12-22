@@ -55,7 +55,7 @@ read `/home/vagrant/.kube/config-local`:
 Use the same user for every later block, the resume block and the rollback included.
 
 `lib.sh` turns on `set -euo pipefail`, so a failing command ends the shell it was sourced in. Start a nested shell
-first; if it closes, start another and use the resume block.
+first; if it closes, start another and use the resume block (after a `STOP` in the first block, see section 7).
 
 ```bash
 bash
@@ -69,7 +69,8 @@ oldfile=/home/vagrant/db-rotate-${APP}.old
 primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary -o jsonpath='{.items[0].metadata.name}')
 old=$(read_secret_field narwhal-db-credentials database "${APP}-password")
 if [ -e "${oldfile}" ]; then
-  echo "STOP: ${oldfile} exists. A rotation is unfinished: use the resume block, do not overwrite it."
+  echo "STOP: ${oldfile} exists (unfinished rotation). File kept, nothing changed; closing this shell (section 7)."
+  exit 1
 elif db_login_ok "${APP}" "${APP}" "${old}"; then
   if (umask 077; set -C; printf '%s\n' "${old}" > "${oldfile}") && [ "$(cat "${oldfile}")" = "${old}" ]; then
     echo "current password works, saved to ${oldfile}"
@@ -79,17 +80,20 @@ elif db_login_ok "${APP}" "${APP}" "${old}"; then
     exit 1
   fi
 else
-  echo "STOP: the current password does not work, nothing saved (section 7)"
+  echo "STOP: could not confirm the current password (rejected, or the database is unreachable; reason above)."
+  echo "Nothing saved or changed; closing this shell (section 7)."
+  exit 1
 fi
 ```
 
-Stop here on `STOP`. A failed save also removes what it wrote and closes the nested shell, so that no later step runs
-without a rollback copy; fix the cause and start again with `bash`.
+Every `STOP` closes the nested shell, so that a later paste cannot change a password without a rollback copy. A failed
+save also removes what it wrote; an existing file is never touched. Section 7 says how to go on from each.
 
 The file holds the old password for the rollback. It survives a dead shell, a lost SSH session and a reboot, so remove
 it when the rotation is finished (end of section 5 or 6).
 
-Resume in a new shell (instead of the block above; `new` is what `narwhal-db-credentials` holds now):
+Resume in a new nested shell (`bash` first), instead of the block above; `new` is what `narwhal-db-credentials` holds
+now:
 
 ```bash
 export KUBECONFIG=/home/vagrant/.kube/config-local
@@ -98,8 +102,8 @@ APP=harbor   # the application you were rotating
 oldfile=/home/vagrant/db-rotate-${APP}.old
 primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary -o jsonpath='{.items[0].metadata.name}')
 new=$(read_secret_field narwhal-db-credentials database "${APP}-password")
-old=$(cat "${oldfile}")
-[ -n "${old}" ] || echo "STOP: ${oldfile} is empty, there is no rollback copy: do not use section 6"
+old=$(cat "${oldfile}" 2>/dev/null) || old=""
+[ -n "${old}" ] || echo "STOP: no rollback copy in ${oldfile} (missing or empty): do not use section 6"
 ```
 
 Then find your state in section 7.
@@ -216,8 +220,18 @@ find /home/vagrant -maxdepth 1 -name 'db-rotate-*.old'
 
 ## 6. Roll back
 
-Put the old value back the same way: `new=$(cat "${oldfile}")`, then repeat section 4 from step 2 and the
-application's part of section 5. When all checks pass: `rm "${oldfile}"`, then check that nothing is left (no output):
+Put the old value back the same way. This block reads it, and closes the shell when there is no copy:
+
+```bash
+new=$(cat "${oldfile}" 2>/dev/null) || new=""
+if [ -z "${new}" ]; then
+  echo "STOP: no rollback copy in ${oldfile} (missing or empty). Nothing changed; closing this shell."
+  exit 1
+fi
+```
+
+Then repeat section 4 from step 2 and the application's part of section 5. When all checks pass: `rm "${oldfile}"`, then
+check that nothing is left (no output):
 
 ```bash
 find /home/vagrant -maxdepth 1 -name 'db-rotate-*.old'
@@ -227,14 +241,18 @@ find /home/vagrant -maxdepth 1 -name 'db-rotate-*.old'
 
 | State | How it looks | What to do |
 |---|---|---|
+| Section 3 stopped: the file exists | An earlier rotation of this application did not finish | `bash`, run the resume block, then find your state below |
+| Section 3 stopped: could not save | `STOP: could not save the old password` | Fix the cause (user, directory, disk), then run the section 3 blocks again |
+| Section 3 stopped: database unreachable | `STOP: could not confirm`, and the reason above it is not `login rejected` | Fix the database or `kubectl` access, then run the section 3 blocks again |
+| Section 3 stopped: current password rejected | `STOP: could not confirm` after `login rejected`: the source Secret and the role disagree | `bash`, run the resume block (it reports no rollback copy), set the role to the Secret's value (section 4 step 3 only; `${new}` must not be empty), run the application's part of section 5, then start again at section 3 |
 | Source Secret changed, role not | `db_login_ok` fails with the new value, the app still works | Run section 4 step 3 with the value from `read_secret_field` |
 | Role changed, application not | App works on open connections, `pods_env_is` fails | Run the application's part of section 5 |
 | Application Secret changed, not restarted | `pods_env_is` fails | Restart it (section 5) |
 | Harbor core restarted, jobservice not | UI works, jobs fail with `password authentication failed` | Run section 5's Harbor block again |
-| Source and role disagree and you do not know which is right | `db_login_ok` fails | Run section 4 again from step 1: it sets both to a fresh value |
+| Mid-rotation, source and role disagree and you do not know which is right | `db_login_ok` fails, the old-password file exists | Run section 4 again from step 1: it sets both to a fresh value |
 
 A new shell (after a failed command, `set -e`, or a lost session) loses the variables: run the resume block in
-section 3. Do not run the first block of section 3 again; it refuses while the old password file exists.
+section 3. The first block of section 3 is not the way back in: it stops while the old password file exists.
 
 ## 8. Using Phase 2 instead
 

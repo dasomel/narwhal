@@ -3,7 +3,9 @@
 
 Runs the real blocks of 08-5-registry.sh, 11-keycloak.sh and 12-gitea.sh, and the Harbor block of the runbook, with
 the real lib.sh, against a stateful kubectl stub. The stub runs the scripts' own in-container `sh -c` programs (psql
-login, env compare), so a broken program fails here too. Cases per app: changed, unchanged, stopped half way, empty
+login, env compare), so a broken program fails here too.
+The runbook's save, resume and rollback blocks are pasted into a nested shell, followed by the password change: after
+a STOP that paste must change nothing. Cases per app: changed, unchanged, stopped half way, empty
 value, rejected login, restart that does not take. harbor-jobservice is modelled as a consumer that copies the value
 harbor-core holds when it (re)starts. db_login_ok also gets: no primary yet, a switchover, a pod that cannot be
 exec'd into. No password may appear on any argv. --mutation-verify breaks the sources and expects the check to fail.
@@ -158,6 +160,11 @@ d = os.environ["STUB_DIR"]
 with open(d + "/argv.log", "a") as f:
     f.write("psql " + " ".join(sys.argv[1:]) + "\n")
 role = sys.argv[sys.argv.index("-U") + 1]
+if sys.argv[-1].startswith("\\password "):
+    st = json.load(open(d + "/state.json"))
+    st["roles"][sys.argv[-1].split()[1]] = sys.stdin.readline().rstrip("\n")
+    json.dump(st, open(d + "/state.json", "w"))
+    sys.exit(0)
 ok = "-w" in sys.argv and "-h" in sys.argv and os.environ.get("PGPASSWORD") == json.load(open(d + "/state.json"))["roles"][role]
 if not ok:
     # the password on both streams: db_login_ok may classify this text, never repeat it
@@ -195,20 +202,25 @@ def runbook_harbor(src):
     return section.split("```bash\n", 1)[1].split("```", 1)[0]
 
 
+def sandbox(d, src, state):
+    """Stubs, state and lib.sh in d; returns the environment to run a block in."""
+    for name, body in (("kubectl", STUB), ("psql", PSQL), ("sleep", "#!/bin/sh\nexit 0\n"), ("seq", SEQ)):
+        (d / name).write_text(body.replace("#!/usr/bin/env python3", f"#!{sys.executable} -IS", 1))
+        (d / name).chmod(0o755)
+    (d / "state.json").write_text(json.dumps(state))
+    (d / "argv.log").write_text("")
+    (d / "lib.sh").write_text(src[LIB])
+    return dict(os.environ, STUB_DIR=str(d), PATH=f"{d}:{os.environ['PATH']}", DB_LOGIN_ATTEMPTS="2")
+
+
 def run(src, app, state, code=None, prelude=""):
     spec = APPS[app]
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        for name, body in (("kubectl", STUB), ("psql", PSQL), ("sleep", "#!/bin/sh\nexit 0\n"), ("seq", SEQ)):
-            (d / name).write_text(body.replace("#!/usr/bin/env python3", f"#!{sys.executable} -IS", 1))
-            (d / name).chmod(0o755)
-        (d / "state.json").write_text(json.dumps(state))
-        (d / "argv.log").write_text("")
-        (d / "lib.sh").write_text(src[LIB])
+        env = sandbox(d, src, state)
         if code is None:
             code = "\n".join(block(src, *b) for b in BLOCKS[app])
         script = f'set -euo pipefail\nsource "{d}/lib.sh"\n{prelude}\n{code}\necho BLOCK-DONE\n'
-        env = dict(os.environ, STUB_DIR=str(d), PATH=f"{d}:{os.environ['PATH']}", DB_LOGIN_ATTEMPTS="2")
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=120)
         after = json.loads((d / "state.json").read_text())
         return res, after, (d / "argv.log").read_text(), spec
@@ -328,13 +340,98 @@ def harbor_extras(src, caught):
     return errs
 
 
+def runbook_block(src, start, end, marker):
+    """The bash block of the runbook section start..end that contains marker."""
+    for part in block(src, RUNBOOK, start, end).split("```bash\n")[1:]:
+        code = part.split("```", 1)[0]
+        if marker in code:
+            return code
+    raise ValueError(f"{RUNBOOK}: no bash block with '{marker}' under '{start}'")
+
+
+def paste(src, blocks, role_pw, wanted, oldfile=None, folder=""):
+    """An operator's paste on stdin: `bash` (the nested shell), then the blocks. What is left when the nested shell
+    closes is read by the outer one, as in a terminal. `folder` that does not exist makes the save fail, also as root."""
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        state = state_for("harbor", role_pw, wanted, OLD, OLD)
+        env = sandbox(d, src, state)
+        saved = d / "db-rotate-harbor.old"
+        if oldfile is not None:
+            saved.write_text(oldfile)
+        text = "bash\n" + "".join(blocks) + "echo PASTE-DONE\n"
+        for old, new in (("/home/vagrant/scripts/common/lib.sh", f"{d}/lib.sh"),
+                         ("/home/vagrant/db-rotate", f"{d}/{folder}db-rotate"), ("/home/vagrant", str(d))):
+            text = text.replace(old, new)
+        res = subprocess.run(["bash"], input=text, capture_output=True, text=True, env=env, timeout=120)
+        after = json.loads((d / "state.json").read_text())
+        changed = after["secrets"] != state["secrets"] or after["roles"] != state["roles"]
+        kept = (saved.read_text(), saved.stat().st_mode & 0o777) if saved.exists() else (None, None)
+        return res, after, changed, kept, (d / "argv.log").read_text()
+
+
+def runbook_pastes(src, caught):
+    """The runbook's save, resume and rollback blocks: saved, the three STOPs, and no rollback copy."""
+    save = runbook_block(src, "## 3. Prepare", "## 4.", "set -C")
+    resume = runbook_block(src, "## 3. Prepare", "## 4.", "old=$(cat")
+    change = runbook_block(src, "## 4.", "## 5.", "generate_password)")
+    rollback = runbook_block(src, "## 6.", "## 7.", "new=$(cat")
+    from_step_2 = change[change.index("# 2."):]
+    probe = "type db_login_ok >/dev/null && echo NESTED-OPEN\n"
+    errs = []
+
+    res, after, changed, kept, argv = paste(src, [save, change], OLD, OLD)
+    if kept != (OLD + "\n", 0o600):
+        errs.append(f"save block, saved: the file does not hold the old password with mode 600 (mode {kept[1]})")
+    # positive control: without a STOP the same paste does change the Secret and the role
+    if not changed or after["roles"]["harbor"] != after["secrets"]["narwhal-db-credentials"]["harbor-password"]:
+        errs.append(f"save block, saved: section 4 did not change the password: {res.stderr.strip()[-160:]}")
+    if OLD in argv or OLD in res.stdout + res.stderr:
+        errs.append("save block, saved: the password reached an argv or the output")
+
+    # (label, role password, existing file, folder, message, file content afterwards)
+    stops = [
+        ("file exists", OLD, "keep me\n", "", "exists (unfinished rotation)", "keep me\n"),
+        ("login failed", NEW, None, "", "could not confirm the current password", None),
+        ("cannot write", OLD, None, "missing/", "could not save the old password", None),
+    ]
+    for label, role_pw, oldfile, folder, message, content in stops:
+        if caught(errs):
+            return errs
+        res, _, changed, kept, _ = paste(src, [save, change], role_pw, OLD, oldfile, folder)
+        if changed:
+            errs.append(f"save block, {label}: a following section 4 paste changed the Secret or the role")
+        if "STOP: " not in res.stdout or message not in res.stdout or "PASTE-DONE" not in res.stdout:
+            errs.append(f"save block, {label}: no STOP naming the cause: {res.stdout.strip()[-160:]}")
+        if kept[0] != content:
+            errs.append(f"save block, {label}: the old-password file was changed or left behind")
+
+    for label, oldfile in (("missing file", None), ("empty file", "")):
+        if caught(errs):
+            return errs
+        res, _, changed, _, _ = paste(src, [resume, probe, rollback, from_step_2], NEW, NEW, oldfile)
+        if "NESTED-OPEN" not in res.stdout:
+            errs.append(f"resume, {label}: the nested shell closed, nothing to roll forward with")
+        if res.stdout.count("do not use section 6") != 1:
+            errs.append(f"resume, {label}: not exactly one 'no rollback copy' warning")
+        if changed:
+            errs.append(f"section 6, {label}: the rollback changed the Secret or the role without a copy")
+
+    if caught(errs):
+        return errs
+    res, after, _, _, _ = paste(src, [resume, rollback, from_step_2], NEW, NEW, OLD + "\n")
+    if (after["roles"]["harbor"], after["secrets"]["narwhal-db-credentials"]["harbor-password"]) != (OLD, OLD):
+        errs.append(f"section 6, saved file: the old password was not put back: {res.stderr.strip()[-160:]}")
+    return errs
+
+
 def check(src, apps=tuple(APPS), until=None):
     """All findings; with `until`, stop at the first finding that contains it (a mutation needs only that one)."""
     def caught(errs):
         return until is not None and any(until in e for e in errs)
 
     errs = []
-    for app, spec in ((a, APPS[a]) for a in apps):
+    for app, spec in ((a, APPS[a]) for a in apps if a in APPS):
         for label, state, ok, copy, restarts in cases(app):
             if caught(errs):
                 return errs
@@ -369,6 +466,12 @@ def check(src, apps=tuple(APPS), until=None):
         errs += harbor_extras(src, caught) if "harbor" in apps else []
     except (ValueError, IndexError, subprocess.TimeoutExpired) as e:
         errs.append(f"harbor extras: {e}")
+    if caught(errs):
+        return errs
+    try:
+        errs += runbook_pastes(src, caught) if {"harbor", "runbook"} & set(apps) else []
+    except (ValueError, subprocess.TimeoutExpired) as e:
+        errs.append(f"runbook blocks: {e}")
     for path, text in src.items():
         if any("env PGPASSWORD=" in line and not line.lstrip().startswith("#") for line in text.splitlines()):
             errs.append(f"{path}: PGPASSWORD on a command line")
@@ -404,6 +507,16 @@ def mutations():
         ("runbook jobservice restarted before core is verified", RUNBOOK,
          "if pods_env_is devtools app=harbor,component=core core POSTGRESQL_PASSWORD \"${new}\"; then", "if true; then",
          "although core does not have"),
+        ("runbook goes on after the file exists", RUNBOOK, 'closing this shell (section 7)."\n  exit 1\nelif',
+         'closing this shell (section 7)."\n  :\nelif', "save block, file exists: a following section 4 paste changed"),
+        ("runbook goes on after a failed save", RUNBOOK, 'rm -f "${oldfile}"\n    exit 1', 'rm -f "${oldfile}"\n    :',
+         "save block, cannot write: a following section 4 paste changed"),
+        ("runbook goes on after a failed login", RUNBOOK, 'closing this shell (section 7)."\n  exit 1\nfi',
+         'closing this shell (section 7)."\n  :\nfi', "save block, login failed: a following section 4 paste changed"),
+        ("runbook rolls back without a copy", RUNBOOK, 'closing this shell."\n  exit 1\nfi', 'closing this shell."\n  :\nfi',
+         "section 6, missing file: the rollback changed"),
+        ("runbook resume closes the shell without a file", RUNBOOK, 'old=$(cat "${oldfile}" 2>/dev/null) || old=""',
+         'old=$(cat "${oldfile}")', "resume, missing file: the nested shell closed"),
         ("lib jobservice restarted on every run", LIB, '\\"${version}\\"', '\\"${version}-$RANDOM\\"',
          "jobservice unchanged re-run: jobservice restarted 1"),
         ("lib jobservice rollout not awaited", LIB, "kubectl rollout status deployment/harbor-jobservice -n devtools --timeout=600s", ":",
@@ -445,7 +558,11 @@ def main():
                 return f"FAIL: mutation '{label}' no longer applies"
             # a change in one app's file can only break that app's cases; lib.sh is shared
             apps = {HARBOR: ("harbor",), RUNBOOK: ("harbor",), KEYCLOAK: ("keycloak",), GITEA: ("gitea",)}
-            found = check({**src, path: src[path].replace(old, new, 1)}, apps.get(path, tuple(APPS)),
+            # the runbook's paste cases need only themselves
+            lanes = apps.get(path, tuple(APPS))
+            if expect and expect[0].startswith(("save block", "section 6", "resume")):
+                lanes = ("runbook",)
+            found = check({**src, path: src[path].replace(old, new, 1)}, lanes,
                           expect[0] if expect else "")
             if expect and not any(expect[0] in e for e in found):
                 return f"FAIL: mutation '{label}' was not caught for its reason ({expect[0]}): {found[:3]}"

@@ -39,7 +39,7 @@ ArgoCD Applications projected to services, filtered to the caller's effective sc
 | `team` | string or null | Team mapped to the namespace in `role-filter.json`; null when unmapped |
 | `sync` | `Synced`, `OutOfSync`, `Unknown` | Closed enum (`D3`) |
 | `health` | `Healthy`, `Progressing`, `Degraded`, `Suspended`, `Missing`, `Unknown` | Closed enum (`D3`) |
-| `lastDeploy` | `{ revision, deployedAt }` or null | 7-char revision from the last history entry, falling back to the last operation |
+| `lastDeploy` | `{ revision, deployedAt }` or null | First 7 characters of the revision from the last history entry, falling back to the last operation's `syncResult.revision`, then `status.sync.revision`. `revision` is null for a multi-source app, which has no single revision (it records `revisions`) |
 | `links` | `{ tool, label, url }[]` | OSS deep-links (below) |
 | `resource` | `EventResource` | `kind: "Application"` |
 

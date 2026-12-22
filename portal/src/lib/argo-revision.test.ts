@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { appRevisionLabel, revisionLabel } from "./argo-revision"
 import { appToCatalogService, type ArgoApp } from "./argocd"
 import { projectServiceDomain } from "./domain/service"
 
@@ -30,5 +31,11 @@ describe("multi-source revisions", () => {
   it("reports no single deployed revision in the domain projection", () => {
     const multi = app({ status: "Synced", revisions: [sha, "2.8.10"] }, { revisions: [sha, "2.8.10"] })
     expect(projectServiceDomain(multi, [], []).lastDeploy).toEqual({ revision: null, deployedAt: "2026-09-03T00:00:00Z" })
+  })
+
+  it("drops empty entries, so an all-empty list falls back to the history", () => {
+    expect(revisionLabel({ revisions: ["", "2.8.10"] })).toBe("2.8.10")
+    expect(revisionLabel({ revisions: ["", ""] })).toBeUndefined()
+    expect(appRevisionLabel({ sync: { revisions: ["", ""] }, history: [{ revision: sha }] })).toBe("1234567")
   })
 })

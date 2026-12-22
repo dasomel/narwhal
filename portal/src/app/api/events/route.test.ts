@@ -380,3 +380,18 @@ describe("GET /api/events — ArgoCD dependency state", () => {
     expect(await res.json()).toEqual([])
   })
 })
+
+describe("GET /api/events — multi-source applications (#1118)", () => {
+  it("describes a deploy event with every revision", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const app = fakeApp("platform-app", "platform", "platform-system")
+    app.status.history = [
+      { id: 1, revisions: ["1234567890123456789012345678901234567890", "v1.20.20"], deployedAt: "2026-08-20T00:00:00Z" },
+    ]
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [app], state: "ok" })
+
+    const body = await (await GET(req())).json()
+
+    expect(body.map((e: { description: string }) => e.description)).toEqual(["Deployed revision 1234567, v1.20.20"])
+  })
+})

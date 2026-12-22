@@ -11,7 +11,7 @@ export const isGitSha = (revision: string): boolean => /^[0-9a-f]{7,40}$/i.test(
 
 /** Display label for the recorded revision(s); `short` cuts git SHAs to 7 and leaves other revisions whole. */
 export function revisionLabel(entry: ArgoRevisionFields, { short = false } = {}): string | undefined {
-  const revisions = entry.revision ? [entry.revision] : (entry.revisions ?? [])
+  const revisions = entry.revision ? [entry.revision] : (entry.revisions ?? []).filter(Boolean)
   return revisions.map((r) => (short && isGitSha(r) ? r.slice(0, 7) : r)).join(", ") || undefined
 }
 

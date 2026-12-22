@@ -329,3 +329,22 @@ describe("GET /api/governance/dora — multi-source applications (#1118)", () =>
     expect(byApp["charts-only"]).toMatchObject({ deploys: 1, leadTimeMinutes: null, leadTimeApplicable: false })
   })
 })
+
+describe("GET /api/governance/dora — multi-source source order (#1118)", () => {
+  it("does not look up the first source's commit when it is a git SHA", async () => {
+    vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
+    const app = fakeApp("values-first", "platform", "platform-system", "unused")
+    app.status.history = [
+      { id: 1, revisions: ["1234567890123456789012345678901234567890", "2.8.10"], deployedAt: app.status.history![0].deployedAt },
+    ]
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [app], state: "ok" })
+    vi.mocked(getCommitTimestamp).mockClear()
+
+    const body = await (await GET()).json()
+
+    expect(getCommitTimestamp).not.toHaveBeenCalled()
+    expect(body.totalDeploys).toBe(1)
+    expect(body.leadTimeMinutes).toBeNull()
+    expect(body.perApp[0]).toMatchObject({ leadTimeMinutes: null, leadTimeApplicable: true })
+  })
+})

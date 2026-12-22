@@ -3221,7 +3221,7 @@ SOFTWARE.
 
 </details>
 
-### @opentelemetry/api@1.9.1
+### @opentelemetry/api@1.10.0
 
 - License: `Apache-2.0`
 - Author: OpenTelemetry Authors

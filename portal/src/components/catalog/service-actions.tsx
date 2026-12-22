@@ -93,9 +93,8 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
   function confirmRollback() {
     setRollbackDialogOpen(false)
     setFeedback(null)
-    if (selectedId !== "") {
-      rollbackMutation.mutate(selectedId)
-    }
+    // A refetch can drop the selected entry from history while the dialog is open.
+    if (rollbackEntry) rollbackMutation.mutate(rollbackEntry.id)
   }
 
   const isBusy = syncMutation.isPending || rollbackMutation.isPending
@@ -174,7 +173,7 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmRollback}>{t("svcAction.rollback")}</AlertDialogAction>
+            <AlertDialogAction onClick={confirmRollback} disabled={!rollbackEntry}>{t("svcAction.rollback")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

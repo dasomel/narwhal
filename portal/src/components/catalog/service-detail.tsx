@@ -88,7 +88,7 @@ export function ServiceDetail() {
           {app.status.sync.status}
         </Badge>
         <div className="ml-auto">
-          <ServiceActions name={app.metadata.name} />
+          <ServiceActions name={app.metadata.name} history={history} />
         </div>
       </div>
 

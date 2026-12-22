@@ -13,9 +13,15 @@ finds command-position statements and fails on:
   2. `cat <<EOF` heredocs to the console whose body names a secret-valued variable;
   3. a bare secret emitter (kubectl get secret ... | base64 -d, openssl rand, kubeadm token create, kubeadm init phase
      upload-certs, bao operator init) whose pipeline is not captured, redirected or consumed by a non-printing tool;
-  4. `kubeadm init` not piped through a sed that writes <redacted>, with rules for --token, --certificate-key,
-     `Using token:` and the key on the line after `Using certificate key:`;
-  5. shell tracing (set -x, set -o xtrace, bash -x, BASH_XTRACEFD), curl -v/--verbose, helm --debug.
+  4. `kubeadm init` whose real pipeline fails a behavioural test: the statement is extracted from 02-init-cluster.sh and
+     run under bash with a fake kubeadm (stdout and stderr both carry fake secrets in the shape of a real
+     `kubeadm init --upload-certs` log: `Using token:`, the key on the line AFTER `Using certificate key:`, an inline
+     key, `kubeadm join --token X \` blocks, `--certificate-key KEY`, a `sha256:` CA hash). No fake secret may survive,
+     the line count and every non-secret line (including the sha256 hash) must be unchanged, and kubeadm's exit status
+     must propagate. It runs the platform sed (BSD on macOS, GNU in CI) and fails, never skips, if sed rejects it;
+  5. shell tracing as a command (set -x, set -o xtrace, bash -x), BASH_XTRACEFD, curl -v/--verbose, helm --debug;
+  6. a psql that is fed SQL (-v ON_ERROR_STOP) without `-v VERBOSITY=terse`: a failed CREATE/ALTER USER prints the
+     statement, with the password, in CONTEXT.
 Secret-valued variable = assigned from a command substitution that reads a Secret (get secret ... base64/jsonpath .data,
 except the `2>&1 >file` stderr-capture idiom), runs openssl rand / bao operator init / kubeadm token|upload-certs / a
 Gitea /tokens POST, calls read_secret_field for a pass/secret/token/key field or create_keycloak_client, or copies one
@@ -26,8 +32,12 @@ every call sits inside $( ) returns a value, so its echo/printf is not console o
 those variables hold names and the retrieval command is quoted text, not a substitution.
 
 Limits (honest): name-based across files, not scope-aware; a value written to a file and `cat`ed, printed through
-`tee`, a custom function or an `eval`, a multi-line $( ) holding a `case` pattern, backticks, and output of third-party
-tools (helm NOTES, psql error context, chart hooks) are NOT seen. A variable renamed through printf -v or read is not
+`tee`, a custom function or an `eval`, a multi-line $( ) holding a `case` pattern, backticks, `printf -v`, and output of
+third-party tools (helm NOTES, chart hooks, psql without -v ON_ERROR_STOP) are NOT seen. Known blind spots, not
+caught: `kubectl create token` captured into a variable that is then printed (only the bare/echoed forms are seen),
+`kubectl get secret -o json | jq` printed through a function, `echo "$X" | tee`, a secret passed to a helper that
+prints it. Caught on purpose: `cat >&2 <<EOF`, `cat <<<"$X"`, `echo "$X" | cat`. The old false positive on a message
+that merely contains the text `set -x` is fixed (tracing is matched at command position only). A variable renamed through printf -v or read is not
 followed. Static only: it proves no known shape is present, not that no credential reaches the log. Every exemption is
 in ALLOW with a reason.
 
@@ -43,9 +53,8 @@ STRICT_NAME = re.compile(r"(PASSWORD|PASSWD|_PASS|_TOKEN|API_KEY|ADMIN_KEY|VIEWE
 NOT_VALUE_NAME = re.compile(r"(_FILE|_PATH|_DIR|_NAME|_USER|_LEN|_ARG|_REGEX)$")
 SECRET_SRC = re.compile(
     r"(get secrets? [^)]*(base64|jsonpath=.?\{\.data)|base64 -d|openssl rand|bao operator init|kubeadm token create"
-    r"|upload-certs|/tokens[\"']?\s|read_secret_field\s+\S+\s+\S+\s+\S*(?:pass|secret|token|key)|create_keycloak_client\b)")
-EMITTER = re.compile(r"^(sudo\s+)?(kubectl\s+[^|;&]*get secrets?\b|openssl rand|kubeadm token create|kubeadm init phase upload-certs|bao operator init|base64 -d)")
-NON_PRINTING_TAIL = {"grep", "wc", "kubectl", "tee", "python3", "jq", "sha256sum", "openssl-dgst"}
+    r"|upload-certs|create token|/tokens[\"']?\s|read_secret_field\s+\S+\s+\S+\s+\S*(?:pass|secret|token|key)|create_keycloak_client\b)")
+EMITTER = re.compile(r"^(sudo\s+)?(kubectl\s+[^|;&]*get secrets?\b|openssl rand|kubeadm token create|kubeadm init phase upload-certs|bao operator init|base64 -d|kubectl\s+[^|;&]*create token)")
 WORD_KEEPS_CMD_POS = {"then", "do", "else", "elif", "if", "while", "until", "!", "sudo", "exec", "time", "command"}
 TRACE = re.compile(r"\bset\s+-[a-zA-Z]*x|\bset\s+-o\s+xtrace|\b(?:ba)?sh\s+-[a-z]*x\b|BASH_XTRACEFD|\bcurl\s[^|;\n]*\s(-v|--verbose)\b|\bhelm\s[^|;\n]*--debug\b")
 # (relative path, rule, variable-or-text) -> reason. Empty on purpose: add only with a measured reason.
@@ -239,6 +248,56 @@ def refs(text: str, taint: set[str]) -> list[str]:
     return sorted(v for v in taint if re.search(r"\$\{?" + v + r"\b", text))
 
 
+SECRETS = {"tok": "abcdef.0123456789abcdef", "key": "0123456789abcdef" * 4, "err": "zzzzzz.stderrsecret00001", "ikey": "fedcba9876543210" * 4}
+HASH = "sha256:" + "9f" * 32
+R = "<redacted>"
+# (raw line, expected line after redaction); the shape follows a real `kubeadm init --upload-certs` log.
+TRANSCRIPT_OUT = [
+    ("[init] Using Kubernetes version: v1.38.0",) * 2,
+    ('[upload-certs] Storing the certificates in Secret "kubeadm-certs" in the "kube-system" Namespace',) * 2,
+    ("[upload-certs] Using certificate key:",) * 2,
+    (SECRETS["key"], R),
+    ("[mark-control-plane] Marking the node narwhal-master-1 as control-plane",) * 2,
+    ("[bootstrap-token] Using token: " + SECRETS["tok"], "[bootstrap-token] Using token: " + R),
+    ("Your Kubernetes control-plane has initialized successfully!",) * 2,
+    ("  kubeadm join 192.168.56.100:6443 --token " + SECRETS["tok"] + " \\", "  kubeadm join 192.168.56.100:6443 --token " + R + " \\"),
+    ("\t--discovery-token-ca-cert-hash " + HASH + " \\",) * 2,
+    ("\t--control-plane --certificate-key " + SECRETS["key"], "\t--control-plane --certificate-key " + R),
+    ("kubeadm join 192.168.56.100:6443 --token " + SECRETS["tok"] + " \\", "kubeadm join 192.168.56.100:6443 --token " + R + " \\"),
+    ("\t--discovery-token-ca-cert-hash " + HASH,) * 2,
+]
+TRANSCRIPT_ERR = [
+    ("[upload-certs] Using certificate key: " + SECRETS["ikey"], "[upload-certs] Using certificate key: " + R),
+    ("W: [bootstrap-token] Using token: " + SECRETS["err"], "W: [bootstrap-token] Using token: " + R),
+]
+
+
+def kubeadm_problems(stmt: str) -> list[str]:
+    """Run the real kubeadm-init pipeline under bash with a fake kubeadm; sed is the platform one (BSD or GNU)."""
+    import subprocess, tempfile
+    fake = (
+        "set -euo pipefail\nsudo() { \"$@\"; }\nkubeadm() {\n  cat \"$T_OUT\"\n  cat \"$T_ERR\" >&2\n  return 3\n}\n"
+        "rc=0\n" + stmt.strip() + " || rc=$?\nexit \"$rc\"\n")
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "out").write_text("\n".join(r for r, _ in TRANSCRIPT_OUT) + "\n")
+        Path(d, "err").write_text("\n".join(r for r, _ in TRANSCRIPT_ERR) + "\n")
+        p = subprocess.run(["bash", "-c", fake], capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "T_OUT": f"{d}/out", "T_ERR": f"{d}/err"})
+    got = (p.stdout + p.stderr).split("\n")[:-1]
+    out = []
+    if p.returncode != 3:
+        out.append(f"exit status of kubeadm must propagate (want 3, got {p.returncode}; sed rejected the program? {p.stderr[:80]!r})")
+    leaked = [k for k, v in SECRETS.items() if v in p.stdout + p.stderr]
+    if leaked:
+        out.append(f"fake secrets survive the redaction: {leaked}")
+    if p.stderr:
+        out.append("kubeadm's stderr is not merged into the redacted pipe (2>&1)")
+    want = [e for _, e in TRANSCRIPT_OUT + TRANSCRIPT_ERR]
+    if not p.stderr and got != want:
+        out.append(f"output differs from the expected redaction: {len(got)} lines vs {len(want)}; first difference "
+                   f"{next(((g, w) for g, w in zip(got, want) if g != w), ('(count only)', ''))[0][:60]!r}")
+    return out
+
+
 def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
     out = []
     fns = functions(t)
@@ -247,33 +306,41 @@ def file_problems(rel: str, t: str, taint, valuefns: set[str]) -> list[str]:
         if (rel, rule, key) not in ALLOW:
             out.append(f"{rel}: {msg}")
 
-    for m in TRACE.finditer("\n".join(re.sub(r"(^|\s)#.*", "", ln) for ln in t.split("\n"))):
-        add("trace", m.group(0), f"shell tracing/verbose flag can print credentials: {m.group(0)!r}")
+    if "BASH_XTRACEFD" in re.sub(r"(^|\s)#.*", "", t):
+        add("trace", "BASH_XTRACEFD", "BASH_XTRACEFD can print credentials")
     for pos, depth, w, end, piped, red, text in commands(t):
         line = t.count("\n", 0, pos) + 1
         fn = scope_of(fns, pos)
         tn = taint_for(taint, rel, fn)
         returned = fn in valuefns and red != "console"
-        if w in ("echo", "printf") and depth == 0 and not piped and red != "file" and not returned and not text.startswith("printf -v"):
+        m = TRACE.search(text) if w in ("set", "bash", "sh", "curl", "helm") else None
+        if m:
+            add("trace", m.group(0), f"line {line}: shell tracing/verbose flag can print credentials: {m.group(0)!r}")
+        if w != "echo" and re.search(r"\bpsql\s", text) and "ON_ERROR_STOP" in text and "VERBOSITY=terse" not in text:
+            add("psql", "terse", f"line {line}: psql fed SQL without -v VERBOSITY=terse (CONTEXT prints the failing statement)")
+        to_cat = bool(re.search(r"\|\s*cat\s*$", text))
+        if w in ("echo", "printf") and depth == 0 and (not piped or to_cat) and red != "file" and not returned and not text.startswith("printf -v"):
             bad = refs(text, tn)
             if bad:
                 add("print", bad[0], f"line {line}: {w} prints secret-valued variable(s) {bad}")
             elif re.search(r"\$\([^)]*" + SECRET_SRC.pattern, text):
                 add("print", "subst", f"line {line}: {w} prints the output of a command substitution that reads a secret")
-        if w == "cat" and depth == 0 and "<<" in text and not piped and red == "none" and not returned:
+        if w == "cat" and depth == 0 and "<<<" in text and not piped and red != "file" and not returned:
+            bad = refs(text, tn)
+            if bad:
+                add("herestring", bad[0], f"line {line}: console here-string names secret-valued variable(s) {bad}")
+        if w == "cat" and depth == 0 and "<<" in text and "<<<" not in text and not piped and red != "file" and not returned:
             body = re.search(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)^\s*\1$", t[pos:], re.S | re.M)
             bad = refs(body.group(2), tn) if body else []
             if bad:
                 add("heredoc", bad[0], f"line {line}: console heredoc names secret-valued variable(s) {bad}")
         if EMITTER.match(text) and depth == 0 and red == "none" and not returned:
             tail = re.split(r"\|", text)[-1].strip().split()
-            if not piped or (tail and tail[0] in ("base64", "tr", "cut", "awk", "sed", "head", "cat", "xargs")):
+            if not piped or (tail and tail[0] in ("base64", "tr", "cut", "awk", "sed", "head", "cat", "xargs", "jq")):
                 add("emit", text[:30], f"line {line}: secret emitter reaches the console uncaptured: {text.strip()[:60]!r}")
         if re.match(r"(sudo\s+)?kubeadm init\b(?!\s+phase)", text):
-            full = re.sub(r"\\\n", " ", t[pos:end + 400].split("\nfi")[0])
-            need = ("| sed", "<redacted>", "--certificate-key", "Using token", "Using certificate key")
-            if not all(x in full for x in need) or not piped:
-                add("kubeadm", "init", f"line {line}: kubeadm init output is not redacted (needs a sed with {need[1:]})")
+            for msg in kubeadm_problems(text):
+                add("kubeadm", msg, f"line {line}: kubeadm init pipeline: {msg}")
     return out
 
 
@@ -313,6 +380,15 @@ def mutants(texts: dict[str, str]) -> dict[str, dict[str, str]]:
         "kubeadm init unredacted": tx(k, " 2>&1 \\\n    | sed -u -E", " 2>&1 \\\n    | cat # sed -u -E"),
         "kubeadm init redaction without the certificate-key rule": tx(k, "(--token|--certificate-key)", "(--token)"),
         "kubeadm init plain": ap(k, "sudo kubeadm init --config=/tmp/x.yaml"),
+        "kubeadm: drop the `n` that redacts the key line": tx(k, " -e n -e 's/^.*$/<redacted>/'", " -e 's/^.*$/<redacted>/'"),
+        "kubeadm: break the `Using token:` rule": tx(k, "(Using token:)", "(Using tokens:)"),
+        "kubeadm: drop the inline certificate-key rule": tx(k, "-e '}' \\\n      -e 's/(Using certificate key:)[[:space:]]*[^[:space:]]+/\\1 <redacted>/'", "-e '}'"),
+        "kubeadm: drop 2>&1": tx(k, "--upload-certs 2>&1 \\\n", "--upload-certs \\\n"),
+        "psql without VERBOSITY=terse": tx("scripts/cluster/07-cnpg.sh", " -v VERBOSITY=terse", ""),
+        "heredoc to stderr (cat >&2)": tx(a, orig, get + "cat >&2 <<EOF\nPassword: ${ARGOCD_PASSWORD}\nEOF"),
+        "here-string to the console": tx(a, orig, get + 'cat <<<"${ARGOCD_PASSWORD}"'),
+        "echo piped into cat": tx(a, orig, get + 'echo "${ARGOCD_PASSWORD}" | cat'),
+        "kubectl create token on its own line": tx(a, orig, "kubectl -n devtools create token argocd-server"),
         "token response echoed raw": tx(g, "$(printf '%s' \"${argocd_token_resp}\" | " + sed_red + ")", "${argocd_token_resp}"),
     }
 
@@ -331,6 +407,10 @@ def main(argv: list[str]) -> int:
                 print(f"FAIL mutation '{name}' was not caught")
                 return 1
             print(f"OK mutation caught: {name}")
+        if problems({**texts, "scripts/cluster/13-argocd.sh": texts["scripts/cluster/13-argocd.sh"] + '\necho "never run this with set -x or curl -v"\n'}):
+            print("FAIL a message that merely contains the text `set -x` is flagged (false positive)")
+            return 1
+        print("OK a message containing the text `set -x` is not flagged")
     return 0
 
 

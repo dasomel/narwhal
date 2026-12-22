@@ -3922,7 +3922,7 @@ PYEOF'
     python3 scripts/test/lib/check-argocd-appproject-crd-wait.py --mutation-verify
 
   # R501 (D-NO-SECRET-OUTPUT): the host keeps install output in 0644 log files; 13-argocd.sh printed the Argo CD initial admin password and `kubeadm init --upload-certs` prints the bootstrap token and certificate key (both measured in a clean-install log). The house pattern is to print the kubectl command that retrieves a secret, never the value.
-  check R501 "no credential value in install output (D-NO-SECRET-OUTPUT): no install script (up.sh, common, cluster, cloud) echo/printf/console-heredocs a secret-valued variable or a secret-reading command substitution, runs an uncaptured secret emitter, traces with set -x, or runs kubeadm init without a sed redaction of token and certificate key; messages that name a Secret or print the retrieval command pass; static, name-based, limits in the docstring; 14 mutations caught" \
+  check R501 "no credential value in install output (D-NO-SECRET-OUTPUT): no install script (up.sh, common, cluster, cloud) echo/printf/console-heredocs a secret-valued variable or a secret-reading command substitution, runs an uncaptured secret emitter, traces with set -x, or runs kubeadm init without a sed redaction of token and certificate key; messages that name a Secret or print the retrieval command pass; static, name-based, the real kubeadm init sed pipeline is run over a fake transcript (no secret survives, other lines identical, stderr merged, exit status kept), psql fed SQL needs VERBOSITY=terse, limits in the docstring; 23 mutations caught" \
     python3 scripts/test/lib/check-install-output-secrets.py --mutation-verify
 }
 

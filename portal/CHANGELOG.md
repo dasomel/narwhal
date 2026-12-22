@@ -9,6 +9,10 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+### Fixed
+
+- **Catalog rollback control (#1116):** two faults. The control was never rendered, because `service-detail.tsx` passed no `history` to `ServiceActions`; it now passes the same list the Deploy History card shows. The request also used the wrong field name: the UI posted `{ historyId }` while `POST /api/catalog/[name]/rollback` requires `{ id }`. The UI now builds it with `rollbackRequest()`; the API contract is unchanged. Entries of multi-source apps, which carry `revisions` instead of `revision`, are labelled with those. Argo CD refuses to roll back an app with automated sync; the route reports that as rejected (HTTP 400). Found by reading source, not exercised on a running portal.
+
 ## [1.2.1] - 2026-12-21
 
 Patch release: portal dependency bumps only; no source change.

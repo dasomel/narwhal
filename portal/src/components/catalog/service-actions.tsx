@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query"
 import { useSession } from "next-auth/react"
 import { useT } from "@/lib/i18n-client"
 import { RollbackOutcomeError, rollbackErrorMessage } from "./rollback-outcome"
+import { rollbackRequest } from "./rollback-request"
 import { Badge } from "@/components/ui/badge"
 import {
   AlertDialog,
@@ -18,13 +19,19 @@ import {
 
 interface HistoryEntry {
   id: number
-  revision: string
+  revision?: string
+  revisions?: string[]
   deployedAt: string
 }
 
 interface ServiceActionsProps {
   name: string
   history?: HistoryEntry[]
+}
+
+// Multi-source apps record `revisions` and omit `revision`.
+function revisionLabel(entry: HistoryEntry): string {
+  return entry.revision ?? entry.revisions?.join(", ") ?? "-"
 }
 
 export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
@@ -50,18 +57,16 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
   })
 
   const rollbackMutation = useMutation({
-    mutationFn: (historyId: number) =>
-      fetch(`/api/catalog/${encodeURIComponent(name)}/rollback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ historyId }),
-      }).then(async (r) => {
+    mutationFn: (historyId: number) => {
+      const { url, init } = rollbackRequest(name, historyId)
+      return fetch(url, init).then(async (r) => {
         if (!r.ok) {
           const msg = await rollbackErrorMessage(r)
           throw msg ? new RollbackOutcomeError(msg) : new Error(r.statusText)
         }
         return r.json()
-      }),
+      })
+    },
     onSuccess: () => setFeedback({ ok: true, msg: t("svcAction.rollbackOk") }),
     // #47: only server-classified unknown/rejected text is shown; everything else stays generic.
     onError: (err) =>
@@ -119,7 +124,7 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
               <option value="">{t("svcAction.selectRevision")}</option>
               {history.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {h.revision} — {new Date(h.deployedAt).toLocaleDateString()}
+                  {revisionLabel(h)} — {new Date(h.deployedAt).toLocaleDateString()}
                 </option>
               ))}
             </select>
@@ -163,7 +168,7 @@ export function ServiceActions({ name, history = [] }: ServiceActionsProps) {
             <AlertDialogTitle>{t("svcAction.rollback")}</AlertDialogTitle>
             <AlertDialogDescription>
               {rollbackEntry
-                ? t("svcAction.confirmRollback", { name, revision: rollbackEntry.revision })
+                ? t("svcAction.confirmRollback", { name, revision: revisionLabel(rollbackEntry) })
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>

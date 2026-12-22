@@ -253,6 +253,48 @@ s3_identity_spec() {
   esac
 }
 
+# db_login_ok <role> <database> <password>: D-1129-DB-LOGIN (#1129). Password login to narwhal-db over TCP
+# (the -rw Service, so pg_hba asks for SCRAM; the pod's local socket would accept anything). The password goes
+# over `kubectl exec -i` stdin into PGPASSWORD: not on any argv, and SCRAM never sends it to the server, so it
+# cannot reach the server log. An empty password is refused. Retries DB_LOGIN_ATTEMPTS times, 6s apart.
+db_login_ok() {
+  local role="$1" db="$2" pw="$3" primary attempt
+  if [ -z "${pw}" ]; then
+    echo "db_login_ok: empty password for role ${role}" >&2
+    return 1
+  fi
+  primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary \
+    -o jsonpath='{.items[0].metadata.name}') || return 1
+  for attempt in $(seq 1 "${DB_LOGIN_ATTEMPTS:-10}"); do
+    if printf '%s\n' "${pw}" | kubectl exec -i -n database "${primary}" -c postgres -- \
+        sh -c 'IFS= read -r PGPASSWORD && export PGPASSWORD && exec psql -w -h narwhal-db-rw.database.svc.cluster.local -U "$1" -d "$2" -c "SELECT 1"' \
+        sh "${role}" "${db}" >/dev/null 2>&1; then
+      return 0
+    fi
+    echo "  DB login as ${role} failed (attempt ${attempt}/${DB_LOGIN_ATTEMPTS:-10})" >&2
+    [ "${attempt}" -lt "${DB_LOGIN_ATTEMPTS:-10}" ] && sleep 6
+  done
+  return 1
+}
+
+# pods_env_is <ns> <selector> <container> <VAR> <value>: D-1129-RUNNING-VALUE (#1129). 0 only when at least one
+# Running, non-terminating pod matches and each of them holds <value> in its environment variable <VAR>. An env
+# var from a Secret is fixed at container start, so this is what tells a restarted app from a stale one, also
+# after a run that stopped between the Secret update and the restart. The value goes over stdin and is compared
+# by the shell builtin. Anything that cannot be read counts as stale.
+pods_env_is() {
+  local ns="$1" selector="$2" container="$3" var="$4" value="$5" pods pod
+  [ -n "${value}" ] || return 1
+  pods=$(kubectl get pod -n "${ns}" -l "${selector}" --field-selector=status.phase=Running \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}') || return 1
+  pods=$(printf '%s\n' "${pods}" | awk 'NF == 1 { print $1 }')
+  [ -n "${pods}" ] || return 1
+  for pod in ${pods}; do
+    printf '%s\n' "${value}" | kubectl exec -i -n "${ns}" "${pod}" -c "${container}" -- \
+      sh -c 'IFS= read -r want && eval "have=\${$1-}" && [ "${have}" = "${want}" ]' sh "${var}" >/dev/null 2>&1 || return 1
+  done
+}
+
 # secret_exists <secret> <ns>: 0 present, 1 absent (kubectl NotFound only). Any other failure
 # aborts the caller (return 2): a present-but-unreadable Secret must never look absent.
 secret_exists() {

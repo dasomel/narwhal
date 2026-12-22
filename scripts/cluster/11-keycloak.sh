@@ -35,10 +35,6 @@ ensure_namespace iam
 #=========================================
 echo "=== Creating keycloak database and user ==="
 
-CNPG_PRIMARY=$(kubectl get pod -n database \
-  -l cnpg.io/cluster=narwhal-db,role=primary \
-  -o jsonpath='{.items[0].metadata.name}')
-
 # D9: Single-source keycloak credential from narwhal-db-credentials (set by 07-cnpg.sh).
 # Root cause of the credential race: 11-keycloak used to generate its OWN password and
 # ALTER USER keycloak to match it — but 07-cnpg's ensure-databases step ALSO ALTERs the
@@ -54,6 +50,17 @@ if [ -z "${KEYCLOAK_DB_PASS}" ]; then
   exit 1
 fi
 
+# D9: Auth gate — verify the password actually authenticates before it reaches keycloak-db-secret.
+# This catches any residual mismatch (e.g. 07-cnpg re-ran and changed the role password again).
+# D-1129-KEYCLOAK (#1129): before the sync, so a password the role rejects never reaches the running Keycloak
+# (the operator restarts it when the Secret changes). The password is no longer on the kubectl argv.
+echo "Verifying DB auth with the password to be synced..."
+if ! db_login_ok keycloak keycloak "${KEYCLOAK_DB_PASS}"; then
+  echo "ERROR: keycloak role cannot authenticate with the password from narwhal-db-credentials; keycloak-db-secret left unchanged. Check 07-cnpg.sh logs." >&2
+  exit 1
+fi
+echo "DB auth verified OK"
+
 # Sync keycloak-db-secret to match the DB role password (idempotent: create or overwrite).
 if ! kubectl get secret keycloak-db-secret -n iam &>/dev/null; then
   # D-1006-SECRET-STDIN (#1006): manifest over stdin (lib.sh secret_create), no value on the kubectl argv.
@@ -68,27 +75,6 @@ else
     2>/dev/null || \
   secret_patch --type json --op add iam keycloak-db-secret "password=${KEYCLOAK_DB_PASS}"
   echo "keycloak-db-secret synced to narwhal-db-credentials/keycloak-password"
-fi
-
-# D9: Auth gate — verify the secret password actually authenticates before deploying Keycloak.
-# This catches any residual mismatch (e.g. 07-cnpg re-ran and changed the role password again).
-echo "Verifying DB auth with synced credentials..."
-AUTH_OK=false
-for _attempt in $(seq 1 10); do
-  if kubectl exec -n database "${CNPG_PRIMARY}" -- \
-      env PGPASSWORD="${KEYCLOAK_DB_PASS}" \
-      psql -U keycloak -h narwhal-db-rw.database.svc.cluster.local -d keycloak \
-      -c "SELECT 1" &>/dev/null; then
-    AUTH_OK=true
-    echo "DB auth verified OK"
-    break
-  fi
-  echo "DB auth not ready yet (attempt ${_attempt}/10), retrying in 6s..."
-  sleep 6
-done
-if [ "${AUTH_OK}" != "true" ]; then
-  echo "ERROR: keycloak role cannot authenticate with the password from narwhal-db-credentials. Check 07-cnpg.sh logs." >&2
-  exit 1
 fi
 
 #=========================================
@@ -429,6 +415,39 @@ if [ "${KEYCLOAK_READY}" = "false" ]; then
   echo "WARN: Keycloak pod did not become ready within timeout."
   echo "  Check: kubectl get pods -n iam"
   echo "  Check: kubectl logs -n iam -l app=keycloak --tail=50"
+fi
+
+#=========================================
+# D-1129-KEYCLOAK (#1129): the running pod must hold the synced DB password. Operator 26.8.3 hashes watched
+# Secrets into the StatefulSet pod template and so rolls the pod itself; wait for that, and delete the pod only
+# if it never happens. A password the pool no longer opens connections with would otherwise surface much later.
+# Unchanged value: passes at once. Cost: up to 5 minutes of polling before the fallback.
+#=========================================
+kc_db_current=false
+for attempt in $(seq 1 30); do
+  if pods_env_is iam app=keycloak keycloak KC_DB_PASSWORD "${KEYCLOAK_DB_PASS}"; then
+    kc_db_current=true
+    break
+  fi
+  echo "Keycloak pod does not hold the current DB password yet, attempt ${attempt}/30..."
+  sleep 10
+done
+if [ "${kc_db_current}" != true ]; then
+  echo "Restarting the Keycloak pod to pick up keycloak-db-secret"
+  kubectl delete pod -n iam -l app=keycloak --wait=true
+  for attempt in $(seq 1 60); do
+    if kubectl wait --for=condition=Ready pod -l app=keycloak -n iam --timeout=10s 2>/dev/null &&
+       pods_env_is iam app=keycloak keycloak KC_DB_PASSWORD "${KEYCLOAK_DB_PASS}"; then
+      kc_db_current=true
+      break
+    fi
+    sleep 10
+  done
+fi
+if [ "${kc_db_current}" != true ]; then
+  echo "ERROR: Keycloak is not running with the password from keycloak-db-secret." >&2
+  echo "  Check: kubectl get pods -n iam; kubectl logs -n iam -l app=keycloak --tail=50" >&2
+  exit 1
 fi
 
 #=========================================

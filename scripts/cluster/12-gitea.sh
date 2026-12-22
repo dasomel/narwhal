@@ -79,6 +79,12 @@ fi
 # DB password — provided by 07-cnpg.sh via narwhal-db-credentials Secret
 GITEA_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
   -o jsonpath='{.data.gitea-password}' | base64 -d)
+# D-1129-GITEA (#1129): the chart init MERGES this value into the PVC app.ini, so never write one the role
+# rejects. An empty or rejected value stops here and leaves the running Gitea as it is.
+if ! db_login_ok gitea gitea "${GITEA_DB_PASS}"; then
+  echo "ERROR: the gitea role does not accept narwhal-db-credentials/gitea-password; Gitea left unchanged. Run 07-cnpg.sh first." >&2
+  exit 1
+fi
 
 # Install Gitea with Keycloak OIDC
 #
@@ -190,6 +196,30 @@ GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea \
   --field-selector=status.phase=Running \
   -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null \
   | awk 'NF == 1 { print $1; exit }' || echo "")
+
+# D-1129-GITEA (#1129): the helm upgrade and rollout wait above only warn when they fail, which would leave the
+# old password in app.ini while this script reported success. A changed value changes the chart's checksum/config
+# annotation, so a successful upgrade restarts the pod by itself; read back what that pod merged.
+gitea_db_current=false
+if [ -n "${GITEA_POD}" ]; then
+  for attempt in 1 2 3 4 5; do
+    if printf '%s\n' "${GITEA_DB_PASS}" | kubectl exec -i -n devtools "${GITEA_POD}" -c gitea -- sh -c '
+        IFS= read -r want || exit 1
+        have=$(sed -n "/^\[database\]/,/^\[[a-z]/s/^PASSWD[[:space:]]*=[[:space:]]*//p" /data/gitea/conf/app.ini)
+        have=${have#\`}; have=${have%\`}
+        [ -n "${have}" ] && [ "${have}" = "${want}" ]' >/dev/null 2>&1; then
+      gitea_db_current=true
+      break
+    fi
+    [ "${attempt}" -lt 5 ] && sleep 6
+  done
+fi
+if [ "${gitea_db_current}" != true ]; then
+  echo "ERROR: the running Gitea does not have the password from narwhal-db-credentials/gitea-password." >&2
+  echo "  Check: helm status gitea -n devtools; kubectl get pods -n devtools -l app.kubernetes.io/name=gitea" >&2
+  exit 1
+fi
+echo "Gitea DB password verified (role login and running app.ini)"
 
 if [ -n "${GITEA_POD}" ]; then
   # Create narwhal organization for group→team mapping

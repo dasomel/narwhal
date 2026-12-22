@@ -3928,6 +3928,10 @@ PYEOF'
   # R502 (D-NO-SECRET-SERVERLOG): the ensure-databases DO block of 07-cnpg.sh carried three passwords as literals, so the PostgreSQL server log (CNPG pod log) got them on a failed or slow block, a deadlock or a backend crash (reproduced on PostgreSQL 18.7, #1122).
   check R502 "no database password in the PostgreSQL server log (D-NO-SECRET-SERVERLOG): the ensure-databases SQL of 07-cnpg.sh, built by running the script lines under bash with fake passwords, holds no password text, binds them base64 encoded and in order, takes every PASSWORD from current_setting, sets log_min_messages = panic as the first statement and never changes it (log_error_verbosity = terse does not affect csvlog), never selects a set_config result raw; its psql has ON_ERROR_STOP=1, no echo option and no redirect, and no psql command line carries a password; stubbed, no PostgreSQL in the suite, postInitSQL and narwhal-db.yaml not covered; 26 mutations caught" \
     python3 scripts/test/lib/check-cnpg-server-log-secrets.py --mutation-verify
+
+  # R505 (D-1129, #1129): 08-5 wrote devtools/harbor-db-credentials only when absent, so a rotated password cut Harbor off its database.
+  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks and lib.sh db_login_ok/pods_env_is, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; 18 mutations caught" \
+    python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 }
 
 #=========================================

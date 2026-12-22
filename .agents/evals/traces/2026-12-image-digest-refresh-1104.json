@@ -6,6 +6,7 @@
   "changeContext": {
     "paths": [
       "scripts/airgap/lib/image-digests.tsv",
+      "docs/common/lessons-log.md",
       ".agents/evals/traces/2026-12-image-digest-refresh-1104.json"
     ]
   },
@@ -13,7 +14,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "One ordinary (crane digest) row moved: docker.io/library/busybox:1.38.0. The frozen alpine/git, CNPG postgresql and kong pins also have rebuilt upstream tags; those are informational and are deliberately not bumped here."
+      "summary": "One ordinary (crane digest) row moved: docker.io/library/busybox:1.38.0. The frozen alpine/git, CNPG postgresql, kong and valkey pins also have rebuilt upstream tags; those are informational and are deliberately not bumped here."
     },
     {
       "id": "e2",
@@ -50,7 +51,7 @@
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete and verified within the stated scope (digest row and trace; no bundle rebuild and no cluster rollout)"
+      "summary": "Complete and verified within the stated scope (digest row, lessons-log row and trace; no bundle rebuild and no cluster rollout)"
     }
   ]
 }

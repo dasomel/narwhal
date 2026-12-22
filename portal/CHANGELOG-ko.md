@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **카탈로그 롤백 컨트롤 (#1116):** 결함이 두 개였다. `service-detail.tsx`가 `ServiceActions`에 `history`를 넘기지 않아 컨트롤이 렌더링된 적이 없었다. 이제 배포 이력 카드와 같은 목록을 넘긴다. 요청 필드 이름도 틀렸다. UI는 `{ historyId }`를 보냈지만 `POST /api/catalog/[name]/rollback`은 `{ id }`를 요구한다. 이제 UI는 `rollbackRequest()`로 요청을 만들며 API 계약은 바꾸지 않았다. `revision` 대신 `revisions`를 갖는 multi-source 앱의 항목은 그 값으로 표시한다. Argo CD는 자동 동기화를 켠 앱의 롤백을 거부하며, 라우트는 이를 거절(HTTP 400)로 알린다. 소스를 읽어 발견했고 실행 중인 포털에서는 확인하지 않았다.
+
 ## [1.2.1] - 2026-12-21
 
 패치 릴리스: 포털 의존성 업데이트만 포함하며 소스 변경은 없다.

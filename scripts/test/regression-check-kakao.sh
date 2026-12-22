@@ -3935,8 +3935,12 @@ PYEOF'
   check R504 "one narwhal-db spec (D-CNPG-ONE-SPEC): the Cluster heredoc of 07-cnpg.sh equals the Cluster in gitops/resources/narwhal-db.yaml field by field, with an empty allow-list and no expansion but POSTGRES_VERSION; static, no live object; 11 mutations caught" \
     python3 scripts/test/lib/check-cnpg-spec-parity.py --mutation-verify
 
+  # R507 (D-CNPG-BARMAN-132, #1136): CNPG 1.32 removes in-tree barmanObjectStore, the only backup of narwhal-db.
+  check R507 "CNPG operator stays below 1.32 while backups are in-tree (D-CNPG-BARMAN-132): the CNPG chart pinned in 07-cnpg.sh and manual-chart-sources.tsv is a reviewed one whose appVersion equals the operator image tag in scripts/airgap/images.txt (missing or non-plain tag fails); from 1.32 no Cluster in gitops/ or a 07-cnpg.sh heredoc may keep backup.barmanObjectStore and every ScheduledBackup needs method: plugin or volumeSnapshot; parsed YAML, static; 23 mutations caught, 5 passing cases" \
+    python3 scripts/test/lib/check-cnpg-barman-132.py --mutation-verify
+
   # R505 (D-1129, #1129): 08-5 wrote devtools/harbor-db-credentials only when absent, so a rotated password cut Harbor off its database.
-  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks, the runbook Harbor block and lib.sh db_login_ok/pods_env_is/harbor_jobservice_sync, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; harbor-jobservice restarted after core; the primary looked up per attempt and exec failures not reported as rejections; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; 28 mutations caught" \
+  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks, the runbook Harbor block and lib.sh db_login_ok/pods_env_is/harbor_jobservice_sync, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; harbor-jobservice restarted after core; the primary looked up per attempt and exec failures not reported as rejections; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; no raw psql or Gitea error text printed; 30 mutations caught" \
     python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 }
 

@@ -147,7 +147,7 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 
 - kubectl의 WebSocket `exec`/`attach`/`port-forward`는 `GET`(verb `get`), SPDY는 `POST`(verb `create`)다. 그래서 2번 규칙은 verb를 제한하지 않고 4번보다 앞에 있어야 한다.
 - 세션 하나는 `ResponseStarted`(업그레이드 시점)와 `ResponseComplete`(종료 시점) 두 줄을 남긴다. 진행 중인 세션은 첫 줄로 보인다.
-- **`requestURI`에 명령 인자(`command=`)가 그대로 기록된다.** Metadata 수준에서 이를 지우는 정책 옵션은 없다. 비밀번호와 토큰을 `exec` 인자로 넘기지 말 것(stdin 또는 mode 600 파일). 남아 있는 사례는 #1142에 있다. stdin/stdout 내용은 기록되지 않는다.
+- **`requestURI`에 명령 인자(`command=`)가 그대로 기록된다.** Metadata 수준에서 이를 지우는 정책 옵션은 없다. 비밀번호와 토큰을 `exec` 인자로 넘기지 말 것(stdin 또는 mode 600 파일). 남아 있는 사례는 #1142에 있고, `apisix-admin-api.md`·`apisix-etcd-recovery.md`·`docs/kakao/service-domains.md`의 `exec ... curl -H "X-API-KEY: ..."` 명령은 실행하면 키가 기록된다. stdin/stdout 내용은 기록되지 않는다.
 - kubelet의 `exec` probe는 apiserver를 거치지 않아 기록되지 않는다.
 - portal 감사 파서는 2048자를 넘는 `requestURI`가 있는 줄을 거부(`rejected`)한다. 긴 명령은 portal 목록에 안 보이므로 Loki에서 확인한다.
 

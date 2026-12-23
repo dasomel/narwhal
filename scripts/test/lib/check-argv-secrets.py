@@ -84,7 +84,8 @@ URL_ALLOW = {KANIKO: ("PUSH_URL=",)}
 
 # (file, form) -> why it is still there. Each must still match, or the entry fails.
 ARGV_ALLOW = {
-    ("scripts/common/lib.sh", "--secret"): "#1142: `gitea admin auth` reads the client secret only from a flag",
+    ("scripts/common/lib.sh", "--secret in the pod"): "#1142/#1147: `gitea admin auth` reads the client secret only from "
+    "a flag; the pod shell gets it on stdin, so it is on no node argv or request URI, only on the Gitea pod's process list",
     ("scripts/common/set-config.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
     ("scripts/cloud/set-config-kakao.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
     ("scripts/cluster/02-join-control-plane.sh", "sh -c $(cat)"): "#1142: kubeadm needs `join --config`",
@@ -289,7 +290,10 @@ def argv_forms(words):
                 out.append(("env NAME=", f"{name}=$... after env/sudo/kubectl exec is on argv"))
         flag = SECRET_FLAG.match(w)
         if flag and expands.search(flag.group(2) if flag.group(2) is not None else following):
-            out.append((flag.group(1), f"{flag.group(1)} holds an expansion"))
+            # The one value read from stdin by the pod's shell (lib.sh) is its own form, so ARGV_ALLOW cannot cover
+            # the same flag written on the node's command line.
+            form = flag.group(1) + (" in the pod" if following == "$POD_OIDC_SECRET" else "")
+            out.append((form, f"{flag.group(1)} holds an expansion"))
         if w == "sshpass":
             for j, a in enumerate(plain[k + 1:], k + 1):
                 if a.startswith("-p") and expands.search(a[2:] or (plain[j + 1] if j + 1 < len(plain) else "")):
@@ -839,6 +843,8 @@ def mutations():
         ("curl behind a variable", HARBOR, "", '\n${CURL} -u "a:${V}" http://x\n', cu),
         ("client secret body lost", CLIENTS, '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; curl_config data-raw ',
          '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; : ', "OIDC configuration body"),
+        ("Gitea client secret back on the node argv", LIB, "    --key gitea\n",
+         '    --key gitea\n    --secret "${secret}"\n', "--secret holds an expansion"),
         ("unseal key back on argv", STORAGE, 'bao_unseal "${UNSEAL_KEY}" || true',
          'kubectl exec openbao-0 -n storage -- \\\n      bao operator unseal -tls-skip-verify "${UNSEAL_KEY}" || true',
          "argument of bao operator unseal"),

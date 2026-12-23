@@ -163,6 +163,7 @@ EXPECTED = {
         ("secret_create", "devtools", "harbor-secrets", ["HARBOR_ADMIN_PASSWORD"], []),
         ("secret_create", "devtools", "harbor-shared-secrets", ["JOBSERVICE_SECRET", "secret", "secretKey"], []),
         ("secret_create", "devtools", "harbor-db-credentials", ["password"], []),
+        ("secret_patch|merge|add", "devtools", "harbor-db-credentials", ["password"], []),
     ],
     "scripts/cluster/11-keycloak.sh": [("secret_create", "iam", "keycloak-db-secret", ["password", "username"], []),
                                        ("secret_patch|json|replace", "iam", "keycloak-db-secret", ["password"], []),

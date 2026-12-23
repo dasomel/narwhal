@@ -54,12 +54,25 @@ HARBOR_DB_PASS=$(kubectl get secret narwhal-db-credentials -n database \
 
 # harbor-db-credentials: cross-namespace copy for harbor chart (devtools ns)
 # Harbor chart external DB existingSecret requires key 'password' in same namespace
+# D-1129-HARBOR (#1129): this copy was written only once, so a rotated password never reached Harbor. It is now
+# synced on every run, after the new value has logged in: a value the role does not accept (07-cnpg.sh not yet
+# run, or a half-done rotation) leaves the working Secret untouched. harbor-core and harbor-jobservice are
+# restarted further down.
+if [ -z "${HARBOR_DB_PASS}" ]; then
+  echo "ERROR: narwhal-db-credentials/harbor-password is empty. Ensure 07-cnpg.sh ran successfully." >&2
+  exit 1
+fi
+if ! db_login_ok harbor harbor "${HARBOR_DB_PASS}"; then
+  echo "ERROR: could not log in to the database as harbor with narwhal-db-credentials/harbor-password (reason above); harbor-db-credentials left unchanged. If the login was rejected, run 07-cnpg.sh first." >&2
+  exit 1
+fi
 if ! kubectl get secret harbor-db-credentials -n devtools &>/dev/null; then
   secret_create devtools harbor-db-credentials \
     password="${HARBOR_DB_PASS}"
   echo "Harbor DB credentials secret created (harbor-db-credentials in devtools)"
 else
-  echo "Harbor DB credentials secret already exists"
+  secret_patch devtools harbor-db-credentials "password=${HARBOR_DB_PASS}"
+  echo "harbor-db-credentials synced to narwhal-db-credentials/harbor-password"
 fi
 
 # D-HARBOR-OIDC-TRUST: Harbor core must trust the Narwhal CA so 11-3 can enable
@@ -134,6 +147,39 @@ for harbor_deploy in harbor-core harbor-nginx harbor-portal; do
     -p='[{"op": "add", "path": "/spec/template/metadata/labels/istio.io~1dataplane-mode", "value": "none"}]' 2>/dev/null || true
 done
 
+# D-1129-HARBOR (#1129): in this chart (1.20.0, metrics off) only harbor-core reads harbor-db-credentials, and only
+# at container start. harbor-jobservice gets the same password from core at its own start (the exporter, which
+# would read the Secret, is off). Helm does not roll for a Secret it does not render, so restart core when a
+# running pod still holds another value, and jobservice after core is verified (harbor_jobservice_sync). Cost: one
+# more rollout when the upgrade above did not already replace the pod. Escape hatch: none needed, a re-run converges.
+kubectl rollout status deployment/harbor-core -n devtools --timeout=300s || true
+if ! pods_env_is devtools app=harbor,component=core core POSTGRESQL_PASSWORD "${HARBOR_DB_PASS}"; then
+  echo "harbor-core does not hold the current DB password; restarting it"
+  kubectl rollout restart deployment/harbor-core -n devtools
+  # Polled: right after a rollout one exec or list can fail although the new pod holds the value.
+  harbor_core_current=false
+  if kubectl rollout status deployment/harbor-core -n devtools --timeout=600s; then
+    for attempt in $(seq 1 10); do
+      if pods_env_is devtools app=harbor,component=core core POSTGRESQL_PASSWORD "${HARBOR_DB_PASS}"; then
+        harbor_core_current=true
+        break
+      fi
+      sleep 5
+    done
+  fi
+  if [ "${harbor_core_current}" != true ]; then
+    echo "ERROR: harbor-core is not running with the password from harbor-db-credentials." >&2
+    echo "  Check: kubectl get pods -n devtools -l component=core; kubectl logs -n devtools deploy/harbor-core --tail=50" >&2
+    exit 1
+  fi
+fi
+echo "Harbor DB password verified (role login and running harbor-core)"
+if ! harbor_jobservice_sync; then
+  echo "ERROR: harbor-jobservice did not restart with the current database password." >&2
+  echo "  Check: kubectl get pods -n devtools -l component=jobservice; kubectl logs -n devtools deploy/harbor-jobservice --tail=50" >&2
+  exit 1
+fi
+
 echo "Harbor installed"
 
 #=========================================
@@ -143,7 +189,9 @@ echo "Configuring Harbor offline security DB project..."
 
 # Wait for Harbor to be ready before API calls
 echo "Waiting for Harbor core pod..."
-kubectl wait --for=condition=Ready pod -l app=harbor,component=core -n devtools --timeout=300s || true
+# rollout status, not `kubectl wait pod -l`: after a rollout the old pod can still be terminating, and waiting on
+# it for Ready runs the whole 300s (measured while rotating, #1129).
+kubectl rollout status deployment/harbor-core -n devtools --timeout=300s || true
 
 # Wait for Harbor API to respond via internal ClusterIP
 # (harbor.local.narwhal.internal DNS is not yet available — dnsmasq runs at step 10)

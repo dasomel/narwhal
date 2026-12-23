@@ -135,6 +135,21 @@ UNPARSED_WILDCARD = re.compile(
     r"resources:\s*\[[^\]]*[\"']\*[\"']|resources:\s*(?:\n\s*-[^\n]*)*?\n\s*-\s*[\"']?\*[\"']?\s*(?:\n|$)")
 
 
+def strip_audit_policy(text):
+    # D-AUDIT-STREAM (#1147): an audit Policy heredoc names nodes/proxy but grants nothing. Only a heredoc that
+    # parses as exactly one audit.k8s.io Policy is removed; everything else stays in the fail-closed scan.
+    def drop(match):
+        try:
+            doc = yaml.safe_load(match.group(2))
+        except yaml.YAMLError:
+            return match.group(0)
+        audit = (isinstance(doc, dict) and str(doc.get("apiVersion", "")).startswith("audit.k8s.io/")
+                 and doc.get("kind") == "Policy")
+        return "" if audit else match.group(0)
+
+    return re.sub(r"<<'(\w+)'[^\n]*\n(.*?)\n\1$", drop, text, flags=re.S | re.M)
+
+
 def rbac_errors(files):
     errors = []
     found = set()
@@ -145,6 +160,7 @@ def rbac_errors(files):
             continue
         docs = role_docs(text)
         if docs is None:
+            text = strip_audit_policy(text)
             # D-UNPARSED: fail closed when an unparseable file mentions a node subresource or a
             # resources wildcard (apiGroups cannot be told apart there, so any wildcard counts).
             if (re.search(r"(?:nodes|\*)/(\*|" + "|".join(SUBRESOURCES) + r")\b", text)
@@ -228,6 +244,11 @@ def mutation_verify(files):
                   broken.format(res='["*"]')}, "unparseable RBAC file"))
     cases.append(("unparseable file with block wildcard", {**files, "scripts/cluster/evil.sh":
                   broken.replace("resources: {res}", "resources:\n      - pods\n      - '*'")}, "unparseable RBAC file"))
+    policy = "cat <<'AUDEOF' >p\napiVersion: audit.k8s.io/v1\nkind: {kind}\nrules:\n  - resources: [\"nodes/proxy\"]\nAUDEOF\n"
+    cases.append(("non-Policy heredoc with nodes/proxy", {**files, "scripts/cluster/evil.sh":
+                  "key: [unclosed\n" + policy.format(kind="ClusterRole")}, "unparseable RBAC file"))
+    cases.append(("grant outside an audit policy heredoc", {**files, "scripts/cluster/evil.sh":
+                  policy.format(kind="Policy") + broken.format(res='["nodes/proxy"]')}, "unparseable RBAC file"))
     for cmd, label in (("kubectl create clusterrole evil --verb=get --resource=nodes/proxy", "kubectl create clusterrole nodes/proxy"),
                        ("kubectl create role evil --verb=get --resource=pods,nodes/log", "kubectl create role nodes/log"),
                        ("kubectl create clusterrole evil --verb=get --resource='*'", "kubectl create clusterrole *"),

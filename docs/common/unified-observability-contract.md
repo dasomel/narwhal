@@ -133,6 +133,80 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 
 **ASSUMPTION:** `service.namespace` 및 `deployment.environment.name`은 OpenTelemetry resource attribute 이름을 적용할 수 있는 애플리케이션 계측 체계가 존재한다는 가정이다. 현재 repo에서 이를 채우는 공통 SDK/bootstrap을 확인하지 못했다. **ASSUMPTION:** namespace는 개발 tenant 귀속 최소 경계로 제안하지만, 현재 observability backend가 tenant 격리/namespace별 billing을 제공한다는 뜻은 아니다.
 
+## 감사 정책과 기존 클러스터 적용
+
+정책의 원본은 `scripts/cluster/02-init-cluster.sh`와 `scripts/cluster/02-join-control-plane.sh`의 `audit-policy.yaml` heredoc이다(두 사본은 동일해야 한다, R509). 첫 번째로 일치하는 규칙이 적용된다.
+
+| 순서 | 대상 | 수준 |
+|---|---|---|
+| 1 | health, `/version`, `/metrics`, `/openapi*` URL | None |
+| 2 | `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy`, `services/proxy`, `nodes/proxy` (모든 verb, `D-AUDIT-STREAM`, #1147) | Metadata |
+| 3 | `secrets`, `configmaps`, `serviceaccounts`, RBAC 리소스 | Metadata |
+| 4 | 그 밖의 `get`/`list`/`watch` (`pods/log` 포함) | None |
+| 5 | 나머지 전부 | Metadata |
+
+- kubectl의 WebSocket `exec`/`attach`/`port-forward`는 `GET`(verb `get`), SPDY는 `POST`(verb `create`)다. 그래서 2번 규칙은 verb를 제한하지 않고 4번보다 앞에 있어야 한다.
+- 세션 하나는 `ResponseStarted`(업그레이드 시점)와 `ResponseComplete`(종료 시점) 두 줄을 남긴다. 진행 중인 세션은 첫 줄로 보인다.
+- **`requestURI`에 명령 인자(`command=`)가 그대로 기록된다.** Metadata 수준에서 이를 지우는 정책 옵션은 없다. 비밀번호와 토큰을 `exec` 인자로 넘기지 말 것(stdin 또는 mode 600 파일). 남아 있는 사례는 #1142에 있다. stdin/stdout 내용은 기록되지 않는다.
+- kubelet의 `exec` probe는 apiserver를 거치지 않아 기록되지 않는다.
+- portal 감사 파서는 2048자를 넘는 `requestURI`가 있는 줄을 거부(`rejected`)한다. 긴 명령은 portal 목록에 안 보이므로 Loki에서 확인한다.
+
+### 기존 클러스터에 적용
+
+새 설치와 새로 join하는 노드에는 자동 적용된다. 기존 control-plane 노드는 아래를 **한 번에 한 노드씩, 사람이 지켜보며** 실행한다. apiserver는 정책 파일을 시작할 때만 읽으므로 static Pod를 다시 만들어야 한다. control-plane이 1대면 재시작 동안 API가 끊긴다. 자동 롤아웃 스크립트는 일부러 두지 않았다. 이 절차는 라이브 클러스터에서 아직 검증하지 않았다.
+
+```bash
+# 운영 호스트, 저장소 루트
+NEW=$(mktemp)
+sed -n "/<<'AUDEOF'/,/^AUDEOF$/p" scripts/cluster/02-init-cluster.sh | sed '1d;$d' > "$NEW"
+scp "$NEW" <user>@<노드IP>:audit-policy.new
+ssh <user>@<노드IP>
+```
+
+```bash
+# 노드에서. 1) 사전 확인과 백업. 어느 하나라도 실패하면 중단한다.
+sudo -i
+umask 077
+NODE=<k8s 노드명>; IP=<노드IP>; NEW=/home/<user>/audit-policy.new
+M=/etc/kubernetes/manifests/kube-apiserver.yaml
+P=/etc/kubernetes/audit/audit-policy.yaml
+K="kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443"
+B=/var/lib/narwhal/audit-policy/$(date -u +%Y%m%dT%H%M%SZ)
+T=/etc/kubernetes/.narwhal-tmp   # manifests 밖, 같은 파일시스템
+yq -e '.kind == "Policy"' "$NEW" && grep -F -- "--audit-policy-file=$P" "$M" && $K get --raw /readyz
+diff "$P" "$NEW"                 # 2번 규칙 추가 외의 차이가 있으면 중단
+install -d -m 700 "$B" "$T" && cp -p "$P" "$M" "$B/" && echo "backup: $B"
+
+# 2) 적용: 정책 교체 후 annotation으로 static Pod 재생성
+cp "$NEW" "$P"
+H=$(sha256sum "$P" | cut -c1-64)
+H="$H" yq '.metadata.annotations."narwhal.io/audit-policy-sha256" = strenv(H)' "$M" > "$T/kube-apiserver.yaml" \
+  && [ -s "$T/kube-apiserver.yaml" ] && mv "$T/kube-apiserver.yaml" "$M"
+
+# 3) 확인: 새 Pod(annotation 일치) + Ready, 그리고 exec 이벤트
+for i in $(seq 60); do
+  [ "$($K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.metadata.annotations.narwhal\.io/audit-policy-sha256}' 2>/dev/null)" = "$H" ] \
+    && $K get --raw /readyz >/dev/null 2>&1 && break
+  sleep 5
+done
+$K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.metadata.annotations}{"\n"}'
+$K -n kube-system wait --for=condition=Ready "pod/kube-apiserver-$NODE" --timeout=120s
+$K -n kube-system exec "etcd-$NODE" -- etcdctl version
+grep '"subresource":"exec"' /var/log/kubernetes/audit/audit.log | tail -n 2   # verb get, 두 stage
+rm -f "$NEW"
+```
+
+annotation이 `$H`이고 Ready이며 `exec` 줄이 보여야 다음 노드로 간다.
+
+**롤백** (API 없이 노드에서 실행. 5분 안에 Ready가 안 되거나 위 확인이 실패하면):
+
+```bash
+cp -p "$B/audit-policy.yaml" "$P"
+install -m 600 "$B/kube-apiserver.yaml" "$T/kube-apiserver.yaml" && mv "$T/kube-apiserver.yaml" "$M"
+$K get --raw /readyz    # ok가 될 때까지 반복
+# 계속 안 뜨면: tail /var/log/pods/kube-system_kube-apiserver-*/kube-apiserver/*.log
+```
+
 ## 감사 로그 경보 대응
 
 `prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 두 개의 대응 절차다(`D-357-AUDIT-ALERTS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.

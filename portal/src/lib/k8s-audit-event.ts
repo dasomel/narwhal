@@ -23,7 +23,9 @@
 //   data. Only an explicit allowlist of fields is copied.
 // - Only own properties are read (a prototype-polluted or inherited field is
 //   not evidence), and a throwing getter becomes `{ ok: false, reason: "unreadable" }`.
-// - A whitespace-only string is as missing as an empty one.
+// - For `stage`, `auditID`, `verb` and `username` (also the impersonated one) a
+//   whitespace-only string is as missing as an empty one; other strings
+//   (requestURI, userAgent, objectRef, groups) keep their whitespace.
 // - Timestamps must be strict RFC3339 (a bare "2026" parses in Date.parse but is not one).
 //
 // Caller contract (the ingest slice, not this module, must enforce these):
@@ -55,7 +57,11 @@ export const K8S_AUDIT_LIMITS = {
   maxLines: 10_000,
 } as const
 
-/** Groups kept first when a group list is over the cap: they grant cluster-admin here. */
+/**
+ * Privileged groups, kept first when a group list is over the cap: `system:masters` and
+ * `kubeadm:cluster-admins` are cluster-admin, `oidc:cluster-admin` is bound to `platform-admin`
+ * (gitops/resources/rbac-policies.yaml).
+ */
 const PRIVILEGED_GROUPS = ["system:masters", "kubeadm:cluster-admins", "oidc:cluster-admin"]
 const groupRank = (g: string) => (PRIVILEGED_GROUPS.includes(g) ? 0 : g.startsWith("system:") ? 1 : 2)
 

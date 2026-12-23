@@ -193,6 +193,24 @@ describe("k8s audit truncation (#1150)", () => {
     expect(parseK8sAuditEvent(base(extra))).toEqual({ ok: false, reason })
   })
 
+  it("accepts a line of exactly the line cap and rejects one character more", () => {
+    const empty = JSON.stringify(base({ pad: "" }))
+    const line = (length: number) => JSON.stringify(base({ pad: "x".repeat(length - empty.length) }))
+    expect(line(L.maxLineLength)).toHaveLength(L.maxLineLength)
+    expect(parseK8sAuditLog(line(L.maxLineLength))).toMatchObject({ records: [{ auditID: "a1" }], rejected: [] })
+    expect(parseK8sAuditLog(line(L.maxLineLength + 1)).rejected).toEqual([{ line: 1, reason: "line too long" }])
+  })
+
+  it.each([1, L.maxGroups])("gives no groupCount for %d groups", (n) => {
+    expect(parsed({ user: { username: "u", groups: Array(n).fill("g") } }).user).not.toHaveProperty("groupCount")
+  })
+
+  it("keeps an event without a verb key, marked", () => {
+    const event: Record<string, unknown> = base()
+    delete event.verb
+    expect(parseK8sAuditEvent(event)).toMatchObject({ ok: true, record: { verb: "", omittedFields: ["verb"] } })
+  })
+
   it("keeps the line cap", () => {
     const r = parseK8sAuditLog(JSON.stringify(base({ requestURI: uriOf(1024 * 1024) })))
     expect(r).toEqual({ records: [], rejected: [{ line: 1, reason: "line too long" }] })

@@ -115,6 +115,7 @@ GITEA_CHART_VERSION="${GITEA_CHART_VERSION:-12.7.0}"
 # local user can read in `ps` and which change a value holding `,` `{` or `\`. jq writes each one as a quoted string.
 GITEA_ADMIN_PASS_JSON=$(printf '%s' "${GITEA_ADMIN_PASS}" | jq -Rs .)
 GITEA_DB_PASS_JSON=$(printf '%s' "${GITEA_DB_PASS}" | jq -Rs .)
+# Only secrets belong in this printf: the bootstrap drift check (R376) does not compare values read from stdin.
 printf '{"gitea":{"admin":{"password":%s},"config":{"database":{"PASSWD":%s}}}}\n' \
   "${GITEA_ADMIN_PASS_JSON}" "${GITEA_DB_PASS_JSON}" |
 helm upgrade --install gitea "$(chart gitea)" \

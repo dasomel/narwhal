@@ -124,7 +124,8 @@ kc_exec_pw() {
 # a password or token reaches curl on stdin and never on its argv (host `ps`). Options used here: user (for -u),
 # header (for -H) and data-raw (for -d, without its @file reading). Inside quotes curl reads \\ \" \n \r as the
 # character itself, so those four are escaped and every other byte stays as it is. Builtins only. A retried curl
-# needs its own curl_config pipe on every attempt. Cost: stdin of that curl is taken.
+# needs its own curl_config pipe on every attempt. Cost: stdin of that curl is taken, and a test stub of curl must drain
+# stdin, or the writer can get SIGPIPE and fail the pipeline under pipefail.
 curl_config() {
   local v="$2"
   v=${v//\\/\\\\}

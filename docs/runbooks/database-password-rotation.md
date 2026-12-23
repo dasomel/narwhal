@@ -197,26 +197,27 @@ from the live cluster; this block runs the script only if they agree with it:
 ```bash
 gitea_ini() { kubectl get secret gitea-inline-config -n devtools -o "jsonpath={.data.$1}" | base64 -d | sed -n "s/^$2=//p"; }
 root_url=$(gitea_ini server ROOT_URL)
-export DOMAIN=${root_url#https://gitea.}; DOMAIN=${DOMAIN%/}
-export POD_NETWORK_CIDR=$(gitea_ini security REVERSE_PROXY_TRUSTED_PROXIES)
+domain=${root_url#https://gitea.}; domain=${domain%/}
+cidr=$(gitea_ini security REVERSE_PROXY_TRUSTED_PROXIES)
 sso_url=$(kubectl get keycloak -n iam -o jsonpath='{.items[0].spec.hostname.hostname}')
 image=$(kubectl get deployment gitea -n devtools -o jsonpath='{.spec.template.spec.containers[0].image}')
-tag=${image##*:}; export GITEA_VERSION="v${tag%-rootless}"
-export GITEA_CHART_VERSION=$(helm list -n devtools -f '^gitea$' -o yaml | sed -n 's/^ *chart: gitea-//p')
-echo "DOMAIN=${DOMAIN} POD_NETWORK_CIDR=${POD_NETWORK_CIDR} ${GITEA_VERSION} chart ${GITEA_CHART_VERSION}"
+tag=${image##*:}; version="v${tag%-rootless}"
+chart_version=$(helm list -n devtools -f '^gitea$' -o yaml | sed -n 's/^ *chart: gitea-//p')
+echo "DOMAIN=${domain} POD_NETWORK_CIDR=${cidr} ${version} chart ${chart_version}"
 script=/home/vagrant/scripts/cluster/12-gitea.sh
-if [ -z "${new:-}" ]; then
-  echo "STOP: new is not set in this shell (after a STOP, or a lost session: section 7); nothing changed"
-elif [ -n "${POD_NETWORK_CIDR}" ] && [ "${sso_url}" = "https://keycloak.${DOMAIN}" ] &&
-   grep -qF "GITEA_VERSION:-${GITEA_VERSION}}" "${script}" &&
-   grep -qF "GITEA_CHART_VERSION:-${GITEA_CHART_VERSION}}" "${script}"; then
-  bash "${script}"
+if [ -z "${new:-}" ] || [ "${APP:-}" != gitea ]; then
+  echo "STOP: this shell has no Gitea rotation (new unset, or APP is not gitea: section 7); nothing changed"
+elif [ -n "${cidr}" ] && [ "${sso_url}" = "https://keycloak.${domain}" ] &&
+   grep -qF "GITEA_VERSION:-${version}}" "${script}" &&
+   grep -qF "GITEA_CHART_VERSION:-${chart_version}}" "${script}"; then
+  DOMAIN="${domain}" POD_NETWORK_CIDR="${cidr}" GITEA_VERSION="${version}" GITEA_CHART_VERSION="${chart_version}" \
+    bash "${script}"
 else
   echo "STOP: the live cluster and this checkout disagree (Keycloak: ${sso_url}, Gitea: ${root_url}); nothing changed"
 fi
 ```
 
-The first `STOP` means this shell has no rotation in progress: find your state in section 7. On the other `STOP`, do
+The first `STOP` means this shell has no Gitea rotation in progress: find your state in section 7. On the other `STOP`, do
 not run the script: update the checkout to the version the cluster runs (running another Gitea
 version migrates its database one way), or find out why the two URLs differ. Afterwards open a repository in the UI
 and check that Argo CD applications are still `Synced`.

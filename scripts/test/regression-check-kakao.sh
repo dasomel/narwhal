@@ -1015,34 +1015,34 @@ kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=gitea -n devtoo
   # `cd` into a directory that was never created. Discriminator: the `if ! git clone
   # ...; then ... exit 1; fi` gate, not a bare `|| true`.
   check R108 "gitops repo clone failure exits 1 (Narwhal#159, 2026-09-06)" \
-    bash -c "grep -A6 -F 'if ! git clone \"http://localhost:3000/\${GITEA_ADMIN_USER}/\${REPO_NAME}.git\"; then' scripts/cluster/14-gitops-bootstrap.sh | grep -q 'exit 1'"
+    bash -c "grep -A6 -F 'if ! gitea_git clone \"http://localhost:3000/\${GITEA_ADMIN_USER}/\${REPO_NAME}.git\"; then' scripts/cluster/14-gitops-bootstrap.sh | grep -q 'exit 1'"
 
   local clone_drift_tmp
   clone_drift_tmp="$(mktemp -d)"
   cp scripts/cluster/14-gitops-bootstrap.sh "${clone_drift_tmp}/14-gitops-bootstrap.sh"
-  sed -i.bak '/^if ! git clone "http:\/\/localhost:3000\/\${GITEA_ADMIN_USER}\/\${REPO_NAME}\.git"; then$/,/^fi$/c\
-git clone "http://localhost:3000/${GITEA_ADMIN_USER}/${REPO_NAME}.git" || true' \
+  sed -i.bak '/^if ! gitea_git clone "http:\/\/localhost:3000\/\${GITEA_ADMIN_USER}\/\${REPO_NAME}\.git"; then$/,/^fi$/c\
+gitea_git clone "http://localhost:3000/${GITEA_ADMIN_USER}/${REPO_NAME}.git" || true' \
     "${clone_drift_tmp}/14-gitops-bootstrap.sh"
   rm -f "${clone_drift_tmp}/14-gitops-bootstrap.sh.bak"
   check_not R108b "clone gate check catches a swallowed \`|| true\` regression (Narwhal#159, 2026-09-06)" \
-    bash -c "grep -A6 -F 'if ! git clone \"http://localhost:3000/\${GITEA_ADMIN_USER}/\${REPO_NAME}.git\"; then' '${clone_drift_tmp}/14-gitops-bootstrap.sh' | grep -q 'exit 1'"
+    bash -c "grep -A6 -F 'if ! gitea_git clone \"http://localhost:3000/\${GITEA_ADMIN_USER}/\${REPO_NAME}.git\"; then' '${clone_drift_tmp}/14-gitops-bootstrap.sh' | grep -q 'exit 1'"
   rm -rf "${clone_drift_tmp}"
 
   # 4) Push failure: a failed `git push origin main` must exit 1, not silently leave
   # GITOPS_COMMIT pointing at a commit that never reached the server. Discriminator: the
   # `if ! git push origin main; then ... exit 1; fi` gate, not a bare `|| true`.
   check R109 "gitops repo push failure exits 1 (Narwhal#159, 2026-09-06)" \
-    bash -c "grep -A6 -F 'if ! git push origin main; then' scripts/cluster/14-gitops-bootstrap.sh | grep -q 'exit 1'"
+    bash -c "grep -A6 -F 'if ! gitea_git push origin main; then' scripts/cluster/14-gitops-bootstrap.sh | grep -q 'exit 1'"
 
   local push_drift_tmp
   push_drift_tmp="$(mktemp -d)"
   cp scripts/cluster/14-gitops-bootstrap.sh "${push_drift_tmp}/14-gitops-bootstrap.sh"
-  sed -i.bak '/^if ! git push origin main; then$/,/^fi$/c\
-git push origin main || true' \
+  sed -i.bak '/^if ! gitea_git push origin main; then$/,/^fi$/c\
+gitea_git push origin main || true' \
     "${push_drift_tmp}/14-gitops-bootstrap.sh"
   rm -f "${push_drift_tmp}/14-gitops-bootstrap.sh.bak"
   check_not R109b "push gate check catches a swallowed \`|| true\` regression (Narwhal#159, 2026-09-06)" \
-    bash -c "grep -A6 -F 'if ! git push origin main; then' '${push_drift_tmp}/14-gitops-bootstrap.sh' | grep -q 'exit 1'"
+    bash -c "grep -A6 -F 'if ! gitea_git push origin main; then' '${push_drift_tmp}/14-gitops-bootstrap.sh' | grep -q 'exit 1'"
   rm -rf "${push_drift_tmp}"
 
   # 5) Missing chart tree: the PRE-COMMIT loop over charts/narwhal-apps/Chart.yaml,
@@ -3939,11 +3939,11 @@ PYEOF'
     python3 scripts/test/lib/check-cnpg-barman-132.py --mutation-verify
 
   # R505 (D-1129, #1129): 08-5 wrote devtools/harbor-db-credentials only when absent, so a rotated password cut Harbor off its database.
-  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks, the runbook Harbor block and lib.sh db_login_ok/pods_env_is/harbor_jobservice_sync, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; harbor-jobservice restarted after core; the primary looked up per attempt and exec failures not reported as rejections; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; no raw psql or Gitea error text printed; after a STOP in the runbook's save or rollback block a following paste changes nothing; runbook section 4 step 3 and the Gitea block refuse an empty or unset new password; 37 mutations caught" \
+  check R505 "database password rotation (#1129): the real 08-5/11-keycloak/12-gitea blocks, the runbook Harbor block and lib.sh db_login_ok/pods_env_is/harbor_jobservice_sync, run against a stateful kubectl stub: changed, unchanged, stopped half way, empty, rejected login and a restart that does not take; harbor-jobservice restarted after core; the primary looked up per attempt and exec failures not reported as rejections; the new value is verified in the running app, failures are loud and leave the app Secret alone, no password on any argv and no env PGPASSWORD= in scripts; no raw psql or Gitea error text printed; after a STOP in the runbook's save or rollback block a following paste changes nothing; runbook section 4 step 3 and the Gitea block refuse an empty or unset new password (the Gitea block also another APP) and export nothing; 38 mutations caught" \
     python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 
   # R508 (D-1137, #1137): install scripts put passwords on helm, curl and git command lines, readable with `ps`.
-  check R508 "no password or token on a helm, curl or git command line (#1137): no unlisted expansion in a helm --set of any install script or portal script (arrays and continuations included), no curl -u, auth header or secret body on argv, no credential in a URL; the real blocks of 08-5, 11-3, 12, 13-2 and 14 run with stubs and a real curl against a local server: secrets on no argv, hard values (quotes, backslash, braces, leading dash, digits, newline) arrive unchanged, a retried upload sends them again; 23 mutations caught" \
+  check R508 "no password or token on a helm, curl or git command line (#1137): no unlisted expansion in a helm --set of any install script or portal script (arrays and continuations included), no curl -u, auth header or secret body on argv, no credential in a URL; the real blocks of 08-5, 11-3, 12, 13-2 and 14 run with stubs and a real curl against a local server: secrets on no argv, hard values (quotes, backslash, braces, leading dash, digits, newline) arrive unchanged, a retried upload sends them again, the git header only on clone and push; 35 mutations caught" \
     python3 scripts/test/lib/check-argv-secrets.py --mutation-verify
 }
 

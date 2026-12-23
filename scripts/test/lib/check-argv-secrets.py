@@ -5,16 +5,25 @@ Its own check rather than part of R478, which is about kubectl argv and is alrea
 
 Static, over scripts/**/*.sh (not scripts/test/) and portal/scripts/*.sh, on a small shell lexer (continuations,
 multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies skipped):
-  - helm: a `--set*` word holding a `$` expansion must be in SET_ALLOW, whatever its key or variable is called;
-  - curl (wrappers named *_curl, gitea_http, harbor_api too): no -u/--user at all; no auth header with an expansion;
-    no body with a password/secret/token field and an expansion; no body that is only a variable unless in DATA_ALLOW.
-    Flags held in an array or a string variable that the curl command expands are read as its own words;
-  - any command: no URL with an expansion in its user-info part;
+  - helm: a `--set*` word holding `$` or a backtick must be in SET_ALLOW, whatever its key or variable is called;
+    also inside an array or a string variable that holds `--set`;
+  - curl (wrappers named *_curl, gitea_http, harbor_api, and `$CURL`-like command words): no -u/--user at all; no
+    --oauth2-bearer or auth/key/token header with an expansion; no header, and no body unless in DATA_ALLOW, that is only
+    a variable or a command substitution; no body with a password/secret/token field and an expansion. Flags held in
+    an array or a string variable that the curl command expands are read as its own words;
+  - git: no http.extraHeader with an expansion on its argv;
+  - any command: no URL with an expansion in its user-info part or in a token/password query parameter;
+  - a quoted command handed to `sh -c` or to ssh and its wrappers is read as a command of its own;
   - no xtrace in a script that feeds a secret over stdin.
 Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
 stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
 on stdin, and the server shows what arrived. --mutation-verify breaks the sources and expects each one to be caught
 for its stated reason. No cluster needed; needs curl and jq.
+
+Limits, not seen by the static part: a command built in a variable and run by `eval`; a secret in a header or field
+whose name says nothing (`X-Foo: $P`, `?k=$P`, a body field `pin`); `--cookie`, `--pass`, `--proxy-*` values; curl
+under another name (`$HTTP_CLIENT`); wrappers not named above; other clients (wget, python, skopeo); flags built by
+a function or read from a file; scripts inside YAML and anything outside the two directory trees scanned.
 """
 import base64
 import json
@@ -60,10 +69,18 @@ DATA_ALLOW = {
 URL_ALLOW = {KANIKO: ("PUSH_URL=",)}
 
 CURL_NAME = re.compile(r"^(?:\S*/)?(?:curl|\w+_curl|gitea_http|harbor_api)$")
+CURL_VAR = re.compile(r"^\$\{?\w*curl\w*(?:\[[@*]\])?(?::?-[^}]*)?\}?$", re.I)
+SSH_NAME = re.compile(r"^(?:ssh|ssh_\w+|\w+_ssh|master_exec|remote)$")
+KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "sudo", "env", "exec", "command"}
+ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
+BEARER_FLAG = re.compile(r"^--oauth2-bearer(?:=|$)")
+QUERY_SECRET = re.compile(r"[?&][\w.-]*(?:token|passw|passwd|secret|api_?key|auth)[\w.-]*=[^&\s\"']*[$`]", re.I)
+GIT_HEADER = re.compile(r"extraheader(?:=|$)", re.I)
+ONLY_SUB = re.compile(r"^(?:\$\(.*\)|`.*`)$", re.S)
 USER_FLAG = re.compile(r"^(?:--user|--proxy-user)(?:=|$)|^-[sSfkLvIigqNO#]*[uU]")
 HEADER_FLAG = re.compile(r"^(?:--header(?:=|$)|--proxy-header(?:=|$)|-[sSfkLvIigqNO#]*H)")
 DATA_FLAG = re.compile(r"^(?:--(?:data(?:-raw|-binary|-urlencode|-ascii)?|json|form(?:-string)?)(?:=|$)|-[sSfkLvIigqNO#]*[dF])")
-AUTH_HEADER = re.compile(r"^\s*(?:(?:proxy-)?authorization|cookie|private-token|x-[\w-]*(?:token|key|auth|secret)[\w-]*)\s*:", re.I)
+AUTH_HEADER = re.compile(r"^\s*[\w-]*(?:auth|token|key|secret|passw|cookie)[\w-]*\s*:", re.I)
 SECRET_FIELD = re.compile(r"(?:passw(?:or)?d|passwd|secret|token|credential|api_?key)[\w]*[\\\"']*\s*[:=]", re.I)
 URL_USERINFO = re.compile(r"://[^/\s\"']*\$[^/\s\"']*@")
 ONLY_VAR = re.compile(r"^\$(?:\{[A-Za-z_]\w*(?:\[[@*0-9]+\])?\}|[A-Za-z_]\w*)$")
@@ -97,6 +114,13 @@ def lex(text):
                 if text[i + 1:i + 2] != "\n":
                     word += text[i:i + 2]
                 i += 2
+            elif c == "`":
+                j = i + 1
+                while j < n and text[j] != "`":
+                    j += 2 if text[j] == "\\" else 1
+                out.extend(lex(text[i + 1:j]))
+                word += text[i:j + 1]
+                i = j + 1
             elif c == "'":
                 j = text.find("'", i + 1)
                 j = n if j < 0 else j
@@ -210,23 +234,36 @@ def scan_commands(path, commands, held, seen_set):
     errs = []
     for words in commands:
         shown = " ".join(words)[:90].replace("\n", " ")
+        head = next((k for k, w in enumerate(words) if not (ASSIGNMENT.match(w) or unquote(w) in KEYWORDS)), None)
+        command = unquote(words[head]) if head is not None else ""
         for k, w in enumerate(words):
             plain = unquote(w)
+            following = unquote(words[k + 1]) if k + 1 < len(words) else ""
             if URL_USERINFO.search(plain) and not plain.startswith(URL_ALLOW.get(path, ())):
                 errs.append(f"{path}: URL carries a credential: {shown}")
+            if QUERY_SECRET.search(plain):
+                errs.append(f"{path}: credential in a URL query: {shown}")
             m = re.match(r"^--set(?:-string|-json|-literal)?(?:=(.*))?$", plain, re.S)
             if m:
-                arg = m.group(1) if m.group(1) is not None else unquote(words[k + 1]) if k + 1 < len(words) else ""
-                if "$" in arg:
+                arg = m.group(1) if m.group(1) is not None else following
+                if "$" in arg or "`" in arg:
                     if arg in SET_ALLOW.get(path, ()):
                         seen_set.add((path, arg))
                     else:
                         errs.append(f"{path}: helm --set holds an expansion that is not allowlisted: {arg.split('=')[0]}")
-            if w.startswith("(") or re.match(r"^[A-Za-z_]\w*\+?=\(", w):
+            if command.rsplit("_", 1)[-1] == "git" and k > head and not ASSIGNMENT.match(w):
+                m = GIT_HEADER.search(plain)
+                if m and re.search(r"[$`]", plain[m.end():] or following):
+                    errs.append(f"{path}: git is given the auth header on argv: {shown}")
+            assigned = ASSIGNMENT.match(w)
+            if w.startswith("(") or (assigned and w[assigned.end():].startswith("(")):
                 errs += scan_commands(path, lex(w[w.index("(") + 1:-1]), held, seen_set)
-            if k and unquote(words[k - 1]) == "-c" and " " in w:
+            elif assigned and "--set" in w:
+                errs += scan_commands(path, lex(inner(w[assigned.end():])), held, seen_set)
+            if " " in w and k and (unquote(words[k - 1]) == "-c" or any(SSH_NAME.match(unquote(x)) for x in words[:k])):
                 errs += scan_commands(path, lex(inner(w)), held, seen_set)
-        start = next((k for k, w in enumerate(words) if CURL_NAME.match(unquote(w))), None)
+        start = next((k for k, w in enumerate(words) if CURL_NAME.match(unquote(w))
+                      or (k == head and CURL_VAR.match(unquote(w)))), None)
         if start is None:
             continue
         args = []
@@ -239,17 +276,23 @@ def scan_commands(path, commands, held, seen_set):
             if USER_FLAG.match(plain):
                 errs.append(f"{path}: curl -u/--user puts the credential on argv: {shown}")
                 continue
+            if BEARER_FLAG.match(plain) and re.search(r"[$`]", plain.partition("=")[2] or following):
+                errs.append(f"{path}: curl --oauth2-bearer holds an expansion: {shown}")
             for flag, kind in ((HEADER_FLAG, "header"), (DATA_FLAG, "data")):
                 m = flag.match(plain)
                 if not m:
                     continue
                 attached = plain[m.end():]
                 value = attached if attached else unquote(following)
-                if kind == "header" and AUTH_HEADER.match(value) and "$" in value:
+                indirect = ONLY_VAR.match(value) or ONLY_SUB.match(value)
+                if kind == "header" and AUTH_HEADER.match(value) and re.search(r"[$`]", value):
                     errs.append(f"{path}: curl auth header holds an expansion: {shown}")
-                if kind == "data" and "$" in value and SECRET_FIELD.search(value):
-                    errs.append(f"{path}: curl body with a secret field on argv: {shown}")
-                if kind == "data" and ONLY_VAR.match(value) and value not in DATA_ALLOW.get(path, ()):
+                if kind == "header" and indirect:
+                    errs.append(f"{path}: curl header is a variable or a substitution: {value}")
+                if kind == "data" and re.search(r"[$`]", value) and SECRET_FIELD.search(value):
+                    errs.append(f"{path}: curl body with a secret-looking field on argv (send the body with "
+                                f"`curl_config data-raw`, also when the field is harmless): {shown}")
+                if kind == "data" and indirect and value not in DATA_ALLOW.get(path, ()):
                     errs.append(f"{path}: curl body is a variable that is not allowlisted: {value}")
     return errs
 
@@ -286,7 +329,8 @@ elif tool == "kubectl":
         sys.exit(subprocess.run(cmd, stdin=None if "-i" in argv else subprocess.DEVNULL).returncode)
 elif tool == "git":
     keys = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
-    json.dump({k: os.environ.get(k) for k in keys}, open(d + "/git.env", "w"))
+    with open(d + "/git.env", "a") as f:
+        f.write(json.dumps([argv[0]] + [os.environ.get(k) for k in keys]) + "\n")
     if argv[0] == "clone":
         os.makedirs(argv[-1].rsplit("/", 1)[1][:-4])
 elif tool == "openssl":
@@ -450,11 +494,18 @@ def behaviour(src, handler, server_url, until=None):
           lambda e, r: auths(r, admin, 2))
 
     def git_ok(extra, requests):
-        got = json.loads(extra["git"])
-        want = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
-                "GIT_CONFIG_VALUE_0": "Authorization: " + admin}
-        return [] if got == want else ["git clone did not get the Authorization header in its environment"]
-    check("bootstrap clone", lambda: boot + block(src, BOOT, "# D-1137-GIT-HEADER", 'cd "${REPO_NAME}"\n'), HARD, [HARD], git_ok)
+        calls = [json.loads(line) for line in extra["git"].splitlines()]
+        want = ["1", "http.http://localhost:3000/.extraHeader", "Authorization: " + admin]
+        out = []
+        for verb in ("clone", "push"):
+            if [c[1:] for c in calls if c[0] == verb] != [want]:
+                out.append(f"git {verb} did not get the host-limited Authorization header in its environment")
+        if len(calls) < 4 or any(c[3] is not None for c in calls if c[0] not in ("clone", "push")):
+            out.append("another git command got the Authorization header")
+        return out
+    check("bootstrap clone and push",
+          lambda: boot + block(src, BOOT, "# D-1137-GIT-HEADER", 'cd "${REPO_NAME}"\n')
+          + block(src, BOOT, 'git config user.email "admin@local"', "GITOPS_COMMIT="), HARD, [HARD], git_ok)
 
     def accounts():
         return (boot + 'ARGOCD_GIT_USER=argocd ARGOCD_GIT_PASSWORD="${HARD}"\n'
@@ -549,7 +600,7 @@ def mutations():
         ("curl -u inside the pod", GITEA, 'curl -sf -K - -X POST "http://localhost:3000/api/v1/orgs" \\\n',
          'curl -sf -K - -X POST "http://localhost:3000/api/v1/orgs" \\\n      -u "gitea-admin:${GITEA_ADMIN_PASS}" \\\n', cu),
         ("Bearer header back", PORTAL, "", '\ncurl -s \\\n  -H "Authorization: Bearer ${V}" http://x\n', "auth header"),
-        ("password body back", BOOT, "", '\ncurl -s -d "{\\"password\\":\\"${V}\\"}" http://x\n', "secret field"),
+        ("password body back", BOOT, "", '\ncurl -s -d "{\\"password\\":\\"${V}\\"}" http://x\n', "secret-looking field"),
         ("body from a variable", BOOT, "", '\ncurl -s --data-raw "${BODY}" http://x\n', "body is a variable"),
         ("password in the git URL", BOOT, 'git clone "http://localhost:3000/',
          'git clone "http://${U}:${V}@localhost:3000/', "URL carries a credential"),
@@ -563,7 +614,19 @@ def mutations():
         ("upload retry without its credential", GITEA, UPLOAD_LOOP,
          'exec < <(curl_config user "gitea-admin:${GITEA_ADMIN_PASS}")\n    ' + UPLOAD_LOOP.replace(UPLOAD_CRED, ""),
          "chart upload"),
-        ("git header dropped", BOOT, "export GIT_CONFIG_VALUE_0 ", "export ", "Authorization header in its environment"),
+        ("git header dropped", BOOT, 'GIT_CONFIG_VALUE_0="${GITEA_GIT_HEADER}" ', "", "git clone did not get"),
+        ("push without the header", BOOT, "if ! gitea_git push", "if ! git push", "git push did not get"),
+        ("header for every host", BOOT, '"http.http://localhost:3000/.extraHeader"', "http.extraHeader", "host-limited"),
+        ("git -c header", BOOT, "", '\ngit -c http.extraHeader="Authorization: Basic ${B}" push\n', "git is given"),
+        ("header from a variable", BOOT, "", '\ncurl -s -H "${HDR}" http://x\n', "header is a variable"),
+        ("apikey header", PORTAL, "", '\ncurl -s -H "apikey: ${V}" http://x\n', "auth header"),
+        ("oauth2 bearer", PORTAL, "", '\ncurl -s --oauth2-bearer "${V}" http://x\n', "--oauth2-bearer"),
+        ("token in a URL query", PORTAL, "", '\ncurl -s "http://x/a?access_token=${V}"\n', "URL query"),
+        ("--set in a string variable", GITEA, "", '\nS="--set a.b=${V}"\nhelm upgrade x y $S\n', helm),
+        ("--set from backticks", GITEA, "", "\nhelm upgrade x y --set a.b=`cat f`\n", helm),
+        ("body from a substitution", BOOT, "", '\ncurl -s -d "$(mk_body)" http://x\n', "body is a variable"),
+        ("curl -u over ssh", HARBOR, "", '\nssh_node h "curl -s -u a:${V} http://x"\n', cu),
+        ("curl behind a variable", HARBOR, "", '\n${CURL} -u "a:${V}" http://x\n', cu),
         ("client secret body lost", CLIENTS, '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; curl_config data-raw ',
          '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; : ', "OIDC configuration body"),
     ]

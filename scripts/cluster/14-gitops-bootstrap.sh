@@ -139,12 +139,15 @@ sleep 5
 # (This was already fatal by accident: a failed clone left no directory, so the `cd`
 # below aborted under `set -e`. It aborted with "cd: no such file", which named the
 # wrong thing.)
-# D-1137-GIT-HEADER (#1137): the credential is an http.extraHeader handed to git in its environment, as
-# push-to-gitea.sh does: a password in the remote URL sits on git's argv and in the clone's .git/config. Set until the
-# push below. GIT_TERMINAL_PROMPT=0 makes a rejected header fail instead of asking for a user name.
-GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s:%s' "${GITEA_ADMIN_USER}" "${GITEA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
-export GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_TERMINAL_PROMPT=0
-if ! git clone "http://localhost:3000/${GITEA_ADMIN_USER}/${REPO_NAME}.git"; then
+# D-1137-GIT-HEADER (#1137): the credential is an http.extraHeader in the environment of the clone and the push
+# only (gitea_git), limited to this host: a password in the remote URL sits on git's argv and in the clone's
+# .git/config. GIT_TERMINAL_PROMPT=0 makes a rejected header fail instead of asking for a user name.
+GITEA_GIT_HEADER="Authorization: Basic $(printf '%s:%s' "${GITEA_ADMIN_USER}" "${GITEA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
+gitea_git() {
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.http://localhost:3000/.extraHeader" \
+    GIT_CONFIG_VALUE_0="${GITEA_GIT_HEADER}" GIT_TERMINAL_PROMPT=0 git "$@"
+}
+if ! gitea_git clone "http://localhost:3000/${GITEA_ADMIN_USER}/${REPO_NAME}.git"; then
   echo "ERROR: could not clone ${REPO_NAME}. The repository exists (created above), so" >&2
   echo "       this is the port-forward or Gitea auth, not the repo." >&2
   exit 1
@@ -218,13 +221,12 @@ elif ! git commit -m "Initial GitOps configuration"; then
   exit 1
 fi
 
-if ! git push origin main; then
+if ! gitea_git push origin main; then
   echo "ERROR: could not push to ${REPO_NAME} main." >&2
   echo "       If this says 'protected branch', the branch protection was applied before" >&2
   echo "       the initial push — it must come after; see the ordering note below." >&2
   exit 1
 fi
-unset GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_TERMINAL_PROMPT
 
 GITOPS_COMMIT="$(git rev-parse HEAD)"
 

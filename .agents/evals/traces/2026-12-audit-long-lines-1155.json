@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-long-lines-1155-20261224",
+  "task": "#1155: an over-long apiserver audit line was discarded by Loki. Cut capped values in Alloy before Loki, mark the line, alert on lines Loki still refuses.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-long-lines-1155.json",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "gitops/resources/prometheus-alerts.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed the audit loki.process in the GitOps and bootstrap copies, two PodMonitor settings, one alert, the portal audit parser's reading of the mark, R457/R458 and docs. Retention, lease allowlist and Loki limits are unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "Loki 3.7.11 discards a line over max_line_size 262144 (reason line_too_long, counter labelled retention_hours, no stream label). The apiserver (v1.36.8, v1.38.0 sources) limits headers to 1 MiB and copies Audit-ID without a limit; audit truncation removes only request/response objects. k8s-monitoring 4.6.4 runs Helm tpl over extraConfig."
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "Local Alloy 1.23.0 and Loki 3.7.11 (official arm64 binaries, checksums verified) with the origin/main pipeline: of 18 generated lines 9 arrived, loki_discarded_samples_total line_too_long retention_hours=2160 was 7 and two were dropped by the existing body and lease stages."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "stage.template + stage.output rebuild only lines over 131072 bytes from parsed JSON with capped values and the narwhalTruncated mark; alert AuditLogLineDiscarded with PodMonitor loki."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Local process run of the rendered pipeline, both copies, the portal parser on its output, and the static checks. Not a cluster run.",
+      "evidence": [
+        "runtime: local Alloy 1.23.0 + Loki 3.7.11: (first round) 24 generated lines up to 5.1 MB, 22 arrived as valid JSON, 2 dropped by the existing body and lease stages, no line_too_long discard; lines up to 131072 bytes byte-identical",
+        "runtime: scripts/test/audit-cut-local.py on the final pipeline: 19 cases PASS; every client field at its maximum with the longest annotation keys: 204551 bytes (control characters), 139419 (quotes), 71745 (emoji), below Loki's 262144; 20000 groups with system:masters last kept it, groupCount 20001",
+        "runtime: 300 lines of 90001 groups: Alloy CPU 8.7 s (first version 69.7 s), peak RSS 205 MiB (not re-measured after the second review)",
+        "runtime: 300 lines of 60000 impersonation extras: Alloy CPU 111.6 s before, 13.2 s after; 300 lines of 30000 annotations: 49.8 s before, 9.0 s after",
+        "runtime: a userAgent of invalid bytes only was emptied before, 600-byte cut kept after; the issued-credential-id annotation was dropped before, kept after",
+        "runtime: the portal parser accepted all 17 Loki output lines of the local script and marked the multi-byte cuts, no U+FFFD at a cut",
+        "test: check-audit-log-pipeline.py --mutation-verify rc 0 (91 mutations rejected)",
+        "test: check-audit-retention-alerts.py --mutation-verify rc 0 (46 mutations, 10 promtool cases)",
+        "test: portal vitest audit files, typecheck, lint, harness-rules; make validate; helm template; markdownlint; shellcheck counts equal to origin/main"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not run on a cluster: Argo CD sync, Alloy config reload, the real apiserver log, Prometheus scraping Loki through the NetworkPolicy and mesh, the alert firing, Grafana and portal display. Lines Alloy gives up on after retries are not alerted. The full make test was not run (CI runs it). The portal image with the mark reader is not built or released. Log rotation faster than Alloy reads, and Alloy's own drops, are not alerted."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Static change and local process verification complete; cluster trial pending (e6)."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static and local-process scope (e5)."
+    }
+  ]
+}

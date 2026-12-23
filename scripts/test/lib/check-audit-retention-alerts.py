@@ -11,10 +11,13 @@ Pins, in both the GitOps loki Application and the 08-2-monitoring.sh bootstrap v
   - the global retention_period is 720h (30d) and exactly one retention_stream keeps
     {job="kube-apiserver-audit"} for 2160h (90d), longer than the global period, in both files;
 and the alert path:
+  - D-1155-DISCARD-ALERT: PodMonitor loki (k8s-monitoring extraObjects, identical in GitOps and bootstrap) keeps only
+    loki_discarded_samples_total, and AuditLogLineDiscarded (warning) watches the audit stream's
+    retention_hours (the stream's 90d period, Loki's metric has no stream label);
   - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
     (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
   - the PodMonitor alloy-logs (k8s-monitoring extraObjects) is identical in GitOps and bootstrap, selects
-    the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series;
+    the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series and Alloy's write drops;
   - promtool behaviour cases run when promtool is installed (CI has none, the pins above cover it).
 """
 import copy
@@ -49,9 +52,16 @@ STALL_EXPR = (
     f'sum by (pod) (rate(loki_source_file_read_lines_total{{{SRC}}}[15m])) == 0 '
     f'or absent(loki_source_file_read_lines_total{{{SRC}}})'
 )
+# D-1155-RATE-LIMIT: rate limits are counted per attempt and Alloy retries them, so they are not alerted.
+DISCARD = f'loki_discarded_samples_total{{retention_hours="{AUDIT_PERIOD[:-1]}",reason!~"rate_limited|per_stream_rate_limit"}}'
+DISCARD_EXPR = (
+    f'sum by (reason) (increase({DISCARD}[15m])) > 0 '
+    f'or sum by (reason) ( {DISCARD} unless {DISCARD} offset 15m ) > 0'
+)
 RELABEL_REGEX = (
     r"loki_source_file_read_lines_total;loki\.source\.file\.kube_apiserver_audit"
     r"|loki_process_dropped_lines_total;loki\.process\.kube_apiserver_audit"
+    r"|loki_write_dropped_entries_total;loki\.write\.loki"
 )
 
 
@@ -111,7 +121,27 @@ def check_podmonitor(objs: list, label: str, errors: list[str]) -> dict:
     else:
         rel = eps[0].get("metricRelabelings")
         if rel != [{"action": "keep", "sourceLabels": ["__name__", "component_id"], "regex": RELABEL_REGEX}]:
-            errors.append(f"{label}: PodMonitor must keep only the two audit-component series, got {rel!r}")
+            errors.append(f"{label}: PodMonitor must keep only the two audit-component series and loki.write drops, got {rel!r}")
+    return pm
+
+
+def check_loki_podmonitor(objs: list, label: str, errors: list[str]) -> dict:
+    mons = [o for o in objs or [] if isinstance(o, dict) and o.get("kind") == "PodMonitor" and (o.get("metadata") or {}).get("name") == "loki"]
+    if len(mons) != 1:
+        errors.append(f"{label}: extraObjects must hold exactly one PodMonitor loki")
+        return {}
+    pm = mons[0]
+    if pm["metadata"].get("namespace") != "monitoring" or (pm["metadata"].get("labels") or {}).get("release") != "prometheus-stack":
+        errors.append(f"{label}: PodMonitor loki must be in monitoring with label release=prometheus-stack")
+    spec = pm.get("spec") or {}
+    if (spec.get("selector") or {}).get("matchLabels") != {"app.kubernetes.io/name": "loki", "app.kubernetes.io/instance": "loki", "app.kubernetes.io/component": "single-binary"}:
+        errors.append(f"{label}: PodMonitor loki selector must match exactly the single-binary pod")
+    if (spec.get("namespaceSelector") or {}).get("matchNames") != ["monitoring"]:
+        errors.append(f"{label}: PodMonitor loki namespaceSelector must be monitoring only")
+    eps = spec.get("podMetricsEndpoints") or []
+    keep = [{"action": "keep", "sourceLabels": ["__name__"], "regex": "loki_discarded_samples_total"}]
+    if len(eps) != 1 or eps[0].get("port") != "http-metrics" or eps[0].get("path") != "/metrics" or eps[0].get("metricRelabelings") != keep:
+        errors.append(f"{label}: PodMonitor loki must scrape http-metrics /metrics and keep only loki_discarded_samples_total")
     return pm
 
 
@@ -122,10 +152,10 @@ def check_alerts(text: str, errors: list[str]) -> dict:
         errors.append("prometheus-alerts.yaml: exactly one audit-evidence group required")
         return doc["spec"]
     rules = {r["alert"]: r for r in groups[0]["rules"]}
-    if set(rules) != {"AuditLogBodyDropped", "AuditLogIngestStalled"}:
-        errors.append(f"audit-evidence must hold exactly AuditLogBodyDropped and AuditLogIngestStalled, got {sorted(rules)}")
+    if set(rules) != {"AuditLogBodyDropped", "AuditLogIngestStalled", "AuditLogLineDiscarded"}:
+        errors.append(f"audit-evidence must hold exactly AuditLogBodyDropped, AuditLogIngestStalled and AuditLogLineDiscarded, got {sorted(rules)}")
         return doc["spec"]
-    for name, expr, sev, for_ in (("AuditLogBodyDropped", BODY_EXPR, "warning", None), ("AuditLogIngestStalled", STALL_EXPR, "critical", "5m")):
+    for name, expr, sev, for_ in (("AuditLogBodyDropped", BODY_EXPR, "warning", None), ("AuditLogIngestStalled", STALL_EXPR, "critical", "5m"), ("AuditLogLineDiscarded", DISCARD_EXPR, "warning", None)):
         r = rules[name]
         if " ".join(r["expr"].split()) != expr:
             errors.append(f"{name}: expr drifted from the pinned predicate: {' '.join(r['expr'].split())}")
@@ -154,6 +184,13 @@ def check(t: dict[str, str]) -> list[str]:
             errors.append("PodMonitor alloy-logs differs between GitOps and bootstrap")
     except (KeyError, TypeError, AttributeError) as e:
         errors.append(f"k8s-monitoring values unreadable: {e!r}")
+    try:
+        gl = check_loki_podmonitor(gitops_loki(t["k8smon"]).get("extraObjects"), "gitops k8s-monitoring", errors)
+        bl = check_loki_podmonitor(boot_values(t["sh"], "K8SMONVALUES").get("extraObjects"), "bootstrap k8s-monitoring", errors)
+        if gl != bl:
+            errors.append("PodMonitor loki differs between GitOps and bootstrap")
+    except (KeyError, TypeError, AttributeError) as e:
+        errors.append(f"loki extraObjects unreadable: {e!r}")
     try:
         check_alerts(t["alerts"], errors)
     except (KeyError, TypeError, AttributeError, yaml.YAMLError) as e:
@@ -188,10 +225,23 @@ def behavior(text: str) -> None:
         ("only pod logs read, audit series absent", [(read % "loki.source.file.pod_logs", "0+100x60")],
          [("25m", "AuditLogIngestStalled", [sev("critical", component_id="loki.source.file.kube_apiserver_audit")])]),
     ]
+    lost = 'loki_discarded_samples_total{reason="%s",retention_hours="%s",tenant="fake"}'
+    ok_read = (read % "loki.source.file.kube_apiserver_audit", "0+100x60")
+    cases += [
+        ("loki refuses an audit line", [(lost % ("line_too_long", "2160"), "0+0x20 1+0x40"), ok_read],
+         [("9m", "AuditLogLineDiscarded", []), ("20m", "AuditLogLineDiscarded", [sev("warning", reason="line_too_long")]),
+          ("29m", "AuditLogLineDiscarded", [])]),
+        ("first refused audit line creates the series", [(lost % ("line_too_long", "2160"), "_x20 1+0x20"), ok_read],
+         [("20m", "AuditLogLineDiscarded", [sev("warning", reason="line_too_long")])]),
+        ("a retried rate limit is not a lost line", [(lost % ("rate_limited", "2160"), "0+5x60"), (lost % ("per_stream_rate_limit", "2160"), "0+5x60"), ok_read],
+         [("20m", "AuditLogLineDiscarded", [])]),
+        ("another stream's refused lines are ignored", [(lost % ("line_too_long", "720"), "0+5x60"), ok_read],
+         [("30m", "AuditLogLineDiscarded", [])]),
+    ]
     tests = []
     for name, series, checks in cases:
         tests.append({
-            "interval": "1m",
+            "interval": "30s" if any(a == "AuditLogLineDiscarded" for _, a, _ in checks) else "1m",
             "input_series": [{"series": s, "values": v} for s, v in series],
             "alert_rule_test": [{"eval_time": et, "alertname": an, "exp_alerts": exp} for et, an, exp in checks],
         })
@@ -242,6 +292,15 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("gitops podmonitor relabel regex widened", "k8smon", "loki_source_file_read_lines_total;loki\\\\.source\\\\.file\\\\.kube_apiserver_audit", "loki_source_file_read_lines_total;.*"),
     ("bootstrap podmonitor removed", "sh", "  - apiVersion: monitoring.coreos.com/v1\n    kind: PodMonitor", "  - apiVersion: monitoring.coreos.com/v1\n    kind: ServiceMonitor"),
     ("parity-only: bootstrap podmonitor interval drifts", "sh", "          interval: 30s\n          metricRelabelings", "          interval: 60s\n          metricRelabelings"),
+    ("discard alert watches the pod-log retention", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\",", "increase(loki_discarded_samples_total{retention_hours=\"720\","),
+    ("discard alert narrowed to one reason", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\",reason!~\"rate_limited|per_stream_rate_limit\"}", "increase(loki_discarded_samples_total{retention_hours=\"2160\",reason=\"line_too_long\"}"),
+    ("discard alert first-burst branch removed", "alerts", "            or\n            sum by (reason) (", "            and\n            sum by (reason) ("),
+    ("discard alert fires on retried rate limits", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\",reason!~\"rate_limited|per_stream_rate_limit\"}", "increase(loki_discarded_samples_total{retention_hours=\"2160\"}"),
+    ("alloy write drops no longer scraped", "k8smon", "|loki_write_dropped_entries_total;loki\\\\.write\\\\.loki", ""),
+    ("discard alert removed", "alerts", "- alert: AuditLogLineDiscarded", "- alert: AuditLogLineDiscardedOff"),
+    ("gitops loki not scraped", "k8smon", "              name: loki\n              namespace: monitoring", "              name: loki-x\n              namespace: monitoring"),
+    ("gitops loki scrape drops the discard counter", "k8smon", "regex: loki_discarded_samples_total", "regex: loki_build_info"),
+    ("bootstrap loki not scraped", "sh", "    kind: PodMonitor\n    metadata:\n      name: loki\n", "    kind: ServiceMonitor\n    metadata:\n      name: loki\n"),
     ("not registered", "reg", "check-audit-retention-alerts.py --mutation-verify", "check-audit-retention-alerts.py"),
 ]
 PARITY_ONLY = {"parity-only: bootstrap podmonitor interval drifts"}

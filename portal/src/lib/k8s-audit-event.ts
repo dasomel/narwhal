@@ -19,6 +19,12 @@
 //   is not unique and must not be used as a key or to deduplicate.
 //   Cost: a consumer must read both lists before comparing values. Escape hatch:
 //   raise the caps below in one place.
+// - D-1155-CUT: the cluster's log pipeline rebuilds a line that is too long for Loki
+//   (gitops/.../k8s-monitoring.yaml) and marks it with a top-level `narwhalTruncated`.
+//   It cuts in bytes, so a value it cut can be under the caps here: its `cutFields`
+//   and `droppedFrom` are added to `truncatedFields`, and `groupCounts` gives
+//   `groupCount`. Only the names below are taken. A caller cannot set the key: the
+//   apiserver writes only the fields of its Event struct.
 // - requestObject / responseObject are never read or kept: they can hold Secret
 //   data. Only an explicit allowlist of fields is copied.
 // - Only own properties are read (a prototype-polluted or inherited field is
@@ -65,6 +71,17 @@ export const K8S_AUDIT_LIMITS = {
 const PRIVILEGED_GROUPS = ["system:masters", "kubeadm:cluster-admins", "oidc:cluster-admin"]
 const groupRank = (g: string) => (PRIVILEGED_GROUPS.includes(g) ? 0 : g.startsWith("system:") ? 1 : 2)
 
+const PIPELINE_FIELDS = new Set([
+  "auditID", "verb", "requestURI", "userAgent", "sourceIPs", "event", "annotations", "authenticationMetadata",
+  "annotations.authorization.k8s.io/decision", "annotations.authorization.k8s.io/reason",
+  "responseStatus", "responseStatus.status", "responseStatus.reason", "responseStatus.message",
+  ...["user", "impersonatedUser"].flatMap((u) => [`${u}.username`, `${u}.uid`, `${u}.groups`, `${u}.extra`]),
+  ...["resource", "namespace", "name", "uid", "apiGroup", "apiVersion", "resourceVersion", "subresource"].map((k) => `objectRef.${k}`),
+])
+/** Bounds on what is read from the pipeline's mark. */
+const MARK_MAX_ENTRIES = 64
+const MARK_MAX_ENTRY_LENGTH = 64
+
 const STAGES = ["RequestReceived", "ResponseStarted", "ResponseComplete", "Panic"] as const
 const LEVELS = ["None", "Metadata", "Request", "RequestResponse"] as const
 const ANNOTATION_ALLOWLIST = ["authorization.k8s.io/decision", "authorization.k8s.io/reason"] as const
@@ -96,7 +113,7 @@ export interface K8sAuditRecord {
   requestReceivedTimestamp?: string
   stageTimestamp?: string
   annotations: Record<string, string>
-  /** Fields that were cut to their cap (D-1150-CUT). Absent when nothing was cut. */
+  /** Fields that were cut, here (D-1150-CUT) or by the log pipeline, which also lists objects it left entries out of (D-1155-CUT). */
   truncatedFields?: string[]
   /** Fields with no usable value: blank, absent or out of range (D-1150-CUT). Absent when none. */
   omittedFields?: string[]
@@ -105,7 +122,7 @@ export interface K8sAuditRecord {
 export interface K8sAuditUser {
   username: string
   groups: string[]
-  /** Number of groups in the event; present only when `groups` was cut. */
+  /** Number of groups in the original event; present only when `groups` was cut. */
   groupCount?: number
 }
 
@@ -207,6 +224,25 @@ function userInfo(v: unknown, label: string, marks: Marks): K8sAuditUser {
   return user
 }
 
+/** D-1155-CUT: what the log pipeline cut before this parser saw the line. A malformed mark adds nothing and rejects nothing. */
+function applyPipelineMark(input: Obj, record: K8sAuditRecord, truncated: Set<string>): void {
+  const mark = get(input, "narwhalTruncated")
+  if (!isObj(mark)) return
+  for (const list of [get(mark, "cutFields"), get(mark, "droppedFrom")]) {
+    if (!Array.isArray(list)) continue
+    for (const name of list.slice(0, MARK_MAX_ENTRIES)) {
+      if (typeof name === "string" && name.length <= MARK_MAX_ENTRY_LENGTH && PIPELINE_FIELDS.has(name)) truncated.add(name)
+    }
+  }
+  const counts = get(mark, "groupCounts")
+  if (!isObj(counts)) return
+  for (const label of ["user", "impersonatedUser"] as const) {
+    const user = record[label]
+    const n = get(counts, label)
+    if (user && typeof n === "number" && Number.isSafeInteger(n) && n > (user.groupCount ?? user.groups.length)) user.groupCount = n
+  }
+}
+
 function build(input: unknown): K8sAuditRecord {
   if (!isObj(input)) return fail("not an object")
   if (get(input, "apiVersion") !== AUDIT_API_VERSION) return fail("wrong apiVersion")
@@ -291,6 +327,7 @@ function build(input: unknown): K8sAuditRecord {
       record.annotations[k] = cut(v, `annotations.${k}`, K8S_AUDIT_LIMITS.maxAnnotationValue, truncated)
     }
   }
+  applyPipelineMark(input, record, truncated)
   if (truncated.size > 0) record.truncatedFields = [...truncated]
   if (marks.omitted.size > 0) record.omittedFields = [...marks.omitted]
   return record

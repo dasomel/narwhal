@@ -275,7 +275,7 @@ kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pid, now() 
 
 ```bash
 # 1) 백업 CR의 단계와 오류, 예약 백업의 마지막 실행
-kubectl get backup,scheduledbackup -n database
+kubectl get backups.postgresql.cnpg.io,scheduledbackups.postgresql.cnpg.io -n database
 kubectl describe backups.postgresql.cnpg.io -n database <실패한 backup 이름>
 
 # 2) 인스턴스가 보고하는 값 (유닉스 초; last_failed가 last_available보다 크면 실패가 더 최근)

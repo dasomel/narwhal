@@ -188,7 +188,8 @@ kubectl exec -n openbao openbao-0 -- bao operator init \
 
 ```bash
 # VM 재시작 후 매번 실행 필요
-kubectl exec -n openbao openbao-0 -- bao operator unseal <unseal-key>
+# key 는 프롬프트에 입력한다 (인자로 주면 ps 와 셸 history 에 남는다, #1142)
+kubectl exec -it -n openbao openbao-0 -- bao operator unseal
 ```
 
 ### 상태 확인

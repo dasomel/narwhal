@@ -560,8 +560,9 @@ kubectl exec -n storage openbao-0 -- bao status
 # → Sealed: true 이면 복구 필요
 
 # openbao-init 시크릿에서 unseal 키 추출 및 적용
-BAO_UNSEAL_KEY=$(kubectl get secret openbao-init -n storage -o jsonpath='{.data.unseal_keys_b64}' | base64 -d)
-kubectl exec -n storage openbao-0 -- bao operator unseal $BAO_UNSEAL_KEY
+# key 를 명령행 인자로 주지 않는다 (ps 에 노출, #1142). `bao operator unseal` 은 파이프 stdin 을 받지 않아 sys/unseal 로 보낸다.
+kubectl get secret openbao-init -n storage -o jsonpath='{.data.unseal_keys_b64}' | base64 -d \
+  | kubectl exec -i -n storage openbao-0 -- bao write sys/unseal key=-
 
 # 정상화 확인
 kubectl exec -n storage openbao-0 -- bao status

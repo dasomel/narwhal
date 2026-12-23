@@ -1291,8 +1291,8 @@ vagrant ssh master-1
 # Sealed 상태 확인
 kubectl exec -n storage openbao-0 -- bao status
 
-# Unseal 실행 (저장해 둔 Unseal Key 사용)
-kubectl exec -n storage openbao-0 -- bao operator unseal <UNSEAL_KEY>
+# Unseal 실행 (저장해 둔 Unseal Key 를 프롬프트에 입력. 인자로 주면 ps 와 셸 history 에 남는다, #1142)
+kubectl exec -it -n storage openbao-0 -- bao operator unseal
 
 # 상태 확인
 kubectl exec -n storage openbao-0 -- bao status
@@ -1314,7 +1314,7 @@ kubectl exec -n storage openbao-0 -- bao operator init \
   -key-threshold=1
 
 # 출력되는 Unseal Key와 Root Token을 반드시 저장
-kubectl exec -n storage openbao-0 -- bao operator unseal <NEW_UNSEAL_KEY>
+kubectl exec -it -n storage openbao-0 -- bao operator unseal   # 새 Unseal Key 를 프롬프트에 입력
 ```
 
 ### Velero에서 OpenBao 데이터 복원

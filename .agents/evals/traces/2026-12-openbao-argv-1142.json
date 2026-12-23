@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-openbao-argv-1142-20261223",
+  "task": "#1142: keep the OpenBao unseal key, root token and other secrets off command lines; extend R508. No cluster was started (machine rule).",
+  "changeContext": {
+    "paths": [
+      "gitops/resources/openbao-unseal.yaml",
+      "gitops/resources/cis-benchmark.yaml",
+      "scripts/common/lib.sh",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/cluster/11-3-keycloak-clients.sh",
+      "scripts/cluster/13-2-narwhal-portal-bindings.sh",
+      "scripts/cluster/13-3-export-narwhal-portal-cluster-credentials.sh",
+      "scripts/cluster/13-argocd.sh",
+      "scripts/ops/rotate-etcd-encryption-key.sh",
+      "scripts/ops/cis-benchmark-recorder.sh",
+      "scripts/verify/etcd-encryption-check.sh",
+      "scripts/test/**",
+      "docs/**",
+      "CHANGELOG*.md",
+      ".agents/evals/traces/2026-12-openbao-argv-1142.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Fixed: unseal key (08-4 and the auto-unseal CronJob manifest), root token and OIDC client secret (13-2, 11-3), sshpass -p (etcd scripts), kubeconfig token (13-3), redis probe password, CIS recorder token. Left in ARGV_ALLOW on #1142: Gitea --secret, kubeadm join, set-config set-credentials --token. Gitea chart: upstream."
+    },
+    {
+      "id": "e2",
+      "type": "analysis",
+      "summary": "OpenBao v2.7.3 source: operator unseal takes the key as args[0] or password.Read, which refuses a non-terminal stdin; bao write reads `key=-` from stdin and sends PUT sys/unseal; BAO_TOKEN is read by the API client.",
+      "evidence": [
+        "artifact:https://github.com/openbao/openbao/blob/v2.7.3/internal/command/operator_unseal.go",
+        "artifact:https://github.com/openbao/openbao/blob/v2.7.3/internal/command/write.go",
+        "artifact:https://github.com/hashicorp/go-secure-stdlib/blob/password/v0.1.5/password/password_unix.go",
+        "artifact:https://github.com/hashicorp/go-secure-stdlib/blob/kv-builder/v0.1.2/kv-builder/builder.go",
+        "artifact:https://github.com/valkey-io/valkey/blob/9.2.2/src/valkey-cli.c"
+      ]
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "Reproduced statically before the fix: the extended check run on origin/main sources reports 22 findings (unseal key, BAO_TOKEN after env, OIDC secret, --token, sshpass -p, redis-cli -a, both manifests), and its stubbed 08-4/11-3/13-2 blocks see the secret on argv."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "D-1142-BAO-STDIN: lib.sh bao_unseal and bao_exec; D-1142-KUBECONFIG in 13-3; sshpass -e; REDISCLI_AUTH; kubeconfig tokenFile for the CIS recorder; `bao write sys/unseal key=-` in openbao-unseal.yaml."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "static and stubbed checks only; no VM, container or cluster; make test left to CI",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-argv-secrets.py --mutation-verify -> rc 0 (53 mutations caught); the 08-4, 11-3 and 13-2 blocks run against stub kubectl and bao",
+        "test:python3 scripts/ops/render-cis-benchmark.py --check -> rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "follow_up",
+      "status": "open",
+      "summary": "Not verified on a cluster: init and unseal on a fresh install, re-run, the auto-unseal CronJob after a pod restart, the 13-2 and 11-3 token calls, the argocd-redis probe, one CIS recorder Job."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "Implementation and static/stubbed verification of the sites in e1 are complete. This claim does NOT cover runtime behaviour: nothing was run on a cluster, and the trial in e5 is required before merge."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation brief done (code, checks, docs); the pre-merge cluster trial in e5 stays open and is not claimed."
+    }
+  ]
+}

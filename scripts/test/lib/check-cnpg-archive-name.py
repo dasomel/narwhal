@@ -6,16 +6,20 @@ Part 2: blocks of disaster-recovery.md scenario 3 run in bash against a stub kub
 - Step 6 deletes nothing while a gate is not yes, an application pod exists, an instance pod is Ready, a pod list
   cannot be read, restore.yaml is empty or the server dry-run of the create fails. A not-Ready instance pod does not
   stop it: CNPG recreates the pods of a damaged database.
-- The retry block acts only when the Cluster is absent or an unrecoverable recovery.
-- Steps 2 and 10 retire the approved restore.yaml of an earlier recovery.
+- The retry block acts only when the Cluster is absent or an unrecoverable recovery, no instance pod is Ready and
+  Step 7 has not recorded VERIFIED; each refusal names its cause. The manual stuck-restore block has the same two
+  guards (#1146).
+- Step 7 records VERIFIED only when the data matches; Step 6 removes it with a new approval.
+- Step 2 keeps the approved folder while the Cluster is absent or a recovery (an API error is neither); Step 10
+  always retires it.
 
 A recovered narwhal-db writes to its own serverName so it does not collide with the archive it was restored from
 (docs/vagrant/disaster-recovery.md, scenario 3). 07-cnpg.sh and 14-gitops-bootstrap.sh apply these two definitions
 over the live object; because neither names a serverName, the apply leaves the recovered one in place. A serverName
 added here would move a recovered cluster back to another archive on the next run.
 
-Limits (honest): no cluster and no live object; the stub answers only what these blocks ask (yq is real). Steps 3 to 5
-and the abort block are not run. Escape hatch: change the recovery procedure together with
+Limits (honest): no cluster and no live object; the stub answers only what these blocks ask (yq is real). Steps 3 to 5,
+8, 9 and the abort block are not run; the cleanup command of cnpg-archive-cleanup.md is not run. Escape hatch: change the recovery procedure together with
 this check.
 
 Usage: check-cnpg-archive-name.py [--mutation-verify]
@@ -40,7 +44,9 @@ echo "$*" >> "$STUB_LOG"
 case "$*" in
   "get pods -A"*) printf '%s\\n' "$STUB_APPS" ;;
   "get pods -n database"*) printf '%s\\n' "$STUB_DB" ;;
+  "get cluster narwhal-db"*"metadata.name}|"*) printf %s "$STUB_CLUSTER" ;;
   "get cluster narwhal-db"*"recovery.source}|"*) printf %s "$STUB_CUR" ;;
+  "exec -n database"*) echo "$STUB_ROW" ;;
   "get cluster narwhal-db"*) printf 's3://cnpg-backup/narwhal-db/narwhal-db' ;;
   "get backups"*) echo "narwhal-db s3://cnpg-backup/narwhal-db/narwhal-db" ;;
   "create --dry-run=server"*) cat > /dev/null; [ -z "$STUB_DRYRUN_FAIL" ] || exit 1 ;;
@@ -84,13 +90,19 @@ def gate_problems(doc: str, only: str = "") -> list[str]:
     delete = blocks(doc, "#### Step 6:", "delete cluster narwhal-db")
     retry = blocks(doc, "#### Step 6:", "export NEW=")
     finish = blocks(doc, "#### Step 10:", "--replicas=1")
-    if not all((first, stop, delete, retry, finish)):
-        return [f"{DOC}: a Step 1, 2, 6 (delete, retry) or 10 block of scenario 3 was not found"]
+    manual = blocks(doc, "#### Step 6:", "STUCK=")
+    verify = blocks(doc, "#### Step 7:", "restored.txt")
+    if not all((first, stop, delete, retry, finish, manual, verify)):
+        return [f"{DOC}: a Step 1, 2, 6 (delete, retry, manual), 7 or 10 block of scenario 3 was not found"]
     ready = "narwhal-db-1 True"
     pods = [("devtools", "argocd-application-controller-0"), ("devtools", "gitea-7d9"),
             ("devtools", "harbor-core-5f4"), ("iam", "keycloak-0")]
+    stuck = {"STUB_CUR": "old-archive|Cluster is unrecoverable"}
+    rows = "".join(f"{key:<10}row\n" for key in ("marker", "harbor", "gitea", "keycloak"))
+    recovery, original = {"STUB_CLUSTER": "narwhal-db|old-archive"}, {"STUB_CLUSTER": "narwhal-db|"}
     # (name, block, environment changes, delete expected, create expected)
     cases = [("all gates yes", delete, {}, True, True),
+             ("stale VERIFIED, Step 6 removes it", delete, {"VERIFIED": "1"}, True, True),
              ("not Ready instance pod", delete, {"STUB_DB": "narwhal-db-1 False"}, True, True)]
     cases += [(f"missing gate {g}", delete, {g: "no"}, False, False) for g in GATES]
     cases += [(f"app pod {name}", delete, {"STUB_APPS": f"{ns}   {name}   1/1   Running"}, False, False)
@@ -101,7 +113,12 @@ def gate_problems(doc: str, only: str = "") -> list[str]:
               ("create dry-run fails", delete, {"STUB_DRYRUN_FAIL": "1"}, False, False),
               ("empty restore.yaml", delete, {"YAML": ""}, False, False),
               ("retry, cluster absent", retry, {}, True, True),
-              ("retry, unrecoverable", retry, {"STUB_CUR": "old-archive|Cluster is unrecoverable"}, True, True),
+              ("retry, unrecoverable", retry, {**stuck, "STUB_DB": "narwhal-db-1 False"}, True, True),
+              ("retry, Ready pod", retry, {**stuck, "STUB_DB": ready}, False, False),
+              ("retry, verified", retry, {**stuck, "VERIFIED": "1"}, False, False),
+              ("retry, instance list error", retry, {**stuck, "STUB_API_FAIL": "pods -n database"}, False, False),
+              ("retry, app list error", retry, {"STUB_API_FAIL": "pods -A"}, False, False),
+              ("retry, cluster query error", retry, {"STUB_API_FAIL": "cluster"}, False, False),
               ("retry, Setting up primary", retry, {"STUB_CUR": "old-archive|Setting up primary"}, False, False),
               ("retry, waiting for instances", retry,
                {"STUB_CUR": "old-archive|Waiting for the instances to become active"}, False, False),
@@ -110,8 +127,23 @@ def gate_problems(doc: str, only: str = "") -> list[str]:
               ("retry, app pod", retry, {"STUB_APPS": "iam   keycloak-0   1/1   Running"}, False, False),
               ("retry, no approved file", retry, {"YAML": ""}, False, False),
               ("retry, create dry-run fails", retry, {"STUB_DRYRUN_FAIL": "1"}, False, False),
-              ("stale approved file, Step 2", stop, {}, False, False),
-              ("stale approved file, Step 10", finish, {}, False, False)]
+              ("rerun of Step 2 after the delete, then retry", f"{stop}\n{retry}", {}, True, True),
+              ("Step 2 on a recovery cluster, then retry", f"{stop}\n{retry}", {**recovery, **stuck}, True, True),
+              ("finished procedure, Step 2 then retry", f"{stop}\n{retry}", original, False, False),
+              ("Step 2, API error", stop, {"STUB_API_FAIL": "cluster"}, False, False),
+              ("stale approved file, Step 10", finish, {}, False, False),
+              ("manual, stuck restore", manual, stuck, True, False),
+              ("manual, Ready pod", manual, {**stuck, "STUB_DB": ready}, False, False),
+              ("manual, verified", manual, {**stuck, "VERIFIED": "1"}, False, False),
+              ("Step 7, match", verify, {"STUB_ROW": "row"}, False, False),
+              ("Step 7, mismatch", verify, {"STUB_ROW": "older"}, False, False)]
+    # The cause each refusal of the retry block must print.
+    causes = {"retry, Ready pod": "Ready인 DB 파드", "retry, verified": "확인 완료",
+              "retry, instance list error": "조회 실패", "retry, app list error": "조회 실패",
+              "retry, cluster query error": "조회 실패", "retry, Setting up primary": "복구 진행 중",
+              "retry, waiting for instances": "복구 진행 중", "retry, healthy": "복구 진행 중",
+              "retry, not a recovery": "복구본 아님", "retry, app pod": "앱 실행 중",
+              "retry, no approved file": "승인 파일 없음", "retry, create dry-run fails": "webhook 거부"}
     found = []
     with tempfile.TemporaryDirectory() as tmp:
         for tool, text in (("kubectl", KUBECTL), ("sleep", "#!/bin/bash\n")):
@@ -124,21 +156,24 @@ def gate_problems(doc: str, only: str = "") -> list[str]:
             approved = home / "narwhal-dr-approved"
             env = {"PATH": f"{tmp}:{os.environ['PATH']}", "HOME": str(home), "STUB_LOG": str(home / "log"),
                    "STUB_APPS": "", "STUB_DB": "", "STUB_API_FAIL": "", "STUB_DRYRUN_FAIL": "", "STUB_CUR": "",
-                   "YAML": "kind: Cluster"}
+                   "STUB_CLUSTER": "", "STUB_ROW": "", "VERIFIED": "", "YAML": "kind: Cluster", "ROWS": rows}
             env.update({g: "yes" for g in GATES})
             env.update(change)
             setup = " ".join(f"{g}={env[g]}" for g in GATES)
             if run is delete:
-                setup += '\nRESTORED=rows; printf %s "$YAML" > "$WORK/restore.yaml"'
+                setup += '\nRESTORED=rows; printf %s "$YAML" > "$WORK/restore.yaml"; mkdir -p "$APPROVED"'
             else:
-                setup += '\nmkdir -p "$APPROVED"; printf %s "$YAML" > "$APPROVED/restore.yaml"'
-            subprocess.run(["bash", "-c", f"{first}\n{setup}\n{run}"], env=env, capture_output=True,
-                           timeout=30, check=False)
+                setup += ('\nmkdir -p "$APPROVED"; printf %s "$YAML" > "$APPROVED/restore.yaml"'
+                          '\nprintf %s "$ROWS" > "$APPROVED/restored.txt"')
+            setup += '\n[ -z "$VERIFIED" ] || touch "$APPROVED/VERIFIED"'
+            out = subprocess.run(["bash", "-c", f"{first}\n{setup}\n{run}"], env=env, capture_output=True,
+                                 text=True, timeout=30, check=False).stdout
             calls = (home / "log").read_text() if (home / "log").exists() else ""
             if run is stop or run is finish:
                 if approved.exists():
                     found.append(f"{DOC} {name}: the approved restore.yaml of an earlier recovery is still there")
                 continue
+            verified = (approved / "VERIFIED").exists()
             deleted = "delete cluster narwhal-db " in calls
             created = "create -f" in calls.replace("create --dry-run=server -f", "")
             if (deleted, created) != (deletes, creates):
@@ -146,32 +181,53 @@ def gate_problems(doc: str, only: str = "") -> list[str]:
                              f"got delete={deleted} create={created}")
             elif run is delete and deletes and not (approved / "restore.yaml").is_file():
                 found.append(f"{DOC}, {name}: Step 6 did not save the approved restore.yaml")
+            elif run is delete and deletes and verified:
+                found.append(f"{DOC}, {name}: VERIFIED of an earlier recovery survived the new approval")
+            elif run is verify and verified != (env["STUB_ROW"] == "row"):
+                found.append(f"{DOC}, {name}: VERIFIED recorded={verified}")
+            elif name in causes and causes[name] not in out:
+                found.append(f"{DOC}, {name}: the refusal does not name its cause '{causes[name]}'")
     return found
 
 
 def gate_mutants(doc: str) -> dict[str, tuple[str, str]]:
-    retire = "[ -d ~/narwhal-dr-approved ] && mv"
     out = {}
-    for name, old, new, reason, count in (
-        ("gate test removed", '!= "yes yes yes yes"', '= "never"', "missing gate WAL_OK", 1),
-        ("Argo CD controller not counted", "|argocd-application-controller)", ")", "app pod argocd", 1),
-        ("app pods ignored", '[ -n "$APPS$PODS" ]', '[ -n "$PODS" ]', "app pod keycloak-0", 1),
-        ("Ready pods ignored", '[ -n "$APPS$PODS" ]', '[ -n "$APPS" ]', ", Ready instance pod", 1),
-        ("any pod blocks", "grep ' True$' <<<", "grep . <<<", "not Ready instance pod", 1),
-        ("pod list error ignored", "! APPS=$(app_pods) ||", "! { APPS=$(app_pods) || true; } ||",
-         ", pod list error", 1),
+    for name, old, new, reason in (
+        ("gate test removed", '!= "yes yes yes yes"', '= "never"', "missing gate WAL_OK"),
+        ("Argo CD controller not counted", "|argocd-application-controller)", ")", "app pod argocd"),
+        ("app pods ignored", '[ -n "$APPS$PODS" ]', '[ -n "$PODS" ]', "app pod keycloak-0"),
+        ("Ready pods ignored", '[ -n "$APPS$PODS" ]', '[ -n "$APPS" ]', ", Ready instance pod"),
+        ("any pod blocks", "grep ' True$' <<<", "grep . <<<", "not Ready instance pod"),
+        ("pod list error ignored", "! APPS=$(app_pods) || !", "! { APPS=$(app_pods) || true; } || !",
+         ", pod list error"),
         ("instance list error ignored", "|| return 1\n  grep ' True$'", "|| true\n  grep ' True$'",
-         "instance list error", 1),
-        ("no dry-run before the delete", '! can_create "$WORK/restore.yaml"', "false", ", create dry-run fails", 1),
-        ("empty restore.yaml accepted", '[ ! -s "$WORK/restore.yaml" ]', "false", ", empty restore.yaml", 1),
-        ("retry any unhealthy phase", '"$CUR" == *unrecoverable*', '"$CUR" != *healthy*',
-         "retry, Setting up primary", 1),
-        ("retry without recovery source", '"$CUR" == "old-archive|"* && ', "", "retry, not a recovery", 1),
-        ("retry ignores app pods", 'APPS=$(app_pods) && [ -z "$APPS" ] &&', "APPS=$(app_pods) &&",
-         "retry, app pod", 1),
-        ("approved file kept by Step 2 and 10", retire, "true || mv", "Step 2", 2),
+         "instance list error"),
+        ("no dry-run before the delete", '! can_create "$WORK/restore.yaml"', "false", ", create dry-run fails"),
+        ("empty restore.yaml accepted", '[ ! -s "$WORK/restore.yaml" ]', "false", ", empty restore.yaml"),
+        ("retry any unhealthy phase", '"$CUR" != *unrecoverable*', '"$CUR" == *healthy*',
+         "retry, Setting up primary"),
+        ("retry without recovery source", '"$CUR" != "old-archive|"* ]]', '"$CUR" == "never" ]]',
+         "retry, not a recovery"),
+        ("retry ignores app pods", 'elif [ -n "$APPS" ]; then', "elif false; then", "retry, app pod"),
+        ("retry ignores a Ready pod", 'elif [ -n "$PODS" ]; then', "elif false; then", "retry, Ready pod"),
+        ("retry ignores a failed Ready query", "elif ! PODS=$(ready_pods); then",
+         "elif ! { PODS=$(ready_pods) || true; }; then", "retry, instance list error"),
+        ("retry ignores VERIFIED", 'if [ -e "$APPROVED/VERIFIED" ]; then', "if false; then", "retry, verified"),
+        ("Step 6 keeps a stale VERIFIED", 'rm -f "$APPROVED/VERIFIED" && ', "", "stale VERIFIED"),
+        ("Step 7 records without a match", '[ "$NOW" = "$(cat "$APPROVED/restored.txt")" ]', "true",
+         "Step 7, mismatch"),
+        ("Step 7 records nothing", 'touch "$APPROVED/VERIFIED" &&', "true &&", "Step 7, match"),
+        ("Step 2 always retires the approval", '[[ -z "$CUR" || "$CUR" == *\'|\'?* ]]', "false",
+         "rerun of Step 2"),
+        ("Step 2 retires a recovery's approval", ' || "$CUR" == *\'|\'?*', "", "Step 2 on a recovery"),
+        ("Step 2 counts an API error as absent", "! { CUR=$(kubectl get cluster narwhal-db",
+         "! { CUR=$(true || kubectl get cluster narwhal-db", "Step 2, API error"),
+        ("Step 2 never retires", "if [ -d ~/narwhal-dr-approved ] &&", "if false &&", "finished procedure"),
+        ("Step 10 keeps the approval", "[ -d ~/narwhal-dr-approved ] && mv", "true || mv", "Step 10"),
+        ("manual block ignores a Ready pod", '|| [ -n "$PODS" ]; then', "; then", "manual, Ready pod"),
+        ("manual block ignores VERIFIED", 'if [ -e "$APPROVED/VERIFIED" ] ||', "if false ||", "manual, verified"),
     ):
-        assert doc.count(old) == count, f"mutation anchor drifted: {name}"
+        assert doc.count(old) == 1, f"mutation anchor drifted: {name}"
         out[name] = (doc.replace(old, new), reason)
     return out
 

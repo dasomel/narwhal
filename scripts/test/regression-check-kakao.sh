@@ -3947,7 +3947,7 @@ PYEOF'
     python3 scripts/test/lib/check-argv-secrets.py --mutation-verify
 
   # R506 (D-CNPG-ARCHIVE-NAME, #1130): the recovery procedure gives a restored narwhal-db its own serverName; 07 and 14 keep it only while the repo sets none.
-  check R506 "no barman serverName in the repo definitions of narwhal-db (D-CNPG-ARCHIVE-NAME): neither gitops/resources/narwhal-db.yaml nor the 07-cnpg.sh heredoc sets one, so re-running them keeps the archive a recovered cluster writes to; the scenario 3 Step 6 and retry blocks, run against a stub kubectl, delete nothing without all four gates, with an application pod or a Ready instance pod, on a list error, a failed create dry-run or while a recovery is still running; Steps 2 and 10 retire the approved restore.yaml; no live object; 17 mutations caught" \
+  check R506 "no barman serverName in the repo definitions of narwhal-db (D-CNPG-ARCHIVE-NAME): neither gitops/resources/narwhal-db.yaml nor the 07-cnpg.sh heredoc sets one, so re-running them keeps the archive a recovered cluster writes to; the scenario 3 Step 6 and retry blocks, run against a stub kubectl, delete nothing without all four gates, with an application pod or a Ready instance pod, on a list error, a failed create dry-run or while a recovery is still running; the retry and manual blocks also refuse with a Ready instance pod or a Step 7 VERIFIED record, and the retry names its cause; Step 6 clears VERIFIED; Step 2 keeps the approved restore.yaml while the Cluster is absent or a recovery, Step 10 retires it; no live object; 29 mutations caught" \
     python3 scripts/test/lib/check-cnpg-archive-name.py --mutation-verify
 }
 

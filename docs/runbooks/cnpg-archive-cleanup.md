@@ -45,10 +45,15 @@
    실행합니다. 라이브 `wals`의 `newest`만 새로워져야 합니다. **어느 prefix도 새로워지지 않으면 아카이빙이
    고장 난 것이니 아무것도 지우지 마세요.**
 4. 후보가 더 필요 없다고 판단한 경우에만 **해당 prefix를 정확히 지정해** 지웁니다(되돌릴 수 없음). 아래는
-   #1128 이전 `base`/`wals`를 지우는 명령이며, 같은 셸에서 3번의 복원이 증명되지 않았으면 지우지 않습니다.
+   #1128 이전 `base`/`wals`를 지우는 명령이며, 같은 셸에서 3번의 복원이 증명되지 않았거나 다른 Cluster가
+   `s3://cnpg-backup/`을 쓰면 지우지 않습니다.
 
     ```bash
-    if [ "$WAL_OK" = yes ] && [ -n "$MARK" ] && [[ "$RESTORED" == *"$MARK"* ]] && [ "$LIVE" = "s3://cnpg-backup/narwhal-db/$OLD" ]; then
+    if ! ALL=$(kubectl get cluster.postgresql.cnpg.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{.spec.backup.barmanObjectStore.destinationPath}{"\n"}{end}'); then
+      echo "중단: Cluster 목록을 조회하지 못해 아무것도 지우지 않았습니다."
+    elif OTHER=$(grep -v '^database/narwhal-db ' <<< "$ALL" | grep -E ' s3://cnpg-backup(/|$)'); then
+      echo "중단: 다른 Cluster가 s3://cnpg-backup/을 씁니다. 지우지 않았습니다. $OTHER"
+    elif [ "$WAL_OK" = yes ] && [ -n "$MARK" ] && [[ "$RESTORED" == *"$MARK"* ]] && [ "$LIVE" = "s3://cnpg-backup/narwhal-db/$OLD" ]; then
       kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.rm -r /buckets/cnpg-backup/narwhal-db/wals /buckets/cnpg-backup/narwhal-db/base' | weed shell"
     else
       echo "중단: 라이브 아카이브의 복원이 증명되지 않아 아무것도 지우지 않았습니다."

@@ -587,7 +587,8 @@ Harbor, Gitea, Keycloak은 DB 비밀번호 사본을 따로 가집니다. 진행
   `중단`으로 끝나도 Step 1로 갑니다). Step 1은 네 관문을 모두 `no`로 지웁니다. 시나리오 4는 `TARGET`을 다시 입력합니다.
 - **Step 6 후:** 처음부터 다시 하지 마세요. 함수와 경로를 정의하기 위해 Step 1 블록만 실행하고(`중단`이 나올 수
   있음) Step 6의 재시도 블록이나 Step 7로 갑니다. 둘은 Step 6이 삭제 직전에 저장한 `~/narwhal-dr-approved/`만
-  씁니다. `~/narwhal-dr.*`의 파일을 골라 쓰지 마세요.
+  씁니다. 재시도 블록이 앱이 떠 있다고 하면 Step 2를 실행합니다(`narwhal-db`가 없거나 복구본이면 이 폴더를
+  남깁니다). `~/narwhal-dr.*`의 파일을 골라 쓰지 마세요.
 
 #### Step 1: 아카이브 이름 결정
 
@@ -676,7 +677,12 @@ PostgreSQL 이미지는 `ghcr.io`(airgap은 번들 registry)에서 받으므로 
 
 ```bash
 APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no SUSPENDED=no
-[ -d ~/narwhal-dr-approved ] && mv ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)   # 이전 복구의 승인 파일
+# 이전 복구의 승인 파일을 치웁니다. narwhal-db가 없거나 복구본이면 지금 복구의 것일 수 있어 남깁니다.
+if [ -d ~/narwhal-dr-approved ] &&
+   ! { CUR=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
+         -o jsonpath='{.metadata.name}|{.spec.bootstrap.recovery.source}') && [[ -z "$CUR" || "$CUR" == *'|'?* ]]; }; then
+  mv ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)
+fi
 SB=scheduledbackups.postgresql.cnpg.io/narwhal-db-backup
 FOUND=$(kubectl get "$SB" -n database --ignore-not-found -o name) &&
   { [ -z "$FOUND" ] || kubectl patch "$SB" -n database --type merge -p '{"spec":{"suspend":true}}'; } && SUSPENDED=yes
@@ -938,7 +944,7 @@ elif [ ! -s "$WORK/restore.yaml" ]; then
 elif ! can_create "$WORK/restore.yaml"; then
   echo "중단: 지금은 다시 만들 수 없습니다(CNPG Operator와 webhook 확인). 지우지 않았습니다."
 else
-  mkdir -p "$APPROVED" && cp "$WORK/restore.yaml" "$APPROVED/restore.yaml" &&
+  mkdir -p "$APPROVED" && rm -f "$APPROVED/VERIFIED" && cp "$WORK/restore.yaml" "$APPROVED/restore.yaml" &&
     printf '%s\n' "$RESTORED" > "$APPROVED/restored.txt" &&
     kubectl delete cluster narwhal-db -n database --ignore-not-found &&
     kubectl wait --for=delete pvc -l cnpg.io/cluster=narwhal-db -n database --timeout=300s &&
@@ -954,30 +960,53 @@ fi
 만듭니다. 다른 phase(`Setting up primary` 등)는 복구 중이니 기다립니다. `unrecoverable`은 복원 컨테이너가 처음
 실패하면 바로 붙고 kubelet은 계속 재시도하므로, 원인(S3 등)을 먼저 고친 뒤 실행하세요.
 
+`unrecoverable`은 **복구를 마친 DB에도 붙습니다**(살아 있는 인스턴스가 잠시 없거나 두 번째 복제본의 job이 실패한
+경우). 그래서 `Ready`인 DB 파드가 있거나 Step 7이 확인을 기록했으면 이 블록은 지우지 않습니다.
+
 ```bash
-APPS='' CUR=''
-if APPS=$(app_pods) && [ -z "$APPS" ] && [ -s "$APPROVED/restore.yaml" ] && can_create "$APPROVED/restore.yaml" &&
-   CUR=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
-     -o jsonpath='{.spec.bootstrap.recovery.source}|{.status.phase}') &&
-   [[ -z "$CUR" || ( "$CUR" == "old-archive|"* && "$CUR" == *unrecoverable* ) ]]; then
+APPS='' PODS='' CUR=''
+if [ -e "$APPROVED/VERIFIED" ]; then
+  echo "중단(확인 완료): Step 7에서 확인한 DB입니다. 다시 만들지 말고 Step 8로 갑니다. 새 장애면 Step 1부터."
+elif [ ! -s "$APPROVED/restore.yaml" ]; then
+  echo "중단(승인 파일 없음): Step 1 블록을 실행했는지 봅니다. 이번 복구의 폴더가 ~/narwhal-dr-approved.<시각>으로 옮겨졌으면 되돌립니다. 다른 복구의 것은 쓰지 마세요."
+elif ! APPS=$(app_pods); then
+  echo "중단(조회 실패): 앱 파드를 읽지 못했습니다. API를 확인하고 다시 실행합니다."
+elif [ -n "$APPS" ]; then
+  echo "중단(앱 실행 중): Step 2를 실행한 뒤 다시 합니다. $APPS"
+elif ! PODS=$(ready_pods); then
+  echo "중단(조회 실패): DB 파드를 읽지 못했습니다. API를 확인하고 다시 실행합니다."
+elif [ -n "$PODS" ]; then
+  echo "중단(Ready인 DB 파드): DB가 살아 있습니다. 지우지 말고 Step 7로 확인합니다. $PODS"
+elif ! CUR=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
+       -o jsonpath='{.spec.bootstrap.recovery.source}|{.status.phase}'); then
+  echo "중단(조회 실패): Cluster를 읽지 못했습니다. API를 확인하고 다시 실행합니다."
+elif [[ -n "$CUR" && "$CUR" != "old-archive|"* ]]; then
+  echo "중단(복구본 아님): Step 8 뒤이거나 원래 DB입니다. 새 장애면 Step 1부터. CUR=$CUR"
+elif [[ -n "$CUR" && "$CUR" != *unrecoverable* ]]; then
+  echo "중단(복구 진행 중): 기다립니다. healthy면 Step 7로 갑니다. CUR=$CUR"
+elif ! can_create "$APPROVED/restore.yaml"; then
+  echo "중단(webhook 거부): 지금은 만들 수 없습니다. 위 오류와 CNPG Operator를 확인하고 다시 실행합니다."
+else
   export NEW=narwhal-db-$(date -u +%Y%m%d%H%M%S)
   kubectl delete cluster narwhal-db -n database --ignore-not-found &&
     kubectl wait --for=delete pvc -l cnpg.io/cluster=narwhal-db -n database --timeout=300s &&
     yq -i '.spec.backup.barmanObjectStore.serverName = strenv(NEW)' "$APPROVED/restore.yaml" &&
     kubectl create -f "$APPROVED/restore.yaml"
   kubectl wait --for=condition=Ready cluster/narwhal-db -n database --timeout=1200s
-else
-  echo "중단: 다시 만들 때가 아닙니다. 아무것도 지우지 않았습니다. 복구 중이면 기다립니다. APPS=$APPS CUR=$CUR"
 fi
 ```
 
 **수동(복원이 정말 멈췄을 때만):** phase가 `unrecoverable`이 되지 않는데 파드 로그(Step 4의 로그 명령에서
-`CHECK=narwhal-db-1`)가 더 진행되지 않으면, 아래로 복구 중인 Cluster를 지운 뒤 위 블록을 실행합니다.
+`CHECK=narwhal-db-1`)가 더 진행되지 않으면, 아래로 복구 중인 Cluster를 지운 뒤 위 블록을 실행합니다. 여기서도
+`Ready`인 DB 파드나 Step 7의 확인 기록이 있으면 지우지 않습니다.
 
 ```bash
+PODS=''
 STUCK=$(kubectl get cluster narwhal-db -n database -o jsonpath='{.spec.bootstrap.recovery.source}|{.status.phase}')
 echo "$STUCK"
-if [[ "$STUCK" == "old-archive|"* && "$STUCK" != *healthy* ]]; then
+if [ -e "$APPROVED/VERIFIED" ] || ! PODS=$(ready_pods) || [ -n "$PODS" ]; then
+  echo "중단: 확인을 마쳤거나 Ready인 DB 파드가 있거나 조회하지 못했습니다. 지우지 않았습니다. $PODS"
+elif [[ "$STUCK" == "old-archive|"* && "$STUCK" != *healthy* ]]; then
   kubectl delete cluster narwhal-db -n database
 else
   echo "중단: 복구 중인 Cluster가 아닙니다. 지우지 않았습니다."
@@ -986,11 +1015,18 @@ fi
 
 #### Step 7: 데이터 확인
 
-```bash
-cat "$APPROVED/restored.txt"; echo "== 복구한 DB"; newest "$(primary)"   # 두 출력이 같아야 합니다
-```
+새 셸이면 Step 1 블록을 먼저 실행합니다. Step 6이 저장한 복원본과 같으면 `VERIFIED`를 남기고, 그 뒤로 재시도
+블록은 이 DB를 지우지 않습니다. 이 기록은 다음 Step 6이 지우고, Step 10은 폴더째 옮깁니다.
 
-다르면 앱을 시작하지 말고 원인을 찾습니다.
+```bash
+NOW=$(newest "$(primary)")
+echo "== 복원본"; cat "$APPROVED/restored.txt"; echo "== 복구한 DB"; echo "$NOW"
+if [ -s "$APPROVED/restored.txt" ] && [ "$NOW" = "$(cat "$APPROVED/restored.txt")" ]; then
+  touch "$APPROVED/VERIFIED" && echo "계속: 두 출력이 같습니다. Step 8로 갑니다."
+else
+  echo "중단: 다르거나 읽지 못했습니다. 앱을 시작하지 말고 원인을 찾습니다."
+fi
+```
 
 #### Step 8: `bootstrap`을 저장소 값으로 되돌리기 (필수)
 
@@ -2092,3 +2128,7 @@ Backup(Step 4에서 중단, 한 경우는 `healthy`였지만 12분 이전 데이
 SeaweedFS chart 배포, `single` 토폴로지의 복구, 대용량 데이터의 소요 시간, `14-gitops-bootstrap.sh`, 최종 명령으로의
 PITR, 수동 멈춘-복구 블록, 디스크 부족과 빈 값의 직접 판단(stub으로만), pgdata 사본으로 클러스터를 다시 만드는 절차,
 7일 retention이 이전 아카이브에 미치는 영향.
+
+**시험 뒤에 추가해 stub으로만 실행한 것(#1146):** 재시도와 수동 블록의 `Ready` 파드·`VERIFIED` 거부, 거부 원인
+출력, Step 2가 승인 폴더를 남기는 조건, Step 6의 `VERIFIED` 삭제, Step 7의 기록, 아카이브 정리의 다른 Cluster
+확인. 위 표의 결과는 이 관문들이 없던 명령의 것입니다.

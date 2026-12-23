@@ -1276,7 +1276,7 @@ OpenBao는 VM 재시작 시마다 sealed 상태로 기동됩니다.
 kubectl get pods -n storage -l app.kubernetes.io/name=openbao
 
 # Sealed 상태 확인
-kubectl exec -n storage openbao-0 -- bao status
+kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 # Sealed: true  ← unseal 필요
 ```
 
@@ -1289,13 +1289,13 @@ kubectl exec -n storage openbao-0 -- bao status
 vagrant ssh master-1
 
 # Sealed 상태 확인
-kubectl exec -n storage openbao-0 -- bao status
+kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 
-# Unseal 실행 (저장해 둔 Unseal Key 사용)
-kubectl exec -n storage openbao-0 -- bao operator unseal <UNSEAL_KEY>
+# Unseal 실행 (저장해 둔 Unseal Key 를 프롬프트에 입력. 인자로 주면 ps 와 셸 history 에 남는다, #1142)
+kubectl exec -it -n storage openbao-0 -- bao operator unseal -tls-skip-verify
 
 # 상태 확인
-kubectl exec -n storage openbao-0 -- bao status
+kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 # Sealed: false 확인
 ```
 
@@ -1309,12 +1309,12 @@ kubectl delete pvc data-openbao-0 -n storage
 kubectl delete pod openbao-0 -n storage
 
 # 재기동 후 재초기화
-kubectl exec -n storage openbao-0 -- bao operator init \
+kubectl exec -n storage openbao-0 -- bao operator init -tls-skip-verify \
   -key-shares=1 \
   -key-threshold=1
 
 # 출력되는 Unseal Key와 Root Token을 반드시 저장
-kubectl exec -n storage openbao-0 -- bao operator unseal <NEW_UNSEAL_KEY>
+kubectl exec -it -n storage openbao-0 -- bao operator unseal -tls-skip-verify   # 새 Unseal Key 를 프롬프트에 입력
 ```
 
 ### Velero에서 OpenBao 데이터 복원

@@ -32,11 +32,11 @@ step() { printf 'STEP %s: %s\n' "$1" "$2"; }
 run() { if (( DRY_RUN )); then printf 'DRY-RUN:'; printf ' %q' "$@"; printf '\n'; else "$@"; fi; }
 save_phase() { (( DRY_RUN )) || { sudo install -d -m 700 "$(dirname "$STATE")"; printf '%s %s\n' "$1" "$NEW_KEY_NAME" | sudo tee "$STATE" >/dev/null; sudo chmod 600 "$STATE"; }; PHASE="$1"; }
 save_key_name() { (( DRY_RUN )) || { sudo install -d -m 700 "$(dirname "$STATE")"; printf '0 %s\n' "$NEW_KEY_NAME" | sudo tee "$STATE" >/dev/null; sudo chmod 600 "$STATE"; }; }
-remote() { local ip="$1" cmd="$2"; if (( DRY_RUN )); then printf "DRY-RUN: ssh %s@%s %q\n" "$NODE_SSH_USER" "$ip" "$cmd"; else sshpass -p "${NODE_SSH_PASSWORD:-vagrant}" ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "$cmd"; fi; }
+remote() { local ip="$1" cmd="$2"; if (( DRY_RUN )); then printf "DRY-RUN: ssh %s@%s %q\n" "$NODE_SSH_USER" "$ip" "$cmd"; else SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "$cmd"; fi; }
 sync_config() {
   local ip="$1"
   if (( DRY_RUN )); then echo "DRY-RUN: stream protected config to ${NODE_SSH_USER}@${ip}:${CONFIG}"; return; fi
-  sudo cat "$CONFIG" | sshpass -p "${NODE_SSH_PASSWORD:-vagrant}" ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "umask 077; sudo tee '$CONFIG' >/dev/null && sudo chown root:root '$CONFIG' && sudo chmod 600 '$CONFIG' && sudo yq -r '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[0].secret' '$CONFIG' | sudo tee /etc/kubernetes/enc/encryption-key >/dev/null && sudo chown root:root /etc/kubernetes/enc/encryption-key && sudo chmod 600 /etc/kubernetes/enc/encryption-key"
+  sudo cat "$CONFIG" | SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "umask 077; sudo tee '$CONFIG' >/dev/null && sudo chown root:root '$CONFIG' && sudo chmod 600 '$CONFIG' && sudo yq -r '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[0].secret' '$CONFIG' | sudo tee /etc/kubernetes/enc/encryption-key >/dev/null && sudo chown root:root /etc/kubernetes/enc/encryption-key && sudo chmod 600 /etc/kubernetes/enc/encryption-key"
   if [[ "$ip" == "${MASTERS[0]}" ]]; then
     sudo install -o vagrant -g vagrant -m 600 "$CONFIG" /home/vagrant/encryption-config.yaml
   fi

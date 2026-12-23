@@ -488,17 +488,18 @@ if [ -n "${OPENBAO_POD}" ]; then
     # issuer to settle, then abort 11-3 (it is a CRITICAL_SCRIPTS member; re-run is idempotent).
     OPENBAO_OIDC_OK=false
     for attempt in $(seq 1 6); do
-      if kubectl exec -n storage "${OPENBAO_POD}" -- \
-      env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" BAO_ADDR="https://127.0.0.1:8200" BAO_SKIP_VERIFY="true" \
+      if BAO_STDIN="${OPENBAO_SECRET}" bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
       /bin/sh -c "
         set -e
+        # D-1142-BAO-STDIN: the client secret is the rest of stdin; read it before any command can.
+        OIDC_CLIENT_SECRET=\$(cat)
         bao auth enable oidc 2>/dev/null || true
         # UI 비로그인 화면에 OIDC 탭을 기본 노출 (portal ?with=oidc 딥링크와 함께 1클릭 SSO)
         bao auth tune -listing-visibility=unauth oidc/
-        bao write auth/oidc/config \
+        printf '%s' \"\$OIDC_CLIENT_SECRET\" | bao write auth/oidc/config \
           oidc_discovery_url='${ISSUER_URL}' \
           oidc_client_id='openbao' \
-          oidc_client_secret='${OPENBAO_SECRET}' \
+          oidc_client_secret=- \
           oidc_discovery_ca_pem=@/tmp/kc-ca.pem \
           default_role='default'
         # Verify the config actually persisted. Without this the write could fail silently

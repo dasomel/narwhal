@@ -120,6 +120,30 @@ kc_exec_pw() {
     sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"
 }
 
+# bao_unseal <unseal key>: D-1142-BAO-STDIN (#1142). Unseal openbao-0 without the key on any argv (host `ps`).
+# `bao operator unseal` takes the key only as an argument or from a terminal prompt (a piped stdin is refused),
+# so this sends the same PUT sys/unseal request with `bao write`, which reads the value of `key=-` from stdin
+# (verified in the v2.7.3 source). printf is a builtin, so it puts the key on no argv. Cost: the output is
+# `bao write`'s key/value table of the seal status, not the `operator unseal` table. Exit codes as before
+# (0 accepted, 2 refused or unreachable). Needs KUBECONFIG set by the caller.
+bao_unseal() {
+  printf '%s' "$1" | kubectl exec -i openbao-0 -n storage -- \
+    bao write -tls-skip-verify sys/unseal key=-
+}
+
+# bao_exec <token> <pod> <command...>: D-1142-BAO-STDIN (#1142). Run a command in the OpenBao pod (bao, or
+# sh -c '<script>') as that token, without the token on any argv: it goes over `kubectl exec -i` stdin and the
+# pod's shell reads it into BAO_TOKEN, like kc_exec_pw. BAO_STDIN, when set, follows as the command's stdin
+# (a second secret). `read` takes one byte at a time from a pipe, so the rest arrives intact. Cost: the token
+# is in the process environment in the pod (/proc/<pid>/environ, same uid only), as with `env BAO_TOKEN=` before.
+bao_exec() {
+  local token="$1" pod="$2" rest="${BAO_STDIN-}"
+  shift 2
+  printf '%s\n%s' "${token}" "${rest}" | kubectl exec -i -n storage "${pod}" -- \
+    env BAO_ADDR="https://127.0.0.1:8200" BAO_SKIP_VERIFY=true \
+    sh -c 'IFS= read -r BAO_TOKEN && export BAO_TOKEN && exec "$@"' sh "$@"
+}
+
 # curl_config <option> <value>: D-1137-CURL-STDIN (#1137). Print one line of a curl config file for `curl -K -`, so
 # a password or token reaches curl on stdin and never on its argv (host `ps`). Options used here: user (for -u),
 # header (for -H) and data-raw (for -d, without its @file reading). Inside quotes curl reads \\ \" \n \r as the

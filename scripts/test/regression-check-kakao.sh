@@ -3943,7 +3943,7 @@ PYEOF'
     python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 
   # R508 (D-1137, #1137): install scripts put passwords on helm, curl and git command lines, readable with `ps`.
-  check R508 "no password or token on a helm, curl or git command line (#1137): no unlisted expansion in a helm --set of any install script or portal script (arrays and continuations included), no curl -u, auth header or secret body on argv, no credential in a URL; the real blocks of 08-5, 11-3, 12, 13-2 and 14 run with stubs and a real curl against a local server: secrets on no argv, hard values (quotes, backslash, braces, leading dash, digits, newline) arrive unchanged, a retried upload sends them again, the git header only on clone and push; 35 mutations caught" \
+  check R508 "no password, token or key on a command line (#1137, #1142): no unlisted expansion in a helm --set of any install script or portal script (arrays and continuations included), no curl -u, auth header or secret body on argv, no credential in a URL; the real blocks of 08-5, 11-3, 12, 13-2 and 14 run with stubs and a real curl against a local server: secrets on no argv, hard values (quotes, backslash, braces, leading dash, digits, newline) arrive unchanged, a retried upload sends them again, the git header only on clone and push; no secret after env, sudo or kubectl exec, as a bao unseal key or bao write value, on sshpass -p, --token/--secret or redis-cli -a, nor in a manifest (left sites in ARGV_ALLOW, stale entry fails); the OpenBao blocks of 08-4, 11-3 and 13-2 get token and key on stdin with the same exit codes; 62 mutations caught" \
     python3 scripts/test/lib/check-argv-secrets.py --mutation-verify
 }
 

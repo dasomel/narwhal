@@ -179,9 +179,24 @@ kubectl config set-cluster "${cluster_id}" \
   --certificate-authority="${ca_file}" \
   --embed-certs=true \
   --kubeconfig="${output_dir}/kubeconfig" >/dev/null
+# D-1142-KUBECONFIG (#1142): `set-credentials` reads a token only from argv (host `ps`), so it writes a
+# placeholder and the token replaces it in this file, through the environment. Cost: relies on the file holding
+# the placeholder literally; anything else stops the export.
 kubectl config set-credentials "narwhal-portal" \
-  --token="${token}" \
+  --token=NARWHAL_TOKEN_PLACEHOLDER \
   --kubeconfig="${output_dir}/kubeconfig" >/dev/null
+TOKEN="${token}" KUBECONFIG_FILE="${output_dir}/kubeconfig" python3 - <<'PYEOF'
+import os
+import sys
+
+path = os.environ["KUBECONFIG_FILE"]
+with open(path, encoding="utf-8") as source:
+    text = source.read()
+if text.count("NARWHAL_TOKEN_PLACEHOLDER") != 1:
+    sys.exit("ERROR: token placeholder not found exactly once in the exported kubeconfig")
+with open(path, "w", encoding="utf-8") as output:
+    output.write(text.replace("NARWHAL_TOKEN_PLACEHOLDER", os.environ["TOKEN"]))
+PYEOF
 kubectl config set-context "${cluster_id}" \
   --cluster="${cluster_id}" \
   --user="narwhal-portal" \

@@ -951,7 +951,8 @@ fi
 `kubectl apply`로 만들면 다음에 저장소 매니페스트를 apply할 때 `serverName`이 지워져 이전 아카이브를 가리킵니다.
 
 **생성이나 복구가 실패하면** `OLD`와 사본은 그대로입니다. `narwhal-db`가 없거나 `unrecoverable`일 때만 아래로 다시
-만듭니다. 다른 phase(`Setting up primary` 등)는 복구 중이니 기다립니다.
+만듭니다. 다른 phase(`Setting up primary` 등)는 복구 중이니 기다립니다. `unrecoverable`은 복원 컨테이너가 처음
+실패하면 바로 붙고 kubelet은 계속 재시도하므로, 원인(S3 등)을 먼저 고친 뒤 실행하세요.
 
 ```bash
 APPS='' CUR=''
@@ -1047,7 +1048,7 @@ kubectl rollout status deployment/gitea -n devtools --timeout=600s
 kubectl rollout status deployment/harbor-core -n devtools --timeout=600s
 kubectl rollout status statefulset/keycloak -n iam --timeout=600s
 [ -d ~/narwhal-dr-approved ] && mv ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)   # 다음 복구가 쓰지 않게
-newest "$(primary)"   # Step 1을 실행한 셸에서. 로그인, push 뒤 다시 실행하면 시각이 새로워져야 합니다
+type newest > /dev/null 2>&1 && newest "$(primary)"   # Step 1을 실행한 셸에서만 출력. 로그인, push 뒤 다시 실행하면 새로워집니다
 ```
 
 사본과 이전 데이터는 NFS 공간을 계속 차지합니다. 며칠 정상 운영한 뒤, 새 아카이브에서 Step 1, 3, 4로 복원을
@@ -2070,25 +2071,24 @@ vagrant ssh master-1 -c "sudo journalctl -u kubelet -n 100 --no-pager"
 
 ## 부록: narwhal-db 복구 검증 기록
 
-2026-12-23, 일회용 VM을 master-1로 삼아 이 문서에서 추출한 명령을 실행했습니다: kind(Kubernetes 1.37.0,
-워커 2), Cilium 1.20.5, NFSv3(XFS)와 `nfs-csi`(`Retain`, 저장소의 `subDir`), CNPG 1.31.0, PostgreSQL 18.7,
-SeaweedFS 4.58 단일 파드, 저장소의 `07-cnpg.sh`와 storage/database NetworkPolicy, 실제 Gitea 28.4.0과
-Keycloak 26.8.3. 시험에서 나온 문제로 Step 2, 4, 5, 9, 10을 중간에 고쳤습니다. 연속 복구 두 번과 PITR은 그 수정이
-일부 빠진 상태로, 손상 시험은 그때의 명령으로 끝까지(DB가 죽어 있어 처음의 Step 3은 제외) 실행했습니다.
+2026-12-23, 일회용 VM을 master-1로 삼아 이 문서에서 추출한 명령을 실행했습니다: kind(Kubernetes 1.37.0, 워커 2),
+Cilium 1.20.5, NFS(XFS)와 `nfs-csi`(`Retain`), CNPG 1.31.0, PostgreSQL 18.7, SeaweedFS 4.58 단일 파드, 저장소의
+`07-cnpg.sh`와 storage/database NetworkPolicy, 실제 Gitea 28.4.0과 Keycloak 26.8.3. Harbor, Argo CD controller,
+Keycloak Operator는 이름이 같은 대역입니다.
 
-| 시험 | 결과 |
-|------|------|
-| 연속 복구 두 번 | 두 번째는 첫 번째의 `NEW`를 읽어 최신 행까지 복구, 아카이빙과 새 Backup 정상 |
-| 시작 전에 S3 차단 | Step 3에서 5분 뒤 중단, Step 6은 삭제 거부. WAL 전환 직전에 읽은 `ContinuousArchiving`은 `True`였음 |
-| `completed`인데 WAL이 없는 Backup | Step 4에서 중단, 원본 유지. 한 경우는 `healthy`였지만 데이터가 12분 이전이었음 |
-| 두 인스턴스의 `pg_control` 손상(`CrashLoopBackOff`) | hibernation으로는 멈추지 않아 Operator를 멈추는 블록을 추가. 그 뒤 손상 직전 행까지 복구. **Step 6의 DB 파드 확인이 생기기 전에 실행** |
-| PITR(+09), 범위 앞뒤의 목표 시각 | 목표 5초 전 행까지 복구, 범위 밖은 Step 4에서 실패 |
-| `Cluster`가 이미 삭제됨 | Backup에서 `OLD`를 읽어 복구. Step 5의 사본은 단독 모드로 열어 최신 행을 읽음 |
+| 시험 | 관찰한 결과 |
+|------|-------------|
+| 정상 DB에서 Step 1~10(Step 9 뒤의 Step 3 포함) | Step 4가 자동으로 `RESTORE_OK=yes`, Step 7의 두 출력이 같음. `07-cnpg.sh` 재실행 뒤에도 예약 백업은 꺼진 채였고 Step 10이 다시 켬 |
+| 두 인스턴스의 `pg_control`을 0바이트로 손상, Step 1~7 | Step 3 중단(`WAL_OK` 직접 입력), Step 4는 직접 판단. hibernation은 `WaitingForHealthy`로 보류. Step 5 뒤 Operator를 켜자 파드가 다시 생겨 `CrashLoopBackOff`였고 Step 6은 진행. CNPG는 `pg_controldata` 실패를 기록하고 **이전 pgdata를 삭제**. 마지막으로 아카이브된 행까지 복구 |
+| Step 5 뒤 중단 블록(새 셸) | 정상 DB: `Ready` 2/2, "Step 10"(두 번 실행해 같음). 손상 DB: 약 11분 뒤 `중단`, Operator 1개, 예약 백업 켜짐 |
+| 복구 중에 재시도 블록 | `Waiting for the instances to become active`에서 세 번 거부, Cluster의 UID 그대로 |
+| 복구가 실패한 뒤 재시도 블록(S3 NetworkPolicy 제거) | 약 3분 뒤 `unrecoverable`. 정책을 되돌리고 실행하니 다시 만들어 `healthy`, 그 뒤 Step 7~10 정상 |
 
-**확인하지 않은 것:** 최종 명령을 정상 DB에서 처음부터 끝까지 실행한 적은 없습니다. 그 뒤에 더한 안전장치(예약 백업
-정지, 여유 공간·파드 재확인, 중단·재시도 블록, 빈 값과 조회 오류 거부)는 stub `kubectl`로만 확인했고 클러스터에서
-실행하지 않았습니다. `pg_control`을 읽지 못할 때의 pgdata 삭제는 CNPG 1.31.0 소스로만 확인했습니다. 그 밖에
-Vagrant 클러스터 자체와 ambient mesh(15008), 실제 Harbor(실제 스키마에 행을 쓰는 대역 사용),
-Argo CD와 Keycloak Operator(이름만 같은 대역 사용), SeaweedFS chart 배포, `single` 토폴로지의 복구(매니페스트
-변환만 확인), 대용량 데이터의 소요 시간, `14-gitops-bootstrap.sh`, pgdata 사본으로 클러스터를 다시 만드는 절차,
+앞선 시험(그때의 명령): 연속 복구 두 번, 시작 전 S3 차단(Step 3에서 중단), `completed`인데 WAL이 없는
+Backup(Step 4에서 중단, 한 경우는 `healthy`였지만 12분 이전 데이터), PITR(+09)과 범위 밖 시각, `Cluster`가 이미 삭제된
+경우의 복구와 pgdata 사본을 단독 모드로 열기.
+
+**확인하지 않은 것:** Vagrant 클러스터 자체와 ambient mesh(15008), 실제 Harbor, Argo CD, Keycloak Operator,
+SeaweedFS chart 배포, `single` 토폴로지의 복구, 대용량 데이터의 소요 시간, `14-gitops-bootstrap.sh`, 최종 명령으로의
+PITR, 수동 멈춘-복구 블록, 디스크 부족과 빈 값의 직접 판단(stub으로만), pgdata 사본으로 클러스터를 다시 만드는 절차,
 7일 retention이 이전 아카이브에 미치는 영향.

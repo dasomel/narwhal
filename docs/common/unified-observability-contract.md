@@ -152,7 +152,7 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 - 늘어나는 양(계산값, 측정 아님): Kubernetes Dashboard API가 30초마다 `services/proxy`로 metrics-scraper를 확인해 클러스터 전체 하루 약 5,760줄, portal의 kubelet 설정 조회(`nodes/proxy`, 캐시 60초)가 노드당 하루 최대 2,880줄을 더한다. proxy 요청 하나는 두 줄이다.
 - kubelet의 10250 포트를 직접 호출하면 apiserver를 거치지 않아 기록되지 않는다.
 - kubelet의 `exec` probe는 apiserver를 거치지 않아 기록되지 않는다.
-- portal 감사 파서는 2048자를 넘는 `requestURI`가 있는 줄을 거부(`rejected`)한다. 긴 명령은 portal 목록에 안 보이므로 Loki에서 확인한다.
+- portal은 2048자를 넘는 `requestURI`를 잘라서 보여 주고 `truncatedFields`에 표시한다(#1150). 명령의 뒷부분은 Loki에서 확인한다. 감사 로그 한 줄이 약 256KB를 넘으면 Loki도 버릴 것으로 보이므로(#1155) 그때는 노드의 `/var/log/kubernetes/audit/audit.log`를 본다.
 
 ### 기존 클러스터에 적용
 

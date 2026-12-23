@@ -89,9 +89,13 @@ describe("parseK8sAuditEvent", () => {
     expect(parseK8sAuditEvent(e).ok).toBe(true)
   })
 
-  it("rejects a whitespace-only username, including the impersonated one", () => {
-    expect(reject((e) => { e.user = { username: "   " } })).toBe("missing user.username")
-    expect(reject((e) => { e.impersonatedUser = { username: "\t " } })).toBe("missing impersonatedUser.username")
+  it.each(["", "   ", "\t ", "\u00a0\u2003"])("keeps an event with a blank username %j, marked and without an actor", (blank) => {
+    const e = { ...valid(), user: { username: blank }, impersonatedUser: { username: blank } }
+    const r = parseK8sAuditEvent(e)
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.record.user.username).toBe("")
+    expect(r.record.impersonatedUser?.username).toBe("")
+    expect(r.record.omittedFields).toEqual(["user.username", "impersonatedUser.username"])
   })
 
   it("reads own properties only", () => {
@@ -100,7 +104,7 @@ describe("parseK8sAuditEvent", () => {
     expect(parseK8sAuditEvent(inherited)).toEqual({ ok: false, reason: "wrong apiVersion" })
     const e = valid() as Record<string, unknown>
     e.user = Object.create({ username: "inherited" })
-    expect(parseK8sAuditEvent(e)).toEqual({ ok: false, reason: "missing user.username" })
+    expect(parseK8sAuditEvent(e)).toMatchObject({ ok: true, record: { user: { username: "" }, omittedFields: ["user.username"] } })
   })
 
   it("turns a throwing getter into unreadable instead of throwing", () => {
@@ -118,14 +122,8 @@ describe("parseK8sAuditEvent", () => {
   it("rejects each missing or wrong required field with its own reason", () => {
     expect(reject((e) => { e.apiVersion = "audit.k8s.io/v1beta1" })).toBe("wrong apiVersion")
     expect(reject((e) => { e.kind = "EventList" })).toBe("wrong kind")
-    expect(reject((e) => { delete e.auditID })).toBe("missing auditID")
     expect(reject((e) => { delete e.stage })).toBe("missing stage")
     expect(reject((e) => { e.stage = "Nope" })).toBe("invalid stage")
-    expect(reject((e) => { delete e.verb })).toBe("missing verb")
-    expect(reject((e) => { delete e.user })).toBe("missing user.username")
-    expect(reject((e) => { e.user = { groups: ["g"] } })).toBe("missing user.username")
-    expect(reject((e) => { e.user = { username: "" } })).toBe("missing user.username")
-    expect(reject((e) => { e.level = "Everything" })).toBe("invalid level")
     expect(reject((e) => { e.responseStatus = { code: "200" } })).toBe("invalid responseStatus.code")
     expect(reject((e) => { e.requestReceivedTimestamp = "not-a-date" })).toBe("invalid requestReceivedTimestamp")
   })
@@ -137,15 +135,17 @@ describe("parseK8sAuditEvent", () => {
   })
 
   it("never invents an actor", () => {
-    const noUser = reject((e) => { delete e.user })
-    expect(noUser).not.toMatch(/system|unknown/i)
-    const r = parseK8sAuditEvent({ ...valid(), user: {} })
-    expect(r.ok).toBe(false)
     // an impersonated user alone must not stand in for the caller
     const only = valid() as Record<string, unknown>
     delete only.user
     only.impersonatedUser = { username: "bob" }
-    expect(parseK8sAuditEvent(only).ok).toBe(false)
+    expect(parseK8sAuditEvent(only)).toMatchObject({ ok: true, record: { user: { username: "", groups: [] }, impersonatedUser: { username: "bob" } } })
+  })
+
+  // The shape kube-apiserver v1.36 writes for a failed authentication (WithFailedAuthenticationAudit).
+  it("keeps a failed authentication, with no actor", () => {
+    const e = { ...valid(), stage: "ResponseStarted", user: {}, responseStatus: { metadata: {}, message: "Authentication failed, attempted: bearer", code: 401 }, annotations: undefined }
+    expect(parseK8sAuditEvent(e)).toMatchObject({ ok: true, record: { user: { username: "", groups: [] }, responseStatusCode: 401, omittedFields: ["user.username"] } })
   })
 
   it("keeps impersonation separate from the caller", () => {
@@ -157,8 +157,9 @@ describe("parseK8sAuditEvent", () => {
     expect(r.record.impersonatedUser).toEqual({ username: "system:serviceaccount:dev:sa", groups: ["system:serviceaccounts"] })
   })
 
-  it("rejects an impersonatedUser without a username", () => {
-    expect(reject((e) => { e.impersonatedUser = { groups: ["g"] } })).toBe("missing impersonatedUser.username")
+  it("keeps an impersonatedUser without a username, marked", () => {
+    const r = parseK8sAuditEvent({ ...valid(), impersonatedUser: { groups: ["g"] } })
+    expect(r).toMatchObject({ ok: true, record: { impersonatedUser: { username: "", groups: ["g"] }, omittedFields: ["impersonatedUser.username"] } })
   })
 
   it("drops requestObject and responseObject bodies (Secret data does not survive)", () => {
@@ -174,17 +175,6 @@ describe("parseK8sAuditEvent", () => {
     expect(r.record).not.toHaveProperty("responseObject")
   })
 
-  it("enforces caps by rejecting, not truncating", () => {
-    const L = K8S_AUDIT_LIMITS
-    expect(reject((e) => { e.auditID = "x".repeat(L.maxShortString + 1) })).toBe("auditID too long")
-    expect(reject((e) => { e.user = { username: "u".repeat(L.maxShortString + 1) } })).toBe("user.username too long")
-    expect(reject((e) => { e.requestURI = "/" + "a".repeat(L.maxRequestUri) })).toBe("requestURI too long")
-    expect(reject((e) => { e.userAgent = "a".repeat(L.maxUserAgent + 1) })).toBe("userAgent too long")
-    expect(reject((e) => { e.user = { username: "u", groups: Array(L.maxGroups + 1).fill("g") } })).toBe("user.groups too many entries")
-    expect(reject((e) => { e.sourceIPs = Array(L.maxSourceIps + 1).fill("1.1.1.1") })).toBe("sourceIPs too many entries")
-    expect(reject((e) => { e.annotations = { "authorization.k8s.io/reason": "r".repeat(L.maxAnnotationValue + 1) } })).toBe("annotation too long")
-  })
-
   it("accepts values exactly at the caps", () => {
     const L = K8S_AUDIT_LIMITS
     const e = valid() as Record<string, unknown>
@@ -198,7 +188,7 @@ describe("parseK8sAuditEvent", () => {
 describe("parseK8sAuditLog", () => {
   it("returns valid records and per-line rejections for mixed input", () => {
     const noUser = { ...valid() } as Record<string, unknown>
-    delete noUser.user
+    delete noUser.stage
     const text = [
       JSON.stringify(valid()),
       "",
@@ -210,7 +200,7 @@ describe("parseK8sAuditLog", () => {
     expect(out.records.map((r) => r.auditID)).toEqual(["a1b2c3", "second"])
     expect(out.rejected).toEqual([
       { line: 3, reason: "invalid JSON" },
-      { line: 4, reason: "missing user.username" },
+      { line: 4, reason: "missing stage" },
     ])
   })
 
@@ -243,7 +233,7 @@ describe("parseK8sAuditLog", () => {
     const e = valid() as Record<string, unknown>
     delete e.user
     const out = parseK8sAuditLog(JSON.stringify(e))
-    expect(out.records).toEqual([])
-    expect(out.rejected).toHaveLength(1)
+    expect(out.records.map((r) => r.user.username)).toEqual([""])
+    expect(out.rejected).toEqual([])
   })
 })

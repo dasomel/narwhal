@@ -3953,6 +3953,10 @@ PYEOF'
   # R509 (D-AUDIT-STREAM, #1147): kubectl streams over WebSocket (verb get), which the read None rule dropped.
   check R509 "exec, attach, port-forward and proxy are audited (#1147): the audit policy heredoc of 02-init-cluster.sh and 02-join-control-plane.sh, evaluated first-match, records pods/exec, attach, portforward, pods|services|nodes/proxy at Metadata for get and create, keeps pods/log and ordinary reads and health URLs at None and secrets at Metadata; both copies identical and no third copy; 21 mutations caught" \
     python3 scripts/test/lib/check-audit-policy-streams.py --mutation-verify
+
+  # R510 (#1148): section 12 of the DR runbook moves OpenBao data only when it cannot be opened.
+  check R510 "OpenBao re-initialization in disaster-recovery.md section 12 (#1148), its blocks run against a stub kubectl: the gate refuses an OpenBao that is open, that the stored key opens or partly opens, an unseal or lookup error, unreadable status while data exists (also when only the second read fails), a previous work directory and a node without the NFS directory; the move, init, save, restore, finish, undo and cleanup blocks act only in their phase, keys are never overwritten, the Secret is written and verified only with a token of this OpenBao, undo after step 5 needs a confirmation, steps 6, 7 and undo resume what a lost shell left stopped and clean-up requires it, an empty init.json is no init, restore is decided by which key opens it, and the corrupt-data override applies only to an unreadable status; 41 mutations caught" \
+    python3 scripts/test/lib/check-openbao-reinit.py --mutation-verify
 }
 
 #=========================================

@@ -571,6 +571,9 @@ kubectl get pod -n storage openbao-0
 # → 1/1 Running 확인
 ```
 
+**키가 없거나 맞지 않거나 데이터를 잃었다면** PVC를 지우거나 다시 `init`하지 말고
+[재해 복구 12절](../vagrant/disaster-recovery.md#openbao-재초기화-키데이터-손실)을 따릅니다.
+
 **자동화 권장**: Vault Auto-Unseal (KMS 또는 Transit) 도입 또는 재부팅 후 unseal을 수행하는 CronJob/operator 검토.
 
 ---

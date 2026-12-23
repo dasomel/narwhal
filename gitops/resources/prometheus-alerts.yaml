@@ -877,6 +877,29 @@ spec:
               alloy-logs 파드/PodMonitor(monitoring/alloy-logs)와 apiserver 감사 로그 파일을 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditlogingeststalled-대응
 
+        # D-1155-DISCARD-ALERT: Loki refused an audit line (any reason: line_too_long, rate_limited, ...), so it is
+        # in audit.log on the node only. retention_hours="2160" is the audit stream (the only 90d stream).
+        # Rate-limited pushes are counted per attempt and Alloy retries them, so reason=rate_limited can fire
+        # without a loss. Loki counter; the second branch catches the first burst of a new series.
+        - alert: AuditLogLineDiscarded
+          expr: |
+            sum by (reason) (increase(loki_discarded_samples_total{retention_hours="2160"}[15m])) > 0
+            or
+            sum by (reason) (
+              loki_discarded_samples_total{retention_hours="2160"}
+              unless
+              loki_discarded_samples_total{retention_hours="2160"} offset 15m
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Loki가 감사 로그 줄을 버림: reason={{ $labels.reason }}"
+            description: >-
+              Loki가 감사 스트림({job="kube-apiserver-audit"}, 보존 2160h)의 줄을 거부했습니다. 해당 이벤트는 Loki,
+              Grafana, 포털에 없을 수 있고 컨트롤 플레인 노드의 /var/log/kubernetes/audit/audit.log에만 남습니다.
+              reason 라벨과 Loki 로그를 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditloglinediscarded-대응
+
     # -------------------------------------------------------------------------
     # admission-webhooks (#143, D-143-WEBHOOK-ALERTS, D-143-ERROR-TYPE, D-143-FIRST-SAMPLE, D-143-LATENCY-BOUND):
     # kube-apiserver 쪽에서 본 admission webhook 호출 실패/fail-open/지연. 백엔드(Kyverno 등) 메트릭이 아니라

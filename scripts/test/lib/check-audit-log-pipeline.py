@@ -23,6 +23,12 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     every service account named in full, never a `.+`/`.*` wildcard in a service-account part), plus kube-vip's
     kubernetes-admin on exactly kube-system/plndr-cp-lock (second stage pinning objectRef.name); create/delete/
     patch, humans, unknown SAs and a known SA in another namespace stay recorded;
+  - D-1155-CUT (narwhal#1155): after the drops, one stage.template + stage.output rebuild ONLY a line over a
+    threshold below Loki's max_line_size (262144) from its parsed JSON: the single thing the template prints is
+    toRawJson of the event (so the line stays valid JSON and a shorter line is untouched), capped values stay
+    above the portal parser's own caps, the administrator groups and the last source IP survive, the top-level
+    narwhalTruncated mark is always set, and no literal Go-template opening braces reach extraConfig (the
+    k8s-monitoring chart runs Helm tpl over it);
   - the portal reader queries exactly {job="kube-apiserver-audit"} and reports zero lines over a window
     of 5 minutes or more as unavailable/no_audit_lines, never empty.
 """
@@ -39,7 +45,8 @@ INIT = "scripts/cluster/02-init-cluster.sh"
 JOIN = "scripts/cluster/02-join-control-plane.sh"
 READER = "portal/src/lib/k8s-audit-source.ts"
 REG = "scripts/test/regression-check-kakao.sh"
-FILES = {"gitops": K8SMON, "boot": MON_SH, "init": INIT, "join": JOIN, "reader": READER, "reg": REG}
+PARSER = "portal/src/lib/k8s-audit-event.ts"
+FILES = {"gitops": K8SMON, "boot": MON_SH, "init": INIT, "join": JOIN, "reader": READER, "reg": REG, "parser": PARSER}
 
 JOB = "kube-apiserver-audit"
 # D-357-AUDIT-INGEST: drop a lease line only for verb = update on leases by an exact allowlisted
@@ -87,6 +94,13 @@ def collector(vals: dict) -> dict:
     return c if isinstance(c, dict) else {}
 
 
+def eval_cap(expr: str) -> int:
+    n = 1
+    for f in expr.split("*"):
+        n *= int(f)
+    return n
+
+
 def audit_blocks(extra: str) -> dict[str, str]:
     """Return {'<kind> <name>': body} for the three kube_apiserver_audit components."""
     out: dict[str, str] = {}
@@ -106,6 +120,84 @@ def policy_levels(text: str, label: str, errors: list[str]) -> None:
         errors.append(f"{label}: audit policy levels must be only None/Metadata (Request/RequestResponse put bodies in the log), got {levels}")
 
 
+LOKI_MAX_LINE = 262144  # Loki default max_line_size "256KB" (pkg/validation/limits.go, v3.7.11); neither file raises it
+KEPT_FIELDS = ["kind", "apiVersion", "level", "auditID", "stage", "requestURI", "verb", "user", "impersonatedUser",
+               "sourceIPs", "userAgent", "objectRef", "responseStatus", "requestReceivedTimestamp", "stageTimestamp", "annotations"]
+ADMIN_GROUPS = '(list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-admin")'
+
+
+def actions(tmpl: str) -> tuple[list[tuple[int, str]], str]:
+    """Split a << >> template into (block depth, action) pairs and the text outside the actions."""
+    out, depth = [], 0
+    for a in re.findall(r"<<- (.*?) ->>", tmpl, flags=re.S):
+        word = a.split()[0]
+        if word == "end":
+            depth -= 1
+        out.append((depth, a))
+        if word in ("define", "if", "range", "with", "block"):
+            depth += 1
+    return out, re.sub(r"<<- .*? ->>", "", tmpl, flags=re.S)
+
+
+def check_cut(label: str, proc: str, extra: str, portal: dict[str, int], errors: list[str]) -> None:
+    def err(msg: str) -> None:
+        errors.append(f"{label}: D-1155-CUT {msg}")
+
+    if "{{" in extra:
+        err("extraConfig must not contain literal '{{' (the k8s-monitoring chart runs Helm tpl over it; write << >>)")
+    m = re.search(r'stage\.template \{\s*source\s*=\s*"audit_cut"\s*template\s*=\s*string\.replace\(string\.replace\(`(.*?)`, "<<", "\\u007b\\u007b"\), ">>", "\\u007d\\u007d"\)\s*\}\s*stage\.output \{\s*source\s*=\s*"audit_cut"\s*\}', proc, flags=re.S)
+    if not m or proc.count("stage.template {") != 1 or proc.count("stage.output {") != 1:
+        err('needs exactly one stage.template (source "audit_cut", << >> replaced by string.replace) followed by stage.output (source "audit_cut")')
+        return
+    last_drop = proc.rfind("stage.drop {")
+    if not last_drop < proc.index("stage.template {") < proc.index("stage.static_labels {"):
+        err("the cut must run after every stage.drop (the drops read the untouched line)")
+    acts, outside = actions(m.group(1))
+    if outside.strip() or "<<" in outside:
+        err("every action must be written <<- ... ->> with nothing but whitespace between, or untouched lines get rewritten")
+    top = [a for d, a in acts if d == 0 and a != "end"]
+    guard = [re.fullmatch(r"if gt \(len \.Entry\) (\d+)", a) for a in top if not a.startswith("define ")]
+    if len(guard) != 1 or not guard[0] or any(d == 1 and a.startswith("else") for d, a in acts):
+        err("only the defines and one 'if gt (len .Entry) N' without else may be at top level (shorter lines stay byte-identical)")
+    elif not 16384 <= int(guard[0].group(1)) <= LOKI_MAX_LINE // 2:
+        err(f"threshold must be between 16384 and {LOKI_MAX_LINE // 2} (well below Loki's {LOKI_MAX_LINE}), got {guard[0].group(1)}")
+    silent = r"(define|if|else|end|range|template|/\*)\b.*|/\*.*\*/|\$\w+ :?= .*"
+    printing = [(d, a) for d, a in acts if not re.fullmatch(silent, a, flags=re.S)]
+    if [a for _, a in printing] != ["toRawJson $e"]:
+        err(f"the template may print only toRawJson of the event (valid JSON, nothing unescaped), got {[a for _, a in printing]}")
+        return
+    mark = [(d, a) for d, a in acts if a.startswith('$_ := set $e "narwhalTruncated" ')]
+    if (len(mark) != 1 or mark[0][0] != printing[0][0]
+            or mark[0][1] != '$_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped)))'):
+        err("a cut line must always carry the top-level narwhalTruncated mark (originalBytes, cutFields, droppedFrom)")
+    body = [a for _, a in acts]
+    kept = 'template "keep" (list $e (list ' + " ".join(f'"{f}"' for f in KEPT_FIELDS) + ') $dropped "event")'
+    if kept not in body:
+        err(f"the rebuilt event must keep exactly {KEPT_FIELDS}")
+
+    caps = {(mm.group(1), mm.group(2)): int(mm.group(3)) for a in body
+            if (mm := re.fullmatch(r'template "cut" \(list (\$\w+) (\S+) (\d+) \$cut .*\)', a, flags=re.S))}
+    want = {
+        ("$e", '"auditID"'): "maxShortString", ("$e", '"requestURI"'): "maxRequestUri", ("$e", '"verb"'): "maxShortString",
+        ("$e", '"userAgent"'): "maxUserAgent", ("$u", '"username"'): "maxShortString", ("$ref", "$k"): "maxShortString",
+        ("$ann", '"authorization.k8s.io/reason"'): "maxAnnotationValue", ("$ann", '"authorization.k8s.io/decision"'): "maxAnnotationValue",
+    }
+    for key, name in want.items():
+        if not portal.get(name, 1 << 30) < caps.get(key, 0) <= 16384:
+            err(f"cap of {key[1]} must be above the portal's {name} (so the portal marks the cut) and at most 16384, got {caps.get(key)}")
+    group = [int(mm.group(1)) for a in body if (mm := re.fullmatch(r"if gt \(len \$s\) (\d+)", a))]
+    count = [int(mm.group(1)) for a in body if (mm := re.fullmatch(r"\$all = slice \$all 0 (\d+)", a))]
+    if len(group) != 1 or not portal.get("maxShortString", 1 << 30) < group[0] <= 1024 or len(count) != 1 or not portal.get("maxGroups", 1 << 30) < count[0] <= 128:
+        err(f"group names and group count must be capped above the portal's caps, got {group} and {count}")
+    if f"if has $s {ADMIN_GROUPS}" not in body or "$all := concat $admin $system $other" not in body:
+        err("a cut group list must keep the administrator groups first")
+    if '$_ := set $e "sourceIPs" (append (slice $ips 0 16) (last $ips))' not in body or "if gt (len $ips) 17" not in body:
+        err("sourceIPs must be cut to the first 16 plus the last one (the connecting peer)")
+    bound = [int(mm.group(1)) for a in body if (mm := re.fullmatch(r"if gt \(len \(toRawJson \$e\)\) (\d+)", a))]
+    if len(bound) != 1 or not 0 < bound[0] <= LOKI_MAX_LINE - 32768 or '$_ := set $u "groups" (slice (get $u "groups") 0 8)' not in body:
+        err(f"the rebuilt line needs the hard size bound below {LOKI_MAX_LINE} that shortens the group lists to 8")
+
+
 def check(t: dict[str, str]) -> list[str]:
     errors: list[str] = []
     m = re.search(r"- name: audit-log-path\n\s+value: (\S+)", t["init"])
@@ -117,6 +209,9 @@ def check(t: dict[str, str]) -> list[str]:
     policy_levels(t["join"], JOIN, errors)
 
     gitops, boot = values_object(t["gitops"]), boot_values(t["boot"])
+    portal = {k: eval_cap(v) for k, v in re.findall(r"^\s+(max\w+): ([\d_* ]+),", t["parser"], flags=re.M)}
+    if "maxRequestUri" not in portal:
+        errors.append(f"{PARSER}: K8S_AUDIT_LIMITS not readable (D-1155-CUT compares the pipeline caps with it)")
     blocks_by_label: dict[str, dict[str, str]] = {}
     for label, vals in ((K8SMON, gitops), (MON_SH, boot)):
         col = collector(vals)
@@ -172,9 +267,10 @@ def check(t: dict[str, str]) -> list[str]:
             errors.append(f"{label}: stage.json must run before the stage.drop stages that read its extracted values")
         if len(re.findall(r"stage\.static_labels \{", proc)) != 1 or not re.search(r'values\s*=\s*\{\s*node\s*=\s*sys\.env\("HOSTNAME"\)\s*\}', proc):
             errors.append(f"{label}: audit loki.process must add exactly one constant label, node = sys.env(\"HOSTNAME\") (the node name, as the chart's pod-log discovery uses it; one value per control-plane node)")
-        for bad in ("stage.labels", "stage.label_keep", "stage.structured_metadata", "stage.regex", "stage.replace", "stage.template", "stage.match", "stage.output"):
+        check_cut(label, proc, extra, portal, errors)
+        for bad in ("stage.labels", "stage.label_keep", "stage.structured_metadata", "stage.regex", "stage.replace", "stage.match", "stage.truncate"):
             if bad in proc:
-                errors.append(f"{label}: audit loki.process must not use {bad} (fixed label set, whole-line drop only)")
+                errors.append(f"{label}: audit loki.process must not use {bad} (fixed label set; lines are dropped whole or rebuilt only by the D-1155-CUT template)")
         if re.findall(r"forward_to\s*=\s*(\[[^\]]*\])", proc) != ["[loki.write.loki.receiver]"]:
             errors.append(f"{label}: audit loki.process must forward only to loki.write.loki.receiver")
     if blocks_by_label.get(K8SMON) and blocks_by_label.get(MON_SH) and blocks_by_label[K8SMON] != blocks_by_label[MON_SH]:
@@ -249,6 +345,26 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     # Caught ONLY by the GitOps/bootstrap parity check: sync_period is not pinned by any per-block rule.
     ("parity-only: bootstrap block drifts from GitOps", "boot", 'sync_period  = "30s"', 'sync_period  = "31s"'),
 ]
+CUT_MUTATIONS: list[tuple[str, str, str, str, str]] = [
+    ("cut removed", "gitops", "stage.output {", "stage.unused {", "needs exactly one stage.template"),
+    ("literal braces reach Helm tpl", "boot", "<<- define \"cut\" ->>", "{{- define \"cut\" -}}", "literal '{{'"),
+    ("threshold at Loki's limit", "gitops", "if gt (len .Entry) 131072", "if gt (len .Entry) 262144", "threshold must be"),
+    ("threshold rewrites normal lines", "boot", "if gt (len .Entry) 131072", "if gt (len .Entry) 0", "threshold must be"),
+    ("else branch on the guard", "gitops", "<<- $e := fromJson .Entry ->>", "<<- else ->>\n@<<- $e := fromJson .Entry ->>", "without else"),
+    ("whitespace leaks into short lines", "boot", "<<- define \"keep\" ->>", "<< define \"keep\" >>", "written <<- ... ->>"),
+    ("raw line printed (unescaped)", "gitops", "<<- toRawJson $e ->>", "<<- .Entry ->>", "may print only toRawJson"),
+    ("hand-built JSON printed", "boot", "<<- toRawJson $e ->>", "<<- print \"{\\\"a\\\":\" $e.auditID ->>", "may print only toRawJson"),
+    ("mark removed", "gitops", "<<- $_ := set $e \"narwhalTruncated\"", "<<- $_ := set $e \"note\"", "narwhalTruncated mark"),
+    ("mark only sometimes", "boot", '<<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped))) ->>', '<<- if $cut ->><<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped))) ->><<- end ->>', "narwhalTruncated mark"),
+    ("user dropped from the rebuilt line", "gitops", '"verb" "user" "impersonatedUser" "sourceIPs"', '"verb" "impersonatedUser" "sourceIPs"', "must keep exactly"),
+    ("requestURI cap below the portal's", "boot", '"requestURI" 8192', '"requestURI" 2048', "maxRequestUri"),
+    ("username cap removed", "gitops", '<<- template "cut" (list $u "username"', '<<- template "nocut" (list $u "username"', 'cap of "username"'),
+    ("portal requestURI cap raised past the pipeline", "parser", "maxRequestUri: 2048", "maxRequestUri: 9000", "maxRequestUri"),
+    ("admin groups not kept", "boot", 'if has $s (list "system:masters" ', 'if has $s (list ', "administrator groups"),
+    ("connecting peer lost", "gitops", "(last $ips))", "(first $ips))", "connecting peer"),
+    ("hard size bound removed", "boot", "if gt (len (toRawJson $e)) 200000", "if false", "hard size bound"),
+    ("cut before the drops", "gitops", "stage.drop {\n@  source              = \"audit_request_object\"", "stage.template {}\n@stage.drop {\n@  source              = \"audit_request_object\"", "D-1155-CUT"),
+]
 PARITY_ONLY = {"parity-only: bootstrap block drifts from GitOps"}
 
 
@@ -290,7 +406,22 @@ def main() -> int:
             if name in PARITY_ONLY and not all(" differ " in e for e in errs):
                 print(f"FAIL: {name} must be caught only by the parity check, got {errs}", file=sys.stderr)
                 return 1
-        print(f"PASS: R457 audit log pipeline pinned ({len(MUTATIONS)} mutations rejected)")
+        for name, key, old, new, reason in CUT_MUTATIONS:
+            mutated = copy.deepcopy(texts)
+            old_i = old.replace("\n@", "\n")
+            found = re.search("\n *".join(re.escape(p) for p in old.split("\n@")) if "\n@" in old else re.escape(old_i), mutated[key])
+            if not found:
+                print(f"FAIL: mutation target not found for {name}", file=sys.stderr)
+                return 1
+            i = found.start()
+            ls = mutated[key].rfind("\n", 0, i) + 1
+            indent = re.match(r" *", mutated[key][ls:]).group(0)
+            mutated[key] = mutated[key][:i] + new.replace("\n@", "\n" + indent) + mutated[key][found.end():]
+            errs = check(mutated)
+            if not any(reason in e for e in errs):
+                print(f"FAIL: mutation {name!r} not rejected for {reason!r}: {errs}", file=sys.stderr)
+                return 1
+        print(f"PASS: R457 audit log pipeline pinned ({len(MUTATIONS) + len(CUT_MUTATIONS)} mutations rejected)")
         return 0
     print("PASS: R457 audit log pipeline pinned")
     return 0

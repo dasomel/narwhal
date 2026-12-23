@@ -338,8 +338,8 @@ APISIX에 실제로 올라간 값은 admin API로 확인한다 — APISIX/etcd �
 없으므로 임시 파드를 쓴다:
 
 ```bash
-kubectl -n platform-system run probe --image=curlimages/curl:8.11.0 --restart=Never \
-  --labels=app.kubernetes.io/name=apisix-ingress-controller --command -- sleep 300
+kubectl -n platform-system run probe --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none --command -- sleep 300
 kubectl -n platform-system wait --for=condition=Ready pod/probe --timeout=60s
 ADMIN_KEY=$(kubectl -n platform-system get secret apisix-admin-key -o jsonpath='{.data.key}' | base64 -d)
 BASE="http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin"
@@ -352,7 +352,7 @@ printf 'header = "X-API-KEY: %s"\n' "${ADMIN_KEY}" |
 kubectl -n platform-system delete pod probe
 ```
 
-라벨 `app.kubernetes.io/name=apisix-ingress-controller`이 없으면 `apisix-admin-ingress-policy`가 9180 접속을 막는다. 이 문서의 이전 명령(키를 `kubectl exec` 인자로 전달)을 실행한 적이 있으면 [`scripts/cluster/rotate-apisix-admin-key.sh`](../common/apisix-admin-api.md#rotating-the-adminviewer-keys-live-cluster)로 키를 교체한다.
+파드에는 라벨 `app.kubernetes.io/name=apisix-ingress-controller`와 `istio.io/dataplane-mode=none`이 둘 다 필요하다. ambient 메시 안의 파드는 `platform-system` waypoint를 거치며 신원이 바뀌어, controller 라벨만으로는 `apisix-admin-ingress-policy`가 9180 접속을 막는다. 이 문서의 이전 명령(키를 `kubectl exec` 인자로 전달)을 실행한 적이 있으면 [`scripts/cluster/rotate-apisix-admin-key.sh`](../common/apisix-admin-api.md#rotating-the-adminviewer-keys-live-cluster)로 키를 교체한다.
 
 `404 {"message":"Key not found"}`가 돌아오면 SSL 문제가 아니라 etcd 빈-prefix 교착이다 —
 [`apisix-etcd-recovery.md`](../common/apisix-etcd-recovery.md)를 따른다.

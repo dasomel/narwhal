@@ -142,11 +142,13 @@ Seed every collection the controller's startup sync touches, from a throwaway po
 inside the cluster (the apisix/etcd containers have no shell/curl).
 Note: `apisix-admin-ingress-policy` restricts ingress on port 9180 to the ingress
 controller (`app.kubernetes.io/name: apisix-ingress-controller`) and portal. Break-glass
-recovery pods must carry this label to reach the Admin API:
+recovery pods need that label **and** `istio.io/dataplane-mode=none`, as the controller has:
+in the ambient mesh the `platform-system` waypoint replaces the pod's identity and the policy
+denies it, label or not.
 
 ```bash
-kubectl -n platform-system run seed-batch --image=curlimages/curl:8.11.0 --restart=Never \
-  --labels=app.kubernetes.io/name=apisix-ingress-controller \
+kubectl -n platform-system run seed-batch --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
   --command -- sleep 180
 kubectl -n platform-system wait --for=condition=Ready pod/seed-batch --timeout=30s
 
@@ -188,8 +190,8 @@ import json
 payload = {'cert': open('/tmp/seed.crt').read(), 'key': open('/tmp/seed.key').read(), 'snis': ['bootstrap.invalid.local']}
 json.dump(payload, open('/tmp/seed_ssl_payload.json', 'w'))
 "
-kubectl -n platform-system run seed-ssl --image=curlimages/curl:8.11.0 --restart=Never \
-  --labels=app.kubernetes.io/name=apisix-ingress-controller --command -- sleep 60
+kubectl -n platform-system run seed-ssl --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none --command -- sleep 60
 kubectl -n platform-system wait --for=condition=Ready pod/seed-ssl --timeout=30s
 kubectl -n platform-system cp /tmp/seed_ssl_payload.json seed-ssl:/tmp/seed_ssl_payload.json
 admin_curl seed-ssl -X PUT -H "Content-Type: application/json" \
@@ -212,8 +214,8 @@ Wait ~1-2 minutes (it converges over several reconcile passes, not instantly), t
 confirm real routes landed:
 
 ```bash
-kubectl -n platform-system run recheck --image=curlimages/curl:8.11.0 --restart=Never \
-  --labels=app.kubernetes.io/name=apisix-ingress-controller \
+kubectl -n platform-system run recheck --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
   --command -- sleep 600
 kubectl -n platform-system wait --for=condition=Ready pod/recheck --timeout=30s
 admin_curl recheck "${BASE}/routes" > /tmp/routes.json

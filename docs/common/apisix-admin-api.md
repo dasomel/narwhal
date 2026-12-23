@@ -52,15 +52,15 @@ curl -i -H "X-API-KEY: ${ADMIN_KEY}" http://127.0.0.1:9180/apisix/admin/routes
 
 ### Method 2: Labeled In-Cluster Diagnostic Pod
 
-When executing from within the cluster, diagnostic pods must carry the controller label to pass `apisix-admin-ingress-policy`:
+When executing from within the cluster, diagnostic pods must carry the controller label **and** opt out of the ambient mesh (`istio.io/dataplane-mode=none`), as the controller does. `apisix-admin-ingress-policy` admits the label, but a pod in the mesh reaches port 9180 through the `platform-system` waypoint, which replaces its identity, and the policy denies it:
 
 ```bash
 # 1. Fetch admin key
 ADMIN_KEY=$(kubectl -n platform-system get secret apisix-admin-key -o jsonpath='{.data.key}' | base64 -d)
 
 # 2. Launch ephemeral probe pod with authorized label
-kubectl -n platform-system run apisix-admin-debug --image=curlimages/curl:8.11.0 --restart=Never \
-  --labels=app.kubernetes.io/name=apisix-ingress-controller \
+kubectl -n platform-system run apisix-admin-debug --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
   --command -- sleep 300
 
 kubectl -n platform-system wait --for=condition=Ready pod/apisix-admin-debug --timeout=30s
@@ -74,7 +74,7 @@ printf 'header = "X-API-KEY: %s"\n' "${ADMIN_KEY}" |
 kubectl -n platform-system delete pod apisix-admin-debug --wait=false
 ```
 
-Any pod launched without `app.kubernetes.io/name: apisix-ingress-controller` (or outside authorized namespaces) will experience connection timeouts due to NetworkPolicy enforcement.
+A pod launched without both labels (`app.kubernetes.io/name: apisix-ingress-controller` and `istio.io/dataplane-mode: none`), or outside authorized namespaces, will experience connection timeouts due to NetworkPolicy enforcement.
 
 Never put the key in the arguments of `kubectl exec` or `kubectl run`: the arguments are written to the Kubernetes audit log. If you ran an earlier version of these runbook commands, rotate the key with `scripts/cluster/rotate-apisix-admin-key.sh` (next section).
 

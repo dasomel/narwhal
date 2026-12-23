@@ -25,9 +25,9 @@ multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies 
   - a quoted command handed to `sh -c` or to ssh and its wrappers is read as a command of its own;
   - no xtrace in a script that feeds a secret over stdin;
   - docs/**/*.md and portal/docs/**/*.md (not archive/), fenced bash/sh/zsh/unlabelled blocks: the rules above for
-    `kubectl exec` and `kubectl run` commands and `*_curl` helpers only, because their arguments reach the
-    Kubernetes audit log (#1149); also a secret-looking `kubectl run --env NAME=$value`. Host commands in docs are
-    not judged.
+    `kubectl exec`, `run` and `debug` commands (also as `k` or `$K`) and `*_curl` helpers only, because their
+    arguments reach the Kubernetes audit log (#1149); also a secret-looking `--env NAME=$value` of these. Host
+    commands in docs are not judged, nor is a single-quoted `sh -c` string: it is expanded in the pod only.
 Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
 stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
 on stdin, and the server shows what arrived. The OpenBao blocks of 08-4, 11-3 and 13-2 run the same way with a bao
@@ -37,8 +37,10 @@ for its stated reason. No cluster needed; needs curl and jq.
 Limits, not seen by the static part: `docker login -p`, `docker run -e NAME=$value` and other container tools; a
 secret in a file that a command line runs (the kubeadm `--token` in the join scripts of 02-join-*.sh); a command built in a variable and run by `eval`; a secret in a header or field
 whose name says nothing (`X-Foo: $P`, `?k=$P`, a body field `pin`); `--cookie`, `--pass`, `--proxy-*` values; curl
-under another name (`$HTTP_CLIENT`); wrappers not named above; in docs, commands inside `ssh`/`bash -c` strings, and a
-secret written literally or held in a variable whose use shows nothing (`echo $T` in a pod shell); other clients (wget, python, skopeo); flags built by
+under another name (`$HTTP_CLIENT`); wrappers not named above; in docs, commands inside `ssh`, `bash -c` or
+`vagrant ssh -c "kubectl exec ..."` strings, `--new-password`, SQL `PASSWORD '$PW'`, `console` blocks, quoted
+(`> `) blocks, other aliases of kubectl, and a secret written literally or held in a variable whose use shows
+nothing (`echo $T`); other clients (wget, python, skopeo); flags built by
 a function or read from a file; other scripts inside YAML and anything outside the directory trees scanned.
 """
 import base64
@@ -285,6 +287,11 @@ def expand(words, held):
     return args
 
 
+def kubectl_at(plain):
+    """Where kubectl is in a command, under its own name or as `k` or `$K`; None when it is not there."""
+    return next((k for k, w in enumerate(plain) if w.rsplit("/", 1)[-1] in ("kubectl", "k", "$K", "${K}")), None)
+
+
 def argv_forms(words):
     """[(form, finding)] for one command: the ways other than curl and helm to put a secret on argv (#1142)."""
     out = []
@@ -298,7 +305,7 @@ def argv_forms(words):
             name, _, value = w.partition("=")
             if expands.search(value) and (SECRET_NAME.search(name) or re.search(r"authorization\s*:", value, re.I)):
                 out.append(("env NAME=", f"{name}=$... after env/sudo/kubectl exec is on argv"))
-        if w.startswith("--env") and "kubectl" in plain[:k]:
+        if w.startswith("--env") and kubectl_at(plain[:k]) is not None:
             name, _, value = (w[6:] if w.startswith("--env=") else following).partition("=")
             if expands.search(value) and SECRET_NAME.search(name):
                 out.append(("--env", f"--env {name}=$... of kubectl run is in the Pod spec and on argv"))
@@ -405,10 +412,10 @@ def scan_commands(path, commands, held, seen_set, seen_argv):
 
 
 def audited(words):
-    """A command of a runbook whose arguments reach the audit log: kubectl exec/run, or a `*_curl` helper."""
+    """A command of a runbook whose arguments reach the audit log: kubectl exec/run/debug, or a `*_curl` helper."""
     plain = [unquote(w) for w in words]
-    kubectl = next((k for k, w in enumerate(plain) if w.rsplit("/", 1)[-1] == "kubectl"), None)
-    if kubectl is not None and {"exec", "run"} & set(plain[kubectl + 1:]):
+    kubectl = kubectl_at(plain)
+    if kubectl is not None and {"exec", "run", "debug"} & set(plain[kubectl + 1:]):
         return True
     return bool(plain) and plain[0].endswith("_curl")
 
@@ -421,6 +428,9 @@ def scan_doc(path, text):
         commands = lex(body)
         held = assignments(commands)
         for words in filter(audited, commands):
+            # A single-quoted `sh -c` string is expanded in the pod: its variables never reach the request URI.
+            words = ["''" if k and words[k - 1] == "-c" and re.fullmatch("'[^']*'", w) else w
+                     for k, w in enumerate(words)]
             if REDIS_AUTH.search(" ".join(words)):
                 errs.append(f"{path}: redis-cli -a holds an expansion (use REDISCLI_AUTH): {' '.join(words)[:90]}")
             errs += scan_commands(path, [words], held, set(), set())
@@ -942,6 +952,10 @@ def mutations():
          "--env PGPASSWORD"),
         ("doc: curl -u in an unlabelled block", APISIX_DOC, "", '\n```\nX=$(kubectl exec p -- curl -u "a:$P" u)\n```\n',
          "curl -u/--user"),
+        ("doc: kubectl as k", APISIX_DOC, "", '\n```bash\nk -n n exec p -- curl -H "X-API-KEY: ${K}" u\n```\n', "auth header"),
+        ("doc: kubectl as $K", APISIX_DOC, "", '\n```bash\n$K -n n exec p -- curl -u "a:$P" u\n```\n', "curl -u/--user"),
+        ("doc: key header on kubectl debug", APISIX_DOC, "",
+         '\n```bash\nkubectl debug p -it --image=i -- curl -H "X-API-KEY: ${K}" u\n```\n', "auth header"),
     ]
 
 
@@ -974,8 +988,9 @@ def main():
     errs += [f"false positive on {line}: {e}" for line in CLEAN
              for e in static({**src, BOOT: src[BOOT] + "\n" + line + "\n"})[:1]]
     # In a runbook only audited commands are judged: a host curl stays readable there.
-    errs += [f"false positive in a doc: {e}" for e in
-             static({**src, APISIX_DOC: src[APISIX_DOC] + '\n```bash\ncurl -H "X-API-KEY: ${K}" u\n```\n'})[:1]]
+    for line in ('curl -H "X-API-KEY: ${K}" u', """kubectl exec p -- sh -c 'curl -H "X-API-KEY: $KEY" u'"""):
+        errs += [f"false positive in a doc: {e}" for e in
+                 static({**src, APISIX_DOC: src[APISIX_DOC] + f"\n```bash\n{line}\n```\n"})[:1]]
     for e in errs:
         print(f"FAIL: {e}")
     if errs:

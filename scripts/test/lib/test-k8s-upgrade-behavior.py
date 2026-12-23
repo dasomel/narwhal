@@ -2361,16 +2361,18 @@ def main() -> int:
     # Every case has its own temp dir, state dir and environment; only the read-only stubs are shared.
     pool = ThreadPoolExecutor(max_workers=4)
     futures = {pool.submit(fn): fn.__name__ for fn in tests}
-    failed = False
     for done in as_completed(futures):
-        if done.cancelled() or done.exception() is None:
+        if done.exception() is not None:
+            break  # leave the loop here: as_completed() is never told about a cancelled future and would wait for ever
+    pool.shutdown(cancel_futures=True)  # start no further case, wait for the running ones
+    failed = False
+    for fut, name in futures.items():
+        if fut.cancelled() or fut.exception() is None:
             continue
         failed = True
-        pool.shutdown(wait=False, cancel_futures=True)  # first failure: start no further case
-        err = done.exception()
-        print(f"FAIL: R471b {futures[done]}: {type(err).__name__}: {err}", file=sys.stderr)
+        err = fut.exception()
+        print(f"FAIL: R471b {name}: {type(err).__name__}: {err}", file=sys.stderr)
         traceback.print_exception(type(err), err, err.__traceback__)
-    pool.shutdown()
     if failed:
         return 1
     print(f"PASS: R471b k8s upgrade behavioural harness ({len(tests)} suites passed)")

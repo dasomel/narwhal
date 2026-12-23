@@ -585,7 +585,7 @@ Harbor, Gitea, Keycloak은 DB 비밀번호 사본을 따로 가집니다. 진행
 
 - **Step 6 전:** "중단하고 되돌리기"를 먼저 실행한 뒤 Step 1부터 다시 합니다(DB가 원래 죽어 있었으면 그 블록이
   `중단`으로 끝나도 Step 1로 갑니다). Step 1은 네 관문을 모두 `no`로 지웁니다. 시나리오 4는 `TARGET`을 다시 입력합니다.
-- **Step 6 후:** 처음부터 다시 하지 마세요. 함수와 경로를 정의하기 위해 Step 1 블록만 실행하고(`중단`이 나올 수
+- **Step 6 후:** 처음부터 다시 하지 마세요(Step 7의 확인 뒤에 생긴 새 장애만 Step 1부터 합니다). 함수와 경로를 정의하기 위해 Step 1 블록만 실행하고(`중단`이 나올 수
   있음) Step 6의 재시도 블록이나 Step 7로 갑니다. 둘은 Step 6이 삭제 직전에 저장한 `~/narwhal-dr-approved/`만
   씁니다. 재시도 블록이 앱이 떠 있다고 하면 Step 2를 실행합니다(`narwhal-db`가 없거나 복구본이면 이 폴더를
   남깁니다). `~/narwhal-dr.*`의 파일을 골라 쓰지 마세요.
@@ -681,7 +681,7 @@ APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no SUSPENDED=no
 if [ -d ~/narwhal-dr-approved ] &&
    ! { CUR=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
          -o jsonpath='{.metadata.name}|{.spec.bootstrap.recovery.source}') && [[ -z "$CUR" || "$CUR" == *'|'?* ]]; }; then
-  mv ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)
+  mv -v ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)
 fi
 SB=scheduledbackups.postgresql.cnpg.io/narwhal-db-backup
 FOUND=$(kubectl get "$SB" -n database --ignore-not-found -o name) &&
@@ -961,7 +961,8 @@ fi
 실패하면 바로 붙고 kubelet은 계속 재시도하므로, 원인(S3 등)을 먼저 고친 뒤 실행하세요.
 
 `unrecoverable`은 **복구를 마친 DB에도 붙습니다**(살아 있는 인스턴스가 잠시 없거나 두 번째 복제본의 job이 실패한
-경우). 그래서 `Ready`인 DB 파드가 있거나 Step 7이 확인을 기록했으면 이 블록은 지우지 않습니다.
+경우). 그래서 `Ready`인 DB 파드가 있거나 Step 7이 확인을 기록했으면 이 블록은 지우지 않습니다. **이번 절차의
+Step 6을 실행한 뒤에만** 쓰세요.
 
 ```bash
 APPS='' PODS='' CUR=''
@@ -1021,10 +1022,10 @@ fi
 ```bash
 NOW=$(newest "$(primary)")
 echo "== 복원본"; cat "$APPROVED/restored.txt"; echo "== 복구한 DB"; echo "$NOW"
-if [ -s "$APPROVED/restored.txt" ] && [ "$NOW" = "$(cat "$APPROVED/restored.txt")" ]; then
+if awk 'NF > 1 {n++} END {exit !n}' <<< "$NOW" && [ "$NOW" = "$(cat "$APPROVED/restored.txt")" ]; then
   touch "$APPROVED/VERIFIED" && echo "계속: 두 출력이 같습니다. Step 8로 갑니다."
 else
-  echo "중단: 다르거나 읽지 못했습니다. 앱을 시작하지 말고 원인을 찾습니다."
+  echo "중단: 다르거나 읽지 못했습니다. 앱을 시작하지 말고 원인을 찾습니다. 데이터가 틀리면 Step 1부터 다시 합니다."
 fi
 ```
 

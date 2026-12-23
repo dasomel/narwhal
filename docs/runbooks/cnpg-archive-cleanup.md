@@ -49,9 +49,9 @@
    `s3://cnpg-backup/`을 쓰면 지우지 않습니다.
 
     ```bash
-    if ! ALL=$(kubectl get cluster.postgresql.cnpg.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{.spec.backup.barmanObjectStore.destinationPath}{"\n"}{end}'); then
+    if ! ALL=$(kubectl get cluster.postgresql.cnpg.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{.spec.backup.barmanObjectStore.destinationPath}{" "}{.spec.externalClusters[*].barmanObjectStore.destinationPath}{"\n"}{end}'); then
       echo "중단: Cluster 목록을 조회하지 못해 아무것도 지우지 않았습니다."
-    elif OTHER=$(grep -v '^database/narwhal-db ' <<< "$ALL" | grep -E ' s3://cnpg-backup(/|$)'); then
+    elif OTHER=$(grep -v '^database/narwhal-db ' <<< "$ALL" | grep -E ' s3://cnpg-backup(/| |$)'); then
       echo "중단: 다른 Cluster가 s3://cnpg-backup/을 씁니다. 지우지 않았습니다. $OTHER"
     elif [ "$WAL_OK" = yes ] && [ -n "$MARK" ] && [[ "$RESTORED" == *"$MARK"* ]] && [ "$LIVE" = "s3://cnpg-backup/narwhal-db/$OLD" ]; then
       kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.rm -r /buckets/cnpg-backup/narwhal-db/wals /buckets/cnpg-backup/narwhal-db/base' | weed shell"

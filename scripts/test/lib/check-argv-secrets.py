@@ -25,8 +25,8 @@ multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies 
   - a quoted command handed to `sh -c` or to ssh and its wrappers is read as a command of its own;
   - no xtrace in a script that feeds a secret over stdin;
   - docs/**/*.md and portal/docs/**/*.md (not archive/), fenced bash/sh/zsh/unlabelled blocks: the rules above for
-    `kubectl exec`, `run` and `debug` commands (also as `k` or `$K`) and `*_curl` helpers only, because their
-    arguments reach the Kubernetes audit log (#1149); also a secret-looking `--env NAME=$value` of these. Host
+    `kubectl exec`, `run` and `debug` commands (also as `k` or `$K`) and `*_curl` helpers only: `exec`
+    arguments reach the Kubernetes audit log, `run` arguments the Pod spec and etcd (#1149); also a secret-looking `--env NAME=$value` of these. Host
     commands in docs are not judged, nor is a single-quoted `sh -c` string: it is expanded in the pod only.
 Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
 stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
@@ -412,7 +412,7 @@ def scan_commands(path, commands, held, seen_set, seen_argv):
 
 
 def audited(words):
-    """A command of a runbook whose arguments reach the audit log: kubectl exec/run/debug, or a `*_curl` helper."""
+    """A command of a runbook whose arguments are kept in the cluster (audit log, Pod spec): kubectl exec/run/debug, or a `*_curl` helper."""
     plain = [unquote(w) for w in words]
     kubectl = kubectl_at(plain)
     if kubectl is not None and {"exec", "run", "debug"} & set(plain[kubectl + 1:]):

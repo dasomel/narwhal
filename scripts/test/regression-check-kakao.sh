@@ -3099,7 +3099,7 @@ assert '22[[:space:]]' in line and 'guest' in line, 'parser no longer selects gu
   check R232 "kubeadm kubelet and apiserver authz baseline has no repository override (Narwhal#113)" \
     python3 scripts/test/lib/check-kubelet-authz-baseline.py --mutation-verify
   # R451 (#113): explicit kubelet authn/authz/readOnlyPort/clientCAFile, apiserver Node,RBAC + NodeRestriction, and the in-repo nodes/* subresource RBAC allowlist.
-  check R451 "kubelet auth baseline is explicit (anonymous off, webhook authn/authz, clientCAFile, readOnlyPort 0, Node,RBAC, NodeRestriction) and node-subresource RBAC grants match the allowlist; 33 mutations rejected (#113)" \
+  check R451 "kubelet auth baseline is explicit (anonymous off, webhook authn/authz, clientCAFile, readOnlyPort 0, Node,RBAC, NodeRestriction) and node-subresource RBAC grants match the allowlist; 35 mutations rejected (#113)" \
     python3 scripts/test/lib/check-kubelet-auth-baseline.py --mutation-verify
 
   # Narwhal#228/#229: provisioning regressions must detect literal CIDRs, chart-ignored
@@ -3288,7 +3288,7 @@ assert sum(1 for l in code if re.search(r"\bexit 3\b", l)) == 1, "exit 3 must ap
   # auth to Gitea's own 'keycloak' OAuth2 source with zero-click redirect and GET /user/login forward.
   check R287 "Gitea OAuth2 login: reverse-proxy auth disabled, USERNAME=preferred_username, gateway token headers off, zero-click + GET /user/login forward with loop guard and direct escape hatch, redirect_to escaped exactly once, repeated headers joined, client-IP trusted proxies kept; 13 mutations caught (D-GITEA-OAUTH, D-GITEA-CLIENT-IP, #491)" \
     python3 scripts/test/lib/check-gitea-oauth-login.py --mutation-verify
-  check R287b "gitea_upsert_keycloak_source (fake kubectl): updates existing 'keycloak' source in place with --skip-local-2fa and --group-team-map-removal, adds when absent (ignoring keycloak2), fails closed on list error, and replaces direct auth delete/add-oauth in 11-3 and 12; 5 mutations caught (D-GITEA-OAUTH, #491)" \
+  check R287b "gitea_upsert_keycloak_source (fake kubectl): updates existing 'keycloak' source in place with --skip-local-2fa and --group-team-map-removal, adds when absent (ignoring keycloak2), fails closed on list error, and replaces direct auth delete/add-oauth in 11-3 and 12; the client secret reaches gitea through stdin and the pod shell, on no kubectl argument (#1147); 6 mutations caught (D-GITEA-OAUTH, #491)" \
     bash scripts/test/lib/check-gitea-oauth-source-upsert.sh
   check R288 "Headlamp >= 0.46.0 version parity across headlamp.yaml, 08-3, images.txt, image-digests.tsv and VERSIONS.md, built-in config.oidc.autoLogin/hasScopes enabled in both value sets, and gateway login-injection routes absent; 15 mutations caught (#491)" \
     python3 scripts/test/lib/check-headlamp-autologin.py --mutation-verify
@@ -3943,12 +3943,16 @@ PYEOF'
     python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 
   # R508 (D-1137, #1137): install scripts put passwords on helm, curl and git command lines, readable with `ps`.
-  check R508 "no password, token or key on a command line (#1137, #1142): no unlisted expansion in a helm --set of any install script or portal script (arrays and continuations included), no curl -u, auth header or secret body on argv, no credential in a URL; the real blocks of 08-5, 11-3, 12, 13-2 and 14 run with stubs and a real curl against a local server: secrets on no argv, hard values (quotes, backslash, braces, leading dash, digits, newline) arrive unchanged, a retried upload sends them again, the git header only on clone and push; no secret after env, sudo or kubectl exec, as a bao unseal key or bao write value, on sshpass -p, --token/--secret or redis-cli -a, nor in a manifest (left sites in ARGV_ALLOW, stale entry fails); the OpenBao blocks of 08-4, 11-3 and 13-2 get token and key on stdin with the same exit codes; 62 mutations caught" \
+  check R508 "no password, token or key on a command line (#1137, #1142): no unlisted expansion in a helm --set of any install script or portal script (arrays and continuations included), no curl -u, auth header or secret body on argv, no credential in a URL; the real blocks of 08-5, 11-3, 12, 13-2 and 14 run with stubs and a real curl against a local server: secrets on no argv, hard values (quotes, backslash, braces, leading dash, digits, newline) arrive unchanged, a retried upload sends them again, the git header only on clone and push; no secret after env, sudo or kubectl exec, as a bao unseal key or bao write value, on sshpass -p, --token/--secret (the Gitea client secret only as the flag the pod shell adds from stdin, #1147) or redis-cli -a, nor in a manifest (left sites in ARGV_ALLOW, stale entry fails), nor in a kubectl exec/run/debug command of a shell block in docs/ or portal/docs/ (#1149); the OpenBao blocks of 08-4, 11-3 and 13-2 get token and key on stdin with the same exit codes; 73 mutations caught" \
     python3 scripts/test/lib/check-argv-secrets.py --mutation-verify
 
   # R506 (D-CNPG-ARCHIVE-NAME, #1130): the recovery procedure gives a restored narwhal-db its own serverName; 07 and 14 keep it only while the repo sets none.
   check R506 "no barman serverName in the repo definitions of narwhal-db (D-CNPG-ARCHIVE-NAME): neither gitops/resources/narwhal-db.yaml nor the 07-cnpg.sh heredoc sets one, so re-running them keeps the archive a recovered cluster writes to; the scenario 3 Step 6 and retry blocks, run against a stub kubectl, delete nothing without all four gates, with an application pod or a Ready instance pod, on a list error, a failed create dry-run or while a recovery is still running; the retry and manual blocks also refuse with a Ready instance pod or a Step 7 VERIFIED record, and the retry names its cause; Step 6 clears VERIFIED; Step 2 keeps the approved restore.yaml while the Cluster is absent or a recovery, Step 10 retires it; no live object; 29 mutations caught" \
     python3 scripts/test/lib/check-cnpg-archive-name.py --mutation-verify
+
+  # R509 (D-AUDIT-STREAM, #1147): kubectl streams over WebSocket (verb get), which the read None rule dropped.
+  check R509 "exec, attach, port-forward and proxy are audited (#1147): the audit policy heredoc of 02-init-cluster.sh and 02-join-control-plane.sh, evaluated first-match, records pods/exec, attach, portforward, pods|services|nodes/proxy at Metadata for get and create, keeps pods/log and ordinary reads and health URLs at None and secrets at Metadata; both copies identical and no third copy; 21 mutations caught" \
+    python3 scripts/test/lib/check-audit-policy-streams.py --mutation-verify
 }
 
 #=========================================
@@ -4143,8 +4147,9 @@ print(" ".join(out))
     local key code
     key=$(kubectl -n platform-system get secret apisix-admin-key -o jsonpath='{.data.key}' 2>/dev/null | base64 -d || echo "")
     if [ -n "${key}" ]; then
-      code=$(kubectl -n platform-system exec "${probe}" -- curl -s -o /dev/null -w '%{http_code}' \
-        -H "X-API-KEY: ${key}" \
+      # D-AUDIT-STREAM (#1147): exec arguments are in the audit log, so the key goes to curl on stdin.
+      code=$(printf 'header = "X-API-KEY: %s"\n' "${key}" \
+        | kubectl -n platform-system exec -i "${probe}" -- curl -K - -s -o /dev/null -w '%{http_code}' \
         "http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes" 2>/dev/null || echo "000")
       [ "${code}" = "200" ] && ok T10 "APISIX admin /routes returns 200 (not the 404 etcd deadlock)" \
         || bad T10 "APISIX admin /routes returned ${code} — see apisix-etcd-recovery.md"

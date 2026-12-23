@@ -96,6 +96,10 @@ fi
 )
 sudo chown root:root /etc/kubernetes/enc/encryption-key
 sudo chmod 600 /etc/kubernetes/enc/encryption-key
+# D-AUDIT-STREAM (#1147): exec/attach/port-forward over WebSocket are GET (verb get), so the pod/service/node
+# stream and proxy subresources must match BEFORE the get/list/watch None rule. Cost: the command arguments
+# (requestURI) are in the audit log. Change BOTH 02 scripts together (R509); existing clusters:
+# docs/common/unified-observability-contract.md.
 cat <<'AUDEOF' | sudo tee /etc/kubernetes/audit/audit-policy.yaml >/dev/null
 apiVersion: audit.k8s.io/v1
 kind: Policy
@@ -103,6 +107,10 @@ omitStages: [RequestReceived]
 rules:
   - level: None
     nonResourceURLs: ["/healthz*", "/livez*", "/readyz*", "/version", "/metrics", "/openapi*"]
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy", "nodes/proxy"]
   - level: Metadata
     resources:
       - group: ""

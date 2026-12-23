@@ -76,7 +76,7 @@ kubectl -n platform-system delete pod apisix-admin-debug --wait=false
 
 A pod launched without both labels (`app.kubernetes.io/name: apisix-ingress-controller` and `istio.io/dataplane-mode: none`), or outside authorized namespaces, will experience connection timeouts due to NetworkPolicy enforcement.
 
-Never put the key in the arguments of `kubectl exec` or `kubectl run`: the arguments are written to the Kubernetes audit log. If you ran an earlier version of these runbook commands, rotate the key with `scripts/cluster/rotate-apisix-admin-key.sh` (next section).
+Never put the key in the arguments of `kubectl exec` or `kubectl run`. `exec` arguments are written to the Kubernetes audit log. `run` arguments are not (pods are logged at Metadata level), but they stay in the Pod spec, readable by everyone who may read pods, and in etcd. If you ran an earlier version of these runbook commands, rotate the key with `scripts/cluster/rotate-apisix-admin-key.sh` (next section).
 
 ## Rotating the admin/viewer keys (live cluster)
 

@@ -156,12 +156,17 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 
 ### 기존 클러스터에 적용
 
-새 설치와 새로 join하는 노드에는 자동 적용된다. 기존 control-plane 노드는 아래를 **한 번에 한 노드씩, 사람이 지켜보며** 실행한다. apiserver는 정책 파일을 시작할 때만 읽으므로 static Pod를 다시 만들어야 한다. control-plane이 1대면 재시작 동안 API가 끊긴다. 자동 롤아웃 스크립트는 일부러 두지 않았다. 이 절차는 라이브 클러스터에서 아직 검증하지 않았다.
+새 설치와 새로 join하는 노드에는 자동 적용된다. 기존 control-plane 노드는 아래를 **한 번에 한 노드씩, 사람이 지켜보며** 실행한다. apiserver는 정책 파일을 시작할 때만 읽으므로 static Pod를 다시 만들어야 한다. control-plane이 1대면 재시작 동안 API가 끊긴다. 자동 롤아웃 스크립트는 일부러 두지 않았다.
+
+**이 절차는 저장소의 정책을 고치지 않고 그대로 적용할 때만 쓴다.** 노드의 사전 확인은 파일의 SHA-256이 운영 호스트에서 추출한 저장소 원본과 같은지 본다(그 텍스트는 R509가 검사한다). `kind: Policy`만으로는 잘못된 `level`이나 `rules: []`가 통과하고, 적용하면 apiserver가 crash loop에 빠진다.
+
+**중단 시간 측정(kind, Kubernetes 1.38.0):** control-plane 1대에서는 API가 적용 때 약 38초, 롤백 때 약 42초 응답하지 않았다. 2대에서는 로드 밸런서를 거친 약 195건 중 일부(4건, 6건)가 실패했다. kube-vip와 실제 노드에서는 시험하지 않았다. 아래 블록의 현재 사전 확인과 백업 조건은 stub으로만 실행했다.
 
 ```bash
-# 운영 호스트, 저장소 루트
+# 운영 호스트, 저장소 루트 (정책을 수정하지 않은 checkout)
 NEW=$(mktemp)
 sed -n "/<<'AUDEOF'/,/^AUDEOF$/p" scripts/cluster/02-init-cluster.sh | sed '1d;$d' > "$NEW"
+shasum -a 256 "$NEW" | cut -c1-64   # 노드의 SHA= 에 붙여 넣는다
 scp "$NEW" <user>@<노드IP>:audit-policy.new
 ssh <user>@<노드IP>
 ```
@@ -174,23 +179,28 @@ sudo -i
 ```
 
 ```bash
-# 1) 사전 확인과 백업
+# 1) 사전 확인과 백업. 백업은 통과했을 때만, 이 변경에서 처음 한 번만 만든다
 umask 077
 NODE=<k8s 노드명>; IP=<노드IP>; NEW=/home/<user>/audit-policy.new
 M=/etc/kubernetes/manifests/kube-apiserver.yaml
 P=/etc/kubernetes/audit/audit-policy.yaml
 K="kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443"
-B=/var/lib/narwhal/audit-policy/$(date -u +%Y%m%dT%H%M%SZ)
+SHA=<운영 호스트가 출력한 SHA-256>
+B=/var/lib/narwhal/audit-policy/$SHA   # 새 정책마다 고정된 이름: 다시 실행해도 첫 백업을 덮어쓰지 않는다
 T=/etc/kubernetes/.narwhal-tmp   # manifests 밖, 같은 파일시스템
 OK=; H=
-yq -e '.kind == "Policy"' "$NEW" && grep -qF -- "--audit-policy-file=$P" "$M" && $K get --raw /readyz && OK=1
+[ "$(sha256sum "$NEW" | cut -c1-64)" = "$SHA" ] && yq -e '.kind == "Policy"' "$NEW" && grep -qF -- "--audit-policy-file=$P" "$M" && $K get --raw /readyz && OK=1
 diff "$P" "$NEW"                 # 2번 규칙 추가 외의 차이가 있으면 중단
-install -d -m 700 "$B" "$T" && cp -p "$P" "$M" "$B/" && echo "backup: $B"   # 이 경로를 적어 둔다
+install -d -m 700 "$T"
+if [ "$OK" = 1 ] && [ ! -e "$B" ]; then   # OK=1: 방금 /readyz 확인. 새 정책과 같은 파일은 정책 백업으로 남기지 않는다
+  install -d -m 700 "$B.tmp" && cp -p "$M" "$B.tmp/" && { cmp -s "$P" "$NEW" || cp -p "$P" "$B.tmp/"; } && mv "$B.tmp" "$B"
+fi
+[ -s "$B/kube-apiserver.yaml" ] && echo "rollback: B=$B"   # 이 줄을 적어 둔다
 ```
 
 ```bash
-# 2) 적용: 사전 확인이 통과했고 두 백업이 비어 있지 않을 때만 정책을 바꾸고 static Pod를 다시 만든다
-if [ "$OK" = 1 ] && [ -s "$B/audit-policy.yaml" ] && [ -s "$B/kube-apiserver.yaml" ]; then
+# 2) 적용: 사전 확인이 통과했고 백업이 있을 때만 정책을 바꾸고 static Pod를 다시 만든다
+if [ "$OK" = 1 ] && [ -s "$B/kube-apiserver.yaml" ] && { [ -s "$B/audit-policy.yaml" ] || cmp -s "$P" "$NEW"; }; then
   cp "$NEW" "$P" && H=$(sha256sum "$P" | cut -c1-64) \
     && H="$H" yq '.metadata.annotations."narwhal.io/audit-policy-sha256" = strenv(H)' "$M" > "$T/kube-apiserver.yaml" \
     && [ -s "$T/kube-apiserver.yaml" ] && mv "$T/kube-apiserver.yaml" "$M"
@@ -217,20 +227,20 @@ rm -f "$NEW"
 
 annotation이 `$H`이고 Ready이며 마지막 `grep`에 줄이 보여야 다음 노드로 간다.
 
-**롤백** (5분 안에 Ready가 안 되거나 위 확인이 실패하면). API 없이 새 SSH 세션에서도 실행할 수 있다. manifest를 백업 시점으로 되돌리므로 그 뒤에 manifest를 바꾼 내용도 함께 사라진다.
+**롤백** (5분 안에 Ready가 안 되거나 위 확인이 실패하면). API 없이 새 SSH 세션에서도 실행할 수 있다. manifest를 백업 시점으로 되돌리므로 그 뒤에 manifest를 바꾼 내용도 함께 사라진다. 1)을 실행할 때 정책 파일이 이미 새것과 같았다면 정책 백업은 없고 manifest만 되돌린다.
 
 ```bash
 sudo -i
 ```
 
 ```bash
-B=/var/lib/narwhal/audit-policy/<백업 시각>   # 1)에서 출력된 backup 경로를 직접 입력 (ls /var/lib/narwhal/audit-policy/)
+B=/var/lib/narwhal/audit-policy/<SHA-256>   # 1)이 출력한 rollback: B= 값 (ls /var/lib/narwhal/audit-policy/)
 IP=<노드IP>
 M=/etc/kubernetes/manifests/kube-apiserver.yaml
 P=/etc/kubernetes/audit/audit-policy.yaml
 T=/etc/kubernetes/.narwhal-tmp
-if [ -s "$B/audit-policy.yaml" ] && [ -s "$B/kube-apiserver.yaml" ]; then
-  cp -p "$B/audit-policy.yaml" "$P" && install -d -m 700 "$T" \
+if [ -s "$B/kube-apiserver.yaml" ]; then
+  { [ ! -s "$B/audit-policy.yaml" ] || cp -p "$B/audit-policy.yaml" "$P"; } && install -d -m 700 "$T" \
     && install -m 600 "$B/kube-apiserver.yaml" "$T/kube-apiserver.yaml" && mv "$T/kube-apiserver.yaml" "$M"
 else
   echo "STOP: backup not found in $B"

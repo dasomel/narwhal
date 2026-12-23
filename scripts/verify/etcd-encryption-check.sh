@@ -102,7 +102,7 @@ if [[ $# -gt 0 ]]; then
   for ip in "$@"; do
     if [[ " $(hostname -I 2>/dev/null) " == *" $ip "* ]]; then
       remote_hash="$(sudo sha256sum "$CONFIG" | awk '{print $1}')"
-    elif remote_hash="$(sshpass -p "${NODE_SSH_PASSWORD:-vagrant}" ssh -o StrictHostKeyChecking=no "${ssh_user}@${ip}" "sudo sha256sum '$CONFIG'" 2>/dev/null | awk '{print $1}')" && [[ -n "$remote_hash" ]]; then
+    elif remote_hash="$(SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${ssh_user}@${ip}" "sudo sha256sum '$CONFIG'" 2>/dev/null | awk '{print $1}')" && [[ -n "$remote_hash" ]]; then
       :
     else
       result SKIP "ha-$ip" "unreachable over node SSH; config hash not compared"

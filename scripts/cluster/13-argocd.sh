@@ -532,11 +532,11 @@ kubectl patch deployment argocd-redis -n devtools --type strategic -p '{
   "spec": {"template": {"spec": {"containers": [{
     "name": "redis",
     "livenessProbe": {
-      "exec": {"command": ["sh", "-c", "CLI=$(command -v valkey-cli || command -v redis-cli); response=$($CLI -a \"$REDIS_PASSWORD\" --no-auth-warning ping) && [ \"$response\" = \"PONG\" ]"]},
+      "exec": {"command": ["sh", "-c", "CLI=$(command -v valkey-cli || command -v redis-cli); response=$(REDISCLI_AUTH=\"$REDIS_PASSWORD\" $CLI --no-auth-warning ping) && [ \"$response\" = \"PONG\" ]"]},
       "initialDelaySeconds": 10, "periodSeconds": 15, "timeoutSeconds": 5, "failureThreshold": 3
     },
     "readinessProbe": {
-      "exec": {"command": ["sh", "-c", "CLI=$(command -v valkey-cli || command -v redis-cli); response=$($CLI -a \"$REDIS_PASSWORD\" --no-auth-warning ping) && [ \"$response\" = \"PONG\" ]"]},
+      "exec": {"command": ["sh", "-c", "CLI=$(command -v valkey-cli || command -v redis-cli); response=$(REDISCLI_AUTH=\"$REDIS_PASSWORD\" $CLI --no-auth-warning ping) && [ \"$response\" = \"PONG\" ]"]},
       "initialDelaySeconds": 5, "periodSeconds": 10, "timeoutSeconds": 5, "failureThreshold": 2
     }
   }]}}}

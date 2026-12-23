@@ -13,6 +13,7 @@
 
 ## Mistakes Log (Compounding Engineering)
 
+| 2026-12-23 | #1150: 감사 파서가 상한을 넘는 문자열을 모두 거부해, `requestURI` 2048자를 넘는 `kubectl exec`가 목록에서 빠졌다. userAgent, `--as`/`--as-group`, X-Forwarded-For(`sourceIPs`), 긴 RBAC 이름도 같은 경로였다. 판별자: 응답이 `partial`/`rejected_lines`이고 Loki에는 그 줄이 있으면 수집 문제가 아니라 파서 거부다. "잘린 값은 다른 신원이 된다"는 이유의 전체 거부는 호출자가 값을 늘려 자신을 숨기게 한다. 그럴듯하지만 틀린 처방은 상한만 올리는 것. 소스를 읽어 발견했고 단위 테스트에서만 재현했다 | 자유 텍스트와 이름 필드는 잘라서 `truncatedFields`에 표시하고, `auditID`, `stage`, `verb`, `level`, 타임스탬프만 엄격 거부를 유지한다. 외부가 길이를 정하는 필드의 상한은 "거부"와 "표시 후 절단" 중 어느 쪽이 증거를 숨기는지 먼저 따진다 |
 ### Documentation / Release Mistakes
 
 | Date | Mistake | Fix |

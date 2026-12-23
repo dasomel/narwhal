@@ -11,8 +11,14 @@
 //   user.username is rejected. An actor is never invented ("system"/"unknown").
 // - requestObject / responseObject are never read or kept: they can hold Secret
 //   data. Only an explicit allowlist of fields is copied.
-// - Over-cap strings and arrays are rejected, not truncated: a truncated
-//   username or auditID would silently become a different identity.
+// - D-1150-CUT: over-cap free-text and name fields (requestURI, userAgent,
+//   usernames, groups, sourceIPs, objectRef.*, annotations) are cut and listed in
+//   `truncatedFields`, never dropped: rejecting let a caller hide an event by
+//   padding one field. auditID, stage, verb, level and timestamps identify and
+//   order the event, so over-cap values there are still rejected. Cost: a cut
+//   value is not the full one (the full line is in Loki and on the node), and a
+//   consumer must read `truncatedFields` before comparing values. Escape hatch:
+//   raise the caps below.
 // - Only own properties are read (a prototype-polluted or inherited field is
 //   not evidence), and a throwing getter becomes `{ ok: false, reason: "unreadable" }`.
 // - A whitespace-only username is as missing as an empty one.
@@ -32,7 +38,8 @@ export const AUDIT_KIND = "Event"
 
 /** Per-field caps (D-357-AUDIT-PARSER). Characters, not bytes. */
 export const K8S_AUDIT_LIMITS = {
-  maxShortString: 256, // ids, verbs, names, usernames, groups, resource fields
+  maxShortString: 256, // ids, verbs, names, groups, resource fields
+  maxUsername: 512, // a ServiceAccount username can reach 339 (22 + 63 + 1 + 253)
   maxUserAgent: 512,
   maxRequestUri: 2048,
   maxAnnotationValue: 1024,
@@ -77,6 +84,8 @@ export interface K8sAuditRecord {
   requestReceivedTimestamp?: string
   stageTimestamp?: string
   annotations: Record<string, string>
+  /** Fields that were cut to their cap (D-1150-CUT). Absent when nothing was cut. */
+  truncatedFields?: string[]
 }
 
 export type K8sAuditParseResult = { ok: true; record: K8sAuditRecord } | { ok: false; reason: string }
@@ -104,39 +113,59 @@ function reqString(o: Obj, key: string, label: string, max: number = K8S_AUDIT_L
   return v
 }
 
-function optString(o: Obj, key: string, label: string, max: number = K8S_AUDIT_LIMITS.maxShortString): string | undefined {
+function optString(o: Obj, key: string, label: string): string | undefined {
   const v = get(o, key)
   if (v === undefined || v === null || v === "") return undefined
   if (typeof v !== "string") return fail(`invalid ${label}`)
-  if (v.length > max) return fail(`${label} too long`)
   return v
 }
 
-function stringArray(v: unknown, label: string, maxItems: number, maxLen: number): string[] {
+/** Cut to `max` UTF-16 units (as `length` counts them) without splitting a surrogate pair, and record the field. */
+function cut(v: string, label: string, max: number, truncated: Set<string>): string {
+  if (v.length <= max) return v
+  truncated.add(label)
+  const code = v.charCodeAt(max - 1)
+  return v.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max)
+}
+
+/** A cut URI must still decode: drop a trailing partial `%XX` and a partial UTF-8 byte sequence. */
+function trimPartialEscape(uri: string): string {
+  const whole = uri.replace(/%[0-9a-f]?$/i, "")
+  const tail = /%([c-f][0-9a-f])((?:%[89ab][0-9a-f])*)$/i.exec(whole)
+  if (!tail) return whole
+  const lead = parseInt(tail[1], 16)
+  const continuation = lead >= 0xf0 ? 3 : lead >= 0xe0 ? 2 : 1
+  return tail[2].length / 3 < continuation ? whole.slice(0, tail.index) : whole
+}
+
+/** Every entry is type-checked, then the list and its entries are cut. `keepLast` preserves the final entry. */
+function stringArray(v: unknown, label: string, maxItems: number, maxLen: number, truncated: Set<string>, keepLast = false): string[] {
   if (v === undefined || v === null) return []
   if (!Array.isArray(v)) return fail(`invalid ${label}`)
-  if (v.length > maxItems) return fail(`${label} too many entries`)
-  return v.map((x) => {
-    if (typeof x !== "string") return fail(`invalid ${label}`)
-    if (x.length > maxLen) return fail(`${label} entry too long`)
-    return x
-  })
+  const all = v.map((x) => (typeof x === "string" ? x : fail(`invalid ${label}`)))
+  let kept = all
+  if (all.length > maxItems) {
+    truncated.add(label)
+    kept = keepLast ? [...all.slice(0, maxItems - 1), all[all.length - 1]] : all.slice(0, maxItems)
+  }
+  return kept.map((x) => cut(x, label, maxLen, truncated))
 }
 
 const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/
 
 function timestamp(o: Obj, key: string): string | undefined {
-  const v = optString(o, key, key, K8S_AUDIT_LIMITS.maxTimestamp)
+  const v = optString(o, key, key)
+  if (v !== undefined && v.length > K8S_AUDIT_LIMITS.maxTimestamp) return fail(`${key} too long`)
   if (v !== undefined && (!RFC3339.test(v) || Number.isNaN(Date.parse(v)))) return fail(`invalid ${key}`)
   return v
 }
 
-function userInfo(v: unknown, label: string, required: boolean): { username: string; groups: string[] } | undefined {
+function userInfo(v: unknown, label: string, required: boolean, truncated: Set<string>): { username: string; groups: string[] } | undefined {
   if (v === undefined || v === null) return required ? fail(`missing ${label}.username`) : undefined
   if (!isObj(v)) return fail(`invalid ${label}`)
   return {
-    username: reqString(v, "username", `${label}.username`),
-    groups: stringArray(get(v, "groups"), `${label}.groups`, K8S_AUDIT_LIMITS.maxGroups, K8S_AUDIT_LIMITS.maxShortString),
+    username: cut(reqString(v, "username", `${label}.username`, Infinity), `${label}.username`, K8S_AUDIT_LIMITS.maxUsername, truncated),
+    groups: stringArray(get(v, "groups"), `${label}.groups`, K8S_AUDIT_LIMITS.maxGroups, K8S_AUDIT_LIMITS.maxShortString, truncated),
   }
 }
 
@@ -149,9 +178,11 @@ function build(input: unknown): K8sAuditRecord {
   const stage = reqString(input, "stage", "stage")
   if (!(STAGES as readonly string[]).includes(stage)) return fail("invalid stage")
   const verb = reqString(input, "verb", "verb")
-  const user = userInfo(get(input, "user"), "user", true) as { username: string; groups: string[] }
+  const truncated = new Set<string>()
+  const user = userInfo(get(input, "user"), "user", true, truncated) as { username: string; groups: string[] }
 
   const level = optString(input, "level", "level")
+  if (level !== undefined && level.length > K8S_AUDIT_LIMITS.maxShortString) return fail("level too long")
   if (level !== undefined && !(LEVELS as readonly string[]).includes(level)) return fail("invalid level")
 
   const record: K8sAuditRecord = {
@@ -161,16 +192,20 @@ function build(input: unknown): K8sAuditRecord {
     stage: stage as K8sAuditStage,
     verb,
     user,
-    sourceIPs: stringArray(get(input, "sourceIPs"), "sourceIPs", K8S_AUDIT_LIMITS.maxSourceIps, K8S_AUDIT_LIMITS.maxSourceIpLength),
+    // The apiserver lists forwarded (client-supplied) addresses first and the connecting peer last.
+    sourceIPs: stringArray(get(input, "sourceIPs"), "sourceIPs", K8S_AUDIT_LIMITS.maxSourceIps, K8S_AUDIT_LIMITS.maxSourceIpLength, truncated, true),
     annotations: {},
   }
   if (level !== undefined) record.level = level as K8sAuditLevel
-  const requestURI = optString(input, "requestURI", "requestURI", K8S_AUDIT_LIMITS.maxRequestUri)
-  if (requestURI !== undefined) record.requestURI = requestURI
-  const impersonated = userInfo(get(input, "impersonatedUser"), "impersonatedUser", false)
+  const requestURI = optString(input, "requestURI", "requestURI")
+  if (requestURI !== undefined) {
+    const kept = cut(requestURI, "requestURI", K8S_AUDIT_LIMITS.maxRequestUri, truncated)
+    record.requestURI = kept === requestURI ? kept : trimPartialEscape(kept)
+  }
+  const impersonated = userInfo(get(input, "impersonatedUser"), "impersonatedUser", false, truncated)
   if (impersonated) record.impersonatedUser = impersonated
-  const userAgent = optString(input, "userAgent", "userAgent", K8S_AUDIT_LIMITS.maxUserAgent)
-  if (userAgent !== undefined) record.userAgent = userAgent
+  const userAgent = optString(input, "userAgent", "userAgent")
+  if (userAgent !== undefined) record.userAgent = cut(userAgent, "userAgent", K8S_AUDIT_LIMITS.maxUserAgent, truncated)
 
   const objectRef = get(input, "objectRef")
   if (objectRef !== undefined && objectRef !== null) {
@@ -178,7 +213,7 @@ function build(input: unknown): K8sAuditRecord {
     const ref: NonNullable<K8sAuditRecord["objectRef"]> = {}
     for (const k of ["resource", "namespace", "name", "apiGroup", "apiVersion", "subresource"] as const) {
       const v = optString(objectRef, k, `objectRef.${k}`)
-      if (v !== undefined) ref[k] = v
+      if (v !== undefined) ref[k] = cut(v, `objectRef.${k}`, K8S_AUDIT_LIMITS.maxShortString, truncated)
     }
     if (Object.keys(ref).length > 0) record.objectRef = ref
   }
@@ -207,10 +242,10 @@ function build(input: unknown): K8sAuditRecord {
       const v = get(ann, k)
       if (v === undefined) continue
       if (typeof v !== "string") return fail("invalid annotations")
-      if (v.length > K8S_AUDIT_LIMITS.maxAnnotationValue) return fail("annotation too long")
-      record.annotations[k] = v
+      record.annotations[k] = cut(v, `annotations.${k}`, K8S_AUDIT_LIMITS.maxAnnotationValue, truncated)
     }
   }
+  if (truncated.size > 0) record.truncatedFields = [...truncated]
   return record
 }
 

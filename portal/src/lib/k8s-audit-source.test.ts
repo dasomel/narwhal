@@ -99,6 +99,15 @@ describe("getK8sAuditEvidence", () => {
     expect(r.rejectedCount).toBe(1)
   })
 
+  it("keeps an event with a long requestURI in records, marked, with state ok (#1150)", async () => {
+    mockLoki(lokiBody([JSON.stringify(event("long", { requestURI: `/exec?command=${"a".repeat(10_000)}` }))]))
+    const r = await getK8sAuditEvidence(60, 100)
+    expect(r).toMatchObject({ state: "ok", rejectedCount: 0 })
+    expect(r.records.map((x) => x.auditID)).toEqual(["long"])
+    expect(r.records[0].truncatedFields).toEqual(["requestURI"])
+    expect(r.records[0].requestURI).toHaveLength(2048)
+  })
+
   it("keeps no requestObject/responseObject content", async () => {
     const line = JSON.stringify(
       event("s1", {

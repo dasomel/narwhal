@@ -331,7 +331,7 @@ if [ -n "${HARBOR_ADMIN_PASS}" ]; then
     if [ "${HARBOR_READY}" = "true" ]; then
       # D-HARBOR-OIDC-TRUST: enable oidc_verify_cert only when Harbor core really trusts the
       # issuer (CA from caBundleSecretName). Fail closed instead of leaving verification off.
-      HTTP_CODE=$(curl -sk --max-time 30 -o /dev/null -w '%{http_code}' -u "admin:${HARBOR_ADMIN_PASS}" \
+      HTTP_CODE=$(curl_config user "admin:${HARBOR_ADMIN_PASS}" | curl -sk --max-time 30 -o /dev/null -w '%{http_code}' -K - \
         -X POST "${HARBOR_API}/system/oidc/ping" \
         -H "Content-Type: application/json" \
         -d "{\"url\": \"${ISSUER_URL}\", \"verify_cert\": true}" 2>/dev/null) || HTTP_CODE="000"
@@ -339,10 +339,7 @@ if [ -n "${HARBOR_ADMIN_PASS}" ]; then
         echo "ERROR: OIDC ping failed (HTTP ${HTTP_CODE}): issuer mismatch or untrusted TLS; see harbor-core logs" >&2
         exit 1
       fi
-      HTTP_CODE=$(curl -sk --max-time 30 -o /dev/null -w '%{http_code}' -u "admin:${HARBOR_ADMIN_PASS}" \
-        -X PUT "${HARBOR_API}/configurations" \
-        -H "Content-Type: application/json" \
-        -d "{
+      HTTP_CODE=$({ curl_config user "admin:${HARBOR_ADMIN_PASS}"; curl_config data-raw "{
           \"auth_mode\": \"oidc_auth\",
           \"oidc_name\": \"Keycloak\",
           \"oidc_endpoint\": \"${ISSUER_URL}\",
@@ -355,12 +352,15 @@ if [ -n "${HARBOR_ADMIN_PASS}" ]; then
           \"oidc_auto_onboard\": true,
           \"oidc_user_claim\": \"harbor_username\",
           \"primary_auth_mode\": true
-        }" 2>/dev/null) || HTTP_CODE="000"
+        }"; } |
+        curl -sk --max-time 30 -o /dev/null -w '%{http_code}' -K - \
+        -X PUT "${HARBOR_API}/configurations" \
+        -H "Content-Type: application/json" 2>/dev/null) || HTTP_CODE="000"
       if [ "${HTTP_CODE}" != "200" ]; then
         echo "ERROR: Harbor OIDC configuration failed (HTTP ${HTTP_CODE})" >&2
         exit 1
       fi
-      HARBOR_AUTH_MODE=$(curl -fsk --max-time 30 -u "admin:${HARBOR_ADMIN_PASS}" \
+      HARBOR_AUTH_MODE=$(curl_config user "admin:${HARBOR_ADMIN_PASS}" | curl -fsk --max-time 30 -K - \
         "${HARBOR_API}/configurations" 2>/dev/null | jq -r '.auth_mode.value') || HARBOR_AUTH_MODE=""
       if [ "${HARBOR_AUTH_MODE}" != "oidc_auth" ]; then
         echo "ERROR: Harbor OIDC auth_mode verification failed" >&2
@@ -373,10 +373,9 @@ if [ -n "${HARBOR_ADMIN_PASS}" ]; then
       for group_role in developer:2 viewer:3; do
         GROUP_NAME=${group_role%:*}
         ROLE_ID=${group_role#*:}
-        MEMBER_RESPONSE=$(curl -sk --max-time 30 -w '\n%{http_code}' \
+        MEMBER_RESPONSE=$(curl_config user "admin:${HARBOR_ADMIN_PASS}" | curl -sk --max-time 30 -w '\n%{http_code}' -K - \
           -X POST "${HARBOR_API}/projects/1/members" \
           -H "Content-Type: application/json" \
-          -u "admin:${HARBOR_ADMIN_PASS}" \
           -d "{\"role_id\":${ROLE_ID},\"member_group\":{\"group_name\":\"${GROUP_NAME}\",\"group_type\":3}}" \
           2>/dev/null) || MEMBER_RESPONSE=$'Transport failure\n000'
         HTTP_CODE=${MEMBER_RESPONSE##*$'\n'}

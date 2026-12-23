@@ -223,9 +223,8 @@ if [ "${HARBOR_HEALTH}" = "200" ]; then
   # acceptable trade here: this project is airgapped from the real internet in the
   # first place, so an unauthenticated pull is only reachable from inside the cluster
   # network. Idempotent: Harbor 400s on an existing project name, which is fine here.
-  curl -sk -X POST "${HARBOR_API}/projects" \
+  curl_config user "admin:${HARBOR_ADMIN_PASS}" | curl -sk -K - -X POST "${HARBOR_API}/projects" \
     -H "Content-Type: application/json" \
-    -u "admin:${HARBOR_ADMIN_PASS}" \
     -d '{"project_name":"trivy-db","metadata":{"public":"true"}}' 2>/dev/null || true
   echo "Harbor: trivy-db project ensured (public, for narwhal#48 offline vulnerability DB)"
 
@@ -451,7 +450,7 @@ PYEOF
   # InfraAssessmentReports stay at 0 and the Portal Security/Compliance pages are empty with
   # no error anywhere. Say so here, loudly, with the exact commands. Warn, not fail: Harbor
   # and every other component are healthy, and fetching needs internet this step may not have.
-  SECDB_REPOS=$(curl -s --max-time 10 -u "admin:${HARBOR_ADMIN_PASS}" \
+  SECDB_REPOS=$(curl_config user "admin:${HARBOR_ADMIN_PASS}" | curl -s --max-time 10 -K - \
     "${HARBOR_API}/projects?name=trivy-db" 2>/dev/null \
     | python3 -c 'import json,sys
 try:

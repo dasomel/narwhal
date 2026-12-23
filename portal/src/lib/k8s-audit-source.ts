@@ -15,13 +15,15 @@ import { parseK8sAuditLog, type K8sAuditRecord } from "./k8s-audit-event"
 // (alloy-logs pod recreated, file rotated, pipeline dropped). `empty` is kept for shorter windows only.
 // Escape hatch: raise the caps here; a bigger window needs a paged route, not a bigger cap.
 //
-// D-1156-PIECES: one request answers a normal window. Only when that answer is over maxResponseBytes is
-// the window read again newest-first in small pieces, moving Loki's exclusive `end` down; lines at the
-// border timestamp are asked for again and matched, so none is lost or repeated. A line (or one
-// nanosecond's lines) too big for one answer is skipped: `partial` (oversized_entries). maxRequests,
-// maxTotalBytes and maxTotalMs stop the read: `partial` with the newest events, or `unavailable` if none.
-// Cost: a window of very large events loses its oldest part; a shorter window does not move `end`, so
-// those older events are only in Loki and on the node.
+// D-1156-PIECES: the window is read newest-first in pieces of at most maxPieceLines, moving Loki's
+// exclusive `end` down, so a window of up to that many lines (the default limit) is one request. A piece
+// over maxResponseBytes, or over Loki's own message limit (HTTP 413), is asked for again in smaller
+// pieces; lines at the border timestamp are asked for again and matched, so none is lost or repeated.
+// A line (or one nanosecond's lines) too big for one answer is skipped: `partial` (oversized_entries).
+// The first request keeps the client's retries; maxRequests, maxTotalBytes and maxTotalMs stop the
+// later ones: `partial` with the newest events, or `unavailable` if none.
+// Cost: a limit over maxPieceLines takes several requests, and a window of very large events loses its
+// oldest part; a shorter window does not move `end`, so those events are only in Loki and on the node.
 export const AUDIT_LOKI_SELECTOR = '{job="kube-apiserver-audit"}'
 export const AUDIT_EMPTY_MAX_MINUTES = 5
 export const AUDIT_SOURCE_LIMITS = {
@@ -29,7 +31,9 @@ export const AUDIT_SOURCE_LIMITS = {
   maxLimit: 1000,
   maxResponseBytes: 4 * 1024 * 1024,
   timeoutMs: 5000,
-  /** D-1156-PIECES: first piece size. 8 lines of Loki's 256 KB line limit fit one answer. */
+  /** D-1156-PIECES: most lines asked for at once; bounds what Loki has to build for one answer. */
+  maxPieceLines: 200,
+  /** Piece size after an answer did not fit: 8 lines of Loki's 256 KB line limit fit one. */
   pieceLines: 8,
   maxRequests: 24,
   /** Line bytes read; checked between pieces. Transfer is bounded by maxRequests * maxResponseBytes. */
@@ -74,7 +78,8 @@ async function queryLoki(query: string, start: bigint, end: bigint, limit: numbe
       {},
       { ...options, maxResponseBytes: AUDIT_SOURCE_LIMITS.maxResponseBytes },
     )
-    if (!res.ok) return { ok: false, reason: `http_${res.status}` }
+    // 413: the answer is over Loki's own gRPC message limit, so it is too large as well.
+    if (!res.ok) return { ok: false, reason: res.status === 413 ? "response_too_large" : `http_${res.status}` }
     body = await readJsonWithPolicy<LokiQueryResponse>(res)
   } catch (err) {
     if (err instanceof HttpClientError) return { ok: false, reason: err.kind === "response-too-large" ? "response_too_large" : err.kind }
@@ -96,14 +101,14 @@ async function queryLoki(query: string, start: bigint, end: bigint, limit: numbe
   return { ok: true, entries, returned }
 }
 
-/** D-1156-PIECES. The caller has already spent one request, whose answer did not fit. */
-async function readInPieces(start: bigint, windowEnd: bigint, limit: number, deadline: number): Promise<Read> {
-  const { maxResponseBytes, maxRequests, maxTotalBytes, maxLimit, timeoutMs, pieceLines } = AUDIT_SOURCE_LIMITS
+/** D-1156-PIECES. */
+async function readWindow(start: bigint, windowEnd: bigint, limit: number, deadline: number): Promise<Read> {
+  const { maxResponseBytes, maxRequests, maxTotalBytes, maxPieceLines, timeoutMs, pieceLines } = AUDIT_SOURCE_LIMITS
   const entries: Entry[] = []
   let end = windowEnd
   let seen: string[] = [] // lines already read at timestamp end - 1, asked for again by the next piece
-  let size = pieceLines as number
-  let requests = 1
+  let size = maxPieceLines as number
+  let requests = 0
   let bytes = 0
   let returned = 0
   let skipped = false
@@ -112,8 +117,8 @@ async function readInPieces(start: bigint, windowEnd: bigint, limit: number, dea
     const left = deadline - Date.now()
     if (left <= 0) return { ok: false, reason: "timeout" }
     if (requests >= maxRequests || bytes >= maxTotalBytes) return { ok: false, reason: "budget" }
-    requests++
-    return queryLoki(q, start, end, n, { timeoutMs: Math.min(timeoutMs, left), retry: false })
+    const retry = requests++ === 0 ? {} : { retry: false as const }
+    return queryLoki(q, start, end, n, { timeoutMs: Math.min(timeoutMs, left), ...retry })
   }
   const failed = (reason: string) => done(reason === "budget" ? "response_too_large" : reason)
 
@@ -124,7 +129,7 @@ async function readInPieces(start: bigint, windowEnd: bigint, limit: number, dea
     if (!page.ok) {
       if (page.reason !== "response_too_large") return failed(page.reason)
       if (want > 1) {
-        size = Math.floor(want / 2)
+        size = want > pieceLines ? pieceLines : Math.floor(want / 2)
         continue
       }
       // Not even one more line fits. Leave that timestamp out and say so.
@@ -157,7 +162,7 @@ async function readInPieces(start: bigint, windowEnd: bigint, limit: number, dea
     const oldest = page.entries[page.entries.length - 1].ts
     seen = entries.filter((e) => e.ts === oldest).map((e) => e.line)
     end = oldest + ONE_NS
-    if (pageBytes < maxResponseBytes / 4) size = Math.min(size * 2, maxLimit)
+    if (pageBytes < maxResponseBytes / 4) size = Math.min(size * 2, maxPieceLines)
   }
   return done()
 }
@@ -175,12 +180,8 @@ export async function getK8sAuditEvidence(sinceMinutes: number, limit: number): 
   const startNs = BigInt(nowMs - sinceMinutes * 60_000) * NS_PER_MS
   const endNs = BigInt(nowMs) * NS_PER_MS
 
-  const first = await queryLoki(AUDIT_LOKI_SELECTOR, startNs, endNs, limit, { timeoutMs: AUDIT_SOURCE_LIMITS.timeoutMs })
-  let read: Read
-  if (first.ok) read = { entries: first.entries, returned: first.returned, skipped: false }
-  else if (first.reason !== "response_too_large") return unavailable(first.reason)
-  else read = await readInPieces(startNs, endNs, limit, nowMs + AUDIT_SOURCE_LIMITS.maxTotalMs)
-  const { entries, returned: returnedLines, skipped, stopped } = read
+  const deadline = nowMs + AUDIT_SOURCE_LIMITS.maxTotalMs
+  const { entries, returned: returnedLines, skipped, stopped } = await readWindow(startNs, endNs, limit, deadline)
   entries.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))
 
   // Per-line length is enforced by the parser ("line too long" counts as rejected). A raw embedded

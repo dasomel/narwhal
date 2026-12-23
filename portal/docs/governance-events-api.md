@@ -25,7 +25,7 @@ Kubernetes *audit* evidence (who did what, from the kube-apiserver audit log) is
 
 ### Large answers (#1156)
 
-One answer of Loki may be at most 4 MiB, and a normal window is one request. When the answer is larger, the portal reads the window again in small pieces, newest first. This can take up to 24 requests, 32 MiB of log lines (checked between pieces, so at most 36 MiB are kept) and 15 seconds. The 15 seconds limit when a later request may start and how long it may take; the first request keeps its own timeout and retries. The response has the same shape. If everything up to `limit` could be read, the state is what it would have been for one answer.
+The portal reads the window newest first and asks Loki for at most 200 lines at once, so a window with a `limit` of up to 200 (the default) is normally one request, and a larger `limit` takes further requests. One answer may be at most 4 MiB. When it is larger, or Loki answers HTTP 413 (over its own message limit), the same range is asked for again in smaller pieces. Other failures of Loki are not retried in smaller pieces; they are reported as below (`http_500`, `timeout` and so on). A read is limited to 24 requests, 32 MiB of log lines (checked between pieces, so at most 36 MiB are kept) and 15 seconds. The 15 seconds limit when a later request may start and how long it may take; the first request keeps its own timeout (5 seconds) and retries. The response has the same shape. If everything up to `limit` could be read, the state is what it would have been for one answer.
 
 Otherwise `state` is `partial` and `reason` is the first that applies. A UI must show it next to the list, so that nobody takes the list for the whole window.
 
@@ -33,6 +33,6 @@ Otherwise `state` is `partial` and `reason` is the first that applies. A UI must
 |---|---|
 | `response_too_large` | A request or byte bound was reached. The records are the newest ones; older events of the window were not read. |
 | `timeout`, `network`, `http_<status>`, `bad_response`, `error` | A later request failed or the time ran out. The records are the newest ones, as above. |
-| `oversized_entries` | The events at one or more nanosecond timestamps did not fit into one answer (one very large line, or many events with the same timestamp) and were left out, possibly together with others of the same timestamp. The rest of the window was read. `records` can be empty. |
+| `oversized_entries` | The events at one or more nanosecond timestamps may have been left out, because they did not fit into one answer (one very large line, or many events with the same timestamp). The rest of the window was read. `records` can be empty. |
 
 `truncated` still means only that `limit` was reached, and `rejectedCount` counts only lines that were read. A smaller `since` does not reach the older events of a `response_too_large` answer, because the window always ends now; they are in Loki and in the audit log files on the control-plane nodes.

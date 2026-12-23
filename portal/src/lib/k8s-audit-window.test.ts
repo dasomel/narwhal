@@ -17,7 +17,7 @@ const NEWEST = BigInt("1793119706183083438")
 const requests: URL[] = []
 const bodies = new WeakMap<Response, string>()
 
-function fakeLoki(entries: Entry[]) {
+function fakeLoki(entries: Entry[], messageLimit = Infinity) {
   const newestFirst = [...entries].sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))
   vi.mocked(fetchWithPolicy).mockImplementation(async (url) => {
     const u = new URL(String(url))
@@ -30,6 +30,7 @@ function fakeLoki(entries: Entry[]) {
       .filter((e) => e.ts >= start && e.ts < end)
       .slice(0, Number(u.searchParams.get("limit")))
       .map((e) => [String(e.ts), probe ? "x" : e.line])
+    if (values.reduce((sum, v) => sum + v[1].length, 0) > messageLimit) return { ok: false, status: 413 } as Response
     const res = { ok: true, status: 200 } as Response
     bodies.set(res, JSON.stringify({ status: "success", data: { result: [{ stream: { job: "kube-apiserver-audit" }, values }] } }))
     return res
@@ -77,6 +78,37 @@ describe("getK8sAuditEvidence with answers over the response limit (#1156)", () 
     expect(await getK8sAuditEvidence(60, 200)).toMatchObject({ state: "ok" })
     expect(requests).toHaveLength(1)
     expect(requests[0].searchParams.get("limit")).toBe("200")
+  })
+
+  it("treats HTTP 413, over Loki's own message limit, like an answer that is too large", async () => {
+    fakeLoki([...entries("big", 20, 130_000), ...entries("old", 10, 0, 20)], 1_100_000)
+    const r = await getK8sAuditEvidence(60, 1000)
+    expect(r).toMatchObject({ state: "ok" })
+    expect(r.records).toHaveLength(30)
+  })
+
+  it("treats a 413 on a later piece the same way", async () => {
+    fakeLoki([...entries("small", 200), ...entries("big", 20, 130_000, 200)], 1_100_000)
+    const r = await getK8sAuditEvidence(60, 1000)
+    expect(r).toMatchObject({ state: "ok" })
+    expect(r.records).toHaveLength(220)
+  })
+
+  it("never asks for more than 200 lines at once and reads a larger limit in the same way", async () => {
+    fakeLoki(entries("a", 700))
+    const r = await getK8sAuditEvidence(60, 1000)
+    expect(r).toMatchObject({ state: "ok", truncated: false })
+    expect(ids(r)).toEqual(Array.from({ length: 700 }, (_, i) => `a${i}`))
+    // limit = new lines wanted + the one border line asked for again
+    expect(requests.map((u) => u.searchParams.get("limit"))).toEqual(["200", "201", "201", "201"])
+  })
+
+  it("keeps a failed first answer visible as unavailable, with the client's retries", async () => {
+    fakeLoki(entries("a", 5))
+    vi.mocked(fetchWithPolicy).mockRejectedValue(new HttpClientError("timeout", "http://loki:3100/x"))
+    expect(await getK8sAuditEvidence(60, 1000)).toMatchObject({ state: "unavailable", reason: "timeout", records: [] })
+    expect(fetchWithPolicy).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetchWithPolicy).mock.calls[0][2]).toEqual({ timeoutMs: 5000, maxResponseBytes: AUDIT_SOURCE_LIMITS.maxResponseBytes })
   })
 
   it("loses and repeats nothing when many events share a timestamp across piece borders", async () => {

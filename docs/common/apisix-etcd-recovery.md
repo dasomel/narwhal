@@ -128,41 +128,51 @@ Get the admin key first:
 ```bash
 ADMIN_KEY=$(kubectl -n platform-system get secret apisix-admin-key -o jsonpath='{.data.key}' | base64 -d)
 BASE="http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin"
+# admin_curl <pod> <curl args...>: the key goes to curl on stdin, because `kubectl exec` arguments are audited
+admin_curl() {
+  local pod="$1"; shift
+  printf 'header = "X-API-KEY: %s"\n' "${ADMIN_KEY}" |
+    kubectl -n platform-system exec -i "${pod}" -- curl -s -K - "$@"
+}
 ```
+
+The commands below need `admin_curl`, so run them in the same shell. If you ran an earlier version of this runbook (the key in the arguments of `kubectl exec` or `kubectl run`), rotate the key with [`scripts/cluster/rotate-apisix-admin-key.sh`](apisix-admin-api.md#rotating-the-adminviewer-keys-live-cluster).
 
 Seed every collection the controller's startup sync touches, from a throwaway pod
 inside the cluster (the apisix/etcd containers have no shell/curl).
 Note: `apisix-admin-ingress-policy` restricts ingress on port 9180 to the ingress
 controller (`app.kubernetes.io/name: apisix-ingress-controller`) and portal. Break-glass
-recovery pods must carry this label to reach the Admin API:
+recovery pods need that label **and** `istio.io/dataplane-mode=none`, as the controller has:
+in the ambient mesh the `platform-system` waypoint replaces the pod's identity and the policy
+denies it, label or not.
 
 ```bash
-kubectl -n platform-system run seed-batch --image=curlimages/curl:8.11.0 --restart=Never \
-  --labels=app.kubernetes.io/name=apisix-ingress-controller \
+kubectl -n platform-system run seed-batch --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
   --command -- sleep 180
 kubectl -n platform-system wait --for=condition=Ready pod/seed-batch --timeout=30s
 
-kubectl -n platform-system exec seed-batch -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-batch -X PUT -H "Content-Type: application/json" \
   -d '{"uri":"/__bootstrap-seed-delete-me__","host":"bootstrap.invalid.local","upstream":{"type":"roundrobin","nodes":{"127.0.0.1:1":1}}}' \
   "${BASE}/routes/bootstrap-seed"
 
-kubectl -n platform-system exec seed-batch -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-batch -X PUT -H "Content-Type: application/json" \
   -d '{"type":"roundrobin","nodes":{"127.0.0.1:1":1}}' \
   "${BASE}/upstreams/bootstrap-seed"
 
-kubectl -n platform-system exec seed-batch -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-batch -X PUT -H "Content-Type: application/json" \
   -d '{"upstream":{"type":"roundrobin","nodes":{"127.0.0.1:1":1}}}' \
   "${BASE}/services/bootstrap-seed"
 
-kubectl -n platform-system exec seed-batch -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-batch -X PUT -H "Content-Type: application/json" \
   -d '{"username":"bootstrap-seed"}' \
   "${BASE}/consumers/bootstrap-seed"
 
-kubectl -n platform-system exec seed-batch -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-batch -X PUT -H "Content-Type: application/json" \
   -d '{"plugins":{"response-rewrite":{"headers":{"X-Bootstrap-Seed":"1"}}}}' \
   "${BASE}/global_rules/bootstrap-seed"
 
-kubectl -n platform-system exec seed-batch -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-batch -X PUT -H "Content-Type: application/json" \
   -d '{"plugins":{"response-rewrite":{"headers":{"X-Bootstrap-Seed":"1"}}}}' \
   "${BASE}/plugin_configs/bootstrap-seed"
 
@@ -180,10 +190,11 @@ import json
 payload = {'cert': open('/tmp/seed.crt').read(), 'key': open('/tmp/seed.key').read(), 'snis': ['bootstrap.invalid.local']}
 json.dump(payload, open('/tmp/seed_ssl_payload.json', 'w'))
 "
-kubectl -n platform-system run seed-ssl --image=curlimages/curl:8.11.0 --restart=Never --command -- sleep 60
+kubectl -n platform-system run seed-ssl --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none --command -- sleep 60
 kubectl -n platform-system wait --for=condition=Ready pod/seed-ssl --timeout=30s
 kubectl -n platform-system cp /tmp/seed_ssl_payload.json seed-ssl:/tmp/seed_ssl_payload.json
-kubectl -n platform-system exec seed-ssl -- curl -s -X PUT -H "X-API-KEY: ${ADMIN_KEY}" -H "Content-Type: application/json" \
+admin_curl seed-ssl -X PUT -H "Content-Type: application/json" \
   --data-binary @/tmp/seed_ssl_payload.json "${BASE}/ssls/bootstrap-seed"
 kubectl -n platform-system delete pod seed-ssl --wait=false
 ```
@@ -203,27 +214,22 @@ Wait ~1-2 minutes (it converges over several reconcile passes, not instantly), t
 confirm real routes landed:
 
 ```bash
-kubectl -n platform-system run recheck --image=curlimages/curl:8.11.0 --restart=Never --rm -i --command -- \
-  curl -s -H "X-API-KEY: ${ADMIN_KEY}" "${BASE}/routes" > /tmp/routes.json
+kubectl -n platform-system run recheck --image=mirror.gcr.io/curlimages/curl:8.24.0 --restart=Never \
+  --labels=app.kubernetes.io/name=apisix-ingress-controller,istio.io/dataplane-mode=none \
+  --command -- sleep 600
+kubectl -n platform-system wait --for=condition=Ready pod/recheck --timeout=30s
+admin_curl recheck "${BASE}/routes" > /tmp/routes.json
 grep -o '"total":[0-9]*' /tmp/routes.json   # should be ~16+ real routes, not just the seed
 ```
 
 Finally, delete the 7 placeholder entries (they don't get auto-pruned):
 
 ```bash
-for res in routes upstreams services consumers ssls; do
-  kubectl -n platform-system run cleanup-$res --image=curlimages/curl:8.11.0 --restart=Never --rm -i --command -- \
-    curl -s -X DELETE -H "X-API-KEY: ${ADMIN_KEY}" "${BASE}/${res}/bootstrap-seed"
+for res in routes upstreams services consumers ssls global_rules plugin_configs; do
+  admin_curl recheck -X DELETE "${BASE}/${res}/bootstrap-seed"
 done
-kubectl -n platform-system run cleanup-globalrules --image=curlimages/curl:8.11.0 --restart=Never --rm -i --command -- \
-  curl -s -X DELETE -H "X-API-KEY: ${ADMIN_KEY}" "${BASE}/global_rules/bootstrap-seed"
-kubectl -n platform-system run cleanup-pluginconfigs --image=curlimages/curl:8.11.0 --restart=Never --rm -i --command -- \
-  curl -s -X DELETE -H "X-API-KEY: ${ADMIN_KEY}" "${BASE}/plugin_configs/bootstrap-seed"
+kubectl -n platform-system delete pod recheck --wait=false
 ```
-
-(`kubectl run --restart=Never ... _global_rules` / `_plugin_configs` as a pod *name*
-is invalid — Kubernetes names can't contain `_`. Use a hyphenated pod name like
-`cleanup-globalrules` even though the admin API path itself is `global_rules`.)
 
 ## Implemented mitigations (#714) and remaining gap
 

@@ -68,8 +68,12 @@ gitea_api() {
   if [ -z "${password}" ]; then
     return 1
   fi
-  kubectl exec -n devtools "${GITEA_POD}" -- \
-    curl -sf --max-time 10 "http://localhost:3000/api/v1$1" -u "gitea-admin:${password}" 2>/dev/null
+  # D-AUDIT-STREAM (#1147): exec arguments are in the audit log, so the password goes to curl on stdin
+  # (a curl config file, escaped as lib.sh curl_config does).
+  password=${password//\\/\\\\}
+  password=${password//\"/\\\"}
+  printf 'user = "gitea-admin:%s"\n' "${password}" | kubectl exec -i -n devtools "${GITEA_POD}" -- \
+    curl -sf -K - --max-time 10 "http://localhost:3000/api/v1$1" 2>/dev/null
 }
 
 # Get Keycloak admin token

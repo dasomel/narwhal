@@ -3951,7 +3951,7 @@ PYEOF'
     python3 scripts/test/lib/check-cnpg-archive-name.py --mutation-verify
 
   # R510 (#1148): section 12 of the DR runbook moves OpenBao data only when it cannot be opened.
-  check R510 "OpenBao re-initialization in disaster-recovery.md section 12 (#1148): its Step 1 gate, run against a stub kubectl, refuses an open OpenBao, one the stored key still unseals, an unseal or lookup error, unreadable status while data exists, a previous work directory and a node without the NFS directory; Step 3 moves no data unless OpenBao is stopped, its pod is gone and it was not moved before; 9 mutations caught" \
+  check R510 "OpenBao re-initialization in disaster-recovery.md section 12 (#1148), its blocks run against a stub kubectl: the gate refuses an OpenBao that is open, that the stored key opens or partly opens, an unseal or lookup error, unreadable status while data exists (also when only the second read fails), a previous work directory and a node without the NFS directory; the move, init, save, restore, finish, undo and cleanup blocks act only in their phase, keys are never overwritten, the Secret is written and verified only with a token of this OpenBao, and undo after step 5 needs a confirmation; 25 mutations caught" \
     python3 scripts/test/lib/check-openbao-reinit.py --mutation-verify
 }
 

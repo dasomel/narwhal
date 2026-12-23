@@ -5,7 +5,7 @@ Runs the real blocks of 08-5-registry.sh, 11-keycloak.sh and 12-gitea.sh, and th
 the real lib.sh, against a stateful kubectl stub. The stub runs the scripts' own in-container `sh -c` programs (psql
 login, env compare), so a broken program fails here too.
 The runbook's save, resume and rollback blocks are pasted into a nested shell, followed by the password change: after
-a STOP that paste must change nothing. Cases per app: changed, unchanged, stopped half way, empty
+a STOP that paste must change nothing. Section 4 step 3 and section 5's Gitea block must refuse an empty or unset `new`. Cases per app: changed, unchanged, stopped half way, empty
 value, rejected login, restart that does not take. harbor-jobservice is modelled as a consumer that copies the value
 harbor-core holds when it (re)starts. db_login_ok also gets: no primary yet, a switchover, a pod that cannot be
 exec'd into. No password may appear on any argv. --mutation-verify breaks the sources and expects the check to fail.
@@ -370,11 +370,37 @@ def paste(src, blocks, role_pw, wanted, oldfile=None, folder=""):
         return res, after, changed, kept, (d / "argv.log").read_text()
 
 
+def runbook_guards(src, caught):
+    """Section 4 step 3 and section 5's Gitea block, pasted where `new` is empty or unset: nothing may change."""
+    errs = []
+    step3 = runbook_block(src, "## 4.", "## 5.", "\\password")
+    if "generate_password" in step3 or "secret_patch" in step3:
+        errs.append("section 4: step 3 does not have a block of its own")
+    res, _, changed, _, argv = paste(src, [runbook_block(src, "## 3. Prepare", "## 4.", "old=$(cat"), 'new=""\n', step3],
+                                     NEW, NEW)
+    if changed or "\\password" in argv or "STOP: new is empty" not in res.stdout:
+        errs.append("section 4 step 3: ran psql or did not stop with an empty new password")
+    if caught(errs):
+        return errs
+    gitea = runbook_block(src, "### Gitea", "## 6.", "script=/home/vagrant")
+    # the live-cluster reads are replaced by values that agree with the checkout, so only the guard decides
+    ready = gitea[gitea.index("script=/home/vagrant"):]
+    agree = ('POD_NETWORK_CIDR=10.0.0.0/8 DOMAIN=d.test sso_url=https://keycloak.d.test root_url=x GITEA_VERSION=v1 '
+             'GITEA_CHART_VERSION=1\ngrep() { return 0; }\nbash() { echo GITEA-SCRIPT-RAN; }\n')
+    for label, prelude, runs in (("new unset", "unset new\n", False), ("new empty", 'new=""\n', False),
+                                 ("new set", "new=x\n", True)):
+        res = subprocess.run(["bash", "-c", "set -u\n" + agree + prelude + ready], capture_output=True, text=True, timeout=30)
+        if ("GITEA-SCRIPT-RAN" in res.stdout) != runs:
+            errs.append(f"section 5 Gitea block, {label}: 12-gitea.sh {'did not run' if runs else 'ran'}")
+    return errs
+
+
 def runbook_pastes(src, caught):
     """The runbook's save, resume and rollback blocks: saved, the three STOPs, and no rollback copy."""
     save = runbook_block(src, "## 3. Prepare", "## 4.", "set -C")
     resume = runbook_block(src, "## 3. Prepare", "## 4.", "old=$(cat")
-    change = runbook_block(src, "## 4.", "## 5.", "generate_password)")
+    change = (runbook_block(src, "## 4.", "## 5.", "generate_password)")
+              + runbook_block(src, "## 4.", "## 5.", "\\password"))
     rollback = runbook_block(src, "## 6.", "## 7.", "new=$(cat")
     from_step_2 = change[change.index("# 2."):]
     probe = "type db_login_ok >/dev/null && echo NESTED-OPEN\n"
@@ -470,6 +496,7 @@ def check(src, apps=tuple(APPS), until=None):
         return errs
     try:
         errs += runbook_pastes(src, caught) if {"harbor", "runbook"} & set(apps) else []
+        errs += runbook_guards(src, caught) if {"harbor", "runbook"} & set(apps) and not caught(errs) else []
     except (ValueError, subprocess.TimeoutExpired) as e:
         errs.append(f"runbook blocks: {e}")
     for path, text in src.items():
@@ -517,6 +544,10 @@ def mutations():
          "section 6, missing file: the rollback changed"),
         ("runbook resume closes the shell without a file", RUNBOOK, 'old=$(cat "${oldfile}" 2>/dev/null) || old=""',
          'old=$(cat "${oldfile}")', "resume, missing file: the nested shell closed"),
+        ("runbook step 3 runs with an empty password", RUNBOOK, 'if [ -n "${new}" ]; then', "if true; then",
+         "section 4 step 3: ran psql"),
+        ("runbook Gitea block runs without new", RUNBOOK, 'if [ -z "${new:-}" ]; then', "if false; then",
+         "section 5 Gitea block, new unset"),
         ("lib jobservice restarted on every run", LIB, '\\"${version}\\"', '\\"${version}-$RANDOM\\"',
          "jobservice unchanged re-run: jobservice restarted 1"),
         ("lib jobservice rollout not awaited", LIB, "kubectl rollout status deployment/harbor-jobservice -n devtools --timeout=600s", ":",
@@ -560,7 +591,7 @@ def main():
             apps = {HARBOR: ("harbor",), RUNBOOK: ("harbor",), KEYCLOAK: ("keycloak",), GITEA: ("gitea",)}
             # the runbook's paste cases need only themselves
             lanes = apps.get(path, tuple(APPS))
-            if expect and expect[0].startswith(("save block", "section 6", "resume")):
+            if expect and expect[0].startswith(("save block", "section 4", "section 5", "section 6", "resume")):
                 lanes = ("runbook",)
             found = check({**src, path: src[path].replace(old, new, 1)}, lanes,
                           expect[0] if expect else "")

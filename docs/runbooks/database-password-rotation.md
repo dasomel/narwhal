@@ -110,19 +110,25 @@ Then find your state in section 7.
 
 ## 4. Change the password
 
-Use `generate_password` (letters and digits only). `12-gitea.sh` passes the value through `helm --set`, which treats
-characters such as `,` and `{` as syntax.
+Use `generate_password` (letters and digits only). `12-gitea.sh` hands the value to helm on stdin, which keeps other
+characters as they are in the rendered chart (rendered only, #1137); how each application reads them was not trialled.
 
 ```bash
-# 1. New value, never typed. Harbor and Keycloak: never on a command line. Gitea: 12-gitea.sh passes it to
-#    `helm --set`, so it is in the node's process list while the script runs (#1137)
+# 1. New value, never typed and never on a command line
 new=$(generate_password)
 # 2. Source of truth first: if you stop here, the role still has the old password and nothing is broken
 secret_patch database narwhal-db-credentials "${APP}-password=${new}"
+```
+
+```bash
 # 3. The role. psql sends only a SCRAM verifier to the server, so the server log gets no password
-printf '%s\n%s\n' "${new}" "${new}" |
-  kubectl exec -i -n database "${primary}" -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -c "\\password ${APP}"
-db_login_ok "${APP}" "${APP}" "${new}" && echo "role accepts the new password"
+if [ -n "${new}" ]; then
+  printf '%s\n%s\n' "${new}" "${new}" |
+    kubectl exec -i -n database "${primary}" -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -c "\\password ${APP}"
+  db_login_ok "${APP}" "${APP}" "${new}" && echo "role accepts the new password"
+else
+  echo "STOP: new is empty; the role is not changed"
+fi
 ```
 
 Then do the matching step in section 5 straight away.
@@ -199,7 +205,9 @@ tag=${image##*:}; export GITEA_VERSION="v${tag%-rootless}"
 export GITEA_CHART_VERSION=$(helm list -n devtools -f '^gitea$' -o yaml | sed -n 's/^ *chart: gitea-//p')
 echo "DOMAIN=${DOMAIN} POD_NETWORK_CIDR=${POD_NETWORK_CIDR} ${GITEA_VERSION} chart ${GITEA_CHART_VERSION}"
 script=/home/vagrant/scripts/cluster/12-gitea.sh
-if [ -n "${POD_NETWORK_CIDR}" ] && [ "${sso_url}" = "https://keycloak.${DOMAIN}" ] &&
+if [ -z "${new:-}" ]; then
+  echo "STOP: new is not set in this shell (after a STOP, or a lost session: section 7); nothing changed"
+elif [ -n "${POD_NETWORK_CIDR}" ] && [ "${sso_url}" = "https://keycloak.${DOMAIN}" ] &&
    grep -qF "GITEA_VERSION:-${GITEA_VERSION}}" "${script}" &&
    grep -qF "GITEA_CHART_VERSION:-${GITEA_CHART_VERSION}}" "${script}"; then
   bash "${script}"
@@ -208,7 +216,8 @@ else
 fi
 ```
 
-On `STOP`, do not run the script: update the checkout to the version the cluster runs (running another Gitea
+The first `STOP` means this shell has no rotation in progress: find your state in section 7. On the other `STOP`, do
+not run the script: update the checkout to the version the cluster runs (running another Gitea
 version migrates its database one way), or find out why the two URLs differ. Afterwards open a repository in the UI
 and check that Argo CD applications are still `Synced`.
 
@@ -243,7 +252,9 @@ find /home/vagrant -maxdepth 1 -name 'db-rotate-*.old'
 |---|---|---|
 | Section 3 stopped: the file exists | An earlier rotation of this application did not finish | `bash`, run the resume block, then find your state below |
 | Section 3 stopped: could not save | `STOP: could not save the old password` | Fix the cause (user, directory, disk), then run the section 3 blocks again |
-| Section 3 stopped: database unreachable | `STOP: could not confirm`, and the reason above it is not `login rejected` | Fix the database or `kubectl` access, then run the section 3 blocks again |
+| Section 3 stopped: database unreachable | `STOP: could not confirm`, and the reason above it is neither `login rejected` nor `empty password` | Fix the database or `kubectl` access, then run the section 3 blocks again |
+| Section 3 stopped: the source Secret holds no password | `STOP: could not confirm` after `db_login_ok: empty password` | `bash`, run the resume block (it reports no rollback copy; there is no old value to keep), run section 4 from step 1 and the application's part of section 5, then start again at section 3 |
+| Section 3 stopped: the file of a finished rotation was left behind | After the resume block, `db_login_ok "${APP}" "${APP}" "${new}"` succeeds and the application's check in section 5 passes (Harbor: the dry-run job; Keycloak: SSO login; Gitea: `admin auth list`) | `rm "${oldfile}"`, then start at section 3 |
 | Section 3 stopped: current password rejected | `STOP: could not confirm` after `login rejected`: the source Secret and the role disagree | `bash`, run the resume block (it reports no rollback copy), set the role to the Secret's value (section 4 step 3 only; `${new}` must not be empty), run the application's part of section 5, then start again at section 3 |
 | Source Secret changed, role not | `db_login_ok` fails with the new value, the app still works | Run section 4 step 3 with the value from `read_secret_field` |
 | Role changed, application not | App works on open connections, `pods_env_is` fails | Run the application's part of section 5 |

@@ -59,7 +59,13 @@ for field, ext in (("unseal_keys_b64", "key"), ("root_token", "tok")):
     cat >/dev/null; echo restore >> calls
     [ -n "$STUB_RESTORE_FAIL" ] || { printf oldkey > goodkey; printf oldtok > goodtok; } ;;
   "exec -i"*"token lookup"*) t=$(cat); [ "$(cat state)" = "True False" ] && [ "$t" = "$(cat goodtok)" ] ;;
-  "delete pod openbao-0"*) set_bao "True True" ;;
+  "delete pod openbao-0"*) if [ -n "$STUB_JOB_FIRST" ]; then set_bao "True False"; else set_bao "True True"; fi ;;
+  "get cronjob openbao-auto-unseal"*suspend*) cat au ;;
+  "get cronjob openbao-snapshot"*suspend*) cat snap ;;
+  "patch cronjob openbao-auto-unseal"*) [ -z "$STUB_PATCH_FAIL" ] || [[ "$*" == *true* ]] || exit 1
+    if [[ "$*" == *true* ]]; then echo true > au; else echo false > au; fi ;;
+  "patch cronjob openbao-snapshot"*) if [[ "$*" == *true* ]]; then echo true > snap; else echo false > snap; fi ;;
+  "get statefulset argocd"*) cat argo ;;
   "get pod openbao-0"*) printf %s "$STUB_POD" ;;
   "get cronjob"*) echo cronjob.batch/openbao-snapshot ;;
   *"openbao -n storage --replicas=1") echo resume >> calls ;;
@@ -67,7 +73,7 @@ esac
 """
 BLOCKS = {"common": ("공통 정의", 0), "gate": ("Step 1:", 0), "move": ("Step 3:", 0), "init": ("Step 4:", 0),
           "save": ("Step 5:", 0), "cleanup": ("Step 7:", 1), "undo": ("중단하고", 0), "restore": ("스냅샷", 0),
-          "finish": ("스냅샷", 1)}
+          "finish": ("스냅샷", 1), "six": ("Step 6:", 0), "seven": ("Step 7:", 0)}
 
 
 def blocks(doc: str) -> dict[str, str]:
@@ -105,13 +111,16 @@ def run_case(code: dict[str, str], case: dict) -> str:
         (top / "goodtok").write_text(case.get("goodtok", "newtok" if moved else "oldtok"))
         (top / "state").write_text(case.get("state", "True False" if moved else "True True"))
         (top / "calls").touch()
+        (top / "au").write_text(case.get("au", "false"))
+        (top / "snap").write_text(case.get("snap", "false"))
+        (top / "argo").write_text(case.get("argo", "1"))
         (top / "x.snap").write_text("snapshot")
         if phase or case.get("work"):
             work.mkdir()
         if phase:
-            (work / "state").write_text(f"TS=1\nDIR={data}\nPHASE={phase}\n")
-            if moved or case.get("init_json"):
-                (work / "init.json").write_text('{"unseal_keys_b64":["newkey"],"root_token":"newtok"}')
+            (work / "state").write_text(f"TS=1\nDIR={data}\nSNAPWAS={case.get('was', 'false')}\nPHASE={phase}\n")
+            if moved or "init_json" in case:
+                (work / "init.json").write_text(case.get("init_json", '{"unseal_keys_b64":["newkey"],"root_token":"newtok"}'))
             if current == "new":
                 (work / "key").write_text("newkey")
                 (work / "token").write_text("newtok")
@@ -123,8 +132,9 @@ def run_case(code: dict[str, str], case: dict) -> str:
         env = {"PATH": f"{tmp}:/usr/bin:/bin:{Path(sys.executable).parent}", "HOME": tmp, "STUB_DIR": tmp,
                "STUB_SHARE": str(top / "nfs"), "STUB_SUB": "storage/data-openbao-0", "STUB_API_FAIL": "",
                "STUB_POD": "", "STUB_FAIL_STATUS": "", "STUB_UNSEAL_ERR": "", "STUB_THRESHOLD": "",
-               "STUB_DROP": "", "STUB_RESTORE_FAIL": "", **case.get("env", {})}
-        script = f'{code["common"]}\n{case.get("pre", "")}\n{code[case["block"]]}\necho "GATE=$BAO_GATE"'
+               "STUB_DROP": "", "STUB_RESTORE_FAIL": "", "STUB_JOB_FIRST": "", "STUB_PATCH_FAIL": "",
+               **case.get("env", {})}
+        script = f'{code["common"]}\n{case.get("pre", "")}\n{code[case["block"]]}\necho "GATE=$BAO_GATE CORRUPT=$BAO_CORRUPT DISCARD=$BAO_DISCARD."'
         out = subprocess.run(["bash", "-c", script], cwd=tmp, env=env, capture_output=True, text=True,
                              timeout=60).stdout
 
@@ -139,7 +149,14 @@ def run_case(code: dict[str, str], case: dict) -> str:
                "old": old.exists(),
                "kept": (top / "openbao-init-old-1.key").exists(),
                "calls": read(top / "calls").split() if read(top / "calls") else [],
-               "keys": (work / "init.json").exists()}
+               "keys": (work / "init.json").exists(),
+               "au": read(top / "au"),
+               "snap": read(top / "snap"),
+               "cleared": "CORRUPT= DISCARD=." in out,
+               "resume_failed": "재개하지 못한" in out,
+               "token_warned": "root 토큰이 동작하지" in out,
+               "bad_snapshot": "잘못된 스냅샷" in out,
+               "more_shares": "키 조각이 더 필요" in out}
         wrong = {key: got[key] for key, value in case["expect"].items() if got[key] != value}
         return f"{case['block']}, {case['name']}: got {wrong}: {out.strip()[-300:]}" if wrong else ""
 
@@ -157,7 +174,8 @@ CASES = [
     case("gate", "secret lookup error", NO, env={"STUB_API_FAIL": "1"}),
     case("gate", "status unreadable while data exists", NO, state=""),
     case("gate", "second status read fails", NO, env={"STUB_FAIL_STATUS": "2"}, **WRONG),
-    case("gate", "key accepted but still sealed (threshold)", NO, env={"STUB_THRESHOLD": "1"},
+    case("gate", "key accepted but still sealed (threshold)", {"gate": False, "more_shares": True},
+         env={"STUB_THRESHOLD": "1"},
          pre="BAO_CORRUPT=yes"),
     case("gate", "the stored key in the list form opens it", NO, secret_key='["oldkey"]'),
     case("gate", "previous work directory", NO, work=True, **WRONG),
@@ -169,7 +187,12 @@ CASES = [
     case("gate", 'key [""]', YES, secret_key='[""]'),
     case("gate", "empty storage", YES, state="False True"),
     case("gate", "data directory gone", YES, state="", nodata=True),
-    case("gate", "operator says the data is corrupt", YES, state="", pre="BAO_CORRUPT=yes"),
+    case("gate", "operator says the data is corrupt", {"gate": True, "cleared": True}, state="",
+         pre="BAO_CORRUPT=yes"),
+    case("gate", "override and an arbitrary unseal error", NO, env={"STUB_UNSEAL_ERR": "connection refused"},
+         pre="BAO_CORRUPT=yes"),
+    case("gate", "override and only the second read fails", NO, env={"STUB_FAIL_STATUS": "2"},
+         pre="BAO_CORRUPT=yes", **WRONG),
     case("move", "stopped", {"data": "-", "old": True, "kept": True, "phase": "init"}, phase="stopped"),
     case("move", "data gone", {"old": True, "phase": "init"}, phase="stopped", nodata=True),
     case("move", "not stopped", {"data": "old", "old": False, "phase": "stopping"}, phase="stopping"),
@@ -178,7 +201,9 @@ CASES = [
     case("init", "empty storage", {"calls": ["resume", "init"], "phase": "save", "keys": True},
          phase="init", state="False True"),
     case("init", "init.json already there", {"calls": [], "phase": "init"},
-         phase="init", state="False True", init_json=True),
+         phase="init", state="False True", init_json="{}"),
+    case("init", "empty init.json left by a lost shell", {"calls": ["resume", "init"], "phase": "save"},
+         phase="init", state="False True", init_json=""),
     case("init", "not moved yet", {"calls": [], "phase": "stopped"}, phase="stopped", state="False True"),
     case("save", "after init, sealed", {"secret": "newkey", "phase": "done"}, phase="save", state="True True"),
     case("save", "during a restore", {"secret": "newkey", "calls": [], "phase": "restoring"},
@@ -196,10 +221,33 @@ CASES = [
     case("finish", "restore worked", {"secret": "oldkey", "phase": "restored"}, phase="restoring",
          pre="printf oldkey > goodkey; printf oldtok > goodtok"),
     case("finish", "restore did not happen", {"secret": "newkey", "phase": "done"}, phase="restoring"),
+    case("finish", "restore worked, old root token revoked",
+         {"secret": "oldkey", "phase": "restored", "token_warned": True, "au": "false"}, phase="restoring",
+         pre="printf oldkey > goodkey; printf other > goodtok"),
+    case("finish", "wrong snapshot", {"secret": "newkey", "phase": "restoring", "bad_snapshot": True, "au": "false"},
+         phase="restoring", pre="printf otherkey > goodkey"),
+    case("finish", "unseal Job first, restore did not happen", {"secret": "newkey", "phase": "done"},
+         phase="restoring", env={"STUB_JOB_FIRST": "1"}),
+    case("finish", "unseal Job first with the old Secret", {"secret": "oldkey", "phase": "restored"},
+         phase="restoring", secret_key="oldkey", env={"STUB_JOB_FIRST": "1"}),
     case("finish", "no restore running", {"secret": "newkey", "phase": "done"}, phase="done",
          pre="printf oldkey > goodkey; printf oldtok > goodtok"),
     case("cleanup", "keys not saved yet", {"keys": True, "phase": "save"}, phase="save"),
     case("cleanup", "done", {"keys": False, "phase": "-"}, phase="done"),
+    case("cleanup", "auto-unseal still suspended", {"keys": True}, phase="done", au="true"),
+    case("cleanup", "snapshot CronJob not as it was", {"keys": True}, phase="done", snap="true"),
+    case("cleanup", "snapshot CronJob was suspended before", {"keys": False}, phase="done", snap="true", was="true"),
+    case("cleanup", "Argo CD controller not ready", {"keys": True}, phase="done", argo=""),
+    case("six", "shell lost before the resume", {"au": "false"}, phase="done", au="true"),
+    case("six", "resume fails", {"au": "true", "resume_failed": True}, phase="done", au="true",
+         env={"STUB_PATCH_FAIL": "1"}),
+    case("seven", "shell lost before the resume", {"au": "false", "snap": "false"}, phase="done", au="true",
+         snap="true"),
+    case("seven", "snapshot CronJob was suspended before", {"snap": "true"}, phase="done", snap="true", was="true"),
+    case("seven", "refused phase leaves the CronJobs", {"au": "true", "snap": "true"}, phase="save", au="true",
+         snap="true"),
+    case("undo", "resumes both CronJobs", {"au": "false", "snap": "false", "cleared": True}, phase="done",
+         au="true", snap="true", pre="BAO_DISCARD=yes"),
 ]
 # (block, text in the runbook, replacement)
 MUTATIONS = [
@@ -214,7 +262,24 @@ MUTATIONS = [
     ("gate", 'if [ -e "$W" ]; then', "if false; then"),
     ("move", 'if [ "$PHASE" != stopped ] ||', "if false ||"),
     ("move", '|| [ -n "$POD" ]; then', "; then"),
-    ("init", ' || [ -e "$W/init.json" ]; then', "; then"),
+    ("init", ' || [ -s "$W/init.json" ]; then', "; then"),
+    ("init", '[ -s "$W/init.json" ]; then', '[ -e "$W/init.json" ]; then'),
+    ("gate", '<<< "$ERR"; then', '<<< "$ERR" || [ "$BAO_CORRUPT" = yes ]; then'),
+    ("gate", ' && [ -z "$FIRST" ]; then', "; then"),
+    ("gate", "BAO_CORRUPT=\necho", "echo"),
+    ("six", "&& resume_bao &&", "&&"),
+    ("seven", "&& resume_bao; then", "; then"),
+    ("seven", "  resume_snapshot\n", "  true\n"),
+    ("six", '-p \'{"spec":{"suspend":false}}\' || rc=1', '-p \'{"spec":{"suspend":false}}\' || true'),
+    ("cleanup", "-o jsonpath='{.spec.suspend}')\" = false ] &&", "-o jsonpath='{.spec.suspend}')\" != x ] &&"),
+    ("cleanup", '= "$SNAPWAS" ] &&', '!= x ] &&'),
+    ("cleanup", "'{.status.readyReplicas}')\" = 1 ]; then", "'{.status.readyReplicas}')\" != x ]; then"),
+    ("undo", "resume_snapshot && mv", "mv"),
+    ("undo", "BAO_DISCARD=\n", "\n"),
+    ("finish", "then WHICH=neither; fi", "then WHICH=; fi"),
+    ("finish", "then WHICH=new\n", "then WHICH=old\n"),
+    ("finish", 'WHICH=old || WHICH=new', 'WHICH=old || WHICH=old'),
+    ("finish", '[ -z "$OLDTOKEN" ] || echo', "true || echo"),
     ("init", 'if [ "$PHASE" != init ] ||', "if false ||"),
     ("save", 'if [ "$PHASE" != save ]; then', "if false; then"),
     ("save", ' && token_ok "$W/token" &&', " &&"),
@@ -225,10 +290,10 @@ MUTATIONS = [
     ("undo", '{ [ -z "$OLD" ] || copy_secret "openbao-init-old-$TS" openbao-init; } &&', "true &&"),
     ("restore", 'if [ "$PHASE" = done ] && [ -s x.snap ]', "if [ -s x.snap ]"),
     ("restore", " && set_phase restoring; then", "; then"),
-    ("finish", 'printf %s "$OLDTOKEN" | bao_lookup && { WHICH=old', "true && { WHICH=old"),
-    ("finish", 'old) copy_secret "openbao-init-old-$TS" openbao-init &&', "old) true &&"),
+    ("finish", 'copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored',
+     "true && set_phase restored"),
     ("finish", 'if [ "$PHASE" != restoring ]; then', "if false; then"),
-    ("cleanup", '{ [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } &&\n  rm -f', "true &&\n  rm -f"),
+    ("cleanup", 'if { [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } &&', "if true &&"),
 ]
 
 

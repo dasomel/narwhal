@@ -1864,17 +1864,15 @@ kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 | `Initialized true / Sealed false` | 정상입니다. **재초기화하지 않습니다** |
 | `Sealed true`, `openbao-init`(또는 오프라인 사본)의 키가 맞음 | 위의 Unseal만 합니다 |
 | 데이터는 잃었고 원본 unseal 키·root 토큰, 스냅샷 개인키, 복호화되는 스냅샷이 모두 있음 | Step 1~5 뒤 [스냅샷 복원](#스냅샷이-있으면-step-5-뒤-첫-번째-선택) (첫 번째 선택) |
-| unseal 키를 어디에서도 찾을 수 없음 | Step 1~7. 스냅샷도 같은 키가 있어야 해서 쓸 수 없습니다 |
-| 데이터를 잃었고(`Initialized false`) 스냅샷도 없음 | Step 1~7 |
+| unseal 키를 어디에서도 못 찾음(스냅샷도 그 키가 있어야 함), 또는 데이터를 잃었고 스냅샷이 없음 | Step 1~7 |
 
 **잃는 것.** KV `secret/`의 모든 값(설치 스크립트는 넣지 않으므로 사용자·앱이 넣은 값. 포털은 목록만 읽습니다), 정책,
 auth `kubernetes`·`oidc`, identity 그룹, 모든 토큰, 직접 추가한 engine(PKI 등). 저장소가 만드는 것은 Step 6이 다시 만듭니다.
 
 아래 블록은 `vagrant ssh master-1`(NFS 서버이기도 함)의 **한 bash 셸**에서 하나씩 실행하고, `중단`이 나오면 다음으로
-가지 않습니다. 옛 데이터, 옛 `openbao-init`, 옛 스냅샷은 옆에 남깁니다. PVC는 지우지 않습니다(쓰는 파드가 있으면
-`Terminating`에서 멈추고, `Retain`이라 지워도 같은 NFS 디렉터리를 다시 씁니다). `08-4-storage.sh`를 다시 실행하지
-않습니다(SeaweedFS·Velero까지 helm 업그레이드하고 옛 `openbao-init`을 사본 없이 덮어씁니다). 이 절차는 Argo CD
-controller를 다시 켜므로 [시나리오 3](#시나리오-3-전체-클러스터-장애)의 DB 복구와 동시에 하지 마세요.
+가지 않습니다. 옛 데이터, 옛 `openbao-init`, 옛 스냅샷은 옆에 남깁니다. **PVC를 지우지 말고, `08-4-storage.sh`를 다시
+실행하지 마세요.** 이 절차는 Argo CD controller를 다시 켜므로 [시나리오 3](#시나리오-3-전체-클러스터-장애)의 DB 복구와
+동시에 하지 마세요.
 
 #### 진행 상태: 셸이 끊겼다면
 
@@ -1883,6 +1881,7 @@ controller를 다시 켜므로 [시나리오 3](#시나리오-3-전체-클러스
 | `PHASE` | `openbao-init` / NFS 데이터 | 다음 |
 |---|---|---|
 | 없음(작업 폴더 없음) | 원본 / 원본 | Step 1 |
+| 없음(폴더만 있고 `state` 없음) | 원본 / 원본 | `rm -f $W/state.new; rmdir $W` 뒤 Step 1 |
 | `stopping` | 원본 / 원본 | 중단하고 되돌리기, 그 뒤 Step 1 |
 | `stopped` | 원본 / 원본 또는 옮기는 중 | Step 3 (다시 실행해도 됨) |
 | `init` | 원본(사본 `-old-`) / 옛것은 `.old-*`, 새것은 빈 폴더 | Step 4 |
@@ -1895,9 +1894,9 @@ controller를 다시 켜므로 [시나리오 3](#시나리오-3-전체-클러스
 
 ```bash
 W=~/narwhal-bao-reinit
-BAO_GATE=no BAO_CORRUPT= BAO_DISCARD= PHASE= TS= DIR=
+BAO_GATE=no BAO_CORRUPT= BAO_DISCARD= PHASE= TS= DIR= SNAPWAS=
 [ ! -f "$W/state" ] || . "$W/state"
-set_phase() { printf 'TS=%q\nDIR=%q\nPHASE=%q\n' "$TS" "$DIR" "$1" > "$W/state.new" && mv "$W/state.new" "$W/state" && PHASE=$1; }
+set_phase() { printf 'TS=%q\nDIR=%q\nSNAPWAS=%q\nPHASE=%q\n' "$TS" "$DIR" "$SNAPWAS" "$1" > "$W/state.new" && mv "$W/state.new" "$W/state" && PHASE=$1; }
 bao_state() {   # 출력: "<initialized> <sealed>". 읽지 못하면 빈 값
   kubectl exec openbao-0 -n storage -- bao status -tls-skip-verify -format=json 2>/dev/null |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["initialized"], d["sealed"])' 2>/dev/null
@@ -1914,10 +1913,16 @@ copy_secret() {   # copy_secret <원본> <대상>: 값을 화면과 명령행에
     python3 -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps({"apiVersion":"v1","kind":"Secret","type":s["type"],"metadata":{"name":sys.argv[1],"namespace":"storage","labels":{"velero.io/exclude-from-backup":"true"}},"data":s["data"]}))' "$2" |
     if kubectl get secret "$2" -n storage >/dev/null 2>&1; then kubectl replace -f -; else kubectl create -f -; fi
 }
-resume_bao() {
-  kubectl scale statefulset openbao -n storage --replicas=1
-  kubectl scale statefulset argocd-application-controller -n devtools --replicas=1
-  kubectl patch cronjob openbao-auto-unseal -n storage -p '{"spec":{"suspend":false}}'
+resume_bao() {   # 여러 번 실행해도 됨. 하나라도 실패하면 1
+  local rc=0
+  kubectl scale statefulset openbao -n storage --replicas=1 || rc=1
+  kubectl scale statefulset argocd-application-controller -n devtools --replicas=1 || rc=1
+  kubectl patch cronjob openbao-auto-unseal -n storage -p '{"spec":{"suspend":false}}' || rc=1
+  [ "$rc" = 0 ] || echo "중단: 재개하지 못한 것이 있습니다. 원인을 고치고 resume_bao를 다시 실행합니다."
+  return "$rc"
+}
+resume_snapshot() {   # openbao-snapshot을 Step 2 전 상태로
+  [ -z "$SNAPWAS" ] || kubectl patch cronjob openbao-snapshot -n storage -p "{\"spec\":{\"suspend\":$SNAPWAS}}"
 }
 echo "PHASE=${PHASE:-없음}"
 ```
@@ -1943,6 +1948,7 @@ elif ! B64=$(kubectl get secret openbao-init -n storage --ignore-not-found -o js
   echo "중단: Secret openbao-init을 조회하지 못했습니다."
 else
   STATE=$(bao_state) KEY= ERR= RC=
+  FIRST=$STATE
   if [ "$STATE" = "True True" ]; then
     KEY=$(printf %s "$B64" | clean_key)
     [ -z "$KEY" ] || { ERR=$(printf %s "$KEY" | bao_unseal_stdin); RC=$?; STATE=$(bao_state); }
@@ -1954,7 +1960,7 @@ else
         BAO_GATE=yes; echo "계속: openbao-init에 키가 없습니다. 오프라인 사본도 없는지 확인한 뒤 Step 2."
       elif [ "$RC" = 0 ]; then
         echo "중단: 키는 맞지만 아직 봉인입니다(키 조각이 더 필요). 나머지 조각으로 unseal합니다."
-      elif grep -qE 'invalid key|message authentication failed|valid hex or base64' <<< "$ERR" || [ "$BAO_CORRUPT" = yes ]; then
+      elif grep -qE 'invalid key|message authentication failed|valid hex or base64' <<< "$ERR"; then
         BAO_GATE=yes; echo "계속: openbao-init의 키로 열 수 없습니다(틀렸거나 형식이 깨짐). 오프라인 사본도 없으면 Step 2."
       else
         echo "중단: unseal이 키가 아닌 이유로 실패했습니다: $ERR"
@@ -1963,7 +1969,7 @@ else
     "")
       if sudo test -d "${DIR%/*}" && sudo test ! -e "$DIR/vault.db"; then
         BAO_GATE=yes; echo "계속: 데이터 $DIR 가 없습니다. Step 2."
-      elif [ "$BAO_CORRUPT" = yes ]; then
+      elif [ "$BAO_CORRUPT" = yes ] && [ -z "$FIRST" ]; then
         BAO_GATE=yes; echo "계속: 손상으로 확인한 데이터를 옆으로 옮깁니다. Step 2."
       else
         echo "중단: 데이터는 있는데 상태를 읽지 못합니다. 'kubectl logs openbao-0 -n storage --tail=50'을 봅니다."
@@ -1972,23 +1978,26 @@ else
     *) echo "중단: 알 수 없는 상태: $STATE" ;;
   esac
 fi
+BAO_CORRUPT=
 echo "BAO_GATE=$BAO_GATE DIR=$DIR"
 ```
 
 #### Step 2: 자동 동작과 OpenBao 정지
 
+스냅샷을 복원할 것이면 먼저 [스냅샷 복원](#스냅샷이-있으면-step-5-뒤-첫-번째-선택)의 1번(복호화 시험)을 합니다.
 Argo CD(selfHeal)가 replicas를 되돌리므로 controller를 먼저 멈춥니다. 이 동안 모든 Argo CD 동기화가 멈춥니다.
 `openbao-snapshot`도 멈춥니다. 빈 OpenBao의 스냅샷이 쌓이면 최신 7개 보관에서 옛 스냅샷이 밀려납니다.
 
 ```bash
 if [ "$BAO_GATE" != yes ] || [ -n "$PHASE" ]; then
   echo "중단: Step 1의 관문을 통과하지 않았습니다(PHASE=$PHASE)."
-elif mkdir -m 700 "$W" && TS=$(date -u +%Y%m%d%H%M%S) && set_phase stopping &&
+elif mkdir -m 700 "$W" && TS=$(date -u +%Y%m%d%H%M%S) &&
+  SNAPWAS=$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o jsonpath='{.spec.suspend}') &&
+  set_phase stopping &&
   kubectl scale statefulset argocd-application-controller -n devtools --replicas=0 &&
   kubectl wait --for=delete pod/argocd-application-controller-0 -n devtools --timeout=120s &&
   kubectl patch cronjob openbao-auto-unseal -n storage -p '{"spec":{"suspend":true}}' &&
-  SNAPJOB=$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o name) &&
-  { [ -z "$SNAPJOB" ] || kubectl patch cronjob openbao-snapshot -n storage -p '{"spec":{"suspend":true}}'; } &&
+  { [ -z "$SNAPWAS" ] || kubectl patch cronjob openbao-snapshot -n storage -p '{"spec":{"suspend":true}}'; } &&
   kubectl scale statefulset openbao -n storage --replicas=0 &&
   kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s && set_phase stopped; then
   echo "계속: Step 3."
@@ -2015,15 +2024,14 @@ else
 fi
 ```
 
-`nfs-quota-agent`의 자동 정리는 기본이 `cleanup-dry-run=true`라 옆에 둔 디렉터리를 지우지 않습니다. 이 값을 바꿨거나
-웹 UI의 고아 디렉터리 삭제를 쓴다면 끝날 때까지 끄세요.
+`nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)나 웹 UI의 고아 삭제를 켰다면 끝날 때까지 끄세요.
 
 #### Step 4: 새로 초기화
 
 키와 토큰은 화면에 내지 않고 `$W`(700) 안의 600 파일에만 씁니다.
 
 ```bash
-if [ "$PHASE" != init ] || [ -e "$W/init.json" ]; then
+if [ "$PHASE" != init ] || [ -s "$W/init.json" ]; then
   echo "중단: PHASE=$PHASE. init.json이 있으면 덮어쓰지 않습니다('진행 상태' 표)."
 elif ! { kubectl scale statefulset openbao -n storage --replicas=1 && wait_bao && [ "$(bao_state)" = "False True" ]; }; then
   echo "중단: 빈 OpenBao가 아닙니다($(bao_state)). '중단하고 되돌리기'를 실행합니다."
@@ -2056,7 +2064,7 @@ else
     kubectl get secret openbao-init -n storage -o jsonpath='{.data.unseal_keys_b64}' | base64 -d | cmp -s - "$W/key" &&
     kubectl get secret openbao-init -n storage -o jsonpath='{.data.root_token}' | base64 -d | cmp -s - "$W/token" &&
     set_phase done; then
-    resume_bao; echo "계속: openbao-init에 새 값을 저장했습니다. 오프라인 사본을 새로 만드세요."
+    resume_bao && echo "계속: openbao-init에 새 값을 저장했습니다. 오프라인 사본을 새로 만드세요."
   else
     echo "중단: openbao-init을 저장하지 않았거나 확인하지 못했습니다. $W 를 지우지 말고 이 블록을 다시 실행합니다."
   fi
@@ -2074,11 +2082,12 @@ ep=$(kubectl get configmap kubeadm-config -n kube-system -o jsonpath='{.data.Clu
   sed -n 's/^controlPlaneEndpoint: *//p' | tr -d '"')
 export DOMAIN=${sso#https://keycloak.} VIP_ADDRESS=${ep%:*}
 echo "DOMAIN=$DOMAIN VIP_ADDRESS=$VIP_ADDRESS"
-if { [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } && [ "$sso" = "https://keycloak.$DOMAIN" ] && [ -n "$VIP_ADDRESS" ]; then
+if { [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } && resume_bao &&
+  [ "$sso" = "https://keycloak.$DOMAIN" ] && [ -n "$VIP_ADDRESS" ]; then
   bash /home/vagrant/scripts/cluster/11-3-keycloak-clients.sh &&      # OIDC auth, cluster-admin 정책·그룹
     bash /home/vagrant/scripts/cluster/13-2-narwhal-portal-bindings.sh # secret/ KV, kubernetes auth, 포털·백업 정책
 else
-  echo "중단: PHASE=$PHASE 이거나 DOMAIN·VIP_ADDRESS를 읽지 못했습니다."
+  echo "중단: PHASE=$PHASE, 재개 실패, 또는 DOMAIN·VIP_ADDRESS를 읽지 못했습니다."
 fi
 ```
 
@@ -2087,11 +2096,11 @@ fi
 
 #### Step 7: 확인
 
-파드를 다시 띄워 자동 unseal이 `openbao-init`의 키로 되는지 보고(StatefulSet은 `OnDelete`), 스냅샷 백업을 다시
-켭니다(켠 클러스터는 한 번 실행해 `snapshot OK`). 그 뒤 `https://openbao.<도메인>`에 SSO로 로그인합니다.
+파드를 다시 띄워 자동 unseal이 `openbao-init`의 키로 되는지 보고(StatefulSet은 `OnDelete`), 스냅샷 백업을 Step 2 전
+상태로 돌립니다(켠 클러스터는 한 번 실행해 `snapshot OK`). 그 뒤 `https://openbao.<도메인>`에 SSO로 로그인합니다.
 
 ```bash
-if [ "$PHASE" = done ] || [ "$PHASE" = restored ]; then
+if { [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } && resume_bao; then
   kubectl delete pod openbao-0 -n storage --ignore-not-found
   wait_bao
   JOB=bao-verify-$(date -u +%H%M%S)
@@ -2100,27 +2109,36 @@ if [ "$PHASE" = done ] || [ "$PHASE" = restored ]; then
   kubectl logs "job/$JOB" -n storage   # unseal OK (예약 Job이 먼저 풀었으면 already unsealed)
   bao_state                            # True False
   kubectl get secret openbao-init -n storage -o jsonpath='{.data.root_token}' | base64 -d | bao_lookup && echo "root 토큰 OK"
-fi
-kubectl patch cronjob openbao-snapshot -n storage -p '{"spec":{"suspend":false}}'
-if kubectl get configmap openbao-backup-recipient -n storage >/dev/null 2>&1; then
-  JOB=bao-snapshot-$(date -u +%H%M%S)
-  kubectl create job "$JOB" --from=cronjob/openbao-snapshot -n storage
-  kubectl wait --for=condition=complete "job/$JOB" -n storage --timeout=600s
-  kubectl logs "job/$JOB" -n storage
+  resume_snapshot
+  if kubectl get configmap openbao-backup-recipient -n storage >/dev/null 2>&1; then
+    JOB=bao-snapshot-$(date -u +%H%M%S)
+    kubectl create job "$JOB" --from=cronjob/openbao-snapshot -n storage
+    kubectl wait --for=condition=complete "job/$JOB" -n storage --timeout=600s
+    kubectl logs "job/$JOB" -n storage
+  fi
+else
+  echo "중단: PHASE=$PHASE 이거나 재개하지 못했습니다."
 fi
 ```
 
 모두 확인했으면 평문 키 파일을 지웁니다. `.old-*` 디렉터리와 `openbao-init-old-*`는 옛 키를 못 찾는다고 정한 뒤 지웁니다.
 
 ```bash
-{ [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } &&
+if { [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } &&
+  [ "$(kubectl get cronjob openbao-auto-unseal -n storage -o jsonpath='{.spec.suspend}')" = false ] &&
+  [ "$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o jsonpath='{.spec.suspend}')" = "$SNAPWAS" ] &&
+  [ "$(kubectl get statefulset argocd-application-controller -n devtools -o jsonpath='{.status.readyReplicas}')" = 1 ]; then
   rm -f "$W/init.json" "$W/key" "$W/token" "$W/state" && rmdir "$W" && PHASE=
+else
+  echo "중단: 자동 unseal, 스냅샷 CronJob, Argo CD controller가 돌아오지 않았습니다. Step 7부터 다시 봅니다."
+fi
 ```
 
 #### 중단하고 되돌리기
 
 어느 `PHASE`에서든 공통 블록 뒤에 실행합니다. 옛 디렉터리와 옛 `openbao-init`을 돌려놓고 멈춘 것을 재개합니다.
 `done` 뒤에는 **새 OpenBao에 그 뒤 쓴 값이 운영에서 사라지므로** `BAO_DISCARD=yes`를 먼저 입력해야 합니다.
+되돌리기가 중간에 끊겼으면 다시 실행합니다.
 
 ```bash
 if [ -z "$PHASE" ]; then
@@ -2136,16 +2154,16 @@ else
       { { ! sudo test -d "$DIR" || sudo mv "$DIR" "$DIR.failed-$TS"; } && sudo mv "$DIR.old-$TS" "$DIR"; }; } &&
     OLD=$(kubectl get secret "openbao-init-old-$TS" -n storage --ignore-not-found -o name) &&
     { [ -z "$OLD" ] || copy_secret "openbao-init-old-$TS" openbao-init; } &&
-    mv "$W" "$W.aborted-$TS"; then
+    resume_bao && resume_snapshot && mv "$W" "$W.aborted-$TS"; then
     PHASE= BAO_GATE=no
     echo "되돌렸습니다. 버린 새 데이터: $DIR.failed-$TS, 그 키: $W.aborted-$TS/init.json (있는 경우)"
     echo "옛 데이터가 열리고 새 데이터가 필요 없으면: rm -f $W.aborted-$TS/{init.json,key,token}"
   else
     echo "중단: 되돌리지 못했습니다. 원인을 고치고 이 블록을 다시 실행합니다."
+    resume_bao
   fi
-  resume_bao
 fi
-kubectl patch cronjob openbao-snapshot -n storage -p '{"spec":{"suspend":false}}' 2>/dev/null
+BAO_DISCARD=
 ```
 
 #### 스냅샷이 있으면 (Step 5 뒤, 첫 번째 선택)
@@ -2156,9 +2174,9 @@ kubectl patch cronjob openbao-snapshot -n storage -p '{"spec":{"suspend":false}}
 1. **Step 2 전에** 파일을 정하고 복호화를 시험합니다. 파일 이름과 시각(UTC, 이 뒤에 쓴 값은 돌아오지 않음)은
    `sudo cat /srv/nfs/k8s/storage/openbao-snapshots/raft/last-success`에 있습니다(Step 3 뒤의 사본은
    `openbao-snapshots.old-*/raft/`). 워크스테이션에서 [정책 문서 8절](../common/storage-protection-policy.md)의
-   3번으로 복호화하고 `tar -tzf x.snap`이 성공하는지 봅니다. 평문 `x.snap`은 master-1에 옮기고 끝나면 지웁니다.
-2. 아래 블록으로 복원합니다. 8절의 "쓰기 클라이언트 중지"는, 새 저장소에 Step 6 전에는 root 토큰 말고 인증 수단이
-   없어 생략합니다. 그 토큰으로 직접 값을 넣었다면 복원이 덮어씁니다.
+   3번으로 복호화하고 `tar -tzf x.snap`이 성공하는지 봅니다. 평문 `x.snap`은 워크스테이션과 master-1 모두
+   `chmod 600`으로 두고, 복원이 끝나면 `rm -f x.snap`으로 지웁니다.
+2. 아래 블록으로 복원합니다(Step 6 전이라 멈출 쓰기 클라이언트가 없습니다).
 3. 마무리 블록이 `restored`라고 하면 Step 6, 7을 합니다.
 
 ```bash
@@ -2173,29 +2191,46 @@ else
 fi
 ```
 
-마무리 블록(여러 번 실행해도 됨): 파드를 다시 띄우고, **어느 토큰이 맞는지**로 복원 여부를 정합니다.
+마무리 블록(여러 번 실행해도 됨): 파드를 다시 띄우고, **어느 키로 열리는지**로 복원 여부를 정합니다.
 
 ```bash
 if [ "$PHASE" != restoring ]; then
   echo "중단: PHASE=$PHASE"
-elif kubectl delete pod openbao-0 -n storage --ignore-not-found && wait_bao &&
-  KEY=$(kubectl get secret "openbao-init-old-$TS" -n storage -o jsonpath='{.data.unseal_keys_b64}' | clean_key) && [ -n "$KEY" ]; then
-  [ "$(bao_state)" != "True True" ] || printf %s "$KEY" | bao_unseal_stdin
-  [ "$(bao_state)" != "True True" ] || bao_unseal_stdin < "$W/key"   # 복원이 안 됐으면 새 키
-  OLDTOKEN=$(kubectl get secret "openbao-init-old-$TS" -n storage -o jsonpath='{.data.root_token}' | base64 -d) WHICH=
-  for i in {1..6}; do
-    printf %s "$OLDTOKEN" | bao_lookup && { WHICH=old; break; }
-    bao_lookup < "$W/token" && { WHICH=new; break; }
-    sleep 5
-  done
-  case "$WHICH" in
-    old) copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored && echo "계속: restored. openbao-init은 원본입니다." ;;
-    new) set_phase done; echo "중단: 복원되지 않았습니다. openbao-init은 새 값 그대로입니다. 원인을 고쳐 복원 블록을 다시 실행합니다." ;;
-    *) echo "중단: 어느 토큰도 확인하지 못했습니다. 이 블록을 다시 실행합니다." ;;
-  esac
-  unset KEY OLDTOKEN
 else
-  echo "중단: 파드 또는 openbao-init-old-$TS를 읽지 못했습니다. 다시 실행합니다."
+  if kubectl patch cronjob openbao-auto-unseal -n storage -p '{"spec":{"suspend":true}}' &&
+    kubectl delete pod openbao-0 -n storage --ignore-not-found && wait_bao &&
+    KEY=$(kubectl get secret "openbao-init-old-$TS" -n storage -o jsonpath='{.data.unseal_keys_b64}' | clean_key) && [ -n "$KEY" ]; then
+    WHICH= ERR= ERR2=
+    if [ "$(bao_state)" = "True False" ]; then   # 멈추기 전에 뜬 unseal Job이 openbao-init의 키로 풀었음
+      [ "$(kubectl get secret openbao-init -n storage -o jsonpath='{.data.unseal_keys_b64}' | clean_key)" = "$KEY" ] &&
+        WHICH=old || WHICH=new
+    else
+      ERR=$(printf %s "$KEY" | bao_unseal_stdin)
+      if [ "$(bao_state)" = "True False" ]; then WHICH=old
+      else
+        ERR2=$(bao_unseal_stdin < "$W/key")
+        BAD='invalid key|message authentication failed'
+        if [ "$(bao_state)" = "True False" ]; then WHICH=new
+        elif grep -qE "$BAD" <<< "$ERR" && grep -qE "$BAD" <<< "$ERR2"; then WHICH=neither; fi
+      fi
+    fi
+    case "$WHICH" in
+      old)
+        copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored && rm -f x.snap &&
+          echo "계속: restored. openbao-init은 원본입니다."
+        OLDTOKEN=$(kubectl get secret openbao-init -n storage -o jsonpath='{.data.root_token}' | base64 -d)
+        for i in {1..6}; do printf %s "$OLDTOKEN" | bao_lookup && { OLDTOKEN=; break; }; sleep 5; done
+        [ -z "$OLDTOKEN" ] || echo "경고: 원본 root 토큰이 동작하지 않습니다. 데이터와 자동 unseal은 정상이고 토큰은 Step 6에만 필요합니다.
+  unseal 키로 새로 만드는 generate-root는 기본 설정에서 거부됩니다(listener disable_unauthed_generate_root_endpoints=false 필요)." ;;
+      new) set_phase done; echo "중단: 복원되지 않았습니다. openbao-init은 새 값 그대로입니다. 원인을 고쳐 복원 블록을 다시 실행합니다." ;;
+      neither) echo "중단: 원본 키와 새 키로 모두 열리지 않습니다. 잘못된 스냅샷입니다. BAO_DISCARD=yes 후 '중단하고 되돌리기', 그 뒤 Step 1." ;;
+      *) echo "중단: 키를 확인하지 못했습니다($ERR $ERR2). 이 블록을 다시 실행합니다." ;;
+    esac
+    unset KEY OLDTOKEN
+  else
+    echo "중단: 파드 또는 openbao-init-old-$TS를 읽지 못했습니다. 다시 실행합니다."
+  fi
+  resume_bao
 fi
 ```
 

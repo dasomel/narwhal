@@ -85,7 +85,7 @@ describe("getK8sAuditEvidence", () => {
   })
 
   it("counts rejected lines and never hides them behind state ok", async () => {
-    mockLoki(lokiBody([JSON.stringify(event("a1")), "not json", JSON.stringify({ ...event("a3"), user: undefined })]))
+    mockLoki(lokiBody([JSON.stringify(event("a1")), "not json", JSON.stringify({ ...event("a3"), stage: undefined })]))
     const r = await getK8sAuditEvidence(60, 100)
     expect(r).toMatchObject({ state: "partial", rejectedCount: 2, reason: "rejected_lines", truncated: false })
     expect(r.records.map((x) => x.auditID)).toEqual(["a1"])

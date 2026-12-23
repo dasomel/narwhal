@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseK8sAuditEvent, parseK8sAuditLog } from "./k8s-audit-event"
+import { K8S_AUDIT_LIMITS, parseK8sAuditEvent, parseK8sAuditLog } from "./k8s-audit-event"
 
 // #1150: an over-long free-text field is cut and named in `truncatedFields`; it never drops the event.
 const base = (extra: Record<string, unknown> = {}) => ({
@@ -105,13 +105,90 @@ describe("k8s audit truncation (#1150)", () => {
     expect(r.truncatedFields).toEqual(["sourceIPs"])
   })
 
+  const L = K8S_AUDIT_LIMITS
+  const x = (n: number) => "x".repeat(n)
   it.each([
-    ["auditID", { auditID: "a".repeat(257) }, "auditID too long"],
-    ["verb", { verb: "v".repeat(257) }, "verb too long"],
+    ["auditID", L.maxShortString, (n: number) => ({ auditID: x(n) })],
+    ["verb", L.maxShortString, (n: number) => ({ verb: x(n) })],
+    ["user.username", L.maxUsername, (n: number) => ({ user: { username: x(n) } })],
+    ["user.groups", L.maxShortString, (n: number) => ({ user: { username: "u", groups: [x(n)] } })],
+    ["impersonatedUser.username", L.maxUsername, (n: number) => ({ impersonatedUser: { username: x(n) } })],
+    ["userAgent", L.maxUserAgent, (n: number) => ({ userAgent: x(n) })],
+    ["objectRef.name", L.maxShortString, (n: number) => ({ objectRef: { name: x(n) } })],
+    ["sourceIPs", L.maxSourceIpLength, (n: number) => ({ sourceIPs: [x(n)] })],
+    ["annotations.authorization.k8s.io/reason", L.maxAnnotationValue, (n: number) => ({ annotations: { "authorization.k8s.io/reason": x(n) } })],
+  ] as const)("cuts %s only above %d characters", (field, max, make) => {
+    expect(parsed(make(max)).truncatedFields).toBeUndefined()
+    expect(parsed(make(max + 1)).truncatedFields).toEqual([field])
+  })
+
+  it.each([
+    ["user.groups", L.maxGroups, (list: string[]) => ({ user: { username: "u", groups: list } })],
+    ["sourceIPs", L.maxSourceIps, (list: string[]) => ({ sourceIPs: list })],
+  ] as const)("cuts the %s list only above %d entries", (field, max, make) => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) => `e${i}`)
+    expect(parsed(make(list(max))).truncatedFields).toBeUndefined()
+    expect(parsed(make(list(max + 1))).truncatedFields).toEqual([field])
+  })
+
+  it.each([
+    ["plain names", (i: number) => `pad-${i}`],
+    ["system: names", (i: number) => `system:pad-${i}`],
+    ["one repeated privileged name", () => "kubeadm:cluster-admins"],
+  ])("keeps privileged groups behind padding of %s, and gives the original count", (_n, pad) => {
+    const groups = [...Array.from({ length: 500 }, (_, i) => pad(i)), "system:authenticated", "oidc:cluster-admin", "system:masters"]
+    for (const key of ["user", "impersonatedUser"] as const) {
+      const u = parsed({ [key]: { username: "u", groups } })[key]
+      expect(u?.groups).toEqual(expect.arrayContaining(["system:masters", "oidc:cluster-admin"]))
+      expect(u?.groups.length).toBeLessThanOrEqual(64)
+      expect(u?.groupCount).toBe(503)
+    }
+  })
+
+  it("keeps system: groups ahead of other names", () => {
+    const groups = [...Array.from({ length: 70 }, (_, i) => `pad-${i}`), "system:nodes"]
+    expect(parsed({ user: { username: "u", groups } }).user.groups[0]).toBe("system:nodes")
+  })
+
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["whitespace-only", "\u00a0 "],
+  ])("keeps an event with a %s client-chosen auditID, marked", (_n, auditID) => {
+    expect(parsed({ auditID })).toMatchObject({ auditID: "", omittedFields: ["auditID"] })
+  })
+
+  it.each(["", " "])("keeps an unusual method with verb %j, marked", (verb) => {
+    expect(parsed({ verb })).toMatchObject({ verb: "", omittedFields: ["verb"] })
+  })
+
+  it.each([0, 99, 600, 999, 200.5])("keeps an event with status code %d, leaving the code out", (code) => {
+    const r = parsed({ responseStatus: { code } })
+    expect(r.responseStatusCode).toBeUndefined()
+    expect(r.omittedFields).toEqual(["responseStatus.code"])
+  })
+
+  it.each([100, 599])("keeps status code %d", (code) => {
+    expect(parsed({ responseStatus: { code } })).toMatchObject({ responseStatusCode: code })
+  })
+
+  it("leaves out an unknown level, marked", () => {
+    const r = parsed({ level: "x".repeat(300) })
+    expect(r.level).toBeUndefined()
+    expect(r.omittedFields).toEqual(["level"])
+  })
+
+  it.each([
+    ["auditID type", { auditID: 1 }, "invalid auditID"],
+    ["verb type", { verb: ["get"] }, "invalid verb"],
+    ["username type", { user: { username: 1 } }, "invalid user.username"],
+    ["user type", { user: "alice" }, "invalid user"],
+    ["requestURI type", { requestURI: ["x"] }, "invalid requestURI"],
+    ["group type past the cap", { user: { username: "a", groups: [...Array(70).fill("g"), 1] } }, "invalid user.groups"],
+    ["status code type", { responseStatus: { code: "200" } }, "invalid responseStatus.code"],
+    ["missing stage", { stage: undefined }, "missing stage"],
     ["timestamp", { stageTimestamp: "2".repeat(65) }, "stageTimestamp too long"],
-    ["non-string requestURI", { requestURI: ["x"] }, "invalid requestURI"],
-    ["non-string group past the cap", { user: { username: "a", groups: [...Array(70).fill("g"), 1] } }, "invalid user.groups"],
-    ["another field while requestURI is long", { requestURI: uriOf(5000), verb: undefined }, "missing verb"],
+    ["stage, with a long requestURI", { requestURI: uriOf(5000), stage: "Nope" }, "invalid stage"],
   ])("still rejects a bad %s", (_n, extra, reason) => {
     expect(parseK8sAuditEvent(base(extra))).toEqual({ ok: false, reason })
   })

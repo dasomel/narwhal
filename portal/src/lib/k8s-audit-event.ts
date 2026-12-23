@@ -1,27 +1,29 @@
-// Typed, fail-closed parser for Kubernetes API server audit events (audit.k8s.io/v1).
+// Typed parser for Kubernetes API server audit events (audit.k8s.io/v1).
 //
 // D-357-AUDIT-PARSER: this is the only Kubernetes *audit* evidence type in the
 // portal; operational Events (governance-operational-events.ts) are a different
 // kind and never carry an actor. Pure module: no route, no ingestion source, no
-// RBAC. Cost: callers must handle `{ ok: false }`. Escape hatch: raise the caps
-// below in one place; relaxing a rejection is a design change, not a tweak.
+// RBAC. Cost: callers must handle `{ ok: false }`.
 //
 // Rules:
-// - Fail closed: wrong apiVersion/kind or a missing auditID, stage, verb or
-//   user.username is rejected. An actor is never invented ("system"/"unknown").
+// - D-1150-CUT: an event is rejected only if it is not an audit event (not JSON,
+//   not an object, wrong apiVersion/kind, a field of the wrong type, an
+//   unreadable object) or cannot be placed (missing or unknown stage, malformed
+//   timestamp), or if the input caps of `parseK8sAuditLog` are hit. Whatever a
+//   caller can influence by a request (length, blank text, number of entries,
+//   unusual method or status, failed authentication) never drops the event:
+//   the value is cut and listed in `truncatedFields`, or left out ("" for
+//   required strings) and listed in `omittedFields`. Rejecting let a caller hide
+//   an event. An actor is never invented ("system"/"unknown"): no user gives "".
+//   `auditID` is chosen by the client when it sends an `Audit-ID` header, so it
+//   is not unique and must not be used as a key or to deduplicate.
+//   Cost: a consumer must read both lists before comparing values. Escape hatch:
+//   raise the caps below in one place.
 // - requestObject / responseObject are never read or kept: they can hold Secret
 //   data. Only an explicit allowlist of fields is copied.
-// - D-1150-CUT: over-cap free-text and name fields (requestURI, userAgent,
-//   usernames, groups, sourceIPs, objectRef.*, annotations) are cut and listed in
-//   `truncatedFields`, never dropped: rejecting let a caller hide an event by
-//   padding one field. auditID, stage, verb, level and timestamps identify and
-//   order the event, so over-cap values there are still rejected. Cost: a cut
-//   value is not the full one (the full line is in Loki and on the node), and a
-//   consumer must read `truncatedFields` before comparing values. Escape hatch:
-//   raise the caps below.
 // - Only own properties are read (a prototype-polluted or inherited field is
 //   not evidence), and a throwing getter becomes `{ ok: false, reason: "unreadable" }`.
-// - A whitespace-only username is as missing as an empty one.
+// - A whitespace-only string is as missing as an empty one.
 // - Timestamps must be strict RFC3339 (a bare "2026" parses in Date.parse but is not one).
 //
 // Caller contract (the ingest slice, not this module, must enforce these):
@@ -53,6 +55,10 @@ export const K8S_AUDIT_LIMITS = {
   maxLines: 10_000,
 } as const
 
+/** Groups kept first when a group list is over the cap: they grant cluster-admin here. */
+const PRIVILEGED_GROUPS = ["system:masters", "kubeadm:cluster-admins", "oidc:cluster-admin"]
+const groupRank = (g: string) => (PRIVILEGED_GROUPS.includes(g) ? 0 : g.startsWith("system:") ? 1 : 2)
+
 const STAGES = ["RequestReceived", "ResponseStarted", "ResponseComplete", "Panic"] as const
 const LEVELS = ["None", "Metadata", "Request", "RequestResponse"] as const
 const ANNOTATION_ALLOWLIST = ["authorization.k8s.io/decision", "authorization.k8s.io/reason"] as const
@@ -68,8 +74,8 @@ export interface K8sAuditRecord {
   level?: K8sAuditLevel
   verb: string
   requestURI?: string
-  user: { username: string; groups: string[] }
-  impersonatedUser?: { username: string; groups: string[] }
+  user: K8sAuditUser
+  impersonatedUser?: K8sAuditUser
   sourceIPs: string[]
   userAgent?: string
   objectRef?: {
@@ -86,6 +92,20 @@ export interface K8sAuditRecord {
   annotations: Record<string, string>
   /** Fields that were cut to their cap (D-1150-CUT). Absent when nothing was cut. */
   truncatedFields?: string[]
+  /** Fields with no usable value: blank, absent or out of range (D-1150-CUT). Absent when none. */
+  omittedFields?: string[]
+}
+
+export interface K8sAuditUser {
+  username: string
+  groups: string[]
+  /** Number of groups in the event; present only when `groups` was cut. */
+  groupCount?: number
+}
+
+interface Marks {
+  truncated: Set<string>
+  omitted: Set<string>
 }
 
 export type K8sAuditParseResult = { ok: true; record: K8sAuditRecord } | { ok: false; reason: string }
@@ -106,10 +126,10 @@ const fail = (reason: string): never => {
   throw new Reject(reason)
 }
 
-function reqString(o: Obj, key: string, label: string, max: number = K8S_AUDIT_LIMITS.maxShortString): string {
+function reqString(o: Obj, key: string, label: string): string {
   const v = get(o, key)
   if (typeof v !== "string" || v.trim() === "") return fail(`missing ${label}`)
-  if (v.length > max) return fail(`${label} too long`)
+  if (v.length > K8S_AUDIT_LIMITS.maxShortString) return fail(`${label} too long`)
   return v
 }
 
@@ -118,6 +138,16 @@ function optString(o: Obj, key: string, label: string): string | undefined {
   if (v === undefined || v === null || v === "") return undefined
   if (typeof v !== "string") return fail(`invalid ${label}`)
   return v
+}
+
+/** A string a caller can influence: blank gives "" and a mark, over-long is cut; only a wrong type rejects. */
+function markedString(o: Obj, key: string, label: string, max: number, marks: Marks): string {
+  const v = optString(o, key, label)
+  if (v === undefined || v.trim() === "") {
+    marks.omitted.add(label)
+    return ""
+  }
+  return cut(v, label, max, marks.truncated)
 }
 
 /** Cut to `max` UTF-16 units (as `length` counts them) without splitting a surrogate pair, and record the field. */
@@ -138,17 +168,13 @@ function trimPartialEscape(uri: string): string {
   return tail[2].length / 3 < continuation ? whole.slice(0, tail.index) : whole
 }
 
-/** Every entry is type-checked, then the list and its entries are cut. `keepLast` preserves the final entry. */
-function stringArray(v: unknown, label: string, maxItems: number, maxLen: number, truncated: Set<string>, keepLast = false): string[] {
+/** Every entry is type-checked, then an over-cap list is reduced by `select` and long entries are cut. */
+function stringArray(v: unknown, label: string, maxItems: number, maxLen: number, truncated: Set<string>, select: (all: string[]) => string[]): string[] {
   if (v === undefined || v === null) return []
   if (!Array.isArray(v)) return fail(`invalid ${label}`)
   const all = v.map((x) => (typeof x === "string" ? x : fail(`invalid ${label}`)))
-  let kept = all
-  if (all.length > maxItems) {
-    truncated.add(label)
-    kept = keepLast ? [...all.slice(0, maxItems - 1), all[all.length - 1]] : all.slice(0, maxItems)
-  }
-  return kept.map((x) => cut(x, label, maxLen, truncated))
+  if (all.length > maxItems) truncated.add(label)
+  return (all.length > maxItems ? select(all) : all).map((x) => cut(x, label, maxLen, truncated))
 }
 
 const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/
@@ -160,13 +186,19 @@ function timestamp(o: Obj, key: string): string | undefined {
   return v
 }
 
-function userInfo(v: unknown, label: string, required: boolean, truncated: Set<string>): { username: string; groups: string[] } | undefined {
-  if (v === undefined || v === null) return required ? fail(`missing ${label}.username`) : undefined
+function userInfo(v: unknown, label: string, marks: Marks): K8sAuditUser {
   if (!isObj(v)) return fail(`invalid ${label}`)
-  return {
-    username: cut(reqString(v, "username", `${label}.username`, Infinity), `${label}.username`, K8S_AUDIT_LIMITS.maxUsername, truncated),
-    groups: stringArray(get(v, "groups"), `${label}.groups`, K8S_AUDIT_LIMITS.maxGroups, K8S_AUDIT_LIMITS.maxShortString, truncated),
+  const { maxGroups, maxShortString, maxUsername } = K8S_AUDIT_LIMITS
+  const groups = get(v, "groups")
+  const user: K8sAuditUser = {
+    username: markedString(v, "username", `${label}.username`, maxUsername, marks),
+    // Deduplicated and privileged-first, so padding cannot push system:masters out of the list.
+    groups: stringArray(groups, `${label}.groups`, maxGroups, maxShortString, marks.truncated, (all) =>
+      [...new Set(all)].sort((a, b) => groupRank(a) - groupRank(b)).slice(0, maxGroups),
+    ),
   }
+  if (Array.isArray(groups) && groups.length > maxGroups) user.groupCount = groups.length
+  return user
 }
 
 function build(input: unknown): K8sAuditRecord {
@@ -174,16 +206,21 @@ function build(input: unknown): K8sAuditRecord {
   if (get(input, "apiVersion") !== AUDIT_API_VERSION) return fail("wrong apiVersion")
   if (get(input, "kind") !== AUDIT_KIND) return fail("wrong kind")
 
-  const auditID = reqString(input, "auditID", "auditID")
+  const marks: Marks = { truncated: new Set(), omitted: new Set() }
+  const { truncated } = marks
+  const auditID = markedString(input, "auditID", "auditID", K8S_AUDIT_LIMITS.maxShortString, marks)
   const stage = reqString(input, "stage", "stage")
   if (!(STAGES as readonly string[]).includes(stage)) return fail("invalid stage")
-  const verb = reqString(input, "verb", "verb")
-  const truncated = new Set<string>()
-  const user = userInfo(get(input, "user"), "user", true, truncated) as { username: string; groups: string[] }
+  // A custom HTTP method gives an empty verb (resource paths) or any lowercased token (other paths).
+  const verb = markedString(input, "verb", "verb", K8S_AUDIT_LIMITS.maxShortString, marks)
+  // A failed authentication has `"user": {}`: it is kept, with no actor.
+  const user = userInfo(get(input, "user") ?? {}, "user", marks)
 
-  const level = optString(input, "level", "level")
-  if (level !== undefined && level.length > K8S_AUDIT_LIMITS.maxShortString) return fail("level too long")
-  if (level !== undefined && !(LEVELS as readonly string[]).includes(level)) return fail("invalid level")
+  let level = optString(input, "level", "level")
+  if (level !== undefined && !(LEVELS as readonly string[]).includes(level)) {
+    marks.omitted.add("level")
+    level = undefined
+  }
 
   const record: K8sAuditRecord = {
     evidenceKind: "k8s-audit",
@@ -193,7 +230,10 @@ function build(input: unknown): K8sAuditRecord {
     verb,
     user,
     // The apiserver lists forwarded (client-supplied) addresses first and the connecting peer last.
-    sourceIPs: stringArray(get(input, "sourceIPs"), "sourceIPs", K8S_AUDIT_LIMITS.maxSourceIps, K8S_AUDIT_LIMITS.maxSourceIpLength, truncated, true),
+    sourceIPs: stringArray(get(input, "sourceIPs"), "sourceIPs", K8S_AUDIT_LIMITS.maxSourceIps, K8S_AUDIT_LIMITS.maxSourceIpLength, truncated, (all) => [
+      ...all.slice(0, K8S_AUDIT_LIMITS.maxSourceIps - 1),
+      all[all.length - 1],
+    ]),
     annotations: {},
   }
   if (level !== undefined) record.level = level as K8sAuditLevel
@@ -202,8 +242,8 @@ function build(input: unknown): K8sAuditRecord {
     const kept = cut(requestURI, "requestURI", K8S_AUDIT_LIMITS.maxRequestUri, truncated)
     record.requestURI = kept === requestURI ? kept : trimPartialEscape(kept)
   }
-  const impersonated = userInfo(get(input, "impersonatedUser"), "impersonatedUser", false, truncated)
-  if (impersonated) record.impersonatedUser = impersonated
+  const impersonated = get(input, "impersonatedUser")
+  if (impersonated !== undefined && impersonated !== null) record.impersonatedUser = userInfo(impersonated, "impersonatedUser", marks)
   const userAgent = optString(input, "userAgent", "userAgent")
   if (userAgent !== undefined) record.userAgent = cut(userAgent, "userAgent", K8S_AUDIT_LIMITS.maxUserAgent, truncated)
 
@@ -223,10 +263,10 @@ function build(input: unknown): K8sAuditRecord {
     if (!isObj(status)) return fail("invalid responseStatus")
     const code = get(status, "code")
     if (code !== undefined) {
-      if (typeof code !== "number" || !Number.isInteger(code) || code < 100 || code > 599) {
-        return fail("invalid responseStatus.code")
-      }
-      record.responseStatusCode = code
+      if (typeof code !== "number") return fail("invalid responseStatus.code")
+      // A proxied backend can answer with any status; an odd one is left out, not a reason to drop.
+      if (Number.isInteger(code) && code >= 100 && code <= 599) record.responseStatusCode = code
+      else marks.omitted.add("responseStatus.code")
     }
   }
 
@@ -246,6 +286,7 @@ function build(input: unknown): K8sAuditRecord {
     }
   }
   if (truncated.size > 0) record.truncatedFields = [...truncated]
+  if (marks.omitted.size > 0) record.omittedFields = [...marks.omitted]
   return record
 }
 

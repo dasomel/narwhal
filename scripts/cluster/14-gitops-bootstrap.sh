@@ -94,9 +94,8 @@ sleep 5
 # The 201 is checked rather than `|| true`-ed: a swallowed failure here produces a
 # cluster with no GitOps source, which then shows up much later as "ArgoCD syncs
 # nothing" with no trace of the cause.
-create_code=$(curl -s -o /tmp/repo-create.json -w '%{http_code}' -X POST "http://localhost:3000/api/v1/user/repos" \
+create_code=$(curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -s -o /tmp/repo-create.json -w '%{http_code}' -X POST "http://localhost:3000/api/v1/user/repos" \
   -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
   -d '{
     "name": "'${REPO_NAME}'",
     "description": "Narwhal IDP GitOps configurations",
@@ -106,9 +105,8 @@ create_code=$(curl -s -o /tmp/repo-create.json -w '%{http_code}' -X POST "http:/
 case "${create_code}" in
   201) echo "  repository created (private)" ;;
   409) echo "  repository already exists — reasserting visibility"
-       curl -sf -X PATCH "http://localhost:3000/api/v1/repos/${GITEA_ADMIN_USER}/${REPO_NAME}" \
+       curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf -X PATCH "http://localhost:3000/api/v1/repos/${GITEA_ADMIN_USER}/${REPO_NAME}" \
          -H "Content-Type: application/json" \
-         -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
          -d '{"private": true}' >/dev/null \
          || { echo "ERROR: could not set ${REPO_NAME} private" >&2; exit 1; } ;;
   *)   echo "ERROR: repository creation failed (HTTP ${create_code})" >&2
@@ -141,7 +139,12 @@ sleep 5
 # (This was already fatal by accident: a failed clone left no directory, so the `cd`
 # below aborted under `set -e`. It aborted with "cd: no such file", which named the
 # wrong thing.)
-if ! git clone "http://${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}@localhost:3000/${GITEA_ADMIN_USER}/${REPO_NAME}.git"; then
+# D-1137-GIT-HEADER (#1137): the credential is an http.extraHeader handed to git in its environment, as
+# push-to-gitea.sh does: a password in the remote URL sits on git's argv and in the clone's .git/config. Set until the
+# push below. GIT_TERMINAL_PROMPT=0 makes a rejected header fail instead of asking for a user name.
+GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s:%s' "${GITEA_ADMIN_USER}" "${GITEA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
+export GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_TERMINAL_PROMPT=0
+if ! git clone "http://localhost:3000/${GITEA_ADMIN_USER}/${REPO_NAME}.git"; then
   echo "ERROR: could not clone ${REPO_NAME}. The repository exists (created above), so" >&2
   echo "       this is the port-forward or Gitea auth, not the repo." >&2
   exit 1
@@ -221,6 +224,7 @@ if ! git push origin main; then
   echo "       the initial push — it must come after; see the ordering note below." >&2
   exit 1
 fi
+unset GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_TERMINAL_PROMPT
 
 GITOPS_COMMIT="$(git rev-parse HEAD)"
 
@@ -241,31 +245,29 @@ ARGOCD_GIT_PASSWORD="$(openssl rand -base64 24)"
 
 # 201 = created, 422 = already exists (password is then reset below so the token
 # request below authenticates either way).
-curl -s -o /dev/null -X POST "http://localhost:3000/api/v1/admin/users" \
-  -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
-  -d "{\"username\":\"${ARGOCD_GIT_USER}\",\"email\":\"argocd@${DOMAIN}\",\"password\":\"${ARGOCD_GIT_PASSWORD}\",\"must_change_password\":false}"
-curl -s -o /dev/null -X PATCH "http://localhost:3000/api/v1/admin/users/${ARGOCD_GIT_USER}" \
-  -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
-  -d "{\"login_name\":\"${ARGOCD_GIT_USER}\",\"source_id\":0,\"password\":\"${ARGOCD_GIT_PASSWORD}\",\"must_change_password\":false}"
+{ curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}"
+  curl_config data-raw "{\"username\":\"${ARGOCD_GIT_USER}\",\"email\":\"argocd@${DOMAIN}\",\"password\":\"${ARGOCD_GIT_PASSWORD}\",\"must_change_password\":false}"
+} | curl -s -o /dev/null -K - -X POST "http://localhost:3000/api/v1/admin/users" \
+  -H "Content-Type: application/json"
+{ curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}"
+  curl_config data-raw "{\"login_name\":\"${ARGOCD_GIT_USER}\",\"source_id\":0,\"password\":\"${ARGOCD_GIT_PASSWORD}\",\"must_change_password\":false}"
+} | curl -s -o /dev/null -K - -X PATCH "http://localhost:3000/api/v1/admin/users/${ARGOCD_GIT_USER}" \
+  -H "Content-Type: application/json"
 
-curl -sf -o /dev/null -X PUT \
+curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf -o /dev/null -X PUT \
   "http://localhost:3000/api/v1/repos/${GITEA_ADMIN_USER}/${REPO_NAME}/collaborators/${ARGOCD_GIT_USER}" \
   -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
   -d '{"permission":"read"}' \
   || { echo "ERROR: could not grant ${ARGOCD_GIT_USER} read on ${REPO_NAME}" >&2; exit 1; }
 
 # Delete existing token if present to ensure token minting is idempotent across re-runs.
-curl -s -o /dev/null -X DELETE \
+curl_config user "${ARGOCD_GIT_USER}:${ARGOCD_GIT_PASSWORD}" | curl -K - -s -o /dev/null -X DELETE \
   "http://localhost:3000/api/v1/users/${ARGOCD_GIT_USER}/tokens/argocd-gitops-read" \
-  -u "${ARGOCD_GIT_USER}:${ARGOCD_GIT_PASSWORD}" || true
+  || true
 
 # Tokens are scoped. read:repository is the whole permission set ArgoCD needs.
-argocd_token_resp="$(curl -s -X POST "http://localhost:3000/api/v1/users/${ARGOCD_GIT_USER}/tokens" \
+argocd_token_resp="$(curl_config user "${ARGOCD_GIT_USER}:${ARGOCD_GIT_PASSWORD}" | curl -K - -s -X POST "http://localhost:3000/api/v1/users/${ARGOCD_GIT_USER}/tokens" \
   -H "Content-Type: application/json" \
-  -u "${ARGOCD_GIT_USER}:${ARGOCD_GIT_PASSWORD}" \
   -d '{"name":"argocd-gitops-read","scopes":["read:repository"]}')"
 ARGOCD_GIT_TOKEN="$(printf '%s' "${argocd_token_resp}" | grep -o '"sha1":"[^"]*"' | cut -d'"' -f4 || true)"
 if [ -z "${ARGOCD_GIT_TOKEN}" ]; then
@@ -291,30 +293,28 @@ echo "Provisioning the portal self-service identity..."
 PORTAL_GIT_USER="portal-gitops"
 PORTAL_GIT_PASSWORD="$(openssl rand -base64 24)"
 
-curl -s -o /dev/null -X POST "http://localhost:3000/api/v1/admin/users" \
-  -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
-  -d "{\"username\":\"${PORTAL_GIT_USER}\",\"email\":\"portal-gitops@${DOMAIN}\",\"password\":\"${PORTAL_GIT_PASSWORD}\",\"must_change_password\":false}"
-curl -s -o /dev/null -X PATCH "http://localhost:3000/api/v1/admin/users/${PORTAL_GIT_USER}" \
-  -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
-  -d "{\"login_name\":\"${PORTAL_GIT_USER}\",\"source_id\":0,\"password\":\"${PORTAL_GIT_PASSWORD}\",\"must_change_password\":false}"
+{ curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}"
+  curl_config data-raw "{\"username\":\"${PORTAL_GIT_USER}\",\"email\":\"portal-gitops@${DOMAIN}\",\"password\":\"${PORTAL_GIT_PASSWORD}\",\"must_change_password\":false}"
+} | curl -s -o /dev/null -K - -X POST "http://localhost:3000/api/v1/admin/users" \
+  -H "Content-Type: application/json"
+{ curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}"
+  curl_config data-raw "{\"login_name\":\"${PORTAL_GIT_USER}\",\"source_id\":0,\"password\":\"${PORTAL_GIT_PASSWORD}\",\"must_change_password\":false}"
+} | curl -s -o /dev/null -K - -X PATCH "http://localhost:3000/api/v1/admin/users/${PORTAL_GIT_USER}" \
+  -H "Content-Type: application/json"
 
-curl -sf -o /dev/null -X PUT \
+curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf -o /dev/null -X PUT \
   "http://localhost:3000/api/v1/repos/${GITEA_ADMIN_USER}/${REPO_NAME}/collaborators/${PORTAL_GIT_USER}" \
   -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
   -d '{"permission":"write"}' \
   || { echo "ERROR: could not grant ${PORTAL_GIT_USER} write on ${REPO_NAME}" >&2; exit 1; }
 
 # Delete existing token if present to ensure token minting is idempotent across re-runs.
-curl -s -o /dev/null -X DELETE \
+curl_config user "${PORTAL_GIT_USER}:${PORTAL_GIT_PASSWORD}" | curl -K - -s -o /dev/null -X DELETE \
   "http://localhost:3000/api/v1/users/${PORTAL_GIT_USER}/tokens/portal-selfservice" \
-  -u "${PORTAL_GIT_USER}:${PORTAL_GIT_PASSWORD}" || true
+  || true
 
-portal_token_resp="$(curl -s -X POST "http://localhost:3000/api/v1/users/${PORTAL_GIT_USER}/tokens" \
+portal_token_resp="$(curl_config user "${PORTAL_GIT_USER}:${PORTAL_GIT_PASSWORD}" | curl -K - -s -X POST "http://localhost:3000/api/v1/users/${PORTAL_GIT_USER}/tokens" \
   -H "Content-Type: application/json" \
-  -u "${PORTAL_GIT_USER}:${PORTAL_GIT_PASSWORD}" \
   -d '{"name":"portal-selfservice","scopes":["write:repository"]}')"
 PORTAL_GIT_TOKEN="$(printf '%s' "${portal_token_resp}" | grep -o '"sha1":"[^"]*"' | cut -d'"' -f4 || true)"
 if [ -z "${PORTAL_GIT_TOKEN}" ]; then
@@ -336,10 +336,9 @@ fi
 # collaborator holding WRITE is still rejected with "protected branch main". So the
 # operator path survives and everyone else goes through a reviewed pull request.
 echo "Protecting the ${REPO_NAME} main branch..."
-curl -sf -o /dev/null -X POST \
+curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf -o /dev/null -X POST \
   "http://localhost:3000/api/v1/repos/${GITEA_ADMIN_USER}/${REPO_NAME}/branch_protections" \
   -H "Content-Type: application/json" \
-  -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
   -d '{"rule_name":"main","enable_push":true,"enable_push_whitelist":true,"push_whitelist_usernames":["'"${GITEA_ADMIN_USER}"'"],"required_approvals":1,"block_on_rejected_reviews":true,"block_on_outdated_branch":true}' \
   || echo "  main protection already present (or unchanged)"
 
@@ -357,7 +356,7 @@ curl -sf -o /dev/null -X POST \
 echo "Validating the published GitOps source..."
 REPO_API="http://localhost:3000/api/v1/repos/${GITEA_ADMIN_USER}/${REPO_NAME}"
 
-repo_json="$(curl -sf -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" "${REPO_API}")" || {
+repo_json="$(curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf "${REPO_API}")" || {
   echo "ERROR: ${REPO_NAME} is not readable through the API after publishing." >&2
   exit 1
 }
@@ -370,7 +369,7 @@ if [ "${default_branch}" != "main" ]; then
   exit 1
 fi
 
-branch_json="$(curl -sf -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" "${REPO_API}/branches/main")" || {
+branch_json="$(curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf "${REPO_API}/branches/main")" || {
   echo "ERROR: could not read main branch info from ${REPO_API}/branches/main" >&2
   exit 1
 }
@@ -385,7 +384,7 @@ fi
 # SERVER at the pushed revision, so a file that exists locally but was never committed
 # (gitignored, or missed by `git add`) is caught here rather than at sync time.
 for required in charts/narwhal-apps/Chart.yaml apps/app-of-apps.yaml resources/argocd-projects.yaml; do
-  if ! curl -sf -o /dev/null -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \
+  if ! curl_config user "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" | curl -K - -sf -o /dev/null \
     "${REPO_API}/contents/${required}?ref=${GITOPS_COMMIT}"; then
     echo "ERROR: ${required} is not present in ${REPO_NAME} at ${GITOPS_COMMIT}." >&2
     exit 1

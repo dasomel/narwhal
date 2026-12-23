@@ -302,7 +302,9 @@ for code in ['401', '403', '200', '302', '500', '000']:
 
 # Execute the actual provisioning block with shell functions replacing all I/O.
 # Exercise re-runs and failure before either POST; no real credentials are used.
-harbor_start = clients_text.index('      HTTP_CODE=$(curl -sk --max-time 30')
+harbor_start = clients_text.index('      # D-HARBOR-OIDC-TRUST')
+# the block pipes curl_config (lib.sh, #1137) into curl; the stubs below read that stdin as curl does
+curl_config_fn = 'curl_config() {' + block((ROOT / 'scripts/common/lib.sh').read_text(), 'curl_config() {', '\n}\n') + '\n}\n'
 harbor_setup = clients_text[harbor_start:clients_text.index('\n    else', harbor_start)]
 # D-HARBOR-OIDC-TRUST: the PUT must enable oidc_verify_cert, and only after Harbor itself
 # pinged the issuer with verification on; a failed ping stops before the PUT and the members.
@@ -315,7 +317,8 @@ HARBOR_API=http://unused
 HARBOR_ADMIN_PASS=sentinel
 HARBOR_SECRET=client-secret
 ISSUER_URL=http://unused
-curl() {{
+{curl_config_fn}curl() {{
+  cat >/dev/null
   case "$*" in
     *'/system/oidc/ping'*) printf '{ping}' ;;
     *) echo UNEXPECTED >&3; printf '200' ;;
@@ -339,7 +342,8 @@ HARBOR_API=http://unused
 HARBOR_ADMIN_PASS=sentinel
 HARBOR_SECRET=client-secret
 ISSUER_URL=http://unused
-curl() {{
+{curl_config_fn}curl() {{
+  cat >/dev/null
   case "$*" in
     *'/system/oidc/ping'*) printf '200' ;;
     *'-X PUT'*) printf '{put}' ;;

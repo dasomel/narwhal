@@ -517,10 +517,10 @@ if [ -n "${ARGOCD_ADMIN_PASS}" ]; then
   # this loop is back to covering what a retry loop can actually cover — the ingress
   # route and TLS cert settling after 13-argocd returns.
   for attempt in $(seq 1 30); do
-    ARGOCD_JWT=$(curl -sk --max-time 10 -X POST \
+    ARGOCD_JWT=$(curl_config data-raw "{\"username\":\"admin\",\"password\":\"${ARGOCD_ADMIN_PASS}\"}" |
+      curl -sk --max-time 10 -K - -X POST \
       "https://argocd.${DOMAIN}/api/v1/session" \
       -H "Content-Type: application/json" \
-      -d "{\"username\":\"admin\",\"password\":\"${ARGOCD_ADMIN_PASS}\"}" \
       | python3 -c "import sys,json; print(json.load(sys.stdin).get('token',''))" 2>/dev/null || echo "")
     if [ -n "${ARGOCD_JWT}" ]; then
       # 기존 토큰 삭제 후 재발급. Content-Type 은 DELETE 에도 필수다 — 없으면 ArgoCD 가
@@ -528,17 +528,17 @@ if [ -n "${ARGOCD_ADMIN_PASS}" ]; then
       # POST 가 "account already has token with id 'portal-main'" 로 500 이 되어 토큰이
       # 한 번 생긴 뒤에는 재발급이 영구 실패하고, secret 에 REPLACE_ME 가 남는다.
       # 토큰 값은 발급 시점에만 반환되므로 삭제 없이는 복구할 수 없다.
-      del_code=$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' -X DELETE \
+      del_code=$(curl_config header "Authorization: Bearer ${ARGOCD_JWT}" |
+        curl -sk --max-time 10 -o /dev/null -w '%{http_code}' -K - -X DELETE \
         "https://argocd.${DOMAIN}/api/v1/account/narwhal-portal/token/portal-main" \
-        -H "Authorization: Bearer ${ARGOCD_JWT}" \
         -H "Content-Type: application/json" || echo "000")
       case "${del_code}" in
         200|404) : ;;  # 삭제됨 / 애초에 없음 — 둘 다 정상
         *) echo "  WARN: 기존 토큰 삭제 실패 (HTTP ${del_code}) — 재발급이 실패할 수 있음" ;;
       esac
-      ARGOCD_TOKEN=$(curl -sk --max-time 10 -X POST \
+      ARGOCD_TOKEN=$(curl_config header "Authorization: Bearer ${ARGOCD_JWT}" |
+        curl -sk --max-time 10 -K - -X POST \
         "https://argocd.${DOMAIN}/api/v1/account/narwhal-portal/token" \
-        -H "Authorization: Bearer ${ARGOCD_JWT}" \
         -H "Content-Type: application/json" \
         -d '{"expiresIn":0,"id":"portal-main"}' \
         | python3 -c "import sys,json; print(json.load(sys.stdin).get('token',''))" 2>/dev/null || echo "")
@@ -546,8 +546,8 @@ if [ -n "${ARGOCD_ADMIN_PASS}" ]; then
         # Prove the token works before trusting it. Issuance returning a string is not
         # the same as that string authenticating — and a token that does not is exactly
         # as useless as the placeholder this used to write.
-        tok_code=$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' \
-          -H "Authorization: Bearer ${ARGOCD_TOKEN}" \
+        tok_code=$(curl_config header "Authorization: Bearer ${ARGOCD_TOKEN}" |
+          curl -sk --max-time 10 -o /dev/null -w '%{http_code}' -K - \
           "https://argocd.${DOMAIN}/api/v1/applications" || echo "000")
         if [ "${tok_code}" = "200" ]; then
           echo "  ARGOCD_TOKEN 발급·검증 완료 (${#ARGOCD_TOKEN} chars, attempt ${attempt})"

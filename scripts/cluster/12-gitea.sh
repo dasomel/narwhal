@@ -110,13 +110,20 @@ GITEA_CHART_VERSION="${GITEA_CHART_VERSION:-12.7.0}"
 #
 # D-pvb-exclude (#431): the gitea-shared-storage 'data' volume is excluded from Velero fs-backup (root_squash
 # makes the PodVolumeBackup Cancel and hang the Backup); it is NOT protected by Velero.
+#
+# D-1137-HELM-STDIN (#1137): the two passwords are values on helm's stdin (`-f -`), not `--set` words, which any
+# local user can read in `ps` and which change a value holding `,` `{` or `\`. jq writes each one as a quoted string.
+GITEA_ADMIN_PASS_JSON=$(printf '%s' "${GITEA_ADMIN_PASS}" | jq -Rs .)
+GITEA_DB_PASS_JSON=$(printf '%s' "${GITEA_DB_PASS}" | jq -Rs .)
+printf '{"gitea":{"admin":{"password":%s},"config":{"database":{"PASSWD":%s}}}}\n' \
+  "${GITEA_ADMIN_PASS_JSON}" "${GITEA_DB_PASS_JSON}" |
 helm upgrade --install gitea "$(chart gitea)" \
   --force-conflicts \
   --namespace devtools \
   --version "${GITEA_CHART_VERSION}" \
+  -f - \
   --set image.tag="${GITEA_VERSION#v}" \
   --set gitea.admin.username=gitea-admin \
-  --set gitea.admin.password="${GITEA_ADMIN_PASS}" \
   --set gitea.admin.email=admin@local \
   --set postgresql.enabled=false \
   --set postgresql-ha.enabled=false \
@@ -124,7 +131,6 @@ helm upgrade --install gitea "$(chart gitea)" \
   --set gitea.config.database.HOST=narwhal-db-rw.database.svc.cluster.local:5432 \
   --set gitea.config.database.NAME=gitea \
   --set gitea.config.database.USER=gitea \
-  --set gitea.config.database.PASSWD="${GITEA_DB_PASS}" \
   --set gitea.config.server.ROOT_URL=https://gitea.${DOMAIN} \
   --set gitea.config.oauth2_client.ENABLE_AUTO_REGISTRATION=true \
   --set gitea.config.oauth2_client.ACCOUNT_LINKING=auto \
@@ -231,19 +237,17 @@ echo "Gitea DB password verified (role login and database login from the running
 if [ -n "${GITEA_POD}" ]; then
   # Create narwhal organization for group→team mapping
   echo "Creating narwhal organization..."
-  kubectl exec -n devtools "${GITEA_POD}" -- \
-    curl -sf -X POST "http://localhost:3000/api/v1/orgs" \
+  curl_config user "gitea-admin:${GITEA_ADMIN_PASS}" | kubectl exec -i -n devtools "${GITEA_POD}" -- \
+    curl -sf -K - -X POST "http://localhost:3000/api/v1/orgs" \
       -H "Content-Type: application/json" \
-      -u "gitea-admin:${GITEA_ADMIN_PASS}" \
       -d '{"username":"narwhal","full_name":"Narwhal","visibility":"public"}' 2>/dev/null || true
 
   # Create teams in narwhal org
   for team_data in '{"name":"Developers","permission":"write","units":["repo.code","repo.issues","repo.pulls"]}' \
                    '{"name":"Viewers","permission":"read","units":["repo.code","repo.issues"]}'; do
-    kubectl exec -n devtools "${GITEA_POD}" -- \
-      curl -sf -X POST "http://localhost:3000/api/v1/orgs/narwhal/teams" \
+    curl_config user "gitea-admin:${GITEA_ADMIN_PASS}" | kubectl exec -i -n devtools "${GITEA_POD}" -- \
+      curl -sf -K - -X POST "http://localhost:3000/api/v1/orgs/narwhal/teams" \
         -H "Content-Type: application/json" \
-        -u "gitea-admin:${GITEA_ADMIN_PASS}" \
         -d "${team_data}" 2>/dev/null || true
   done
 
@@ -305,8 +309,8 @@ if [ -d "${CHART_DIR}" ]; then
     [ -e "${tgz}" ] || continue
     code=000
     for attempt in $(seq 1 "${CHART_UPLOAD_RETRIES}"); do
-      code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 120 \
-        -u "gitea-admin:${GITEA_ADMIN_PASS}" -X POST --upload-file "${tgz}" \
+      code=$(curl_config user "gitea-admin:${GITEA_ADMIN_PASS}" | curl -sk -o /dev/null -w '%{http_code}' --max-time 120 \
+        -K - -X POST --upload-file "${tgz}" \
         "https://gitea.${DOMAIN}/api/packages/gitea-admin/helm/api/charts" || true)
       case "${code}" in
         5*|000)

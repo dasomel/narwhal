@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+"""R508 (D-1137, #1137): no script puts a password or token on the command line of helm, curl or git.
+
+Its own check rather than part of R478, which is about kubectl argv and is already long.
+
+Static, over scripts/**/*.sh (not scripts/test/) and portal/scripts/*.sh, on a small shell lexer (continuations,
+multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies skipped):
+  - helm: a `--set*` word holding a `$` expansion must be in SET_ALLOW, whatever its key or variable is called;
+  - curl (wrappers named *_curl, gitea_http, harbor_api too): no -u/--user at all; no auth header with an expansion;
+    no body with a password/secret/token field and an expansion; no body that is only a variable unless in DATA_ALLOW.
+    Flags held in an array or a string variable that the curl command expands are read as its own words;
+  - any command: no URL with an expansion in its user-info part;
+  - no xtrace in a script that feeds a secret over stdin.
+Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
+stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
+on stdin, and the server shows what arrived. --mutation-verify breaks the sources and expects each one to be caught
+for its stated reason. No cluster needed; needs curl and jq.
+"""
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+LIB = "scripts/common/lib.sh"
+HARBOR = "scripts/cluster/08-5-registry.sh"
+CLIENTS = "scripts/cluster/11-3-keycloak-clients.sh"
+GITEA = "scripts/cluster/12-gitea.sh"
+PORTAL = "scripts/cluster/13-2-narwhal-portal-bindings.sh"
+BOOT = "scripts/cluster/14-gitops-bootstrap.sh"
+
+# file -> the `--set` words with an expansion that are there today; none is a credential. A stale entry fails.
+SET_ALLOW = {
+    "scripts/cluster/03-cni-install.sh": {"k8sServiceHost=${K8S_API_SERVER}",
+                                          "ipam.operator.clusterPoolIPv4PodCIDRList[0]=${POD_NETWORK_CIDR}"},
+    "scripts/cluster/05-nfs-quota-agent.sh": {"image.tag=${NFS_QUOTA_AGENT_VERSION}", "config.nfsServerPath=${NFS_SHARE_PATH}",
+                                              "nfsExport.hostPath=${NFS_SHARE_PATH}"},
+    "scripts/cluster/08-1-networking.sh": {"baseDomain=${DOMAIN}"},
+    "scripts/cluster/08-6-tls-routes.sh": {"baseDomain=${DOMAIN}"},
+    GITEA: {"image.tag=${GITEA_VERSION#v}", "gitea.config.server.ROOT_URL=https://gitea.${DOMAIN}",
+            "gitea.config.security.REVERSE_PROXY_TRUSTED_PROXIES=${POD_NETWORK_CIDR}"},
+    "scripts/cluster/install-kubelet-csr-approver.sh": {
+        "provider=${PROVIDER:-vagrant},kubeletCsrTopology=${NARWHAL_TOPOLOGY:-ha}",
+        "kubeletCsrNodes=${KUBELET_CSR_NODES:?missing provisioned node inventory}"},
+    "scripts/ops/reconcile-cilium-hardening.sh": {"upgradeCompatibility=${INITIAL_COMPAT}"},
+}
+# file -> curl bodies that are only a variable, with what they hold.
+KANIKO = "portal/scripts/kaniko-build.sh"
+DATA_ALLOW = {
+    GITEA: {"${team_data}"},  # the two team definitions written out in the loop above the call
+    KANIKO: {"${CREATE_REPO_PAYLOAD}"},  # repository name and description (jq -n)
+}
+# file -> assignment words whose URL user-info is a user name only; git gets the password from GIT_ASKPASS.
+URL_ALLOW = {KANIKO: ("PUSH_URL=",)}
+
+CURL_NAME = re.compile(r"^(?:\S*/)?(?:curl|\w+_curl|gitea_http|harbor_api)$")
+USER_FLAG = re.compile(r"^(?:--user|--proxy-user)(?:=|$)|^-[sSfkLvIigqNO#]*[uU]")
+HEADER_FLAG = re.compile(r"^(?:--header(?:=|$)|--proxy-header(?:=|$)|-[sSfkLvIigqNO#]*H)")
+DATA_FLAG = re.compile(r"^(?:--(?:data(?:-raw|-binary|-urlencode|-ascii)?|json|form(?:-string)?)(?:=|$)|-[sSfkLvIigqNO#]*[dF])")
+AUTH_HEADER = re.compile(r"^\s*(?:(?:proxy-)?authorization|cookie|private-token|x-[\w-]*(?:token|key|auth|secret)[\w-]*)\s*:", re.I)
+SECRET_FIELD = re.compile(r"(?:passw(?:or)?d|passwd|secret|token|credential|api_?key)[\w]*[\\\"']*\s*[:=]", re.I)
+URL_USERINFO = re.compile(r"://[^/\s\"']*\$[^/\s\"']*@")
+ONLY_VAR = re.compile(r"^\$(?:\{[A-Za-z_]\w*(?:\[[@*0-9]+\])?\}|[A-Za-z_]\w*)$")
+
+
+def lex(text):
+    """[(words)] for every simple command, nested `$( )` included. A word is as written, quotes and all."""
+    out = []
+    n = len(text)
+
+    def sub(i, closing):
+        words, word, heredocs, cases = [], "", [], 0
+
+        def end_word():
+            nonlocal word, cases
+            if word:
+                words.append(word)
+                cases += {"case": 1, "esac": -1}.get(word, 0)
+            word = ""
+
+        def end_command():
+            nonlocal words
+            end_word()
+            if words:
+                out.append(words)
+            words = []
+
+        while i < n:
+            c = text[i]
+            if c == "\\":
+                if text[i + 1:i + 2] != "\n":
+                    word += text[i:i + 2]
+                i += 2
+            elif c == "'":
+                j = text.find("'", i + 1)
+                j = n if j < 0 else j
+                word += text[i:j + 1]
+                i = j + 1
+            elif c == '"':
+                chunk, i = quoted(i)
+                word += chunk
+            elif text.startswith("$(", i):
+                j = sub(i + 2, True)
+                word += text[i:j]
+                i = j
+            elif text.startswith("${", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    depth += {"{": 1, "}": -1}.get(text[j], 0)
+                    j += 1
+                word += text[i:j]
+                i = j
+            elif c == "#" and not word:
+                while i < n and text[i] != "\n":
+                    i += 1
+            elif text.startswith("<<", i) and not text.startswith("<<<", i):
+                m = re.compile(r"<<-?\s*\\?['\"]?(\w+)['\"]?").match(text, i)
+                if m:
+                    heredocs.append(m.group(1))
+                    i = m.end()
+                else:
+                    word += c
+                    i += 1
+            elif c == "(" and word.endswith("="):
+                depth, j, quote = 1, i + 1, ""
+                while j < n and depth:
+                    ch = text[j]
+                    if quote:
+                        quote = "" if ch == quote else quote
+                    elif ch in "\"'":
+                        quote = ch
+                    elif ch == "#" and text[j - 1] in " \t\n":
+                        while j < n - 1 and text[j] != "\n":
+                            j += 1
+                    else:
+                        depth += {"(": 1, ")": -1}.get(ch, 0)
+                    j += 1
+                word += text[i:j]
+                i = j
+            elif c == ")" and closing and cases <= 0:
+                end_command()
+                return i + 1
+            elif c in " \t":
+                end_word()
+                i += 1
+            elif c in ";|&()" and not (c == "&" and (word.endswith((">", "<")) or text[i + 1:i + 2] == ">")):
+                end_command()
+                i += 1
+            elif c == "\n":
+                end_command()
+                i += 1
+                for tag in heredocs:
+                    m = re.compile(rf"^\t*{tag}$", re.M).search(text, i)
+                    i = m.end() if m else n
+                heredocs = []
+            else:
+                word += c
+                i += 1
+        end_command()
+        return n
+
+    def quoted(i):
+        j = i + 1
+        while j < n:
+            if text[j] == "\\":
+                j += 2
+            elif text.startswith("$(", j):
+                j = sub(j + 2, True)
+            elif text[j] == '"':
+                return text[i:j + 1], j + 1
+            else:
+                j += 1
+        return text[i:], n
+
+    sub(0, False)
+    return out
+
+
+def unquote(word):
+    return re.sub(r"(?<!\\)[\"']", "", word)
+
+
+def inner(word):
+    """The word without the one pair of quotes around it: the string the shell would read again (`sh -c`)."""
+    return word[1:-1] if len(word) > 1 and word[0] == word[-1] and word[0] in "\"'" else word
+
+
+def assignments(commands):
+    """name -> words held by an array or a flag string assigned to it anywhere in the file."""
+    held = {}
+    for words in commands:
+        for w in words:
+            m = re.match(r"^([A-Za-z_]\w*)\+?=(.*)$", w, re.S)
+            if not m:
+                continue
+            name, value = m.groups()
+            body = value[1:-1] if value.startswith("(") else inner(value)
+            if value.startswith("(") or body.lstrip().startswith("-"):
+                held.setdefault(name, []).extend(x for cmd in lex(body) for x in cmd)
+    return held
+
+
+def scan_commands(path, commands, held, seen_set):
+    errs = []
+    for words in commands:
+        shown = " ".join(words)[:90].replace("\n", " ")
+        for k, w in enumerate(words):
+            plain = unquote(w)
+            if URL_USERINFO.search(plain) and not plain.startswith(URL_ALLOW.get(path, ())):
+                errs.append(f"{path}: URL carries a credential: {shown}")
+            m = re.match(r"^--set(?:-string|-json|-literal)?(?:=(.*))?$", plain, re.S)
+            if m:
+                arg = m.group(1) if m.group(1) is not None else unquote(words[k + 1]) if k + 1 < len(words) else ""
+                if "$" in arg:
+                    if arg in SET_ALLOW.get(path, ()):
+                        seen_set.add((path, arg))
+                    else:
+                        errs.append(f"{path}: helm --set holds an expansion that is not allowlisted: {arg.split('=')[0]}")
+            if w.startswith("(") or re.match(r"^[A-Za-z_]\w*\+?=\(", w):
+                errs += scan_commands(path, lex(w[w.index("(") + 1:-1]), held, seen_set)
+            if k and unquote(words[k - 1]) == "-c" and " " in w:
+                errs += scan_commands(path, lex(inner(w)), held, seen_set)
+        start = next((k for k, w in enumerate(words) if CURL_NAME.match(unquote(w))), None)
+        if start is None:
+            continue
+        args = []
+        for w in words[start + 1:]:
+            ref = re.match(r"^\"?\$\{?([A-Za-z_]\w*)(?:\[[@*]\])?\}?\"?$", w)
+            args += held.get(ref.group(1), [w]) if ref else [w]
+        for k, w in enumerate(args):
+            plain = unquote(w)
+            following = args[k + 1] if k + 1 < len(args) else ""
+            if USER_FLAG.match(plain):
+                errs.append(f"{path}: curl -u/--user puts the credential on argv: {shown}")
+                continue
+            for flag, kind in ((HEADER_FLAG, "header"), (DATA_FLAG, "data")):
+                m = flag.match(plain)
+                if not m:
+                    continue
+                attached = plain[m.end():]
+                value = attached if attached else unquote(following)
+                if kind == "header" and AUTH_HEADER.match(value) and "$" in value:
+                    errs.append(f"{path}: curl auth header holds an expansion: {shown}")
+                if kind == "data" and "$" in value and SECRET_FIELD.search(value):
+                    errs.append(f"{path}: curl body with a secret field on argv: {shown}")
+                if kind == "data" and ONLY_VAR.match(value) and value not in DATA_ALLOW.get(path, ()):
+                    errs.append(f"{path}: curl body is a variable that is not allowlisted: {value}")
+    return errs
+
+
+def static(src):
+    errs, seen_set = [], set()
+    for path, text in src.items():
+        commands = lex(text)
+        errs += scan_commands(path, commands, assignments(commands), seen_set)
+        if re.search(r"curl_config|kubectl[^\n]*exec -i|-f - ", text):
+            for words in commands:
+                if words[0] == "set" and any(re.match(r"^-[a-wyz]*x", w) or w == "xtrace" for w in words[1:]):
+                    errs.append(f"{path}: xtrace in a script that handles secrets")
+    for path, allowed in SET_ALLOW.items():
+        for arg in allowed:
+            if (path, arg) not in seen_set:
+                errs.append(f"{path}: stale SET_ALLOW entry {arg.split('=')[0]}")
+    return errs
+
+
+# --- behaviour ------------------------------------------------------------
+
+STUB = r'''#!/usr/bin/env python3
+import json, os, re, subprocess, sys
+d, argv, tool = os.environ["STUB_DIR"], sys.argv[1:], os.path.basename(sys.argv[0])
+with open(d + "/argv.log", "a") as f:
+    f.write(tool + "\0" + "\0".join(argv) + "\n")
+if tool == "helm":
+    if any(argv[i:i + 2] == ["-f", "-"] for i in range(len(argv))):
+        open(d + "/helm.stdin", "wb").write(sys.stdin.buffer.read())
+elif tool == "kubectl":
+    if argv[0] == "exec":
+        cmd = argv[argv.index("--") + 1:]
+        sys.exit(subprocess.run(cmd, stdin=None if "-i" in argv else subprocess.DEVNULL).returncode)
+elif tool == "git":
+    keys = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
+    json.dump({k: os.environ.get(k) for k in keys}, open(d + "/git.env", "w"))
+    if argv[0] == "clone":
+        os.makedirs(argv[-1].rsplit("/", 1)[1][:-4])
+elif tool == "openssl":
+    sys.stdout.write(os.environ["HARD"])
+elif tool == "curl":
+    args = [re.sub(r"^https?://[^/]+", os.environ["SERVER"], a) for a in argv]
+    stdin = None if any(argv[i:i + 2] == ["-K", "-"] for i in range(len(argv))) else subprocess.DEVNULL
+    sys.exit(subprocess.run([os.environ["REAL_CURL"], "-q", "--noproxy", "*"] + args, stdin=stdin).returncode)
+'''
+
+HARD = "p\"w\\d,{}#'e é $(id) `x` \\n tail"
+VALUES = {"hard": HARD, "leading dash": "-rf,x", "digits only": "0012345", "newline": "line1\nline2\ttab"}
+DB_SUFFIX = "-db"
+
+
+class Server(BaseHTTPRequestHandler):
+    log = []
+    fail_uploads = [0]
+    token = ""
+
+    def log_message(self, *a):
+        pass
+
+    def serve(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        auth = self.headers.get("Authorization", "")
+        path = self.path
+        self.log.append((self.command, path, auth, body.decode("utf-8", "surrogateescape")))
+        code, out = 200, {}
+        if path.endswith("/helm/api/charts"):
+            code = 201
+            if self.fail_uploads[0]:
+                self.fail_uploads[0] -= 1
+                code = 500
+        elif path.endswith("/user/repos"):
+            code = 409
+        elif path.endswith("/members"):
+            code = 201
+        elif path.endswith("/tokens") or path.endswith("/api/v1/session") or path.endswith("/token"):
+            out = {"sha1": "minted", "token": self.token}
+        elif path.endswith("/configurations") and self.command == "GET":
+            out = {"auth_mode": {"value": "oidc_auth"}}
+        elif path.endswith("/branches/main"):
+            out = {"id": "a" * 40}
+        elif path.endswith("/narwhal-gitops"):
+            out = {"default_branch": "main"}
+        raw = json.dumps(out, separators=(",", ":")).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = serve
+
+
+def block(src, path, start, end):
+    text = src[path]
+    a = text.find(start)
+    b = text.find(end, a + 1)
+    if a < 0 or b < 0:
+        raise ValueError(f"{path}: block '{start[:40]}' .. '{end[:30]}' not found")
+    return text[a:b]
+
+
+def run_block(src, code, hard, handler, server_url):
+    """(result, argv log, {helm stdin, git env}, requests) for one block run with the real lib.sh."""
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        stub = STUB.replace("#!/usr/bin/env python3", f"#!{sys.executable} -IS", 1)
+        for name in ("curl", "helm", "kubectl", "git", "openssl"):
+            (d / name).write_text(stub)
+            (d / name).chmod(0o755)
+        (d / "sleep").write_text("#!/bin/sh\nexit 0\n")
+        (d / "sleep").chmod(0o755)
+        (d / "lib.sh").write_text(src[LIB])
+        (d / "charts").mkdir()
+        (d / "charts" / "x-1.0.0.tgz").write_bytes(b"chart")
+        del handler.log[:]
+        real = subprocess.run(["bash", "-c", "command -v curl"], capture_output=True, text=True).stdout.strip()
+        env = dict(os.environ, STUB_DIR=str(d), PATH=f"{d}:{os.environ['PATH']}", SERVER=server_url, REAL_CURL=real,
+                   HARD=hard, CHART_DIR=str(d / "charts"))
+        script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code.replace("/tmp/", str(d) + "/")}\necho BLOCK-DONE\n'
+        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+        read = lambda n: (d / n).read_text(encoding="utf-8", errors="surrogateescape") if (d / n).exists() else ""
+        return res, read("argv.log"), {"helm": read("helm.stdin"), "git": read("git.env")}, list(handler.log)
+
+
+def basic(user, pw):
+    return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+
+
+def behaviour(src, handler, server_url, until=None):
+    errs = []
+
+    def check(label, code, pw, secrets, expect):
+        """Run one block; `secrets` must be on no argv and in no output; `expect(extra, requests)` returns findings."""
+        if until and any(until in e for e in errs):
+            return
+        try:
+            res, argv, extra, requests = run_block(src, code(), pw, handler, server_url)
+        except (ValueError, subprocess.TimeoutExpired) as e:
+            errs.append(f"{label}: {e}")
+            return
+        if res.returncode != 0 or "BLOCK-DONE" not in res.stdout:
+            errs.append(f"{label}: block failed rc={res.returncode}: {res.stderr.strip()[-160:]}")
+        for s in secrets:
+            forms = [s, s.split("\n")[0], base64.b64encode(s.encode()).decode(), basic("admin", s)[6:],
+                     basic("gitea-admin", s)[6:]]
+            if any(f in argv for f in forms if len(f) > 3):
+                errs.append(f"{label}: a secret reached an argv")
+            if any(f in res.stdout + res.stderr for f in forms if len(f) > 3):
+                errs.append(f"{label}: a secret was printed")
+        try:
+            errs.extend(f"{label}: {e}" for e in expect(extra, requests))
+        except (ValueError, KeyError, TypeError) as e:
+            errs.append(f"{label}: unreadable result ({type(e).__name__})")
+
+    def auths(requests, want, count):
+        out = []
+        if len(requests) != count:
+            out.append(f"{len(requests)} requests, expected {count}")
+        if any(r[2] != want for r in requests):
+            out.append("the server did not receive the right Authorization header")
+        return out
+
+    def helm_block():
+        return ('chart() { echo "./$1"; }\nGITEA_VERSION=v1.2.3 DOMAIN=d.test POD_NETWORK_CIDR=10.0.0.0/8\n'
+                'GITEA_ADMIN_PASS="${HARD}" GITEA_DB_PASS="${HARD}-db"\n'
+                + block(src, GITEA, 'GITEA_CHART_VERSION="${GITEA_CHART_VERSION', "# Opt Gitea out of Istio"))
+
+    def gitea_api():
+        return ('GITEA_ADMIN_PASS="${HARD}" GITEA_POD=gitea-0\n'
+                + block(src, GITEA, 'if [ -n "${GITEA_POD}" ]; then\n  # Create narwhal', "  # D-authmig / D-GITEA-OAUTH")
+                + "\nfi")
+
+    def upload():
+        return ('GITEA_ADMIN_PASS="${HARD}" DOMAIN=d.test CHART_UPLOAD_RETRIES=3 CHART_UPLOAD_RETRY_DELAY=0\n'
+                + block(src, GITEA, "  chart_ok=0; chart_fail=0", '  echo "  charts published'))
+
+    for name, pw in VALUES.items():
+        def helm_ok(extra, requests, pw=pw):
+            got = json.loads(extra["helm"])["gitea"]
+            if (got["admin"]["password"], got["config"]["database"]["PASSWD"]) != (pw, pw + DB_SUFFIX):
+                return ["helm did not receive the two passwords unchanged on stdin"]
+            return []
+        check(f"helm values ({name})", helm_block, pw, [pw], helm_ok)
+        check(f"Gitea org and teams ({name})", gitea_api, pw, [pw],
+              lambda extra, requests, pw=pw: auths(requests, basic("gitea-admin", pw), 3))
+
+    def upload_twice():
+        handler.fail_uploads[0] = 1
+        return upload()
+    check("chart upload with one HTTP 500", upload_twice, HARD, [HARD],
+          lambda e, r: auths(r, basic("gitea-admin", HARD), 2))
+
+    boot = ('DOMAIN=d.test REPO_NAME=narwhal-gitops GITEA_ADMIN_USER=gitea-admin GITEA_ADMIN_PASSWORD="${HARD}"\n'
+            'GITOPS_COMMIT=' + "a" * 40 + "\n")
+    admin = basic("gitea-admin", HARD)
+
+    check("bootstrap repository", lambda: boot + block(src, BOOT, "create_code=$(", "# Kill port-forward"), HARD, [HARD],
+          lambda e, r: auths(r, admin, 2))
+
+    def git_ok(extra, requests):
+        got = json.loads(extra["git"])
+        want = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
+                "GIT_CONFIG_VALUE_0": "Authorization: " + admin}
+        return [] if got == want else ["git clone did not get the Authorization header in its environment"]
+    check("bootstrap clone", lambda: boot + block(src, BOOT, "# D-1137-GIT-HEADER", 'cd "${REPO_NAME}"\n'), HARD, [HARD], git_ok)
+
+    def accounts():
+        return (boot + 'ARGOCD_GIT_USER=argocd ARGOCD_GIT_PASSWORD="${HARD}"\n'
+                + block(src, BOOT, "# 201 = created, 422", "# Protect main"))
+
+    def accounts_ok(extra, requests):
+        out = []
+        for user in ("argocd", "portal-gitops"):
+            own = [r for r in requests if f"/users/{user}/tokens" in r[1]]
+            if len(own) != 2 or any(r[2] != basic(user, HARD) for r in own):
+                out.append(f"{user}: token requests without its own Authorization header")
+        api = [r for r in requests if "/tokens" not in r[1]]
+        if len(api) != 6 or any(r[2] != admin for r in api):
+            out.append("admin requests without the right Authorization header")
+        bodies = [r[3] for r in requests if "/admin/users" in r[1]]
+        if len(bodies) != 4 or any(f'"password":"{HARD}","must_change_password":false}}' not in b for b in bodies):
+            out.append("a user request body does not hold the password as before")
+        return out
+    check("bootstrap accounts", accounts, HARD, [HARD], accounts_ok)
+    check("bootstrap protect and validate",
+          lambda: boot + block(src, BOOT, 'echo "Protecting the', "GITOPS_SOURCE_VALIDATED=1"), HARD, [HARD],
+          lambda e, r: auths(r, admin, 6))
+
+    harbor_vars = 'HARBOR_ADMIN_PASS="${HARD}" HARBOR_API=http://harbor.test/api/v2.0\n'
+    check("Harbor project (08-5)",
+          lambda: harbor_vars + block(src, HARBOR, "  # trivy-db project (narwhal#48)", '  echo "Harbor: trivy-db project'),
+          HARD, [HARD], lambda e, r: auths(r, basic("admin", HARD), 1))
+    check("Harbor repository count (08-5)",
+          lambda: harbor_vars + block(src, HARBOR, "  SECDB_REPOS=$(", '  if [ "${SECDB_REPOS:--1}"'),
+          HARD, [HARD], lambda e, r: auths(r, basic("admin", HARD), 1))
+
+    client_secret = HARD + "-client"
+
+    def oidc_ok(extra, requests):
+        out = auths(requests, basic("admin", HARD), 5)
+        put = [r[3] for r in requests if r[0] == "PUT"]
+        if len(put) != 1 or f'"oidc_client_secret": "{client_secret}",' not in put[0] or '"primary_auth_mode": true' not in put[0]:
+            out.append("the OIDC configuration body did not arrive as before")
+        return out
+    check("Harbor OIDC (11-3)",
+          lambda: harbor_vars + 'HARBOR_SECRET="${HARD}-client" ISSUER_URL=https://kc.test/realms/n\n'
+          + block(src, CLIENTS, "      # D-HARBOR-OIDC-TRUST", '    else\n      echo "ERROR: Harbor API not available'),
+          HARD, [HARD, client_secret], oidc_ok)
+
+    def argocd():
+        handler.token = "jwt\"\\," + "0123456789"
+        return ('DOMAIN=d.test ARGOCD_ADMIN_PASS="${HARD}" ARGOCD_TOKEN=""\n'
+                + block(src, PORTAL, "  for attempt in $(seq 1 30); do\n    ARGOCD_JWT", '    echo "  ArgoCD 토큰')
+                + "    break\n  done")
+
+    def argocd_ok(extra, requests):
+        out = []
+        if [r[0] for r in requests] != ["POST", "DELETE", "POST", "GET"]:
+            return [f"unexpected requests {[r[0] for r in requests]}"]
+        if f'"password":"{HARD}"}}' not in requests[0][3]:
+            out.append("the session body does not hold the password as before")
+        if any(r[2] != "Bearer " + handler.token for r in requests[1:]):
+            out.append("the server did not receive the Bearer token")
+        return out
+    check("ArgoCD token (13-2)", argocd, HARD, [HARD, "jwt\"\\,0123456789"], argocd_ok)
+    return errs
+
+
+def check(src, handler=None, url=None, until=None):
+    errs = static(src)
+    if until and any(until in e for e in errs):
+        return errs
+    return errs + behaviour(src, handler, url, until)
+
+
+UPLOAD_CRED = 'curl_config user "gitea-admin:${GITEA_ADMIN_PASS}" | '
+UPLOAD_LOOP = ('for attempt in $(seq 1 "${CHART_UPLOAD_RETRIES}"); do\n      code=$(' + UPLOAD_CRED
+               + "curl -sk -o /dev/null -w '%{http_code}' --max-time 120")
+
+
+def mutations():
+    """(label, file, old, new, the finding that must appear). old="" appends new to the file."""
+    helm = "helm --set holds an expansion"
+    cu = "curl -u/--user"
+    return [
+        ("admin password back on --set", GITEA, "  --set gitea.admin.email=admin@local \\\n",
+         '  --set gitea.admin.email=admin@local \\\n  --set gitea.admin.password="${GITEA_ADMIN_PASS}" \\\n', helm),
+        ("--set from a variable not called PASS", GITEA, "  --set gitea.admin.email=admin@local \\\n",
+         '  --set gitea.admin.email=admin@local \\\n  --set gitea.config.mailer.VALUE="${SMTP_VALUE}" \\\n', helm),
+        ("--set in a helm array", GITEA, "", '\nARGS=(\n  --set "gitea.config.database.PASSWD=${V}"\n)\n', helm),
+        ("--set= form", GITEA, "", '\nhelm upgrade x y --set-string="a.b=${V}"\n', helm),
+        ("curl -u on a continuation line", BOOT, "", '\ncurl -s \\\n  -u "admin:${V}" \\\n  http://x\n', cu),
+        ("curl -su combined", HARBOR, "", '\ncurl -su "admin:${V}" http://x\n', cu),
+        ("curl --user= in a command substitution", CLIENTS, "", '\nX="$(curl -s --user="a:${V}" http://x)"\n', cu),
+        ("curl credential in an array", PORTAL, "", '\nAUTH=(-u "a:${V}")\ncurl -s "${AUTH[@]}" http://x\n', cu),
+        ("curl credential in a flag string", PORTAL, "", '\nOPTS="-u a:${V}"\ncurl -s ${OPTS} http://x\n', cu),
+        ("curl -u inside the pod", GITEA, 'curl -sf -K - -X POST "http://localhost:3000/api/v1/orgs" \\\n',
+         'curl -sf -K - -X POST "http://localhost:3000/api/v1/orgs" \\\n      -u "gitea-admin:${GITEA_ADMIN_PASS}" \\\n', cu),
+        ("Bearer header back", PORTAL, "", '\ncurl -s \\\n  -H "Authorization: Bearer ${V}" http://x\n', "auth header"),
+        ("password body back", BOOT, "", '\ncurl -s -d "{\\"password\\":\\"${V}\\"}" http://x\n', "secret field"),
+        ("body from a variable", BOOT, "", '\ncurl -s --data-raw "${BODY}" http://x\n', "body is a variable"),
+        ("password in the git URL", BOOT, 'git clone "http://localhost:3000/',
+         'git clone "http://${U}:${V}@localhost:3000/', "URL carries a credential"),
+        ("xtrace on", GITEA, "", "\nset -x\n", "xtrace"),
+        ("helper keeps a quote bare", LIB, 'v=${v//\\"/\\\\\\"}', ":", "right Authorization header"),
+        ("helper keeps a backslash bare", LIB, "v=${v//\\\\/\\\\\\\\}", ":", "right Authorization header"),
+        ("helper keeps a newline bare", LIB, "v=${v//$'\\n'/\\\\n}", ":", "(newline)"),
+        ("helm values not read", GITEA, "  -f - \\\n", "", "helm values (hard): unreadable result"),
+        ("helm values interpolated raw", GITEA, "GITEA_DB_PASS_JSON=$(printf '%s' \"${GITEA_DB_PASS}\" | jq -Rs .)",
+         'GITEA_DB_PASS_JSON="\\"${GITEA_DB_PASS}\\""', "helm values (hard)"),
+        ("upload retry without its credential", GITEA, UPLOAD_LOOP,
+         'exec < <(curl_config user "gitea-admin:${GITEA_ADMIN_PASS}")\n    ' + UPLOAD_LOOP.replace(UPLOAD_CRED, ""),
+         "chart upload"),
+        ("git header dropped", BOOT, "export GIT_CONFIG_VALUE_0 ", "export ", "Authorization header in its environment"),
+        ("client secret body lost", CLIENTS, '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; curl_config data-raw ',
+         '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; : ', "OIDC configuration body"),
+    ]
+
+
+def load():
+    paths = [p for p in sorted(Path("scripts").rglob("*.sh")) if not str(p).startswith("scripts/test/")]
+    paths += sorted(Path("portal/scripts").glob("*.sh"))
+    return {str(p): p.read_text(encoding="utf-8") for p in paths}
+
+
+def main():
+    src = load()
+
+    def serve():
+        handler = type("H", (Server,), {"log": [], "fail_uploads": [0], "token": ""})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, handler, f"http://127.0.0.1:{server.server_address[1]}"
+
+    server, handler, url = serve()
+    errs = check(src, handler, url)
+    server.shutdown()
+    for e in errs:
+        print(f"FAIL: {e}")
+    if errs:
+        return 1
+    if "--mutation-verify" in sys.argv:
+        def survives(mutation):
+            label, path, old, new, expect = mutation
+            if old and src[path].count(old) < 1:
+                return f"FAIL: mutation '{label}' no longer applies"
+            broken = {**src, path: src[path].replace(old, new, 1) if old else src[path] + new}
+            server, handler, url = serve()
+            try:
+                found = check(broken, handler, url, until=expect)
+            finally:
+                server.shutdown()
+            if any(expect in e for e in found):
+                return None
+            return f"FAIL: mutation '{label}' was not caught for its reason ({expect}): {found[:3]}"
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            survived = [line for line in pool.map(survives, mutations()) if line]
+        if survived:
+            print("\n".join(survived))
+            return 1
+        print(f"mutations caught: {len(mutations())}")
+    print("OK: no password or token on a helm, curl or git command line (#1137)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

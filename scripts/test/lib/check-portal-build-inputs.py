@@ -12,7 +12,8 @@ Verifies:
    (never the monorepo HEAD), and records `dockerfileSha256`, `baseImages`, and `imageDigestRef`
    in `build-evidence/<HARBOR_TAG>.json`.
 2. portal/scripts/check-supply-chain-policy.mjs rejects unpinned Dockerfile FROM
-   and deploy/kaniko-build-job.yaml image references.
+   and deploy/kaniko-build-job.yaml image references, and a lockfile that holds an
+   @opentelemetry/core version affected by GHSA-773w-m6cf-ww8g (#1133).
 3. .github/workflows/portal-license-and-sbom.yml triggers on all digest-pinned files
    checked by check-supply-chain-policy.mjs.
 4. Operator docs (`docs/common/developer-kaniko-builds.md`, `portal/README.md`,
@@ -96,6 +97,7 @@ def _run_policy_in_temp(
             "Dockerfile.dev",
             "deploy/tuning-job.Dockerfile",
             "deploy/kaniko-build-job.yaml",
+            "pnpm-lock.yaml",
         ]
         for rel in rel_files:
             dst = portal_dir / rel
@@ -399,6 +401,24 @@ def check_all(
         f"check-supply-chain-policy.mjs failed to reject unpinned kaniko-build-job.yaml image: rc={res_unpinned_job.returncode} err={res_unpinned_job.stderr!r}"
     )
 
+    # GHSA-773w-m6cf-ww8g: both affected ranges, their boundaries and the other key shapes.
+    core = "@opentelemetry/core@"
+    tarball = f"{core}https://registry.npmjs.org/@opentelemetry/core/-/core-"
+    core_cases = [(f"'{core}{v}'", True) for v in ("2.3.0", "2.12.1", "3.0.0", "3.1.2", "3.1.0-dev.0", "3.1.2+b")]
+    core_cases += [(f"'{core}{v}'", False) for v in ("2.2.0", "2.2.9", "2.12.2", "3.2.0")]
+    core_cases += [
+        (f"'{core}3.1.1(@opentelemetry/api@1.10.0)'", True),
+        (f'"{core}3.1.2"', True),
+        (f"{core}3.1.2", True),
+        (f"'{tarball}3.1.2.tgz'", True),
+        (f"'{tarball}3.2.0.tgz'", False),
+    ]
+    for key, vulnerable in core_cases:
+        res = _run_policy_in_temp(root, policy_src, {"pnpm-lock.yaml": f"packages:\n\n  {key}:\n    resolution: {{}}\n"})
+        assert (res.returncode != 0 and "GHSA-773w-m6cf-ww8g" in res.stderr) if vulnerable else res.returncode == 0, (
+            f"vulnerable @opentelemetry/core check is wrong for {key}: rc={res.returncode} err={res.stderr!r}"
+        )
+
     # 3. Behavioral: kaniko-build.sh normal monorepo --skip-push run (with dirty working-tree lockfile)
     run_ok = _run_kaniko_stub(kaniko_src, job_yaml_src, real_df, gitea_repo_http="200", dirty_lockfile=True)
     assert f"ref={run_ok['head_sha']}" in str(run_ok["curl_argv"]), (
@@ -690,6 +710,15 @@ MUTATIONS: list[tuple[str, str, callable]] = [
                 "    if (false) {\n      problems.push(`deploy/kaniko-build-job.yaml:",
                 1,
             ),
+            w, dd, de, dk,
+        ),
+    ),
+    (
+        "check-supply-chain-policy.mjs drops the 2.x @opentelemetry/core range",
+        "vulnerable @opentelemetry/core check is wrong",
+        lambda k, j, p, w, dd, de, dk: (
+            k, j,
+            p.replace("[2003000, 2012001], ", "", 1),
             w, dd, de, dk,
         ),
     ),

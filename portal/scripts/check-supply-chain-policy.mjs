@@ -192,13 +192,28 @@ if (kanikoJob === null) {
 }
 
 // 5. Vulnerable versions that must not come back. `pnpm audit` does not list
-//    GHSA-773w-m6cf-ww8g (@opentelemetry/core >=3.0.0 <=3.1.2, #1133), so only the lockfile
-//    shows it, and a transitive `^3.0.0` range still accepts every one of those versions.
+//    GHSA-773w-m6cf-ww8g (#1133): @opentelemetry/core >=2.3.0 <=2.12.1 (fixed in 2.12.2) and
+//    >=3.0.0 <=3.1.2 (fixed in 3.2.0). Prereleases count as their release number.
 // A missing lockfile needs no check here: every install is --frozen-lockfile and fails without it.
-const vulnerableCore = /^  '@opentelemetry\/core@(3\.(?:0\.\d+|1\.[0-2]))(?=['(])/gm
-const lockedCore = [...(read("pnpm-lock.yaml") ?? "").matchAll(vulnerableCore)].map((m) => m[1])
-for (const version of new Set(lockedCore)) {
-  problems.push(`pnpm-lock.yaml: @opentelemetry/core@${version} is vulnerable (GHSA-773w-m6cf-ww8g), use >=3.2.0`)
+const AFFECTED_CORE = [[2003000, 2012001], [3000000, 3001002]] // major * 1e6 + minor * 1e3 + patch
+// Package and snapshot keys only: they sit at two spaces and have no value (or `{}`).
+const CORE_KEY_RE = /^ {2}["']?@opentelemetry\/core@(.+?)["']?:[ \t\r]*(?:\{\})?[ \t\r]*$/gm
+const badCore = new Set()
+for (const [, spec] of (read("pnpm-lock.yaml") ?? "").matchAll(CORE_KEY_RE)) {
+  // A registry key starts with the version; a tarball URL key carries it in the file name.
+  const found = /(?:^|\/core-)(\d+)\.(\d+)\.(\d+)([^("']*)/.exec(spec)
+  if (!found) {
+    badCore.add(`cannot read the version of @opentelemetry/core@${spec}`)
+    continue
+  }
+  const [, major, minor, patch, suffix] = found
+  const rank = major * 1e6 + minor * 1e3 + Number(patch)
+  if (AFFECTED_CORE.some(([low, high]) => rank >= low && rank <= high)) {
+    badCore.add(`@opentelemetry/core@${major}.${minor}.${patch}${suffix.replace(/\.tgz$/, "")} is vulnerable`)
+  }
+}
+for (const found of badCore) {
+  problems.push(`pnpm-lock.yaml: ${found} (GHSA-773w-m6cf-ww8g), use >=2.12.2 on 2.x or >=3.2.0`)
 }
 
 if (problems.length) {

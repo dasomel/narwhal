@@ -164,6 +164,10 @@ vagrant provision master-1 --provision-with phase2-platform
 
 OpenBao는 설치 후 수동 초기화 및 unseal이 필요합니다.
 
+> 설치 스크립트(`08-4-storage.sh`)는 초기화, unseal, Secret `openbao-init` 저장을 자동으로 합니다. 운영 중에 키나
+> 데이터를 잃었다면 아래 수동 명령이 아니라 [재해 복구 12절](disaster-recovery.md#openbao-재초기화-키데이터-손실)을
+> 따릅니다(아래 명령은 `openbao-init`을 저장하지 않습니다).
+
 ### 최초 초기화
 
 ```bash
@@ -1149,7 +1153,7 @@ kubectl --context narwhal -n database get cluster narwhal-db   # Cluster in heal
   - 옛 데이터를 의도적으로 재사용: `NARWHAL_NFS_REUSE_DISK=yes-reuse-previous-cluster-data ./scripts/up.sh`. 이 경우 OpenBao unseal key(옛 `openbao-init`의 `unseal_keys_b64`)를 갖고 있어야 한다.
 - **D-OPENBAO-ORPHAN-STORAGE:** `08-4-storage.sh`는 OpenBao가 초기화·봉인돼 있는데 `openbao-init`(또는 그 안의 키)이 없으면 원인을 적고 실패한다(critical). 이전에는 WARN만 내고 `13-2`에서야 엉뚱한 증상으로 실패했다. Secret 읽기는 한 번만 하고 오류 메시지를 보존한다. 그래서 NotFound, 키 없음, API 오류(별도 메시지로 실패, 재실행으로 회복)를 구분한다.
 
-이미 옛 데이터로 클러스터를 올렸고 키가 없다면, 2026-11-26에 한 복구 절차는 다음과 같다(master-1에서). 지우지 않고 옆으로 치우는 방식이다.
+이미 옛 데이터로 클러스터를 올렸고 키가 없다면, 2026-11-26에 한 복구 절차는 다음과 같다(master-1에서). 지우지 않고 옆으로 치우는 방식이다. 재구축 직후가 아니라 운영 중인 플랫폼이면 [재해 복구 12절](disaster-recovery.md#openbao-재초기화-키데이터-손실)을 따른다.
 
 ```bash
 S=/srv/nfs/k8s/storage

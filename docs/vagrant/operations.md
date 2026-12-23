@@ -170,10 +170,10 @@ OpenBao는 설치 후 수동 초기화 및 unseal이 필요합니다.
 vagrant ssh master-1
 
 # OpenBao Pod 확인
-kubectl get pods -n openbao
+kubectl get pods -n storage
 
 # 초기화 (최초 1회만)
-kubectl exec -n openbao openbao-0 -- bao operator init \
+kubectl exec -n storage openbao-0 -- bao operator init -tls-skip-verify \
   -key-shares=1 \
   -key-threshold=1
 
@@ -189,14 +189,14 @@ kubectl exec -n openbao openbao-0 -- bao operator init \
 ```bash
 # VM 재시작 후 매번 실행 필요
 # key 는 프롬프트에 입력한다 (인자로 주면 ps 와 셸 history 에 남는다, #1142)
-kubectl exec -it -n openbao openbao-0 -- bao operator unseal
+kubectl exec -it -n storage openbao-0 -- bao operator unseal -tls-skip-verify
 ```
 
 ### 상태 확인
 
 ```bash
 # Sealed 여부 확인
-kubectl exec -n openbao openbao-0 -- bao status
+kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 
 # 출력 예시:
 # Sealed: false  ← unsealed 상태

@@ -556,16 +556,16 @@ vagrant ssh master-1 -c "sudo crictl exec \$(sudo crictl ps --name etcd -q) etcd
 
 ```bash
 # Sealed 상태 확인
-kubectl exec -n storage openbao-0 -- bao status
+kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 # → Sealed: true 이면 복구 필요
 
 # openbao-init 시크릿에서 unseal 키 추출 및 적용
 # key 를 명령행 인자로 주지 않는다 (ps 에 노출, #1142). `bao operator unseal` 은 파이프 stdin 을 받지 않아 sys/unseal 로 보낸다.
 kubectl get secret openbao-init -n storage -o jsonpath='{.data.unseal_keys_b64}' | base64 -d \
-  | kubectl exec -i -n storage openbao-0 -- bao write sys/unseal key=-
+  | kubectl exec -i -n storage openbao-0 -- bao write -tls-skip-verify sys/unseal key=-
 
 # 정상화 확인
-kubectl exec -n storage openbao-0 -- bao status
+kubectl exec -n storage openbao-0 -- bao status -tls-skip-verify
 # → Sealed: false 확인
 kubectl get pod -n storage openbao-0
 # → 1/1 Running 확인

@@ -56,8 +56,17 @@
       "status": "passed",
       "scope": "static and stubbed checks only; no VM, container or cluster; make test left to CI",
       "evidence": [
-        "test:python3 scripts/test/lib/check-argv-secrets.py --mutation-verify -> rc 0 (53 mutations caught); the 08-4, 11-3 and 13-2 blocks run against stub kubectl and bao",
+        "test:python3 scripts/test/lib/check-argv-secrets.py --mutation-verify -> rc 0 (62 mutations caught); the 08-4, 11-3 and 13-2 blocks run against stub kubectl and bao",
         "test:python3 scripts/ops/render-cis-benchmark.py --check -> rc 0"
+      ]
+    },
+    {
+      "id": "e4b",
+      "type": "verification",
+      "status": "passed",
+      "scope": "review of d6cc179f: lib.sh helpers and script blocks against a local OpenBao 2.7.3 binary (raft, TLS); run by the reviewer, not a cluster",
+      "evidence": [
+        "test:reviewer local run of the OpenBao 2.7.3 binary -> PASS with 1 MEDIUM and 6 LOW, addressed in the following commit"
       ]
     },
     {
@@ -69,7 +78,7 @@
     {
       "id": "e6",
       "type": "completion_claim",
-      "summary": "Implementation and static/stubbed verification of the sites in e1 are complete. This claim does NOT cover runtime behaviour: nothing was run on a cluster, and the trial in e5 is required before merge."
+      "summary": "Implementation and static, stubbed and local-binary verification (e4, e4b) of the sites in e1 are complete. This claim does NOT cover cluster behaviour: nothing was run on a cluster, and the trial in e5 is required before merge."
     },
     {
       "id": "e7",

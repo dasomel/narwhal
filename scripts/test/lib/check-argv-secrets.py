@@ -23,7 +23,11 @@ multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies 
     `bao write name=$value`, `env NAME=$value`, `--token=` and redis-cli `-a`;
   - any command: no URL with an expansion in its user-info part or in a token/password query parameter;
   - a quoted command handed to `sh -c` or to ssh and its wrappers is read as a command of its own;
-  - no xtrace in a script that feeds a secret over stdin.
+  - no xtrace in a script that feeds a secret over stdin;
+  - docs/**/*.md and portal/docs/**/*.md (not archive/), fenced bash/sh/zsh/unlabelled blocks: the rules above for
+    `kubectl exec` and `kubectl run` commands and `*_curl` helpers only, because their arguments reach the
+    Kubernetes audit log (#1149); also a secret-looking `kubectl run --env NAME=$value`. Host commands in docs are
+    not judged.
 Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
 stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
 on stdin, and the server shows what arrived. The OpenBao blocks of 08-4, 11-3 and 13-2 run the same way with a bao
@@ -33,7 +37,8 @@ for its stated reason. No cluster needed; needs curl and jq.
 Limits, not seen by the static part: `docker login -p`, `docker run -e NAME=$value` and other container tools; a
 secret in a file that a command line runs (the kubeadm `--token` in the join scripts of 02-join-*.sh); a command built in a variable and run by `eval`; a secret in a header or field
 whose name says nothing (`X-Foo: $P`, `?k=$P`, a body field `pin`); `--cookie`, `--pass`, `--proxy-*` values; curl
-under another name (`$HTTP_CLIENT`); wrappers not named above; other clients (wget, python, skopeo); flags built by
+under another name (`$HTTP_CLIENT`); wrappers not named above; in docs, commands inside `ssh`/`bash -c` strings, and a
+secret written literally or held in a variable whose use shows nothing (`echo $T` in a pod shell); other clients (wget, python, skopeo); flags built by
 a function or read from a file; other scripts inside YAML and anything outside the directory trees scanned.
 """
 import base64
@@ -50,6 +55,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LIB = "scripts/common/lib.sh"
+APISIX_DOC = "docs/common/apisix-admin-api.md"
+RECOVERY_DOC = "docs/common/apisix-etcd-recovery.md"
+VALKEY_DOC = "portal/docs/security-clean-install.md"
 STORAGE = "scripts/cluster/08-4-storage.sh"
 UNSEAL_POD = "gitops/resources/openbao-unseal.yaml"
 HARBOR = "scripts/cluster/08-5-registry.sh"
@@ -107,6 +115,8 @@ YAML_ARGV = re.compile(r"bao operator unseal[^\n|;&>]*\$|--token[= ]|"
 CURL_NAME = re.compile(r"^(?:\S*/)?(?:curl|\w+_curl|gitea_http|harbor_api)$")
 CURL_VAR = re.compile(r"^\$\{?\w*curl\w*(?:\[[@*]\])?(?::?-[^}]*)?\}?$", re.I)
 SSH_NAME = re.compile(r"^(?:ssh|ssh_\w+|\w+_ssh|master_exec|remote)$")
+# A fenced block of a runbook at any indentation: (fence, language, body). Only shell languages are read.
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([\w-]*)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$\n?", re.M | re.S)
 KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "sudo", "env", "exec", "command"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
 BEARER_FLAG = re.compile(r"^--oauth2-bearer(?:=|$)")
@@ -288,6 +298,10 @@ def argv_forms(words):
             name, _, value = w.partition("=")
             if expands.search(value) and (SECRET_NAME.search(name) or re.search(r"authorization\s*:", value, re.I)):
                 out.append(("env NAME=", f"{name}=$... after env/sudo/kubectl exec is on argv"))
+        if w.startswith("--env") and "kubectl" in plain[:k]:
+            name, _, value = (w[6:] if w.startswith("--env=") else following).partition("=")
+            if expands.search(value) and SECRET_NAME.search(name):
+                out.append(("--env", f"--env {name}=$... of kubectl run is in the Pod spec and on argv"))
         flag = SECRET_FLAG.match(w)
         if flag and expands.search(flag.group(2) if flag.group(2) is not None else following):
             # The one value read from stdin by the pod's shell (lib.sh) is its own form, so ARGV_ALLOW cannot cover
@@ -390,10 +404,35 @@ def scan_commands(path, commands, held, seen_set, seen_argv):
     return errs
 
 
+def audited(words):
+    """A command of a runbook whose arguments reach the audit log: kubectl exec/run, or a `*_curl` helper."""
+    plain = [unquote(w) for w in words]
+    kubectl = next((k for k, w in enumerate(plain) if w.rsplit("/", 1)[-1] == "kubectl"), None)
+    if kubectl is not None and {"exec", "run"} & set(plain[kubectl + 1:]):
+        return True
+    return bool(plain) and plain[0].endswith("_curl")
+
+
+def scan_doc(path, text):
+    errs = []
+    for _, language, body in FENCE.findall(text):
+        if language not in ("", "bash", "sh", "shell", "zsh"):
+            continue
+        commands = lex(body)
+        held = assignments(commands)
+        for words in filter(audited, commands):
+            if REDIS_AUTH.search(" ".join(words)):
+                errs.append(f"{path}: redis-cli -a holds an expansion (use REDISCLI_AUTH): {' '.join(words)[:90]}")
+            errs += scan_commands(path, [words], held, set(), set())
+    return errs
+
+
 @functools.lru_cache(maxsize=None)
 def scan_file(path, text):
     """(findings, allowlisted --set seen, allowlisted argv forms seen) for one file; cached by content."""
     errs, seen_set, seen_argv = [], set(), set()
+    if path.endswith(".md"):
+        return scan_doc(path, text), seen_set, seen_argv
     if path.endswith(".yaml"):
         joined = re.sub(r"\\\n\s*", "", text)
         for line in joined.splitlines():
@@ -890,6 +929,19 @@ def mutations():
         ("second secret not forwarded", LIB, '"${token}" "${rest}"', '"${token}" ""', "OIDC client secret"),
         ("pod shell swallows the rest", LIB, "IFS= read -r BAO_TOKEN && export",
          "IFS= read -r BAO_TOKEN && cat >/dev/null && export", "OIDC client secret"),
+        ("doc: key header back on kubectl exec", APISIX_DOC, "exec -i apisix-admin-debug -- \\\n    curl -s -K - ",
+         'exec apisix-admin-debug -- \\\n    curl -s -H "X-API-KEY: ${ADMIN_KEY}" ', "auth header"),
+        ("doc: key header on an admin_curl helper", RECOVERY_DOC, "", '\n```bash\nadmin_curl p -H "X-API-KEY: ${K}" u\n```\n',
+         "auth header"),
+        ("doc: key header on kubectl run", RECOVERY_DOC, "",
+         '\n```bash\nfor r in a b; do\n  kubectl -n n run p --rm -i --command -- \\\n    curl -H "X-API-KEY: ${K}" u/$r\ndone\n```\n',
+         "auth header"),
+        ("doc: password back on valkey-cli -a", VALKEY_DOC, "--user portal ping'",
+         "--user portal ping'\nkubectl exec p -- valkey-cli -a \"$VALKEY_PASSWORD\" ping", "redis-cli -a"),
+        ("doc: secret in kubectl run --env", APISIX_DOC, "", '\n  ```sh\n  kubectl run p --image=i --env="PGPASSWORD=$P"\n  ```\n',
+         "--env PGPASSWORD"),
+        ("doc: curl -u in an unlabelled block", APISIX_DOC, "", '\n```\nX=$(kubectl exec p -- curl -u "a:$P" u)\n```\n',
+         "curl -u/--user"),
     ]
 
 
@@ -903,6 +955,7 @@ def load():
     paths = [p for p in sorted(Path("scripts").rglob("*.sh")) if not str(p).startswith("scripts/test/")]
     paths += sorted(Path("portal/scripts").glob("*.sh"))
     paths += sorted(Path("gitops").rglob("*.yaml"))
+    paths += [p for d in ("docs", "portal/docs") for p in sorted(Path(d).rglob("*.md")) if "archive" not in p.parts]
     return {str(p): p.read_text(encoding="utf-8") for p in paths}
 
 
@@ -920,6 +973,9 @@ def main():
     server.shutdown()
     errs += [f"false positive on {line}: {e}" for line in CLEAN
              for e in static({**src, BOOT: src[BOOT] + "\n" + line + "\n"})[:1]]
+    # In a runbook only audited commands are judged: a host curl stays readable there.
+    errs += [f"false positive in a doc: {e}" for e in
+             static({**src, APISIX_DOC: src[APISIX_DOC] + '\n```bash\ncurl -H "X-API-KEY: ${K}" u\n```\n'})[:1]]
     for e in errs:
         print(f"FAIL: {e}")
     if errs:

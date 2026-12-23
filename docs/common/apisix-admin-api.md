@@ -65,15 +65,18 @@ kubectl -n platform-system run apisix-admin-debug --image=curlimages/curl:8.11.0
 
 kubectl -n platform-system wait --for=condition=Ready pod/apisix-admin-debug --timeout=30s
 
-# 3. Execute command against the Admin API
-kubectl -n platform-system exec apisix-admin-debug -- \
-  curl -s -H "X-API-KEY: ${ADMIN_KEY}" http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes
+# 3. Execute command against the Admin API (the key goes on stdin: `kubectl exec` arguments are audited)
+printf 'header = "X-API-KEY: %s"\n' "${ADMIN_KEY}" |
+  kubectl -n platform-system exec -i apisix-admin-debug -- \
+    curl -s -K - http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes
 
 # 4. Clean up probe pod
 kubectl -n platform-system delete pod apisix-admin-debug --wait=false
 ```
 
 Any pod launched without `app.kubernetes.io/name: apisix-ingress-controller` (or outside authorized namespaces) will experience connection timeouts due to NetworkPolicy enforcement.
+
+Never put the key in the arguments of `kubectl exec` or `kubectl run`: the arguments are written to the Kubernetes audit log. If you ran an earlier version of these runbook commands, rotate the key with `scripts/cluster/rotate-apisix-admin-key.sh` (next section).
 
 ## Rotating the admin/viewer keys (live cluster)
 

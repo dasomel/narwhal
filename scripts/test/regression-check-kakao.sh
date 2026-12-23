@@ -3943,7 +3943,7 @@ PYEOF'
     python3 scripts/test/lib/check-db-password-rotation.py --mutation-verify
 
   # R506 (D-CNPG-ARCHIVE-NAME, #1130): the recovery procedure gives a restored narwhal-db its own serverName; 07 and 14 keep it only while the repo sets none.
-  check R506 "no barman serverName in the repo definitions of narwhal-db (D-CNPG-ARCHIVE-NAME): neither gitops/resources/narwhal-db.yaml nor the 07-cnpg.sh heredoc sets one, so re-running them keeps the archive a recovered cluster writes to; static, no live object; 4 mutations caught" \
+  check R506 "no barman serverName in the repo definitions of narwhal-db (D-CNPG-ARCHIVE-NAME): neither gitops/resources/narwhal-db.yaml nor the 07-cnpg.sh heredoc sets one, so re-running them keeps the archive a recovered cluster writes to; the scenario 3 Step 6 block, run against a stub kubectl, deletes nothing without all four gates, with an application or instance pod up, on a pod list error or an empty restore.yaml; no live object; 10 mutations caught" \
     python3 scripts/test/lib/check-cnpg-archive-name.py --mutation-verify
 }
 

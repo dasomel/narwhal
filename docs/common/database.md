@@ -194,7 +194,7 @@ kubectl get cluster narwhal-db -n database -o jsonpath='{.status.currentPrimary}
 kubectl cnpg backup narwhal-db -n database --backup-name manual-backup-$(date +%Y%m%d)
 
 # 백업 목록과 상태 확인 (completed는 복원할 수 있다는 증거가 아님: 재해복구 런북 시나리오 3의 Step 4)
-kubectl get backups -n database
+kubectl get backups.postgresql.cnpg.io -n database
 ```
 
 ### 복구 (Restore)
@@ -276,7 +276,7 @@ kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pid, now() 
 ```bash
 # 1) 백업 CR의 단계와 오류, 예약 백업의 마지막 실행
 kubectl get backup,scheduledbackup -n database
-kubectl describe backup -n database <실패한 backup 이름>
+kubectl describe backups.postgresql.cnpg.io -n database <실패한 backup 이름>
 
 # 2) 인스턴스가 보고하는 값 (유닉스 초; last_failed가 last_available보다 크면 실패가 더 최근)
 #    Prometheus 쿼리로 확인한다 (Grafana Explore 또는 Prometheus UI):

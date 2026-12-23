@@ -31,8 +31,9 @@ kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.u
     sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh \
     config credentials --config /tmp/kcadm-runbook.config --server http://localhost:8080 --realm master \
     --user "$(kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.username}' | base64 -d)"
+# Expect platform-admin only, no temp-admin.
 kubectl --context narwhal -n iam exec keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh \
-  get users -r master --fields username --config /tmp/kcadm-runbook.config  # expect platform-admin only, no temp-admin
+  get users -r master --fields username --config /tmp/kcadm-runbook.config
 kubectl --context narwhal -n iam exec keycloak-0 -c keycloak -- rm -f /tmp/kcadm-runbook.config
 
 # 4. Re-run to prove idempotency, then the SSO suite.

@@ -56,7 +56,7 @@
       "status": "passed",
       "scope": "static and stubbed checks only; no VM, container or cluster; make test left to CI",
       "evidence": [
-        "test:python3 scripts/test/lib/check-argv-secrets.py --mutation-verify -> rc 0 (62 mutations caught); the 08-4, 11-3 and 13-2 blocks run against stub kubectl and bao",
+        "test:python3 scripts/test/lib/check-argv-secrets.py --mutation-verify -> rc 0 (63 mutations caught); the 08-4, 11-3 and 13-2 blocks run against stub kubectl and bao",
         "test:python3 scripts/ops/render-cis-benchmark.py --check -> rc 0"
       ]
     },

@@ -89,8 +89,10 @@ ARGV_ALLOW = {
     ("scripts/cloud/set-config-kakao.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
     ("scripts/cluster/02-join-control-plane.sh", "sh -c $(cat)"): "#1142: kubeadm needs `join --config`",
 }
-# Matched at the end of a variable name, so TOKEN_FILE, SECRET_NAME and KUBE_TOKEN_TTL are not secrets.
-SECRET_WORD = r"(?:TOKEN|PASSWORD|PASSWD|PASSW|PASS|PW|SECRET|CREDENTIALS?|API_?KEY|_KEY|AUTH|GIT_CONFIG_VALUE_\d+)"
+# Matched at the end of a variable name, so TOKEN_FILE, SECRET_NAME and KUBE_TOKEN_TTL are not secrets. The listed
+# suffixes still mean a value (ADMIN_PASSWORD_B64, DB_PASSWORD2, GITEA_SECRETS).
+SECRET_WORD = (r"(?:TOKEN|PASSWORD|PASSWD|PASSW|PASS|PW|SECRET|CREDENTIALS?|API_?KEY|_KEY|AUTH|GIT_CONFIG_VALUE_\d+)"
+               r"(?:S|\d+|_(?:B64|BASE64|VALUE|JSON|OLD|NEW))?")
 SECRET_NAME = re.compile(SECRET_WORD + "$", re.I)
 # NAME=$x with an unescaped `$` inside a string that the host shell expands before `sh -c`/ssh gets it.
 STRING_ASSIGN = re.compile(r"(?<![\w\\$-])\w*" + SECRET_WORD + r"=[\"']?\$(?=[\w{(])", re.I)
@@ -843,6 +845,8 @@ def mutations():
         ("root token back after env", PORTAL, "",
          '\nkubectl exec -n storage p -- \\\n  env BAO_TOKEN="${V}" bao status\n', "BAO_TOKEN=$... after env"),
         ("token after sudo", PORTAL, "", '\nsudo API_TOKEN="${V}" true\n', "API_TOKEN=$... after env"),
+        ("secret name with a suffix after sudo", PORTAL, "", '\nsudo ADMIN_PASSWORD_B64="${V}" true\n',
+         "ADMIN_PASSWORD_B64=$... after env"),
         ("git header through env", BOOT, "", '\nenv GIT_CONFIG_VALUE_0="Authorization: Basic ${B}" git push\n',
          "GIT_CONFIG_VALUE_0=$... after env"),
         ("git header from an array", BOOT, "", '\nA=(-c "http.extraHeader=Authorization: ${B}")\ngit "${A[@]}" push\n',

@@ -23,6 +23,7 @@
 12. [OpenBao 장애 및 Unseal](#12-openbao-장애-및-unseal)
 13. [전체 클러스터 재구축](#13-전체-클러스터-재구축)
 14. [부록: 빠른 진단 명령어](#부록-빠른-진단-명령어)
+15. [부록: narwhal-db 복구 검증 기록](#부록-narwhal-db-복구-검증-기록)
 
 ---
 
@@ -527,56 +528,606 @@ kubectl get cluster narwhal-db -n database \
 
 ### 시나리오 3: 전체 클러스터 장애
 
+> **위험: `narwhal-db`를 지운 뒤 `07-cnpg.sh`를 실행하지 마세요 (#1130).** `07-cnpg.sh`와
+> `gitops/resources/narwhal-db.yaml`은 `bootstrap.initdb`만 정의하므로 **빈 데이터베이스**가 만들어지고
+> WAL 아카이빙은 `Expected empty archive`로 실패합니다.
+
+#### 먼저: 아무것도 지우지 않는 복구
+
+대부분의 장애는 여기서 끝나야 합니다. 이 명령은 PVC와 데이터를 지우지 않습니다.
+
 ```bash
+kubectl get pods,pvc -n database
+kubectl get pods -n storage                                  # SeaweedFS(S3)
+systemctl is-active nfs-kernel-server; df -h /srv/nfs/k8s    # NFS와 남은 공간
+kubectl get events -n database --sort-by='.lastTimestamp' | tail -20
+
 # CNPG Operator 재시작
-kubectl rollout restart deployment cnpg-controller-manager -n platform-system
-
-# Operator Ready 대기
-kubectl wait --for=condition=Available deployment/cnpg-controller-manager \
-  -n platform-system --timeout=120s
-
-# 경고: Cluster 리소스를 삭제하면 CNPG가 소유한 PVC(pgdata)도 함께 삭제될 수 있습니다(데이터 손실 가능).
-# pgdata는 Velero가 보호하지 않으므로(제외됨) 복구 수단은 Barman 백업(s3://cnpg-backup/narwhal-db)뿐입니다.
-# 삭제 전에 최신 Barman 백업이 Completed인지 확인하고, 가능하면 Cluster 삭제 대신 Operator 재시작만 사용하세요.
-kubectl delete cluster narwhal-db -n database
-vagrant ssh master-1 -c "sudo bash /home/vagrant/scripts/cluster/07-cnpg.sh"
+kubectl rollout restart deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg
+kubectl rollout status deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg --timeout=120s
 ```
+
+파드만 비정상이면 **그 파드 하나만** 다시 띄웁니다(PVC는 그대로). S3가 고장 난 상태에서는 하지 마세요. 시험에서
+primary 파드가 WAL을 보내려고 종료되지 않아(유예 시간 1800초) DB가 멈췄고, S3를 고치자 회복했습니다.
+
+```bash
+POD=narwhal-db-1   # 비정상인 파드 이름
+kubectl delete pod "$POD" -n database
+kubectl wait --for=condition=Ready cluster/narwhal-db -n database --timeout=600s
+```
+
+- 인스턴스가 하나라도 정상이면 시나리오 1, 2를 따릅니다.
+- **WAL 아카이빙이나 백업만 실패한다면 DB를 지우지 말고** S3(파드, 자격 증명, NetworkPolicy, 용량)를 고칩니다.
+- 모든 인스턴스의 데이터가 손상되었거나 과거 시점이 필요할 때(시나리오 4)만 아래로 진행합니다.
+
+#### 재생성 복구 절차
+
+아래 명령은 모두 `vagrant ssh master-1` 안에서 **하나의 bash 셸**로 실행합니다.
+
+Harbor, Gitea, Keycloak은 DB 비밀번호 사본을 따로 가집니다. 진행 중인 교체가 있으면
+[비밀번호 교체 런북](../runbooks/database-password-rotation.md)을 먼저 끝내세요.
+
+| Step | 하는 일 | 되돌리기 |
+|------|---------|----------|
+| 1 | 읽을 아카이브(`OLD`)와 새로 쓸 아카이브(`NEW`) 결정 | 변경 없음 |
+| 2 | 앱 중지 | Step 10 |
+| 3 | 마지막 WAL이 S3에 도착했는지 확인 | 변경 없음 |
+| 4 | 별도 클러스터에 복원해 보고 최신 데이터 확인 | 확인용 클러스터만 삭제 |
+| 5 | DB 정지, pgdata 복사 | hibernation 해제 |
+| **6** | **`narwhal-db` 삭제 후 복구 생성** | **불가** |
+| 7~10 | 데이터 확인, 설정 복귀, 새 백업, 앱 시작 | - |
+
+블록을 하나씩 실행하고 출력을 읽습니다. `중단`이 나오면 다음 블록으로 가지 마세요. Step 6은 네 관문
+(`APPS_OK`, `WAL_OK`, `RESTORE_OK`, `COPY_OK`)이 모두 `yes`이고 앱 파드와 `Ready`인 DB 파드가 없을 때만 지웁니다.
+**Step 6 전에 그만두려면** Step 5 아래의 "중단하고 되돌리기"를 실행합니다.
+
+#### 셸이 끊겼다면
+
+- **Step 6 전:** "중단하고 되돌리기"를 먼저 실행한 뒤 Step 1부터 다시 합니다(DB가 원래 죽어 있었으면 그 블록이
+  `중단`으로 끝나도 Step 1로 갑니다). Step 1은 네 관문을 모두 `no`로 지웁니다. 시나리오 4는 `TARGET`을 다시 입력합니다.
+- **Step 6 후:** 처음부터 다시 하지 마세요(Step 7의 확인 뒤에 생긴 새 장애만 Step 1부터 합니다). 함수와 경로를 정의하기 위해 Step 1 블록만 실행하고(`중단`이 나올 수
+  있음) Step 6의 재시도 블록이나 Step 7로 갑니다. 둘은 Step 6이 삭제 직전에 저장한 `~/narwhal-dr-approved/`만
+  씁니다. 재시도 블록이 앱이 떠 있다고 하면 Step 2를 실행합니다(`narwhal-db`가 없거나 복구본이면 이 폴더를
+  남깁니다). `~/narwhal-dr.*`의 파일을 골라 쓰지 마세요.
+
+#### Step 1: 아카이브 이름 결정
+
+아카이브는 `destinationPath` 아래 `serverName` 디렉터리이고, 한 번 복구한 클러스터는 이름이 다릅니다.
+추측한 이름을 쓰면 **이전 복구 이전의 데이터**가 오류 없이 복원되므로 라이브 객체와 Backup에서 읽습니다.
+
+```bash
+export OLD='' NEW='' TARGET=''
+APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no MARK=''
+export SRC=/home/vagrant/configs/gitops/resources/narwhal-db.yaml
+WORK=$(mktemp -d "$HOME/narwhal-dr.XXXXXX")
+primary() { kubectl get cluster narwhal-db -n database -o jsonpath='{.status.currentPrimary}'; }
+db() { kubectl exec -n database "$1" -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -qAt "${@:2}"; }
+marker() { db "$1" -c "select shobj_description(oid, 'pg_database') from pg_database where datname = 'narwhal'"; }
+newest() {   # 파드 이름을 받아 표식과 앱별 최신 행의 시각(UTC)을 출력
+  echo "marker    $(marker "$1")"
+  echo "harbor    $(db "$1" -d harbor -c 'select max(op_time)::timestamptz from audit_log_ext')"
+  echo "gitea     $(db "$1" -d gitea -c 'select to_timestamp(max(created_unix)) from action')"
+  echo "keycloak  $(db "$1" -d keycloak -c 'select to_timestamp(max(event_time) / 1000) from event_entity')"
+}
+APPROVED=$HOME/narwhal-dr-approved   # Step 6이 삭제 직전에 승인한 restore.yaml을 두는 곳
+instances() { kubectl get pods -n database -l cnpg.io/cluster=narwhal-db,cnpg.io/podRole=instance -o name; }
+ready_pods() {   # Ready인 DB 파드. 조회에 실패하면 실패 코드
+  local all
+  all=$(kubectl get pods -n database -l cnpg.io/cluster=narwhal-db,cnpg.io/podRole=instance \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}') || return 1
+  grep ' True$' <<< "$all" || true
+}
+can_create() {   # 지금 $1로 Cluster를 만들 수 있는지(Operator webhook 포함) 서버 dry-run으로 확인
+  yq '.metadata.name = "narwhal-db-dryrun"' "$1" | kubectl create --dry-run=server -f - > /dev/null
+}
+app_pods() {   # 아직 떠 있는 앱 파드. 조회에 실패하면 실패 코드
+  local all
+  all=$(kubectl get pods -A --no-headers) || return 1
+  grep -E '^(devtools +(harbor-core|harbor-jobservice|gitea|argocd-application-controller)|iam +keycloak)-' <<< "$all" || true
+}
+space_ok() {   # NFS 여유 확인. 필요량 = (인스턴스 수 x 2 + $1) x 가장 큰 pgdata x 1.2 + 5GiB
+  sudo bash -c 'cd /srv/nfs/k8s/database || exit 1
+    n=0 max=0
+    for d in narwhal-db-[0-9]*/pgdata; do
+      s=$(du -sk "$d") || { echo "du 실패: $d"; exit 1; }; s=${s%%[!0-9]*}; n=$((n + 1)); if ((s > max)); then max=$s; fi
+    done
+    free=$(df -Pk . | awk "NR == 2 {print \$4}")
+    need=$(((2 * n + $1) * max * 12 / 10 + 5 * 1048576))
+    echo "NFS 필요 $((need / 1024))MiB, 남음 $((free / 1024))MiB (인스턴스 $n, 한 벌 $((max / 1024))MiB)"
+    ((n > 0 && free >= need))' _ "$1"
+}
+
+ERR=no
+LIVE=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
+  -o jsonpath='{.spec.backup.barmanObjectStore.destinationPath}/{.spec.backup.barmanObjectStore.serverName}') || ERR=yes
+LIST=$(kubectl get backups.postgresql.cnpg.io -n database --sort-by=.status.stoppedAt \
+  -o jsonpath='{range .items[?(@.status.phase=="completed")]}{.spec.cluster.name}{" "}{.status.destinationPath}/{.status.serverName}{"\n"}{end}') || ERR=yes
+BACKUP=$(sed -n 's/^narwhal-db //p' <<< "$LIST" | tail -1)
+LIVE=${LIVE/%\//\/narwhal-db} BACKUP=${BACKUP/%\//\/narwhal-db}   # serverName이 비면 Cluster 이름
+echo "라이브 Cluster: ${LIVE:-없음}"; echo "최신 완료 Backup: ${BACKUP:-없음}"
+if [ "$ERR" = yes ]; then
+  echo "중단: 조회에 실패했습니다. 객체가 없다는 뜻이 아닙니다. 원인을 고치고 다시 실행하세요."
+elif [[ "$BACKUP" == s3://cnpg-backup/narwhal-db/?* && ( -z "$LIVE" || "$LIVE" == "$BACKUP" ) ]]; then
+  export OLD=${BACKUP##*/} NEW=narwhal-db-$(date -u +%Y%m%d%H%M%S)
+  echo "계속: OLD=$OLD NEW=$NEW"
+else
+  echo "중단: 두 값이 다르거나 완료된 Backup이 없습니다. 아무것도 지우지 마세요."
+fi
+```
+
+`중단`이면 원인부터 찾습니다.
+
+- 직전 복구 뒤 완료된 백업이 없는 경우: DB가 살아 있으면 Step 9의 첫 블록으로 새 Backup을 만들고 Step 1을
+  다시 합니다.
+- 직전 복구가 실패한 경우: 라이브 객체의 `serverName`에는 백업이 없습니다. Backup 쪽 이름을 `OLD`로 직접
+  지정하고(`export OLD=... NEW=...`) Step 4로 검증합니다.
+- Backup 객체도 없는 경우(클러스터 재구축): 13절의 "외부 사본에서 DB 복구"를 따릅니다.
+
+#### Step 2: 앱 중지
+
+복원한 DB를 확인하기 전에 앱이 쓰지 못하게 합니다. Argo CD(selfHeal)와 Keycloak Operator가 앱을 다시
+띄우므로 그 둘을 먼저 멈춥니다. 이 동안 **모든 Argo CD 동기화, SSO, 레지스트리, Git이 중단**됩니다.
+
+PostgreSQL 이미지는 `ghcr.io`(airgap은 번들 registry)에서 받으므로 Harbor를 멈춰도 되지만, 이미지가 없는 노드는 그 원본에 닿아야 합니다.
+
+예약 백업(`narwhal-db-backup`, 02:00)도 멈춥니다. 복구는 최신 완료 백업을 쓰므로, Step 4 뒤에 새 백업이
+생기면 확인하지 않은 백업으로 복구하게 됩니다. `07-cnpg.sh`가 만든 객체라 Argo CD가 되돌리지 않습니다.
+**중간에 그만두면 중단 블록이나 Step 10을 실행하기 전까지 예약 백업이 꺼져 있습니다**(마지막 백업이 26시간을
+넘으면 `CNPGBackupStale` 경보).
+
+```bash
+APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no SUSPENDED=no
+# 이전 복구의 승인 파일을 치웁니다. narwhal-db가 없거나 복구본이면 지금 복구의 것일 수 있어 남깁니다.
+if [ -d ~/narwhal-dr-approved ] &&
+   ! { CUR=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
+         -o jsonpath='{.metadata.name}|{.spec.bootstrap.recovery.source}') && [[ -z "$CUR" || "$CUR" == *'|'?* ]]; }; then
+  mv -v ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)
+fi
+SB=scheduledbackups.postgresql.cnpg.io/narwhal-db-backup
+FOUND=$(kubectl get "$SB" -n database --ignore-not-found -o name) &&
+  { [ -z "$FOUND" ] || kubectl patch "$SB" -n database --type merge -p '{"spec":{"suspend":true}}'; } && SUSPENDED=yes
+kubectl scale statefulset argocd-application-controller -n devtools --replicas=0
+kubectl scale deployment keycloak-operator -n iam --replicas=0
+kubectl scale statefulset keycloak -n iam --replicas=0
+kubectl scale deployment harbor-core harbor-jobservice gitea -n devtools --replicas=0
+
+LEFT='조회 실패'
+for i in {1..36}; do   # 종료 중인 파드도 다시 접속해 쓸 수 있으므로 파드가 모두 사라질 때까지 기다립니다
+  if PODS=$(app_pods); then
+    LEFT=$PODS
+    if [ -z "$LEFT" ]; then [ "$SUSPENDED" = yes ] && APPS_OK=yes; break; fi
+  fi
+  sleep 5
+done
+echo "APPS_OK=$APPS_OK 예약 백업 정지=$SUSPENDED 남은 파드: ${LEFT:-없음}"
+kubectl get backups.postgresql.cnpg.io -n database   # 실행 중인 백업이 있으면 끝난 뒤 다음으로
+```
+
+#### Step 3: 마지막 WAL이 S3에 도착했는지 확인
+
+`pg_switch_wal()`은 아카이빙이 고장 나도 성공하고 `ContinuousArchiving`은 한동안 `True`로 남습니다. 그래서
+표식을 기록하고 그 WAL이 실제로 아카이브될 때까지 기다립니다. 표식은 Step 4에서도 씁니다.
+
+```bash
+WAL_OK=no RESTORE_OK=no COPY_OK=no MARK="dr-$(date -u +%FT%TZ)" PRIMARY=$(primary)
+SEG=$(db "$PRIMARY" -c "comment on database narwhal is '$MARK'" -c 'select pg_walfile_name(pg_current_wal_insert_lsn())')
+db "$PRIMARY" -c 'select pg_switch_wal()' > /dev/null
+for i in {1..30}; do
+  LAST='' READY=''
+  read -r LAST READY < <(db "$PRIMARY" -F ' ' -c "select coalesce(left(last_archived_wal, 24), '0'),
+    (select count(*) from pg_ls_archive_statusdir() where name like '%.ready') from pg_stat_archiver")
+  echo "필요=$SEG 아카이브됨=$LAST 대기=$READY"
+  if [[ -n "$SEG" && -n "$LAST" && ! "$LAST" < "$SEG" && "$READY" == 0 ]]; then WAL_OK=yes; break; fi
+  sleep 10
+done
+if [ "$WAL_OK" = yes ]; then echo "계속: WAL_OK=yes"; else echo "중단: WAL이 S3에 없습니다. 지우면 이 데이터를 잃습니다."; fi
+```
+
+- `중단`인데 DB가 살아 있으면 S3를 고치고 Step 3을 다시 합니다. 원인은
+  `kubectl logs -n database "$PRIMARY" -c postgres | grep -i archive | tail`에 있습니다.
+- DB가 죽어 실행할 수 없으면 아카이브되지 않은 마지막 WAL은 복구본에 **없습니다**(시험에서 이 단계 없이 지우자
+  마지막 4분 33초가 빠졌고 pgdata에는 남아 있었음). `WAL_OK=no`인 채로 Step 4로 갑니다.
+
+#### Step 4: 별도 클러스터에 복원해서 확인
+
+Backup의 `completed`는 복원할 수 있다는 뜻이 아닙니다. 필요한 WAL이 S3에 없어도 `completed`일 수 있으므로
+**지우기 전에** 같은 아카이브로 실제로 복원합니다. 이 클러스터는 `backup` 절이 없어 S3에 쓰지 않습니다.
+S3의 상시 NetworkPolicy는 `narwhal-db` 파드만 허용하므로 확인하는 동안만 임시 정책을 둡니다.
+
+만들기 전에 NFS 여유를 확인합니다. 확인용 복원, Step 5의 사본, 새 인스턴스가 모두 S3 아카이브와 같은
+디스크를 씁니다. 부족하면 공간을 늘린 뒤 진행합니다.
+
+```bash
+RESTORE_OK=no COPY_OK=no CREATED=no PHASE='' CHECK=narwhal-db-check-1
+[ -n "$OLD" ] && [ -n "$NEW" ] && yq 'select(.kind == "Cluster")
+  | .spec.backup.barmanObjectStore as $store
+  | .spec.bootstrap = {"recovery": {"source": "old-archive", "database": "narwhal", "owner": "narwhal", "secret": {"name": "narwhal-db-credentials"}}}
+  | .spec.externalClusters = [{"name": "old-archive", "barmanObjectStore": ($store * {"serverName": strenv(OLD)})}]
+  | .spec.backup.barmanObjectStore.serverName = strenv(NEW)' "$SRC" > "$WORK/restore.yaml"
+[ -z "$TARGET" ] || yq -i '.spec.bootstrap.recovery.recoveryTarget.targetTime = strenv(TARGET)' "$WORK/restore.yaml"
+bash /home/vagrant/scripts/gitops/apply-topology.sh --cnpg "$WORK/restore.yaml"   # ha에서는 아무것도 바꾸지 않음
+yq '.metadata.name = "narwhal-db-check" | .spec.instances = 1 | del(.spec.backup, .spec.monitoring)' \
+  "$WORK/restore.yaml" > "$WORK/check.yaml"
+grep -n -E 'serverName|targetTime' "$WORK/restore.yaml"   # OLD, NEW, (시나리오 4만) 목표 시각
+
+cat > "$WORK/check-s3.yaml" <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dr-check-s3
+  namespace: storage
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: seaweedfs
+      app.kubernetes.io/instance: seaweedfs
+      app.kubernetes.io/component: s3
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: narwhal-db-check
+      ports:
+        - {protocol: TCP, port: 8333}
+        - {protocol: TCP, port: 15008}   # ambient mesh(HBONE)로 감싼 같은 S3 트래픽
+YAML
+if ! space_ok 1; then
+  echo "중단: NFS 여유 공간이 부족하거나 확인하지 못했습니다(위 출력). 확인용 클러스터를 만들지 않았습니다."
+elif [ -s "$WORK/restore.yaml" ] && [ -s "$WORK/check.yaml" ] &&
+   kubectl apply -f "$WORK/check-s3.yaml" && kubectl create -f "$WORK/check.yaml"; then
+  CREATED=yes
+  for i in {1..60}; do
+    PHASE=$(kubectl get cluster narwhal-db-check -n database -o jsonpath='{.status.phase}')
+    case "$PHASE" in *healthy*|*unrecoverable*) break ;; esac
+    sleep 10
+  done
+  echo "확인용 클러스터: $PHASE"
+else
+  echo "중단: 확인용 클러스터를 만들지 못했습니다. 이전 것이 남아 있으면 아래 삭제 명령 뒤 다시 실행하세요."
+fi
+```
+
+`healthy`가 되면 최신 데이터까지 들어 있는지 비교합니다. `healthy`만으로는 오래된 데이터인지 알 수 없습니다.
+
+```bash
+RESTORE_OK=no
+PHASE=$(kubectl get cluster narwhal-db-check -n database -o jsonpath='{.status.phase}')
+RESTORED=$(newest "$CHECK") CURRENT=$(newest "$(primary)")
+echo "== 복원본"; echo "$RESTORED"; echo "== 현재 DB"; echo "$CURRENT"
+BLANK=$(printf '%s\n%s\n' "$RESTORED" "$CURRENT" | awk 'NF < 2 {print $1}' | sort -u | tr '\n' ' ')
+if [[ "$CREATED" == yes && "$PHASE" == *healthy* && -z "$BLANK" && -z "$TARGET" && -n "$MARK" &&
+      "$RESTORED" == *"$MARK"* && "$RESTORED" == "$CURRENT" ]]; then
+  RESTORE_OK=yes; echo "계속: 복원본이 현재 DB와 같습니다. RESTORE_OK=yes"
+else
+  echo "중단: 자동으로 확인하지 못했습니다(빈 값: ${BLANK:-없음}, 확인용: ${PHASE:-없음}). 아래 판단 기준을 보세요."
+fi
+```
+
+- **DB가 살아 있는데 두 출력이 다르면**(시나리오 3) 앱이 아직 쓰고 있거나 WAL이 빠진 것입니다. 확인용
+  클러스터를 지우고 Step 2부터 다시 합니다.
+- **DB가 죽었거나 시나리오 4인 경우**에는 자동으로 비교할 수 없습니다. 복원본의 앱별 최신 시각이 예상한 시각
+  (장애 직전, 또는 목표 시각 직전)과 맞는지 직접 보고, 이번에 만든 확인용 클러스터가 `healthy`이고 시각이 맞을
+  때만 `RESTORE_OK=yes`를 입력합니다. 며칠 전 시각이면 `OLD`가 틀렸거나 WAL이 중간에 빠진 것입니다.
+- **빈 값:** Keycloak 이벤트는 30일 뒤 지워지므로 조용한 클러스터는 양쪽 다 비어 있을 수 있습니다. `marker`가
+  같고, 양쪽에서 **같은 항목**이 비어 있고 나머지가 같으면 `RESTORE_OK=yes`를 직접 입력해도 됩니다. 한쪽만
+  비었으면 입력하지 마세요.
+- **Step 3을 통과하지 못한 죽은 DB**는 복원본의 최신 시각과 장애 시각의 차이가 잃는 구간입니다. 감수하기로
+  결정했을 때만 `WAL_OK=yes`를 직접 입력합니다.
+- **확인용 클러스터가 `healthy`가 아니면** 아래 명령으로 원인을 봅니다. `unrecoverable`이 아니면 아직 복원 중일
+  수 있으니 기다렸다가 비교 블록을 다시 실행합니다.
+
+    ```bash
+    for PREV in false true; do   # 재시도 중이면 원인이 직전 시도의 로그에 있습니다
+      kubectl logs -n database "$CHECK" -c bootstrap-instance --previous=$PREV 2>/dev/null
+    done | grep -oE '"error":"[^"]+"|"error_severity":"FATAL".*"message":"[^"]+"' | sort -u
+    ```
+
+    | 로그 | 뜻과 다음 행동 |
+    |------|----------------|
+    | `WAL not found`, `WAL ends before consistent recovery point` | **이 백업은 복원 불가.** DB가 살아 있으면 Step 9의 첫 블록으로 새 Backup을 만들고, 확인용 클러스터를 지운 뒤 Step 3부터 다시 |
+    | `no target backup found` | 목표 시각이 `OLD`의 첫 완료 백업보다 앞. 더 늦은 시각 사용 |
+    | `recovery ended before configured recovery target was reached` | 목표 시각이 아카이브의 마지막 트랜잭션보다 뒤. 더 이른 시각 사용 |
+    | 아무 출력도 없음(몇 분 뒤 `unrecoverable`) | 백업이 아니라 S3 접속 문제. `dr-check-s3` 정책과 S3 파드 확인 |
+
+- DB가 죽었고 최신 백업도 복원되지 않으면 **`narwhal-db`를 지우지 마세요.** NFS의 pgdata가 마지막 사본입니다.
+  Step 5의 복사만 하고, 시나리오 4의 방법으로 더 이른 시각을 확인용 클러스터에서 시도합니다.
+
+확인이 끝나면(실패했을 때도) 확인용 클러스터와 임시 정책만 지웁니다. **이름의 `-check`를 확인하세요.**
+
+```bash
+kubectl delete cluster narwhal-db-check -n database
+kubectl delete networkpolicy dr-check-s3 -n storage
+echo "RESTORE_OK=$RESTORE_OK"
+```
+
+#### Step 5: DB를 멈추고 pgdata 복사
+
+`nfs-csi`는 `reclaimPolicy: Retain`이고 경로가 `<namespace>/<pvc>`이므로, PVC를 지워도 파일은 NFS 서버
+(master-1)의 `/srv/nfs/k8s/database/narwhal-db-<n>/pgdata`에 남습니다. 새 클러스터는 같은 디렉터리를 쓰며
+CNPG 1.31.0은 남은 pgdata를 `pg_controldata`가 읽으면 `pgdata_<시각>`으로 바꾸고, **읽지 못하면
+삭제합니다**(`pg_control` 손상 등). 그때는 아래 사본이 유일한 파일 사본이므로 반드시 만듭니다.
+
+> 이 사본은 DB, S3 아카이브와 **같은 디스크**에 있습니다. 디스크 고장은 막지 못합니다.
+
+```bash
+COPY_OK=no
+kubectl annotate cluster narwhal-db -n database cnpg.io/hibernation=on --overwrite
+for i in {1..30}; do [ -z "$(instances)" ] && break; sleep 10; done
+echo "남은 파드: $(instances)"   # 비어 있어야 합니다
+```
+
+DB가 비정상(`CrashLoopBackOff` 등)이면 hibernation이 파드를 멈추지 못합니다. **파드가 남았을 때만** Operator를 잠시
+멈추고 파드를 지웁니다(PVC는 그대로).
+
+```bash
+kubectl scale deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg --replicas=0
+kubectl wait --for=delete pod -n platform-system -l app.kubernetes.io/name=cloudnative-pg --timeout=120s
+kubectl delete pod -n database -l cnpg.io/cluster=narwhal-db,cnpg.io/podRole=instance
+```
+
+멈춘 상태에서 복사하고 Operator를 다시 켭니다(멈추지 않았다면 변화 없음).
+
+```bash
+COPY=/srv/nfs/k8s/dr-$(date -u +%Y%m%d%H%M%S)
+if ! LEFT=$(instances) || [ -n "$LEFT" ]; then
+  echo "중단: DB 파드가 남았거나 조회하지 못했습니다: $LEFT"
+elif ! space_ok 0; then
+  echo "중단: NFS 여유 공간이 부족하거나 확인하지 못했습니다(위 출력). 복사하지 않았습니다."
+elif sudo COPY="$COPY" bash -c 'mkdir "$COPY" &&
+    cd /srv/nfs/k8s/database && cp -a --reflink=auto --parents narwhal-db-[0-9]*/pgdata "$COPY"/ && touch "$COPY"/COMPLETE'; then
+  COPY_OK=yes; echo "계속: 사본 $COPY"
+else
+  echo "중단: 복사하지 못했습니다."
+  sudo test -d "$COPY" && echo "COMPLETE 파일이 없는 부분 사본입니다. 지우기: sudo rm -r $COPY"
+fi
+kubectl scale deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg --replicas=1
+kubectl rollout status deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg --timeout=120s
+```
+
+DB가 손상된 경우에는 Operator를 켜면 파드가 다시 생겨 재시작을 반복합니다. 그대로 두고 Step 6으로 갑니다(Step 6은
+`Ready`인 파드가 있을 때만 멈춥니다). Operator를 0으로 둔 채 지우지 마세요. webhook이 없어 다시 만들 수 없습니다.
+
+#### 중단하고 되돌리기 (Step 6 삭제 전에만)
+
+Step 2~5 어디서든, 새 셸에서도, 여러 번 실행해도 됩니다. Operator가 0이면 webhook 때문에 변경이 거부되므로 먼저
+켭니다.
+
+```bash
+APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no
+kubectl scale deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg --replicas=1
+kubectl rollout status deployment -n platform-system -l app.kubernetes.io/name=cloudnative-pg --timeout=180s
+READY=no
+if FOUND=$(kubectl get cluster narwhal-db -n database --ignore-not-found -o name) && [ -z "$FOUND" ]; then
+  echo "narwhal-db가 없습니다. hibernation 해제와 대기를 건너뜁니다."
+else
+  for i in {1..12}; do
+    kubectl annotate cluster narwhal-db -n database cnpg.io/hibernation=off --overwrite && break
+    sleep 10
+  done
+  for i in {1..60}; do
+    WANT=$(kubectl get cluster narwhal-db -n database -o jsonpath='{.spec.instances}')
+    HAVE=$(kubectl get pods -n database -l cnpg.io/cluster=narwhal-db,cnpg.io/podRole=instance \
+      -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | grep -c True)
+    echo "Ready 파드 $HAVE/$WANT (최대 10분 대기)"
+    if [ -n "$WANT" ] && [ "$HAVE" = "$WANT" ]; then READY=yes; break; fi
+    sleep 10
+  done
+fi
+kubectl delete cluster narwhal-db-check -n database --ignore-not-found
+kubectl delete networkpolicy dr-check-s3 -n storage --ignore-not-found
+kubectl patch scheduledbackups.postgresql.cnpg.io/narwhal-db-backup -n database --type merge -p '{"spec":{"suspend":false}}'
+RECOVERY=$(kubectl get cluster narwhal-db -n database -o jsonpath='{.spec.bootstrap.recovery.source}')
+if [ "$READY" = yes ] && [ -z "$RECOVERY" ]; then
+  echo "계속: Step 10을 실행합니다."
+else
+  echo "중단: DB가 Ready가 아니거나 Step 6 이후입니다. 앱을 시작하지 마세요(READY=$READY)."
+fi
+```
+
+#### Step 6: 삭제 후 복구 생성 (되돌릴 수 없음)
+
+> **여기가 되돌릴 수 없는 지점입니다.** 이 블록 뒤에는 `OLD` 아카이브와 Step 5의 사본만 남습니다.
+
+```bash
+echo "APPS_OK=$APPS_OK WAL_OK=$WAL_OK RESTORE_OK=$RESTORE_OK COPY_OK=$COPY_OK OLD=$OLD NEW=$NEW"
+APPS='' PODS=''
+if [ "$APPS_OK $WAL_OK $RESTORE_OK $COPY_OK" != "yes yes yes yes" ]; then
+  echo "중단: 통과하지 못한 관문이 있어 아무것도 지우지 않았습니다."
+elif ! APPS=$(app_pods) || ! PODS=$(ready_pods) || [ -n "$APPS$PODS" ]; then
+  echo "중단: 앱 파드나 Ready인 DB 파드가 있거나 조회하지 못했습니다. 지우지 않았습니다. $APPS $PODS"
+elif [ ! -s "$WORK/restore.yaml" ]; then
+  echo "중단: $WORK/restore.yaml이 비어 있습니다. 지우지 않았습니다."
+elif ! can_create "$WORK/restore.yaml"; then
+  echo "중단: 지금은 다시 만들 수 없습니다(CNPG Operator와 webhook 확인). 지우지 않았습니다."
+else
+  mkdir -p "$APPROVED" && rm -f "$APPROVED/VERIFIED" && cp "$WORK/restore.yaml" "$APPROVED/restore.yaml" &&
+    printf '%s\n' "$RESTORED" > "$APPROVED/restored.txt" &&
+    kubectl delete cluster narwhal-db -n database --ignore-not-found &&
+    kubectl wait --for=delete pvc -l cnpg.io/cluster=narwhal-db -n database --timeout=300s &&
+    kubectl create -f "$APPROVED/restore.yaml"   # apply가 아니라 create
+  WAL_OK=no RESTORE_OK=no COPY_OK=no
+  kubectl wait --for=condition=Ready cluster/narwhal-db -n database --timeout=1200s
+fi
+```
+
+`kubectl apply`로 만들면 다음에 저장소 매니페스트를 apply할 때 `serverName`이 지워져 이전 아카이브를 가리킵니다.
+
+**생성이나 복구가 실패하면** `OLD`와 사본은 그대로입니다. `narwhal-db`가 없거나 `unrecoverable`일 때만 아래로 다시
+만듭니다. 다른 phase(`Setting up primary` 등)는 복구 중이니 기다립니다. `unrecoverable`은 복원 컨테이너가 처음
+실패하면 바로 붙고 kubelet은 계속 재시도하므로, 원인(S3 등)을 먼저 고친 뒤 실행하세요.
+
+`unrecoverable`은 **복구를 마친 DB에도 붙습니다**(살아 있는 인스턴스가 잠시 없거나 두 번째 복제본의 job이 실패한
+경우). 그래서 `Ready`인 DB 파드가 있거나 Step 7이 확인을 기록했으면 이 블록은 지우지 않습니다. **이번 절차의
+Step 6을 실행한 뒤에만** 쓰세요.
+
+```bash
+APPS='' PODS='' CUR=''
+if [ -e "$APPROVED/VERIFIED" ]; then
+  echo "중단(확인 완료): Step 7에서 확인한 DB입니다. 다시 만들지 말고 Step 8로 갑니다. 새 장애면 Step 1부터."
+elif [ ! -s "$APPROVED/restore.yaml" ]; then
+  echo "중단(승인 파일 없음): Step 1 블록을 실행했는지 봅니다. 이번 복구의 폴더가 ~/narwhal-dr-approved.<시각>으로 옮겨졌으면 되돌립니다. 다른 복구의 것은 쓰지 마세요."
+elif ! APPS=$(app_pods); then
+  echo "중단(조회 실패): 앱 파드를 읽지 못했습니다. API를 확인하고 다시 실행합니다."
+elif [ -n "$APPS" ]; then
+  echo "중단(앱 실행 중): Step 2를 실행한 뒤 다시 합니다. $APPS"
+elif ! PODS=$(ready_pods); then
+  echo "중단(조회 실패): DB 파드를 읽지 못했습니다. API를 확인하고 다시 실행합니다."
+elif [ -n "$PODS" ]; then
+  echo "중단(Ready인 DB 파드): DB가 살아 있습니다. 지우지 말고 Step 7로 확인합니다. $PODS"
+elif ! CUR=$(kubectl get cluster narwhal-db -n database --ignore-not-found \
+       -o jsonpath='{.spec.bootstrap.recovery.source}|{.status.phase}'); then
+  echo "중단(조회 실패): Cluster를 읽지 못했습니다. API를 확인하고 다시 실행합니다."
+elif [[ -n "$CUR" && "$CUR" != "old-archive|"* ]]; then
+  echo "중단(복구본 아님): Step 8 뒤이거나 원래 DB입니다. 새 장애면 Step 1부터. CUR=$CUR"
+elif [[ -n "$CUR" && "$CUR" != *unrecoverable* ]]; then
+  echo "중단(복구 진행 중): 기다립니다. healthy면 Step 7로 갑니다. CUR=$CUR"
+elif ! can_create "$APPROVED/restore.yaml"; then
+  echo "중단(webhook 거부): 지금은 만들 수 없습니다. 위 오류와 CNPG Operator를 확인하고 다시 실행합니다."
+else
+  export NEW=narwhal-db-$(date -u +%Y%m%d%H%M%S)
+  kubectl delete cluster narwhal-db -n database --ignore-not-found &&
+    kubectl wait --for=delete pvc -l cnpg.io/cluster=narwhal-db -n database --timeout=300s &&
+    yq -i '.spec.backup.barmanObjectStore.serverName = strenv(NEW)' "$APPROVED/restore.yaml" &&
+    kubectl create -f "$APPROVED/restore.yaml"
+  kubectl wait --for=condition=Ready cluster/narwhal-db -n database --timeout=1200s
+fi
+```
+
+**수동(복원이 정말 멈췄을 때만):** phase가 `unrecoverable`이 되지 않는데 파드 로그(Step 4의 로그 명령에서
+`CHECK=narwhal-db-1`)가 더 진행되지 않으면, 아래로 복구 중인 Cluster를 지운 뒤 위 블록을 실행합니다. 여기서도
+`Ready`인 DB 파드나 Step 7의 확인 기록이 있으면 지우지 않습니다.
+
+```bash
+PODS=''
+STUCK=$(kubectl get cluster narwhal-db -n database -o jsonpath='{.spec.bootstrap.recovery.source}|{.status.phase}')
+echo "$STUCK"
+if [ -e "$APPROVED/VERIFIED" ] || ! PODS=$(ready_pods) || [ -n "$PODS" ]; then
+  echo "중단: 확인을 마쳤거나 Ready인 DB 파드가 있거나 조회하지 못했습니다. 지우지 않았습니다. $PODS"
+elif [[ "$STUCK" == "old-archive|"* && "$STUCK" != *healthy* ]]; then
+  kubectl delete cluster narwhal-db -n database
+else
+  echo "중단: 복구 중인 Cluster가 아닙니다. 지우지 않았습니다."
+fi
+```
+
+#### Step 7: 데이터 확인
+
+새 셸이면 Step 1 블록을 먼저 실행합니다. Step 6이 저장한 복원본과 같으면 `VERIFIED`를 남기고, 그 뒤로 재시도
+블록은 이 DB를 지우지 않습니다. 이 기록은 다음 Step 6이 지우고, Step 10은 폴더째 옮깁니다.
+
+```bash
+NOW=$(newest "$(primary)")
+echo "== 복원본"; cat "$APPROVED/restored.txt"; echo "== 복구한 DB"; echo "$NOW"
+if awk 'NF > 1 {n++} END {exit !n}' <<< "$NOW" && [ "$NOW" = "$(cat "$APPROVED/restored.txt")" ]; then
+  touch "$APPROVED/VERIFIED" && echo "계속: 두 출력이 같습니다. Step 8로 갑니다."
+else
+  echo "중단: 다르거나 읽지 못했습니다. 앱을 시작하지 말고 원인을 찾습니다. 데이터가 틀리면 Step 1부터 다시 합니다."
+fi
+```
+
+#### Step 8: `bootstrap`을 저장소 값으로 되돌리기 (필수)
+
+`recovery`가 남아 있으면 `07-cnpg.sh`와 `14-gitops-bootstrap.sh`의 apply가
+`Only one bootstrap method can be specified at a time`으로 거부됩니다. `bootstrap`은 생성할 때만 쓰입니다.
+
+```bash
+INITDB=$(yq -o=json -I=0 'select(.kind == "Cluster") | .spec.bootstrap.initdb' "$SRC")
+kubectl patch cluster narwhal-db -n database --type merge \
+  -p "{\"spec\":{\"bootstrap\":{\"recovery\":null,\"initdb\":${INITDB}},\"externalClusters\":null}}"
+
+sudo bash /home/vagrant/scripts/cluster/07-cnpg.sh
+kubectl get cluster narwhal-db -n database \
+  -o jsonpath='{.spec.backup.barmanObjectStore.serverName}{"\n"}'   # NEW 값이 그대로여야 합니다
+```
+
+`07-cnpg.sh`는 harbor/gitea/keycloak 비밀번호를 `database/narwhal-db-credentials`의 현재 값으로 다시
+설정합니다. Harbor(`devtools/harbor-db-credentials`), Gitea, Keycloak은 별도 사본을 쓰므로 값이 다르면
+로그인하지 못합니다. 이 Secret을 새 값으로 바꾸지 말고, 다르면
+[교체 런북](../runbooks/database-password-rotation.md)을 따릅니다.
+
+#### Step 9: 새 베이스 백업과 아카이빙 확인
+
+```bash
+BK=manual-$(date -u +%Y%m%d%H%M%S)
+cat <<EOF | kubectl create -f -
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: $BK
+  namespace: database
+spec:
+  target: primary   # standby에서 만들면 이미 빠진 이전 WAL부터 필요할 수 있습니다
+  cluster:
+    name: narwhal-db
+EOF
+kubectl wait --for=jsonpath='{.status.phase}'=completed "backups.postgresql.cnpg.io/$BK" -n database --timeout=1200s
+```
+
+이어서 **Step 3을 한 번 더 실행해 `WAL_OK=yes`를 확인합니다.** `ContinuousArchiving=True`만으로는 부족합니다.
+
+> 새 `serverName`은 라이브 객체에만 있습니다. 다시 복구할 때도 Step 1부터 시작하고, 이전 `OLD` 값을
+> 재사용하지 마세요.
+
+#### Step 10: 앱 시작과 뒷정리
+
+```bash
+APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no   # 앱이 다시 쓰므로 이전 확인은 무효입니다
+kubectl patch scheduledbackups.postgresql.cnpg.io/narwhal-db-backup -n database --type merge -p '{"spec":{"suspend":false}}'
+kubectl scale statefulset keycloak -n iam --replicas=1
+kubectl scale deployment keycloak-operator -n iam --replicas=1
+kubectl scale deployment harbor-core harbor-jobservice gitea -n devtools --replicas=1
+kubectl scale statefulset argocd-application-controller -n devtools --replicas=1
+kubectl rollout status deployment/gitea -n devtools --timeout=600s
+kubectl rollout status deployment/harbor-core -n devtools --timeout=600s
+kubectl rollout status statefulset/keycloak -n iam --timeout=600s
+[ -d ~/narwhal-dr-approved ] && mv ~/narwhal-dr-approved ~/narwhal-dr-approved.$(date -u +%Y%m%d%H%M%S)   # 다음 복구가 쓰지 않게
+type newest > /dev/null 2>&1 && newest "$(primary)"   # Step 1을 실행한 셸에서만 출력. 로그인, push 뒤 다시 실행하면 새로워집니다
+```
+
+사본과 이전 데이터는 NFS 공간을 계속 차지합니다. 며칠 정상 운영한 뒤, 새 아카이브에서 Step 1, 3, 4로 복원을
+확인하고 나서 운영자가 직접 지웁니다.
+
+```bash
+sudo bash -c 'cd /srv/nfs/k8s && du -sh dr-* database/narwhal-db-*/pgdata_* database/narwhal-db-check-*; df -h .'
+kubectl get pv | grep Released
+```
+
+#### 검증 범위
+
+요약과 확인하지 않은 것은 [부록: narwhal-db 복구 검증 기록](#부록-narwhal-db-복구-검증-기록)에 있습니다.
+Vagrant 클러스터에서는 확인하지 않았습니다.
 
 ### 시나리오 4: CNPG Backup에서 PITR 복원
 
-```bash
-# 사용 가능한 백업 목록
-kubectl get backup -n database
+앱, Service, Pooler는 모두 `narwhal-db`를 쓰므로 결과도 **같은 이름**이어야 합니다. 절차는 시나리오 3과 같고
+Step 1 뒤에 목표 시각만 지정합니다. 확인용 복원(Step 4)은 여기서도 필수입니다.
 
-# 특정 시점으로 복원 (Point-in-Time Recovery)
-cat <<EOF | kubectl apply -f -
-apiVersion: postgresql.cnpg.io/v1
-kind: Cluster
-metadata:
-  name: narwhal-db-restored
-  namespace: database
-spec:
-  instances: 2
-  bootstrap:
-    recovery:
-      source: narwhal-db
-      recoveryTarget:
-        targetTime: "2026-02-26 02:00:00"
-  externalClusters:
-    - name: narwhal-db
-      barmanObjectStore:
-        serverName: narwhal-db
-        s3Credentials:
-          accessKeyId:
-            name: cnpg-s3-credentials
-            key: ACCESS_KEY_ID
-          secretAccessKey:
-            name: cnpg-s3-credentials
-            key: ACCESS_SECRET_KEY
-        endpointURL: http://seaweedfs-s3.storage.svc.cluster.local:8333
-        destinationPath: s3://cnpg-backup/narwhal-db
-EOF
+```bash
+# Step 1을 실행한 뒤에 입력합니다. 시간대를 꼭 붙이세요. 한국 시각 11:00 = 02:00 UTC
+export TARGET='2026-02-26 11:00:00+09'
+kubectl get backups.postgresql.cnpg.io -n database --sort-by=.status.stoppedAt \
+  -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,SERVER:.status.serverName,STOPPED(UTC):.status.stoppedAt'
 ```
+
+- **지정할 수 있는 범위**: `SERVER`가 `OLD`인 `completed` Backup 중 하나의 `STOPPED` 뒤부터, 마지막으로
+  아카이브된 트랜잭션까지입니다. 앞이면 Step 4가 `no target backup found`로, 뒤면
+  `recovery ended before configured recovery target was reached`로 실패합니다(운영 DB는 그대로).
+- 이어서 Step 2부터 10까지 실행합니다. Step 4에서 다른 시각을 시도하려면 확인용 클러스터를 지우고 `TARGET`을
+  바꿔 Step 4를 다시 실행합니다.
+- 목표 시각 뒤의 DB 데이터는 새 클러스터에 없습니다(`OLD` 아카이브와 Step 5의 사본에는 남음).
+- Keycloak 사용자, 세션, client secret과 DB 역할 비밀번호도 그 시각으로 돌아갑니다. 그 뒤에 만든 사용자는
+  없어지고 지운 사용자는 되살아나며, 그 뒤에 바꾼 client secret은 앱의 값과 다시 맞춰야 합니다.
+- **DB만 과거로 돌아갑니다.** Gitea 저장소(`devtools`의 PVC)와 Harbor blob은 현재 상태 그대로라 DB보다
+  새롭습니다. 목표 시각 뒤에 만든 저장소와 이미지는 파일만 있고 DB 기록이 없으며, 그 뒤에 지운 것은 DB
+  기록만 있을 수 있습니다. 필요하면 다시 push하고, 정합성을 확인하기 전에는 Harbor GC를 실행하지 마세요.
+
+### 이전 아카이브 정리 (#1130)
+
+별도 런북: [CNPG 이전 아카이브 정리](../runbooks/cnpg-archive-cleanup.md).
 
 ### PgBouncer 재시작
 
@@ -584,7 +1135,7 @@ EOF
 
 ```bash
 kubectl rollout restart deployment \
-  -n database -l cnpg.io/poolerName=narwhal-db-rw
+  -n database -l cnpg.io/poolerName=narwhal-db-pooler-rw
 
 kubectl wait --for=condition=Available deployment/narwhal-db-pooler-rw \
   -n database --timeout=60s
@@ -637,6 +1188,10 @@ Velero는 SeaweedFS S3(`http://seaweedfs-s3.storage.svc.cluster.local:8333`)에 
 > PVC의 기본 fs-backup과 위 볼륨 제외 어노테이션은 유지됩니다.
 
 ### 백업 목록 확인
+
+> **경고 (#1130):** Velero 백업에는 DB 데이터(`pgdata`)가 없습니다. `database` 네임스페이스의 `Cluster`
+> 객체가 복원되면 빈 DB가 만들어질 수 있으므로, DB는 5절 시나리오 3으로 복구하세요(Velero 복원과의
+> 조합은 시험하지 않음).
 
 ```bash
 # 현재 사용 가능한 백업 목록
@@ -1360,7 +1915,7 @@ kubectl -n storage get podvolumebackups.velero.io -l "velero.io/backup-name=${LA
 
 | 데이터 | 복구 가능 여부 | 필요한 외부 사본 |
 |--------|---------------|------------------|
-| PostgreSQL (CNPG) | Barman 백업(`s3://cnpg-backup/narwhal-db`)이 클러스터 내 SeaweedFS에 있어 클러스터와 함께 사라짐 | S3 버킷(`cnpg-backup`, `velero`) 데이터를 외부로 복사한 경우에만 복구 가능 |
+| PostgreSQL (CNPG) | Barman 백업(`s3://cnpg-backup/narwhal-db`)이 클러스터 내 SeaweedFS에 있어 클러스터와 함께 사라짐 | S3 버킷(`cnpg-backup`, `velero`) 데이터를 외부로 복사한 경우에만 복구 가능. 새 설치가 만든 `narwhal-db`는 빈 DB이며 5절 시나리오 3으로 복구(#1130) |
 | Kubernetes 리소스 (Velero) | Velero 백업(버킷 `velero`)도 같은 SeaweedFS에 있음 | 위와 같이 외부 복사본 |
 | OpenBao | Velero로는 복구 불가(`data` 제외). 암호화 스냅샷 백업을 **활성화했고 스냅샷 파일을 클러스터 밖으로 복사한 경우에만** 복구 가능(기본 비활성, 복구 미검증) | 스냅샷 `.snap.cms` 파일, 운영자 개인키, 원본 unseal 키·root 토큰(`openbao-init`) |
 | Gitea `data` | 백업 없음. GitOps 소스는 로컬 저장소에서 `scripts/gitops/push-to-gitea.sh`로 재푸시 | 로컬 GitOps 저장소 |
@@ -1404,10 +1959,23 @@ vagrant provision master-1 --provision-with phase2-platform
 
 #### Step 3: Velero 복원
 
-(Velero 제외 볼륨은 이 단계로 복원되지 않습니다. PostgreSQL은 외부로 복사해 둔 Barman 데이터를 새
-SeaweedFS에 되돌린 뒤 5절 시나리오 4로 복구하고, OpenBao는 12절의 스냅샷 경로를 따릅니다.)
+(Velero 제외 볼륨은 이 단계로 복원되지 않습니다. PostgreSQL은 아래 "외부 사본에서 DB 복구"를, OpenBao는
+12절의 스냅샷 경로를 따릅니다.)
 
 [6번 항목: Velero 전체 클러스터 복원](#6-velero-전체-클러스터-복원) 절차를 따르세요.
+
+**외부 사본에서 DB 복구 (#1130):** 새로 설치한 `narwhal-db`(빈 DB)는 이미 `cnpg-backup/narwhal-db/narwhal-db/`에
+WAL을 쓰고 있습니다. 외부 사본을 **그 위치에 덮어쓰지 마세요.** 파일 이름이 같은 두 클러스터의 WAL이 섞입니다.
+
+1. 외부 사본의 `<이전 serverName>/{base,wals}`를 쓰지 않는 이름의 prefix(예:
+   `cnpg-backup/narwhal-db/imported-20260226/`)로 복사합니다.
+2. 5절 시나리오 3의 Step 1을 실행하고, 결과와 관계없이 이름을 직접 지정합니다.
+   `export OLD=imported-20260226 NEW=narwhal-db-$(date -u +%Y%m%d%H%M%S)`
+3. Step 2부터 10까지 진행합니다. 표식이 없으므로 Step 4에서는 앱별 최신 시각을 외부 사본을 만든 시각과 직접
+   비교합니다.
+
+시험한 것은 prefix를 복사한 아카이브로 확인용 클러스터가 복원되는 데까지입니다. 재구축한 클러스터에서 앱까지
+복구하는 것은 **시험하지 않았으며**, Harbor처럼 암호화 키가 Secret에 있는 앱은 이전 키도 필요할 수 있습니다.
 
 #### Step 4: Phase 2 스크립트 재실행 (필요 시)
 
@@ -1535,3 +2103,33 @@ vagrant ssh master-1 -c "sudo journalctl -u kubelet -n 100 --no-pager"
 - [database.md](../common/database.md) - 데이터베이스 관리
 - [dns-access.md](dns-access.md) - 서비스 URL, SSO 로그인, 기본 자격 증명
 - [dns-access.md](dns-access.md) - DNS 및 접근 방법
+
+---
+
+## 부록: narwhal-db 복구 검증 기록
+
+2026-12-23, 일회용 VM을 master-1로 삼아 이 문서에서 추출한 명령을 실행했습니다: kind(Kubernetes 1.37.0, 워커 2),
+Cilium 1.20.5, NFS(XFS)와 `nfs-csi`(`Retain`), CNPG 1.31.0, PostgreSQL 18.7, SeaweedFS 4.58 단일 파드, 저장소의
+`07-cnpg.sh`와 storage/database NetworkPolicy, 실제 Gitea 28.4.0과 Keycloak 26.8.3. Harbor, Argo CD controller,
+Keycloak Operator는 이름이 같은 대역입니다.
+
+| 시험 | 관찰한 결과 |
+|------|-------------|
+| 정상 DB에서 Step 1~10(Step 9 뒤의 Step 3 포함) | Step 4가 자동으로 `RESTORE_OK=yes`, Step 7의 두 출력이 같음. `07-cnpg.sh` 재실행 뒤에도 예약 백업은 꺼진 채였고 Step 10이 다시 켬 |
+| 두 인스턴스의 `pg_control`을 0바이트로 손상, Step 1~7 | Step 3 중단(`WAL_OK` 직접 입력), Step 4는 직접 판단. hibernation은 `WaitingForHealthy`로 보류. Step 5 뒤 Operator를 켜자 파드가 다시 생겨 `CrashLoopBackOff`였고 Step 6은 진행. CNPG는 `pg_controldata` 실패를 기록하고 **이전 pgdata를 삭제**. 마지막으로 아카이브된 행까지 복구 |
+| Step 5 뒤 중단 블록(새 셸) | 정상 DB: `Ready` 2/2, "Step 10"(두 번 실행해 같음). 손상 DB: 약 11분 뒤 `중단`, Operator 1개, 예약 백업 켜짐 |
+| 복구 중에 재시도 블록 | `Waiting for the instances to become active`에서 세 번 거부, Cluster의 UID 그대로 |
+| 복구가 실패한 뒤 재시도 블록(S3 NetworkPolicy 제거) | 약 3분 뒤 `unrecoverable`. 정책을 되돌리고 실행하니 다시 만들어 `healthy`, 그 뒤 Step 7~10 정상 |
+
+앞선 시험(그때의 명령): 연속 복구 두 번, 시작 전 S3 차단(Step 3에서 중단), `completed`인데 WAL이 없는
+Backup(Step 4에서 중단, 한 경우는 `healthy`였지만 12분 이전 데이터), PITR(+09)과 범위 밖 시각, `Cluster`가 이미 삭제된
+경우의 복구와 pgdata 사본을 단독 모드로 열기.
+
+**확인하지 않은 것:** Vagrant 클러스터 자체와 ambient mesh(15008), 실제 Harbor, Argo CD, Keycloak Operator,
+SeaweedFS chart 배포, `single` 토폴로지의 복구, 대용량 데이터의 소요 시간, `14-gitops-bootstrap.sh`, 최종 명령으로의
+PITR, 수동 멈춘-복구 블록, 디스크 부족과 빈 값의 직접 판단(stub으로만), pgdata 사본으로 클러스터를 다시 만드는 절차,
+7일 retention이 이전 아카이브에 미치는 영향.
+
+**시험 뒤에 추가해 stub으로만 실행한 것(#1146):** 재시도와 수동 블록의 `Ready` 파드·`VERIFIED` 거부, 거부 원인
+출력, Step 2가 승인 폴더를 남기는 조건, Step 6의 `VERIFIED` 삭제, Step 7의 기록, 아카이브 정리의 다른 Cluster
+확인. 위 표의 결과는 이 관문들이 없던 명령의 것입니다.

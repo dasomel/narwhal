@@ -147,7 +147,10 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 
 - kubectl의 WebSocket `exec`/`attach`/`port-forward`는 `GET`(verb `get`), SPDY는 `POST`(verb `create`)다. 그래서 2번 규칙은 verb를 제한하지 않고 4번보다 앞에 있어야 한다.
 - 세션 하나는 `ResponseStarted`(업그레이드 시점)와 `ResponseComplete`(종료 시점) 두 줄을 남긴다. 진행 중인 세션은 첫 줄로 보인다.
-- **`requestURI`에 명령 인자(`command=`)가 그대로 기록된다.** Metadata 수준에서 이를 지우는 정책 옵션은 없다. 비밀번호와 토큰을 `exec` 인자로 넘기지 말 것(stdin 또는 mode 600 파일). 남아 있는 사례는 #1142에 있고, `apisix-admin-api.md`·`apisix-etcd-recovery.md`·`docs/kakao/service-domains.md`의 `exec ... curl -H "X-API-KEY: ..."` 명령은 실행하면 키가 기록된다. stdin/stdout 내용은 기록되지 않는다.
+- **`requestURI`에는 명령 인자(`command=`)와 proxy 요청의 query string이 그대로 기록되며 개인정보가 들어 있을 수 있다.** 비밀번호와 토큰을 인자로 넘기지 말 것(stdin 또는 mode 600 파일). Grafana 사용자는 누구나 읽을 수 있는 것으로 보이며(#1152, 로그인으로 확인하지 않음) portal은 `cluster-admin`으로 제한한다. 보존은 Loki 90일, 노드에서는 30일·백업 10개·파일당 100MB이다.
+- 남아 있는 인자 전달 사례는 #1142에 있다. APISIX runbook 명령은 admin key를 stdin으로 넘긴다(#1149). 이전 명령을 실행했다면 `scripts/cluster/rotate-apisix-admin-key.sh`로 키를 교체한다. stdin/stdout 내용은 기록되지 않는다.
+- 늘어나는 양(계산값, 측정 아님): Kubernetes Dashboard API가 30초마다 `services/proxy`로 metrics-scraper를 확인해 클러스터 전체 하루 약 5,760줄, portal의 kubelet 설정 조회(`nodes/proxy`, 캐시 60초)가 노드당 하루 최대 2,880줄을 더한다. proxy 요청 하나는 두 줄이다.
+- kubelet의 10250 포트를 직접 호출하면 apiserver를 거치지 않아 기록되지 않는다.
 - kubelet의 `exec` probe는 apiserver를 거치지 않아 기록되지 않는다.
 - portal 감사 파서는 2048자를 넘는 `requestURI`가 있는 줄을 거부(`rejected`)한다. 긴 명령은 portal 목록에 안 보이므로 Loki에서 확인한다.
 
@@ -163,9 +166,15 @@ scp "$NEW" <user>@<노드IP>:audit-policy.new
 ssh <user>@<노드IP>
 ```
 
+`diff`가 비어 있어도 정책이 적용 중이라는 뜻은 아니다. `02-init-cluster.sh`는 "already initialized" 종료보다 먼저 정책 파일을 쓰기 때문에 파일만 새것일 수 있다. apiserver 시작 시각(`kubectl -n kube-system get pod kube-apiserver-<노드> -o jsonpath='{.status.containerStatuses[0].state.running.startedAt}'`)이 파일 시각(`date -u -r <정책 파일>`)보다 뒤인지 보거나 3)의 marker 확인을 한다.
+
 ```bash
-# 노드에서. 1) 사전 확인과 백업. 어느 하나라도 실패하면 중단한다.
+# 노드에서 root 셸을 연다. 이 블록만 따로 실행한다.
 sudo -i
+```
+
+```bash
+# 1) 사전 확인과 백업
 umask 077
 NODE=<k8s 노드명>; IP=<노드IP>; NEW=/home/<user>/audit-policy.new
 M=/etc/kubernetes/manifests/kube-apiserver.yaml
@@ -173,37 +182,60 @@ P=/etc/kubernetes/audit/audit-policy.yaml
 K="kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443"
 B=/var/lib/narwhal/audit-policy/$(date -u +%Y%m%dT%H%M%SZ)
 T=/etc/kubernetes/.narwhal-tmp   # manifests 밖, 같은 파일시스템
-yq -e '.kind == "Policy"' "$NEW" && grep -F -- "--audit-policy-file=$P" "$M" && $K get --raw /readyz
+OK=; H=
+yq -e '.kind == "Policy"' "$NEW" && grep -qF -- "--audit-policy-file=$P" "$M" && $K get --raw /readyz && OK=1
 diff "$P" "$NEW"                 # 2번 규칙 추가 외의 차이가 있으면 중단
-install -d -m 700 "$B" "$T" && cp -p "$P" "$M" "$B/" && echo "backup: $B"
+install -d -m 700 "$B" "$T" && cp -p "$P" "$M" "$B/" && echo "backup: $B"   # 이 경로를 적어 둔다
+```
 
-# 2) 적용: 정책 교체 후 annotation으로 static Pod 재생성
-cp "$NEW" "$P"
-H=$(sha256sum "$P" | cut -c1-64)
-H="$H" yq '.metadata.annotations."narwhal.io/audit-policy-sha256" = strenv(H)' "$M" > "$T/kube-apiserver.yaml" \
-  && [ -s "$T/kube-apiserver.yaml" ] && mv "$T/kube-apiserver.yaml" "$M"
+```bash
+# 2) 적용: 사전 확인이 통과했고 두 백업이 비어 있지 않을 때만 정책을 바꾸고 static Pod를 다시 만든다
+if [ "$OK" = 1 ] && [ -s "$B/audit-policy.yaml" ] && [ -s "$B/kube-apiserver.yaml" ]; then
+  cp "$NEW" "$P" && H=$(sha256sum "$P" | cut -c1-64) \
+    && H="$H" yq '.metadata.annotations."narwhal.io/audit-policy-sha256" = strenv(H)' "$M" > "$T/kube-apiserver.yaml" \
+    && [ -s "$T/kube-apiserver.yaml" ] && mv "$T/kube-apiserver.yaml" "$M"
+else
+  echo "STOP: preflight or backup failed, nothing changed"
+fi
+```
 
-# 3) 확인: 새 Pod(annotation 일치) + Ready, 그리고 exec 이벤트
+```bash
+# 3) 확인: 새 Pod(annotation 일치) + Ready, 그리고 이번에 만든 exec 이벤트
 for i in $(seq 60); do
-  [ "$($K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.metadata.annotations.narwhal\.io/audit-policy-sha256}' 2>/dev/null)" = "$H" ] \
+  [ -n "$H" ] && [ "$($K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.metadata.annotations.narwhal\.io/audit-policy-sha256}' 2>/dev/null)" = "$H" ] \
     && $K get --raw /readyz >/dev/null 2>&1 && break
   sleep 5
 done
 $K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.metadata.annotations}{"\n"}'
 $K -n kube-system wait --for=condition=Ready "pod/kube-apiserver-$NODE" --timeout=120s
-$K -n kube-system exec "etcd-$NODE" -- etcdctl version
-grep '"subresource":"exec"' /var/log/kubernetes/audit/audit.log | tail -n 2   # verb get, 두 stage
+MARK=narwhal-audit-$(date +%s)-$RANDOM
+$K -n kube-system exec "etcd-$NODE" -- etcdctl version "$MARK"
+sleep 5
+grep -F "command=$MARK" /var/log/kubernetes/audit/audit.log | grep -F '"verb":"get"'   # 두 stage
 rm -f "$NEW"
 ```
 
-annotation이 `$H`이고 Ready이며 `exec` 줄이 보여야 다음 노드로 간다.
+annotation이 `$H`이고 Ready이며 마지막 `grep`에 줄이 보여야 다음 노드로 간다.
 
-**롤백** (API 없이 노드에서 실행. 5분 안에 Ready가 안 되거나 위 확인이 실패하면):
+**롤백** (5분 안에 Ready가 안 되거나 위 확인이 실패하면). API 없이 새 SSH 세션에서도 실행할 수 있다. manifest를 백업 시점으로 되돌리므로 그 뒤에 manifest를 바꾼 내용도 함께 사라진다.
 
 ```bash
-cp -p "$B/audit-policy.yaml" "$P"
-install -m 600 "$B/kube-apiserver.yaml" "$T/kube-apiserver.yaml" && mv "$T/kube-apiserver.yaml" "$M"
-$K get --raw /readyz    # ok가 될 때까지 반복
+sudo -i
+```
+
+```bash
+B=/var/lib/narwhal/audit-policy/<백업 시각>   # 1)에서 출력된 backup 경로를 직접 입력 (ls /var/lib/narwhal/audit-policy/)
+IP=<노드IP>
+M=/etc/kubernetes/manifests/kube-apiserver.yaml
+P=/etc/kubernetes/audit/audit-policy.yaml
+T=/etc/kubernetes/.narwhal-tmp
+if [ -s "$B/audit-policy.yaml" ] && [ -s "$B/kube-apiserver.yaml" ]; then
+  cp -p "$B/audit-policy.yaml" "$P" && install -d -m 700 "$T" \
+    && install -m 600 "$B/kube-apiserver.yaml" "$T/kube-apiserver.yaml" && mv "$T/kube-apiserver.yaml" "$M"
+else
+  echo "STOP: backup not found in $B"
+fi
+kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --raw /readyz   # ok가 될 때까지 반복
 # 계속 안 뜨면: tail /var/log/pods/kube-system_kube-apiserver-*/kube-apiserver/*.log
 ```
 

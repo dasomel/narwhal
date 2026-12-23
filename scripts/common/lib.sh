@@ -120,6 +120,21 @@ kc_exec_pw() {
     sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh "$@"
 }
 
+# curl_config <option> <value>: D-1137-CURL-STDIN (#1137). Print one line of a curl config file for `curl -K -`, so
+# a password or token reaches curl on stdin and never on its argv (host `ps`). Options used here: user (for -u),
+# header (for -H) and data-raw (for -d, without its @file reading). Inside quotes curl reads \\ \" \n \r as the
+# character itself, so those four are escaped and every other byte stays as it is. Builtins only. A retried curl
+# needs its own curl_config pipe on every attempt. Cost: stdin of that curl is taken, and a test stub of curl must drain
+# stdin, or the writer can get SIGPIPE and fail the pipeline under pipefail.
+curl_config() {
+  local v="$2"
+  v=${v//\\/\\\\}
+  v=${v//\"/\\\"}
+  v=${v//$'\n'/\\n}
+  v=${v//$'\r'/\\r}
+  printf '%s = "%s"\n' "$1" "$v"
+}
+
 # secret_manifest [--type T] [--label k=v]... <namespace> <name> [KEY=VALUE]...: D-1006-SECRET-STDIN (#1006).
 # Print a Secret manifest (JSON, which kubectl reads as YAML) on stdout so secret values never reach a
 # kubectl argv (host `ps`), the way `kubectl create secret --from-literal=KEY=VALUE` puts them there.

@@ -253,6 +253,74 @@ s3_identity_spec() {
   esac
 }
 
+# db_login_ok <role> <database> <password>: D-1129-DB-LOGIN (#1129). Password login to narwhal-db over TCP
+# (the -rw Service, so pg_hba asks for SCRAM; the pod's local socket would accept anything). The password goes
+# over `kubectl exec -i` stdin into PGPASSWORD: not on any argv, and SCRAM never sends it to the server, so it
+# cannot reach the server log. An empty password is refused. Retries DB_LOGIN_ATTEMPTS times, 6s apart.
+db_login_ok() {
+  local role="$1" db="$2" pw="$3" primary attempt err why attempts="${DB_LOGIN_ATTEMPTS:-10}"
+  if [ -z "${pw}" ]; then
+    echo "db_login_ok: empty password for role ${role}" >&2
+    return 1
+  fi
+  for attempt in $(seq 1 "${attempts}"); do
+    # Looked up on every attempt, as 07-cnpg.sh does: a switchover moves the label and removes the old pod.
+    primary=$(kubectl get pod -n database -l cnpg.io/cluster=narwhal-db,role=primary \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || primary=""
+    if [ -z "${primary}" ]; then
+      why="no primary pod for narwhal-db"
+    elif err=$(printf '%s\n' "${pw}" | kubectl exec -i -n database "${primary}" -c postgres -- \
+        sh -c 'echo db-login-exec >&2; IFS= read -r PGPASSWORD && export PGPASSWORD && exec psql -w -h narwhal-db-rw.database.svc.cluster.local -U "$1" -d "$2" -c "SELECT 1"' \
+        sh "${role}" "${db}" 2>&1 >/dev/null); then
+      return 0
+    else
+      # The captured stderr is only classified, never printed.
+      case "${err}" in
+        *"password authentication failed"*) why="login rejected" ;;
+        *db-login-exec*) why="psql could not connect (not a password rejection)" ;;
+        *) why="cannot exec in primary pod ${primary}" ;;
+      esac
+    fi
+    echo "  DB login as ${role}: ${why} (attempt ${attempt}/${attempts})" >&2
+    [ "${attempt}" -lt "${attempts}" ] && sleep 6
+  done
+  return 1
+}
+
+# harbor_jobservice_sync: D-1129-JOBSERVICE (#1129). harbor-jobservice fetches the database config from harbor-core
+# when it starts and keeps its own pool, so it needs a restart after core has the new password, and nothing in the
+# pod shows which password it holds. Its pod template is stamped with the resourceVersion of harbor-db-credentials:
+# a changed Secret changes the template (restart), an unchanged one is a no-op patch (no restart), and a run that
+# stopped half way converges. Call it only AFTER harbor-core is verified, or jobservice reads the old value again.
+# Cost: one restart on the first run over an existing or fresh install; running jobs are interrupted. Argo CD does
+# not render the annotation, so it leaves it alone. Escape hatch: kubectl rollout restart deployment/harbor-jobservice.
+harbor_jobservice_sync() {
+  local version
+  version=$(kubectl get secret harbor-db-credentials -n devtools -o jsonpath='{.metadata.resourceVersion}') || return 1
+  [ -n "${version}" ] || return 1
+  kubectl patch deployment harbor-jobservice -n devtools \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"narwhal.io/db-secret-version\":\"${version}\"}}}}}" || return 1
+  kubectl rollout status deployment/harbor-jobservice -n devtools --timeout=600s
+}
+
+# pods_env_is <ns> <selector> <container> <VAR> <value>: D-1129-RUNNING-VALUE (#1129). 0 only when at least one
+# Running, non-terminating pod matches and each of them holds <value> in its environment variable <VAR>. An env
+# var from a Secret is fixed at container start, so this is what tells a restarted app from a stale one, also
+# after a run that stopped between the Secret update and the restart. The value goes over stdin and is compared
+# by the shell builtin. Anything that cannot be read counts as stale.
+pods_env_is() {
+  local ns="$1" selector="$2" container="$3" var="$4" value="$5" pods pod
+  [ -n "${value}" ] || return 1
+  pods=$(kubectl get pod -n "${ns}" -l "${selector}" --field-selector=status.phase=Running \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}') || return 1
+  pods=$(printf '%s\n' "${pods}" | awk 'NF == 1 { print $1 }')
+  [ -n "${pods}" ] || return 1
+  for pod in ${pods}; do
+    printf '%s\n' "${value}" | kubectl exec -i -n "${ns}" "${pod}" -c "${container}" -- \
+      sh -c 'IFS= read -r want && eval "have=\${$1-}" && [ "${have}" = "${want}" ]' sh "${var}" >/dev/null 2>&1 || return 1
+  done
+}
+
 # secret_exists <secret> <ns>: 0 present, 1 absent (kubectl NotFound only). Any other failure
 # aborts the caller (return 2): a present-but-unreadable Secret must never look absent.
 secret_exists() {

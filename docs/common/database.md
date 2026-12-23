@@ -36,7 +36,7 @@ Narwhal 프로젝트는 CloudNative-PG Operator를 사용하여 단일 통합 Po
 | harbor | harbor | Secret `narwhal-db-credentials` 키 `harbor-password` | Harbor 컨테이너 레지스트리 |
 | gitea | gitea | Secret `narwhal-db-credentials` 키 `gitea-password` | Gitea Git 서버 |
 
-사용자와 데이터베이스는 `scripts/cluster/07-cnpg.sh`의 ensure-databases 단계만 만든다(D-CNPG-NO-PLAINTEXT, #1124). `Cluster` 객체에는 비밀번호가 없으며, `gitops/resources/narwhal-db.yaml`만으로 Cluster를 다시 만들었다면 07-cnpg.sh를 실행해야 한다. 이때 이전 클러스터의 WAL이 같은 백업 경로에 남아 있으면 새 클러스터의 WAL 아카이빙이 실패할 수 있다(소스에서 읽은 내용, 미검증, #1130). 이 단계는 비밀번호가 비어 있거나 primary가 없거나 SQL이 재시도 후에도 실패하면 Phase 2를 중단하며, 원인을 고치고 07-cnpg.sh를 다시 실행하면 된다.
+사용자와 데이터베이스는 `scripts/cluster/07-cnpg.sh`의 ensure-databases 단계만 만든다(D-CNPG-NO-PLAINTEXT, #1124). `Cluster` 객체에는 비밀번호가 없으며, `gitops/resources/narwhal-db.yaml`만으로 Cluster를 다시 만들었다면 07-cnpg.sh를 실행해야 한다. 다만 **데이터가 있던 클러스터를 이렇게 다시 만들지 않는다**: 빈 DB가 만들어지고, 이전 WAL이 같은 경로에 남아 있어 아카이빙이 `Expected empty archive`로 실패한다(#1130). 복구는 [재해복구 런북](../vagrant/disaster-recovery.md#시나리오-3-전체-클러스터-장애)을 따른다. 이 단계는 비밀번호가 비어 있거나 primary가 없거나 SQL이 재시도 후에도 실패하면 Phase 2를 중단하며, 원인을 고치고 07-cnpg.sh를 다시 실행하면 된다.
 
 ## 접속 방법
 
@@ -190,25 +190,20 @@ kubectl get cluster narwhal-db -n database -o jsonpath='{.status.currentPrimary}
 ### 백업 관리
 
 ```bash
-# 백업 목록 확인
-kubectl cnpg backup list narwhal-db -n database
-
 # 수동 백업 실행
 kubectl cnpg backup narwhal-db -n database --backup-name manual-backup-$(date +%Y%m%d)
 
-# 백업 상태 확인
-kubectl get backups -n database
+# 백업 목록과 상태 확인 (completed는 복원할 수 있다는 증거가 아님: 재해복구 런북 시나리오 3의 Step 4)
+kubectl get backups.postgresql.cnpg.io -n database
 ```
 
 ### 복구 (Restore)
 
-```bash
-# 특정 시점 복구 (PITR)
-kubectl cnpg recovery narwhal-db -n database --target-time "2026-02-14 12:00:00"
-
-# 특정 백업에서 복구
-kubectl cnpg recovery narwhal-db -n database --backup-name manual-backup-20260214
-```
+`kubectl cnpg`에는 `recovery` 하위 명령이 없다(plugin 1.31.0으로 확인). 복구와 PITR은 새 `Cluster`의
+`bootstrap.recovery`로 하며, 절차는 재해복구 런북의
+[시나리오 3](../vagrant/disaster-recovery.md#시나리오-3-전체-클러스터-장애),
+[시나리오 4](../vagrant/disaster-recovery.md#시나리오-4-cnpg-backup에서-pitr-복원)를 따른다.
+**`narwhal-db`를 지우고 `07-cnpg.sh`를 실행하면 복원이 아니라 빈 DB가 만들어진다.**
 
 ## 모니터링
 
@@ -280,8 +275,8 @@ kubectl exec narwhal-db-1 -n database -- psql -U postgres -c "SELECT pid, now() 
 
 ```bash
 # 1) 백업 CR의 단계와 오류, 예약 백업의 마지막 실행
-kubectl get backup,scheduledbackup -n database
-kubectl describe backup -n database <실패한 backup 이름>
+kubectl get backups.postgresql.cnpg.io,scheduledbackups.postgresql.cnpg.io -n database
+kubectl describe backups.postgresql.cnpg.io -n database <실패한 backup 이름>
 
 # 2) 인스턴스가 보고하는 값 (유닉스 초; last_failed가 last_available보다 크면 실패가 더 최근)
 #    Prometheus 쿼리로 확인한다 (Grafana Explore 또는 Prometheus UI):

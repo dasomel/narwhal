@@ -93,6 +93,7 @@ Terraform 사용법은 문서 디렉토리가 아니라 코드 옆에 있다:
 | 문서 | 내용 |
 |------|------|
 | [nfs-xfs-migration.md](./runbooks/nfs-xfs-migration.md) | Kakao NFS export를 ext4에서 전용 XFS prjquota 볼륨으로 이전 |
+| [cnpg-archive-cleanup.md](./runbooks/cnpg-archive-cleanup.md) | 복구 뒤 남은 `cnpg-backup`의 이전 아카이브 확인과 삭제 |
 | [seaweedfs-s3-auth.md](./runbooks/seaweedfs-s3-auth.md) | SeaweedFS S3 인증을 클라이언트별 랜덤 키로 활성화 |
 | [openbao-snapshot-backup.md](./runbooks/openbao-snapshot-backup.md) | OpenBao raft snapshot 암호화 백업 활성화·점검·키 교체 |
 | [apisix-ingress-2x-migration.md](./runbooks/apisix-ingress-2x-migration.md) | APISIX Ingress Controller 1.8.4 → 2.x 마이그레이션 설계 및 동결 근거 |

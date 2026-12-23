@@ -85,7 +85,7 @@ describe("getK8sAuditEvidence", () => {
   })
 
   it("counts rejected lines and never hides them behind state ok", async () => {
-    mockLoki(lokiBody([JSON.stringify(event("a1")), "not json", JSON.stringify({ ...event("a3"), user: undefined })]))
+    mockLoki(lokiBody([JSON.stringify(event("a1")), "not json", JSON.stringify({ ...event("a3"), stage: undefined })]))
     const r = await getK8sAuditEvidence(60, 100)
     expect(r).toMatchObject({ state: "partial", rejectedCount: 2, reason: "rejected_lines", truncated: false })
     expect(r.records.map((x) => x.auditID)).toEqual(["a1"])
@@ -97,6 +97,15 @@ describe("getK8sAuditEvidence", () => {
     const r = await getK8sAuditEvidence(60, 100)
     expect(r.records.map((x) => x.auditID)).toEqual(["a2"])
     expect(r.rejectedCount).toBe(1)
+  })
+
+  it("keeps an event with a long requestURI in records, marked, with state ok (#1150)", async () => {
+    mockLoki(lokiBody([JSON.stringify(event("long", { requestURI: `/exec?command=${"a".repeat(10_000)}` }))]))
+    const r = await getK8sAuditEvidence(60, 100)
+    expect(r).toMatchObject({ state: "ok", rejectedCount: 0 })
+    expect(r.records.map((x) => x.auditID)).toEqual(["long"])
+    expect(r.records[0].truncatedFields).toEqual(["requestURI"])
+    expect(r.records[0].requestURI).toHaveLength(2048)
   })
 
   it("keeps no requestObject/responseObject content", async () => {

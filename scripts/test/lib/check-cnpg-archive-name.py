@@ -31,8 +31,15 @@ def problems(files: dict[str, str]) -> list[str]:
         clusters = [d for d in yaml.safe_load_all(text) if isinstance(d, dict) and d.get("kind") == "Cluster"]
         if len(clusters) != 1:
             found.append(f"{path}: expected exactly one Cluster")
-        elif "serverName" in clusters[0]["spec"]["backup"]["barmanObjectStore"]:
-            found.append(f"{path}: the Cluster sets backup.barmanObjectStore.serverName")
+            continue
+        store = ((clusters[0].get("spec") or {}).get("backup") or {}).get("barmanObjectStore")
+        if not store:
+            found.append(f"{path}: the Cluster has no spec.backup.barmanObjectStore, so it has no WAL archive or backups; "
+                         "if backups moved to a plugin, change this check and disaster-recovery.md scenario 3 together")
+        elif "serverName" in store:
+            found.append(f"{path}: the Cluster sets backup.barmanObjectStore.serverName; the next 07 or 14 run would point "
+                         "a recovered cluster back at the archive it was restored from, where WAL archiving is refused "
+                         "or mixes two clusters (disaster-recovery.md scenario 3)")
     return found
 
 
@@ -42,6 +49,10 @@ def mutants(files: dict[str, str]) -> dict[str, dict[str, str]]:
         anchor = "      destinationPath: s3://cnpg-backup/narwhal-db\n"
         assert anchor in files[path], "mutation anchor drifted"
         out[name] = {**files, path: files[path].replace(anchor, anchor + "      serverName: narwhal-db\n", 1)}
+    for name, path in (("yaml without barmanObjectStore", DB), ("07 without barmanObjectStore", STEP)):
+        anchor = "    barmanObjectStore:\n"
+        assert files[path].count(anchor) == 1, "mutation anchor drifted"
+        out[name] = {**files, path: files[path].replace(anchor, "    otherStore:\n", 1)}
     return out
 
 

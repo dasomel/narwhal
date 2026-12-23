@@ -605,7 +605,7 @@ vagrant ssh master-1 -c "kubectl get pods -n database -l cnpg.io/poolerName"
 
 # PgBouncer 로그
 vagrant ssh master-1 -c "kubectl logs -n database \
-  -l cnpg.io/poolerName=narwhal-db-rw -f"
+  -l cnpg.io/poolerName=narwhal-db-pooler-rw -f"
 ```
 
 ### 수동 Failover
@@ -651,7 +651,7 @@ vagrant ssh master-1 -c "kubectl edit cluster narwhal-db -n database"
 ```bash
 # PgBouncer 재시작
 vagrant ssh master-1 -c "kubectl rollout restart deployment \
-  -n database -l cnpg.io/poolerName=narwhal-db-rw"
+  -n database -l cnpg.io/poolerName=narwhal-db-pooler-rw"
 
 # Primary Pod 재시작 (최후 수단)
 vagrant ssh master-1 -c "kubectl delete pod narwhal-db-1 -n database"

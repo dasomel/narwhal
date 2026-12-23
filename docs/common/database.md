@@ -190,13 +190,10 @@ kubectl get cluster narwhal-db -n database -o jsonpath='{.status.currentPrimary}
 ### 백업 관리
 
 ```bash
-# 백업 목록 확인
-kubectl cnpg backup list narwhal-db -n database
-
 # 수동 백업 실행
 kubectl cnpg backup narwhal-db -n database --backup-name manual-backup-$(date +%Y%m%d)
 
-# 백업 상태 확인
+# 백업 목록과 상태 확인 (completed는 복원할 수 있다는 증거가 아님: 재해복구 런북 시나리오 3의 Step 4)
 kubectl get backups -n database
 ```
 

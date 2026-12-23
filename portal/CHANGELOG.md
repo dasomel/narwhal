@@ -22,6 +22,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ### Security
 
+- **OpenTelemetry 3.2.0 / 0.303.0 (GHSA-773w-m6cf-ww8g, #1133):** `@opentelemetry/core` >=2.3.0 <=2.12.1 (fixed in 2.12.2) and >=3.0.0 <=3.1.2 (fixed in 3.2.0) have a high-severity CPU denial of service in `W3CBaggagePropagator`, and the lock held 3.1.1 and 3.1.2. It now holds only 3.2.0, with `auto-instrumentations-node` 0.85.0, `sdk-node` and `exporter-trace-otlp-http` 0.303.0, and `resources` 3.2.0. This brings `gcp-metadata` 9.3.0 and `gaxios` 8.4.0 (both major updates). The `postcss` override is now `>=8.5.35`; the locked version does not change. `pnpm audit` does not list this advisory, so `check-supply-chain-policy.mjs` now fails on a vulnerable `@opentelemetry/core` in the lock. The deployment keeps `OTEL_ENABLED="false"`. Export was verified against a local dummy OTLP receiver, not against Tempo.
 - **Next.js 16.5.1 -> 16.5.2:** fixes the advisories published on 2026-12-15. The one that touches the portal's own shape is GHSA-88fg-wmqf-r2vf: an automatic `HEAD` on a streaming Route Handler that exports only `GET` accumulates memory, and the portal self-hosts two such SSE routes (`/api/events/stream`, `/api/service-graph/stream`). Both check authentication before they stream. This was not reproduced against the portal.
 
 ### Changed

@@ -236,11 +236,12 @@ spec:
                 }
                 // D-1155-CUT (#1155): Loki discards a line over max_line_size (262144 bytes) and any caller can make one
                 // (long URL, X-Forwarded-For, Audit-ID header, exec command). Only a line over 131072 bytes is rebuilt from
-                // its parsed JSON with capped values and marked by the top-level key narwhalTruncated (the apiserver
-                // writes no such key and a caller cannot add one); shorter lines are not touched. user.extra, other
-                // annotations and other fields are left out; the complete line stays in audit.log on the node. The caps
-                // are above the portal parser's, so the portal marks the cut values itself. << >> stand for the Go
-                // template braces, because the k8s-monitoring chart runs Helm tpl over extraConfig. Pinned by R457.
+                // its parsed JSON with capped values and marked by the top-level key narwhalTruncated; shorter lines are
+                // not touched. The apiserver writes only the fields of its Event struct, so no caller can set that key.
+                // Other fields, other user.extra keys and annotations are left out and named in the mark; the complete
+                // line is in audit.log on the node. Values are cut in bytes and the portal counts characters, so a cut
+                // value can be under the portal's cap: the portal reads cutFields, droppedFrom and groupCounts (R457).
+                // << >> stand for the Go template braces: the k8s-monitoring chart runs Helm tpl over extraConfig.
                 // Escape hatch: delete stage.template and stage.output (long lines are then discarded and alerted).
                 stage.template {
                   source   = "audit_cut"
@@ -249,8 +250,9 @@ spec:
                       <<- $v := get (index . 0) (index . 1) ->>
                       <<- if kindIs "string" $v ->>
                         <<- if gt (len $v) (index . 2) ->>
-                          <<- $_ := set (index . 0) (index . 1) (trunc (index . 2) $v) ->>
-                          <<- $_ := set (index . 3) (index . 4) true ->>
+                          <<- /* trunc counts bytes: drop the partial character it can leave at the end */ ->>
+                          <<- $_ := set (index . 0) (index . 1) (regexReplaceAllLiteral "\\x{FFFD}+$" (trunc (index . 2) $v) "") ->>
+                          <<- $_ := set (get (index . 3) "cut") (index . 4) true ->>
                         <<- end ->>
                       <<- end ->>
                     <<- end ->>
@@ -258,88 +260,140 @@ spec:
                       <<- range $k := keys (index . 0) ->>
                         <<- if not (has $k (index $ 1)) ->>
                           <<- $_ := unset (index $ 0) $k ->>
-                          <<- $_ := set (index $ 2) (index $ 3) true ->>
+                          <<- $_ := set (get (index $ 2) "from") (index $ 3) true ->>
+                          <<- if lt (len (get (index $ 2) "keys")) 32 ->>
+                            <<- $_ := set (get (index $ 2) "keys") (regexReplaceAllLiteral "\\x{FFFD}+$" (trunc 128 (print (index $ 3) ":" $k)) "") true ->>
+                          <<- end ->>
                         <<- end ->>
                       <<- end ->>
                     <<- end ->>
                     <<- define "user" ->>
-                      <<- $u := index . 0 ->><<- $name := index . 1 ->><<- $cut := index . 2 ->>
-                      <<- template "keep" (list $u (list "username" "uid" "groups") (index . 3) (print $name ".extra")) ->>
-                      <<- template "cut" (list $u "username" 1024 $cut (print $name ".username")) ->>
-                      <<- template "cut" (list $u "uid" 1024 $cut (print $name ".uid")) ->>
+                      <<- $u := index . 0 ->><<- $name := index . 1 ->><<- $mark := index . 2 ->>
+                      <<- template "keep" (list $u (list "username" "uid" "groups" "extra") $mark $name) ->>
+                      <<- template "cut" (list $u "username" 600 $mark (print $name ".username")) ->>
+                      <<- template "cut" (list $u "uid" 600 $mark (print $name ".uid")) ->>
+                      <<- $x := get $u "extra" ->>
+                      <<- if kindIs "map" $x ->>
+                        <<- template "keep" (list $x (list "authentication.kubernetes.io/credential-id" "authentication.kubernetes.io/pod-name" "authentication.kubernetes.io/pod-uid" "authentication.kubernetes.io/node-name" "authentication.kubernetes.io/node-uid") $mark (print $name ".extra")) ->>
+                        <<- range $k := keys $x ->>
+                          <<- $values := get $x $k ->>
+                          <<- if kindIs "slice" $values ->>
+                            <<- if gt (len $values) 2 ->>
+                              <<- $values = slice $values 0 2 ->>
+                              <<- $_ := set (get $mark "cut") (print $name ".extra") true ->>
+                            <<- end ->>
+                            <<- $short := list ->>
+                            <<- range $value := $values ->>
+                              <<- $s := toString $value ->>
+                              <<- if gt (len $s) 256 ->>
+                                <<- $s = regexReplaceAllLiteral "\\x{FFFD}+$" (trunc 256 $s) "" ->>
+                                <<- $_ := set (get $mark "cut") (print $name ".extra") true ->>
+                              <<- end ->>
+                              <<- $short = append $short $s ->>
+                            <<- end ->>
+                            <<- $_ := set $x $k $short ->>
+                          <<- end ->>
+                        <<- end ->>
+                      <<- end ->>
                       <<- $g := get $u "groups" ->>
                       <<- if kindIs "slice" $g ->>
-                        <<- $admin := list ->><<- $system := list ->><<- $other := list ->><<- $changed := gt (len $g) 65 ->>
-                        <<- range $x := $g ->>
-                          <<- $s := toString $x ->>
-                          <<- if gt (len $s) 300 ->><<- $s = trunc 300 $s ->><<- $changed = true ->><<- end ->>
-                          <<- if has $s (list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-admin") ->>
-                            <<- if not (has $s $admin) ->><<- $admin = append $admin $s ->><<- end ->>
-                          <<- else if and (hasPrefix "system:" $s) (lt (len $system) 65) ->>
-                            <<- $system = append $system $s ->>
-                          <<- else if lt (len $other) 65 ->>
-                            <<- $other = append $other $s ->>
+                        <<- $total := len $g ->>
+                        <<- $changed := gt $total 65 ->>
+                        <<- $admins := list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-admin" ->>
+                        <<- $admin := list ->><<- $system := list ->><<- $other := list ->>
+                        <<- /* the administrator groups are searched in the whole list; the loop below is bounded for CPU */ ->>
+                        <<- range $a := $admins ->><<- if has $a $g ->><<- $admin = append $admin $a ->><<- end ->><<- end ->>
+                        <<- if gt $total 2000 ->><<- $g = slice $g 0 2000 ->><<- end ->>
+                        <<- range $item := $g ->>
+                          <<- $s := toString $item ->>
+                          <<- if gt (len $s) 300 ->>
+                            <<- $s = regexReplaceAllLiteral "\\x{FFFD}+$" (trunc 300 $s) "" ->>
+                            <<- $changed = true ->>
+                          <<- end ->>
+                          <<- if not (has $s $admins) ->>
+                            <<- if and (hasPrefix "system:" $s) (lt (len $system) 65) ->>
+                              <<- $system = append $system $s ->>
+                            <<- else if lt (len $other) 65 ->>
+                              <<- $other = append $other $s ->>
+                            <<- end ->>
                           <<- end ->>
                         <<- end ->>
                         <<- if $changed ->>
                           <<- $all := concat $admin $system $other ->>
                           <<- if gt (len $all) 65 ->><<- $all = slice $all 0 65 ->><<- end ->>
                           <<- $_ := set $u "groups" $all ->>
-                          <<- $_ := set $cut (print $name ".groups") true ->>
+                          <<- $_ := set (get $mark "cut") (print $name ".groups") true ->>
+                          <<- $_ := set (get $mark "counts") $name $total ->>
                         <<- end ->>
                       <<- end ->>
                     <<- end ->>
                     <<- if gt (len .Entry) 131072 ->>
                       <<- $e := fromJson .Entry ->>
                       <<- if hasKey $e "auditID" ->>
-                        <<- $cut := dict ->><<- $dropped := dict ->>
-                        <<- template "keep" (list $e (list "kind" "apiVersion" "level" "auditID" "stage" "requestURI" "verb" "user" "impersonatedUser" "sourceIPs" "userAgent" "objectRef" "responseStatus" "requestReceivedTimestamp" "stageTimestamp" "annotations") $dropped "event") ->>
-                        <<- template "cut" (list $e "auditID" 1024 $cut "auditID") ->>
-                        <<- template "cut" (list $e "requestURI" 8192 $cut "requestURI") ->>
-                        <<- template "cut" (list $e "verb" 1024 $cut "verb") ->>
-                        <<- template "cut" (list $e "userAgent" 2048 $cut "userAgent") ->>
+                        <<- $mark := dict "cut" (dict) "from" (dict) "keys" (dict) "counts" (dict) ->>
+                        <<- template "keep" (list $e (list "kind" "apiVersion" "level" "auditID" "stage" "requestURI" "verb" "user" "impersonatedUser" "authenticationMetadata" "sourceIPs" "userAgent" "objectRef" "responseStatus" "requestReceivedTimestamp" "stageTimestamp" "annotations") $mark "event") ->>
+                        <<- template "cut" (list $e "auditID" 300 $mark "auditID") ->>
+                        <<- template "cut" (list $e "requestURI" 8192 $mark "requestURI") ->>
+                        <<- template "cut" (list $e "verb" 300 $mark "verb") ->>
+                        <<- template "cut" (list $e "userAgent" 600 $mark "userAgent") ->>
                         <<- range $name := list "user" "impersonatedUser" ->>
-                          <<- if kindIs "map" (get $e $name) ->><<- template "user" (list (get $e $name) $name $cut $dropped) ->><<- end ->>
+                          <<- if kindIs "map" (get $e $name) ->><<- template "user" (list (get $e $name) $name $mark) ->><<- end ->>
+                        <<- end ->>
+                        <<- $am := get $e "authenticationMetadata" ->>
+                        <<- if kindIs "map" $am ->>
+                          <<- template "keep" (list $am (list "impersonationConstraint") $mark "authenticationMetadata") ->>
+                          <<- template "cut" (list $am "impersonationConstraint" 512 $mark "authenticationMetadata") ->>
                         <<- end ->>
                         <<- $ips := get $e "sourceIPs" ->>
                         <<- if kindIs "slice" $ips ->>
                           <<- if gt (len $ips) 17 ->>
                             <<- $_ := set $e "sourceIPs" (append (slice $ips 0 16) (last $ips)) ->>
-                            <<- $_ := set $cut "sourceIPs" true ->>
+                            <<- $_ := set (get $mark "cut") "sourceIPs" true ->>
                           <<- end ->>
                         <<- end ->>
                         <<- $ref := get $e "objectRef" ->>
                         <<- if kindIs "map" $ref ->>
-                          <<- range $k := keys $ref ->><<- template "cut" (list $ref $k 512 $cut (print "objectRef." $k)) ->><<- end ->>
+                          <<- range $k := keys $ref ->><<- template "cut" (list $ref $k 300 $mark (print "objectRef." $k)) ->><<- end ->>
                         <<- end ->>
                         <<- $st := get $e "responseStatus" ->>
                         <<- if kindIs "map" $st ->>
-                          <<- template "keep" (list $st (list "metadata" "status" "reason" "code" "message") $dropped "responseStatus") ->>
-                          <<- template "cut" (list $st "status" 1024 $cut "responseStatus.status") ->>
-                          <<- template "cut" (list $st "reason" 1024 $cut "responseStatus.reason") ->>
-                          <<- template "cut" (list $st "message" 2048 $cut "responseStatus.message") ->>
+                          <<- template "keep" (list $st (list "metadata" "status" "reason" "code" "message") $mark "responseStatus") ->>
+                          <<- template "cut" (list $st "status" 1024 $mark "responseStatus.status") ->>
+                          <<- template "cut" (list $st "reason" 1024 $mark "responseStatus.reason") ->>
+                          <<- template "cut" (list $st "message" 2048 $mark "responseStatus.message") ->>
                         <<- end ->>
                         <<- $ann := get $e "annotations" ->>
                         <<- if kindIs "map" $ann ->>
-                          <<- template "keep" (list $ann (list "authorization.k8s.io/decision" "authorization.k8s.io/reason") $dropped "annotations") ->>
-                          <<- template "cut" (list $ann "authorization.k8s.io/decision" 2048 $cut "annotations") ->>
-                          <<- template "cut" (list $ann "authorization.k8s.io/reason" 2048 $cut "annotations") ->>
+                          <<- $known := list "authorization.k8s.io/decision" "authorization.k8s.io/reason" ->>
+                          <<- range $k := sortAlpha (keys $ann) ->>
+                            <<- if and (hasPrefix "authentication.k8s.io/" $k) (lt (len $known) 6) ->><<- $known = append $known $k ->><<- end ->>
+                          <<- end ->>
+                          <<- template "keep" (list $ann $known $mark "annotations") ->>
+                          <<- template "cut" (list $ann "authorization.k8s.io/decision" 1100 $mark "annotations.authorization.k8s.io/decision") ->>
+                          <<- template "cut" (list $ann "authorization.k8s.io/reason" 1100 $mark "annotations.authorization.k8s.io/reason") ->>
+                          <<- range $k := keys $ann ->>
+                            <<- if hasPrefix "authentication.k8s.io/" $k ->><<- template "cut" (list $ann $k 512 $mark "annotations") ->><<- end ->>
+                          <<- end ->>
                         <<- end ->>
                         <<- /* hard bound: 6-byte escapes in every group name could still pass Loki's 262144 */ ->>
-                        <<- if gt (len (toRawJson $e)) 200000 ->>
+                        <<- if gt (len (toRawJson $e)) 190000 ->>
                           <<- range $name := list "user" "impersonatedUser" ->>
                             <<- $u := get $e $name ->>
                             <<- if kindIs "map" $u ->>
-                              <<- if kindIs "slice" (get $u "groups") ->>
-                                <<- if gt (len (get $u "groups")) 8 ->>
-                                  <<- $_ := set $u "groups" (slice (get $u "groups") 0 8) ->>
-                                  <<- $_ := set $cut (print $name ".groups") true ->>
+                              <<- $g := get $u "groups" ->>
+                              <<- if kindIs "slice" $g ->>
+                                <<- if gt (len $g) 8 ->>
+                                  <<- if not (hasKey (get $mark "counts") $name) ->><<- $_ := set (get $mark "counts") $name (len $g) ->><<- end ->>
+                                  <<- $_ := set $u "groups" (slice $g 0 8) ->>
+                                  <<- $_ := set (get $mark "cut") (print $name ".groups") true ->>
                                 <<- end ->>
                               <<- end ->>
                             <<- end ->>
                           <<- end ->>
                         <<- end ->>
-                        <<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped))) ->>
+                        <<- /* The apiserver writes only the fields of its Event struct, which has no narwhalTruncated, so a line */ ->>
+                        <<- /* that is not rebuilt cannot carry this key, and a rebuilt one has it replaced here. */ ->>
+                        <<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys (get $mark "cut"))) "droppedFrom" (sortAlpha (keys (get $mark "from"))) "droppedKeys" (sortAlpha (keys (get $mark "keys"))) "groupCounts" (get $mark "counts")) ->>
                         <<- toRawJson $e ->>
                       <<- end ->>
                     <<- end ->>
@@ -495,7 +549,7 @@ spec:
                   metricRelabelings:
                     - action: keep
                       sourceLabels: [__name__, component_id]
-                      regex: "loki_source_file_read_lines_total;loki\\.source\\.file\\.kube_apiserver_audit|loki_process_dropped_lines_total;loki\\.process\\.kube_apiserver_audit"
+                      regex: "loki_source_file_read_lines_total;loki\\.source\\.file\\.kube_apiserver_audit|loki_process_dropped_lines_total;loki\\.process\\.kube_apiserver_audit|loki_write_dropped_entries_total;loki\\.write\\.loki"
           # D-1155-DISCARD-ALERT: Loki was not scraped, so a line it refused (loki_discarded_samples_total)
           # was invisible. Only that family is kept; the audit stream is the one with retention_hours="2160"
           # (90d, D-357-LOKI-RETENTION), Loki's metric has no stream label. monitoring-permissive and

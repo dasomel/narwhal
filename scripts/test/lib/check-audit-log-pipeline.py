@@ -28,11 +28,14 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     toRawJson of the event (so the line stays valid JSON and a shorter line is untouched), capped values stay
     above the portal parser's own caps, the administrator groups and the last source IP survive, the top-level
     narwhalTruncated mark is always set, and no literal Go-template opening braces reach extraConfig (the
-    k8s-monitoring chart runs Helm tpl over it);
+    k8s-monitoring chart runs Helm tpl over it); the whole template is pinned by SHA-256 and the stages of the
+    audit process by an exact ordered list, so no edit can change what a line says without a new local run;
+    the portal parser reads the mark;
   - the portal reader queries exactly {job="kube-apiserver-audit"} and reports zero lines over a window
     of 5 minutes or more as unavailable/no_audit_lines, never empty.
 """
 import copy
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -121,9 +124,22 @@ def policy_levels(text: str, label: str, errors: list[str]) -> None:
 
 
 LOKI_MAX_LINE = 262144  # Loki default max_line_size "256KB" (pkg/validation/limits.go, v3.7.11); neither file raises it
-KEPT_FIELDS = ["kind", "apiVersion", "level", "auditID", "stage", "requestURI", "verb", "user", "impersonatedUser",
+KEPT_FIELDS = ["kind", "apiVersion", "level", "auditID", "stage", "requestURI", "verb", "user", "impersonatedUser", "authenticationMetadata",
                "sourceIPs", "userAgent", "objectRef", "responseStatus", "requestReceivedTimestamp", "stageTimestamp", "annotations"]
 ADMIN_GROUPS = '(list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-admin")'
+
+
+# Stages of the audit loki.process, in order. Anything else can rewrite or lose a line.
+STAGES = ["stage.json", "stage.drop", "stage.drop", "stage.drop", "stage.drop", "stage.template", "stage.output", "stage.static_labels"]
+# SHA-256 of the cut template (each line stripped, empty lines removed). The semantic checks below cannot see every
+# edit (a changed verb, a removed username), so any change needs the local run first, then the new digest.
+TEMPLATE_SHA256 = "e3ecd5a74a65790242d868f9870146b5d2747546b63bbacf8696cdba8d702d87"
+LOCAL_CASES = (
+    "run the rendered pipeline with the pinned Alloy and Loki binaries as local processes and confirm: lines up to the "
+    "threshold byte-identical; over-long URI, X-Forwarded-For, Audit-ID and 20000 groups with system:masters last arrive "
+    "as valid JSON with the mark; multi-byte cuts reach the portal parser marked and without U+FFFD; every client "
+    "field at its maximum at once stays below 200000 bytes; no line_too_long discard; the body and lease drops still apply"
+)
 
 
 def actions(tmpl: str) -> tuple[list[tuple[int, str]], str]:
@@ -149,6 +165,13 @@ def check_cut(label: str, proc: str, extra: str, portal: dict[str, int], errors:
     if not m or proc.count("stage.template {") != 1 or proc.count("stage.output {") != 1:
         err('needs exactly one stage.template (source "audit_cut", << >> replaced by string.replace) followed by stage.output (source "audit_cut")')
         return
+    normalized = "\n".join(l.strip() for l in m.group(1).split("\n") if l.strip())
+    if hashlib.sha256(normalized.encode()).hexdigest() != TEMPLATE_SHA256:
+        err(f"template differs from the reviewed SHA-256; before updating TEMPLATE_SHA256, {LOCAL_CASES}")
+    code = re.sub(r"`.*?`", "``", re.sub(r"^\s*//.*$", "", proc, flags=re.M), flags=re.S)
+    stages = re.findall(r"\bstage\.\w+", code)
+    if stages != STAGES:
+        err(f"the audit process stages must be exactly {STAGES}, got {stages}")
     last_drop = proc.rfind("stage.drop {")
     if not last_drop < proc.index("stage.template {") < proc.index("stage.static_labels {"):
         err("the cut must run after every stage.drop (the drops read the untouched line)")
@@ -168,33 +191,33 @@ def check_cut(label: str, proc: str, extra: str, portal: dict[str, int], errors:
         return
     mark = [(d, a) for d, a in acts if a.startswith('$_ := set $e "narwhalTruncated" ')]
     if (len(mark) != 1 or mark[0][0] != printing[0][0]
-            or mark[0][1] != '$_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped)))'):
-        err("a cut line must always carry the top-level narwhalTruncated mark (originalBytes, cutFields, droppedFrom)")
+            or mark[0][1] != '$_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys (get $mark "cut"))) "droppedFrom" (sortAlpha (keys (get $mark "from"))) "droppedKeys" (sortAlpha (keys (get $mark "keys"))) "groupCounts" (get $mark "counts"))'):
+        err("a cut line must always carry the top-level narwhalTruncated mark (originalBytes, cutFields, droppedFrom, droppedKeys, groupCounts)")
     body = [a for _, a in acts]
-    kept = 'template "keep" (list $e (list ' + " ".join(f'"{f}"' for f in KEPT_FIELDS) + ') $dropped "event")'
+    kept = 'template "keep" (list $e (list ' + " ".join(f'"{f}"' for f in KEPT_FIELDS) + ') $mark "event")'
     if kept not in body:
         err(f"the rebuilt event must keep exactly {KEPT_FIELDS}")
 
     caps = {(mm.group(1), mm.group(2)): int(mm.group(3)) for a in body
-            if (mm := re.fullmatch(r'template "cut" \(list (\$\w+) (\S+) (\d+) \$cut .*\)', a, flags=re.S))}
+            if (mm := re.fullmatch(r'template "cut" \(list (\$\w+) (\S+) (\d+) \$mark .*\)', a, flags=re.S))}
     want = {
         ("$e", '"auditID"'): "maxShortString", ("$e", '"requestURI"'): "maxRequestUri", ("$e", '"verb"'): "maxShortString",
-        ("$e", '"userAgent"'): "maxUserAgent", ("$u", '"username"'): "maxShortString", ("$ref", "$k"): "maxShortString",
+        ("$e", '"userAgent"'): "maxUserAgent", ("$u", '"username"'): "maxUsername", ("$ref", "$k"): "maxShortString",
         ("$ann", '"authorization.k8s.io/reason"'): "maxAnnotationValue", ("$ann", '"authorization.k8s.io/decision"'): "maxAnnotationValue",
     }
     for key, name in want.items():
         if not portal.get(name, 1 << 30) < caps.get(key, 0) <= 16384:
             err(f"cap of {key[1]} must be above the portal's {name} (so the portal marks the cut) and at most 16384, got {caps.get(key)}")
-    group = [int(mm.group(1)) for a in body if (mm := re.fullmatch(r"if gt \(len \$s\) (\d+)", a))]
+    group = [int(mm.group(1)) for i, a in enumerate(body) if (mm := re.fullmatch(r"if gt \(len \$s\) (\d+)", a)) and "$changed = true" in body[i + 1:i + 3]]
     count = [int(mm.group(1)) for a in body if (mm := re.fullmatch(r"\$all = slice \$all 0 (\d+)", a))]
     if len(group) != 1 or not portal.get("maxShortString", 1 << 30) < group[0] <= 1024 or len(count) != 1 or not portal.get("maxGroups", 1 << 30) < count[0] <= 128:
         err(f"group names and group count must be capped above the portal's caps, got {group} and {count}")
-    if f"if has $s {ADMIN_GROUPS}" not in body or "$all := concat $admin $system $other" not in body:
+    if (f"$admins := {ADMIN_GROUPS[1:-1]}" not in body and f"$admins := {ADMIN_GROUPS[1:-1].strip()}" not in body) or "if has $a $g" not in body or "$all := concat $admin $system $other" not in body:
         err("a cut group list must keep the administrator groups first")
     if '$_ := set $e "sourceIPs" (append (slice $ips 0 16) (last $ips))' not in body or "if gt (len $ips) 17" not in body:
         err("sourceIPs must be cut to the first 16 plus the last one (the connecting peer)")
     bound = [int(mm.group(1)) for a in body if (mm := re.fullmatch(r"if gt \(len \(toRawJson \$e\)\) (\d+)", a))]
-    if len(bound) != 1 or not 0 < bound[0] <= LOKI_MAX_LINE - 32768 or '$_ := set $u "groups" (slice (get $u "groups") 0 8)' not in body:
+    if len(bound) != 1 or not 0 < bound[0] <= LOKI_MAX_LINE - 32768 or '$_ := set $u "groups" (slice $g 0 8)' not in body:
         err(f"the rebuilt line needs the hard size bound below {LOKI_MAX_LINE} that shortens the group lists to 8")
 
 
@@ -278,6 +301,8 @@ def check(t: dict[str, str]) -> list[str]:
 
     if sorted(t["scan"].split()) != sorted(CONTROL_PLANE_SCRIPTS):
         errors.append(f"{AUDIT_DIR} must be created (mkdir) only by {CONTROL_PLANE_SCRIPTS} so non-control-plane nodes ship nothing, got {t['scan'].split()}")
+    if 'get(input, "narwhalTruncated")' not in t["parser"] or "applyPipelineMark(input, record, truncated)" not in t["parser"]:
+        errors.append(f"{PARSER}: the parser must read the narwhalTruncated mark, or a value the pipeline cut looks complete (D-1155-CUT)")
     if not re.search(r"AUDIT_EMPTY_MAX_MINUTES\s*=\s*5\b", t["reader"]) or 'unavailable("no_audit_lines")' not in t["reader"]:
         errors.append(f"{READER}: zero audit lines over a window of AUDIT_EMPTY_MAX_MINUTES = 5 or more must be unavailable(no_audit_lines), not empty")
     if f"""AUDIT_LOKI_SELECTOR = '{{job="{JOB}"}}'""" not in t["reader"]:
@@ -355,15 +380,28 @@ CUT_MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("raw line printed (unescaped)", "gitops", "<<- toRawJson $e ->>", "<<- .Entry ->>", "may print only toRawJson"),
     ("hand-built JSON printed", "boot", "<<- toRawJson $e ->>", "<<- print \"{\\\"a\\\":\" $e.auditID ->>", "may print only toRawJson"),
     ("mark removed", "gitops", "<<- $_ := set $e \"narwhalTruncated\"", "<<- $_ := set $e \"note\"", "narwhalTruncated mark"),
-    ("mark only sometimes", "boot", '<<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped))) ->>', '<<- if $cut ->><<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys $cut)) "droppedFrom" (sortAlpha (keys $dropped))) ->><<- end ->>', "narwhalTruncated mark"),
-    ("user dropped from the rebuilt line", "gitops", '"verb" "user" "impersonatedUser" "sourceIPs"', '"verb" "impersonatedUser" "sourceIPs"', "must keep exactly"),
+    ("mark only sometimes", "boot", '<<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys (get $mark "cut"))) "droppedFrom" (sortAlpha (keys (get $mark "from"))) "droppedKeys" (sortAlpha (keys (get $mark "keys"))) "groupCounts" (get $mark "counts")) ->>', '<<- if false ->><<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys (get $mark "cut"))) "droppedFrom" (sortAlpha (keys (get $mark "from"))) "droppedKeys" (sortAlpha (keys (get $mark "keys"))) "groupCounts" (get $mark "counts")) ->><<- end ->>', "narwhalTruncated mark"),
+    ("user dropped from the rebuilt line", "gitops", '"verb" "user" "impersonatedUser"', '"verb" "impersonatedUser"', "must keep exactly"),
     ("requestURI cap below the portal's", "boot", '"requestURI" 8192', '"requestURI" 2048', "maxRequestUri"),
     ("username cap removed", "gitops", '<<- template "cut" (list $u "username"', '<<- template "nocut" (list $u "username"', 'cap of "username"'),
     ("portal requestURI cap raised past the pipeline", "parser", "maxRequestUri: 2048", "maxRequestUri: 9000", "maxRequestUri"),
-    ("admin groups not kept", "boot", 'if has $s (list "system:masters" ', 'if has $s (list ', "administrator groups"),
+    ("admin groups not kept", "boot", '$admins := list "system:masters" ', '$admins := list ', "administrator groups"),
     ("connecting peer lost", "gitops", "(last $ips))", "(first $ips))", "connecting peer"),
-    ("hard size bound removed", "boot", "if gt (len (toRawJson $e)) 200000", "if false", "hard size bound"),
+    ("hard size bound removed", "boot", "if gt (len (toRawJson $e)) 190000", "if false", "hard size bound"),
     ("cut before the drops", "gitops", "stage.drop {\n@  source              = \"audit_request_object\"", "stage.template {}\n@stage.drop {\n@  source              = \"audit_request_object\"", "D-1155-CUT"),
+    ('edit: verb rewritten', 'gitops', '<<- toRawJson $e ->>', '<<- $_ := set $e "verb" "get" ->>\n@<<- toRawJson $e ->>', 'reviewed SHA-256'),
+    ('edit: requestURI blanked', 'boot', '<<- toRawJson $e ->>', '<<- $_ := set $e "requestURI" "" ->>\n@<<- toRawJson $e ->>', 'reviewed SHA-256'),
+    ('edit: username removed', 'gitops', '<<- toRawJson $e ->>', '<<- $_ := unset (get $e "user") "username" ->>\n@<<- toRawJson $e ->>', 'reviewed SHA-256'),
+    ('edit: status code removed', 'boot', '<<- toRawJson $e ->>', '<<- $_ := unset (get $e "responseStatus") "code" ->>\n@<<- toRawJson $e ->>', 'reviewed SHA-256'),
+    ('edit: decision removed', 'gitops', '<<- toRawJson $e ->>', '<<- $_ := unset (get $e "annotations") "authorization.k8s.io/decision" ->>\n@<<- toRawJson $e ->>', 'reviewed SHA-256'),
+    ("edit: impersonatedUser skipped", "boot", '<<- if kindIs "map" (get $e $name) ->>', '<<- if and (eq $name "user") (kindIs "map" (get $e $name)) ->>', "reviewed SHA-256"),
+    ("edit: sourceIPs cut mark removed", "gitops", '<<- $_ := set (get $mark "cut") "sourceIPs" true ->>', "", "reviewed SHA-256"),
+    ("edit: dropped-entry mark removed", "boot", '<<- $_ := set (get (index $ 2) "from") (index $ 3) true ->>', "", "reviewed SHA-256"),
+    ("edit: value cut mark removed", "gitops", '<<- $_ := set (get (index . 3) "cut") (index . 4) true ->>', "", "reviewed SHA-256"),
+    ("edit: stage.pack added", "gitops", "stage.static_labels {", "stage.pack {}\n@stage.static_labels {", "stages must be exactly"),
+    ("edit: stage.decolorize added", "boot", "stage.static_labels {", "stage.decolorize {}\n@stage.static_labels {", "stages must be exactly"),
+    ("edit: stage.limit added", "gitops", "stage.static_labels {", "stage.limit { rate = 1\n@  burst = 1\n@  drop = true }\n@stage.static_labels {", "stages must be exactly"),
+    ("parser ignores the pipeline mark", "parser", "applyPipelineMark(input, record, truncated)", "void 0", "narwhalTruncated mark"),
 ]
 PARITY_ONLY = {"parity-only: bootstrap block drifts from GitOps"}
 

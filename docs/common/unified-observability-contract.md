@@ -152,7 +152,7 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 - 늘어나는 양(계산값, 측정 아님): Kubernetes Dashboard API가 30초마다 `services/proxy`로 metrics-scraper를 확인해 클러스터 전체 하루 약 5,760줄, portal의 kubelet 설정 조회(`nodes/proxy`, 캐시 60초)가 노드당 하루 최대 2,880줄을 더한다. proxy 요청 하나는 두 줄이다.
 - kubelet의 10250 포트를 직접 호출하면 apiserver를 거치지 않아 기록되지 않는다.
 - kubelet의 `exec` probe는 apiserver를 거치지 않아 기록되지 않는다.
-- portal은 2048자를 넘는 `requestURI`를 잘라서 보여 주고 `truncatedFields`에 표시한다(#1150). 명령의 뒷부분은 Loki에서 확인한다. 감사 로그 한 줄이 약 256KB를 넘으면 Loki도 버릴 것으로 보이므로(#1155) 그때는 노드의 `/var/log/kubernetes/audit/audit.log`를 본다.
+- portal은 2048자를 넘는 `requestURI`를 잘라서 보여 주고 `truncatedFields`에 표시한다(#1150). 명령의 뒷부분은 Loki에서 확인한다. 131072바이트를 넘는 줄은 alloy-logs가 잘라 `narwhalTruncated`를 붙여 보내므로(#1155, 아래 "긴 감사 줄") 그 줄의 전체 내용은 노드의 `/var/log/kubernetes/audit/audit.log`에 있다.
 
 ### 기존 클러스터에 적용
 
@@ -284,14 +284,24 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 
 의미: Loki가 감사 스트림의 줄을 거부했다(`loki_discarded_samples_total{retention_hours="2160"}` 증가, `D-1155-DISCARD-ALERT`). Loki의 메트릭에는 스트림 라벨이 없어 감사 스트림만 쓰는 90일 보존값으로 구분한다. 파이프라인은 131072바이트를 넘는 줄을 잘라 보내므로(`D-1155-CUT`) 평소에는 발생하지 않는다.
 
-1. `reason` 라벨을 확인한다. `line_too_long`이면 자르기 단계를 통과한 긴 줄이 있다는 뜻이다(`stage.template` 실행 실패 등). `rate_limited`는 시도마다 세고 Alloy가 재시도하므로 유실이 아닐 수 있다.
+1. `reason` 라벨을 확인한다. `line_too_long`이면 자르기 단계를 통과한 긴 줄이 있다는 뜻이다(`stage.template` 실행 실패 등). `rate_limited`와 `per_stream_rate_limit`은 이 경보에서 제외한다(`D-1155-RATE-LIMIT`): Loki는 시도마다 세고 Alloy가 재시도해 대부분 성공한다.
 2. `monitoring`의 `loki` 파드 로그에서 거부된 스트림과 크기를 확인한다.
 3. 빠진 이벤트는 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/audit.log`(로테이션 파일 포함)에서 경보 시각 전후를 찾는다.
-4. 다루지 않는 범위: Alloy가 Loki에 연결하지 못해 재시도 끝에 버린 줄(`loki_write_dropped_entries_total`)은 이 메트릭에 나타나지 않는다. Loki가 수집되지 않으면 이 경보는 울리지 않는다.
+4. 이 경보가 다루지 않는 유실:
+   - Alloy가 재시도 끝에 버린 줄(Loki 연결 실패, rate limit 소진). Alloy의 자체 유실은 경보가 없다. PodMonitor `alloy-logs`가 `loki_write_dropped_entries_total`을 수집하므로 Prometheus에서 조회한다(`component_id="loki.write.loki"`는 파드 로그와 함께 쓰므로 감사 줄만의 수치가 아니다).
+   - 감사 로그가 Alloy가 읽는 속도보다 빠르게 로테이션되면 줄이 유실될 수 있다(2026-12-24 리뷰에서 400 MB/s 폭주로 측정, 클러스터 측정 아님). 이것도 경보가 없다. 노드의 로테이션 파일에서 확인한다.
+   - Loki가 수집되지 않으면 이 경보는 울리지 않는다.
 
 ### 긴 감사 줄 (`narwhalTruncated`)
 
-131072바이트를 넘는 감사 줄은 alloy-logs가 JSON을 다시 만들어 보낸다(`D-1155-CUT`, R457). 최상위 `narwhalTruncated`에 `originalBytes`, `cutFields`(잘린 값), `droppedFrom`(항목이 빠진 객체)가 있다. 이 키는 파이프라인만 만든다. `requestURI` 8192, `userAgent` 2048, `auditID`·`verb`·`username`·`uid` 1024, `objectRef` 값 512, 그룹 이름 300바이트로 자르고, 그룹은 65개(권한 그룹 우선, 결과가 200000바이트를 넘으면 8개), `sourceIPs`는 앞 16개와 마지막 1개를 남긴다. `user.extra`, 인가 annotation 두 개 외의 annotation, 그 밖의 필드는 빠진다. 전체 줄은 컨트롤 플레인 노드의 감사 로그 파일에 있다. 포털은 자체 상한을 넘는 값을 `truncatedFields`로 표시하며(#1157), `narwhalTruncated` 자체는 읽지 않는다.
+131072바이트를 넘는 감사 줄은 alloy-logs가 JSON을 다시 만들어 보낸다(`D-1155-CUT`, R457). 최상위 `narwhalTruncated`에 `originalBytes`, `cutFields`(잘린 값), `droppedFrom`(항목이 빠진 객체), `droppedKeys`(빠진 키 이름, 최대 32개), `groupCounts`(그룹을 줄인 경우의 원래 수)가 있다. apiserver는 Event 구조체의 필드만 쓰므로 호출자는 이 키를 만들 수 없다.
+
+- 자르는 길이(바이트, 문자 경계): `requestURI` 8192, `userAgent`·`username`·`uid` 600, `auditID`·`verb` 300, `objectRef` 값 300, 인가 annotation 1100, `responseStatus.message` 2048.
+- 그룹 이름 300바이트, 65개(권한 그룹 우선, 앞에서 2000개만 살핀다. 권한 그룹 세 개는 전체에서 찾는다). 결과가 190000바이트를 넘으면 8개. `sourceIPs`는 앞 16개와 마지막 1개.
+- 남기는 것: `user.extra`의 `authentication.kubernetes.io/` `credential-id`·`pod-name`·`pod-uid`·`node-name`·`node-uid`(값 2개, 256바이트), `authenticationMetadata.impersonationConstraint`, `authentication.k8s.io/` annotation 최대 4개.
+- 빠지는 것: 그 밖의 `user.extra` 키, annotation, 필드. 전체 줄은 컨트롤 플레인 노드의 감사 로그 파일에 있다.
+
+포털은 `cutFields`와 `droppedFrom`을 `truncatedFields`에 더하고 `groupCounts`를 `groupCount`로 보여 준다. 자르기는 바이트, 포털 상한은 문자 수라서 잘린 값이 포털 상한보다 짧을 수 있기 때문이다. 템플릿은 R457이 SHA-256으로 고정한다. 바꿀 때는 검사 실패 메시지의 로컬 Alloy/Loki 사례를 먼저 실행한다.
 
 ## 범위 밖
 

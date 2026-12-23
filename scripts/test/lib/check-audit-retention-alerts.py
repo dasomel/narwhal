@@ -17,7 +17,7 @@ and the alert path:
   - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
     (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
   - the PodMonitor alloy-logs (k8s-monitoring extraObjects) is identical in GitOps and bootstrap, selects
-    the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series;
+    the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series and Alloy's write drops;
   - promtool behaviour cases run when promtool is installed (CI has none, the pins above cover it).
 """
 import copy
@@ -52,7 +52,8 @@ STALL_EXPR = (
     f'sum by (pod) (rate(loki_source_file_read_lines_total{{{SRC}}}[15m])) == 0 '
     f'or absent(loki_source_file_read_lines_total{{{SRC}}})'
 )
-DISCARD = f'loki_discarded_samples_total{{retention_hours="{AUDIT_PERIOD[:-1]}"}}'
+# D-1155-RATE-LIMIT: rate limits are counted per attempt and Alloy retries them, so they are not alerted.
+DISCARD = f'loki_discarded_samples_total{{retention_hours="{AUDIT_PERIOD[:-1]}",reason!~"rate_limited|per_stream_rate_limit"}}'
 DISCARD_EXPR = (
     f'sum by (reason) (increase({DISCARD}[15m])) > 0 '
     f'or sum by (reason) ( {DISCARD} unless {DISCARD} offset 15m ) > 0'
@@ -60,6 +61,7 @@ DISCARD_EXPR = (
 RELABEL_REGEX = (
     r"loki_source_file_read_lines_total;loki\.source\.file\.kube_apiserver_audit"
     r"|loki_process_dropped_lines_total;loki\.process\.kube_apiserver_audit"
+    r"|loki_write_dropped_entries_total;loki\.write\.loki"
 )
 
 
@@ -119,7 +121,7 @@ def check_podmonitor(objs: list, label: str, errors: list[str]) -> dict:
     else:
         rel = eps[0].get("metricRelabelings")
         if rel != [{"action": "keep", "sourceLabels": ["__name__", "component_id"], "regex": RELABEL_REGEX}]:
-            errors.append(f"{label}: PodMonitor must keep only the two audit-component series, got {rel!r}")
+            errors.append(f"{label}: PodMonitor must keep only the two audit-component series and loki.write drops, got {rel!r}")
     return pm
 
 
@@ -231,6 +233,8 @@ def behavior(text: str) -> None:
           ("29m", "AuditLogLineDiscarded", [])]),
         ("first refused audit line creates the series", [(lost % ("line_too_long", "2160"), "_x20 1+0x20"), ok_read],
          [("20m", "AuditLogLineDiscarded", [sev("warning", reason="line_too_long")])]),
+        ("a retried rate limit is not a lost line", [(lost % ("rate_limited", "2160"), "0+5x60"), (lost % ("per_stream_rate_limit", "2160"), "0+5x60"), ok_read],
+         [("20m", "AuditLogLineDiscarded", [])]),
         ("another stream's refused lines are ignored", [(lost % ("line_too_long", "720"), "0+5x60"), ok_read],
          [("30m", "AuditLogLineDiscarded", [])]),
     ]
@@ -288,9 +292,11 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("gitops podmonitor relabel regex widened", "k8smon", "loki_source_file_read_lines_total;loki\\\\.source\\\\.file\\\\.kube_apiserver_audit", "loki_source_file_read_lines_total;.*"),
     ("bootstrap podmonitor removed", "sh", "  - apiVersion: monitoring.coreos.com/v1\n    kind: PodMonitor", "  - apiVersion: monitoring.coreos.com/v1\n    kind: ServiceMonitor"),
     ("parity-only: bootstrap podmonitor interval drifts", "sh", "          interval: 30s\n          metricRelabelings", "          interval: 60s\n          metricRelabelings"),
-    ("discard alert watches the pod-log retention", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\"}", "increase(loki_discarded_samples_total{retention_hours=\"720\"}"),
-    ("discard alert narrowed to one reason", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\"}", "increase(loki_discarded_samples_total{reason=\"line_too_long\",retention_hours=\"2160\"}"),
+    ("discard alert watches the pod-log retention", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\",", "increase(loki_discarded_samples_total{retention_hours=\"720\","),
+    ("discard alert narrowed to one reason", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\",reason!~\"rate_limited|per_stream_rate_limit\"}", "increase(loki_discarded_samples_total{retention_hours=\"2160\",reason=\"line_too_long\"}"),
     ("discard alert first-burst branch removed", "alerts", "            or\n            sum by (reason) (", "            and\n            sum by (reason) ("),
+    ("discard alert fires on retried rate limits", "alerts", "increase(loki_discarded_samples_total{retention_hours=\"2160\",reason!~\"rate_limited|per_stream_rate_limit\"}", "increase(loki_discarded_samples_total{retention_hours=\"2160\"}"),
+    ("alloy write drops no longer scraped", "k8smon", "|loki_write_dropped_entries_total;loki\\\\.write\\\\.loki", ""),
     ("discard alert removed", "alerts", "- alert: AuditLogLineDiscarded", "- alert: AuditLogLineDiscardedOff"),
     ("gitops loki not scraped", "k8smon", "              name: loki\n              namespace: monitoring", "              name: loki-x\n              namespace: monitoring"),
     ("gitops loki scrape drops the discard counter", "k8smon", "regex: loki_discarded_samples_total", "regex: loki_build_info"),

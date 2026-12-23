@@ -32,6 +32,23 @@ describe("maskRequestURI", () => {
     [["sh", "-c", `mysql --password="${SECRET} x" -e 'select 1'`], ["sh", "-c", `mysql --password="${AUDIT_MASK}" -e 'select 1'`]],
     [["curl", "-d", `{"client_secret": "${SECRET}", "n": 1}`], ["curl", "-d", `{"client_secret": "${AUDIT_MASK}", "n": 1}`]],
     [["curl", `http://x/y?access_token=${SECRET}&a=1`], ["curl", `http://x/y?access_token=${AUDIT_MASK}&a=1`]],
+    // NAME=value as a whole argument is masked to its end.
+    [["env", `PASSWORD=ab;${SECRET}`, "psql"], ["env", `PASSWORD=${AUDIT_MASK}`, "psql"]],
+    [["docker", "run", "-e", `PASSWORD=ab&${SECRET}`, "img"], ["docker", "run", "-e", `PASSWORD=${AUDIT_MASK}`, "img"]],
+    [["env", `PASSWORD=ab'${SECRET}`], ["env", `PASSWORD=${AUDIT_MASK}`]],
+    [["x", `--env=DB_PASSWORD='ab' ${SECRET}`], ["x", `--env=DB_PASSWORD=${AUDIT_MASK}`]],
+    // Escaped quotes, plain and in JSON inside a script.
+    [["curl", "-d", `{"password":"a\\"${SECRET}","u":"bob"}`], ["curl", "-d", `{"password":"${AUDIT_MASK}","u":"bob"}`]],
+    [["sh", "-c", `curl -d "{\\"password\\":\\"${SECRET}\\",\\"u\\":1}"`], ["sh", "-c", `curl -d "{\\"password\\":\\"${AUDIT_MASK}\\",\\"u\\":1}"`]],
+    [["sh", "-c", `echo "{\\"token\\":\\"a\\\\\\"${SECRET}\\"}" ok`], ["sh", "-c", `echo "{\\"token\\":\\"${AUDIT_MASK}\\"}" ok`]],
+    [["cli", "--password", "=", SECRET, "-v"], ["cli", "--password", "=", AUDIT_MASK, "-v"]],
+    [["cli", `password[]=${SECRET}`], ["cli", `password[]=${AUDIT_MASK}`]],
+    [["sh", "-c", `cli password[0]=${SECRET} -v`], ["sh", "-c", `cli password[0]=${AUDIT_MASK} -v`]],
+    // A value in a script, or a header, does not take the next command with it.
+    [["sh", "-c", `--token=${SECRET}\nrm -rf /data`], ["sh", "-c", `--token=${AUDIT_MASK}\nrm -rf /data`]],
+    [["x", `--token=${SECRET}\nrm -rf /data`], ["x", `--token=${AUDIT_MASK}\nrm -rf /data`]],
+    [["sh", "-c", `: Authorization: ${SECRET}; rm -rf /data`], ["sh", "-c", `: Authorization: ${AUDIT_MASK}; rm -rf /data`]],
+    [["curl", "-H", `Authorization: AWS4-HMAC-SHA256 SignedHeaders=host;x-amz-date, Signature=${SECRET}`], ["curl", "-H", `Authorization: ${AUDIT_MASK}`]],
   ])("masks the value in %j", (args, expected) => {
     const r = maskRequestURI(uri(...args))
     expect(r.masked).toBe(true)
@@ -62,9 +79,27 @@ describe("maskRequestURI", () => {
     [["mysql", "-p", "db"]],
     [["sh", "-c", "echo $PWD; ls"]],
     [["env", "PWD=/home/a"]],
+    [["env", "PASSWORD_FILE=/run/x;y", "TOKEN_TTL=1h&x"]],
+    [["curl", "-d", `{"token_type":"a\\"b"}`]],
+    [["sh", "-c", `echo "{\\"secretName\\":\\"tls\\"}"`]],
+    [["test", "a", "=", "b"]],
+    [["cli", "items[0]=x", "password_policy[0]=strict"]],
+    [["sh", "-c", "ls; rm -rf /data\nauthorization_mode=1"]],
   ])("leaves %j as recorded", (args) => {
     const input = uri(...args)
     expect(maskRequestURI(input)).toEqual({ uri: input, masked: false })
+  })
+
+  it.each([
+    "/api/v1/pods?labelSelector=token%3Dabc",
+    "/api/v1/secrets?fieldSelector=metadata.token%3Dabc&watch=true",
+    "/p?items%5B%5D=a",
+  ])("does not mask selectors or unrelated keys in %s", (input) => {
+    expect(maskRequestURI(input)).toEqual({ uri: input, masked: false })
+  })
+
+  it("masks a query key with an index, and still masks next to a selector", () => {
+    expect(maskRequestURI(`/p?labelSelector=token%3Da&password%5B%5D=${SECRET}`)).toEqual({ uri: `/p?labelSelector=token%3Da&password%5B%5D=${AUDIT_MASK}`, masked: true })
   })
 
   it.each(["/api/v1/secrets", "/api/v1/namespaces/a/secrets/token", "/x?watch=true&fieldSelector=metadata.name%3Dsecrets", "/x?%=%&=&a", ""])("leaves %j alone", (input) => {
@@ -74,7 +109,7 @@ describe("maskRequestURI", () => {
   it("stays fast on hostile input of the longest accepted line", () => {
     const n = 1024 * 1024
     const fill = (piece: string) => piece.repeat(Math.ceil(n / piece.length))
-    const inputs = ["a", "-", "_", " ", "%", "%2", "token", "token=", "token:'", "--password ", "--token \"", "authorization: bearer ", "secret\"", "password   ", "-token="]
+    const inputs = ["a", "-", "_", " ", "%", "%2", "token", "token=", "token:'", "--password ", "--token \"", "authorization: bearer ", "secret\"", "password   ", "-token=", "password=\\\"", "password:\"\\", "password:\\\"", "password[", "password[0]", "Authorization: x;", "\\"]
       .map((piece) => `${exec}?command=${fill(piece)}`)
     inputs.push(`${exec}?${fill("command=--password&")}`, `${exec}?${fill("a&")}`)
     for (const input of inputs) {

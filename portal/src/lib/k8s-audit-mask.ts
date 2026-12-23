@@ -1,23 +1,33 @@
 // D-1156-MASK: `requestURI` holds `kubectl exec` arguments and proxy queries (#1147), which may carry a
 // secret by mistake. Values after typical secret names are replaced before a record leaves the parser;
-// names, the command and everything else stay as recorded, and the originals stay in Loki and on the
-// node. A HEURISTIC, not a guarantee: `-p value`, positional secrets, `user:password@` and the path are
-// not recognised. Cost: now and then a harmless value is masked (`--secret <name>`). Escape hatch: the
-// name list below. Linear in the input, which a caller of the API server chooses: no nested
-// quantifiers, no decodeURIComponent (malformed encoding is read as it stands).
+// the originals stay in Loki and on the node. A HEURISTIC, not a guarantee: `-p value`, positional
+// secrets, `user:password@` and the path are not recognised.
+// Cost: harmless values are sometimes masked, and a caller can use the mask on purpose to hide part of
+// a command (a quoted value, `x;rm`), so a record with `maskedFields` has to be checked in Loki.
+// Escape hatch: the name list below. Linear in the input, which a caller of the API server chooses: no
+// nested quantifiers, no decodeURIComponent (malformed encoding is read as it stands).
 
 export const AUDIT_MASK = "[masked]"
 
 // Matched at the END of a name with `-` and `_` removed: `--token-ttl` and `secretName` are not secrets.
 const SECRET_NAME = /(?:password|passwd|mysqlpwd|secret|secretkey|secretaccesskey|privatekey|token|apikey|authorization|bearer)$/
-const isSecretName = (name: string) => SECRET_NAME.test(name.toLowerCase().replace(/[-_]/g, ""))
+const isSecretName = (name: string) => SECRET_NAME.test(name.toLowerCase().replace(/\[\w{0,32}\]$/, "").replace(/[-_]/g, ""))
+/** Kubernetes selectors name what was asked for; they hold no secret values. */
+const SELECTORS = new Set(["labelSelector", "fieldSelector"])
 
 const WORD = /[A-Za-z0-9_-]+/g
 const SCHEME = /(?:bearer|basic|token|apikey)(?=\s|$)\s*/iy
 const QUOTE = /["']/
+const INDEX = /\[\w{0,32}\]/y
+/** What `NAME=value` as a whole argument starts with, `--env=` and `name[0]` included. */
+const NOT_ASSIGNMENT = /[^A-Za-z0-9_.=[\]-]/
+/** `sh -c`, `bash -lc`: the argument after it is a script, where a value ends like a word. */
+const SCRIPT_FLAG = /^-[a-z]*c$/i
 const SPACE = /\s/
 const VALUE_END = /[\s"';&|]/g
-const HEADER_END = /["'\r\n]/g
+// `;` only before a space: AWS signatures hold `host;x-amz-date`.
+const HEADER_END = /["'\r\n]|;(?=\s)/g
+const NEWLINE = /[\r\n]/g
 
 /** What the next exec argument is expected to be. */
 type Pending = "value" | "header" | undefined
@@ -33,12 +43,24 @@ function find(re: RegExp, text: string, from: number): number {
   return re.exec(text)?.index ?? text.length
 }
 
+const escapedQuote = (text: string, i: number) => text[i] === "\\" && QUOTE.test(text[i + 1] ?? "")
+
+/** Where a quoted value ends: `"a\"b"` and, in JSON escaped once more (`\"a\"`), `\\\"` stay inside it. */
+function closingQuote(text: string, quote: string, from: number, escaped: boolean): number {
+  for (let at = text.indexOf(quote, from); at >= 0; at = text.indexOf(quote, at + 1)) {
+    if (quote === "'" && !escaped) return at
+    let slashes = 0
+    while (text[at - 1 - slashes] === "\\") slashes++
+    if (escaped ? slashes % 4 === 1 : slashes % 2 === 0) return escaped ? at - 1 : at
+  }
+  return text.length
+}
+
 /** Secret values inside one decoded argument or query value. */
-function scan(text: string): { spans: Span[]; pending: Pending } {
+function scan(text: string, script = false): { spans: Span[]; pending: Pending } {
   const spans: Span[] = []
   let pending: Pending
-  // `--password=two words` is one argument; in a shell script the value ends at the next space.
-  const firstBreak = text.search(/[\s"']/)
+  const firstOther = text.search(NOT_ASSIGNMENT)
   const words = new RegExp(WORD)
   for (let m = words.exec(text); m; m = words.exec(text)) {
     const word = m[0]
@@ -47,12 +69,19 @@ function scan(text: string): { spans: Span[]; pending: Pending } {
     const header = name.endsWith("authorization")
     const wordEnd = m.index + word.length
     let i = wordEnd
-    if (QUOTE.test(text[i] ?? "")) i++ // the closing quote of a JSON key
+    INDEX.lastIndex = i
+    if (INDEX.test(text)) i = INDEX.lastIndex
+    // The closing quote of a JSON key, escaped or not.
+    if (escapedQuote(text, i)) i += 2
+    else if (QUOTE.test(text[i] ?? "")) i++
     i = skipSpace(text, i)
     const separator = text[i] === "=" || text[i] === ":" ? text[i] : undefined
     if (separator) i = skipSpace(text, i + 1)
     // Without `=` or `:` only an explicit option (`--password value`) or `Bearer value` names a value.
     else if (!(word.startsWith("-") || name === "bearer") || (i === wordEnd && i < text.length)) continue
+    const valueStart = i
+    const escaped = escapedQuote(text, i)
+    if (escaped) i++
     const quote = QUOTE.test(text[i] ?? "") ? text[i] : undefined
     if (quote) i++
     if (header) {
@@ -65,11 +94,12 @@ function scan(text: string): { spans: Span[]; pending: Pending } {
     }
     if (!separator && !quote && text.startsWith("--", i)) continue // the next option, not a value
     let end: number
-    if (quote) {
-      const close = text.indexOf(quote, i)
-      end = close < 0 ? text.length : close
-    } else if (separator === "=" && text.startsWith("-") && (firstBreak < 0 || m.index <= firstBreak)) {
-      end = text.length
+    if (separator === "=" && !script && (firstOther < 0 || m.index < firstOther)) {
+      // The argument is the assignment: `;`, `&` or a quote belong to the value.
+      i = valueStart
+      end = find(NEWLINE, text, i)
+    } else if (quote) {
+      end = closingQuote(text, quote, i, escaped)
     } else {
       end = find(header ? HEADER_END : VALUE_END, text, i)
     }
@@ -104,6 +134,7 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
   if (query < 0) return { uri, masked: false }
   let masked = false
   let pending: Pending
+  let script = false
   const params = uri
     .slice(query + 1)
     .split("&")
@@ -111,18 +142,25 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
       const eq = param.indexOf("=")
       if (eq < 0) return param
       const key = decode(param.slice(0, eq)).text
+      if (SELECTORS.has(key)) return param
       const raw = param.slice(eq + 1)
       const { text, at } = decode(raw)
       let spans: Span[]
       if (key !== "command") {
         spans = isSecretName(key) && text ? [[0, text.length]] : scan(text).spans
-      } else if (pending && !text.startsWith("--")) {
-        SCHEME.lastIndex = 0
-        const from = pending === "header" && SCHEME.test(text) ? SCHEME.lastIndex : 0
-        spans = from < text.length ? [[from, text.length]] : []
-        if (spans.length > 0) pending = undefined
       } else {
-        ;({ spans, pending } = scan(text))
+        const inScript = script
+        script = SCRIPT_FLAG.test(text)
+        if (pending && (text === "=" || text === ":")) {
+          spans = [] // `--password = value` as three arguments
+        } else if (pending && !text.startsWith("--")) {
+          SCHEME.lastIndex = 0
+          const from = pending === "header" && SCHEME.test(text) ? SCHEME.lastIndex : 0
+          spans = from < text.length ? [[from, text.length]] : []
+          if (spans.length > 0) pending = undefined
+        } else {
+          ;({ spans, pending } = scan(text, inScript))
+        }
       }
       if (spans.length === 0) return param
       masked = true

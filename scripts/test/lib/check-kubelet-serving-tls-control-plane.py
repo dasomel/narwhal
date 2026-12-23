@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import sys
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 INIT = "scripts/cluster/02-init-cluster.sh"
 CNI = "scripts/cluster/03-cni-install.sh"
@@ -173,7 +175,7 @@ def flow(files, scenario):
                 base += ["--node", f"{host}=tester@{host}"]
             try:
                 p = subprocess.run(base + list(options), env={**env, "FAIL_PEER": bad_peer, "STALE_API": stale_api},
-                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=HANG_TIMEOUT)
             except subprocess.TimeoutExpired:
                 # Diagnose an intermittent stall seen 2026-11-26 that did not reproduce: show what is blocked.
                 print(subprocess.run(["ps", "-o", "pid,ppid,etime,command", "-ax"], capture_output=True,

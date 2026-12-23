@@ -2,6 +2,8 @@
 """R471b (#977): behavioural harness for scripts/ops/upgrade-k8s.sh with stubbed CLIs."""
 from __future__ import annotations
 
+import atexit
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 import json
 import os
@@ -11,7 +13,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
+
+from hang_timeout import HANG_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[3]
 UPGRADE_SH = ROOT / "scripts/ops/upgrade-k8s.sh"
@@ -107,87 +113,31 @@ def write_exec(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-def make_env(root: Path, nodes_spec: list[tuple[str, str, str]], server_url: str = "https://127.0.0.1:6443") -> dict:
-    """Create stubbed bin/, cluster state JSON, and node filesystem roots."""
+_STUBS_LOCK = threading.Lock()
+_STUBS_DIR: Path | None = None
+
+
+def shared_stubs() -> Path:
+    """Stub CLIs, written once per process. They keep no state of their own (all of it is under $STUB_ROOT), and macOS
+    scans every new executable on its first run (about 0.2 s each), so a fresh copy per case dominated the run time (#1141)."""
+    global _STUBS_DIR
+    with _STUBS_LOCK:
+        if _STUBS_DIR is None:
+            shared = Path(tempfile.mkdtemp(prefix="k8s-upgrade-stubs."))
+            atexit.register(shutil.rmtree, shared, True)
+            _write_stubs(shared)
+            _STUBS_DIR = shared
+    return _STUBS_DIR
+
+
+def _write_stubs(root: Path) -> None:
     bindir = root / "bin"
-    bindir.mkdir(parents=True, exist_ok=True)
-    cluster_file = root / "cluster.json"
-    log_file = root / "actions.log"
-    log_file.write_text("", encoding="utf-8")
-    state_dir = root / "op-state"
-    kubeconfig = root / "kubeconfig"
-    kubeconfig.write_text(
-        f"apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster:\n    server: {server_url}\n",
-        encoding="utf-8",
-    )
+    bindir.mkdir()
     verify_script = root / "verify-cluster-stub.sh"
     write_exec(
         verify_script,
         '#!/usr/bin/env bash\nprintf "%s\\n" "${NARWHAL_TOPOLOGY-<unset>}" >> "$STUB_ROOT/verify-topology.log"\nexit "${STUB_VERIFY_RC:-0}"\n',
     )
-
-    nodes_data = []
-    for idx, (name, role, ver) in enumerate(nodes_spec):
-        minor = ".".join(ver.lstrip("v").split(".")[:2])
-        ndir = root / "nodes" / name
-        (ndir / "etc/kubernetes/manifests").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/kubernetes/patches").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/kubernetes/pki/etcd").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/kubernetes/.narwhal-tmp").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/apt/keyrings").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/apt/sources.list.d").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/containerd/certs.d").mkdir(parents=True, exist_ok=True)
-        (ndir / "var/lib/etcd").mkdir(parents=True, exist_ok=True)
-        (ndir / "var/lib/kubelet").mkdir(parents=True, exist_ok=True)
-        (ndir / "var/lib/narwhal/k8s-upgrade").mkdir(parents=True, exist_ok=True)
-        (ndir / "var/lib/kubelet/config.yaml").write_text("apiVersion: kubelet.config.k8s.io/v1beta1\n", encoding="utf-8")
-        (ndir / "var/lib/kubelet/config.yaml").chmod(0o600)
-        (ndir / "usr/lib/systemd/system/kubelet.service.d").mkdir(parents=True, exist_ok=True)
-        (ndir / "etc/systemd/system").mkdir(parents=True, exist_ok=True)
-        for unit_file in (ndir / "usr/lib/systemd/system/kubelet.service", ndir / "usr/lib/systemd/system/kubelet.service.d/10-kubeadm.conf"):
-            unit_file.write_text("[Service]\n", encoding="utf-8")
-            unit_file.chmod(0o600)
-        (ndir / "var/lib/kubelet/instance-config.yaml").write_text(f"apiVersion: kubelet.config.k8s.io/v1beta1\n# orig-{name}\n", encoding="utf-8")
-        (ndir / "etc/apt/keyrings/kubernetes-apt-keyring.gpg").write_text(f"KEY-{minor}\n", encoding="utf-8")
-        (ndir / "etc/apt/sources.list.d/kubernetes.list").write_text(
-            f"deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v{minor}/deb/ /\n",
-            encoding="utf-8",
-        )
-        (ndir / "pid.txt").write_text("1001\n", encoding="utf-8")
-        (ndir / "images.txt").write_text("", encoding="utf-8")
-        (ndir / "pkgs.json").write_text(
-            json.dumps({"kubeadm": f"{ver.lstrip('v')}-1.1", "kubelet": f"{ver.lstrip('v')}-1.1", "kubectl": f"{ver.lstrip('v')}-1.1"}),
-            encoding="utf-8",
-        )
-        if role == "control-plane":
-            (ndir / "etc/kubernetes/manifests/kube-apiserver.yaml").write_text(
-                APISERVER_YAML_TMPL.format(ver=ver), encoding="utf-8"
-            )
-            (ndir / "etc/kubernetes/manifests/etcd.yaml").write_text(
-                ETCD_YAML_TMPL.format(etcd_ver="3.5.16-0", node_name=name, ip=f"192.168.56.{10 + idx}"), encoding="utf-8"
-            )
-            (ndir / "etc/kubernetes/manifests/kube-controller-manager.yaml").write_text(CM_MANIFEST_YAML, encoding="utf-8")
-            (ndir / "etc/kubernetes/patches/kube-apiserver+strategic.yaml").write_text(EXISTING_PATCH, encoding="utf-8")
-            (ndir / "etc/kubernetes/pki/oidc-ca.crt").write_text("-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n", encoding="utf-8")
-            for cert_name in ("ca.crt", "server.crt", "server.key"):
-                (ndir / "etc/kubernetes/pki/etcd" / cert_name).write_text(f"FAKE-{cert_name}\n", encoding="utf-8")
-        labels = {"node-role.kubernetes.io/control-plane": ""} if role == "control-plane" else {}
-        nodes_data.append({"name": name, "role": role, "labels": labels, "version": ver, "ready": True, "cordoned": False, "taints": []})
-
-    cluster = {
-        "serverUrl": server_url,
-        "serverVersion": nodes_spec[0][2],
-        "nodes": nodes_data,
-        "kubeadmConfig": CLUSTER_CONFIG_YAML,
-        "kubeadmConfigRv": "10",
-        "metrics": "# TYPE apiserver_requested_deprecated_apis gauge\n",
-        "veleroBackups": [],
-        "cisCronJobs": [],
-        "cisRecords": {},
-        "reportCm": None,
-        "reportCmRv": 0,
-    }
-    cluster_file.write_text(json.dumps(cluster, indent=2), encoding="utf-8")
 
     write_exec(bindir / "sudo", r'''#!/usr/bin/env bash
 if [[ "${1:-}" == "-n" ]]; then shift; fi
@@ -966,6 +916,92 @@ print(f"stub kubectl: unhandled args {sys.argv[1:]}", file=sys.stderr)
 sys.exit(2)
 ''')
 
+    # A case that writes to bin/<stub> through its symlink would change it for every other case: fail instead.
+    for stub in (*bindir.iterdir(), verify_script):
+        stub.chmod(0o555)
+
+
+def make_env(root: Path, nodes_spec: list[tuple[str, str, str]], server_url: str = "https://127.0.0.1:6443") -> dict:
+    """Create stubbed bin/, cluster state JSON, and node filesystem roots."""
+    bindir = root / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    cluster_file = root / "cluster.json"
+    log_file = root / "actions.log"
+    log_file.write_text("", encoding="utf-8")
+    state_dir = root / "op-state"
+    kubeconfig = root / "kubeconfig"
+    kubeconfig.write_text(
+        f"apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster:\n    server: {server_url}\n",
+        encoding="utf-8",
+    )
+    shared = shared_stubs()
+    for stub in (shared / "bin").iterdir():
+        (bindir / stub.name).symlink_to(stub)
+    verify_script = shared / "verify-cluster-stub.sh"
+
+    nodes_data = []
+    for idx, (name, role, ver) in enumerate(nodes_spec):
+        minor = ".".join(ver.lstrip("v").split(".")[:2])
+        ndir = root / "nodes" / name
+        (ndir / "etc/kubernetes/manifests").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/kubernetes/patches").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/kubernetes/pki/etcd").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/kubernetes/.narwhal-tmp").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/apt/keyrings").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/apt/sources.list.d").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/containerd/certs.d").mkdir(parents=True, exist_ok=True)
+        (ndir / "var/lib/etcd").mkdir(parents=True, exist_ok=True)
+        (ndir / "var/lib/kubelet").mkdir(parents=True, exist_ok=True)
+        (ndir / "var/lib/narwhal/k8s-upgrade").mkdir(parents=True, exist_ok=True)
+        (ndir / "var/lib/kubelet/config.yaml").write_text("apiVersion: kubelet.config.k8s.io/v1beta1\n", encoding="utf-8")
+        (ndir / "var/lib/kubelet/config.yaml").chmod(0o600)
+        (ndir / "usr/lib/systemd/system/kubelet.service.d").mkdir(parents=True, exist_ok=True)
+        (ndir / "etc/systemd/system").mkdir(parents=True, exist_ok=True)
+        for unit_file in (ndir / "usr/lib/systemd/system/kubelet.service", ndir / "usr/lib/systemd/system/kubelet.service.d/10-kubeadm.conf"):
+            unit_file.write_text("[Service]\n", encoding="utf-8")
+            unit_file.chmod(0o600)
+        (ndir / "var/lib/kubelet/instance-config.yaml").write_text(f"apiVersion: kubelet.config.k8s.io/v1beta1\n# orig-{name}\n", encoding="utf-8")
+        (ndir / "etc/apt/keyrings/kubernetes-apt-keyring.gpg").write_text(f"KEY-{minor}\n", encoding="utf-8")
+        (ndir / "etc/apt/sources.list.d/kubernetes.list").write_text(
+            f"deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v{minor}/deb/ /\n",
+            encoding="utf-8",
+        )
+        (ndir / "pid.txt").write_text("1001\n", encoding="utf-8")
+        (ndir / "images.txt").write_text("", encoding="utf-8")
+        (ndir / "pkgs.json").write_text(
+            json.dumps({"kubeadm": f"{ver.lstrip('v')}-1.1", "kubelet": f"{ver.lstrip('v')}-1.1", "kubectl": f"{ver.lstrip('v')}-1.1"}),
+            encoding="utf-8",
+        )
+        if role == "control-plane":
+            (ndir / "etc/kubernetes/manifests/kube-apiserver.yaml").write_text(
+                APISERVER_YAML_TMPL.format(ver=ver), encoding="utf-8"
+            )
+            (ndir / "etc/kubernetes/manifests/etcd.yaml").write_text(
+                ETCD_YAML_TMPL.format(etcd_ver="3.5.16-0", node_name=name, ip=f"192.168.56.{10 + idx}"), encoding="utf-8"
+            )
+            (ndir / "etc/kubernetes/manifests/kube-controller-manager.yaml").write_text(CM_MANIFEST_YAML, encoding="utf-8")
+            (ndir / "etc/kubernetes/patches/kube-apiserver+strategic.yaml").write_text(EXISTING_PATCH, encoding="utf-8")
+            (ndir / "etc/kubernetes/pki/oidc-ca.crt").write_text("-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n", encoding="utf-8")
+            for cert_name in ("ca.crt", "server.crt", "server.key"):
+                (ndir / "etc/kubernetes/pki/etcd" / cert_name).write_text(f"FAKE-{cert_name}\n", encoding="utf-8")
+        labels = {"node-role.kubernetes.io/control-plane": ""} if role == "control-plane" else {}
+        nodes_data.append({"name": name, "role": role, "labels": labels, "version": ver, "ready": True, "cordoned": False, "taints": []})
+
+    cluster = {
+        "serverUrl": server_url,
+        "serverVersion": nodes_spec[0][2],
+        "nodes": nodes_data,
+        "kubeadmConfig": CLUSTER_CONFIG_YAML,
+        "kubeadmConfigRv": "10",
+        "metrics": "# TYPE apiserver_requested_deprecated_apis gauge\n",
+        "veleroBackups": [],
+        "cisCronJobs": [],
+        "cisRecords": {},
+        "reportCm": None,
+        "reportCmRv": 0,
+    }
+    cluster_file.write_text(json.dumps(cluster, indent=2), encoding="utf-8")
+
     return {
         "PATH": f"{bindir}:{os.environ['PATH']}",
         "STUB_ROOT": str(root),
@@ -992,7 +1028,7 @@ def run_cli(env_info: dict, node_args: list[str], extra: list[str], overrides: d
     if overrides:
         env.update(overrides)
     cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_info["kubeconfig"], "--timeout", "5"] + node_args + extra
-    return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=60)
+    return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
 
 
 def read_report(env_info: dict) -> dict:
@@ -1439,7 +1475,7 @@ def test_m1_rollback_readyz_wait_and_timeout():
         sub_env = {k: v for k, v in env_to.items() if isinstance(v, str) and k != "kubeconfig"}
         sub_env["HOME"] = os.environ.get("HOME", "/tmp")
         sub_env["STUB_READYZ_FAIL"] = "1"
-        rb_to = subprocess.run(cmd, env=sub_env, text=True, capture_output=True, timeout=30)
+        rb_to = subprocess.run(cmd, env=sub_env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
         assert rb_to.returncode != 0
         assert "--rollback is idempotent" in rb_to.stderr
         kc_g = next(g for g in read_report(env)["gates"] if g["id"] == "rollback_kubeadm_config")
@@ -1457,7 +1493,8 @@ def test_l1_to_l8_and_open_questions():
         bad_helper.write_text("NOT-JSON", encoding="utf-8")
         # Break kubectl version so load_cluster_basics fails? Instead break kubectl get nodes output to invalid JSON -> kubelet-skew exits rc=1
         c_orig = (root / "bin/kubectl").read_text()
-        (root / "bin/kubectl").write_text(c_orig.replace('print(json.dumps({"items": items}))', 'print("NOT-JSON")'))
+        (root / "bin/kubectl").unlink()  # a symlink to the shared stub: replace it, never write through it
+        write_exec(root / "bin/kubectl", c_orig.replace('print(json.dumps({"items": items}))', 'print("NOT-JSON")'))
         r = run_cli(env, ["--node", "master-1=u@master-1"], ["--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--preflight", "--accept-downtime"])
         assert r.returncode != 0
         sk_g = next(g for g in read_report(env)["gates"] if g["id"] == "kubelet_skew")
@@ -1551,7 +1588,7 @@ def test_l1_to_l8_and_open_questions():
         empty_m = root / "empty-manifests"
         empty_m.mkdir()
         sub_env = dict(os.environ, PATH=env["PATH"], STUB_NODE="master-1", STUB_NODE_DIR=str(root / "nodes/master-1"), K8S_MANIFEST_DIR=str(empty_m))
-        r_miss = subprocess.run([BASH_BIN, str(node_sh), "step-kubeadm", "first", "v1.35.8"], env=sub_env, text=True, capture_output=True, timeout=15)
+        r_miss = subprocess.run([BASH_BIN, str(node_sh), "step-kubeadm", "first", "v1.35.8"], env=sub_env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
         assert r_miss.returncode != 0 and "missing or invalid static-pod manifest" in r_miss.stderr, f"L7 missing explicit error: {r_miss.stderr}"
 
         # SIGTERM during apply prints current node's ROLLBACK COMMAND and UNCORDON COMMAND
@@ -1562,13 +1599,13 @@ def test_l1_to_l8_and_open_questions():
         sub_env2["STUB_SLEEP_KUBEADM_SECS"] = "5"
         cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_sig["kubeconfig"], "--timeout", "5", "--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1", "--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
         proc = subprocess.Popen(cmd, env=sub_env2, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        deadline = time.time() + 15
+        deadline = time.time() + HANG_TIMEOUT
         while time.time() < deadline:
             if "kubeadm master-1 upgrade apply" in env_sig["log_file"].read_text():
                 break
             time.sleep(0.05)
         os.killpg(proc.pid, signal.SIGTERM)
-        _out, err = proc.communicate(timeout=15)
+        _out, err = proc.communicate(timeout=HANG_TIMEOUT)
         assert proc.returncode != 0 and "ROLLBACK COMMAND:" in err and "UNCORDON COMMAND:" in err, f"L7 SIGTERM must print rollback+uncordon hint; rc={proc.returncode} err={err}"
 
     # L8: stale state.json.lock refuses --apply with holder PID and leaves lock intact
@@ -2054,13 +2091,13 @@ def test_fix6_apply_failure_and_signal_hint_order_and_state_write_failure():
         sub_env["STUB_SLEEP_KUBEADM_SECS"] = "5"
         cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env["kubeconfig"], "--timeout", "5", "--node", "master-1=u@master-1", "--node", "master-2=u@master-2"] + plain
         proc = subprocess.Popen(cmd, env=sub_env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        deadline = time.time() + 30
+        deadline = time.time() + HANG_TIMEOUT
         while time.time() < deadline:
             if "kubeadm master-2 upgrade node" in env["log_file"].read_text():
                 break
             time.sleep(0.05)
         os.killpg(proc.pid, signal.SIGTERM)
-        _out, err = proc.communicate(timeout=15)
+        _out, err = proc.communicate(timeout=HANG_TIMEOUT)
         order = [ln.split("--node ")[1].split()[0] for ln in err.splitlines() if ln.startswith("ROLLBACK COMMAND:")]
         assert order == ["master-2=u@master-2", "master-1=u@master-1"], f"M5 order {order}\n{err}"
     # L4: a state write that fails around a step is a step FAIL (set -e is off under `if !`), never a silent pass.
@@ -2321,8 +2358,21 @@ def main() -> int:
         test_stale_checkpoint_state_is_reported_and_kept,
         test_verify_cluster_topology_and_mirror_pod_poll,
     ]
-    for fn in tests:
-        fn()
+    # Every case has its own temp dir, state dir and environment; only the read-only stubs are shared.
+    pool = ThreadPoolExecutor(max_workers=4)
+    futures = {pool.submit(fn): fn.__name__ for fn in tests}
+    failed = False
+    for done in as_completed(futures):
+        if done.cancelled() or done.exception() is None:
+            continue
+        failed = True
+        pool.shutdown(wait=False, cancel_futures=True)  # first failure: start no further case
+        err = done.exception()
+        print(f"FAIL: R471b {futures[done]}: {type(err).__name__}: {err}", file=sys.stderr)
+        traceback.print_exception(type(err), err, err.__traceback__)
+    pool.shutdown()
+    if failed:
+        return 1
     print(f"PASS: R471b k8s upgrade behavioural harness ({len(tests)} suites passed)")
     return 0
 

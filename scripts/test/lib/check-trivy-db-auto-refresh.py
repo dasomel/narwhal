@@ -39,6 +39,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 CRON = "gitops/resources/trivy-db-refresh.yaml"
 APP = "gitops/charts/narwhal-apps/templates/trivy-db-refresh.yaml"
@@ -203,7 +205,7 @@ def run_script(root, case):
         env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_STATE=str(state),
                    HARBOR_REGISTRY="harbor.example.test", HARBOR_USERNAME="robot$trivy-db+trivy-db-refresh",
                    HARBOR_PASSWORD=PASSWORD, **case.get("env", {}))
-        p = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         calls = (state / "calls").read_text() if (state / "calls").exists() else ""
         return p.returncode, p.stdout, p.stderr, calls
 
@@ -372,7 +374,7 @@ def harbor_run(code, state, reset, extra_env=None):
                    SECDB_KEEP="2", SECDB_ROBOT_PW=PASSWORD, SECDB_ROBOT_HAS_SECRET="1" if not reset else "0")
         if extra_env:
             env.update(extra_env)
-        p = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=60)
+        p = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
     finally:
         srv.shutdown()
         srv.server_close()
@@ -406,7 +408,7 @@ def harbor_bash_run(root, state, extra_env=None):
                        HARBOR_ADMIN_PASS="adminpw", DOMAIN="example.test")
             if extra_env:
                 env.update(extra_env)
-            p = subprocess.run(["bash", "-c", wrapper], env=env, capture_output=True, text=True, timeout=60)
+            p = subprocess.run(["bash", "-c", wrapper], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
             secret_doc = json.loads(applied.read_text()) if applied.exists() else None
             return p, secret_doc
     finally:

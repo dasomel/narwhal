@@ -47,6 +47,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = "scripts/common/02-containerd.sh"
 INIT = "scripts/cluster/02-init-cluster.sh"
@@ -126,7 +128,7 @@ def apply_python_patch(script, text, tag="PYEOF", args=()):
         cfg = Path(tmp) / "config.toml"
         cfg.write_text(text)
         proc = subprocess.run([sys.executable, "-I", "-c", m.group(1), str(cfg), *args],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=HANG_TIMEOUT)
         if proc.returncode != 0:
             raise ValueError(f"{tag} patch exited {proc.returncode}: {proc.stderr.strip()}")
         return cfg.read_text()

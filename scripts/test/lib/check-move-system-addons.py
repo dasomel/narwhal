@@ -24,6 +24,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 PATHS = {
     "tpl": "gitops/charts/narwhal-apps/templates/kubelet-csr-approver.yaml",
@@ -306,7 +308,7 @@ class Sandbox:
     def run(self, *flags, extra_env=None):
         env = {**os.environ, **(extra_env or {}), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "STUB_STATE": str(self.state_path),
                "STUB_LOG": str(self.log_path), "MOVE_POLL_SECONDS": "0"}
-        return subprocess.run(["bash", str(self.script), *flags, "--timeout", "3"], text=True, capture_output=True, env=env, timeout=120)
+        return subprocess.run(["bash", str(self.script), *flags, "--timeout", "3"], text=True, capture_output=True, env=env, timeout=HANG_TIMEOUT)
 
 
 def names(state, ns):

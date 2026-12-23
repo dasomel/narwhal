@@ -30,6 +30,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 LIB = "scripts/common/lib.sh"
 VERIFY = "scripts/test/verify-cluster.sh"
 P13 = "scripts/cluster/13-2-narwhal-portal-bindings.sh"
@@ -82,7 +84,7 @@ def run_select(body, call, kubectl_body):
         k.write_text("#!/bin/bash\n" + kubectl_body + "\n")
         k.chmod(0o755)
         prog = f'PATH="{d}:$PATH"\n{body}\nout=$({call}); rc=$?\necho "OUT=${{out}} RC=${{rc}}"'
-        r = subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=HANG_TIMEOUT)
         m = re.search(r"OUT=(.*) RC=(\d+)", r.stdout)
         return (m.group(1), int(m.group(2))) if m else (r.stdout + r.stderr, -1)
 
@@ -104,7 +106,7 @@ def config_run(src):
             log = Path(d, "calls.log")
             prog = (f'PATH="{d}:$PATH"\nexport LOG="{log}"\nKC_ADMIN_PASS=pw\n{m.group(0)}\n{login}\n{plain}\n'
                     "kcadm_login config credentials --user u </dev/null\nkcadm get clients -r narwhal </dev/null")
-            subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=30)
+            subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=HANG_TIMEOUT)
             runs.append([[x for x in c.split("\n") if x] for c in log.read_text().split("CALL\n") if c] if log.exists() else [])
     return runs
 
@@ -123,7 +125,7 @@ def cleanup_run(src, with_prev):
         log = Path(d, "calls.log")
         prev = "trap 'echo PREV_HANDLER_RAN' EXIT\n" if with_prev else ""
         prog = f'PATH="{d}:$PATH"\nexport LOG="{log}"\n{prev}{cfg.group(0)}\n{m.group(0)}\nkill -INT $$\nsleep 5\n'
-        r = subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=HANG_TIMEOUT)
         return (log.read_text() if log.exists() else "") + "|" + r.stdout
 
 
@@ -135,7 +137,7 @@ def fail_run(src, pw, secret):
     if not fl:
         return None
     prog = f'fail() {{ echo "FAILMSG $*"; }}\nKC_ADMIN_PASS={pw}\nKC_ADMIN_SECRET={secret}\n' + "\n".join(st) + "\n" + fl.group(0) + "\n"
-    r = subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["/bin/bash", "-c", prog], capture_output=True, text=True, timeout=HANG_TIMEOUT)
     return r.stdout + r.stderr
 
 

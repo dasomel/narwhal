@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 
 REPO = Path(__file__).resolve().parents[3]
 ROOT = REPO
@@ -97,7 +99,7 @@ def _run_encrypt(script, recipient, env=None, prefill=(), plain=b"raft-snapshot-
         .replace("/snapshots/", f"{w}/snapshots/")
     e = {"PATH": f"{w}/bin:{os.environ['PATH']}", "HOME": str(w), "KEEP": "7"}
     e.update(env or {})
-    r = subprocess.run(["/bin/sh", "-c", body], env=e, capture_output=True, text=True, timeout=120)
+    r = subprocess.run(["/bin/sh", "-c", body], env=e, capture_output=True, text=True, timeout=HANG_TIMEOUT)
     return r.returncode, r.stdout + r.stderr, w
 
 

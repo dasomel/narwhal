@@ -27,6 +27,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 ARGO = ROOT / "scripts/cluster/13-argocd.sh"
 PHASE2 = ROOT / "scripts/cluster/06-phase2-start.sh"
@@ -133,7 +135,7 @@ def run_block(argo: str, fail_applies: int, fail_waits: bool = False) -> tuple[i
         script.write_text("#!/bin/bash\nset -euo pipefail\n" + (block(argo) or "exit 99\n"))
         env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_DIR=d, FAIL_APPLIES=str(fail_applies),
                    FAIL_WAITS="1" if fail_waits else "0")
-        p = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
 
         def lines(name):
             f = Path(d, name)
@@ -192,7 +194,7 @@ def run_loop_problems(phase2: str) -> list[str]:
                 f = Path(d, name)
                 f.write_text(f'#!/bin/bash\necho {name} >> "{d}/ran.log"\n' + ("exit 1\n" if name == failing else "exit 0\n"))
             Path(d, "loop.sh").write_text(f'set -euo pipefail\nSCRIPT_DIR="{d}"\n' + m.group(0) + "\n")
-            p = subprocess.run(["bash", str(Path(d, "loop.sh"))], capture_output=True, text=True, timeout=60)
+            p = subprocess.run(["bash", str(Path(d, "loop.sh"))], capture_output=True, text=True, timeout=HANG_TIMEOUT)
             ran = Path(d, "ran.log").read_text().split()
             if want_rc_zero and (p.returncode != 0 or ran != scripts):
                 out.append(f"run loop with every script passing: want rc 0 running all, got rc {p.returncode} after {ran}")

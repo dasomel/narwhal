@@ -9,6 +9,8 @@ import tempfile
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 BOOTSTRAP = ROOT / "scripts/cluster/13-argocd.sh"
 NAME = "argocd-applicationset-controller"
@@ -54,7 +56,7 @@ def verify(expected, actual):
 
 def render(manifest, script=BOOTSTRAP):
     output = subprocess.check_output(
-        ["bash", str(script), "--render-install", str(manifest)], text=True, timeout=20,
+        ["bash", str(script), "--render-install", str(manifest)], text=True, timeout=HANG_TIMEOUT,
     )
     return list(yaml.safe_load_all(output))
 

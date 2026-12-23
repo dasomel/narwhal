@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'scripts/test/show-credentials.sh'
 MARKER = 'clusterissuer/narwhal-ca-issuer'
@@ -36,7 +38,7 @@ def run(path, narwhal, args=()):
         env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', STUB_LOG=str(log),
                    STUB_NARWHAL='1' if narwhal else '0', STUB_MARKER=MARKER)
         proc = subprocess.run(['bash', str(path), *args], env=env, capture_output=True,
-                              text=True, timeout=60)
+                              text=True, timeout=HANG_TIMEOUT)
         calls = log.read_text().splitlines() if log.exists() else []
     return proc, calls
 

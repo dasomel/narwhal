@@ -20,6 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 NEW = "scripts/cluster/11-1-keycloak-admin.sh"
 PHASE2 = "scripts/cluster/06-phase2-start.sh"
 LIB = "scripts/common/lib.sh"
@@ -52,7 +54,7 @@ def _kc_login_behavior(s, errs):
         "  return 7\n}\n"
     )
     res = subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + m.group(0) + f'kc_login admin {SECRET} && echo LOGIN_OK; echo "rc=$?"'],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=HANG_TIMEOUT)
     out = res.stdout + res.stderr
     if SECRET in out:
         errs.append("kc_login output contains the password")
@@ -65,7 +67,7 @@ def _kc_login_behavior(s, errs):
     if "kcadm login failed (rc=7)" not in res.stderr:
         errs.append("kc_login must keep kcadm's exit code in the message and return it")
     ok = subprocess.run(["bash", "-c", "set -euo pipefail\nkc_exec_pw() { return 0; }\n" + m.group(0) + "kc_login admin x"],
-                        capture_output=True, text=True, timeout=30)
+                        capture_output=True, text=True, timeout=HANG_TIMEOUT)
     if ok.returncode != 0 or ok.stdout or ok.stderr:
         errs.append("kc_login must succeed silently when kcadm succeeds")
 

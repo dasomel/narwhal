@@ -32,6 +32,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 
 FILES = {
@@ -318,7 +320,7 @@ sys.exit(0)
                 "--pvc", "prom-pvc-prometheus-prometheus-stack-kube-prom-prometheus-0",
                 "--target", target,
             ] + extra_args
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
             return proc, log_file.read_text(encoding="utf-8"), chown_log.read_text(encoding="utf-8")
 
         # Case A: Dry-run default (read-only)
@@ -402,7 +404,7 @@ sys.exit(0)
                 "--pvc", "prom-pvc-prometheus-prometheus-stack-kube-prom-prometheus-0",
                 "--target", "0:10100",
             ],
-            env=env, capture_output=True, text=True, timeout=10,
+            env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
         )
         if p.returncode == 0:
             errors.append("migrate-pv-ownership must refuse UID 0 target")

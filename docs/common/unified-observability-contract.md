@@ -298,10 +298,10 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 
 - 자르는 길이(바이트, 문자 경계): `requestURI` 8192, `userAgent`·`username`·`uid` 600, `auditID`·`verb` 300, `objectRef` 값 300, 인가 annotation 1100, `responseStatus.message` 2048.
 - 그룹 이름 300바이트, 65개(권한 그룹 우선, 앞에서 2000개만 살핀다. 권한 그룹 세 개는 전체에서 찾는다). 결과가 190000바이트를 넘으면 8개. `sourceIPs`는 앞 16개와 마지막 1개.
-- 남기는 것: `user.extra`의 `authentication.kubernetes.io/` `credential-id`·`pod-name`·`pod-uid`·`node-name`·`node-uid`(값 2개, 256바이트), `authenticationMetadata.impersonationConstraint`, `authentication.k8s.io/` annotation 최대 4개.
-- 빠지는 것: 그 밖의 `user.extra` 키, annotation, 필드. 전체 줄은 컨트롤 플레인 노드의 감사 로그 파일에 있다.
+- 남기는 것: `user.extra`의 `authentication.kubernetes.io/` `credential-id`·`pod-name`·`pod-uid`·`node-name`·`node-uid`(값 2개, 256바이트), `authenticationMetadata.impersonationConstraint`, annotation `authentication.kubernetes.io/issued-credential-id`, `authentication.k8s.io/` annotation 최대 4개.
+- 빠지는 것: 그 밖의 `user.extra` 키, annotation, 필드. `user.extra`나 annotation이 64개를 넘으면 빠진 키 이름은 `droppedKeys`에 남기지 않고 `droppedFrom`에만 표시한다(Alloy CPU 상한). 전체 줄은 컨트롤 플레인 노드의 감사 로그 파일에 있다.
 
-포털은 `cutFields`와 `droppedFrom`을 `truncatedFields`에 더하고 `groupCounts`를 `groupCount`로 보여 준다. 자르기는 바이트, 포털 상한은 문자 수라서 잘린 값이 포털 상한보다 짧을 수 있기 때문이다. 템플릿은 R457이 SHA-256으로 고정한다. 바꿀 때는 검사 실패 메시지의 로컬 Alloy/Loki 사례를 먼저 실행한다.
+포털은 `cutFields`와 `droppedFrom`을 `truncatedFields`에 더하고 `groupCounts`를 `groupCount`로 보여 준다. 자르기는 바이트, 포털 상한은 문자 수라서 잘린 값이 포털 상한보다 짧을 수 있기 때문이다. 감사 `loki.process` 블록 전체(주석 포함)는 R457이 SHA-256으로 고정한다. 바꿀 때는 `scripts/test/audit-cut-local.py <alloy> <loki>`를 고정 버전 바이너리로 먼저 실행한다(로컬 프로세스만 쓰며 정적 스위트에는 없다).
 
 ## 범위 밖
 

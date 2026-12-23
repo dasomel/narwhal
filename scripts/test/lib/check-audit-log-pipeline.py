@@ -28,9 +28,9 @@ Pins, in both the GitOps k8s-monitoring Application and the 08-2-monitoring.sh b
     toRawJson of the event (so the line stays valid JSON and a shorter line is untouched), capped values stay
     above the portal parser's own caps, the administrator groups and the last source IP survive, the top-level
     narwhalTruncated mark is always set, and no literal Go-template opening braces reach extraConfig (the
-    k8s-monitoring chart runs Helm tpl over it); the whole template is pinned by SHA-256 and the stages of the
-    audit process by an exact ordered list, so no edit can change what a line says without a new local run;
-    the portal parser reads the mark;
+    k8s-monitoring chart runs Helm tpl over it); the whole audit loki.process block is pinned by SHA-256 in
+    each copy and its stages by an exact ordered list, so no edit inside it can change what a line says without
+    a new local run (scripts/test/audit-cut-local.py); the portal parser reads the mark;
   - the portal reader queries exactly {job="kube-apiserver-audit"} and reports zero lines over a window
     of 5 minutes or more as unavailable/no_audit_lines, never empty.
 """
@@ -131,16 +131,21 @@ ADMIN_GROUPS = '(list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-ad
 
 # Stages of the audit loki.process, in order. Anything else can rewrite or lose a line.
 STAGES = ["stage.json", "stage.drop", "stage.drop", "stage.drop", "stage.drop", "stage.template", "stage.output", "stage.static_labels"]
-# SHA-256 of the cut template (each line stripped, empty lines removed). The semantic checks below cannot see every
-# edit (a changed verb, a removed username), so any change needs the local run first, then the new digest.
-TEMPLATE_SHA256 = "e3ecd5a74a65790242d868f9870146b5d2747546b63bbacf8696cdba8d702d87"
+# SHA-256 of the whole audit loki.process body in each copy (each line stripped, empty lines removed). The semantic
+# checks below read text, not Alloy syntax: `stage . limit` or a block comment around the drops gets past them, and
+# they cannot see every template edit (a changed verb, a removed username). Comments are hashed too: removing them
+# would need an Alloy and template lexer. Cost: a comment edit also needs a new digest.
+PROCESS_SHA256 = "09ead87bf0e49b6aaa283bb6459087553163bb2296613f815dc6380c156c39b4"
 LOCAL_CASES = (
-    "run the rendered pipeline with the pinned Alloy and Loki binaries as local processes and confirm: lines up to the "
-    "threshold byte-identical; over-long URI, X-Forwarded-For, Audit-ID and 20000 groups with system:masters last arrive "
-    "as valid JSON with the mark; multi-byte cuts reach the portal parser marked and without U+FFFD; every client "
-    "field at its maximum at once stays below 200000 bytes; no line_too_long discard; the body and lease drops still apply"
+    "run scripts/test/audit-cut-local.py <alloy> <loki> with the pinned release binaries and get PASS (lines up to the "
+    "threshold byte-identical; long URI, X-Forwarded-For, Audit-ID, multi-byte and invalid-byte cuts, 20000 groups with "
+    "system:masters last, 60000 extras, many annotations, forged mark, every field at its maximum below Loki's 262144, "
+    "body and lease drops), then feed the multi-byte lines to the portal parser: marked, and no U+FFFD at a cut"
 )
 
+
+def digest(proc: str) -> str:
+    return hashlib.sha256("\n".join(l.strip() for l in proc.split("\n") if l.strip()).encode()).hexdigest()
 
 def actions(tmpl: str) -> tuple[list[tuple[int, str]], str]:
     """Split a << >> template into (block depth, action) pairs and the text outside the actions."""
@@ -165,9 +170,6 @@ def check_cut(label: str, proc: str, extra: str, portal: dict[str, int], errors:
     if not m or proc.count("stage.template {") != 1 or proc.count("stage.output {") != 1:
         err('needs exactly one stage.template (source "audit_cut", << >> replaced by string.replace) followed by stage.output (source "audit_cut")')
         return
-    normalized = "\n".join(l.strip() for l in m.group(1).split("\n") if l.strip())
-    if hashlib.sha256(normalized.encode()).hexdigest() != TEMPLATE_SHA256:
-        err(f"template differs from the reviewed SHA-256; before updating TEMPLATE_SHA256, {LOCAL_CASES}")
     code = re.sub(r"`.*?`", "``", re.sub(r"^\s*//.*$", "", proc, flags=re.M), flags=re.S)
     stages = re.findall(r"\bstage\.\w+", code)
     if stages != STAGES:
@@ -290,6 +292,8 @@ def check(t: dict[str, str]) -> list[str]:
             errors.append(f"{label}: stage.json must run before the stage.drop stages that read its extracted values")
         if len(re.findall(r"stage\.static_labels \{", proc)) != 1 or not re.search(r'values\s*=\s*\{\s*node\s*=\s*sys\.env\("HOSTNAME"\)\s*\}', proc):
             errors.append(f"{label}: audit loki.process must add exactly one constant label, node = sys.env(\"HOSTNAME\") (the node name, as the chart's pod-log discovery uses it; one value per control-plane node)")
+        if digest(proc) != PROCESS_SHA256:
+            errors.append(f"{label}: D-1155-CUT audit loki.process differs from the reviewed SHA-256; before updating PROCESS_SHA256, {LOCAL_CASES}")
         check_cut(label, proc, extra, portal, errors)
         for bad in ("stage.labels", "stage.label_keep", "stage.structured_metadata", "stage.regex", "stage.replace", "stage.match", "stage.truncate"):
             if bad in proc:
@@ -401,8 +405,12 @@ CUT_MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("edit: stage.pack added", "gitops", "stage.static_labels {", "stage.pack {}\n@stage.static_labels {", "stages must be exactly"),
     ("edit: stage.decolorize added", "boot", "stage.static_labels {", "stage.decolorize {}\n@stage.static_labels {", "stages must be exactly"),
     ("edit: stage.limit added", "gitops", "stage.static_labels {", "stage.limit { rate = 1\n@  burst = 1\n@  drop = true }\n@stage.static_labels {", "stages must be exactly"),
+    ("edit: stage written with spaces", "boot", "stage.static_labels {", "stage . limit { rate = 1\n@  burst = 1\n@  drop = true }\n@stage.static_labels {", "reviewed SHA-256"),
+    ("edit: many-extras shortcut removed", "gitops", "<<- if gt (len $x) 64 ->>", "<<- if false ->>", "reviewed SHA-256"),
+    ("edit: issued-credential-id no longer kept", "boot", '"authorization.k8s.io/reason" "authentication.kubernetes.io/issued-credential-id" ->>', '"authorization.k8s.io/reason" ->>', "reviewed SHA-256"),
     ("parser ignores the pipeline mark", "parser", "applyPipelineMark(input, record, truncated)", "void 0", "narwhalTruncated mark"),
 ]
+BLOCK_COMMENT = (("stage.drop {", "/* stage.drop {"), ("// D-1155-CUT", "*/ // D-1155-CUT"))
 PARITY_ONLY = {"parity-only: bootstrap block drifts from GitOps"}
 
 
@@ -459,7 +467,15 @@ def main() -> int:
             if not any(reason in e for e in errs):
                 print(f"FAIL: mutation {name!r} not rejected for {reason!r}: {errs}", file=sys.stderr)
                 return 1
-        print(f"PASS: R457 audit log pipeline pinned ({len(MUTATIONS) + len(CUT_MUTATIONS)} mutations rejected)")
+        for key in ("gitops", "boot"):
+            mutated = copy.deepcopy(texts)
+            for old, new in BLOCK_COMMENT:
+                at = mutated[key].index(old, mutated[key].index('loki.process "kube_apiserver_audit"'))
+                mutated[key] = mutated[key][:at] + new + mutated[key][at + len(old):]
+            if not any("reviewed SHA-256" in e for e in check(mutated)):
+                print(f"FAIL: mutation not rejected: drops inside a block comment ({key})", file=sys.stderr)
+                return 1
+        print(f"PASS: R457 audit log pipeline pinned ({len(MUTATIONS) + len(CUT_MUTATIONS) + 2} mutations rejected)")
         return 0
     print("PASS: R457 audit log pipeline pinned")
     return 0

@@ -37,11 +37,13 @@
       "status": "passed",
       "scope": "Local process run of the rendered pipeline, both copies, the portal parser on its output, and the static checks. Not a cluster run.",
       "evidence": [
-        "runtime: local Alloy 1.23.0 + Loki 3.7.11: 24 generated lines up to 5.1 MB, 22 arrived as valid JSON, 2 dropped by the existing body and lease stages, no line_too_long discard; lines up to 131072 bytes byte-identical",
-        "runtime: every client field at its maximum: 174281 bytes (control characters) and 132833 bytes (quotes); 20000 groups with system:masters last kept it, groupCount 20001",
-        "runtime: 300 lines of 90001 groups: Alloy CPU 8.7 s (first version 69.7 s), peak RSS 205 MiB",
-        "runtime: the portal parser accepted every Loki output line and marked the multi-byte cuts, no U+FFFD at a cut",
-        "test: check-audit-log-pipeline.py --mutation-verify rc 0 (86 mutations rejected)",
+        "runtime: local Alloy 1.23.0 + Loki 3.7.11: (first round) 24 generated lines up to 5.1 MB, 22 arrived as valid JSON, 2 dropped by the existing body and lease stages, no line_too_long discard; lines up to 131072 bytes byte-identical",
+        "runtime: scripts/test/audit-cut-local.py on the final pipeline: 19 cases PASS; every client field at its maximum with the longest annotation keys: 204551 bytes (control characters), 139419 (quotes), 71745 (emoji), below Loki's 262144; 20000 groups with system:masters last kept it, groupCount 20001",
+        "runtime: 300 lines of 90001 groups: Alloy CPU 8.7 s (first version 69.7 s), peak RSS 205 MiB (not re-measured after the second review)",
+        "runtime: 300 lines of 60000 impersonation extras: Alloy CPU 111.6 s before, 13.2 s after; 300 lines of 30000 annotations: 49.8 s before, 9.0 s after",
+        "runtime: a userAgent of invalid bytes only was emptied before, 600-byte cut kept after; the issued-credential-id annotation was dropped before, kept after",
+        "runtime: the portal parser accepted all 17 Loki output lines of the local script and marked the multi-byte cuts, no U+FFFD at a cut",
+        "test: check-audit-log-pipeline.py --mutation-verify rc 0 (91 mutations rejected)",
         "test: check-audit-retention-alerts.py --mutation-verify rc 0 (46 mutations, 10 promtool cases)",
         "test: portal vitest audit files, typecheck, lint, harness-rules; make validate; helm template; markdownlint; shellcheck counts equal to origin/main"
       ]

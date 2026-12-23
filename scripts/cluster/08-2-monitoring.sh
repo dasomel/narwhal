@@ -462,8 +462,9 @@ collectors:
               <<- $v := get (index . 0) (index . 1) ->>
               <<- if kindIs "string" $v ->>
                 <<- if gt (len $v) (index . 2) ->>
-                  <<- /* trunc counts bytes: drop the partial character it can leave at the end */ ->>
-                  <<- $_ := set (index . 0) (index . 1) (regexReplaceAllLiteral "\\x{FFFD}+$" (trunc (index . 2) $v) "") ->>
+                  <<- /* trunc counts bytes and can leave at most three broken ones at the end. Removing no more keeps a value */ ->>
+                  <<- /* of invalid bytes only (each is U+FFFD by now) from being emptied. */ ->>
+                  <<- $_ := set (index . 0) (index . 1) (regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc (index . 2) $v) "") ->>
                   <<- $_ := set (get (index . 3) "cut") (index . 4) true ->>
                 <<- end ->>
               <<- end ->>
@@ -474,7 +475,7 @@ collectors:
                   <<- $_ := unset (index $ 0) $k ->>
                   <<- $_ := set (get (index $ 2) "from") (index $ 3) true ->>
                   <<- if lt (len (get (index $ 2) "keys")) 32 ->>
-                    <<- $_ := set (get (index $ 2) "keys") (regexReplaceAllLiteral "\\x{FFFD}+$" (trunc 128 (print (index $ 3) ":" $k)) "") true ->>
+                    <<- $_ := set (get (index $ 2) "keys") (regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc 128 (print (index $ 3) ":" $k)) "") true ->>
                   <<- end ->>
                 <<- end ->>
               <<- end ->>
@@ -486,6 +487,13 @@ collectors:
               <<- template "cut" (list $u "uid" 600 $mark (print $name ".uid")) ->>
               <<- $x := get $u "extra" ->>
               <<- if kindIs "map" $x ->>
+                <<- /* D-1155-MANY: keep and drop one key at a time costs about a CPU second per line of 60000 keys, so a map */ ->>
+                <<- /* of more than 64 keys is replaced by its known keys. Cost: droppedKeys does not name what was left out. */ ->>
+                <<- if gt (len $x) 64 ->>
+                  <<- $x = pick $x "authentication.kubernetes.io/credential-id" "authentication.kubernetes.io/pod-name" "authentication.kubernetes.io/pod-uid" "authentication.kubernetes.io/node-name" "authentication.kubernetes.io/node-uid" ->>
+                  <<- $_ := set $u "extra" $x ->>
+                  <<- $_ := set (get $mark "from") (print $name ".extra") true ->>
+                <<- end ->>
                 <<- template "keep" (list $x (list "authentication.kubernetes.io/credential-id" "authentication.kubernetes.io/pod-name" "authentication.kubernetes.io/pod-uid" "authentication.kubernetes.io/node-name" "authentication.kubernetes.io/node-uid") $mark (print $name ".extra")) ->>
                 <<- range $k := keys $x ->>
                   <<- $values := get $x $k ->>
@@ -498,7 +506,7 @@ collectors:
                     <<- range $value := $values ->>
                       <<- $s := toString $value ->>
                       <<- if gt (len $s) 256 ->>
-                        <<- $s = regexReplaceAllLiteral "\\x{FFFD}+$" (trunc 256 $s) "" ->>
+                        <<- $s = regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc 256 $s) "" ->>
                         <<- $_ := set (get $mark "cut") (print $name ".extra") true ->>
                       <<- end ->>
                       <<- $short = append $short $s ->>
@@ -519,7 +527,7 @@ collectors:
                 <<- range $item := $g ->>
                   <<- $s := toString $item ->>
                   <<- if gt (len $s) 300 ->>
-                    <<- $s = regexReplaceAllLiteral "\\x{FFFD}+$" (trunc 300 $s) "" ->>
+                    <<- $s = regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc 300 $s) "" ->>
                     <<- $changed = true ->>
                   <<- end ->>
                   <<- if not (has $s $admins) ->>
@@ -576,13 +584,22 @@ collectors:
                 <<- end ->>
                 <<- $ann := get $e "annotations" ->>
                 <<- if kindIs "map" $ann ->>
-                  <<- $known := list "authorization.k8s.io/decision" "authorization.k8s.io/reason" ->>
+                  <<- $known := list "authorization.k8s.io/decision" "authorization.k8s.io/reason" "authentication.kubernetes.io/issued-credential-id" ->>
                   <<- range $k := sortAlpha (keys $ann) ->>
-                    <<- if and (hasPrefix "authentication.k8s.io/" $k) (lt (len $known) 6) ->><<- $known = append $known $k ->><<- end ->>
+                    <<- if and (hasPrefix "authentication.k8s.io/" $k) (lt (len $known) 7) ->><<- $known = append $known $k ->><<- end ->>
+                  <<- end ->>
+                  <<- if gt (len $ann) 64 ->>
+                    <<- /* D-1155-MANY */ ->>
+                    <<- $few := dict ->>
+                    <<- range $k := $known ->><<- if hasKey $ann $k ->><<- $_ := set $few $k (get $ann $k) ->><<- end ->><<- end ->>
+                    <<- $ann = $few ->>
+                    <<- $_ := set $e "annotations" $ann ->>
+                    <<- $_ := set (get $mark "from") "annotations" true ->>
                   <<- end ->>
                   <<- template "keep" (list $ann $known $mark "annotations") ->>
                   <<- template "cut" (list $ann "authorization.k8s.io/decision" 1100 $mark "annotations.authorization.k8s.io/decision") ->>
                   <<- template "cut" (list $ann "authorization.k8s.io/reason" 1100 $mark "annotations.authorization.k8s.io/reason") ->>
+                  <<- template "cut" (list $ann "authentication.kubernetes.io/issued-credential-id" 512 $mark "annotations") ->>
                   <<- range $k := keys $ann ->>
                     <<- if hasPrefix "authentication.k8s.io/" $k ->><<- template "cut" (list $ann $k 512 $mark "annotations") ->><<- end ->>
                   <<- end ->>

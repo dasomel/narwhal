@@ -537,8 +537,7 @@ if [ "${OPENBAO_INITIALIZED}" = "True" ]; then
     fi
     if [ -n "${UNSEAL_KEY}" ]; then
       echo "Unsealing OpenBao..."
-      kubectl exec openbao-0 -n storage -- \
-        bao operator unseal -tls-skip-verify "${UNSEAL_KEY}" || true
+      bao_unseal "${UNSEAL_KEY}" || true
     else
       # D-OPENBAO-ORPHAN-STORAGE (2026-11-26, live): this used to WARN and go on, and Phase 2 died much
       # later in 13-2 on `secrets "openbao-init" not found`, which names the symptom, not the cause. An
@@ -571,8 +570,7 @@ elif [ "${OPENBAO_INITIALIZED}" = "False" ]; then
     ROOT_TOKEN=$(printf '%s' "${INIT_JSON}" \
       | python3 -c 'import sys,json; print(json.load(sys.stdin)["root_token"])')
     echo "Unsealing OpenBao..."
-    kubectl exec openbao-0 -n storage -- \
-      bao operator unseal -tls-skip-verify "${UNSEAL_KEY}" || true
+    bao_unseal "${UNSEAL_KEY}" || true
     echo "Saving credentials to openbao-init secret (consumed by auto-unseal CronJob)..."
     # KISA-SEC-01: write keys via 077-umask files (never --from-literal in argv) and use
     # kubectl create/replace (never kubectl apply) so no duplicate copy is stored in

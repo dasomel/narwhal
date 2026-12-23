@@ -24,12 +24,17 @@ vagrant ssh master-1 -c "sudo -u vagrant bash /home/vagrant/scripts/cluster/11-1
 
 # 3. Verify (no values printed).
 kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.username}' | base64 -d; echo
+# The password goes over stdin into KC_CLI_PASSWORD, never onto a command line (`ps`, #1142; lib.sh
+# kc_exec_pw). --config under /tmp: the pod's root filesystem is read-only; the file holds a session token.
+{ kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.password}' | base64 -d; echo; } |
+  kubectl --context narwhal -n iam exec -i keycloak-0 -c keycloak -- \
+    sh -c 'IFS= read -r KC_CLI_PASSWORD && export KC_CLI_PASSWORD && exec /opt/keycloak/bin/kcadm.sh "$@"' sh \
+    config credentials --config /tmp/kcadm-runbook.config --server http://localhost:8080 --realm master \
+    --user "$(kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.username}' | base64 -d)"
+# Expect platform-admin only, no temp-admin.
 kubectl --context narwhal -n iam exec keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh \
-  config credentials --server http://localhost:8080 --realm master \
-  --user "$(kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.username}' | base64 -d)" \
-  --password "$(kubectl --context narwhal -n iam get secret keycloak-admin -o jsonpath='{.data.password}' | base64 -d)"
-kubectl --context narwhal -n iam exec keycloak-0 -c keycloak -- /opt/keycloak/bin/kcadm.sh \
-  get users -r master --fields username        # expect platform-admin only, no temp-admin
+  get users -r master --fields username --config /tmp/kcadm-runbook.config
+kubectl --context narwhal -n iam exec keycloak-0 -c keycloak -- rm -f /tmp/kcadm-runbook.config
 
 # 4. Re-run to prove idempotency, then the SSO suite.
 vagrant ssh master-1 -c "sudo -u vagrant bash /home/vagrant/scripts/cluster/11-1-keycloak-admin.sh"

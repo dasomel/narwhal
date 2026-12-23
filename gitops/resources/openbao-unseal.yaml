@@ -96,7 +96,9 @@ spec:
                     echo "openbao already unsealed"
                   else
                     echo "openbao sealed -> unsealing"
-                    if bao operator unseal "${KEY}" >/dev/null 2>&1; then
+                    # D-1142-BAO-STDIN (#1142): the key on stdin, not argv; same PUT sys/unseal request
+                    # (`bao operator unseal` reads a key only from argv or a terminal).
+                    if printf '%s' "${KEY}" | bao write sys/unseal key=- >/dev/null 2>&1; then
                       echo "unseal OK"
                     else
                       echo "unseal FAILED" >&2

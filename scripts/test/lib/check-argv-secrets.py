@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""R508 (D-1137, #1137): no script puts a password or token on the command line of helm, curl or git.
+"""R508 (D-1137, #1137; extended for #1142): no script puts a password or token on the command line of helm, curl,
+git, bao, sshpass, redis-cli and the other forms below.
 
 Its own check rather than part of R478, which is about kubectl argv and is already long.
 
@@ -11,21 +12,32 @@ multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies 
     --oauth2-bearer or auth/key/token header with an expansion; no header, and no body unless in DATA_ALLOW, that is only
     a variable or a command substitution; no body with a password/secret/token field and an expansion. Flags held in
     an array or a string variable that the curl command expands are read as its own words;
-  - git: no http.extraHeader with an expansion on its argv;
+  - git: no http.extraHeader with an expansion on its argv (also from an array);
+  - after `env`, `sudo` or `kubectl ... --`: no NAME=value with an expansion whose name or value says it is a secret;
+  - bao/vault: no expansion as the key of `operator unseal`, the argument of `login` or `token lookup`, or a
+    secret-looking `name=value` of `write` or `kv put/patch`;
+  - no `sshpass -p` with an expansion, no `--token`/`--secret`/`--password`/`--certificate-key` with one, no
+    redis-cli/valkey-cli `-a` or `--pass` with one, no `sh -c "$(cat file)"`, and no secret-looking `NAME=$value`
+    written into a double-quoted `sh -c` or ssh string (the host expands it). Sites left on purpose are in ARGV_ALLOW with their issue; a stale entry fails;
+  - gitops/**/*.yaml (text match, continuation lines joined): the `bao operator unseal` key, a secret-looking
+    `bao write name=$value`, `env NAME=$value`, `--token=` and redis-cli `-a`;
   - any command: no URL with an expansion in its user-info part or in a token/password query parameter;
   - a quoted command handed to `sh -c` or to ssh and its wrappers is read as a command of its own;
   - no xtrace in a script that feeds a secret over stdin.
 Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
 stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
-on stdin, and the server shows what arrived. --mutation-verify breaks the sources and expects each one to be caught
+on stdin, and the server shows what arrived. The OpenBao blocks of 08-4, 11-3 and 13-2 run the same way with a bao
+stub behind a kubectl stub that runs the real `env`/`sh` (and dash when installed), recording token and stdin. --mutation-verify breaks the sources and expects each one to be caught
 for its stated reason. No cluster needed; needs curl and jq.
 
-Limits, not seen by the static part: a command built in a variable and run by `eval`; a secret in a header or field
+Limits, not seen by the static part: `docker login -p`, `docker run -e NAME=$value` and other container tools; a
+secret in a file that a command line runs (the kubeadm `--token` in the join scripts of 02-join-*.sh); a command built in a variable and run by `eval`; a secret in a header or field
 whose name says nothing (`X-Foo: $P`, `?k=$P`, a body field `pin`); `--cookie`, `--pass`, `--proxy-*` values; curl
 under another name (`$HTTP_CLIENT`); wrappers not named above; other clients (wget, python, skopeo); flags built by
-a function or read from a file; scripts inside YAML and anything outside the two directory trees scanned.
+a function or read from a file; other scripts inside YAML and anything outside the directory trees scanned.
 """
 import base64
+import functools
 import json
 import os
 import re
@@ -38,6 +50,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LIB = "scripts/common/lib.sh"
+STORAGE = "scripts/cluster/08-4-storage.sh"
+UNSEAL_POD = "gitops/resources/openbao-unseal.yaml"
 HARBOR = "scripts/cluster/08-5-registry.sh"
 CLIENTS = "scripts/cluster/11-3-keycloak-clients.sh"
 GITEA = "scripts/cluster/12-gitea.sh"
@@ -68,19 +82,40 @@ DATA_ALLOW = {
 # file -> assignment words whose URL user-info is a user name only; git gets the password from GIT_ASKPASS.
 URL_ALLOW = {KANIKO: ("PUSH_URL=",)}
 
+# (file, form) -> why it is still there. Each must still match, or the entry fails.
+ARGV_ALLOW = {
+    ("scripts/common/lib.sh", "--secret"): "#1142: `gitea admin auth` reads the client secret only from a flag",
+    ("scripts/common/set-config.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
+    ("scripts/cloud/set-config-kakao.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
+    ("scripts/cluster/02-join-control-plane.sh", "sh -c $(cat)"): "#1142: kubeadm needs `join --config`",
+}
+# Matched at the end of a variable name, so TOKEN_FILE, SECRET_NAME and KUBE_TOKEN_TTL are not secrets. The listed
+# suffixes still mean a value (ADMIN_PASSWORD_B64, DB_PASSWORD2, GITEA_SECRETS).
+SECRET_WORD = (r"(?:TOKEN|PASSWORD|PASSWD|PASSW|PASS|PW|SECRET|CREDENTIALS?|API_?KEY|_KEY|AUTH|GIT_CONFIG_VALUE_\d+)"
+               r"(?:S|\d+|_(?:B64|BASE64|VALUE|JSON|OLD|NEW))?")
+SECRET_NAME = re.compile(SECRET_WORD + "$", re.I)
+# NAME=$x with an unescaped `$` inside a string that the host shell expands before `sh -c`/ssh gets it.
+STRING_ASSIGN = re.compile(r"(?<![\w\\$-])\w*" + SECRET_WORD + r"=[\"']?\$(?=[\w{(])", re.I)
+BAO_FIELD = re.compile(r"secret|passw|private_key|^key$|^jwt$|^token$|client_token", re.I)
+SECRET_FLAG = re.compile(r"^(--token|--secret|--password|--client-secret|--certificate-key)(?:=(.*))?$", re.S)
+REDIS_AUTH = re.compile(r"(?:redis-cli|valkey-cli|\$\{?CLI\}?)[^\n|;&]*?\s(?:-a|--pass)[ \t=]*\\?[\"']?\$")
+YAML_ARGV = re.compile(r"bao operator unseal[^\n|;&>]*\$|--token[= ]|"
+                       r"\bbao (?:write|kv put|kv patch)\b[^\n|;&>]*\s(?:[\w.-]*(?:secret|passw)[\w.-]*|key|jwt|token)=[\"']?\$|"
+                       r"\benv\s[^\n|;&]*?(?<![\w-])\w*" + SECRET_WORD + r"=[\"']?\$")
+
 CURL_NAME = re.compile(r"^(?:\S*/)?(?:curl|\w+_curl|gitea_http|harbor_api)$")
 CURL_VAR = re.compile(r"^\$\{?\w*curl\w*(?:\[[@*]\])?(?::?-[^}]*)?\}?$", re.I)
 SSH_NAME = re.compile(r"^(?:ssh|ssh_\w+|\w+_ssh|master_exec|remote)$")
 KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "sudo", "env", "exec", "command"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
 BEARER_FLAG = re.compile(r"^--oauth2-bearer(?:=|$)")
-QUERY_SECRET = re.compile(r"[?&][\w.-]*(?:token|passw|passwd|secret|api_?key|auth)[\w.-]*=[^&\s\"']*[$`]", re.I)
+QUERY_SECRET = re.compile(r"[?&][\w.-]*(?:token|passw|passwd|secret|api_?key|auth(?!or))[\w.-]*=[^&\s\"']*[$`]", re.I)
 GIT_HEADER = re.compile(r"extraheader(?:=|$)", re.I)
 ONLY_SUB = re.compile(r"^(?:\$\(.*\)|`.*`)$", re.S)
 USER_FLAG = re.compile(r"^(?:--user|--proxy-user)(?:=|$)|^-[sSfkLvIigqNO#]*[uU]")
 HEADER_FLAG = re.compile(r"^(?:--header(?:=|$)|--proxy-header(?:=|$)|-[sSfkLvIigqNO#]*H)")
 DATA_FLAG = re.compile(r"^(?:--(?:data(?:-raw|-binary|-urlencode|-ascii)?|json|form(?:-string)?)(?:=|$)|-[sSfkLvIigqNO#]*[dF])")
-AUTH_HEADER = re.compile(r"^\s*[\w-]*(?:auth|token|key|secret|passw|cookie)[\w-]*\s*:", re.I)
+AUTH_HEADER = re.compile(r"^\s*(?!idempotency-key\s*:)[\w-]*(?:auth|token|key|secret|passw|cookie)[\w-]*\s*:", re.I)
 SECRET_FIELD = re.compile(r"(?:passw(?:or)?d|passwd|secret|token|credential|api_?key)[\w]*[\\\"']*\s*[:=]", re.I)
 URL_USERINFO = re.compile(r"://[^/\s\"']*\$[^/\s\"']*@")
 ONLY_VAR = re.compile(r"^\$(?:\{[A-Za-z_]\w*(?:\[[@*0-9]+\])?\}|[A-Za-z_]\w*)$")
@@ -230,12 +265,65 @@ def assignments(commands):
     return held
 
 
-def scan_commands(path, commands, held, seen_set):
+def expand(words, held):
+    """The words with every `"${ARRAY[@]}"` or flag-string variable replaced by what it holds."""
+    args = []
+    for w in words:
+        ref = re.match(r"^\"?\$\{?([A-Za-z_]\w*)(?:\[[@*]\])?\}?\"?$", w)
+        args += held.get(ref.group(1), [w]) if ref else [w]
+    return args
+
+
+def argv_forms(words):
+    """[(form, finding)] for one command: the ways other than curl and helm to put a secret on argv (#1142)."""
+    out = []
+    plain = [unquote(w) for w in words]
+    expands = re.compile(r"[$`]")
+    wrapper = next((k for k, w in enumerate(plain) if w in ("env", "sudo")
+                    or (w == "--" and "kubectl" in plain[:k])), None)
+    for k, w in enumerate(plain):
+        following = plain[k + 1] if k + 1 < len(plain) else ""
+        if wrapper is not None and k > wrapper and ASSIGNMENT.match(w):
+            name, _, value = w.partition("=")
+            if expands.search(value) and (SECRET_NAME.search(name) or re.search(r"authorization\s*:", value, re.I)):
+                out.append(("env NAME=", f"{name}=$... after env/sudo/kubectl exec is on argv"))
+        flag = SECRET_FLAG.match(w)
+        if flag and expands.search(flag.group(2) if flag.group(2) is not None else following):
+            out.append((flag.group(1), f"{flag.group(1)} holds an expansion"))
+        if w == "sshpass":
+            for j, a in enumerate(plain[k + 1:], k + 1):
+                if a.startswith("-p") and expands.search(a[2:] or (plain[j + 1] if j + 1 < len(plain) else "")):
+                    out.append(("sshpass -p", "sshpass -p holds an expansion (use sshpass -e)"))
+        if w == "-c" and k and plain[k - 1].rsplit("/", 1)[-1] in ("sh", "bash") and re.match(r"\$\(\s*cat\s", following):
+            out.append(("sh -c $(cat)", "a file's content is put on argv by sh -c"))
+    bao = next((k for k, w in enumerate(plain) if w in ("bao", "vault")), None)
+    if bao is None:
+        return out
+    rest = plain[bao + 1:]
+    if rest[:2] == ["operator", "unseal"] and any(expands.search(w) for w in rest[2:] if not w.startswith("-")):
+        out.append(("unseal", "the unseal key is an argument of bao operator unseal"))
+    given = rest[1:] if rest[:1] == ["login"] else rest[2:] if rest[:2] == ["token", "lookup"] else []
+    if any(expands.search(w) for w in given if not w.startswith("-") and "=" not in w):
+        out.append(("bao login", "a token is an argument of bao login or token lookup"))
+    if rest[:1] == ["write"] or rest[:2] in (["kv", "put"], ["kv", "patch"]):
+        for w in rest[1:]:
+            name, eq, value = w.partition("=")
+            if eq and not name.startswith("-") and BAO_FIELD.search(name) and expands.search(value):
+                out.append(("bao write", f"bao write {name}= holds an expansion (use {name}=- on stdin)"))
+    return out
+
+
+def scan_commands(path, commands, held, seen_set, seen_argv):
     errs = []
     for words in commands:
         shown = " ".join(words)[:90].replace("\n", " ")
         head = next((k for k, w in enumerate(words) if not (ASSIGNMENT.match(w) or unquote(w) in KEYWORDS)), None)
         command = unquote(words[head]) if head is not None else ""
+        for form, finding in argv_forms(expand(words, held)):
+            if (path, form) in ARGV_ALLOW:
+                seen_argv.add((path, form))
+            else:
+                errs.append(f"{path}: {finding}: {shown}")
         for k, w in enumerate(words):
             plain = unquote(w)
             following = unquote(words[k + 1]) if k + 1 < len(words) else ""
@@ -251,25 +339,26 @@ def scan_commands(path, commands, held, seen_set):
                         seen_set.add((path, arg))
                     else:
                         errs.append(f"{path}: helm --set holds an expansion that is not allowlisted: {arg.split('=')[0]}")
-            if command.rsplit("_", 1)[-1] == "git" and k > head and not ASSIGNMENT.match(w):
-                m = GIT_HEADER.search(plain)
-                if m and re.search(r"[$`]", plain[m.end():] or following):
-                    errs.append(f"{path}: git is given the auth header on argv: {shown}")
             assigned = ASSIGNMENT.match(w)
             if w.startswith("(") or (assigned and w[assigned.end():].startswith("(")):
-                errs += scan_commands(path, lex(w[w.index("(") + 1:-1]), held, seen_set)
+                errs += scan_commands(path, lex(w[w.index("(") + 1:-1]), held, seen_set, seen_argv)
             elif assigned and "--set" in w:
-                errs += scan_commands(path, lex(inner(w[assigned.end():])), held, seen_set)
+                errs += scan_commands(path, lex(inner(w[assigned.end():])), held, seen_set, seen_argv)
             if " " in w and k and (unquote(words[k - 1]) == "-c" or any(SSH_NAME.match(unquote(x)) for x in words[:k])):
-                errs += scan_commands(path, lex(inner(w)), held, seen_set)
+                errs += scan_commands(path, lex(inner(w)), held, seen_set, seen_argv)
+                if w.startswith('"') and STRING_ASSIGN.search(w):
+                    errs.append(f"{path}: a secret is expanded into a sh -c or ssh string: {shown}")
+        if command.rsplit("_", 1)[-1] == "git":
+            args = [unquote(a) for a in expand(words[head + 1:], held) if not ASSIGNMENT.match(a)]
+            for k, a in enumerate(args):
+                m = GIT_HEADER.search(a)
+                if m and re.search(r"[$`]", a[m.end():] or (args[k + 1] if k + 1 < len(args) else "")):
+                    errs.append(f"{path}: git is given the auth header on argv: {shown}")
         start = next((k for k, w in enumerate(words) if CURL_NAME.match(unquote(w))
                       or (k == head and CURL_VAR.match(unquote(w)))), None)
         if start is None:
             continue
-        args = []
-        for w in words[start + 1:]:
-            ref = re.match(r"^\"?\$\{?([A-Za-z_]\w*)(?:\[[@*]\])?\}?\"?$", w)
-            args += held.get(ref.group(1), [w]) if ref else [w]
+        args = expand(words[start + 1:], held)
         for k, w in enumerate(args):
             plain = unquote(w)
             following = args[k + 1] if k + 1 < len(args) else ""
@@ -297,34 +386,82 @@ def scan_commands(path, commands, held, seen_set):
     return errs
 
 
+@functools.lru_cache(maxsize=None)
+def scan_file(path, text):
+    """(findings, allowlisted --set seen, allowlisted argv forms seen) for one file; cached by content."""
+    errs, seen_set, seen_argv = [], set(), set()
+    if path.endswith(".yaml"):
+        joined = re.sub(r"\\\n\s*", "", text)
+        for line in joined.splitlines():
+            code = line.split(" #")[0]
+            if not line.lstrip().startswith("#") and (YAML_ARGV.search(code) or REDIS_AUTH.search(code)):
+                errs.append(f"{path}: secret on argv in a manifest: {line.strip()[:90]}")
+        return errs, seen_set, seen_argv
+    if any(REDIS_AUTH.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
+        errs.append(f"{path}: redis-cli -a holds an expansion (use REDISCLI_AUTH)")
+    commands = lex(text)
+    errs += scan_commands(path, commands, assignments(commands), seen_set, seen_argv)
+    if re.search(r"curl_config|kubectl[^\n]*exec -i|-f - ", text):
+        for words in commands:
+            if words[0] == "set" and any(re.match(r"^-[a-wyz]*x", w) or w == "xtrace" for w in words[1:]):
+                errs.append(f"{path}: xtrace in a script that handles secrets")
+    return errs, seen_set, seen_argv
+
+
 def static(src):
-    errs, seen_set = [], set()
+    errs, seen_set, seen_argv = [], set(), set()
     for path, text in src.items():
-        commands = lex(text)
-        errs += scan_commands(path, commands, assignments(commands), seen_set)
-        if re.search(r"curl_config|kubectl[^\n]*exec -i|-f - ", text):
-            for words in commands:
-                if words[0] == "set" and any(re.match(r"^-[a-wyz]*x", w) or w == "xtrace" for w in words[1:]):
-                    errs.append(f"{path}: xtrace in a script that handles secrets")
+        found, sets, forms = scan_file(path, text)
+        errs += found
+        seen_set |= sets
+        seen_argv |= forms
     for path, allowed in SET_ALLOW.items():
         for arg in allowed:
             if (path, arg) not in seen_set:
                 errs.append(f"{path}: stale SET_ALLOW entry {arg.split('=')[0]}")
+    errs += [f"{path}: stale ARGV_ALLOW entry {form}" for path, form in ARGV_ALLOW if (path, form) not in seen_argv]
     return errs
 
 
 # --- behaviour ------------------------------------------------------------
 
 STUB = r'''#!/usr/bin/env python3
-import json, os, re, subprocess, sys
+import base64, json, os, re, subprocess, sys
 d, argv, tool = os.environ["STUB_DIR"], sys.argv[1:], os.path.basename(sys.argv[0])
 with open(d + "/argv.log", "a") as f:
     f.write(tool + "\0" + "\0".join(argv) + "\n")
+def from_stdin():
+    return sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+if tool in ("bao", "vault"):
+    words = " ".join(argv)
+    takes = any(a == "-" or a.endswith("=-") for a in argv)
+    with open(d + "/bao.log", "a") as f:
+        f.write(json.dumps({"argv": argv, "token": os.environ.get("BAO_TOKEN"), "addr": os.environ.get("BAO_ADDR"),
+                            "stdin": from_stdin() if takes else None}) + "\n")
+    if os.environ.get("BAO_FAIL") and os.environ["BAO_FAIL"] in words:
+        sys.exit(2)
+    if argv[:2] == ["policy", "write"]:
+        open(d + "/" + argv[2], "w").write(open(argv[3]).read())
+    elif argv[:2] == ["policy", "read"]:
+        print(open(d + "/" + argv[2]).read(), end="")
+    elif argv[:2] == ["operator", "init"]:
+        print(json.dumps({"unseal_keys_b64": [os.environ["HARD"]], "root_token": os.environ["HARD"] + "-root"}))
+    elif argv[:2] == ["token", "create"]:
+        print("token              minted-token")
+    elif argv[:2] == ["auth", "list"]:
+        print('"accessor": "auth_oidc_1",')
+    elif argv[0] == "read" and argv[1].startswith("-field="):
+        print({"audience": "vault", "bound_service_account_namespaces": "[storage]"}.get(argv[1][7:], "[openbao-backup]"))
+    elif argv[0] == "read":
+        print('"token_no_default_policy": true, "id": "g1",')
+    sys.exit(0)
 if tool == "helm":
     if any(argv[i:i + 2] == ["-f", "-"] for i in range(len(argv))):
         open(d + "/helm.stdin", "wb").write(sys.stdin.buffer.read())
 elif tool == "kubectl":
-    if argv[0] == "exec":
+    if argv[0] == "get" and "unseal_keys_b64" in " ".join(argv):
+        print(base64.b64encode(os.environ["HARD"].encode()).decode(), end="")
+    elif argv[0] == "exec":
         cmd = argv[argv.index("--") + 1:]
         sys.exit(subprocess.run(cmd, stdin=None if "-i" in argv else subprocess.DEVNULL).returncode)
 elif tool == "git":
@@ -395,12 +532,12 @@ def block(src, path, start, end):
     return text[a:b]
 
 
-def run_block(src, code, hard, handler, server_url):
+def run_block(src, code, hard, handler, server_url, extra_env=None):
     """(result, argv log, {helm stdin, git env}, requests) for one block run with the real lib.sh."""
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         stub = STUB.replace("#!/usr/bin/env python3", f"#!{sys.executable} -IS", 1)
-        for name in ("curl", "helm", "kubectl", "git", "openssl"):
+        for name in ("curl", "helm", "kubectl", "git", "openssl", "bao"):
             (d / name).write_text(stub)
             (d / name).chmod(0o755)
         (d / "sleep").write_text("#!/bin/sh\nexit 0\n")
@@ -411,11 +548,14 @@ def run_block(src, code, hard, handler, server_url):
         del handler.log[:]
         real = subprocess.run(["bash", "-c", "command -v curl"], capture_output=True, text=True).stdout.strip()
         env = dict(os.environ, STUB_DIR=str(d), PATH=f"{d}:{os.environ['PATH']}", SERVER=server_url, REAL_CURL=real,
-                   HARD=hard, CHART_DIR=str(d / "charts"))
+                   HARD=hard, CHART_DIR=str(d / "charts"), **(extra_env or {}))
+        if env.get("POD_SH"):
+            (d / "sh").symlink_to(env["POD_SH"])
         script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code.replace("/tmp/", str(d) + "/")}\necho BLOCK-DONE\n'
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
         read = lambda n: (d / n).read_text(encoding="utf-8", errors="surrogateescape") if (d / n).exists() else ""
-        return res, read("argv.log"), {"helm": read("helm.stdin"), "git": read("git.env")}, list(handler.log)
+        bao = [json.loads(line) for line in read("bao.log").splitlines()]
+        return res, read("argv.log"), {"helm": read("helm.stdin"), "git": read("git.env"), "bao": bao}, list(handler.log)
 
 
 def basic(user, pw):
@@ -425,16 +565,16 @@ def basic(user, pw):
 def behaviour(src, handler, server_url, until=None):
     errs = []
 
-    def check(label, code, pw, secrets, expect):
+    def check(label, code, pw, secrets, expect, rc=0, extra_env=None):
         """Run one block; `secrets` must be on no argv and in no output; `expect(extra, requests)` returns findings."""
         if until and any(until in e for e in errs):
             return
         try:
-            res, argv, extra, requests = run_block(src, code(), pw, handler, server_url)
+            res, argv, extra, requests = run_block(src, code(), pw, handler, server_url, extra_env)
         except (ValueError, subprocess.TimeoutExpired) as e:
             errs.append(f"{label}: {e}")
             return
-        if res.returncode != 0 or "BLOCK-DONE" not in res.stdout:
+        if res.returncode != rc or ("BLOCK-DONE" in res.stdout) != (rc == 0):
             errs.append(f"{label}: block failed rc={res.returncode}: {res.stderr.strip()[-160:]}")
         for s in secrets:
             forms = [s, s.split("\n")[0], base64.b64encode(s.encode()).decode(), basic("admin", s)[6:],
@@ -455,6 +595,11 @@ def behaviour(src, handler, server_url, until=None):
         if any(r[2] != want for r in requests):
             out.append("the server did not receive the right Authorization header")
         return out
+
+    # The blocks a mutation is expected to break run first, so it stops early; every block still runs otherwise.
+    bao_first = until in OPENBAO_REASONS
+    if bao_first:
+        openbao(src, check)
 
     def helm_block():
         return ('chart() { echo "./$1"; }\nGITEA_VERSION=v1.2.3 DOMAIN=d.test POD_NETWORK_CIDR=10.0.0.0/8\n'
@@ -566,7 +711,72 @@ def behaviour(src, handler, server_url, until=None):
             out.append("the server did not receive the Bearer token")
         return out
     check("ArgoCD token (13-2)", argocd, HARD, [HARD, "jwt\"\\,0123456789"], argocd_ok)
+    if not bao_first:
+        openbao(src, check)
     return errs
+
+
+OPENBAO_REASONS = ("unseal key unchanged", "0 bao calls", "OIDC client secret", "a secret reached an argv")
+
+
+def openbao(src, check):
+    """The OpenBao blocks of 08-4, 11-3 and 13-2: token and key delivered, exit codes as before (#1142)."""
+    def storage(state, sealed="true"):
+        return (f'OPENBAO_INITIALIZED={state} BAO_STATUS_JSON=\'{{"sealed": {sealed}}}\'\n'
+                + block(src, STORAGE, 'if [ "${OPENBAO_INITIALIZED}" = "True" ]; then', "# KISA-SEC-01: idempotent"))
+
+    def unsealed_with(key):
+        def expect(extra, requests):
+            calls = [c for c in extra["bao"] if c["argv"][:2] != ["operator", "init"]]
+            if [c["argv"] for c in calls] != [["write", "-tls-skip-verify", "sys/unseal", "key=-"]]:
+                return [f"unexpected unseal calls {[c['argv'] for c in calls]}"]
+            return [] if calls[0]["stdin"] == key else ["bao did not receive the unseal key unchanged on stdin"]
+        return expect
+
+    def portal():
+        return ('OPENBAO_POD=openbao-0 OPENBAO_ROOT_TOKEN="${HARD}" OPENBAO_K8S_AUTH_AUDIENCE=vault\n'
+                'ENABLE_LEGACY_OPENBAO_TOKEN=true\n'
+                + block(src, PORTAL, "  # KV v2 mount", "  # 머신 판독 가능")
+                + 'echo "portal-token=${OPENBAO_PORTAL_TOKEN}"')
+
+    def tokens(want, count):
+        def expect(extra, requests):
+            out = [] if len(extra["bao"]) == count else [f"{len(extra['bao'])} bao calls, expected {count}"]
+            if any(c["token"] != want or c["addr"] != "https://127.0.0.1:8200" for c in extra["bao"]):
+                out.append("bao did not receive the token and address")
+            return out
+        return expect
+
+    def oidc():
+        return ('OPENBAO_POD=openbao-0 OPENBAO_ROOT_TOKEN="${HARD}" OPENBAO_SECRET="${HARD}-client"\n'
+                'DOMAIN=d.test ISSUER_URL=https://kc.test/realms/n\n'
+                + block(src, CLIENTS, "    OPENBAO_OIDC_OK=false", '    echo "OpenBao OIDC configured"'))
+
+    def oidc_ok(secret):
+        def expect(extra, requests):
+            out = tokens(secret, len(extra["bao"]))(extra, requests)
+            got = [c["stdin"] for c in extra["bao"] if c["argv"][:2] == ["write", "auth/oidc/config"]]
+            if got != [secret + "-client"]:
+                out.append("bao did not receive the OIDC client secret unchanged on stdin")
+            return out
+        return expect
+
+    one_line = {k: v for k, v in VALUES.items() if k != "newline"}
+    for name, value in one_line.items():
+        check(f"unseal an initialized OpenBao ({name})", lambda: storage("True"), value, [value], unsealed_with(value))
+        check(f"init and unseal (08-4) ({name})", lambda: storage("False"), value, [value], unsealed_with(value))
+    # One hard value is enough for the token: every call goes through the same bao_exec.
+    check("OpenBao roles (13-2)", portal, HARD, [HARD], tokens(HARD, 15))
+    check("OpenBao OIDC (11-3)", oidc, HARD, [HARD], oidc_ok(HARD))
+    if Path("/bin/dash").exists():  # the pod's sh is busybox ash, which like dash reads a pipe byte by byte
+        check("OpenBao OIDC (11-3) (dash)", oidc, HARD, [HARD], oidc_ok(HARD), extra_env={"POD_SH": "/bin/dash"})
+    check("unseal refused", lambda: storage("True"), HARD, [HARD], unsealed_with(HARD),
+          extra_env={"BAO_FAIL": "sys/unseal"})
+    check("roles already enabled", portal, HARD, [HARD], tokens(HARD, 15), extra_env={"BAO_FAIL": "auth enable"})
+    check("role not persisted", portal, HARD, [HARD], tokens(HARD, 6), rc=1,
+          extra_env={"BAO_FAIL": "read auth/kubernetes/role/narwhal-portal"})
+    check("OIDC config refused six times", oidc, HARD, [HARD], tokens(HARD, 18), rc=1,
+          extra_env={"BAO_FAIL": "write auth/oidc/config"})
 
 
 def check(src, handler=None, url=None, until=None):
@@ -629,12 +839,64 @@ def mutations():
         ("curl behind a variable", HARBOR, "", '\n${CURL} -u "a:${V}" http://x\n', cu),
         ("client secret body lost", CLIENTS, '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; curl_config data-raw ',
          '{ curl_config user "admin:${HARBOR_ADMIN_PASS}"; : ', "OIDC configuration body"),
+        ("unseal key back on argv", STORAGE, 'bao_unseal "${UNSEAL_KEY}" || true',
+         'kubectl exec openbao-0 -n storage -- \\\n      bao operator unseal -tls-skip-verify "${UNSEAL_KEY}" || true',
+         "argument of bao operator unseal"),
+        ("root token back after env", PORTAL, "",
+         '\nkubectl exec -n storage p -- \\\n  env BAO_TOKEN="${V}" bao status\n', "BAO_TOKEN=$... after env"),
+        ("token after sudo", PORTAL, "", '\nsudo API_TOKEN="${V}" true\n', "API_TOKEN=$... after env"),
+        ("secret name with a suffix after sudo", PORTAL, "", '\nsudo ADMIN_PASSWORD_B64="${V}" true\n',
+         "ADMIN_PASSWORD_B64=$... after env"),
+        ("git header through env", BOOT, "", '\nenv GIT_CONFIG_VALUE_0="Authorization: Basic ${B}" git push\n',
+         "GIT_CONFIG_VALUE_0=$... after env"),
+        ("git header from an array", BOOT, "", '\nA=(-c "http.extraHeader=Authorization: ${B}")\ngit "${A[@]}" push\n',
+         "git is given"),
+        ("client secret back in bao write", CLIENTS, "oidc_client_secret=- ", "oidc_client_secret='${OPENBAO_SECRET}' ",
+         "bao write oidc_client_secret="),
+        ("sshpass -p with a variable", "scripts/verify/etcd-encryption-check.sh", "",
+         '\nsshpass -p "${P}" ssh h true\n', "sshpass -p"),
+        ("kubeconfig token on argv", "scripts/cluster/13-3-export-narwhal-portal-cluster-credentials.sh",
+         "--token=NARWHAL_TOKEN_PLACEHOLDER", '--token="${token}"', "--token holds an expansion"),
+        ("redis password back on -a", "scripts/cluster/13-argocd.sh", 'REDISCLI_AUTH=\\"$REDIS_PASSWORD\\" $CLI',
+         '$CLI -a \\"$REDIS_PASSWORD\\"', "redis-cli -a"),
+        ("join script inlined elsewhere", BOOT, "", '\nsudo bash -c "$(cat /tmp/x.sh)"\n', "put on argv by sh -c"),
+        ("stale ARGV_ALLOW", "scripts/common/set-config.sh", '--token="${TOKEN}"', "--token=x", "stale ARGV_ALLOW"),
+        ("unseal pod key back", UNSEAL_POD, "printf '%s' \"${KEY}\" | bao write sys/unseal key=-",
+         'bao operator unseal "${KEY}"', "secret on argv in a manifest"),
+        ("manifest: bao write key", UNSEAL_POD, "", '\nbao write sys/unseal key="$K"\n', "secret on argv in a manifest"),
+        ("manifest: unseal key on a continuation line", UNSEAL_POD, "", '\nbao operator unseal \\\n    "$K"\n',
+         "secret on argv in a manifest"),
+        ("manifest: token after env", UNSEAL_POD, "", "\nenv BAO_TOKEN=$T bao status\n", "secret on argv in a manifest"),
+        ("manifest: redis-cli -a", UNSEAL_POD, "", '\nredis-cli -a "$P" ping\n', "secret on argv in a manifest"),
+        ("token expanded into sh -c", PORTAL, "", '\nkubectl exec p -- sh -c "export BAO_TOKEN=${T}; bao status"\n',
+         "expanded into a sh -c"),
+        ("valkey --pass", PORTAL, "", '\nvalkey-cli --pass "$P" ping\n', "redis-cli -a"),
+        ("bao login with a token", PORTAL, "", '\nbao login "$T"\n', "bao login or token lookup"),
+        ("bao kv put", PORTAL, "", '\nbao kv put secret/a password="$P"\n', "bao write password="),
+        ("certificate key on argv", PORTAL, "", '\nkubeadm join --certificate-key "$K"\n', "--certificate-key holds"),
+        ("token appended to the pod command", LIB, """sh "$@"\n}\n\n# curl_config""",
+         """sh "$@" "${token}"\n}\n\n# curl_config""", "a secret reached an argv"),
+        ("unseal key with a newline", LIB, """printf '%s' "$1" | kubectl""", """echo "$1" | kubectl""",
+         "unseal key unchanged"),
+        ("unseal without -i", LIB, "kubectl exec -i openbao-0", "kubectl exec openbao-0", "unseal key unchanged"),
+        ("token stdin without -i", LIB, 'kubectl exec -i -n storage "${pod}"', 'kubectl exec -n storage "${pod}"',
+         "0 bao calls"),
+        ("second secret not forwarded", LIB, '"${token}" "${rest}"', '"${token}" ""', "OIDC client secret"),
+        ("pod shell swallows the rest", LIB, "IFS= read -r BAO_TOKEN && export",
+         "IFS= read -r BAO_TOKEN && cat >/dev/null && export", "OIDC client secret"),
     ]
+
+
+# Lines that must not be findings (the two false positives noted on #1142, and names that only mention a secret).
+CLEAN = ['sudo env TOKEN_FILE="$F" SECRET_NAME="$N" KUBE_TOKEN_TTL="$T" true',
+         'sh -c "TOKEN_FILE=${F} BAO_TOKEN=\\$T true"',
+         'curl -s "http://x/a?author=$A"', 'curl -s -H "Idempotency-Key: $ID" http://x']
 
 
 def load():
     paths = [p for p in sorted(Path("scripts").rglob("*.sh")) if not str(p).startswith("scripts/test/")]
     paths += sorted(Path("portal/scripts").glob("*.sh"))
+    paths += sorted(Path("gitops").rglob("*.yaml"))
     return {str(p): p.read_text(encoding="utf-8") for p in paths}
 
 
@@ -650,6 +912,8 @@ def main():
     server, handler, url = serve()
     errs = check(src, handler, url)
     server.shutdown()
+    errs += [f"false positive on {line}: {e}" for line in CLEAN
+             for e in static({**src, BOOT: src[BOOT] + "\n" + line + "\n"})[:1]]
     for e in errs:
         print(f"FAIL: {e}")
     if errs:
@@ -675,7 +939,7 @@ def main():
             print("\n".join(survived))
             return 1
         print(f"mutations caught: {len(mutations())}")
-    print("OK: no password or token on a helm, curl or git command line (#1137)")
+    print("OK: no password, token or key on a command line (#1137, #1142)")
     return 0
 
 

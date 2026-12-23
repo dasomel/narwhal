@@ -5,7 +5,7 @@ set -euo pipefail
 export HOME=/tmp
 kubectl config set-cluster local --server="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}" \
   --certificate-authority=/auth/ca.crt --kubeconfig=/tmp/config >/dev/null
-kubectl config set-credentials recorder --token="$(cat /auth/token)" --kubeconfig=/tmp/config >/dev/null
+kubectl config set users.recorder.tokenFile /auth/token --kubeconfig=/tmp/config >/dev/null
 kubectl config set-context local --cluster=local --user=recorder --namespace=security-system --kubeconfig=/tmp/config >/dev/null
 kubectl config use-context local --kubeconfig=/tmp/config >/dev/null
 export KUBECONFIG=/tmp/config

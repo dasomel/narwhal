@@ -275,19 +275,13 @@ if [ -z "${OPENBAO_POD}" ]; then
   echo "WARN: OpenBao pod 없음 — OpenBao Kubernetes auth role 설정 생략"
 else
   # KV v2 mount 활성화 (멱등)
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     bao secrets enable -version=2 -path=secret kv 2>/dev/null \
     || echo "  secret/ mount 이미 존재 (정상)"
 
   # 정책 작성: Least privilege — portal secret inventory uses metadata only.
   # Do not grant secret/data access: the portal must never read secret values.
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     /bin/sh -c '
 cat > /tmp/portal.hcl << '"'"'POLICY_EOF'"'"'
 # Least privilege: secret inventory uses only KV-v2 metadata list/read.
@@ -308,26 +302,17 @@ echo "  narwhal-portal policy written"
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1 || true
 
   # Kubernetes auth method 활성화 (멱등)
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     bao auth enable kubernetes 2>/dev/null \
     || echo "  auth/kubernetes 이미 활성화됨 (정상)"
 
   # Kubernetes auth config 설정 (클러스터 내부 API 서버 주소 지정)
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     bao write auth/kubernetes/config \
       kubernetes_host="https://kubernetes.default.svc"
 
   # narwhal-portal 전용 Kubernetes auth role 생성 (단기 토큰: TTL 1h, Max TTL 4h, audience 검증)
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     bao write auth/kubernetes/role/narwhal-portal \
       bound_service_account_names="narwhal-portal" \
       bound_service_account_namespaces="devtools" \
@@ -337,10 +322,7 @@ echo "  narwhal-portal policy written"
       token_max_ttl="4h"
 
   # Role 영속화 검증 (실패 시 즉시 fail-closed)
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     bao read auth/kubernetes/role/narwhal-portal >/dev/null 2>&1 || {
       echo "ERROR: auth/kubernetes/role/narwhal-portal 영속화 확인 실패" >&2
       exit 1
@@ -349,10 +331,7 @@ echo "  narwhal-portal policy written"
 
   # OpenBao raft snapshot 백업 (#431, gitops/resources/openbao-backup.yaml): 전용 정책/롤.
   # 정책은 sys/storage/raft/snapshot 의 read 하나뿐 — root 토큰/unseal 키는 CronJob 에 주지 않는다.
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     /bin/sh -c '
 set -eu
 cat > /tmp/openbao-backup.hcl << '"'"'POLICY_EOF'"'"'
@@ -371,10 +350,7 @@ printf "%s\n" "${STORED}" | grep -Fq "capabilities = [\"read\"]"
 echo "  openbao-backup policy written and verified"
 '
 
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
     bao write auth/kubernetes/role/openbao-backup \
       bound_service_account_names="openbao-backup" \
       bound_service_account_namespaces="storage" \
@@ -384,11 +360,8 @@ echo "  openbao-backup policy written and verified"
       token_ttl="10m" \
       token_max_ttl="10m"
 
-  kubectl exec -n storage "${OPENBAO_POD}" -- \
-    env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-        BAO_ADDR="https://127.0.0.1:8200" \
-        BAO_SKIP_VERIFY=true \
-        EXPECT_AUDIENCE="${OPENBAO_K8S_AUTH_AUDIENCE}" \
+  bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
+    env EXPECT_AUDIENCE="${OPENBAO_K8S_AUTH_AUDIENCE}" \
     /bin/sh -c '
 set -eu
 R=auth/kubernetes/role/openbao-backup
@@ -408,10 +381,7 @@ bao read -format=json "${R}" | grep -Fq "\"token_no_default_policy\": true"
   # 레거시 호환이 절대적으로 필요한 경우에만 ENABLE_LEGACY_OPENBAO_TOKEN=true 플래그로 게이트.
   if [ "${ENABLE_LEGACY_OPENBAO_TOKEN}" = "true" ]; then
     echo "WARN: ENABLE_LEGACY_OPENBAO_TOKEN=true 감지 — 8760h 장기 bearer 토큰을 발급합니다 (DEPRECATED: 보안상 비권장)." >&2
-    OPENBAO_PORTAL_TOKEN=$(kubectl exec -n storage "${OPENBAO_POD}" -- \
-      env BAO_TOKEN="${OPENBAO_ROOT_TOKEN}" \
-          BAO_ADDR="https://127.0.0.1:8200" \
-          BAO_SKIP_VERIFY=true \
+    OPENBAO_PORTAL_TOKEN=$(bao_exec "${OPENBAO_ROOT_TOKEN}" "${OPENBAO_POD}" \
       bao token create \
         -policy=narwhal-portal \
         -display-name=narwhal-portal \

@@ -16,7 +16,7 @@ and the alert path:
     retention_hours (the stream's 90d period, Loki's metric has no stream label);
   - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
     (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
-  - D-1160-LOSS: AuditLogLinesLost (apiserver events minus lines read, both time alignments, for 2m),
+  - D-1160-LOSS: AuditLogLinesLost (apiserver events minus lines read, both 30s alignments, 10m or 20m, for 2m),
     AuditLogWriteFailed and AuditLogLossUnobservable with their exact expressions (not measured on a cluster);
   - the PodMonitor alloy-logs (k8s-monitoring extraObjects) is identical in GitOps and bootstrap, selects
     the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series and Alloy's write drops;
@@ -48,7 +48,7 @@ SRC = 'component_id="loki.source.file.kube_apiserver_audit"'
 BODY_EXPR = (
     f'sum by (pod) (increase(loki_process_dropped_lines_total{{{PROC},reason="audit_body"}}[15m])) > 0 '
     f'or sum by (pod) ( loki_process_dropped_lines_total{{{PROC},reason="audit_body"}} '
-    f'unless loki_process_dropped_lines_total{{{PROC},reason="audit_body"}} offset 15m ) > 0'
+    f'unless present_over_time(loki_process_dropped_lines_total{{{PROC},reason="audit_body"}}[1h] offset 15m) ) > 0'
 )
 STALL_EXPR = (
     f'sum by (pod) (rate(loki_source_file_read_lines_total{{{SRC}}}[15m])) == 0 '
@@ -58,25 +58,33 @@ STALL_EXPR = (
 DISCARD = f'loki_discarded_samples_total{{retention_hours="{AUDIT_PERIOD[:-1]}",reason!~"rate_limited|per_stream_rate_limit"}}'
 DISCARD_EXPR = (
     f'sum by (reason) (increase({DISCARD}[15m])) > 0 '
-    f'or sum by (reason) ( {DISCARD} unless {DISCARD} offset 15m ) > 0'
+    f'or sum by (reason) ( {DISCARD} unless present_over_time({DISCARD}[1h] offset 15m) ) > 0'
 )
-# D-1160-LOSS: apiserver events against lines read, taken once with each side 1m earlier.
+# D-1160-LOSS: apiserver events against lines read, once with each side 30s earlier, over 10m and over 20m.
 EVENTS = 'apiserver_audit_event_total{job="apiserver"}'
 AUDIT_ERR = 'apiserver_audit_error_total{job="apiserver"}'
 READ = f'loki_source_file_read_lines_total{{{SRC}}}'
 
 
-def read_sum(now: str, start: str, off: str) -> str:
-    return f'sum( sum by (pod) ({READ}{now} unless {READ} offset {start}) or sum by (pod) (increase({READ}[10m]{off})) )'
+def read_sum(window: str, off: str, first_off: str) -> str:
+    return (
+        f'( sum(increase({READ}[{window}]{off})) + ( sum( min_over_time({READ}[{window}]{off}) '
+        f'unless present_over_time({READ}[1h] offset {first_off}) ) or vector(0) ) )'
+    )
 
 
-LOSS_EXPR = (
-    f'( sum(increase({EVENTS}[10m] offset 1m)) - {read_sum("", "10m", "")} ) > 100 '
-    f'and ( sum(increase({EVENTS}[10m])) - {read_sum(" offset 1m", "11m", " offset 1m")} ) > 100'
-)
+def loss_branch(window: str, shifted: str) -> str:
+    return (
+        f'label_replace( ( sum(increase({EVENTS}[{window}] offset 30s)) - {read_sum(window, "", window)} ) > 100 '
+        f'and ( sum(increase({EVENTS}[{window}])) - {read_sum(window, " offset 30s", shifted)} ) > 100, '
+        f'"window", "{window}", "", "")'
+    )
+
+
+LOSS_EXPR = f'{loss_branch("10m", "10m30s")} or {loss_branch("20m", "20m30s")}'
 WRITE_EXPR = (
     f'sum by (instance, plugin) (increase({AUDIT_ERR}[15m])) > 0 '
-    f'or sum by (instance, plugin) ( {AUDIT_ERR} unless {AUDIT_ERR} offset 15m ) > 0'
+    f'or sum by (instance, plugin) ( {AUDIT_ERR} unless present_over_time({AUDIT_ERR}[1h] offset 15m) ) > 0'
 )
 BLIND_EXPR = f'absent({EVENTS}) or up{{job="apiserver"}} unless on (instance) {EVENTS}'
 RULES = (
@@ -180,16 +188,23 @@ def check_alerts(text: str, errors: list[str]) -> dict:
     if len(groups) != 1:
         errors.append("prometheus-alerts.yaml: exactly one audit-evidence group required")
         return doc["spec"]
-    rules = {r["alert"]: r for r in groups[0]["rules"]}
-    if sorted(rules) != sorted(n for n, *_ in RULES):
-        errors.append(f"audit-evidence must hold exactly {[n for n, *_ in RULES]}, got {sorted(rules)}")
+    if doc["metadata"].get("namespace") != "monitoring" or (doc["metadata"].get("labels") or {}).get("release") != "prometheus-stack":
+        errors.append("prometheus-alerts.yaml: the PrometheusRule must be in monitoring with label release=prometheus-stack")
+    if set(groups[0]) != {"name", "rules"}:
+        errors.append(f"audit-evidence group must set only name and rules (no interval, limit, query_offset, labels), got {sorted(groups[0])}")
+    names = [r.get("alert") for r in groups[0]["rules"]]
+    if names != [n for n, *_ in RULES]:
+        errors.append(f"audit-evidence must hold exactly {[n for n, *_ in RULES]} in this order, got {names}")
         return doc["spec"]
+    rules = {r["alert"]: r for r in groups[0]["rules"]}
     for name, expr, sev, for_ in RULES:
         r = rules[name]
         if " ".join(r["expr"].split()) != expr:
             errors.append(f"{name}: expr drifted from the pinned predicate: {' '.join(r['expr'].split())}")
-        if r["labels"].get("severity") != sev:
-            errors.append(f"{name}: severity must be {sev}")
+        if r["labels"] != {"severity": sev}:
+            errors.append(f"{name}: labels must be exactly severity={sev}")
+        if set(r) - {"for"} != {"alert", "expr", "labels", "annotations"}:
+            errors.append(f"{name}: unexpected rule keys {sorted(r)}")
         if r.get("for") != for_:
             errors.append(f"{name}: for must be {for_}")
     return doc["spec"]
@@ -230,7 +245,10 @@ def check(t: dict[str, str]) -> list[str]:
 
 
 def loss_cases() -> list:
-    """D-1160-LOSS cases. 30s samples (sample 40 = 20m); 300 per sample = 10 events/s."""
+    """D-1160-LOSS cases. 30s samples (sample 40 = 20m); 300 per sample = 10 events/s.
+
+    Both sides share sample times here, so a scrape age difference is imitated by shifting the read values.
+    """
     events = lambda v, i="a": (f'apiserver_audit_event_total{{job="apiserver",instance="{i}:6443"}}', v)
     up = lambda v, i="a": (f'up{{job="apiserver",instance="{i}:6443"}}', v)
     read = lambda v, p="a": (f'loki_source_file_read_lines_total{{pod="{p}",component_id="loki.source.file.kube_apiserver_audit"}}', v)
@@ -238,6 +256,28 @@ def loss_cases() -> list:
     steady = "0+300x80"
     lost, blind, failed, stalled = "AuditLogLinesLost", "AuditLogLossUnobservable", "AuditLogWriteFailed", "AuditLogIngestStalled"
     warn = {"exp_labels": {"severity": "warning"}}
+    w10 = {"exp_labels": {"severity": "warning", "window": "10m"}}
+    w20 = {"exp_labels": {"severity": "warning", "window": "20m"}}
+    both = [w10, w20]
+
+    def counter(rate, lost=lambda i: 0, n=140):
+        out, total = [], 0
+        for i in range(n + 1):
+            out.append(str(total))
+            total += rate(i) - lost(i)
+        return out
+
+    def at(sample, count):
+        return lambda i: count if i == sample else 0
+
+    def gaps(values, bad):
+        return " ".join("stale" if bad(i) else v for i, v in enumerate(values))
+
+    def pair(rate, lost=lambda i: 0, bad=lambda i: False):
+        return [events(" ".join(counter(rate))), read(gaps(counter(rate, lost), bad))]
+
+    onoff = lambda i: 600 if (i // 20) % 2 == 0 else 0
+    base = lambda i: 300
     quiet = lambda *times: [(t, lost, []) for t in times]
     blind_at = lambda **kw: {"exp_labels": {"severity": "warning", "job": "apiserver", **kw}}
     write_at = {"exp_labels": {"severity": "critical", "instance": "a:6443", "plugin": "log"}}
@@ -245,11 +285,12 @@ def loss_cases() -> list:
         ("loss: normal traffic", [events(steady), up("1+0x80"), read(steady), err("0+0x80")],
          quiet("5m", "20m", "35m") + [("20m", blind, []), ("20m", failed, [])]),
         ("loss: burst of 200 events, 40 read", [events("0+300x39 12200+300x40"), read("0+300x39 12040+300x40")],
-         quiet("21m") + [("25m", lost, [warn]), ("29m", lost, [warn])] + quiet("32m")),
-        ("loss: small steady loss above the threshold", [events(steady), read("0+294x80")], [("25m", lost, [warn])]),
-        ("loss: small steady loss below the threshold stays undetected", [events(steady), read("0+296x80")], quiet("25m", "35m")),
+         quiet("21m") + [("25m", lost, both), ("29m", lost, both), ("35m", lost, [w20])] + quiet("42m")),
+        ("loss: small steady loss above the threshold", [events(steady), read("0+294x80")], [("25m", lost, both)]),
+        ("loss: smaller steady loss is seen by the 20m window only", [events(steady), read("0+296x80")], [("35m", lost, [w20])]),
+        ("loss: steady loss below the threshold of both windows stays undetected", [events(steady), read("0+298x80")], quiet("25m", "35m")),
         ("loss: rate step up, read side scraped later", [events("0+300x39 14700+3000x40"), read("0+300x39 13200+3000x40")],
-         quiet("23m", "26m", "29m", "33m")),
+         quiet("23m", "26m", "29m", "33m", "39m")),
         ("loss: rate step down, read side scraped earlier", [events("0+3000x39 117300+300x40"), read("1500+3000x38 117150 117450+300x40")],
          quiet("23m", "26m", "29m", "33m")),
         ("loss: apiserver restart resets its counter", [events("0+300x39 100+300x40"), read(steady)], quiet("23m", "28m")),
@@ -260,15 +301,42 @@ def loss_cases() -> list:
         ("loss: alloy pod recreated, large first sample", [events("0+300x39 13700+300x40"), read("0+300x39 stale"), read("_x40 2000+300x40", "b")],
          quiet("23m", "28m")),
         ("loss: alloy pod recreated and lines skipped", [events(steady), read("0+300x39 stale"), read("_x43 100+300x37", "b")],
-         [("26m", lost, [warn])]),
+         [("26m", lost, both)]),
         ("loss: two control planes, normal", [events("0+150x80"), events("0+150x80", "b"), up("1+0x80"), up("1+0x80", "b"),
                                               read("0+150x80"), read("0+150x80", "b")], quiet("20m", "35m") + [("20m", blind, [])]),
         ("loss: two control planes, one loses a burst", [events("0+150x80"), events("0+150x39 6200+150x40", "b"),
-                                                         read("0+150x80"), read("0+150x39 6040+150x40", "b")], [("25m", lost, [warn])]),
+                                                         read("0+150x80"), read("0+150x39 6040+150x40", "b")], [("25m", lost, both)]),
         ("loss: one minute backlog that catches up", [events(steady), read("0+300x39 11700 11700 12600+300x38")],
          quiet("21m", "22m", "23m", "25m", "31m")),
         ("loss: five minute backlog fires, then clears", [events(steady), read("0+300x39 11700x9 15000+300x30")],
-         [("24m", lost, [warn])] + quiet("29m", "33m")),
+         [("24m", lost, both)] + quiet("29m", "33m", "39m")),
+        ("loss: 160 lost while the rate rises 1.2/s", pair(lambda i: 300 + (200 if i == 40 else 0) + (36 if i >= 40 else 0), at(40, 160)),
+         [("25m", lost, both)]),
+        ("loss: 1200 lost while the rate rises 20/s", pair(lambda i: 300 + (2000 if i == 40 else 0) + (600 if i >= 40 else 0), at(40, 1200)),
+         [("25m", lost, both)]),
+        # known gap: a lasting rate change at the loss hides up to 100 + 30 * change (same sample times, age difference 0)
+        ("loss: KNOWN GAP, 500 lost while the rate rises 20/s for good",
+         pair(lambda i: 300 + (700 if i == 40 else 0) + (600 if i >= 40 else 0), at(40, 500)), quiet("23m", "27m", "33m", "39m", "45m")),
+        ("loss: 160 lost under a load that ends after 9 minutes, 20m window",
+         pair(lambda i: 300 + (200 if i == 40 else 0) + (600 if 40 <= i < 58 else 0), at(40, 160)), [("34m", lost, [w20])]),
+        ("loss: 500 per 10m lost while a 20/s load is on and off every 10m",
+         pair(lambda i: 300 + onoff(i), lambda i: 25 if i >= 60 else 0), [("45m", lost, [w20]), ("55m", lost, [w20])]),
+        ("loss: one failed alloy scrape every 3m does not hide a burst",
+         pair(lambda i: 300 + (5000 if i == 80 else 0), at(80, 5000), lambda i: i % 6 == 1),
+         [("45m", lost, both), ("48m", lost, both)]),
+        ("loss: one failed alloy scrape before a burst", pair(lambda i: 300 + (5000 if i == 80 else 0), at(80, 5000), lambda i: i == 60),
+         [("43m", lost, both), ("46m", lost, both)]),
+        ("loss: no loss, failed alloy scrapes", pair(base, bad=lambda i: i % 4 == 1 or 80 <= i < 86), quiet("25m", "43m", "46m", "55m")),
+        ("loss: new alloy pod whose container restarts, nothing lost",
+         [events(steady), read("0+300x39 stale"), read("_x40 300+300x11 300+300x28", "b")], quiet("23m", "28m", "33m", "38m")),
+        # known gap: min_over_time takes the smaller sample after the restart, so a much larger first sample is lost
+        ("loss: KNOWN GAP, new alloy pod with a burst in its first sample, then a restart, false alarm",
+         [events("0+300x39 13700+300x40"), read("0+300x39 stale"), read("_x40 2000+300x11 300+300x28", "b")], [("33m", lost, [w20])]),
+        ("loss: alloy scrapes fail for 2m, no false alarm later", pair(base, bad=lambda i: 80 <= i < 84),
+         quiet("51m", "52m", "53m", "61m", "62m", "63m")),
+        # known gap: increase() does not see across a scrape gap at the start of its window
+        ("loss: KNOWN GAP, alloy scrapes fail for 3m, false alarm one window later", pair(base, bad=lambda i: 80 <= i < 86),
+         [("52m", lost, [w10])]),
         ("loss: read series absent is the stall alert's case", [events(steady), up("1+0x80")],
          quiet("25m") + [("25m", stalled, [{"exp_labels": {"severity": "critical", "component_id": "loki.source.file.kube_apiserver_audit"}}])]),
         ("loss: audit metric absent", [up("1+0x80"), read(steady)],
@@ -278,6 +346,8 @@ def loss_cases() -> list:
         ("loss: first write error creates the series", [events(steady), err("_x40 1+0x40")],
          [("19m", failed, []), ("21m", failed, [write_at]), ("38m", failed, [])]),
         ("loss: write errors grow", [events(steady), err("0+1x80")], [("30m", failed, [write_at])]),
+        ("loss: an old write error and one failed apiserver scrape", [events(steady), err("0x9 1x70 stale 1x40")],
+         [("45m", failed, []), ("55m", failed, []), ("58m", failed, [])]),
     ]
 
 
@@ -318,6 +388,15 @@ def behavior(text: str) -> None:
          [("20m", "AuditLogLineDiscarded", [])]),
         ("another stream's refused lines are ignored", [(lost % ("line_too_long", "720"), "0+5x60"), ok_read],
          [("30m", "AuditLogLineDiscarded", [])]),
+    ]
+    # one failed scrape must not make an old counter look new (present_over_time)
+    cases += [
+        ("an old body drop and one failed scrape", [(drop % "audit_body", "5x79 stale 5x40"), (read % "loki.source.file.kube_apiserver_audit", "0+100x120")],
+         [("45m", "AuditLogBodyDropped", []), ("55m", "AuditLogBodyDropped", [])]),
+    ]
+    cases += [
+        ("an old refused line and one failed scrape", [(lost % ("line_too_long", "2160"), "1x79 stale 1x40"), (read % "loki.source.file.kube_apiserver_audit", "0+100x120")],
+         [("45m", "AuditLogLineDiscarded", []), ("55m", "AuditLogLineDiscarded", [])]),
     ]
     tests = []
     for name, series, checks in cases + loss_cases():
@@ -383,12 +462,18 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("gitops loki scrape drops the discard counter", "k8smon", "regex: loki_discarded_samples_total", "regex: loki_build_info"),
     ("bootstrap loki not scraped", "sh", "    kind: PodMonitor\n    metadata:\n      name: loki\n", "    kind: ServiceMonitor\n    metadata:\n      name: loki\n"),
     ("loss alert removed", "alerts", "- alert: AuditLogLinesLost", "- alert: AuditLogLinesLostOff"),
-    ("loss alert threshold raised", "alerts", "            ) > 100\n            and", "            ) > 1000\n            and"),
-    ("loss alert second alignment threshold raised", "alerts", "            ) > 100\n          for: 2m", "            ) > 1000\n          for: 2m"),
-    ("loss alert loses the second alignment", "alerts", "            ) > 100\n            and", "            ) > 100\n            or"),
-    ("loss alert events no longer shifted", "alerts", "audit_event_total{job=\"apiserver\"}[10m] offset 1m", "audit_event_total{job=\"apiserver\"}[10m]"),
+    ("loss alert threshold raised", "alerts", "              ) > 100\n              and", "              ) > 1000\n              and"),
+    ("loss alert second alignment threshold raised", "alerts", "              ) > 100,\n", "              ) > 1000,\n"),
+    ("loss alert loses the second alignment", "alerts", "              ) > 100\n              and", "              ) > 100\n              or"),
+    ("loss alert events no longer shifted", "alerts", "[10m] offset 30s))", "[10m]))"),
+    ("loss alert shift widened back to 1m", "alerts", "[10m] offset 30s))", "[10m] offset 1m))"),
     ("loss alert window widened", "alerts", "sum(increase(apiserver_audit_event_total{job=\"apiserver\"}[10m]))", "sum(increase(apiserver_audit_event_total{job=\"apiserver\"}[1h]))"),
-    ("loss alert drops the new-pod first sample", "alerts", "offset 10m)\n                  or", "offset 10s)\n                  or"),
+    ("loss alert 20m window dropped", "alerts", "\"window\", \"10m\", \"\", \"\")\n            or\n", "\"window\", \"10m\", \"\", \"\")\n            and\n"),
+    ("loss alert windows share one for timer", "alerts", "\"window\", \"20m\", \"\", \"\")", "\"window\", \"10m\", \"\", \"\")"),
+    ("loss alert drops the new-pod first sample", "alerts", "unless present_over_time(loki", "and present_over_time(loki"),
+    ("loss alert: one failed scrape makes a series new", "alerts", "[1h] offset 10m)\n", "[1m] offset 10m)\n"),
+    ("loss alert: a restarted new pod loses its first life", "alerts", "min_over_time(loki", "last_over_time(loki"),
+    ("loss alert: no first samples empties the expression", "alerts", ") or vector(0)\n", ")\n"),
     ("loss alert for lengthened", "alerts", "          for: 2m\n", "          for: 30m\n"),
     ("loss alert downgraded", "alerts", "            severity: warning\n          annotations:\n            summary: \"감사 이벤트를", "            severity: info\n          annotations:\n            summary: \"감사 이벤트를"),
     ("write error first-sample branch removed", "alerts", "            or\n            sum by (instance, plugin) (", "            and\n            sum by (instance, plugin) ("),
@@ -397,6 +482,16 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("unobservable absent branch removed", "alerts", "            absent(apiserver_audit_event_total{job=\"apiserver\"})\n            or", "            absent(apiserver_audit_event_total{job=\"apiserver\"})\n            and"),
     ("unobservable per-instance branch removed", "alerts", "unless on (instance) apiserver_audit_event_total", "and on (instance) apiserver_audit_event_total"),
     ("unobservable alert removed", "alerts", "- alert: AuditLogLossUnobservable", "- alert: AuditLogLossUnobservableOff"),
+    ("write error: one failed scrape makes the counter new", "alerts", "present_over_time(apiserver_audit_error_total{job=\"apiserver\"}[1h] offset 15m)", "apiserver_audit_error_total{job=\"apiserver\"} offset 15m"),
+    ("body drop: one failed scrape makes the counter new", "alerts", "reason=\"audit_body\"}[1h] offset 15m)", "reason=\"audit_body\"}[1m] offset 15m)"),
+    ("discard: one failed scrape makes the counter new", "alerts", "per_stream_rate_limit\"}[1h] offset 15m)", "per_stream_rate_limit\"}[1m] offset 15m)"),
+    ("group interval raised", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      interval: 6h\n      rules:"),
+    ("group limit", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      limit: 1\n      rules:"),
+    ("group query_offset", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      query_offset: 1h\n      rules:"),
+    ("group labels", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      labels:\n        silenced: \"true\"\n      rules:"),
+    ("extra alert label", "alerts", "            severity: warning\n          annotations:\n            summary: \"감사 이벤트를", "            severity: warning\n            silenced: \"true\"\n          annotations:\n            summary: \"감사 이벤트를"),
+    ("rule object moved to another namespace", "alerts", "  namespace: monitoring\n  labels:\n    release: prometheus-stack", "  namespace: default\n  labels:\n    release: prometheus-stack"),
+    ("duplicate rule name", "alerts", "        - alert: AuditLogLinesLost\n", "        - alert: AuditLogLinesLost\n          expr: vector(1)\n          labels:\n            severity: warning\n          annotations: {}\n        - alert: AuditLogLinesLost\n"),
     ("not registered", "reg", "check-audit-retention-alerts.py --mutation-verify", "check-audit-retention-alerts.py"),
 ]
 PARITY_ONLY = {"parity-only: bootstrap podmonitor interval drifts"}
@@ -415,7 +510,10 @@ def main() -> int:
             if mutated[key].count(old) < 1:
                 print(f"FAIL: mutation target not found for {name}", file=sys.stderr)
                 return 1
-            mutated[key] = mutated[key].replace(old, new, 1)
+            start = mutated[key].index("- name: audit-evidence") if key == "alerts" else 0
+            at = mutated[key].find(old, start)
+            at = mutated[key].index(old) if at < 0 else at
+            mutated[key] = mutated[key][:at] + new + mutated[key][at + len(old):]
             errs = check(mutated)
             if not errs:
                 print(f"FAIL: mutation not rejected: {name}", file=sys.stderr)

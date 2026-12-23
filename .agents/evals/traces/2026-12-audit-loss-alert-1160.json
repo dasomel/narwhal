@@ -28,7 +28,7 @@
     {
       "id": "e4",
       "type": "bug_fix",
-      "summary": "AuditLogLinesLost, AuditLogWriteFailed, AuditLogLossUnobservable."
+      "summary": "AuditLogLinesLost (30s alignments over 10m and 20m), AuditLogWriteFailed, AuditLogLossUnobservable. After review: present_over_time first-sample branches in AuditLogBodyDropped, AuditLogLineDiscarded and AuditLogWriteFailed, min_over_time for new alloy-logs series, R458 pins the group shape."
     },
     {
       "id": "e5",
@@ -36,14 +36,15 @@
       "status": "passed",
       "scope": "Static pins and promtool rule unit tests. No cluster.",
       "evidence": [
-        "test: check-audit-retention-alerts.py --mutation-verify rc 0 (61 mutations rejected, 30 promtool cases)",
-        "test: one-off weakened loss rules (single alignment, none, no new-pod branch, threshold 200 or 10, no for) each failed the promtool cases"
+        "test: check-audit-retention-alerts.py --mutation-verify rc 0 (77 mutations rejected, 46 promtool cases)",
+        "test: review reproductions on the first commit, re-run after the change: burst hidden by +2/s fires, 1200 lost with +20/s fires, on/off load fires, failed alloy scrapes no longer hide a burst, old write error stays quiet after one failed scrape",
+        "test: local model of increase() over scrape offsets and rate steps (not committed): candidates compared; timestamp() corrections rejected for false alarms"
       ]
     },
     {
       "id": "e6",
       "type": "limitation",
-      "summary": "Not run on a cluster: rule load, real series labels, normal-traffic noise, detection of the burst, alloy-logs restart. Threshold and window are chosen from one measured burst. Losses at or below about 100 lines per 10 minutes and after Alloy read a line are not detected."
+      "summary": "Not run on a cluster. Hidden by design: a loss L while L <= 100 + (30 -+ scrape age difference) x the rate change in events/s (at most 100 + 60 x change); for good when the change starts within about 3 minutes of the loss and lasts about 17 minutes or more (local model). Losses at or below about 100 lines and after Alloy read a line are not detected; nor is auditing off on one node, and a new apiserver target can hide a loss for up to 20 minutes. False alarms remain possible after alloy-logs scrapes fail for more than 2 minutes, on an alloy-logs restart under load and with bursts of thousands of requests every minute."
     },
     {
       "id": "e7",

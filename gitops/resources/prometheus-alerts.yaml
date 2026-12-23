@@ -825,8 +825,9 @@ spec:
     # loki_source_file_read_lines_total{component_id,path}. Prometheus did NOT scrape alloy-logs
     # before this change; the PodMonitor `alloy-logs` (k8s-monitoring extraObjects) adds it, the
     # NetworkPolicy already allowed Prometheus -> :12345. A counter that first appears at its first
-    # drop has no earlier sample, so increase() alone would miss that first burst: the `unless ...
-    # offset 15m` branch also fires for a series younger than 15m.
+    # drop has no earlier sample, so increase() alone would miss that first burst: the `unless
+    # present_over_time(...[1h] offset 15m)` branch also fires for a series not seen in the hour before (one failed
+    # scrape must not make an old counter new).
     # No counter exists for stage.json drop_malformed (verified: no such series in the live
     # metrics), so non-JSON audit lines are not alerted. Cost: Alloy pod restarts reset the counters
     # and the stalled rule can briefly fire right after an alloy-logs rollout (for: 5m). Escape hatch:
@@ -837,12 +838,16 @@ spec:
     # D-1160-LOSS (#1160): AuditLogLinesLost compares events the apiservers sent to the audit backend
     # (apiserver_audit_event_total, one per written line per stage) with lines Alloy read from audit.log, summed
     # over the cluster (no common label joins an apiserver instance to an alloy-logs pod). The two targets are
-    # scraped at different times, so a change of the request rate alone looks like a deficit: each side is therefore
-    # also taken 1m earlier and the deficit must hold both ways (a rate change has opposite signs, a lost line shows
-    # in both; cost: 1m later, and a loss during a rate change must also exceed 60s of that change). A new alloy-logs
-    # pod counts with its whole value (increase() drops the first sample). Threshold 100 lines per 10m is below the
-    # one measured burst (160 lost, 2026-12-24, #1158 trial); normal-cluster noise is not measured. Cost: an
-    # alloy-logs restart under load can raise it. Escape hatch: raise the threshold or drop the rule.
+    # scraped at different times (age difference under the 30s interval), so the deficit must hold with the events
+    # taken 30s earlier AND with the reads taken 30s earlier: a change of the request rate has opposite signs in the
+    # two, a lost line shows in both. What stays hidden: a loss L while L <= 100 + (30 -+ d) * |rate now - rate a
+    # window ago| (d = age difference, so at most 100 + 60 * |change in events/s|). The 20m window catches loads that
+    # came and went within the 10m one; each window has its own for: timer (label window). An alloy-logs series
+    # not seen in the hour before also counts its smallest sample (increase() drops the first one, and a container
+    # restart must not drop the earlier life); present_over_time keeps one failed scrape from making it new. Threshold 100 is
+    # below the one measured burst (160 lost, 2026-12-24, #1158 trial); normal-cluster noise is not measured.
+    # Cost: an alloy-logs restart under load, or bursts of thousands of requests every minute, can raise it; four
+    # range queries per window. Escape hatch: raise the threshold, drop the 20m branch or drop the rule.
     # AuditLogLossUnobservable covers the apiserver side of that comparison (the metric is ALPHA), the alloy-logs
     # side is AuditLogIngestStalled. AuditLogWriteFailed: the apiserver reported that it could not write an event.
     # OPEN (not covered): AuditLogIngestStalled watches lines READ from the audit file by alloy-logs, not
@@ -859,7 +864,7 @@ spec:
             sum by (pod) (
               loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}
               unless
-              loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"} offset 15m
+              present_over_time(loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}[1h] offset 15m)
             ) > 0
           labels:
             severity: warning
@@ -890,33 +895,69 @@ spec:
 
         - alert: AuditLogLinesLost
           expr: |
-            (
-              sum(increase(apiserver_audit_event_total{job="apiserver"}[10m] offset 1m))
-              - sum(
-                  sum by (pod) (loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}
-                    unless loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"} offset 10m)
-                  or
-                  sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m]))
+            label_replace(
+              (
+                sum(increase(apiserver_audit_event_total{job="apiserver"}[10m] offset 30s))
+                - (
+                  sum(increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m]))
+                  + (
+                    sum(
+                      min_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m])
+                      unless present_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[1h] offset 10m)
+                    ) or vector(0)
+                  )
                 )
-            ) > 100
-            and
-            (
-              sum(increase(apiserver_audit_event_total{job="apiserver"}[10m]))
-              - sum(
-                  sum by (pod) (loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"} offset 1m
-                    unless loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"} offset 11m)
-                  or
-                  sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m] offset 1m))
+              ) > 100
+              and
+              (
+                sum(increase(apiserver_audit_event_total{job="apiserver"}[10m]))
+                - (
+                  sum(increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m] offset 30s))
+                  + (
+                    sum(
+                      min_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m] offset 30s)
+                      unless present_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[1h] offset 10m30s)
+                    ) or vector(0)
+                  )
                 )
-            ) > 100
+              ) > 100,
+              "window", "10m", "", "")
+            or
+            label_replace(
+              (
+                sum(increase(apiserver_audit_event_total{job="apiserver"}[20m] offset 30s))
+                - (
+                  sum(increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[20m]))
+                  + (
+                    sum(
+                      min_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[20m])
+                      unless present_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[1h] offset 20m)
+                    ) or vector(0)
+                  )
+                )
+              ) > 100
+              and
+              (
+                sum(increase(apiserver_audit_event_total{job="apiserver"}[20m]))
+                - (
+                  sum(increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[20m] offset 30s))
+                  + (
+                    sum(
+                      min_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[20m] offset 30s)
+                      unless present_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[1h] offset 20m30s)
+                    ) or vector(0)
+                  )
+                )
+              ) > 100,
+              "window", "20m", "", "")
           for: 2m
           labels:
             severity: warning
           annotations:
-            summary: "감사 이벤트를 alloy-logs가 읽지 못함: 10분 동안 약 {{ $value | printf \"%.0f\" }}줄"
+            summary: "감사 이벤트를 alloy-logs가 읽지 못함: {{ $labels.window }} 동안 약 {{ $value | printf \"%.0f\" }}줄"
             description: >-
-              apiserver가 기록한 감사 이벤트 수가 alloy-logs가 audit.log에서 읽은 줄 수보다 10분 동안 100줄 넘게 많습니다.
-              로그 로테이션이 읽기를 앞지르면 그 줄은 Loki, Grafana, 포털에 없습니다. 노드의 /var/log/kubernetes/audit/
+              apiserver가 만든 감사 이벤트 수가 alloy-logs가 audit.log에서 읽은 줄 수보다 {{ $labels.window }} 동안 100줄 넘게 많습니다.
+              로그 로테이션이 읽기를 앞질렀거나 apiserver가 기록에 실패했으면(AuditLogWriteFailed 확인) 그 줄은 Loki, Grafana, 포털에 없습니다. 노드의 /var/log/kubernetes/audit/
               (로테이션 파일 포함)를 먼저 보존하고, 요청 폭주의 주체와 alloy-logs 재시작 여부를 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditloglineslost-대응
 
@@ -927,7 +968,7 @@ spec:
             sum by (instance, plugin) (
               apiserver_audit_error_total{job="apiserver"}
               unless
-              apiserver_audit_error_total{job="apiserver"} offset 15m
+              present_over_time(apiserver_audit_error_total{job="apiserver"}[1h] offset 15m)
             ) > 0
           labels:
             severity: critical
@@ -966,7 +1007,7 @@ spec:
             sum by (reason) (
               loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"}
               unless
-              loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"} offset 15m
+              present_over_time(loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"}[1h] offset 15m)
             ) > 0
           labels:
             severity: warning

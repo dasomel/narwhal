@@ -282,25 +282,37 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 
 ### AuditLogLinesLost 대응
 
-의미: apiserver가 감사 백엔드로 보낸 이벤트 수(`apiserver_audit_event_total`, 로그 백엔드에서 stage마다 한 줄)가 alloy-logs가 `audit.log`에서 읽은 줄 수(`loki_source_file_read_lines_total`)보다 10분 동안 100줄 넘게 많다(`D-1160-LOSS`, #1160). alloy-logs는 `audit.log`만 따라가므로, 읽기 전에 로테이션된 파일의 줄은 Loki에 없다. 2026-12-24 #1158 kind 시험에서는 최대 크기 요청 200건을 2.7초에 보내 40건만 Loki에 남았다. 이 경보 식은 promtool로만 확인했고 클러스터에서는 확인하지 않았다.
+의미: apiserver가 감사 백엔드로 보낸 이벤트 수(`apiserver_audit_event_total`, 로그 백엔드에서 stage마다 한 줄)가 alloy-logs가 `audit.log`에서 읽은 줄 수(`loki_source_file_read_lines_total`)보다 `window` 라벨의 시간(10분 또는 20분) 동안 100줄 넘게 많다(`D-1160-LOSS`, #1160). alloy-logs는 `audit.log`만 따라가므로, 읽기 전에 로테이션된 파일의 줄은 Loki에 없다. 2026-12-24 #1158 kind 시험에서 최대 크기 요청 200건을 2.7초에 보내 40건만 Loki에 남았다(유실은 측정했고, 그 시험에서 로테이션이 원인인지는 따로 측정하지 않았다). apiserver가 기록에 실패한 이벤트도 이 차이에 들어간다. 이 경보 식은 promtool과 로컬 모의 계산으로만 확인했고 클러스터에서는 확인하지 않았다.
 
 1. 각 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/`를 로테이션 파일까지 먼저 다른 곳에 복사한다. 노드 로그도 `--audit-log-maxbackup=10`, `--audit-log-maxsize=100`으로 오래된 파일을 지운다(같은 시험에서 200건 중 34건이 노드에서도 삭제됨).
-2. 경보 시각 전후의 요청 주체를 Loki와 노드 로그의 `user.username`으로 확인한다. 한 주체의 폭주는 다른 사용자의 이벤트도 함께 밀어낼 수 있다.
-3. alloy-logs 재시작과 파드 교체를 확인한다(`kubectl -n monitoring get pod`의 RESTARTS와 AGE). 파드를 새로 만들면 그사이의 줄은 실제로 유실된다. 같은 파드의 컨테이너 재시작은 마지막 수집 뒤 읽은 줄(최대 30초 분)이 카운터에서 빠져 실제 유실 없이도 100줄을 넘을 수 있다.
-4. 노드별로 어느 쪽이 모자라는지는 `sum by (instance) (increase(apiserver_audit_event_total{job="apiserver"}[10m]))`와 `sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m]))`를 비교한다. 한 노드의 alloy-logs만 수집되지 않아도 이 경보가 발화하므로 Prometheus 타겟도 확인한다.
+2. `AuditLogWriteFailed`를 확인한다. 발화 중이면 로테이션이 아니라 기록 실패가 원인일 수 있고, 그 이벤트는 노드에도 없을 수 있다.
+3. 경보 시각 전후의 요청 주체를 Loki와 노드 로그의 `user.username`으로 확인한다. 한 주체의 폭주는 다른 사용자의 이벤트도 함께 밀어낼 수 있다.
+4. alloy-logs 재시작과 파드 교체를 확인한다(`kubectl -n monitoring get pod`의 RESTARTS와 AGE). 파드를 새로 만들면 그사이의 줄은 실제로 유실된다. 같은 파드의 컨테이너 재시작은 마지막 수집 뒤 읽은 줄(최대 30초 분)이 카운터에서 빠져 실제 유실 없이도 100줄을 넘을 수 있다.
+5. 노드별로 어느 쪽이 모자라는지는 `sum by (instance) (increase(apiserver_audit_event_total{job="apiserver"}[10m]))`와 `sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m]))`를 비교한다. 한 노드의 alloy-logs만 수집되지 않아도 이 경보가 발화하므로 Prometheus 타겟도 확인한다.
 
-식의 설계: 클러스터 합계로 비교한다(apiserver `instance`와 alloy-logs 파드를 잇는 공통 라벨이 없다). 두 타겟은 수집 시각이 달라 요청률 변화만으로도 차이가 생기므로, 이벤트 쪽을 1분 앞당긴 비교와 읽기 쪽을 1분 앞당긴 비교가 모두 100줄을 넘어야 한다(`for: 2m`). 새 alloy-logs 파드의 시리즈는 첫 값 전체를 더한다. 발화는 유실 약 3분 뒤이고, 유실 시점이 10분 창을 벗어나면 해제된다. 해제는 복구를 뜻하지 않는다.
+식의 설계: 클러스터 합계로 비교한다(apiserver `instance`와 alloy-logs 파드를 잇는 공통 라벨이 없다). 두 타겟은 30초 간격이지만 수집 시각이 달라(차이 `d`, 30초 미만) 요청률 변화만으로도 차이가 생긴다. 그래서 이벤트를 30초 앞당긴 비교와 읽기를 30초 앞당긴 비교가 모두 100줄을 넘어야 한다. 요청률 변화는 두 비교에서 부호가 반대이고 유실은 둘 다에 나타난다. 이를 10분 창과 20분 창에 각각 적용하고 창마다 `for: 2m`을 따로 센다. 1시간 안에 보이지 않던 alloy-logs 시리즈는 `min_over_time`을 더한다(`increase()`가 버리는 첫 값). 발화는 유실 약 3분 뒤이고 유실 시점이 창을 벗어나면 해제된다(10분, 길게는 20분). 해제는 복구를 뜻하지 않는다.
 
-탐지하지 못하는 것:
+가려지는 유실(정확한 조건): 창 하나는 `유실 L <= 100 + (30 - d) x (r_now - r_then)`(요청률이 올랐을 때) 또는 `L <= 100 + (30 + d) x (r_then - r_now)`(내렸을 때)이면 발화하지 않는다. `r_now`는 지금, `r_then`은 창 길이 전의 클러스터 감사 이벤트 발생률(건/초)이다. 따라서 `100 + 60 x |요청률 변화|`를 넘는 유실은 항상 조건을 만족한다(`increase()` 외삽 때문에 약 5% 오차). 예: 변화 2/s이면 약 220줄, 5/s이면 약 400줄, 20/s이면 약 1300줄까지 가려질 수 있다.
 
-- 10분에 약 100줄 이하의 유실(폭주로도, 천천히 새는 유실로도). 요청률이 크게 변하는 동안에는 60초분의 변화량만큼 더 큰 유실이 있어야 발화한다.
+가려지는 기간: 두 창 모두에서 가려져야 한다. 요청률이 유실 약 3분 전부터 3분 뒤 사이에 바뀌고 그 상태가 약 17분 이상 이어지면, 위 크기 이하의 유실은 끝까지 발화하지 않는다(모의 계산). 변화가 더 일찍 또는 늦게 일어나거나 17분 안에 원래 요청률로 돌아오면 10분 또는 20분 창이 잡는다. 요청률을 계속 올리는 폭주는 이 조건을 의도적으로 만들 수 있다.
+
+그 밖에 탐지하지 못하는 것:
+
+- 창 안에서 약 100줄 이하의 유실(폭주로도, 20분에 약 100줄 미만으로 천천히 새는 유실로도).
 - Alloy가 읽은 뒤의 유실: 파이프라인의 `stage.drop`, `loki.write` 재시도 실패, Loki 거부(`AuditLogLineDiscarded`가 거부만 알린다).
 - 개수가 맞는 잘못: 같은 줄을 다시 읽으면 그만큼 다른 유실이 가려질 수 있다.
+- 한 컨트롤 플레인 노드에서 감사 기록이 꺼진 경우: 카운터가 0인 채 수집되므로 `AuditLogLossUnobservable`도 `AuditLogLinesLost`도 알리지 않는다.
+- 새 apiserver 타겟(컨트롤 플레인 추가, `instance` 변경)의 첫 수집 전 이벤트는 `increase()`가 세지 않아 약 10-20분 동안 유실이 가려질 수 있다. 첫 값을 더하지 않은 이유: 그 값은 apiserver 시작 이후 누적이라 Prometheus 데이터 공백 뒤에 큰 오탐이 된다.
+- alloy-logs 수집이 1시간 넘게 끊긴 뒤에는 누적값이 더해져 한동안 유실이 가려진다.
 - alloy-logs 시리즈 전체가 없는 동안(`AuditLogIngestStalled`가 알린다), apiserver 메트릭이 없는 동안(`AuditLogLossUnobservable`, `KubeAPIServerDown`), Prometheus가 수집하지 않는 동안.
-- alloy-logs 수집이 5분 넘게 끊긴 뒤 약 10분 뒤: 식이 기존 시리즈를 새 시리즈로 보고 누적값 전체를 더해 그동안 유실이 가려질 수 있다(식에서 추론, 시험하지 않음).
 - 노드 로그에서도 로테이션으로 지워진 이벤트는 경보가 있어도 복구할 수 없다.
 
-설치 직후처럼 alloy-logs가 apiserver보다 늦게 읽기 시작하면 그 이전 줄 때문에 최대 10분 발화할 수 있다.
+알려진 오탐:
+
+- alloy-logs 수집이 2분 넘게 연속 실패하면 약 10분과 20분 뒤에 실패 길이만큼 발화할 수 있다(`increase()`가 창 시작의 공백을 건너뛰지 못한다).
+- 약 45초마다 200-2000건이 몰리는 요청(모의 계산에서 400회 중 13회, 5분 간격에서는 0회).
+- 부하 중 alloy-logs 재시작, 새 파드가 첫 수집 전에 큰 폭주를 읽은 뒤 다시 재시작한 경우.
+- 설치 직후처럼 alloy-logs가 apiserver보다 늦게 읽기 시작하면 그 이전 줄 때문에 최대 20분.
 
 ### AuditLogWriteFailed 대응
 
@@ -325,7 +337,7 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 3. 빠진 이벤트는 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/audit.log`(로테이션 파일 포함)에서 경보 시각 전후를 찾는다.
 4. 이 경보가 다루지 않는 유실:
    - Alloy가 재시도 끝에 버린 줄(Loki 연결 실패, rate limit 소진). Alloy의 자체 유실은 경보가 없다. PodMonitor `alloy-logs`가 `loki_write_dropped_entries_total`을 수집하므로 Prometheus에서 조회한다(`component_id="loki.write.loki"`는 파드 로그와 함께 쓰므로 감사 줄만의 수치가 아니다).
-   - 감사 로그가 Alloy가 읽는 속도보다 빠르게 로테이션되면 줄이 유실될 수 있다(2026-12-24 리뷰에서 400 MB/s 폭주로 측정, #1158 kind 시험에서 재현). `AuditLogLinesLost`가 알린다(기준 이하의 유실은 제외). 노드의 로테이션 파일에서 확인한다.
+   - 감사 로그가 Alloy가 읽는 속도보다 빠르게 로테이션되면 줄이 유실될 수 있다(2026-12-24 리뷰에서 400 MB/s 폭주로 측정, #1158 kind 시험에서 유실 재현, 원인은 그 시험에서 따로 측정하지 않음). `AuditLogLinesLost`가 알린다(가려지는 조건은 위 절). 노드의 로테이션 파일에서 확인한다.
    - Loki가 수집되지 않으면 이 경보는 울리지 않는다.
 
 ### 긴 감사 줄 (`narwhalTruncated`)

@@ -16,6 +16,8 @@ and the alert path:
     retention_hours (the stream's 90d period, Loki's metric has no stream label);
   - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
     (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
+  - D-1160-LOSS: AuditLogLinesLost (apiserver events minus lines read, both time alignments, for 2m),
+    AuditLogWriteFailed and AuditLogLossUnobservable with their exact expressions (not measured on a cluster);
   - the PodMonitor alloy-logs (k8s-monitoring extraObjects) is identical in GitOps and bootstrap, selects
     the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series and Alloy's write drops;
   - promtool behaviour cases run when promtool is installed (CI has none, the pins above cover it).
@@ -57,6 +59,33 @@ DISCARD = f'loki_discarded_samples_total{{retention_hours="{AUDIT_PERIOD[:-1]}",
 DISCARD_EXPR = (
     f'sum by (reason) (increase({DISCARD}[15m])) > 0 '
     f'or sum by (reason) ( {DISCARD} unless {DISCARD} offset 15m ) > 0'
+)
+# D-1160-LOSS: apiserver events against lines read, taken once with each side 1m earlier.
+EVENTS = 'apiserver_audit_event_total{job="apiserver"}'
+AUDIT_ERR = 'apiserver_audit_error_total{job="apiserver"}'
+READ = f'loki_source_file_read_lines_total{{{SRC}}}'
+
+
+def read_sum(now: str, start: str, off: str) -> str:
+    return f'sum( sum by (pod) ({READ}{now} unless {READ} offset {start}) or sum by (pod) (increase({READ}[10m]{off})) )'
+
+
+LOSS_EXPR = (
+    f'( sum(increase({EVENTS}[10m] offset 1m)) - {read_sum("", "10m", "")} ) > 100 '
+    f'and ( sum(increase({EVENTS}[10m])) - {read_sum(" offset 1m", "11m", " offset 1m")} ) > 100'
+)
+WRITE_EXPR = (
+    f'sum by (instance, plugin) (increase({AUDIT_ERR}[15m])) > 0 '
+    f'or sum by (instance, plugin) ( {AUDIT_ERR} unless {AUDIT_ERR} offset 15m ) > 0'
+)
+BLIND_EXPR = f'absent({EVENTS}) or up{{job="apiserver"}} unless on (instance) {EVENTS}'
+RULES = (
+    ("AuditLogBodyDropped", BODY_EXPR, "warning", None),
+    ("AuditLogIngestStalled", STALL_EXPR, "critical", "5m"),
+    ("AuditLogLinesLost", LOSS_EXPR, "warning", "2m"),
+    ("AuditLogWriteFailed", WRITE_EXPR, "critical", None),
+    ("AuditLogLossUnobservable", BLIND_EXPR, "warning", "10m"),
+    ("AuditLogLineDiscarded", DISCARD_EXPR, "warning", None),
 )
 RELABEL_REGEX = (
     r"loki_source_file_read_lines_total;loki\.source\.file\.kube_apiserver_audit"
@@ -152,10 +181,10 @@ def check_alerts(text: str, errors: list[str]) -> dict:
         errors.append("prometheus-alerts.yaml: exactly one audit-evidence group required")
         return doc["spec"]
     rules = {r["alert"]: r for r in groups[0]["rules"]}
-    if set(rules) != {"AuditLogBodyDropped", "AuditLogIngestStalled", "AuditLogLineDiscarded"}:
-        errors.append(f"audit-evidence must hold exactly AuditLogBodyDropped, AuditLogIngestStalled and AuditLogLineDiscarded, got {sorted(rules)}")
+    if sorted(rules) != sorted(n for n, *_ in RULES):
+        errors.append(f"audit-evidence must hold exactly {[n for n, *_ in RULES]}, got {sorted(rules)}")
         return doc["spec"]
-    for name, expr, sev, for_ in (("AuditLogBodyDropped", BODY_EXPR, "warning", None), ("AuditLogIngestStalled", STALL_EXPR, "critical", "5m"), ("AuditLogLineDiscarded", DISCARD_EXPR, "warning", None)):
+    for name, expr, sev, for_ in RULES:
         r = rules[name]
         if " ".join(r["expr"].split()) != expr:
             errors.append(f"{name}: expr drifted from the pinned predicate: {' '.join(r['expr'].split())}")
@@ -200,6 +229,58 @@ def check(t: dict[str, str]) -> list[str]:
     return errors
 
 
+def loss_cases() -> list:
+    """D-1160-LOSS cases. 30s samples (sample 40 = 20m); 300 per sample = 10 events/s."""
+    events = lambda v, i="a": (f'apiserver_audit_event_total{{job="apiserver",instance="{i}:6443"}}', v)
+    up = lambda v, i="a": (f'up{{job="apiserver",instance="{i}:6443"}}', v)
+    read = lambda v, p="a": (f'loki_source_file_read_lines_total{{pod="{p}",component_id="loki.source.file.kube_apiserver_audit"}}', v)
+    err = lambda v: ('apiserver_audit_error_total{job="apiserver",instance="a:6443",plugin="log"}', v)
+    steady = "0+300x80"
+    lost, blind, failed, stalled = "AuditLogLinesLost", "AuditLogLossUnobservable", "AuditLogWriteFailed", "AuditLogIngestStalled"
+    warn = {"exp_labels": {"severity": "warning"}}
+    quiet = lambda *times: [(t, lost, []) for t in times]
+    blind_at = lambda **kw: {"exp_labels": {"severity": "warning", "job": "apiserver", **kw}}
+    write_at = {"exp_labels": {"severity": "critical", "instance": "a:6443", "plugin": "log"}}
+    return [
+        ("loss: normal traffic", [events(steady), up("1+0x80"), read(steady), err("0+0x80")],
+         quiet("5m", "20m", "35m") + [("20m", blind, []), ("20m", failed, [])]),
+        ("loss: burst of 200 events, 40 read", [events("0+300x39 12200+300x40"), read("0+300x39 12040+300x40")],
+         quiet("21m") + [("25m", lost, [warn]), ("29m", lost, [warn])] + quiet("32m")),
+        ("loss: small steady loss above the threshold", [events(steady), read("0+294x80")], [("25m", lost, [warn])]),
+        ("loss: small steady loss below the threshold stays undetected", [events(steady), read("0+296x80")], quiet("25m", "35m")),
+        ("loss: rate step up, read side scraped later", [events("0+300x39 14700+3000x40"), read("0+300x39 13200+3000x40")],
+         quiet("23m", "26m", "29m", "33m")),
+        ("loss: rate step down, read side scraped earlier", [events("0+3000x39 117300+300x40"), read("1500+3000x38 117150 117450+300x40")],
+         quiet("23m", "26m", "29m", "33m")),
+        ("loss: apiserver restart resets its counter", [events("0+300x39 100+300x40"), read(steady)], quiet("23m", "28m")),
+        ("loss: alloy restart in the same pod misses a few lines", [events(steady), read("0+300x39 250+300x40")], quiet("23m", "28m")),
+        ("loss: alloy pod recreated, first sample counted", [events(steady), read("0+300x39 stale"), read("_x40 250+300x40", "b")],
+         quiet("23m", "28m")),
+        # increase() extrapolates a new series toward zero by half a sample at most; this first sample is far above that
+        ("loss: alloy pod recreated, large first sample", [events("0+300x39 13700+300x40"), read("0+300x39 stale"), read("_x40 2000+300x40", "b")],
+         quiet("23m", "28m")),
+        ("loss: alloy pod recreated and lines skipped", [events(steady), read("0+300x39 stale"), read("_x43 100+300x37", "b")],
+         [("26m", lost, [warn])]),
+        ("loss: two control planes, normal", [events("0+150x80"), events("0+150x80", "b"), up("1+0x80"), up("1+0x80", "b"),
+                                              read("0+150x80"), read("0+150x80", "b")], quiet("20m", "35m") + [("20m", blind, [])]),
+        ("loss: two control planes, one loses a burst", [events("0+150x80"), events("0+150x39 6200+150x40", "b"),
+                                                         read("0+150x80"), read("0+150x39 6040+150x40", "b")], [("25m", lost, [warn])]),
+        ("loss: one minute backlog that catches up", [events(steady), read("0+300x39 11700 11700 12600+300x38")],
+         quiet("21m", "22m", "23m", "25m", "31m")),
+        ("loss: five minute backlog fires, then clears", [events(steady), read("0+300x39 11700x9 15000+300x30")],
+         [("24m", lost, [warn])] + quiet("29m", "33m")),
+        ("loss: read series absent is the stall alert's case", [events(steady), up("1+0x80")],
+         quiet("25m") + [("25m", stalled, [{"exp_labels": {"severity": "critical", "component_id": "loki.source.file.kube_apiserver_audit"}}])]),
+        ("loss: audit metric absent", [up("1+0x80"), read(steady)],
+         quiet("25m") + [("9m", blind, []), ("15m", blind, [blind_at(), blind_at(instance="a:6443")])]),
+        ("loss: one of two apiservers not scraped", [events(steady), up("1+0x80"), up("0+0x80", "b"), read(steady)],
+         [("15m", blind, [blind_at(instance="b:6443")])]),
+        ("loss: first write error creates the series", [events(steady), err("_x40 1+0x40")],
+         [("19m", failed, []), ("21m", failed, [write_at]), ("38m", failed, [])]),
+        ("loss: write errors grow", [events(steady), err("0+1x80")], [("30m", failed, [write_at])]),
+    ]
+
+
 def behavior(text: str) -> None:
     """promtool cases: body drop (incl. first-appearing series), stall, absent, other reasons/components ignored."""
     if not shutil.which("promtool"):
@@ -239,20 +320,20 @@ def behavior(text: str) -> None:
          [("30m", "AuditLogLineDiscarded", [])]),
     ]
     tests = []
-    for name, series, checks in cases:
+    for name, series, checks in cases + loss_cases():
         tests.append({
-            "interval": "30s" if any(a == "AuditLogLineDiscarded" for _, a, _ in checks) else "1m",
+            "interval": "30s" if any(a not in ("AuditLogBodyDropped", "AuditLogIngestStalled") for _, a, _ in checks) else "1m",
             "input_series": [{"series": s, "values": v} for s, v in series],
             "alert_rule_test": [{"eval_time": et, "alertname": an, "exp_alerts": exp} for et, an, exp in checks],
         })
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "rules.yaml").write_text(yaml.safe_dump({"groups": rules}))
-        (Path(d) / "tests.yaml").write_text(yaml.safe_dump({"rule_files": ["rules.yaml"], "evaluation_interval": "1m", "tests": tests}))
+        (Path(d) / "tests.yaml").write_text(yaml.safe_dump({"rule_files": ["rules.yaml"], "evaluation_interval": "30s", "tests": tests}))
         r = subprocess.run(["promtool", "test", "rules", "tests.yaml"], cwd=d, capture_output=True, text=True)
     if r.returncode != 0:
         print(r.stdout + r.stderr, file=sys.stderr)
         raise SystemExit("FAIL: R458 promtool behaviour cases")
-    print(f"promtool: {len(cases)} R458 behaviour cases passed")
+    print(f"promtool: {len(tests)} R458 behaviour cases passed")
 
 
 MUTATIONS: list[tuple[str, str, str, str]] = [
@@ -301,6 +382,21 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("gitops loki not scraped", "k8smon", "              name: loki\n              namespace: monitoring", "              name: loki-x\n              namespace: monitoring"),
     ("gitops loki scrape drops the discard counter", "k8smon", "regex: loki_discarded_samples_total", "regex: loki_build_info"),
     ("bootstrap loki not scraped", "sh", "    kind: PodMonitor\n    metadata:\n      name: loki\n", "    kind: ServiceMonitor\n    metadata:\n      name: loki\n"),
+    ("loss alert removed", "alerts", "- alert: AuditLogLinesLost", "- alert: AuditLogLinesLostOff"),
+    ("loss alert threshold raised", "alerts", "            ) > 100\n            and", "            ) > 1000\n            and"),
+    ("loss alert second alignment threshold raised", "alerts", "            ) > 100\n          for: 2m", "            ) > 1000\n          for: 2m"),
+    ("loss alert loses the second alignment", "alerts", "            ) > 100\n            and", "            ) > 100\n            or"),
+    ("loss alert events no longer shifted", "alerts", "audit_event_total{job=\"apiserver\"}[10m] offset 1m", "audit_event_total{job=\"apiserver\"}[10m]"),
+    ("loss alert window widened", "alerts", "sum(increase(apiserver_audit_event_total{job=\"apiserver\"}[10m]))", "sum(increase(apiserver_audit_event_total{job=\"apiserver\"}[1h]))"),
+    ("loss alert drops the new-pod first sample", "alerts", "offset 10m)\n                  or", "offset 10s)\n                  or"),
+    ("loss alert for lengthened", "alerts", "          for: 2m\n", "          for: 30m\n"),
+    ("loss alert downgraded", "alerts", "            severity: warning\n          annotations:\n            summary: \"감사 이벤트를", "            severity: info\n          annotations:\n            summary: \"감사 이벤트를"),
+    ("write error first-sample branch removed", "alerts", "            or\n            sum by (instance, plugin) (", "            and\n            sum by (instance, plugin) ("),
+    ("write error threshold raised", "alerts", "audit_error_total{job=\"apiserver\"}[15m])) > 0", "audit_error_total{job=\"apiserver\"}[15m])) > 10"),
+    ("write error downgraded", "alerts", "            severity: critical\n          annotations:\n            summary: \"apiserver 감사 이벤트", "            severity: info\n          annotations:\n            summary: \"apiserver 감사 이벤트"),
+    ("unobservable absent branch removed", "alerts", "            absent(apiserver_audit_event_total{job=\"apiserver\"})\n            or", "            absent(apiserver_audit_event_total{job=\"apiserver\"})\n            and"),
+    ("unobservable per-instance branch removed", "alerts", "unless on (instance) apiserver_audit_event_total", "and on (instance) apiserver_audit_event_total"),
+    ("unobservable alert removed", "alerts", "- alert: AuditLogLossUnobservable", "- alert: AuditLogLossUnobservableOff"),
     ("not registered", "reg", "check-audit-retention-alerts.py --mutation-verify", "check-audit-retention-alerts.py"),
 ]
 PARITY_ONLY = {"parity-only: bootstrap podmonitor interval drifts"}

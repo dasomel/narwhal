@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-loss-alert-1160-20261224",
+  "task": "#1160 (detection only): alert when audit events the apiserver wrote were never read by Alloy.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-loss-alert-1160.json",
+      "gitops/resources/prometheus-alerts.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Three alerts in the audit-evidence group, R458 pins and promtool cases, contract document, changelogs, lessons row. PodMonitors, pipeline, rotation flags and retention are unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "Kubernetes v1.38.0 source: apiserver_audit_event_total is incremented once per emitted stage before the backend call, not for level None or omitted stages; the log backend writes one line per event and counts failures in apiserver_audit_error_total. Alloy 1.23.0 source: read_lines is incremented per line read and the series is deleted when the tailer stops. kube-prometheus-stack 96.4.0 default apiserver metricRelabelings drop only duration buckets."
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "Reused the #1158 kind trial of 2026-12-24 (not re-run here): 200 maximum-size requests in 2.7 s, 40 in Loki, no alert."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "AuditLogLinesLost, AuditLogWriteFailed, AuditLogLossUnobservable."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static pins and promtool rule unit tests. No cluster.",
+      "evidence": [
+        "test: check-audit-retention-alerts.py --mutation-verify rc 0 (61 mutations rejected, 30 promtool cases)",
+        "test: one-off weakened loss rules (single alignment, none, no new-pod branch, threshold 200 or 10, no for) each failed the promtool cases"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not run on a cluster: rule load, real series labels, normal-traffic noise, detection of the burst, alloy-logs restart. Threshold and window are chosen from one measured burst. Losses at or below about 100 lines per 10 minutes and after Alloy read a line are not detected."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Static detection change complete; cluster trial pending (e6)."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the static scope (e5)."
+    }
+  ]
+}

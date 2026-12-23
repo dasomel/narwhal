@@ -10,7 +10,7 @@
 | Signal | 확인된 배포 구성 | 보존 및 한계 |
 |---|---|---|
 | Metrics | `prometheus-stack.yaml`의 `kube-prometheus-stack`은 `monitoring`에 배포되고 Prometheus `retention: 7d`, 10Gi PVC를 사용한다. `enableRemoteWriteReceiver: true`이며 주석상 k6 결과를 remote-write로 받는다. | TSDB 보존은 7일이다. remote-write 수신 활성화는 OTLP 수신을 뜻하지 않는다. |
-| Logs | `k8s-monitoring.yaml`의 `k8s-monitoring` chart는 `podLogsViaLoki.enabled: true`로 `alloy-logs`를 사용하며 Loki push URL은 `http://loki:3100/loki/api/v1/push`다. `loki.yaml`은 Loki Monolithic 1 replica, SeaweedFS S3 `loki` bucket, TSDB schema v13을 설정한다. | 저장은 S3이고 컴팩터 보존(`D-357-LOKI-RETENTION`, R458)이 켜져 있다: 전체 `retention_period` 720h(30일), `{job="kube-apiserver-audit"}`만 `retention_stream`으로 2160h(90일)이며 `delete_request_store`는 GitOps가 `s3`, 부트스트랩(파일시스템 10Gi PVC)이 `filesystem`이다. 30일은 저장소에 명시된 로그 보존 정책이 없어 고른 기본값이며 owner 결정 전까지의 값이다. 이전에는 아무것도 삭제되지 않았으므로 첫 동기화 때 컴팩터가 30일(감사는 90일)보다 오래된 청크를 `retention_delete_delay`(기본 2h) 뒤 삭제한다. 감사 용량 추정(측정값 아님): 후처리 후 노드당 15분 약 5000줄, 줄당 0.5-1KB는 원본 하루 240-480MB, Loki 압축 후 약 50-100MB/일이라 90일에 컨트롤 플레인 노드당 약 5-9GB다. SeaweedFS 볼륨 서버는 호스트 `/ssd/object_store`(`-max 0`, 쿼터 없음)에 쓰므로 상한은 호스트 SSD다. `auth_enabled: false`와 replication factor 1도 현재 설정이다. kube-apiserver 감사 로그는 같은 `alloy-logs`가 `{job="kube-apiserver-audit"}` 단일 스트림으로 Loki에 전송한다(`D-357-AUDIT-INGEST`, R457): 경로는 apiserver `--audit-log-path`, 마운트는 DaemonSet의 읽기 전용 `/var/log`, 라벨은 `job`, `filename`, 상수 `node`(컨트롤 플레인 노드명)와 클러스터 상수 external 라벨이며, 감사 정책은 Metadata 전용이고 최상위 `requestObject`/`responseObject` 키가 있는 줄(`audit_body`)과 JSON이 아닌 줄(`drop_malformed`)과, `verb = update`인 `leases` 줄 중 (네임스페이스, 사용자명) 쌍이 허용 목록과 정확히 일치하는 하트비트 작성자(`system:node:*`/kube-node-lease, kube-controller-manager·kube-scheduler·`system:apiserver`/kube-system, kube-system의 `csi-nfs-controller-sa`·`cilium-operator`(2026-12-06 #949 롤아웃 후 Loki 15분 측정에서 남은 567줄 전부), Kyverno 컨트롤러 4종·cnpg·kubelet-csr-approver·apisix-ingress-controller/platform-system, kube-system에 쓰는 cert-manager·cert-manager-cainjector, k8s-monitoring-alloy-operator, chaos-controller-manager, istiod, 그리고 `kubernetes-admin`의 `kube-system/plndr-cp-lock` 한 건)의 줄(`audit_lease_noise`)만 Loki 이전에 삭제한다. 서비스어카운트 와일드카드는 없다. 항상 기록: create/delete/patch, 사람(단, `admin.conf`로 `kube-system/plndr-cp-lock`을 `update`하면 kube-vip와 신원이 같아 삭제됨), 알 수 없는 서비스어카운트, 다른 네임스페이스의 허용 계정. 작성자 추가 방법: `k8s-monitoring.yaml`과 `08-2-monitoring.sh`의 audit `stage.drop` 정규식에 `<namespace>;system:serviceaccount:<ns>:<name>` 대안을 정확한 이름으로 한 줄 추가(두 블록 동일)하고 `check-audit-log-pipeline.py`의 `LEASE_WRITERS`에 같은 항목을 추가한 뒤 `--mutation-verify`를 실행한다. 알림(`D-357-AUDIT-ALERTS`, R458): Prometheus는 alloy-logs를 수집하지 않았으므로 k8s-monitoring `extraObjects`의 PodMonitor `alloy-logs`가 두 감사 컴포넌트 시리즈만 수집한다(실제 alloy-logs `/metrics`에서 확인한 `loki_process_dropped_lines_total{reason}`, `loki_source_file_read_lines_total`). `AuditLogBodyDropped`(warning)는 `reason="audit_body"` 증가(감사 정책이 Metadata보다 올라가 증거가 삭제됨), `AuditLogIngestStalled`(critical, 5분)는 15분간 감사 파일 읽기 0줄 또는 시리즈 부재다. `AuditLogIngestStalled`는 감사 파일에서 읽은 줄만 보며 Loki 수집 성공은 확인하지 않는다. `drop_malformed`에는 Alloy 카운터가 없어 JSON이 아닌 줄은 알림이 없다. Loki가 거부한 감사 줄은 `AuditLogLineDiscarded`(warning)가 알린다(PodMonitor `loki`가 `loki_discarded_samples_total`만 수집, `D-1155-DISCARD-ALERT`). 131072바이트를 넘는 줄은 Loki 이전에 값을 잘라 `narwhalTruncated`로 표시한다(`D-1155-CUT`, 아래 "긴 감사 줄"). GitOps 컴팩터는 삭제 마커를 emptyDir 대신 버킷 `__markers__/`에 둔다(`D-357-LOKI-MARKERS`, 부트스트랩 PVC 릴리스는 영속 디스크라 불필요). 알려진 공백: alloy-logs 파드 재생성 중의 줄은 유실된다(emptyDir positions, `tail_from_end`). 열려 있음: `loki.write` push 실패 알림 없음, 다중 컨트롤 플레인에서 `absent()`는 모든 시리즈가 사라질 때만 발화하므로 노드별 부재는 알림이 없다. 롤아웃: 규칙과 PodMonitor는 다른 ArgoCD 앱이 동기화하므로 첫 수집 전까지 `absent()`로 `AuditLogIngestStalled`가 잠깐 발화할 수 있다(k8s-monitoring을 먼저 동기화하거나 짧은 알림을 예상). Loki 보존 변경 후 확인: 30일보다 오래된 데이터가 생기면 해당 범위에서 `{job="kube-apiserver-audit"}`를 조회해 감사 스트림만 남는지 본다. Alertmanager 수신자가 null이면(#610) 알림은 UI에만 보인다. |
+| Logs | `k8s-monitoring.yaml`의 `k8s-monitoring` chart는 `podLogsViaLoki.enabled: true`로 `alloy-logs`를 사용하며 Loki push URL은 `http://loki:3100/loki/api/v1/push`다. `loki.yaml`은 Loki Monolithic 1 replica, SeaweedFS S3 `loki` bucket, TSDB schema v13을 설정한다. | 저장은 S3이고 컴팩터 보존(`D-357-LOKI-RETENTION`, R458)이 켜져 있다: 전체 `retention_period` 720h(30일), `{job="kube-apiserver-audit"}`만 `retention_stream`으로 2160h(90일)이며 `delete_request_store`는 GitOps가 `s3`, 부트스트랩(파일시스템 10Gi PVC)이 `filesystem`이다. 30일은 저장소에 명시된 로그 보존 정책이 없어 고른 기본값이며 owner 결정 전까지의 값이다. 이전에는 아무것도 삭제되지 않았으므로 첫 동기화 때 컴팩터가 30일(감사는 90일)보다 오래된 청크를 `retention_delete_delay`(기본 2h) 뒤 삭제한다. 감사 용량 추정(측정값 아님): 후처리 후 노드당 15분 약 5000줄, 줄당 0.5-1KB는 원본 하루 240-480MB, Loki 압축 후 약 50-100MB/일이라 90일에 컨트롤 플레인 노드당 약 5-9GB다. SeaweedFS 볼륨 서버는 호스트 `/ssd/object_store`(`-max 0`, 쿼터 없음)에 쓰므로 상한은 호스트 SSD다. `auth_enabled: false`와 replication factor 1도 현재 설정이다. kube-apiserver 감사 로그는 같은 `alloy-logs`가 `{job="kube-apiserver-audit"}` 단일 스트림으로 Loki에 전송한다(`D-357-AUDIT-INGEST`, R457): 경로는 apiserver `--audit-log-path`, 마운트는 DaemonSet의 읽기 전용 `/var/log`, 라벨은 `job`, `filename`, 상수 `node`(컨트롤 플레인 노드명)와 클러스터 상수 external 라벨이며, 감사 정책은 Metadata 전용이고 최상위 `requestObject`/`responseObject` 키가 있는 줄(`audit_body`)과 JSON이 아닌 줄(`drop_malformed`)과, `verb = update`인 `leases` 줄 중 (네임스페이스, 사용자명) 쌍이 허용 목록과 정확히 일치하는 하트비트 작성자(`system:node:*`/kube-node-lease, kube-controller-manager·kube-scheduler·`system:apiserver`/kube-system, kube-system의 `csi-nfs-controller-sa`·`cilium-operator`(2026-12-06 #949 롤아웃 후 Loki 15분 측정에서 남은 567줄 전부), Kyverno 컨트롤러 4종·cnpg·kubelet-csr-approver·apisix-ingress-controller/platform-system, kube-system에 쓰는 cert-manager·cert-manager-cainjector, k8s-monitoring-alloy-operator, chaos-controller-manager, istiod, 그리고 `kubernetes-admin`의 `kube-system/plndr-cp-lock` 한 건)의 줄(`audit_lease_noise`)만 Loki 이전에 삭제한다. 서비스어카운트 와일드카드는 없다. 항상 기록: create/delete/patch, 사람(단, `admin.conf`로 `kube-system/plndr-cp-lock`을 `update`하면 kube-vip와 신원이 같아 삭제됨), 알 수 없는 서비스어카운트, 다른 네임스페이스의 허용 계정. 작성자 추가 방법: `k8s-monitoring.yaml`과 `08-2-monitoring.sh`의 audit `stage.drop` 정규식에 `<namespace>;system:serviceaccount:<ns>:<name>` 대안을 정확한 이름으로 한 줄 추가(두 블록 동일)하고 `check-audit-log-pipeline.py`의 `LEASE_WRITERS`에 같은 항목을 추가한 뒤 `--mutation-verify`를 실행한다. 알림(`D-357-AUDIT-ALERTS`, R458): Prometheus는 alloy-logs를 수집하지 않았으므로 k8s-monitoring `extraObjects`의 PodMonitor `alloy-logs`가 두 감사 컴포넌트 시리즈만 수집한다(실제 alloy-logs `/metrics`에서 확인한 `loki_process_dropped_lines_total{reason}`, `loki_source_file_read_lines_total`). `AuditLogBodyDropped`(warning)는 `reason="audit_body"` 증가(감사 정책이 Metadata보다 올라가 증거가 삭제됨), `AuditLogIngestStalled`(critical, 5분)는 15분간 감사 파일 읽기 0줄 또는 시리즈 부재다. `AuditLogIngestStalled`는 감사 파일에서 읽은 줄만 보며 Loki 수집 성공은 확인하지 않는다. `drop_malformed`에는 Alloy 카운터가 없어 JSON이 아닌 줄은 알림이 없다. apiserver가 기록한 이벤트를 Alloy가 읽지 못한 경우는 `AuditLogLinesLost`(warning), apiserver의 기록 실패는 `AuditLogWriteFailed`(critical), 유실 비교에 필요한 apiserver 메트릭 부재는 `AuditLogLossUnobservable`(warning)이 알린다(`D-1160-LOSS`, 아래 "감사 로그 경보 대응"; 클러스터 미검증). Loki가 거부한 감사 줄은 `AuditLogLineDiscarded`(warning)가 알린다(PodMonitor `loki`가 `loki_discarded_samples_total`만 수집, `D-1155-DISCARD-ALERT`). 131072바이트를 넘는 줄은 Loki 이전에 값을 잘라 `narwhalTruncated`로 표시한다(`D-1155-CUT`, 아래 "긴 감사 줄"). GitOps 컴팩터는 삭제 마커를 emptyDir 대신 버킷 `__markers__/`에 둔다(`D-357-LOKI-MARKERS`, 부트스트랩 PVC 릴리스는 영속 디스크라 불필요). 알려진 공백: alloy-logs 파드 재생성 중의 줄은 유실된다(emptyDir positions, `tail_from_end`). 열려 있음: `loki.write` push 실패 알림 없음, 다중 컨트롤 플레인에서 `absent()`는 모든 시리즈가 사라질 때만 발화하므로 노드별 부재는 알림이 없다. 롤아웃: 규칙과 PodMonitor는 다른 ArgoCD 앱이 동기화하므로 첫 수집 전까지 `absent()`로 `AuditLogIngestStalled`가 잠깐 발화할 수 있다(k8s-monitoring을 먼저 동기화하거나 짧은 알림을 예상). Loki 보존 변경 후 확인: 30일보다 오래된 데이터가 생기면 해당 범위에서 `{job="kube-apiserver-audit"}`를 조회해 감사 스트림만 남는지 본다. Alertmanager 수신자가 null이면(#610) 알림은 UI에만 보인다. |
 | Traces | `tempo.yaml`은 Tempo 3.1.2(차트 3.2.2), SeaweedFS S3 `tempo` bucket을 설정하고 OTLP/HTTP(`4318`) 수신기를 비활성화(`http: null`)한다. `k8s-monitoring.yaml`은 `alloy-logs` DaemonSet `extraConfig`로 OTLP(`4317`/`4318`)를 받아 `memory_limiter`(`limit=256MiB`, `spike_limit=64MiB`) → `strip_client_k8s` → `k8sattributes`(노드 로컬 캐시·connection IP 전용)를 거쳐 Tempo(`4317`)로 전달하고, `prometheus-stack.yaml`은 Grafana OTLP address를 `k8s-monitoring-alloy-logs.monitoring.svc.cluster.local:4317`로 지정한다. `gitops/resources/network-policies.yaml`의 `tempo-ingress-policy`는 Tempo 수신(`4317`)을 `alloy-logs`로만, 조회/메트릭(`3200`)을 Grafana·Prometheus·`narwhal-portal`·Tempo로만 제한한다. | 설정상 trace retention은 확인되지 않았다. `service.namespace`는 수집기에서 삭제되므로 `service.namespace` 기준 조회·그룹핑은 동작하지 않는다. |
 | Profiles | 해당 배포 manifest에서 profile backend/수집 구성을 찾지 못했다. | **PROPOSED:** profile 신호는 현 계약의 배포 범위 밖이며 별도 backend 채택 전 수집/보존을 약속하지 않는다. |
 
@@ -261,7 +261,7 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 
 ## 감사 로그 경보 대응
 
-`prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 세 개의 대응 절차다(`D-357-AUDIT-ALERTS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.
+`prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 여섯 개의 대응 절차다(`D-357-AUDIT-ALERTS`, `D-1160-LOSS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.
 
 ### AuditLogBodyDropped 대응
 
@@ -280,6 +280,42 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 3. 알려진 공백: alloy-logs 파드를 재생성하는 동안의 줄은 유실된다(positions는 emptyDir, `tail_from_end`). 다중 컨트롤 플레인에서 `absent()`는 모든 시리즈가 사라질 때만 발화한다.
 4. 롤아웃 직후에는 PodMonitor가 동기화되기 전까지 `absent()`로 잠깐 발화할 수 있다.
 
+### AuditLogLinesLost 대응
+
+의미: apiserver가 감사 백엔드로 보낸 이벤트 수(`apiserver_audit_event_total`, 로그 백엔드에서 stage마다 한 줄)가 alloy-logs가 `audit.log`에서 읽은 줄 수(`loki_source_file_read_lines_total`)보다 10분 동안 100줄 넘게 많다(`D-1160-LOSS`, #1160). alloy-logs는 `audit.log`만 따라가므로, 읽기 전에 로테이션된 파일의 줄은 Loki에 없다. 2026-12-24 #1158 kind 시험에서는 최대 크기 요청 200건을 2.7초에 보내 40건만 Loki에 남았다. 이 경보 식은 promtool로만 확인했고 클러스터에서는 확인하지 않았다.
+
+1. 각 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/`를 로테이션 파일까지 먼저 다른 곳에 복사한다. 노드 로그도 `--audit-log-maxbackup=10`, `--audit-log-maxsize=100`으로 오래된 파일을 지운다(같은 시험에서 200건 중 34건이 노드에서도 삭제됨).
+2. 경보 시각 전후의 요청 주체를 Loki와 노드 로그의 `user.username`으로 확인한다. 한 주체의 폭주는 다른 사용자의 이벤트도 함께 밀어낼 수 있다.
+3. alloy-logs 재시작과 파드 교체를 확인한다(`kubectl -n monitoring get pod`의 RESTARTS와 AGE). 파드를 새로 만들면 그사이의 줄은 실제로 유실된다. 같은 파드의 컨테이너 재시작은 마지막 수집 뒤 읽은 줄(최대 30초 분)이 카운터에서 빠져 실제 유실 없이도 100줄을 넘을 수 있다.
+4. 노드별로 어느 쪽이 모자라는지는 `sum by (instance) (increase(apiserver_audit_event_total{job="apiserver"}[10m]))`와 `sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m]))`를 비교한다. 한 노드의 alloy-logs만 수집되지 않아도 이 경보가 발화하므로 Prometheus 타겟도 확인한다.
+
+식의 설계: 클러스터 합계로 비교한다(apiserver `instance`와 alloy-logs 파드를 잇는 공통 라벨이 없다). 두 타겟은 수집 시각이 달라 요청률 변화만으로도 차이가 생기므로, 이벤트 쪽을 1분 앞당긴 비교와 읽기 쪽을 1분 앞당긴 비교가 모두 100줄을 넘어야 한다(`for: 2m`). 새 alloy-logs 파드의 시리즈는 첫 값 전체를 더한다. 발화는 유실 약 3분 뒤이고, 유실 시점이 10분 창을 벗어나면 해제된다. 해제는 복구를 뜻하지 않는다.
+
+탐지하지 못하는 것:
+
+- 10분에 약 100줄 이하의 유실(폭주로도, 천천히 새는 유실로도). 요청률이 크게 변하는 동안에는 60초분의 변화량만큼 더 큰 유실이 있어야 발화한다.
+- Alloy가 읽은 뒤의 유실: 파이프라인의 `stage.drop`, `loki.write` 재시도 실패, Loki 거부(`AuditLogLineDiscarded`가 거부만 알린다).
+- 개수가 맞는 잘못: 같은 줄을 다시 읽으면 그만큼 다른 유실이 가려질 수 있다.
+- alloy-logs 시리즈 전체가 없는 동안(`AuditLogIngestStalled`가 알린다), apiserver 메트릭이 없는 동안(`AuditLogLossUnobservable`, `KubeAPIServerDown`), Prometheus가 수집하지 않는 동안.
+- alloy-logs 수집이 5분 넘게 끊긴 뒤 약 10분 뒤: 식이 기존 시리즈를 새 시리즈로 보고 누적값 전체를 더해 그동안 유실이 가려질 수 있다(식에서 추론, 시험하지 않음).
+- 노드 로그에서도 로테이션으로 지워진 이벤트는 경보가 있어도 복구할 수 없다.
+
+설치 직후처럼 alloy-logs가 apiserver보다 늦게 읽기 시작하면 그 이전 줄 때문에 최대 10분 발화할 수 있다.
+
+### AuditLogWriteFailed 대응
+
+의미: kube-apiserver가 감사 이벤트를 백엔드에 기록하지 못했다(`apiserver_audit_error_total` 증가). 노드의 `audit.log`에도 없을 수 있다. 첫 오류로 생기는 시리즈도 발화한다.
+
+1. 해당 `instance` 노드의 kube-apiserver 로그에서 `Error in audit plugin`을 찾는다. 영향받은 이벤트가 그 로그에 남는다.
+2. `/var/log/kubernetes/audit`의 디스크 여유, 권한, 마운트를 확인한다.
+
+### AuditLogLossUnobservable 대응
+
+의미: `apiserver_audit_event_total{job="apiserver"}`가 없거나 어떤 apiserver 타겟에서 10분 넘게 수집되지 않아 `AuditLogLinesLost`가 판정할 수 없다. alloy-logs 쪽 부재는 `AuditLogIngestStalled`가 알린다.
+
+1. Prometheus의 apiserver 타겟 상태를 확인한다.
+2. 타겟이 정상이면 `kubectl get --raw /metrics`에 메트릭이 있는지, ServiceMonitor `metricRelabelings`가 버리는지 확인한다. 이 메트릭은 ALPHA라 Kubernetes 업그레이드 때 이름이 바뀔 수 있다.
+
 ### AuditLogLineDiscarded 대응
 
 의미: Loki가 감사 스트림의 줄을 거부했다(`loki_discarded_samples_total{retention_hours="2160"}` 증가, `D-1155-DISCARD-ALERT`). Loki의 메트릭에는 스트림 라벨이 없어 감사 스트림만 쓰는 90일 보존값으로 구분한다. 파이프라인은 131072바이트를 넘는 줄을 잘라 보내므로(`D-1155-CUT`) 평소에는 발생하지 않는다.
@@ -289,7 +325,7 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 3. 빠진 이벤트는 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/audit.log`(로테이션 파일 포함)에서 경보 시각 전후를 찾는다.
 4. 이 경보가 다루지 않는 유실:
    - Alloy가 재시도 끝에 버린 줄(Loki 연결 실패, rate limit 소진). Alloy의 자체 유실은 경보가 없다. PodMonitor `alloy-logs`가 `loki_write_dropped_entries_total`을 수집하므로 Prometheus에서 조회한다(`component_id="loki.write.loki"`는 파드 로그와 함께 쓰므로 감사 줄만의 수치가 아니다).
-   - 감사 로그가 Alloy가 읽는 속도보다 빠르게 로테이션되면 줄이 유실될 수 있다(2026-12-24 리뷰에서 400 MB/s 폭주로 측정, 클러스터 측정 아님). 이것도 경보가 없다. 노드의 로테이션 파일에서 확인한다.
+   - 감사 로그가 Alloy가 읽는 속도보다 빠르게 로테이션되면 줄이 유실될 수 있다(2026-12-24 리뷰에서 400 MB/s 폭주로 측정, #1158 kind 시험에서 재현). `AuditLogLinesLost`가 알린다(기준 이하의 유실은 제외). 노드의 로테이션 파일에서 확인한다.
    - Loki가 수집되지 않으면 이 경보는 울리지 않는다.
 
 ### 긴 감사 줄 (`narwhalTruncated`)

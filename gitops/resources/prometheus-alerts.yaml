@@ -834,6 +834,17 @@ spec:
     # Rollout order: this rule group and the PodMonitor are synced by different ArgoCD apps, so until
     # Prometheus scrapes alloy-logs for the first time absent() makes AuditLogIngestStalled fire briefly.
     # Sync k8s-monitoring first, or expect a short alert.
+    # D-1160-LOSS (#1160): AuditLogLinesLost compares events the apiservers sent to the audit backend
+    # (apiserver_audit_event_total, one per written line per stage) with lines Alloy read from audit.log, summed
+    # over the cluster (no common label joins an apiserver instance to an alloy-logs pod). The two targets are
+    # scraped at different times, so a change of the request rate alone looks like a deficit: each side is therefore
+    # also taken 1m earlier and the deficit must hold both ways (a rate change has opposite signs, a lost line shows
+    # in both; cost: 1m later, and a loss during a rate change must also exceed 60s of that change). A new alloy-logs
+    # pod counts with its whole value (increase() drops the first sample). Threshold 100 lines per 10m is below the
+    # one measured burst (160 lost, 2026-12-24, #1158 trial); normal-cluster noise is not measured. Cost: an
+    # alloy-logs restart under load can raise it. Escape hatch: raise the threshold or drop the rule.
+    # AuditLogLossUnobservable covers the apiserver side of that comparison (the metric is ALPHA), the alloy-logs
+    # side is AuditLogIngestStalled. AuditLogWriteFailed: the apiserver reported that it could not write an event.
     # OPEN (not covered): AuditLogIngestStalled watches lines READ from the audit file by alloy-logs, not
     # Loki ingestion, so loki.write push failures (Loki down, 429s, auth) are not alerted; and on a
     # multi-control-plane topology absent() only fires when ALL series are gone, so a single node whose
@@ -876,6 +887,72 @@ spec:
               확인하지 않습니다(loki.write 실패는 별도로 확인하세요).
               alloy-logs 파드/PodMonitor(monitoring/alloy-logs)와 apiserver 감사 로그 파일을 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditlogingeststalled-대응
+
+        - alert: AuditLogLinesLost
+          expr: |
+            (
+              sum(increase(apiserver_audit_event_total{job="apiserver"}[10m] offset 1m))
+              - sum(
+                  sum by (pod) (loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}
+                    unless loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"} offset 10m)
+                  or
+                  sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m]))
+                )
+            ) > 100
+            and
+            (
+              sum(increase(apiserver_audit_event_total{job="apiserver"}[10m]))
+              - sum(
+                  sum by (pod) (loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"} offset 1m
+                    unless loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"} offset 11m)
+                  or
+                  sum by (pod) (increase(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[10m] offset 1m))
+                )
+            ) > 100
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "감사 이벤트를 alloy-logs가 읽지 못함: 10분 동안 약 {{ $value | printf \"%.0f\" }}줄"
+            description: >-
+              apiserver가 기록한 감사 이벤트 수가 alloy-logs가 audit.log에서 읽은 줄 수보다 10분 동안 100줄 넘게 많습니다.
+              로그 로테이션이 읽기를 앞지르면 그 줄은 Loki, Grafana, 포털에 없습니다. 노드의 /var/log/kubernetes/audit/
+              (로테이션 파일 포함)를 먼저 보존하고, 요청 폭주의 주체와 alloy-logs 재시작 여부를 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditloglineslost-대응
+
+        - alert: AuditLogWriteFailed
+          expr: |
+            sum by (instance, plugin) (increase(apiserver_audit_error_total{job="apiserver"}[15m])) > 0
+            or
+            sum by (instance, plugin) (
+              apiserver_audit_error_total{job="apiserver"}
+              unless
+              apiserver_audit_error_total{job="apiserver"} offset 15m
+            ) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "apiserver 감사 이벤트 기록 실패: {{ $labels.instance }} ({{ $labels.plugin }})"
+            description: >-
+              kube-apiserver가 감사 이벤트를 {{ $labels.plugin }} 백엔드에 기록하지 못했습니다. 해당 이벤트는 노드의
+              audit.log에도 없을 수 있습니다. apiserver 로그의 "Error in audit plugin"과 디스크 상태를 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditlogwritefailed-대응
+
+        - alert: AuditLogLossUnobservable
+          expr: |
+            absent(apiserver_audit_event_total{job="apiserver"})
+            or
+            up{job="apiserver"} unless on (instance) apiserver_audit_event_total{job="apiserver"}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "감사 로그 유실을 판정할 수 없음: apiserver_audit_event_total 미수집"
+            description: >-
+              kube-apiserver 타겟에서 apiserver_audit_event_total이 10분 넘게 수집되지 않아 AuditLogLinesLost가
+              유실을 판정할 수 없습니다. apiserver 타겟 상태, ServiceMonitor의 metricRelabelings, Kubernetes 버전의
+              메트릭 이름을 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditloglossunobservable-대응
 
         # D-1155-DISCARD-ALERT: Loki refused an audit line (line_too_long and every other reason but the rate limits), so it is
         # in audit.log on the node only. retention_hours="2160" is the audit stream (the only 90d stream).

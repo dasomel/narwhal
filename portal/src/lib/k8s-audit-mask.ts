@@ -2,6 +2,8 @@
 // secret by mistake. Values after typical secret names are replaced before a record leaves the parser;
 // the originals stay in Loki and on the node. A HEURISTIC, not a guarantee: `-p value`, positional
 // secrets, `user:password@` and the path are not recognised.
+// Rule for how far a value reaches: outside a script, when in doubt mask to the end of the argument;
+// inside a script (`sh -c`), when in doubt mask the value and keep the following command visible.
 // Cost: harmless values are sometimes masked, and a caller can use the mask on purpose to hide part of
 // a command (a quoted value, `x;rm`), so a record with `maskedFields` has to be checked in Loki.
 // Escape hatch: the name list below. Linear in the input, which a caller of the API server chooses: no
@@ -21,13 +23,17 @@ const QUOTE = /["']/
 const INDEX = /\[\w{0,32}\]/y
 /** What `NAME=value` as a whole argument starts with, `--env=` and `name[0]` included. */
 const NOT_ASSIGNMENT = /[^A-Za-z0-9_.=[\]-]/
-/** `sh -c`, `bash -lc`: the argument after it is a script, where a value ends like a word. */
-const SCRIPT_FLAG = /^-[a-z]*c$/i
+// A script is the first operand after `-c`, `-lc`, `-ce` and the like OF A SHELL: `find -exec`, `git -c`
+// and unknown programs are not one, so their arguments are masked to the end.
+const SHELL = /(?:^|\/)(?:ba|z|a|da|k)?sh$/
+const SCRIPT_FLAG = /^-(?!exec)[a-z]*c[a-z]*$/
+const SHELL_OPTION = /^(?:--|-[a-z]+)$/i
+/** A PEM private key is one wherever it stands as an argument. */
+const PRIVATE_KEY = /^-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY/
 const SPACE = /\s/
 const VALUE_END = /[\s"';&|]/g
 // `;` only before a space: AWS signatures hold `host;x-amz-date`.
 const HEADER_END = /["'\r\n]|;(?=\s)/g
-const NEWLINE = /[\r\n]/g
 
 /** What the next exec argument is expected to be. */
 type Pending = "value" | "header" | undefined
@@ -92,12 +98,15 @@ function scan(text: string, script = false): { spans: Span[]; pending: Pending }
       pending = header || name === "bearer" ? "header" : "value"
       break
     }
-    if (!separator && !quote && text.startsWith("--", i)) continue // the next option, not a value
+    const pem = text.startsWith("-----BEGIN", i)
+    if (!separator && !quote && !pem && text.startsWith("--", i)) continue // the next option, not a value
     let end: number
-    if (separator === "=" && !script && (firstOther < 0 || m.index < firstOther)) {
-      // The argument is the assignment: `;`, `&` or a quote belong to the value.
-      i = valueStart
-      end = find(NEWLINE, text, i)
+    if (!script && separator && (firstOther < 0 || m.index < firstOther)) {
+      // The argument is `NAME=value` or `Name: value`: all that follows belongs to the value.
+      i = header ? i : valueStart
+      end = text.length
+    } else if ((!script && header) || (pem && !quote)) {
+      end = text.length
     } else if (quote) {
       end = closingQuote(text, quote, i, escaped)
     } else {
@@ -134,7 +143,8 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
   if (query < 0) return { uri, masked: false }
   let masked = false
   let pending: Pending
-  let script = false
+  let shell = false // the last operand named a shell
+  let script = false // the next operand is its script
   const params = uri
     .slice(query + 1)
     .split("&")
@@ -149,11 +159,16 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
       if (key !== "command") {
         spans = isSecretName(key) && text ? [[0, text.length]] : scan(text).spans
       } else {
-        const inScript = script
-        script = SCRIPT_FLAG.test(text)
-        if (pending && (text === "=" || text === ":")) {
+        const option = script && SHELL_OPTION.test(text) // `sh -c -- script`, `sh -c -e script`
+        const inScript = script && !option
+        if (!option) script = shell && SCRIPT_FLAG.test(text)
+        if (!text.startsWith("-")) shell = SHELL.test(text)
+        if (PRIVATE_KEY.test(text)) {
+          spans = [[0, text.length]]
+          pending = undefined
+        } else if (pending && (text === "=" || text === ":")) {
           spans = [] // `--password = value` as three arguments
-        } else if (pending && !text.startsWith("--")) {
+        } else if (pending && (!text.startsWith("--") || text.startsWith("-----BEGIN"))) {
           SCHEME.lastIndex = 0
           const from = pending === "header" && SCHEME.test(text) ? SCHEME.lastIndex : 0
           spans = from < text.length ? [[from, text.length]] : []

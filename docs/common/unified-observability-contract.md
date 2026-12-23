@@ -195,7 +195,14 @@ install -d -m 700 "$T"
 if [ "$OK" = 1 ] && [ ! -e "$B" ]; then   # OK=1: 방금 /readyz 확인. 새 정책과 같은 파일은 정책 백업으로 남기지 않는다
   install -d -m 700 "$B.tmp" && cp -p "$M" "$B.tmp/" && { cmp -s "$P" "$NEW" || cp -p "$P" "$B.tmp/"; } && mv "$B.tmp" "$B"
 fi
-[ -s "$B/kube-apiserver.yaml" ] && echo "rollback: B=$B"   # 이 줄을 적어 둔다
+D='del(.metadata.annotations."narwhal.io/audit-policy-sha256")'   # 이 절차가 넣는 annotation은 빼고 비교
+if [ ! -s "$B/kube-apiserver.yaml" ]; then
+  OK=
+elif cmp -s <(yq "$D" "$M") <(yq "$D" "$B/kube-apiserver.yaml"); then
+  echo "rollback: B=$B"   # 이 줄을 적어 둔다
+else
+  OK=; echo "STOP: $B 백업 뒤에 manifest가 바뀌었다(업그레이드 등). 이 백업으로 롤백하면 옛 버전으로 돌아간다."
+fi
 ```
 
 ```bash
@@ -227,7 +234,9 @@ rm -f "$NEW"
 
 annotation이 `$H`이고 Ready이며 마지막 `grep`에 줄이 보여야 다음 노드로 간다.
 
-**롤백** (5분 안에 Ready가 안 되거나 위 확인이 실패하면). API 없이 새 SSH 세션에서도 실행할 수 있다. manifest를 백업 시점으로 되돌리므로 그 뒤에 manifest를 바꾼 내용도 함께 사라진다. 1)을 실행할 때 정책 파일이 이미 새것과 같았다면 정책 백업은 없고 manifest만 되돌린다.
+`STOP`이 백업 뒤의 manifest 변경 때문이면 `mv "$B" "$B.old-$(date -u +%Y%m%dT%H%M%SZ)"`로 이름을 바꾸고 1)부터 다시 한다. 옛 정책의 유일한 사본일 수 있으므로 지우지 않는다.
+
+**롤백** (5분 안에 Ready가 안 되거나 위 확인이 실패하면). API 없이 새 SSH 세션에서도 실행할 수 있다. manifest를 백업 시점으로 되돌리므로 그 뒤에 manifest를 바꾼 내용도 함께 사라진다. 1)을 실행할 때 정책 파일이 이미 새것과 같았다면 정책 백업은 없고 manifest만 되돌린다. 이때는 새 정책이 그대로 쓰이며, 옛 정책은 저장소의 git 이력에서 가져온다.
 
 ```bash
 sudo -i
@@ -240,6 +249,7 @@ M=/etc/kubernetes/manifests/kube-apiserver.yaml
 P=/etc/kubernetes/audit/audit-policy.yaml
 T=/etc/kubernetes/.narwhal-tmp
 if [ -s "$B/kube-apiserver.yaml" ]; then
+  [ -s "$B/audit-policy.yaml" ] || echo "주의: 정책 백업이 없어 새 정책이 그대로 남는다."
   { [ ! -s "$B/audit-policy.yaml" ] || cp -p "$B/audit-policy.yaml" "$P"; } && install -d -m 700 "$T" \
     && install -m 600 "$B/kube-apiserver.yaml" "$T/kube-apiserver.yaml" && mv "$T/kube-apiserver.yaml" "$M"
 else

@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest"
+import { parseK8sAuditEvent } from "./k8s-audit-event"
+import { AUDIT_MASK, maskRequestURI } from "./k8s-audit-mask"
+
+const SECRET = "s3cr3t-CANARY"
+const exec = "/api/v1/namespaces/dev/pods/db/exec"
+/** Encoded as the API server records it: `url.Values`, a space as `+`. */
+const uri = (...args: string[]) => `${exec}?${args.map((a) => `command=${new URLSearchParams({ a }).toString().slice(2)}`).join("&")}&container=db&stdout=true`
+const shown = (u: string) => new URLSearchParams(u.slice(u.indexOf("?"))).getAll("command")
+
+describe("maskRequestURI", () => {
+  it.each([
+    [["mysql", `--password=${SECRET}`], ["mysql", `--password=${AUDIT_MASK}`]],
+    [["mysql", `--PassWord=${SECRET} two words`], ["mysql", `--PassWord=${AUDIT_MASK}`]],
+    [["login", "--password", SECRET, "--user", "bob"], ["login", "--password", AUDIT_MASK, "--user", "bob"]],
+    [["cli", `--token=${SECRET}`], ["cli", `--token=${AUDIT_MASK}`]],
+    [["env", `PGPASSWD=${SECRET}`, "psql"], ["env", `PGPASSWD=${AUDIT_MASK}`, "psql"]],
+    [["env", `MYSQL_PWD=${SECRET}`], ["env", `MYSQL_PWD=${AUDIT_MASK}`]],
+    [["env", `AWS_SECRET_ACCESS_KEY=${SECRET}`], ["env", `AWS_SECRET_ACCESS_KEY=${AUDIT_MASK}`]],
+    [["cli", "--api-key", SECRET], ["cli", "--api-key", AUDIT_MASK]],
+    [["cli", `api_key=${SECRET}`], ["cli", `api_key=${AUDIT_MASK}`]],
+    [["kubectl", "create", "secret", "generic", "x", `--from-literal=password=${SECRET}`], ["kubectl", "create", "secret", "generic", "x", `--from-literal=password=${AUDIT_MASK}`]],
+    [["curl", "-H", `Authorization: Bearer ${SECRET}`, "http://x"], ["curl", "-H", `Authorization: Bearer ${AUDIT_MASK}`, "http://x"]],
+    [["curl", "-H", `authorization:${SECRET}`], ["curl", "-H", `authorization:${AUDIT_MASK}`]],
+    [["curl", "-H", "Authorization:", "Bearer", SECRET, "-v"], ["curl", "-H", "Authorization:", "Bearer", AUDIT_MASK, "-v"]],
+    [["curl", "-H", "Authorization: Basic", SECRET], ["curl", "-H", "Authorization: Basic", AUDIT_MASK]],
+    [["curl", "-H", `X-Vault-Token: ${SECRET}`], ["curl", "-H", `X-Vault-Token: ${AUDIT_MASK}`]],
+    [["cli", "password=", SECRET], ["cli", "password=", AUDIT_MASK]],
+    [["sh", "-c", `curl -H 'Authorization: Bearer ${SECRET}' http://x`], ["sh", "-c", `curl -H 'Authorization: Bearer ${AUDIT_MASK}' http://x`]],
+    [["sh", "-c", `PASSWORD=${SECRET} psql; echo done`], ["sh", "-c", `PASSWORD=${AUDIT_MASK} psql; echo done`]],
+    [["sh", "-c", `vault login --token ${SECRET} && ls`], ["sh", "-c", `vault login --token ${AUDIT_MASK} && ls`]],
+    [["sh", "-c", `mysql --password="${SECRET} x" -e 'select 1'`], ["sh", "-c", `mysql --password="${AUDIT_MASK}" -e 'select 1'`]],
+    [["curl", "-d", `{"client_secret": "${SECRET}", "n": 1}`], ["curl", "-d", `{"client_secret": "${AUDIT_MASK}", "n": 1}`]],
+    [["curl", `http://x/y?access_token=${SECRET}&a=1`], ["curl", `http://x/y?access_token=${AUDIT_MASK}&a=1`]],
+  ])("masks the value in %j", (args, expected) => {
+    const r = maskRequestURI(uri(...args))
+    expect(r.masked).toBe(true)
+    expect(shown(r.uri)).toEqual(expected)
+    expect(r.uri).not.toContain("CANARY")
+    expect(r.uri).toContain("&container=db&stdout=true")
+  })
+
+  it.each([
+    ["a proxy query", `/api/v1/namespaces/a/services/b/proxy/login?user=bob&password=${SECRET}`, `/api/v1/namespaces/a/services/b/proxy/login?user=bob&password=${AUDIT_MASK}`],
+    ["an encoded name", `/p?api%5Fkey=${SECRET}`, `/p?api%5Fkey=${AUDIT_MASK}`],
+    ["an encoded command key", `${exec}?c%6Fmmand=--password&command=${SECRET}`, `${exec}?c%6Fmmand=--password&command=${AUDIT_MASK}`],
+    ["encoding inside the name", `${exec}?command=--pass%77ord%3d${SECRET}`, `${exec}?command=--pass%77ord%3d${AUDIT_MASK}`],
+    ["other parameters between", `${exec}?command=--token&container=c&command=${SECRET}`, `${exec}?command=--token&container=c&command=${AUDIT_MASK}`],
+    ["a broken escape before", `${exec}?command=%zz%&command=--token=${SECRET}%e0%`, `${exec}?command=%zz%&command=--token=${AUDIT_MASK}`],
+  ])("handles %s", (_n, input, expected) => {
+    expect(maskRequestURI(input)).toEqual({ uri: expected, masked: true })
+  })
+
+  it.each([
+    [["kubectl", "get", "secrets", "-o", "yaml"]],
+    [["kubectl", "get", "secret", "my-secret"]],
+    [["kubectl", "describe", "pod", "token-review"]],
+    [["cat", "/var/run/secrets/kubernetes.io/serviceaccount/token"]],
+    [["kubectl", "create", "token", "builder"]],
+    [["cli", "--token-ttl=24h", "--secret-name=tls", "--password-stdin"]],
+    [["cli", "--password", "--user", "bob"]],
+    [["mysql", "-p", "db"]],
+    [["sh", "-c", "echo $PWD; ls"]],
+    [["env", "PWD=/home/a"]],
+  ])("leaves %j as recorded", (args) => {
+    const input = uri(...args)
+    expect(maskRequestURI(input)).toEqual({ uri: input, masked: false })
+  })
+
+  it.each(["/api/v1/secrets", "/api/v1/namespaces/a/secrets/token", "/x?watch=true&fieldSelector=metadata.name%3Dsecrets", "/x?%=%&=&a", ""])("leaves %j alone", (input) => {
+    expect(maskRequestURI(input)).toEqual({ uri: input, masked: false })
+  })
+
+  it("stays fast on hostile input of the longest accepted line", () => {
+    const n = 1024 * 1024
+    const fill = (piece: string) => piece.repeat(Math.ceil(n / piece.length))
+    const inputs = ["a", "-", "_", " ", "%", "%2", "token", "token=", "token:'", "--password ", "--token \"", "authorization: bearer ", "secret\"", "password   ", "-token="]
+      .map((piece) => `${exec}?command=${fill(piece)}`)
+    inputs.push(`${exec}?${fill("command=--password&")}`, `${exec}?${fill("a&")}`)
+    for (const input of inputs) {
+      const started = performance.now()
+      maskRequestURI(input)
+      expect(performance.now() - started, input.slice(0, 80)).toBeLessThan(2000)
+    }
+  }, 60_000)
+})
+
+describe("parseK8sAuditEvent masking (#1156)", () => {
+  const event = (requestURI: string) => ({ apiVersion: "audit.k8s.io/v1", kind: "Event", auditID: "a", stage: "ResponseComplete", verb: "get", user: {}, requestURI })
+  const parse = (requestURI: string) => {
+    const r = parseK8sAuditEvent(event(requestURI))
+    if (!r.ok) throw new Error(r.reason)
+    return r.record
+  }
+
+  it("masks before the record leaves and says so", () => {
+    const record = parse(uri("mysql", `--password=${SECRET}`))
+    expect(JSON.stringify(record)).not.toContain("CANARY")
+    expect(record.maskedFields).toEqual(["requestURI"])
+  })
+
+  it("adds no mark when nothing was masked", () => {
+    expect(parse(uri("ls", "-l"))).not.toHaveProperty("maskedFields")
+  })
+
+  it("masks a value that the length cut shortened, and keeps both marks", () => {
+    const record = parse(uri(`--token=${"CANARY".repeat(1000)}`))
+    expect(record.requestURI).toBe(`${exec}?command=--token%3D${AUDIT_MASK}`)
+    expect(record).toMatchObject({ truncatedFields: ["requestURI"], maskedFields: ["requestURI"] })
+  })
+})

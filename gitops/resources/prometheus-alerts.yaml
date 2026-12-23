@@ -825,9 +825,14 @@ spec:
     # loki_source_file_read_lines_total{component_id,path}. Prometheus did NOT scrape alloy-logs
     # before this change; the PodMonitor `alloy-logs` (k8s-monitoring extraObjects) adds it, the
     # NetworkPolicy already allowed Prometheus -> :12345. A counter that first appears at its first
-    # drop has no earlier sample, so increase() alone would miss that first burst: the `unless
-    # present_over_time(...[1h] offset 15m)` branch also fires for a series not seen in the hour before (one failed
-    # scrape must not make an old counter new).
+    # drop has no earlier sample, so increase() alone would miss that first burst.
+    # D-1160-FIRST-SAMPLE (AuditLogBodyDropped, AuditLogWriteFailed, AuditLogLineDiscarded): the `unless
+    # present_over_time(...[5m] offset 15m)` branch also fires for a series with no sample in the 5m up to 15m ago,
+    # so one or two failed scrapes do not make an old counter new (an instant `offset 15m` did) while a counter that
+    # restarts with a new event is still reported ([1h] missed a restart whose next event came 16-30 min later).
+    # Missed: a restart whose new value equals the old one within about 5 min of the old series' last sample (between
+    # 5 and 15 min it fires for a shorter time). False alarm: an old non-zero counter 15 min after a data gap of
+    # more than 5 min (for gap - 5 min; the same as an instant offset).
     # No counter exists for stage.json drop_malformed (verified: no such series in the live
     # metrics), so non-JSON audit lines are not alerted. Cost: Alloy pod restarts reset the counters
     # and the stalled rule can briefly fire right after an alloy-logs rollout (for: 5m). Escape hatch:
@@ -840,14 +845,16 @@ spec:
     # over the cluster (no common label joins an apiserver instance to an alloy-logs pod). The two targets are
     # scraped at different times (age difference under the 30s interval), so the deficit must hold with the events
     # taken 30s earlier AND with the reads taken 30s earlier: a change of the request rate has opposite signs in the
-    # two, a lost line shows in both. What stays hidden: a loss L while L <= 100 + (30 -+ d) * |rate now - rate a
-    # window ago| (d = age difference, so at most 100 + 60 * |change in events/s|). The 20m window catches loads that
+    # two, a lost line shows in both. What stays hidden: a loss L while L <= 100 + (30 + d) * a rise, or (30 - d) * a fall,
+    # of the event rate against a window ago (d = age of the event sample minus age of the read sample, under 30s,
+    # may be negative), so at most 100 + 60 * |change in events/s|; a repeating load hides the same way. The 20m window catches loads that
     # came and went within the 10m one; each window has its own for: timer (label window). An alloy-logs series
     # not seen in the hour before also counts its smallest sample (increase() drops the first one, and a container
     # restart must not drop the earlier life); present_over_time keeps one failed scrape from making it new. Threshold 100 is
     # below the one measured burst (160 lost, 2026-12-24, #1158 trial); normal-cluster noise is not measured.
-    # Cost: an alloy-logs restart under load, or bursts of thousands of requests every minute, can raise it; four
-    # range queries per window. Escape hatch: raise the threshold, drop the 20m branch or drop the rule.
+    # Cost: an alloy-logs restart under load, or 200-2000 requests about every 45s (local model: 13 of
+    # 400 runs, none at 5 min intervals), can raise it; about 30s of lines lost around the replacement of an
+    # alloy-logs pod can stay hidden; four range queries per window. Escape hatch: raise the threshold, drop the 20m branch or drop the rule.
     # AuditLogLossUnobservable covers the apiserver side of that comparison (the metric is ALPHA), the alloy-logs
     # side is AuditLogIngestStalled. AuditLogWriteFailed: the apiserver reported that it could not write an event.
     # OPEN (not covered): AuditLogIngestStalled watches lines READ from the audit file by alloy-logs, not
@@ -864,7 +871,7 @@ spec:
             sum by (pod) (
               loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}
               unless
-              present_over_time(loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}[1h] offset 15m)
+              present_over_time(loki_process_dropped_lines_total{component_id="loki.process.kube_apiserver_audit",reason="audit_body"}[5m] offset 15m)
             ) > 0
           labels:
             severity: warning
@@ -968,7 +975,7 @@ spec:
             sum by (instance, plugin) (
               apiserver_audit_error_total{job="apiserver"}
               unless
-              present_over_time(apiserver_audit_error_total{job="apiserver"}[1h] offset 15m)
+              present_over_time(apiserver_audit_error_total{job="apiserver"}[5m] offset 15m)
             ) > 0
           labels:
             severity: critical
@@ -1007,7 +1014,7 @@ spec:
             sum by (reason) (
               loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"}
               unless
-              present_over_time(loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"}[1h] offset 15m)
+              present_over_time(loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"}[5m] offset 15m)
             ) > 0
           labels:
             severity: warning

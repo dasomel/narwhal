@@ -48,7 +48,7 @@ SRC = 'component_id="loki.source.file.kube_apiserver_audit"'
 BODY_EXPR = (
     f'sum by (pod) (increase(loki_process_dropped_lines_total{{{PROC},reason="audit_body"}}[15m])) > 0 '
     f'or sum by (pod) ( loki_process_dropped_lines_total{{{PROC},reason="audit_body"}} '
-    f'unless present_over_time(loki_process_dropped_lines_total{{{PROC},reason="audit_body"}}[1h] offset 15m) ) > 0'
+    f'unless present_over_time(loki_process_dropped_lines_total{{{PROC},reason="audit_body"}}[5m] offset 15m) ) > 0'
 )
 STALL_EXPR = (
     f'sum by (pod) (rate(loki_source_file_read_lines_total{{{SRC}}}[15m])) == 0 '
@@ -58,7 +58,7 @@ STALL_EXPR = (
 DISCARD = f'loki_discarded_samples_total{{retention_hours="{AUDIT_PERIOD[:-1]}",reason!~"rate_limited|per_stream_rate_limit"}}'
 DISCARD_EXPR = (
     f'sum by (reason) (increase({DISCARD}[15m])) > 0 '
-    f'or sum by (reason) ( {DISCARD} unless present_over_time({DISCARD}[1h] offset 15m) ) > 0'
+    f'or sum by (reason) ( {DISCARD} unless present_over_time({DISCARD}[5m] offset 15m) ) > 0'
 )
 # D-1160-LOSS: apiserver events against lines read, once with each side 30s earlier, over 10m and over 20m.
 EVENTS = 'apiserver_audit_event_total{job="apiserver"}'
@@ -84,7 +84,7 @@ def loss_branch(window: str, shifted: str) -> str:
 LOSS_EXPR = f'{loss_branch("10m", "10m30s")} or {loss_branch("20m", "20m30s")}'
 WRITE_EXPR = (
     f'sum by (instance, plugin) (increase({AUDIT_ERR}[15m])) > 0 '
-    f'or sum by (instance, plugin) ( {AUDIT_ERR} unless present_over_time({AUDIT_ERR}[1h] offset 15m) ) > 0'
+    f'or sum by (instance, plugin) ( {AUDIT_ERR} unless present_over_time({AUDIT_ERR}[5m] offset 15m) ) > 0'
 )
 BLIND_EXPR = f'absent({EVENTS}) or up{{job="apiserver"}} unless on (instance) {EVENTS}'
 RULES = (
@@ -351,6 +351,33 @@ def loss_cases() -> list:
     ]
 
 
+def restart_cases() -> list:
+    """D-1160-FIRST-SAMPLE cases for the three first-sample rules; 30s samples (sample 60 = 30m)."""
+    rules = (
+        ("AuditLogWriteFailed", 'apiserver_audit_error_total{job="apiserver",instance="a:6443",plugin="log"}',
+         {"severity": "critical", "instance": "a:6443", "plugin": "log"}),
+        ("AuditLogBodyDropped", 'loki_process_dropped_lines_total{pod="a",component_id="loki.process.kube_apiserver_audit",reason="audit_body"}',
+         {"severity": "warning", "pod": "a"}),
+        ("AuditLogLineDiscarded", 'loki_discarded_samples_total{reason="line_too_long",retention_hours="2160",tenant="fake"}',
+         {"severity": "warning", "reason": "line_too_long"}),
+    )
+    out = []
+    for alert, series, labels in rules:
+        fires = [{"exp_labels": labels}]
+        for label, values, checks in (
+            ("new event 16m after a restart", "3x59 stale _x31 1x90", [("55m", fires)]),
+            ("new event 30m after a restart", "3x59 stale _x59 1x90", [("62m", fires)]),
+            ("new event 8m after a restart", "3x59 stale _x15 1x90", [("40m", fires)]),
+            ("new event 80m after a restart", "3x59 stale _x159 1x60", [("112m", fires)]),
+            ("events only before the first scrape", "_x60 40x60", [("31m", fires)]),
+            ("two failed scrapes of an old counter", "3x79 stale stale 3x60", [("45m", []), ("56m", []), ("58m", [])]),
+            ("KNOWN GAP, same value again 2m after a restart", "1x59 stale _x3 1x90", [("33m", []), ("40m", []), ("52m", [])]),
+            ("KNOWN GAP, old counter after an 8m data gap, false alarm", "3x79 _x16 3x90", [("61m", fires)]),
+        ):
+            out.append((f"restart: {alert}: {label}", [(series, values)], [(at, alert, exp) for at, exp in checks]))
+    return out
+
+
 def behavior(text: str) -> None:
     """promtool cases: body drop (incl. first-appearing series), stall, absent, other reasons/components ignored."""
     if not shutil.which("promtool"):
@@ -399,9 +426,9 @@ def behavior(text: str) -> None:
          [("45m", "AuditLogLineDiscarded", []), ("55m", "AuditLogLineDiscarded", [])]),
     ]
     tests = []
-    for name, series, checks in cases + loss_cases():
+    for name, series, checks in cases + restart_cases() + loss_cases():
         tests.append({
-            "interval": "30s" if any(a not in ("AuditLogBodyDropped", "AuditLogIngestStalled") for _, a, _ in checks) else "1m",
+            "interval": "30s" if name.startswith("restart") or any(a not in ("AuditLogBodyDropped", "AuditLogIngestStalled") for _, a, _ in checks) else "1m",
             "input_series": [{"series": s, "values": v} for s, v in series],
             "alert_rule_test": [{"eval_time": et, "alertname": an, "exp_alerts": exp} for et, an, exp in checks],
         })
@@ -482,9 +509,12 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("unobservable absent branch removed", "alerts", "            absent(apiserver_audit_event_total{job=\"apiserver\"})\n            or", "            absent(apiserver_audit_event_total{job=\"apiserver\"})\n            and"),
     ("unobservable per-instance branch removed", "alerts", "unless on (instance) apiserver_audit_event_total", "and on (instance) apiserver_audit_event_total"),
     ("unobservable alert removed", "alerts", "- alert: AuditLogLossUnobservable", "- alert: AuditLogLossUnobservableOff"),
-    ("write error: one failed scrape makes the counter new", "alerts", "present_over_time(apiserver_audit_error_total{job=\"apiserver\"}[1h] offset 15m)", "apiserver_audit_error_total{job=\"apiserver\"} offset 15m"),
-    ("body drop: one failed scrape makes the counter new", "alerts", "reason=\"audit_body\"}[1h] offset 15m)", "reason=\"audit_body\"}[1m] offset 15m)"),
-    ("discard: one failed scrape makes the counter new", "alerts", "per_stream_rate_limit\"}[1h] offset 15m)", "per_stream_rate_limit\"}[1m] offset 15m)"),
+    ("write error: one failed scrape makes the counter new", "alerts", "present_over_time(apiserver_audit_error_total{job=\"apiserver\"}[5m] offset 15m)", "apiserver_audit_error_total{job=\"apiserver\"} offset 15m"),
+    ("body drop: one failed scrape makes the counter new", "alerts", "reason=\"audit_body\"}[5m] offset 15m)", "reason=\"audit_body\"}[1m] offset 15m)"),
+    ("discard: one failed scrape makes the counter new", "alerts", "per_stream_rate_limit\"}[5m] offset 15m)", "per_stream_rate_limit\"}[1m] offset 15m)"),
+    ("write error: restart hidden by a long lookback", "alerts", "apiserver\"}[5m] offset 15m)", "apiserver\"}[1h] offset 15m)"),
+    ("body drop: restart hidden by a long lookback", "alerts", "reason=\"audit_body\"}[5m] offset 15m)", "reason=\"audit_body\"}[1h] offset 15m)"),
+    ("discard: restart hidden by a long lookback", "alerts", "per_stream_rate_limit\"}[5m] offset 15m)", "per_stream_rate_limit\"}[1h] offset 15m)"),
     ("group interval raised", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      interval: 6h\n      rules:"),
     ("group limit", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      limit: 1\n      rules:"),
     ("group query_offset", "alerts", "    - name: audit-evidence\n      rules:", "    - name: audit-evidence\n      query_offset: 1h\n      rules:"),

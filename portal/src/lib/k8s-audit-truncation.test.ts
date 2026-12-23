@@ -216,3 +216,71 @@ describe("k8s audit truncation (#1150)", () => {
     expect(r).toEqual({ records: [], rejected: [{ line: 1, reason: "line too long" }] })
   })
 })
+
+// #1155: the log pipeline cuts an over-long line in bytes and says so in `narwhalTruncated`.
+describe("k8s audit pipeline mark (#1155)", () => {
+  const korean = (n: number) => "한".repeat(n)
+
+  it("marks values the pipeline cut although they are under the caps here", () => {
+    const r = parsed({
+      user: { username: korean(200), groups: [korean(100)] },
+      impersonatedUser: { username: korean(200), groups: [] },
+      objectRef: { resource: "pods", namespace: "dev", name: korean(100) },
+      annotations: { "authorization.k8s.io/reason": korean(366) },
+      narwhalTruncated: {
+        originalBytes: 200_000,
+        cutFields: ["annotations.authorization.k8s.io/reason", "impersonatedUser.username", "objectRef.name", "user.groups", "user.username"],
+        droppedFrom: ["user.extra"],
+      },
+    })
+    expect(r.truncatedFields).toEqual([
+      "annotations.authorization.k8s.io/reason",
+      "impersonatedUser.username",
+      "objectRef.name",
+      "user.groups",
+      "user.username",
+      "user.extra",
+    ])
+    expect(r.user.username).toBe(korean(200))
+    expect(r.user).not.toHaveProperty("groupCount")
+  })
+
+  it("lists a field once when both the pipeline and the parser cut it", () => {
+    const r = parsed({ requestURI: uriOf(8192), narwhalTruncated: { cutFields: ["requestURI"] } })
+    expect(r.truncatedFields).toEqual(["requestURI"])
+  })
+
+  it("gives the original group number from the mark", () => {
+    const groups = Array.from({ length: 65 }, (_, i) => `g${i}`)
+    const r = parsed({
+      user: { username: "u", groups },
+      impersonatedUser: { username: "v", groups: ["a"] },
+      narwhalTruncated: { cutFields: ["user.groups"], groupCounts: { user: 20_001, impersonatedUser: 90 } },
+    })
+    expect(r.user.groupCount).toBe(20_001)
+    expect(r.impersonatedUser?.groupCount).toBe(90)
+  })
+
+  it.each([
+    ["a string", "requestURI"],
+    ["an array", ["requestURI"]],
+    ["null", null],
+    ["lists that are not arrays", { cutFields: "requestURI", droppedFrom: { 0: "user.extra" }, groupCounts: [9] }],
+    ["entries that are not strings", { cutFields: [1, null, {}, ["requestURI"]] }],
+    ["unknown names", { cutFields: ["password", "__proto__", "user", "x".repeat(65)] }],
+    ["counts that are not usable", { groupCounts: { user: "9", impersonatedUser: 9 } }],
+    ["a count below the list", { groupCounts: { user: 0 } }],
+    ["a fractional count", { groupCounts: { user: 1.5 } }],
+    ["inherited lists", Object.create({ cutFields: ["requestURI"], groupCounts: { user: 9 } })],
+  ])("takes nothing from a malformed mark (%s) and keeps the event", (_n, narwhalTruncated) => {
+    const r = parsed({ narwhalTruncated })
+    expect(r).not.toHaveProperty("truncatedFields")
+    expect(r.user).not.toHaveProperty("groupCount")
+  })
+
+  it("reads at most 64 entries of a huge mark", () => {
+    const filler = Array<string>(100_000).fill("nothing")
+    const r = parsed({ narwhalTruncated: { cutFields: [...filler.slice(0, 63), "verb", "auditID", ...filler], droppedFrom: filler } })
+    expect(r.truncatedFields).toEqual(["verb"])
+  })
+})

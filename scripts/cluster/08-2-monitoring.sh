@@ -446,6 +446,191 @@ collectors:
           expression          = "^update;leases;kube-system;plndr-cp-lock;kubernetes-admin$"
           drop_counter_reason = "audit_lease_noise"
         }
+        // D-1155-CUT (#1155): Loki discards a line over max_line_size (262144 bytes) and any caller can make one
+        // (long URL, X-Forwarded-For, Audit-ID header, exec command). Only a line over 131072 bytes is rebuilt from
+        // its parsed JSON with capped values and marked by the top-level key narwhalTruncated; shorter lines are
+        // not touched. The apiserver writes only the fields of its Event struct, so no caller can set that key.
+        // Other fields, other user.extra keys and annotations are left out and named in the mark; the complete
+        // line is in audit.log on the node. Values are cut in bytes and the portal counts characters, so a cut
+        // value can be under the portal's cap: the portal reads cutFields, droppedFrom and groupCounts (R457).
+        // << >> stand for the Go template braces: the k8s-monitoring chart runs Helm tpl over extraConfig.
+        // Escape hatch: delete stage.template and stage.output (long lines are then discarded and alerted).
+        stage.template {
+          source   = "audit_cut"
+          template = string.replace(string.replace(`
+            <<- define "cut" ->>
+              <<- $v := get (index . 0) (index . 1) ->>
+              <<- if kindIs "string" $v ->>
+                <<- if gt (len $v) (index . 2) ->>
+                  <<- /* trunc counts bytes and can leave at most three broken ones at the end. Removing no more keeps a value */ ->>
+                  <<- /* of invalid bytes only (each is U+FFFD by now) from being emptied. */ ->>
+                  <<- $_ := set (index . 0) (index . 1) (regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc (index . 2) $v) "") ->>
+                  <<- $_ := set (get (index . 3) "cut") (index . 4) true ->>
+                <<- end ->>
+              <<- end ->>
+            <<- end ->>
+            <<- define "keep" ->>
+              <<- range $k := keys (index . 0) ->>
+                <<- if not (has $k (index $ 1)) ->>
+                  <<- $_ := unset (index $ 0) $k ->>
+                  <<- $_ := set (get (index $ 2) "from") (index $ 3) true ->>
+                  <<- if lt (len (get (index $ 2) "keys")) 32 ->>
+                    <<- $_ := set (get (index $ 2) "keys") (regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc 128 (print (index $ 3) ":" $k)) "") true ->>
+                  <<- end ->>
+                <<- end ->>
+              <<- end ->>
+            <<- end ->>
+            <<- define "user" ->>
+              <<- $u := index . 0 ->><<- $name := index . 1 ->><<- $mark := index . 2 ->>
+              <<- template "keep" (list $u (list "username" "uid" "groups" "extra") $mark $name) ->>
+              <<- template "cut" (list $u "username" 600 $mark (print $name ".username")) ->>
+              <<- template "cut" (list $u "uid" 600 $mark (print $name ".uid")) ->>
+              <<- $x := get $u "extra" ->>
+              <<- if kindIs "map" $x ->>
+                <<- /* D-1155-MANY: keep and drop one key at a time costs about a CPU second per line of 60000 keys, so a map */ ->>
+                <<- /* of more than 64 keys is replaced by its known keys. Cost: droppedKeys does not name what was left out. */ ->>
+                <<- if gt (len $x) 64 ->>
+                  <<- $x = pick $x "authentication.kubernetes.io/credential-id" "authentication.kubernetes.io/pod-name" "authentication.kubernetes.io/pod-uid" "authentication.kubernetes.io/node-name" "authentication.kubernetes.io/node-uid" ->>
+                  <<- $_ := set $u "extra" $x ->>
+                  <<- $_ := set (get $mark "from") (print $name ".extra") true ->>
+                <<- end ->>
+                <<- template "keep" (list $x (list "authentication.kubernetes.io/credential-id" "authentication.kubernetes.io/pod-name" "authentication.kubernetes.io/pod-uid" "authentication.kubernetes.io/node-name" "authentication.kubernetes.io/node-uid") $mark (print $name ".extra")) ->>
+                <<- range $k := keys $x ->>
+                  <<- $values := get $x $k ->>
+                  <<- if kindIs "slice" $values ->>
+                    <<- if gt (len $values) 2 ->>
+                      <<- $values = slice $values 0 2 ->>
+                      <<- $_ := set (get $mark "cut") (print $name ".extra") true ->>
+                    <<- end ->>
+                    <<- $short := list ->>
+                    <<- range $value := $values ->>
+                      <<- $s := toString $value ->>
+                      <<- if gt (len $s) 256 ->>
+                        <<- $s = regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc 256 $s) "" ->>
+                        <<- $_ := set (get $mark "cut") (print $name ".extra") true ->>
+                      <<- end ->>
+                      <<- $short = append $short $s ->>
+                    <<- end ->>
+                    <<- $_ := set $x $k $short ->>
+                  <<- end ->>
+                <<- end ->>
+              <<- end ->>
+              <<- $g := get $u "groups" ->>
+              <<- if kindIs "slice" $g ->>
+                <<- $total := len $g ->>
+                <<- $changed := gt $total 65 ->>
+                <<- $admins := list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-admin" ->>
+                <<- $admin := list ->><<- $system := list ->><<- $other := list ->>
+                <<- /* the administrator groups are searched in the whole list; the loop below is bounded for CPU */ ->>
+                <<- range $a := $admins ->><<- if has $a $g ->><<- $admin = append $admin $a ->><<- end ->><<- end ->>
+                <<- if gt $total 2000 ->><<- $g = slice $g 0 2000 ->><<- end ->>
+                <<- range $item := $g ->>
+                  <<- $s := toString $item ->>
+                  <<- if gt (len $s) 300 ->>
+                    <<- $s = regexReplaceAllLiteral "\\x{FFFD}{1,3}$" (trunc 300 $s) "" ->>
+                    <<- $changed = true ->>
+                  <<- end ->>
+                  <<- if not (has $s $admins) ->>
+                    <<- if and (hasPrefix "system:" $s) (lt (len $system) 65) ->>
+                      <<- $system = append $system $s ->>
+                    <<- else if lt (len $other) 65 ->>
+                      <<- $other = append $other $s ->>
+                    <<- end ->>
+                  <<- end ->>
+                <<- end ->>
+                <<- if $changed ->>
+                  <<- $all := concat $admin $system $other ->>
+                  <<- if gt (len $all) 65 ->><<- $all = slice $all 0 65 ->><<- end ->>
+                  <<- $_ := set $u "groups" $all ->>
+                  <<- $_ := set (get $mark "cut") (print $name ".groups") true ->>
+                  <<- $_ := set (get $mark "counts") $name $total ->>
+                <<- end ->>
+              <<- end ->>
+            <<- end ->>
+            <<- if gt (len .Entry) 131072 ->>
+              <<- $e := fromJson .Entry ->>
+              <<- if hasKey $e "auditID" ->>
+                <<- $mark := dict "cut" (dict) "from" (dict) "keys" (dict) "counts" (dict) ->>
+                <<- template "keep" (list $e (list "kind" "apiVersion" "level" "auditID" "stage" "requestURI" "verb" "user" "impersonatedUser" "authenticationMetadata" "sourceIPs" "userAgent" "objectRef" "responseStatus" "requestReceivedTimestamp" "stageTimestamp" "annotations") $mark "event") ->>
+                <<- template "cut" (list $e "auditID" 300 $mark "auditID") ->>
+                <<- template "cut" (list $e "requestURI" 8192 $mark "requestURI") ->>
+                <<- template "cut" (list $e "verb" 300 $mark "verb") ->>
+                <<- template "cut" (list $e "userAgent" 600 $mark "userAgent") ->>
+                <<- range $name := list "user" "impersonatedUser" ->>
+                  <<- if kindIs "map" (get $e $name) ->><<- template "user" (list (get $e $name) $name $mark) ->><<- end ->>
+                <<- end ->>
+                <<- $am := get $e "authenticationMetadata" ->>
+                <<- if kindIs "map" $am ->>
+                  <<- template "keep" (list $am (list "impersonationConstraint") $mark "authenticationMetadata") ->>
+                  <<- template "cut" (list $am "impersonationConstraint" 512 $mark "authenticationMetadata") ->>
+                <<- end ->>
+                <<- $ips := get $e "sourceIPs" ->>
+                <<- if kindIs "slice" $ips ->>
+                  <<- if gt (len $ips) 17 ->>
+                    <<- $_ := set $e "sourceIPs" (append (slice $ips 0 16) (last $ips)) ->>
+                    <<- $_ := set (get $mark "cut") "sourceIPs" true ->>
+                  <<- end ->>
+                <<- end ->>
+                <<- $ref := get $e "objectRef" ->>
+                <<- if kindIs "map" $ref ->>
+                  <<- range $k := keys $ref ->><<- template "cut" (list $ref $k 300 $mark (print "objectRef." $k)) ->><<- end ->>
+                <<- end ->>
+                <<- $st := get $e "responseStatus" ->>
+                <<- if kindIs "map" $st ->>
+                  <<- template "keep" (list $st (list "metadata" "status" "reason" "code" "message") $mark "responseStatus") ->>
+                  <<- template "cut" (list $st "status" 1024 $mark "responseStatus.status") ->>
+                  <<- template "cut" (list $st "reason" 1024 $mark "responseStatus.reason") ->>
+                  <<- template "cut" (list $st "message" 2048 $mark "responseStatus.message") ->>
+                <<- end ->>
+                <<- $ann := get $e "annotations" ->>
+                <<- if kindIs "map" $ann ->>
+                  <<- $known := list "authorization.k8s.io/decision" "authorization.k8s.io/reason" "authentication.kubernetes.io/issued-credential-id" ->>
+                  <<- range $k := sortAlpha (keys $ann) ->>
+                    <<- if and (hasPrefix "authentication.k8s.io/" $k) (lt (len $known) 7) ->><<- $known = append $known $k ->><<- end ->>
+                  <<- end ->>
+                  <<- if gt (len $ann) 64 ->>
+                    <<- /* D-1155-MANY */ ->>
+                    <<- $few := dict ->>
+                    <<- range $k := $known ->><<- if hasKey $ann $k ->><<- $_ := set $few $k (get $ann $k) ->><<- end ->><<- end ->>
+                    <<- $ann = $few ->>
+                    <<- $_ := set $e "annotations" $ann ->>
+                    <<- $_ := set (get $mark "from") "annotations" true ->>
+                  <<- end ->>
+                  <<- template "keep" (list $ann $known $mark "annotations") ->>
+                  <<- template "cut" (list $ann "authorization.k8s.io/decision" 1100 $mark "annotations.authorization.k8s.io/decision") ->>
+                  <<- template "cut" (list $ann "authorization.k8s.io/reason" 1100 $mark "annotations.authorization.k8s.io/reason") ->>
+                  <<- template "cut" (list $ann "authentication.kubernetes.io/issued-credential-id" 512 $mark "annotations") ->>
+                  <<- range $k := keys $ann ->>
+                    <<- if hasPrefix "authentication.k8s.io/" $k ->><<- template "cut" (list $ann $k 512 $mark "annotations") ->><<- end ->>
+                  <<- end ->>
+                <<- end ->>
+                <<- /* hard bound: 6-byte escapes in every group name could still pass Loki's 262144 */ ->>
+                <<- if gt (len (toRawJson $e)) 190000 ->>
+                  <<- range $name := list "user" "impersonatedUser" ->>
+                    <<- $u := get $e $name ->>
+                    <<- if kindIs "map" $u ->>
+                      <<- $g := get $u "groups" ->>
+                      <<- if kindIs "slice" $g ->>
+                        <<- if gt (len $g) 8 ->>
+                          <<- if not (hasKey (get $mark "counts") $name) ->><<- $_ := set (get $mark "counts") $name (len $g) ->><<- end ->>
+                          <<- $_ := set $u "groups" (slice $g 0 8) ->>
+                          <<- $_ := set (get $mark "cut") (print $name ".groups") true ->>
+                        <<- end ->>
+                      <<- end ->>
+                    <<- end ->>
+                  <<- end ->>
+                <<- end ->>
+                <<- /* The apiserver writes only the fields of its Event struct, which has no narwhalTruncated, so a line */ ->>
+                <<- /* that is not rebuilt cannot carry this key, and a rebuilt one has it replaced here. */ ->>
+                <<- $_ := set $e "narwhalTruncated" (dict "originalBytes" (len .Entry) "cutFields" (sortAlpha (keys (get $mark "cut"))) "droppedFrom" (sortAlpha (keys (get $mark "from"))) "droppedKeys" (sortAlpha (keys (get $mark "keys"))) "groupCounts" (get $mark "counts")) ->>
+                <<- toRawJson $e ->>
+              <<- end ->>
+            <<- end ->>
+          `, "<<", "\u007b\u007b"), ">>", "\u007d\u007d")
+        }
+        stage.output {
+          source = "audit_cut"
+        }
         stage.static_labels {
           values = { node = sys.env("HOSTNAME") }
         }
@@ -577,7 +762,32 @@ extraObjects:
           metricRelabelings:
             - action: keep
               sourceLabels: [__name__, component_id]
-              regex: "loki_source_file_read_lines_total;loki\\.source\\.file\\.kube_apiserver_audit|loki_process_dropped_lines_total;loki\\.process\\.kube_apiserver_audit"
+              regex: "loki_source_file_read_lines_total;loki\\.source\\.file\\.kube_apiserver_audit|loki_process_dropped_lines_total;loki\\.process\\.kube_apiserver_audit|loki_write_dropped_entries_total;loki\\.write\\.loki"
+  # D-1155-DISCARD-ALERT: see gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml; pinned by R458.
+  - apiVersion: monitoring.coreos.com/v1
+    kind: PodMonitor
+    metadata:
+      name: loki
+      namespace: monitoring
+      labels:
+        release: prometheus-stack
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: loki
+          app.kubernetes.io/instance: loki
+          app.kubernetes.io/component: single-binary
+      namespaceSelector:
+        matchNames:
+          - monitoring
+      podMetricsEndpoints:
+        - port: http-metrics
+          path: /metrics
+          interval: 30s
+          metricRelabelings:
+            - action: keep
+              sourceLabels: [__name__]
+              regex: loki_discarded_samples_total
 K8SMONVALUES
 
 # D-ALLOY-OTLP-INGRESS (#735): enforce alloy-logs-ingress-policy before k8s-monitoring

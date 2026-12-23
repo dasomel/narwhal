@@ -190,8 +190,9 @@ VALKEY_PASSWORD=<전용 Valkey ACL Secret에서 주입>
 
 **검증:**
 ```bash
-kubectl exec -n devtools deploy/narwhal-portal-valkey -- \
-  valkey-cli --tls --cacert /tls/ca.crt --user portal -a "$VALKEY_PASSWORD" ping
+# 비밀번호는 stdin으로 넘긴다: `kubectl exec` 인자는 감사 로그에 남는다
+printf '%s\n' "$VALKEY_PASSWORD" | kubectl exec -i -n devtools deploy/narwhal-portal-valkey -- \
+  sh -c 'IFS= read -r VALKEYCLI_AUTH && export VALKEYCLI_AUTH && exec valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user portal ping'
 # PONG
 ```
 

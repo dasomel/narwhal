@@ -187,7 +187,7 @@ for available in [True, False]:
             '''GITEA_POD=gitea
 kubectl() {
   if [ "$1" = get ]; then ''' + ('printf c2VudGluZWw=' if available else 'return 1') + ''';
-  else [[ "$*" == *'gitea-admin:sentinel'* ]]; fi
+  else [[ "$*" != *sentinel* && "$(cat)" == 'user = "gitea-admin:sentinel"' ]]; fi
 }''')
   check(out.strip() == ('PASS' if available else 'FAIL'), f'Gitea SSO credential available={available}')
 teams = 'GITEA_TEAMS=' + block(sso, '    GITEA_TEAMS=', '\n\n')

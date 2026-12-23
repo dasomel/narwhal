@@ -760,6 +760,11 @@ guard_s3_auth_cutover() {
 # Cost: a member added to narwhal/Developers or narwhal/Viewers by hand is removed at their next
 # OAuth login unless they hold the mapped Keycloak group; grant those teams through Keycloak
 # groups (Owners and every unmapped team are left alone).
+# D-GITEA-OAUTH-STDIN (#1147): apiserver audit events keep the exec arguments (requestURI), so the client
+# secret is not one of them. It goes over `kubectl exec -i` stdin; the pod's shell reads it and appends
+# --secret. It is then on no node command line and in no request URI. Cost: the Gitea CLI takes it only as a
+# flag, so it is on the process list inside the Gitea pod while the command runs. A secret with a newline
+# would be cut at it, so it is refused.
 # Cost: two kubectl exec calls per run (auth list + update-oauth/add-oauth); callers keep their
 # existing WARN-and-continue behaviour when Gitea is not ready.
 # Escape hatch: manual `gitea admin auth update-oauth --id <id> ...` inside the Gitea pod.
@@ -768,7 +773,6 @@ gitea_upsert_keycloak_source() {
   local -a common_flags=(
     --provider openidConnect
     --key gitea
-    --secret "${secret}"
     --auto-discover-url "${discovery_url}"
     --group-claim-name groups
     --admin-group cluster-admin
@@ -778,17 +782,23 @@ gitea_upsert_keycloak_source() {
     --skip-local-2fa
     --scopes "openid profile email groups"
   )
+  if [[ "${secret}" == *$'\n'* ]]; then
+    echo "WARN: the Gitea client secret holds a newline; OAuth source left unchanged" >&2
+    return 1
+  fi
   if ! list_out=$(kubectl exec -n devtools "${pod}" -- /app/gitea/gitea admin auth list); then
     echo "WARN: could not list Gitea auth sources in ${pod}" >&2
     return 1
   fi
   id=$(awk 'NR > 1 && $2 == "keycloak" && !found { print $1; found = 1 }' <<< "${list_out}")
   if [ -n "${id}" ]; then
-    kubectl exec -n devtools "${pod}" -- \
+    printf '%s\n' "${secret}" | kubectl exec -i -n devtools "${pod}" -- \
+      sh -c 'IFS= read -r POD_OIDC_SECRET && exec "$@" --secret "$POD_OIDC_SECRET"' sh \
       /app/gitea/gitea admin auth update-oauth --id "${id}" "${common_flags[@]}" \
       && echo "Gitea OAuth source 'keycloak' updated (id=${id})"
   else
-    kubectl exec -n devtools "${pod}" -- \
+    printf '%s\n' "${secret}" | kubectl exec -i -n devtools "${pod}" -- \
+      sh -c 'IFS= read -r POD_OIDC_SECRET && exec "$@" --secret "$POD_OIDC_SECRET"' sh \
       /app/gitea/gitea admin auth add-oauth --name keycloak "${common_flags[@]}" \
       && echo "Gitea OAuth source 'keycloak' created"
   fi

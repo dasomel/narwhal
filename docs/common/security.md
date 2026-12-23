@@ -44,7 +44,7 @@ config.vm.synced_folder ".", "/vagrant", disabled: true
 apiServer:
   extraArgs:
     anonymous-auth: "false"
-    audit-log-path: "/var/log/kubernetes/audit.log"
+    audit-log-path: "/var/log/kubernetes/audit/audit.log"
 ```
 
 ### Pod Security Standards

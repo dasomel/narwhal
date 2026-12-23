@@ -2025,6 +2025,8 @@ fi
 ```
 
 `nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)나 웹 UI의 고아 삭제를 켰다면 끝날 때까지 끄세요.
+스냅샷은 실행할 때마다 통째로 복사되므로(데이터 디렉터리는 이동만 함) 여러 번 시도했다면 `openbao-snapshots.old-*`의
+크기를 확인하세요.
 
 #### Step 4: 새로 초기화
 
@@ -2157,6 +2159,7 @@ else
     resume_bao && resume_snapshot && mv "$W" "$W.aborted-$TS"; then
     PHASE= BAO_GATE=no
     echo "되돌렸습니다. 버린 새 데이터: $DIR.failed-$TS, 그 키: $W.aborted-$TS/init.json (있는 경우)"
+    echo "OpenBao가 봉인된 채면 옛 데이터의 맞는 키로 unseal합니다. openbao-init에는 재초기화 전 값이 있습니다."
     echo "옛 데이터가 열리고 새 데이터가 필요 없으면: rm -f $W.aborted-$TS/{init.json,key,token}"
   else
     echo "중단: 되돌리지 못했습니다. 원인을 고치고 이 블록을 다시 실행합니다."
@@ -2175,7 +2178,8 @@ BAO_DISCARD=
    `sudo cat /srv/nfs/k8s/storage/openbao-snapshots/raft/last-success`에 있습니다(Step 3 뒤의 사본은
    `openbao-snapshots.old-*/raft/`). 워크스테이션에서 [정책 문서 8절](../common/storage-protection-policy.md)의
    3번으로 복호화하고 `tar -tzf x.snap`이 성공하는지 봅니다. 평문 `x.snap`은 워크스테이션과 master-1 모두
-   `chmod 600`으로 두고, 복원이 끝나면 `rm -f x.snap`으로 지웁니다.
+   `chmod 600`으로 두고, 복원이 끝나면 `rm -f x.snap`으로 지웁니다. 복원 블록은 master-1에서 **그 셸의 현재
+   디렉터리**에 있는 `x.snap`을 읽습니다.
 2. 아래 블록으로 복원합니다(Step 6 전이라 멈출 쓰기 클라이언트가 없습니다).
 3. 마무리 블록이 `restored`라고 하면 Step 6, 7을 합니다.
 
@@ -2184,7 +2188,8 @@ if [ "$PHASE" = done ] && [ -s x.snap ] && [ -s "$W/token" ] && [ "$(bao_state)"
   OLD=$(kubectl get secret "openbao-init-old-$TS" -n storage -o name) &&
   kubectl cp x.snap storage/openbao-0:/tmp/restore.snap && set_phase restoring; then
   kubectl exec -i -n storage openbao-0 -- sh -c 'read -r BAO_TOKEN; export BAO_TOKEN
-    bao operator raft snapshot restore -tls-skip-verify -force /tmp/restore.snap' < "$W/token"
+    bao operator raft snapshot restore -tls-skip-verify -force /tmp/restore.snap' < "$W/token" &&
+    echo "restore 명령은 성공했습니다." || echo "restore 명령이 실패했습니다."
   echo "계속: 성공이든 실패든 아래 마무리 블록을 실행합니다."
 else
   echo "중단: PHASE=$PHASE. 복원을 시작하지 않았습니다."

@@ -41,6 +41,9 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
+    # The called workflow compiles third-party crates. A workflow_dispatch run may write the
+    # default branch's cache, which portal-docker-publish.yml restores for the release image.
+    cache-mode: none
     uses: dasomel/openforge/.github/workflows/publish-project-status.yml@b6ef7229bf5ca639cd9257956291c8a965af5802
     with:
       project: narwhal

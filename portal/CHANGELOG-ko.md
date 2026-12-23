@@ -20,6 +20,7 @@
 
 ### Security
 
+- **OpenTelemetry 3.2.0 / 0.303.0 (GHSA-773w-m6cf-ww8g, #1133):** `@opentelemetry/core` 3.0.0~3.1.2에는 `W3CBaggagePropagator`의 CPU 서비스 거부(high) 결함이 있고, lock에는 3.1.1과 3.1.2가 있었다. 이제 3.2.0만 있으며 `auto-instrumentations-node` 0.85.0, `sdk-node`·`exporter-trace-otlp-http` 0.303.0, `resources` 3.2.0이다. 이에 따라 `gcp-metadata` 9.3.0과 `gaxios` 8.4.0(둘 다 major 업데이트)이 들어온다. `postcss` override는 `>=8.5.35`로 올렸고 lock의 버전은 바뀌지 않는다. `pnpm audit`는 이 권고를 보여 주지 않으므로 `check-supply-chain-policy.mjs`가 lock의 취약한 `@opentelemetry/core`에서 실패하도록 했다. 배포는 `OTEL_ENABLED="false"`를 유지한다. 전송은 로컬 더미 OTLP 수신기로 확인했고 Tempo로는 확인하지 않았다.
 - **Next.js 16.5.1 -> 16.5.2:** 2026-12-15에 공개된 권고를 고친다. 포털 구조에 해당하는 것은 GHSA-88fg-wmqf-r2vf다. `GET`만 export하는 스트리밍 Route Handler에 자동 `HEAD` 요청이 오면 메모리가 누적되며, 포털은 이런 SSE 라우트 두 개(`/api/events/stream`, `/api/service-graph/stream`)를 자체 호스팅한다. 둘 다 스트리밍 전에 인증을 검사한다. 포털에서 재현하지는 않았다.
 
 ### Changed

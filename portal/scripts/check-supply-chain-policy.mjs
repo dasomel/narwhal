@@ -191,6 +191,16 @@ if (kanikoJob === null) {
   }
 }
 
+// 5. Vulnerable versions that must not come back. `pnpm audit` does not list
+//    GHSA-773w-m6cf-ww8g (@opentelemetry/core >=3.0.0 <=3.1.2, #1133), so only the lockfile
+//    shows it, and a transitive `^3.0.0` range still accepts every one of those versions.
+// A missing lockfile needs no check here: every install is --frozen-lockfile and fails without it.
+const vulnerableCore = /^  '@opentelemetry\/core@(3\.(?:0\.\d+|1\.[0-2]))(?=['(])/gm
+const lockedCore = [...(read("pnpm-lock.yaml") ?? "").matchAll(vulnerableCore)].map((m) => m[1])
+for (const version of new Set(lockedCore)) {
+  problems.push(`pnpm-lock.yaml: @opentelemetry/core@${version} is vulnerable (GHSA-773w-m6cf-ww8g), use >=3.2.0`)
+}
+
 if (problems.length) {
   console.error("supply-chain policy violations:\n")
   for (const p of problems) console.error(`  - ${p}`)

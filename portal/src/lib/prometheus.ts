@@ -559,7 +559,25 @@ export async function getNodePodCount(nodeName: string, clusterId: string = DEFA
  * Get node metrics with deterministic canonical matching and explicit telemetry status.
  * Missing or failed queries preserve null rather than collapsing into 0.
  */
-export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Promise<NodeMetric[] | null> {
+// Parallel polls share one running read while Prometheus fails (as platform-status.ts does).
+// Nothing is kept after it settles, so a failure is never served again.
+const nodeMetricsInFlight = new Map<string, Promise<NodeMetric[] | null>>()
+const clusterMetricsInFlight = new Map<string, Promise<ClusterMetricsProjection>>()
+
+function shareRunning<T>(running: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  let pending = running.get(key)
+  if (!pending) {
+    pending = read().finally(() => running.delete(key))
+    running.set(key, pending)
+  }
+  return pending
+}
+
+export function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Promise<NodeMetric[] | null> {
+  return shareRunning(nodeMetricsInFlight, clusterId, () => readNodeMetrics(clusterId))
+}
+
+async function readNodeMetrics(clusterId: string): Promise<NodeMetric[] | null> {
   const cacheKey = cacheKeys.promNodeMetrics(clusterId)
   const cached = await cacheGet<NodeMetric[]>(cacheKey)
   if (cached !== null) return cached
@@ -735,9 +753,13 @@ async function k8sCountsFallback(): Promise<{
  * Get cluster metrics projection with explicit source evidence, freshness, and component completeness.
  * Distinguishes telemetry failure from 0 and exposes Prometheus→Kubernetes fallback source.
  */
-export async function getClusterMetrics(
+export function getClusterMetrics(
   clusterId: string = DEFAULT_CLUSTER_ID
 ): Promise<ClusterMetricsProjection> {
+  return shareRunning(clusterMetricsInFlight, clusterId, () => readClusterMetrics(clusterId))
+}
+
+async function readClusterMetrics(clusterId: string): Promise<ClusterMetricsProjection> {
   const cacheKey = cacheKeys.promCluster(clusterId)
   const cached = await cacheGet<ClusterMetricsProjection>(cacheKey)
   if (cached !== null) return cached
@@ -857,7 +879,8 @@ export async function getClusterMetrics(
   }
 
   // D-1180-NOCACHE-PARTIAL: as for node metrics. Cost: also repeats the Kubernetes fallback.
-  const complete = cpuUsage.status !== "unavailable" && memUsage.status !== "unavailable" && nodeTotal !== null && podTotal !== null
+  const complete = cpuUsage.status !== "unavailable" && memUsage.status !== "unavailable" &&
+    [nodeTotal, nodeReadyVal, podTotal, podRunningVal].every((count) => count !== null)
   if (complete) await cacheSet(cacheKey, projection, cacheTtl("promCluster"))
   return projection
 }

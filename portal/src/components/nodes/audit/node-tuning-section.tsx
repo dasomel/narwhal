@@ -12,6 +12,7 @@ import type { TranslationKey, Locale } from "@/lib/i18n"
 import { useAuditOpen } from "./audit-open-context"
 import {
   AuditItemDetail,
+  RowState,
   TRIGGER_CLS,
   ITEM_CLS,
   TRIGGER_LABEL,
@@ -87,6 +88,7 @@ export function NodeTuningSection({ locale, nodeName, userRole, systemStatus }: 
                   <span className={`${TRIGGER_LABEL} ${hover} transition-colors`}>
                     <Icon className={`h-4 w-4 ${color}`} />
                     {t(labelKey)}
+                    <RowState id={id} actionIds={actionIds} notChecked={notChecked} locale={locale} />
                   </span>
                 </AccordionTrigger>
                 <AccordionContent className="border-t border-border bg-card">

@@ -505,16 +505,18 @@ export async function getLiveCniPlugin(): Promise<CniPluginInfo | null> {
   const kpr = d["kube-proxy-replacement"]
   const info: CniPluginInfo = {
     name: "cilium",
-    version: version ?? "unknown",
-    mode: d["routing-mode"] ?? d["tunnel-protocol"] ?? (d["enable-bpf-masquerade"] === "true" ? "ebpf" : "native"),
+    // A missing key is reported as null, not as Cilium's presumed default (narwhal#1176).
+    version,
+    mode: d["routing-mode"] ?? d["tunnel-protocol"] ?? null,
     // Cilium 1.14+ uses string "true" / "partial" / "false"; pre-1.14 used "strict" / "probe" / "partial"
-    kubeProxyReplacement: kpr === "true" || kpr === "strict" || kpr === "partial",
-    hubbleEnabled: d["enable-hubble"] === "true",
+    kubeProxyReplacement: kpr === undefined ? null : kpr === "true" || kpr === "strict" || kpr === "partial",
+    hubbleEnabled: d["enable-hubble"] === undefined ? null : d["enable-hubble"] === "true",
     encryptionMode:
       d["enable-wireguard"] === "true" ? "wireguard" :
-      d["enable-ipsec"] === "true" ? "ipsec" : "none",
-    ipamMode: d["ipam"] ?? d["ipam-mode"] ?? "kubernetes",
-    description: { ko: "eBPF 기반 CNI + kube-proxy 대체 (live from cilium-config)", en: "eBPF CNI + kube-proxy replacement (live from cilium-config)" },
+      d["enable-ipsec"] === "true" ? "ipsec" :
+      d["enable-wireguard"] === undefined || d["enable-ipsec"] === undefined ? null : "none",
+    ipamMode: d["ipam"] ?? d["ipam-mode"] ?? null,
+    description: { ko: "eBPF 기반 CNI (live from cilium-config)", en: "eBPF CNI (live from cilium-config)" },
     configHint: {
       location: "ConfigMap cilium-config (kube-system)",
       command: "kubectl -n kube-system edit cm cilium-config && kubectl -n kube-system rollout restart ds/cilium",
@@ -1533,9 +1535,10 @@ export interface NicTuningInfo {
 }
 
 export interface RuntimeStatusInfo {
-  name: "containerd" | "kubelet"
-  active: boolean
-  version: string
+  name: string
+  /** null: the Node status does not say. */
+  active: boolean | null
+  version: string | null
   description: MaybeLocalized
   configHint: ConfigHint
 }
@@ -1596,12 +1599,12 @@ export interface ContainerdConfigInfo {
 
 export interface CniPluginInfo {
   name: string
-  version: string
-  mode: string
-  kubeProxyReplacement: boolean
-  hubbleEnabled: boolean
-  encryptionMode: string
-  ipamMode: string
+  version: string | null
+  mode: string | null
+  kubeProxyReplacement: boolean | null
+  hubbleEnabled: boolean | null
+  encryptionMode: string | null
+  ipamMode: string | null
   description: MaybeLocalized
   configHint: ConfigHint
 }
@@ -1622,7 +1625,8 @@ export interface K8sTuningInfo {
   kubeProxyConfig: KubeProxyConfigInfo[]
   containerdConfig: ContainerdConfigInfo[]
   cniPlugin: CniPluginInfo | null
-  controlPlaneFlags: ControlPlaneFlagInfo[]
+  /** null: a control-plane node whose flags were not read. []: not applicable. */
+  controlPlaneFlags: ControlPlaneFlagInfo[] | null
 }
 
 export interface NodeDetail {
@@ -1675,7 +1679,8 @@ export interface NodeDetail {
 
 /**
  * A Ready node proves its kubelet and container runtime answer; in any other state
- * the Node object does not say which of them is down, so neither is listed.
+ * the Node object does not say which of them is down, so neither is listed. A runtime
+ * other than containerd, or one without a version, is listed with an unknown state.
  */
 function runtimesFromNodeStatus(status: {
   nodeInfo: { kubeletVersion?: string; containerRuntimeVersion?: string }
@@ -1684,15 +1689,19 @@ function runtimesFromNodeStatus(status: {
   if (!status.conditions.some((c) => c.type === "Ready" && c.status === "True")) return []
   const description = { ko: "컨테이너 런타임 / kubelet 데몬 실행 상태", en: "Container runtime / kubelet daemon running status" }
   const [runtime, runtimeVersion] = (status.nodeInfo.containerRuntimeVersion ?? "").split("://")
-  const units: Array<[RuntimeStatusInfo["name"] | null, string | undefined]> = [
-    [runtime === "containerd" ? "containerd" : null, runtimeVersion],
-    ["kubelet", status.nodeInfo.kubeletVersion],
+  const row = (name: string, version: string | undefined, known: boolean): RuntimeStatusInfo => ({
+    name,
+    active: known && version ? true : null,
+    version: version || null,
+    description,
+    configHint: known
+      ? { location: `systemctl unit (${name}.service)`, command: `systemctl status ${name}`, autoApply: "manual" }
+      : { location: "Node status (nodeInfo)", autoApply: "manual" },
+  })
+  return [
+    row(runtime || "container runtime", runtimeVersion, runtime === "containerd" && !!runtimeVersion),
+    row("kubelet", status.nodeInfo.kubeletVersion, !!status.nodeInfo.kubeletVersion),
   ]
-  return units.flatMap(([unit, version]) =>
-    unit && version
-      ? [{ name: unit, active: true, version, description, configHint: { location: `systemctl unit (${unit}.service)`, command: `systemctl status ${unit}`, autoApply: "manual" as const } }]
-      : [],
-  )
 }
 
 export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
@@ -1754,6 +1763,11 @@ export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
       else if (a.type === "ExternalIP") externalIP = a.address
     }
 
+    const isControlPlane = ["control-plane", "master"].some((role) => {
+      const key = `node-role.kubernetes.io/${role}`
+      return data.metadata.labels?.[key] !== undefined || (data.spec.taints ?? []).some((t) => t.key === key)
+    })
+
     const detail: NodeDetail = {
       name: data.metadata.name,
       internalIP,
@@ -1778,14 +1792,14 @@ export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
       labels: data.metadata.labels ?? {},
       taints: data.spec.taints ?? [],
       capacity: {
-        cpu: data.status.capacity.cpu ?? "0",
-        memory: data.status.capacity.memory ?? "0",
-        pods: data.status.capacity.pods ?? "0",
+        cpu: data.status.capacity.cpu ?? "",
+        memory: data.status.capacity.memory ?? "",
+        pods: data.status.capacity.pods ?? "",
       },
       allocatable: {
-        cpu: data.status.allocatable.cpu ?? "0",
-        memory: data.status.allocatable.memory ?? "0",
-        pods: data.status.allocatable.pods ?? "0",
+        cpu: data.status.allocatable.cpu ?? "",
+        memory: data.status.allocatable.memory ?? "",
+        pods: data.status.allocatable.pods ?? "",
       },
       // D-1176-NO-SAMPLES: package, kernel, disk, NIC, cgroup, swap and containerd state lives on
       // the node and the portal has no read path to it. It is reported as not available; a sample
@@ -1817,7 +1831,7 @@ export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
             { key: "pinned_images.sandbox (1.x: sandbox_image)", currentValue: null, recommendedValue: "registry.k8s.io/pause:3.10.2", source: "/etc/containerd/config.toml", description: { ko: "pause 컨테이너 이미지", en: "Pause container image" },          impact: { ko: "K8s pause 컨테이너 버전 불일치 시 파드 시작 실패", en: "Pod startup fails on pause container version mismatch" }, configHint: { location: "/etc/containerd/config.toml", command: "sudo systemctl restart containerd", autoApply: "manual" } },
           ],
           cniPlugin: liveCni,
-          controlPlaneFlags: [],
+          controlPlaneFlags: isControlPlane ? null : [],
         },
       },
     }
@@ -1997,20 +2011,25 @@ export interface PodInfo {
   containersReady: number
   containersTotal: number
   labels: Record<string, string>
+  /** The pod's Ready condition; absent when the API server reported none. */
+  ready?: boolean
+  terminating?: boolean
 }
 
 interface PodList {
   items: Array<{
-    metadata: { name: string; namespace: string; creationTimestamp: string; labels?: Record<string, string> }
+    metadata: { name: string; namespace: string; creationTimestamp: string; deletionTimestamp?: string; labels?: Record<string, string> }
     spec: { nodeName?: string; containers: unknown[] }
     status: {
       phase: string
       containerStatuses?: Array<{ ready: boolean }>
+      conditions?: Array<{ type: string; status: string }>
     }
   }>
 }
 
-export async function getPodsByNode(nodeName: string): Promise<PodInfo[]> {
+/** null when the pods cannot be read (narwhal#1180), which is not the same as none. */
+export async function getPodsByNode(nodeName: string): Promise<PodInfo[] | null> {
   try {
     assertK8sNodeName(nodeName)
     const data = await k8sFetch<PodList>(
@@ -2019,7 +2038,10 @@ export async function getPodsByNode(nodeName: string): Promise<PodInfo[]> {
     return data.items.map((p) => {
       const ready = p.status.containerStatuses?.filter((c) => c.ready).length ?? 0
       const total = p.spec.containers.length
+      const readyCondition = p.status.conditions?.find((c) => c.type === "Ready")
       return {
+        ...(readyCondition ? { ready: readyCondition.status === "True" } : {}),
+        ...(p.metadata.deletionTimestamp ? { terminating: true } : {}),
         name: p.metadata.name,
         namespace: p.metadata.namespace,
         status: p.status.phase,
@@ -2038,7 +2060,7 @@ export async function getPodsByNode(nodeName: string): Promise<PodInfo[]> {
         { name: "mock-pod-3", namespace: "default", status: "Running", nodeName, createdAt: new Date().toISOString(), containersReady: 2, containersTotal: 2, labels: { app: "backend-api" } }
       ]
     }
-    return []
+    return null
   }
 }
 

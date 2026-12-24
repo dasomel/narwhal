@@ -90,11 +90,31 @@ describe("getNodeDetail in production", () => {
     expect((await getNodeDetail("worker-1"))!.systemStatus.runtimeStatus).toEqual([])
   })
 
-  it("leaves out a runtime whose version field is missing", async () => {
+  it.each([
+    ["no version", undefined, ["container runtime", null, null]],
+    ["not containerd", "cri-o://1.33.0", ["cri-o", "1.33.0", null]],
+  ])("marks a runtime unknown: %s", async (_label, value, expected) => {
     const n = node()
-    delete (n.status.nodeInfo as Partial<typeof n.status.nodeInfo>).containerRuntimeVersion
+    Object.assign(n.status.nodeInfo, { containerRuntimeVersion: value })
     fakeCluster({ [NODE_PATH]: n })
-    expect((await getNodeDetail("worker-1"))!.systemStatus.runtimeStatus.map((r) => r.name)).toEqual(["kubelet"])
+    const [runtime] = (await getNodeDetail("worker-1"))!.systemStatus.runtimeStatus
+    expect([runtime.name, runtime.version, runtime.active]).toEqual(expected)
+  })
+
+  it("does not fill in Cilium settings whose keys are missing", async () => {
+    fakeCluster({ [NODE_PATH]: node(), "/api/v1/namespaces/kube-system/configmaps/cilium-config": { metadata: {}, data: {} } })
+    const cni = (await getNodeDetail("worker-1"))!.systemStatus.k8sTuning.cniPlugin!
+    expect(cni).toMatchObject({ version: null, mode: null, kubeProxyReplacement: null, hubbleEnabled: null, encryptionMode: null, ipamMode: null })
+    expect(cni.description).toMatchObject({ en: expect.not.stringContaining("kube-proxy") })
+  })
+
+  it("marks control-plane flags as unread on a control-plane node, and as not applicable on a worker", async () => {
+    fakeCluster({ [NODE_PATH]: node() })
+    expect((await getNodeDetail("worker-1"))!.systemStatus.k8sTuning.controlPlaneFlags).toEqual([])
+    const cp = node()
+    Object.assign(cp.metadata, { labels: { "node-role.kubernetes.io/control-plane": "" } })
+    fakeCluster({ [NODE_PATH]: cp })
+    expect((await getNodeDetail("worker-1"))!.systemStatus.k8sTuning.controlPlaneFlags).toBeNull()
   })
 
   it("shows live kubelet values without inventing a recommendation", async () => {

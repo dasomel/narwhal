@@ -5,7 +5,6 @@ import { SystemCheckSummary } from "./system-check-summary"
 import { NodeTuningSection } from "./node-tuning-section"
 import { K8sTuningSection } from "./k8s-tuning-section"
 import { ShieldAlert } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import type { Locale } from "@/lib/i18n"
 import type {
   KernelParamInfo,
@@ -43,7 +42,6 @@ interface Props {
   locale: Locale
   nodeName: string
   userRole?: string
-  scanInsightLabel: string
   auditTitleLabel: string
 }
 
@@ -52,20 +50,16 @@ export function AuditTabClient({
   locale,
   nodeName,
   userRole,
-  scanInsightLabel,
   auditTitleLabel,
 }: Props) {
   return (
     <AuditOpenProvider>
       <div className="space-y-4">
         <SystemCheckSummary systemStatus={systemStatus} locale={locale} nodeName={nodeName} userRole={userRole} />
-        <div className="flex items-center justify-between px-1">
+        <div className="flex items-center px-1">
           <h2 className="text-xs font-bold flex items-center gap-2 text-foreground uppercase tracking-widest font-mono">
             <ShieldAlert className="h-4 w-4 text-rose-500" /> {auditTitleLabel}
           </h2>
-          <Badge variant="outline" className="bg-muted/50/50 font-bold text-muted-foreground border-border uppercase text-[9px] tracking-[0.2em] px-3 py-1">
-            {scanInsightLabel}
-          </Badge>
         </div>
         <NodeTuningSection
           locale={locale}

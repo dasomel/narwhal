@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { getNodeDetail, getPodsByNode } from "@/lib/k8s-client"
+import { getNodeDetail, getPodsByNode, type PodInfo } from "@/lib/k8s-client"
 import { getNodeMetrics, getNodePodCount } from "@/lib/prometheus"
 import { MetricChart } from "@/components/dashboard/metric-chart"
 import { AuditTabClient } from "@/components/nodes/audit/audit-tab-client"
@@ -33,8 +33,28 @@ async function getNodeData(name: string) {
   }
 }
 
+const POD_OK = "text-emerald-600 border-emerald-100 bg-emerald-50"
+const POD_BAD = "text-rose-600 border-rose-200 bg-rose-50"
+const POD_WAIT = "text-amber-600 border-amber-200 bg-amber-50"
+const POD_IDLE = "text-muted-foreground border-border bg-muted/50"
+
+/** What the pod's phase and readiness say; only a running, ready pod is healthy. */
+function podBadge(pod: PodInfo, locale: Locale): { label: string; cls: string } {
+  if (pod.terminating) return { label: translate(locale, "podHealth.terminating"), cls: POD_WAIT }
+  switch (pod.status) {
+    case "Succeeded": return { label: translate(locale, "podHealth.completed"), cls: POD_IDLE }
+    case "Failed": return { label: translate(locale, "podHealth.failed"), cls: POD_BAD }
+    case "Pending": return { label: translate(locale, "podHealth.pending"), cls: POD_WAIT }
+    case "Running":
+      return pod.containersTotal > 0 && pod.containersReady === pod.containersTotal && pod.ready !== false
+        ? { label: translate(locale, "health.healthy"), cls: POD_OK }
+        : { label: `${translate(locale, "podHealth.notReady")} ${pod.containersReady}/${pod.containersTotal}`, cls: POD_BAD }
+    default: return { label: translate(locale, "podHealth.unknown"), cls: POD_IDLE }
+  }
+}
+
 function formatGi(bytes: string): string {
-  if (!bytes) return "0G"
+  if (!bytes) return "—"
   const val = parseFloat(bytes)
   if (bytes.toLowerCase().endsWith("ki")) return (val / (1024 * 1024)).toFixed(1) + "G"
   if (bytes.toLowerCase().endsWith("mi")) return (val / 1024).toFixed(1) + "G"
@@ -103,6 +123,8 @@ export default async function NodeDetailPage({
   const { detail, cpuUsage, memoryUsage, diskUsage, podCount, pods } = data
   const uptime = formatUptime(detail.createdAt, locale)
   const isReady = detail.conditions.find(c => c.type === "Ready")?.status === "True"
+  const podCapacity = parseInt(detail.capacity.pods)
+  const podPercent = podCount !== null && podCapacity > 0 ? (podCount / podCapacity) * 100 : null
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto px-6 py-8 antialiased">
@@ -115,6 +137,7 @@ export default async function NodeDetailPage({
            </div>
         </div>
         <div className="flex gap-2">
+           {detail.systemStatus.rebootRequired === null && <Badge variant="outline" className="font-bold px-3 py-1 h-7 text-xs text-muted-foreground">{t("nodes.status.rebootUnknown")}</Badge>}
            {detail.systemStatus.rebootRequired && <Badge variant="destructive" className="font-bold px-3 py-1 h-7 text-xs uppercase">{t("nodes.status.reboot")}</Badge>}
            <Badge className={`${isReady ? 'bg-emerald-600' : 'bg-rose-600'} text-white font-bold px-3 py-1 h-7 text-xs leading-none uppercase tracking-wide`}>
              {isReady ? t("nodes.status.ready") : t("nodes.status.notReady")}
@@ -155,12 +178,12 @@ export default async function NodeDetailPage({
         </Card>
         <Card className="p-5 shadow-sm border-border ring-1 ring-border bg-card shadow-blue-50/50">
            <p className="text-xs text-blue-600 font-bold uppercase tracking-widest leading-none">{t("nodes.metric.pods")}</p>
-           <p className="text-3xl font-black mt-2.5 text-foreground font-mono tracking-tighter">{podCount !== null ? podCount : "—"}<span className="text-sm font-bold text-muted-foreground/50 ml-1.5">/ {detail.capacity.pods}</span></p>
+           <p className="text-3xl font-black mt-2.5 text-foreground font-mono tracking-tighter">{podCount !== null ? podCount : "—"}<span className="text-sm font-bold text-muted-foreground/50 ml-1.5">/ {detail.capacity.pods || "—"}</span></p>
            <div className="flex items-center gap-2 mt-4">
              <div className="flex-1 bg-muted h-1.5 rounded-full overflow-hidden leading-[0]">
-               <div className="bg-narwhal-accent h-full rounded-full transition-all duration-1000" style={{ width: `${podCount !== null ? Math.min((podCount / (parseInt(detail.capacity.pods) || 1)) * 100, 100) : 0}%` }} />
+               <div className="bg-narwhal-accent h-full rounded-full transition-all duration-1000" style={{ width: `${podPercent !== null ? Math.min(podPercent, 100) : 0}%` }} />
              </div>
-             <span className="text-xs font-bold text-muted-foreground mt-0.5">{podCount !== null ? `${Math.round((podCount / (parseInt(detail.capacity.pods) || 1)) * 100)}%` : "—"}</span>
+             <span className="text-xs font-bold text-muted-foreground mt-0.5">{podPercent !== null ? `${Math.round(podPercent)}%` : "—"}</span>
            </div>
         </Card>
       </div>
@@ -182,7 +205,7 @@ export default async function NodeDetailPage({
                 </CardHeader>
                 <CardContent className="space-y-4 pt-6 text-sm px-5 pb-6">
                    {[
-                    [t("nodes.info.ip"), detail.internalIP, <Globe key="ip" className="h-4 w-4 text-muted-foreground" />],
+                    [t("nodes.info.ip"), detail.internalIP || "—", <Globe key="ip" className="h-4 w-4 text-muted-foreground" />],
                     [t("nodes.info.os"), detail.osImage, <Globe key="os" className="h-4 w-4 text-muted-foreground" />],
                     [t("nodes.info.kernel"), detail.kernelVersion, <Activity key="kernel" className="h-4 w-4 text-muted-foreground" />],
                     [t("nodes.info.arch"), detail.architecture, <Cpu key="arch" className="h-4 w-4 text-muted-foreground" />],
@@ -202,9 +225,9 @@ export default async function NodeDetailPage({
                 </CardHeader>
                 <CardContent className="space-y-4 pt-6 text-sm px-5 pb-6">
                    {[
-                    [t("nodes.info.capCpu"), detail.capacity.cpu],
+                    [t("nodes.info.capCpu"), detail.capacity.cpu || "—"],
                     [t("nodes.info.capMem"), formatGi(detail.capacity.memory)],
-                    [t("nodes.info.allocCpu"), detail.allocatable.cpu],
+                    [t("nodes.info.allocCpu"), detail.allocatable.cpu || "—"],
                     [t("nodes.info.allocMem"), formatGi(detail.allocatable.memory)],
                     [t("nodes.info.kubelet"), detail.kubeletVersion]
                    ].map(([l, v]) => (
@@ -227,13 +250,19 @@ export default async function NodeDetailPage({
                     <tr><th className="px-8 py-4.5">{t("nodes.workload.namespace")}</th><th className="px-8 py-4.5">{t("nodes.workload.name")}</th><th className="px-8 py-4.5 text-right">{t("nodes.workload.status")}</th></tr>
                   </thead>
                   <tbody className="divide-y divide-border/50 font-medium leading-tight text-sm">
-                    {pods.map(p => (
-                      <tr key={p.name} className="hover:bg-muted/50 transition-all duration-200 group">
-                        <td className="px-8 py-4 text-muted-foreground uppercase tracking-wider font-bold group-hover:text-foreground transition-colors">{p.namespace}</td>
-                        <td className="px-8 py-4 text-foreground font-medium tracking-tight truncate max-w-[200px]" title={p.name}>{p.name}</td>
-                        <td className="px-8 py-4 text-right"><Badge variant="outline" className="font-bold text-[9px] px-3 h-5 leading-none text-emerald-600 border-emerald-100 bg-emerald-50 rounded-full shadow-sm tracking-widest uppercase">{t("health.healthy")}</Badge></td>
-                      </tr>
-                    ))}
+                    {pods === null && (
+                      <tr><td colSpan={3} className="px-8 py-4 text-muted-foreground">{t("nodes.workload.unavailable")}</td></tr>
+                    )}
+                    {(pods ?? []).map(p => {
+                      const badge = podBadge(p, locale)
+                      return (
+                        <tr key={`${p.namespace}/${p.name}`} className="hover:bg-muted/50 transition-all duration-200 group">
+                          <td className="px-8 py-4 text-muted-foreground uppercase tracking-wider font-bold group-hover:text-foreground transition-colors">{p.namespace}</td>
+                          <td className="px-8 py-4 text-foreground font-medium tracking-tight truncate max-w-[200px]" title={p.name}>{p.name}</td>
+                          <td className="px-8 py-4 text-right"><Badge variant="outline" className={`font-bold text-[9px] px-3 h-5 leading-none rounded-full shadow-sm tracking-widest uppercase ${badge.cls}`}>{badge.label}</Badge></td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </CardContent>
@@ -264,7 +293,6 @@ export default async function NodeDetailPage({
             nodeName={detail.name}
             userRole={userRole}
             auditTitleLabel={t("nodes.audit.title")}
-            scanInsightLabel={t("nodes.audit.scanInsight")}
           />
         </TabsContent>
       </Tabs>

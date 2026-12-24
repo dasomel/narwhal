@@ -10,6 +10,7 @@ import type { TranslationKey, Locale } from "@/lib/i18n"
 import { useAuditOpen } from "./audit-open-context"
 import {
   AuditItemDetail,
+  RowState,
   TRIGGER_CLS,
   ITEM_CLS,
   TRIGGER_LABEL,
@@ -88,6 +89,7 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
                 <span className={`${TRIGGER_LABEL} group-hover:text-blue-500 transition-colors`}>
                   <Boxes className="h-4 w-4 text-blue-500" />
                   {t("nodes.audit.clusterVersion")}
+                  <RowState id="cluster-version" actionIds={actionIds} notChecked={notChecked} locale={locale} />
                 </span>
               </AccordionTrigger>
               <AccordionContent className="border-t border-border bg-card">
@@ -96,14 +98,15 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
             </AccordionItem>
           )}
 
-          {/* CNI Plugin — informational (not an action check): shown only in "show all".
-              Hidden in action-only mode so the list stays purely actionable. */}
-          {showAll && (
+          {/* CNI Plugin — informational (not an action check): shown in "show all", or
+              when some of it could not be read. */}
+          {(showAll || notChecked.has("cni-plugin")) && (
             <AccordionItem {...itemProps("cni-plugin")} className={ITEM_CLS}>
               <AccordionTrigger className={TRIGGER_CLS}>
                 <span className={`${TRIGGER_LABEL} group-hover:text-cyan-500 transition-colors`}>
                   <Network className="h-4 w-4 text-cyan-500" />
                   {t("nodes.audit.cniPlugin")}
+                  <RowState id="cni-plugin" actionIds={actionIds} notChecked={notChecked} locale={locale} />
                 </span>
               </AccordionTrigger>
               <AccordionContent className="border-t border-border bg-card">
@@ -119,6 +122,7 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
                 <span className={`${TRIGGER_LABEL} group-hover:text-purple-500 transition-colors`}>
                   <Settings className="h-4 w-4 text-purple-500" />
                   {t("nodes.audit.kubeletConfig")}
+                  <RowState id="kubelet-config" actionIds={actionIds} notChecked={notChecked} locale={locale} />
                 </span>
               </AccordionTrigger>
               <AccordionContent className="border-t border-border bg-card">
@@ -134,6 +138,7 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
                 <span className={`${TRIGGER_LABEL} group-hover:text-amber-500 transition-colors`}>
                   <Activity className="h-4 w-4 text-amber-500" />
                   {t("nodes.audit.kubeProxyConfig")}
+                  <RowState id="kubeproxy-config" actionIds={actionIds} notChecked={notChecked} locale={locale} />
                   {cniPlugin?.kubeProxyReplacement && (
                     <Badge
                       variant="outline"
@@ -157,6 +162,7 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
                 <span className={`${TRIGGER_LABEL} group-hover:text-teal-500 transition-colors`}>
                   <Cpu className="h-4 w-4 text-teal-500" />
                   {t("nodes.audit.containerdConfig")}
+                  <RowState id="containerd-config" actionIds={actionIds} notChecked={notChecked} locale={locale} />
                 </span>
               </AccordionTrigger>
               <AccordionContent className="border-t border-border bg-card">
@@ -165,14 +171,15 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
             </AccordionItem>
           )}
 
-          {/* Control-plane Flags — informational (master nodes only): shown only in
-              "show all", hidden in action-only mode like the CNI panel above. */}
-          {showAll && controlPlaneFlags.length > 0 && (
+          {/* Control-plane Flags — control-plane nodes only: shown when unread (null),
+              otherwise only in "show all". */}
+          {(controlPlaneFlags === null || (showAll && controlPlaneFlags.length > 0)) && (
             <AccordionItem {...itemProps("cp-flags")} className={ITEM_CLS}>
               <AccordionTrigger className={TRIGGER_CLS}>
                 <span className={`${TRIGGER_LABEL} group-hover:text-rose-500 transition-colors`}>
                   <Settings className="h-4 w-4 text-rose-500" />
                   {t("nodes.audit.controlPlaneFlags")}
+                  <RowState id="cp-flags" actionIds={actionIds} notChecked={notChecked} locale={locale} />
                 </span>
               </AccordionTrigger>
               <AccordionContent className="border-t border-border bg-card">

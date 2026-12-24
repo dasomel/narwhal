@@ -112,7 +112,7 @@ export function computeActionItems(s: SystemStatusInput): Set<string> {
   }
 
   // runtimeStatus — action when not active
-  if (s.runtimeStatus.some(r => !r.active)) {
+  if (s.runtimeStatus.some(r => r.active === false)) {
     actionIds.add("runtime-status")
   }
 
@@ -161,6 +161,12 @@ export function computeNotChecked(s: SystemStatusInput): Set<string> {
   if (k.clusterVersion.isPatchCurrent === null) ids.add("cluster-version")
   if (k.kubeletConfig.some((c) => configMatch(c) === null)) ids.add("kubelet-config")
   if (k.containerdConfig.some((c) => configMatch(c) === null)) ids.add("containerd-config")
+  if (s.runtimeStatus.some((r) => r.active === null)) ids.add("runtime-status")
+  const cni = k.cniPlugin
+  if (!cni || [cni.version, cni.mode, cni.kubeProxyReplacement, cni.hubbleEnabled, cni.encryptionMode, cni.ipamMode].includes(null)) {
+    ids.add("cni-plugin")
+  }
+  if (k.controlPlaneFlags === null) ids.add("cp-flags")
   return ids
 }
 
@@ -203,7 +209,7 @@ function computeCounts(s: SystemStatusInput): { ok: number; action: number; tota
   }
   // runtimeStatus
   for (const r of s.runtimeStatus) {
-    if (r.active) ok++; else action++
+    if (r.active === true) ok++; else if (r.active === false) action++
   }
   // cgroup
   if (s.cgroup) { if (s.cgroup.version === "v2") ok++; else action++ }
@@ -291,7 +297,7 @@ export function SystemCheckSummary({ systemStatus, locale, nodeName, userRole }:
             <span className="text-xs font-black text-muted-foreground uppercase tracking-widest leading-none">
               {t("nodes.audit.summary.action")}
             </span>
-            <span className={`text-3xl font-black leading-none ${action > 0 ? "text-rose-500" : "text-narwhal-success"}`}>
+            <span className={`text-3xl font-black leading-none ${action > 0 ? "text-rose-500" : notChecked > 0 ? "text-muted-foreground" : "text-narwhal-success"}`}>
               {action}
             </span>
           </div>

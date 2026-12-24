@@ -109,10 +109,18 @@ export function hasData(id: string, s: SystemStatusInput): boolean {
     case "cluster-version": return k.clusterVersion.kubernetes !== null || k.clusterVersion.isPatchCurrent !== null
     case "cni-plugin": return k.cniPlugin !== null
     case "kubelet-config": return k.kubeletConfig.length > 0
-    case "kubeproxy-config": return k.cniPlugin !== null && (k.cniPlugin.kubeProxyReplacement || k.kubeProxyConfig.length > 0)
+    case "kubeproxy-config": return k.cniPlugin?.kubeProxyReplacement === true || k.kubeProxyConfig.length > 0
+    case "cp-flags": return k.controlPlaneFlags !== null
     case "containerd-config": return k.containerdConfig.length > 0
     default: return true
   }
+}
+
+/** Label on a collapsed row, so its state shows without opening it. */
+export function RowState({ id, actionIds, notChecked, locale }: { id: string; actionIds: Set<string>; notChecked: Set<string>; locale: Locale }) {
+  if (actionIds.has(id)) return <Badge variant="destructive" className="text-[9px] h-5 px-2">{translate(locale, "nodes.audit.summary.needsAction")}</Badge>
+  if (notChecked.has(id)) return <Badge variant="outline" className="text-[9px] h-5 px-2 text-muted-foreground">{translate(locale, "nodes.audit.state.unknown")}</Badge>
+  return null
 }
 
 type ConfigRow = { currentValue: string | null; recommendedValue: string | null }
@@ -552,7 +560,7 @@ function NodeItemDetail({ id, systemStatus: s, locale, nodeName, userRole, showA
     }
 
     case "runtime-status": {
-      const visibleRuntimes = showAll ? s.runtimeStatus : s.runtimeStatus.filter(r => !r.active)
+      const visibleRuntimes = showAll ? s.runtimeStatus : s.runtimeStatus.filter(r => r.active !== true)
       if (visibleRuntimes.length === 0) {
         return <p className="px-8 py-4 text-xs font-black uppercase tracking-widest text-narwhal-success">{t("nodes.audit.allPassed")}</p>
       }
@@ -578,9 +586,9 @@ function NodeItemDetail({ id, systemStatus: s, locale, nodeName, userRole, showA
                       <ConfigHintRow hint={(r as RuntimeStatusInfo & { configHint: ConfigHint }).configHint} />
                     )}
                   </td>
-                  <td className={`${TD} text-center text-muted-foreground`}>{r.version}</td>
+                  <td className={`${TD} text-center text-muted-foreground`}>{r.version ?? t("nodes.audit.notAvailable")}</td>
                   <td className={`${TD} text-right`}>
-                    {healthBadge(r.active, t("nodes.audit.badge.active"), t("nodes.audit.badge.inactive"))}
+                    {r.active === null ? t("nodes.audit.state.unknown") : healthBadge(r.active, t("nodes.audit.badge.active"), t("nodes.audit.badge.inactive"))}
                   </td>
                 </tr>
               ))}
@@ -726,39 +734,34 @@ function K8sItemDetail({ id, systemStatus: s, locale, showAll = true }: AuditIte
         </div>
       )
 
-    case "cni-plugin":
+    case "cni-plugin": {
       if (!cniPlugin) return null
+      const unknown = t("nodes.audit.notAvailable")
+      const flag = (label: string, value: boolean | null) => (
+        <Badge
+          variant={value === false ? "destructive" : "outline"}
+          className={`text-[9px] font-black uppercase ${value === true ? "text-narwhal-success border-narwhal-success/30" : value === null ? "text-muted-foreground" : ""}`}
+        >
+          {label} {value === null ? unknown : value ? "✓" : "✗"}
+        </Badge>
+      )
       return (
         <div className="p-6">
           <div className="rounded-xl border border-border bg-muted/50/20 p-5 space-y-4">
             <div className="flex items-center gap-4 flex-wrap">
               <span className="font-black text-foreground text-base">{cniPlugin.name}</span>
-              <Badge variant="outline" className="font-mono text-xs">{cniPlugin.version}</Badge>
-              <Badge variant="outline" className="text-xs font-bold uppercase">{cniPlugin.mode}</Badge>
+              <Badge variant="outline" className="font-mono text-xs">{cniPlugin.version ?? unknown}</Badge>
+              <Badge variant="outline" className="text-xs font-bold uppercase">{cniPlugin.mode ?? unknown}</Badge>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Badge
-                variant={cniPlugin.kubeProxyReplacement ? "outline" : "destructive"}
-                className={`text-[9px] font-black uppercase ${cniPlugin.kubeProxyReplacement ? "text-narwhal-success border-narwhal-success/30" : ""}`}
-              >
-                kube-proxy replacement {cniPlugin.kubeProxyReplacement ? "✓" : "✗"}
+              {flag("kube-proxy replacement", cniPlugin.kubeProxyReplacement)}
+              {flag("Hubble", cniPlugin.hubbleEnabled)}
+              <Badge variant="outline" className="text-[9px] font-bold uppercase text-narwhal-accent border-narwhal-accent/30">
+                encryption: {cniPlugin.encryptionMode ?? unknown}
               </Badge>
-              <Badge
-                variant={cniPlugin.hubbleEnabled ? "outline" : "destructive"}
-                className={`text-[9px] font-black uppercase ${cniPlugin.hubbleEnabled ? "text-narwhal-success border-narwhal-success/30" : ""}`}
-              >
-                Hubble {cniPlugin.hubbleEnabled ? "✓" : "✗"}
+              <Badge variant="outline" className="text-[9px] font-bold uppercase">
+                ipam: {cniPlugin.ipamMode ?? unknown}
               </Badge>
-              {cniPlugin.encryptionMode && (
-                <Badge variant="outline" className="text-[9px] font-bold uppercase text-narwhal-accent border-narwhal-accent/30">
-                  encryption: {cniPlugin.encryptionMode}
-                </Badge>
-              )}
-              {cniPlugin.ipamMode && (
-                <Badge variant="outline" className="text-[9px] font-bold uppercase">
-                  ipam: {cniPlugin.ipamMode}
-                </Badge>
-              )}
             </div>
             {cniPlugin.description && (
               <p className="text-xs text-muted-foreground leading-relaxed border-l-2 border-border pl-3">{pick(cniPlugin.description, locale)}</p>
@@ -769,6 +772,7 @@ function K8sItemDetail({ id, systemStatus: s, locale, showAll = true }: AuditIte
           </div>
         </div>
       )
+    }
 
     case "kubelet-config":
       return <ConfigTable rows={kubeletConfig} locale={locale} showAll={showAll} />
@@ -792,8 +796,9 @@ function K8sItemDetail({ id, systemStatus: s, locale, showAll = true }: AuditIte
       return <ConfigTable rows={containerdConfig} locale={locale} showAll={showAll} />
 
     case "cp-flags": {
+      if (!controlPlaneFlags) return null
       const visibleFlags = showAll ? controlPlaneFlags : controlPlaneFlags.filter(f => f.currentValue !== f.recommendedValue)
-      const cpFlagsByComponent: Record<string, typeof controlPlaneFlags> = {}
+      const cpFlagsByComponent: Record<string, NonNullable<typeof controlPlaneFlags>> = {}
       for (const f of visibleFlags) {
         if (!cpFlagsByComponent[f.component]) cpFlagsByComponent[f.component] = []
         cpFlagsByComponent[f.component].push(f)

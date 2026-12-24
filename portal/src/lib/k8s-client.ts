@@ -2273,7 +2273,6 @@ export async function getClusterRoles(clusterId?: string): Promise<K8sClusterRol
   } catch (err) {
     if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] ClusterRoles fetch failed:", (err as Error).message)
-    // The dev fixture stands in for the local cluster only; never present it as another cluster's roles.
     // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
     return readerFailure(err, "getClusterRoles", clusterId)
   }
@@ -2294,7 +2293,6 @@ export async function getRoles(clusterId?: string): Promise<K8sRole[]> {
   } catch (err) {
     if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Roles fetch failed:", (err as Error).message)
-    // The dev fixture stands in for the local cluster only; never present it as another cluster's roles.
     // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
     return readerFailure(err, "getRoles", clusterId)
   }

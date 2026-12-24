@@ -229,12 +229,12 @@ export function ResourceChart() {
                   content={({ active, payload, label }) => {
                     if (active && payload && payload.length) {
                       const nsData = payload[0].payload as NamespaceUsageV2
-                      const cpuPercent = nsData.cpuPercent.toFixed(1)
-                      const memPercent = nsData.memoryPercent.toFixed(1)
-                      const cpuUsed = nsData.cpuUsedCores.toFixed(3)
-                      const cpuReq = nsData.cpuRequestedCores.toFixed(3)
-                      const memUsed = toGiB(nsData.memUsedBytes)
-                      const memReq = toGiB(nsData.memRequestedBytes)
+                      const cpuPercent = nsData.cpuPercent?.toFixed(1) ?? "—"
+                      const memPercent = nsData.memoryPercent?.toFixed(1) ?? "—"
+                      const cpuUsed = nsData.cpuUsedCores?.toFixed(3) ?? "—"
+                      const cpuReq = nsData.cpuRequestedCores?.toFixed(3) ?? "—"
+                      const memUsed = nsData.memUsedBytes === null ? "—" : toGiB(nsData.memUsedBytes)
+                      const memReq = nsData.memRequestedBytes === null ? "—" : toGiB(nsData.memRequestedBytes)
 
                       return (
                         <div className="bg-popover text-popover-foreground p-3 border rounded-lg shadow-sm space-y-2">
@@ -263,7 +263,7 @@ export function ResourceChart() {
                             </div>
 
                             <div className="text-[10px] text-muted-foreground border-t pt-1.5 mt-1.5">
-                              Pods: {nsData.podCount} (unconfigured: {nsData.noRequestPods})
+                              Pods: {nsData.podCount ?? "—"} (unconfigured: {nsData.noRequestPods})
                             </div>
                           </div>
                         </div>

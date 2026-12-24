@@ -34,3 +34,11 @@ describe("governance answers with an unread source", () => {
     expect(cacheSet).not.toHaveBeenCalled()
   })
 })
+
+describe("resources when kube-state-metrics is missing (#1180 review)", () => {
+  it("shows no pod count and no percentage, not 0", async () => {
+    const body = await (await (await import("./resources/route")).GET()).json()
+    expect(body.namespaces[0]).toMatchObject({ podCount: null, cpuPercent: null, memoryPercent: null, cpuUsedCores: null })
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+})

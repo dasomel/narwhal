@@ -17,13 +17,14 @@ NODE_KUBECONFIG=${NARWHAL_KUBECONFIG:-/home/vagrant/.kube/config-local}
 # again. It keeps no override: --data-is-corrupt is given to both.
 GATE_RECORD=${W}.gate
 GATE_TTL=1800
+MIN_FREE_KB=51200
 SCRIPTS_DIR=${NARWHAL_SCRIPTS_DIR:-/home/vagrant/scripts}
 BAD_KEY='invalid key|message authentication failed'
 DIR_FORM='^/[A-Za-z0-9._/-]+$'   # what the state file may name
 # 32 or 33 bytes as base64 or hex, and a service token: what `old-key` accepts.
 KEY_FORM='^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{44}|[0-9a-fA-F]{64}|[0-9a-fA-F]{66})$'
 TOKEN_FORM='^s\.[A-Za-z0-9._-]{20,}$'
-PHASE='' TS='' DIR='' SNAPWAS='' UNDOFROM=''
+PHASE='' TS='' DIR='' SNAPWAS='' UNDOFROM='' SNAPFILE='' KEPT=''
 DRY=no CORRUPT=no DISCARD=no VIA_CORRUPT=no
 
 usage() {
@@ -66,7 +67,13 @@ next_step() {
     stopping) echo "undo, 그 뒤 gate" ;;
     stopped) echo "set-aside" ;;
     init) echo "init" ;;
-    save) echo "save" ;;
+    save) if [ -s "$W/init.json" ]; then echo "save"
+        else case "$(bao_state)" in
+            "False True") echo "save (init이 안 됐으므로 init 단계로 되돌립니다)" ;;
+            "True "*) echo "undo (초기화됐는데 키 출력이 없음)" ;;
+            *) echo "openbao-0을 확인한 뒤 status를 다시 (급하면 undo: 옛 데이터는 그대로)" ;;
+          esac
+        fi ;;
     done) echo "configure (스냅샷이 있으면 먼저 restore)" ;;
     restoring) echo "finish-restore" ;;
     restored) echo "verify, 그다음 cleanup" ;;
@@ -93,11 +100,14 @@ plan() {
 
 set_phase() {   # written whole or not at all; on failure the phase stays as it was
   if { { printf 'TS=%s\nDIR=%s\nSNAPWAS=%s\nPHASE=%s\n' "$TS" "$DIR" "$SNAPWAS" "$1" &&
-      { [ "$1" != undoing ] || printf 'UNDOFROM=%s\n' "$UNDOFROM"; }; } > "$W/state.new" &&
+      { [ "$1" != undoing ] || printf 'UNDOFROM=%s\n' "$UNDOFROM"; } &&
+      { [ -z "$SNAPFILE" ] || printf 'SNAPFILE=%s\n' "$SNAPFILE"; } &&
+      { [ -z "$KEPT" ] || printf 'KEPT=%s\n' "$KEPT"; }; } > "$W/state.new" &&
       mv "$W/state.new" "$W/state"; } 2>/dev/null; then
     PHASE=$1
   else
     echo "중단: 단계 $1 을 $W/state 에 기록하지 못했습니다(디스크 공간·권한 확인). 기록은 ${PHASE:-없음} 그대로입니다."
+    echo "  공간을 만든 뒤 status가 알려 주는 명령을 실행합니다. 그때까지 멈춘 것(OpenBao, Argo CD)은 멈춰 있습니다."
     return 1
   fi
 }
@@ -122,6 +132,8 @@ read_state() {
       SNAPWAS) SNAPWAS=$value ;;
       PHASE) PHASE=$value ;;
       UNDOFROM) UNDOFROM=$value ;;
+      SNAPFILE) SNAPFILE=$value ;;
+      KEPT) KEPT=$value ;;
       *) bad=yes ;;
     esac
   done < "$W/state"
@@ -129,6 +141,8 @@ read_state() {
   case "$SNAPWAS" in ""|true|false) ;; *) bad=yes ;; esac
   known_phase "$PHASE" || bad=yes
   [ "$PHASE" != undoing ] || known_phase "$UNDOFROM" || bad=yes
+  [ -z "$SNAPFILE" ] || { [[ "$SNAPFILE" =~ $DIR_FORM ]] && [[ "$SNAPFILE" == */x.snap ]]; } || bad=yes
+  [ -z "$KEPT" ] || [ "$KEPT" = none ] || [[ "$KEPT" =~ ^openbao-init-old-[0-9]+-prev[0-9]+$ ]] || bad=yes
   [ "$bad" = no ]
 }
 data_dir() {   # sets DIR to the NFS directory of the data PVC; 1 when the cluster could not be asked
@@ -214,7 +228,8 @@ gate_check() {
       if [ -z "$key" ]; then
         echo "계속: openbao-init에 키가 없습니다. 오프라인 사본도 없는지 확인합니다."
       elif [ "$rc" = 0 ]; then
-        echo "중단: 키는 맞지만 아직 봉인입니다(키 조각이 더 필요). 나머지 조각으로 unseal합니다."; return 1
+        echo "중단: 키는 받아들여졌는데 아직 봉인입니다. openbao-0이 방금 다시 시작했을 수 있으니 잠시 뒤 gate를 다시 실행합니다."
+        echo "  그래도 같으면 키 조각이 더 필요한 구성입니다. 나머지 조각으로 unseal합니다."; return 1
       elif grep -qE "$BAD_KEY|valid hex or base64" <<< "$err"; then
         echo "계속: openbao-init의 키로 열 수 없습니다(틀렸거나 형식이 깨짐). 오프라인 사본에도 없어야 합니다."
       else
@@ -245,6 +260,22 @@ cmd_gate() {
   if [ "$VIA_CORRUPT" = yes ]; then echo "다음(30분 안에): stop --data-is-corrupt"; else echo "다음(30분 안에): stop"; fi
 }
 
+# D-REINIT-SPACE: a full disk after the stop leaves OpenBao and Argo CD down, because not even `undo` can record its
+# phase. So the space is checked before anything is stopped: MIN_FREE_KB for the work directory, and for the NFS
+# directory additionally one copy of the snapshots.
+free_kb() { sudo df -Pk "$1" | awk 'NR==2 {print $4}'; }
+check_space() {
+  local snap=${DIR%/*}/openbao-snapshots need=$MIN_FREE_KB work nfs size
+  if sudo test -d "$snap"; then
+    size=$(sudo du -sk "$snap" | cut -f1) || die "$snap 의 크기를 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
+    need=$((need + size))
+  fi
+  work=$(free_kb "$(dirname "$W")") && nfs=$(free_kb "${DIR%/*}") && [[ "$work" =~ ^[0-9]+$ && "$nfs" =~ ^[0-9]+$ ]] ||
+    die "남은 공간을 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
+  [ "$work" -ge "$MIN_FREE_KB" ] && [ "$nfs" -ge "$need" ] ||
+    die "공간이 부족합니다(작업 폴더 ${work} KB / 필요 ${MIN_FREE_KB} KB, NFS ${nfs} KB / 필요 ${need} KB). 비운 뒤 gate부터 다시. 아무것도 멈추지 않았습니다."
+}
+
 cmd_stop() {
   [ -z "$PHASE" ] || refuse "gate를 통과한 상태가 아닙니다."
   [ -f "$GATE_RECORD" ] || refuse "gate 통과 기록이 없습니다."
@@ -252,12 +283,13 @@ cmd_stop() {
     [ "$DRY" = yes ] || rm -f "$GATE_RECORD"
     refuse "gate 통과 기록이 만료됐거나(30분) 비어 있거나 손상됐습니다."
   fi
-  plan "gate 검사를 다시 실행(통과해야 계속)" "mkdir -m 700 $W" \
+  plan "gate 검사를 다시 실행(통과해야 계속)" "작업 폴더와 NFS의 남은 공간 확인" "mkdir -m 700 $W" \
     "kubectl scale statefulset argocd-application-controller -n devtools --replicas=0  # 모든 Argo CD 동기화가 멈춤" \
     "kubectl patch cronjob openbao-auto-unseal -n storage  # suspend" \
     "kubectl patch cronjob openbao-snapshot -n storage  # suspend (있을 때)" \
     "kubectl scale statefulset openbao -n storage --replicas=0"
   gate_check "$CORRUPT" || { rm -f "$GATE_RECORD"; exit 1; }
+  check_space
   rm -f "$GATE_RECORD"
   if mkdir -m 700 "$W" && TS=$(date -u +%Y%m%d%H%M%S) &&
     SNAPWAS=$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o jsonpath='{.spec.suspend}') &&
@@ -337,7 +369,8 @@ cmd_save() {
     if [ "$(bao_state)" = "False True" ]; then
       plan "PHASE를 init으로 되돌림"
       set_phase init && echo "중단: init이 되지 않았습니다. init을 다시 실행합니다."
-    else echo "중단: 초기화됐는데 키 출력이 없습니다. undo를 실행합니다."; fi
+    elif [[ "$(bao_state)" == "True "* ]]; then echo "중단: 초기화됐는데 키 출력이 없습니다. undo를 실행합니다."
+    else echo "중단: 키 출력이 없고 OpenBao 상태를 읽지 못해 init이 됐는지 알 수 없습니다. openbao-0을 확인한 뒤 save를 다시 실행합니다(급하면 undo: 옛 데이터는 그대로)."; fi
     exit 1
   fi
   plan "$W/init.json -> $W/key, $W/token (600)" \
@@ -369,10 +402,12 @@ cmd_save() {
 cmd_restore() {
   need_phase 'done'
   [ -s x.snap ] || refuse "현재 디렉터리에 x.snap이 없어 복원을 시작하지 않았습니다."
+  [[ "$PWD/x.snap" =~ $DIR_FORM ]] || refuse "이 디렉터리 경로는 기록할 수 없습니다. 다른 디렉터리에서 실행합니다."
   plan "kubectl cp x.snap storage/openbao-0:/tmp/restore.snap" \
     "kubectl exec -i -n storage openbao-0 -- bao operator raft snapshot restore -force (토큰은 stdin)"
   if [ -s "$W/token" ] && [ "$(bao_state)" = "True False" ] &&
     kubectl get secret "openbao-init-old-$TS" -n storage -o name >/dev/null &&
+    SNAPFILE=$PWD/x.snap && set_phase 'done' &&   # recorded before anything else, so no interruption forgets the file
     kubectl cp x.snap storage/openbao-0:/tmp/restore.snap && set_phase restoring; then
     if kubectl exec -i -n storage openbao-0 -- sh -c 'read -r BAO_TOKEN; export BAO_TOKEN
       bao operator raft snapshot restore -tls-skip-verify -force /tmp/restore.snap' < "$W/token"; then
@@ -398,10 +433,17 @@ cmd_old_key() {
     "$name 이 있으면 $name-prev<N> 으로 복사" "kubectl create/replace Secret $name (Velero 제외 label)"
   IFS=$' \t\r\n' read -rsp 'unseal key (화면에 보이지 않음): ' key || true
   [ ! -t 0 ] || echo
-  [[ "$key" =~ $KEY_FORM ]] || { echo "중단: unseal 키의 형식이 아닙니다(base64 44자 또는 hex 64/66자). 아무것도 바꾸지 않았습니다."; exit 1; }
+  [[ "$key" =~ $KEY_FORM ]] || {
+    [[ "$key" != \[* ]] || echo 'init.json의 ["..."] 형태라면 괄호와 따옴표를 빼고 값만 넣습니다.'
+    echo "중단: unseal 키의 형식이 아닙니다(base64 44자 또는 hex 64/66자). 아무것도 바꾸지 않았습니다."; exit 1
+  }
   IFS=$' \t\r\n' read -rsp 'root token (화면에 보이지 않음): ' token || true
   [ ! -t 0 ] || echo
-  [[ "$token" =~ $TOKEN_FORM ]] || { echo "중단: root 토큰의 형식이 아닙니다(s. 로 시작). 아무것도 바꾸지 않았습니다."; exit 1; }
+  if [ -z "$token" ]; then
+    echo "경고: root 토큰 없이 저장합니다. 복원과 unseal은 키로 되지만, 그 뒤 토큰이 필요하면 새 root 토큰을 만들어야 합니다(문서 12절)."
+  else
+    [[ "$token" =~ $TOKEN_FORM ]] || { echo "중단: root 토큰의 형식이 아닙니다(s. 로 시작). 아무것도 바꾸지 않았습니다."; exit 1; }
+  fi
   have=$(kubectl get secret "$name" -n storage --ignore-not-found -o name) || die "$name 을 조회하지 못했습니다. 아무것도 바꾸지 않았습니다."
   if [ -n "$have" ]; then
     while :; do
@@ -413,6 +455,10 @@ cmd_old_key() {
     copy_secret "$name" "$aside" && [ "$(secret_data "$name")" = "$(secret_data "$aside")" ] ||
       die "기존 $name 을 $aside 로 남기지 못했습니다. $name 은 바꾸지 않았습니다."
     echo "기존 값은 $aside 에 남겼습니다."
+  fi
+  if [ -z "$KEPT" ]; then   # only the first run: a later copy holds typed values
+    KEPT=${aside:-none}
+    set_phase "$PHASE" || exit 1
   fi
   if printf '%s\n%s\n' "$key" "$token" |
     python3 -c 'import base64,json,sys; k,t=sys.stdin.read().split("\n")[:2]; e=lambda v: base64.b64encode(v.encode()).decode(); print(json.dumps({"apiVersion":"v1","kind":"Secret","type":"Opaque","metadata":{"name":sys.argv[1],"namespace":"storage","labels":{"velero.io/exclude-from-backup":"true"}},"data":{"unseal_keys_b64":e(k),"root_token":e(t)}}))' "$name" |
@@ -428,7 +474,7 @@ cmd_old_key() {
     bao_unseal_stdin < <(printf %s "$key") >/dev/null || true
     if [ "$(bao_state)" = "True False" ]; then
       echo "확인: OpenBao가 이 unseal 키로 열렸습니다."
-      if bao_lookup < <(printf %s "$token"); then echo "확인: root 토큰도 동작합니다."; else echo "root 토큰은 확인되지 않았습니다(폐기됐거나 틀림)."; fi
+      if [ -n "$token" ] && bao_lookup < <(printf %s "$token"); then echo "확인: root 토큰도 동작합니다."; else echo "root 토큰은 확인되지 않았습니다(폐기됐거나 틀림)."; fi
     else
       echo "확인되지 않음: 지금 OpenBao는 이 키로 열리지 않습니다(복원이 안 됐거나 키가 틀림)."
     fi
@@ -436,6 +482,10 @@ cmd_old_key() {
     echo "확인되지 않음: 지금 OpenBao로는 옛 키와 토큰을 확인할 수 없습니다. 맞는지는 finish-restore나 undo 뒤 unseal에서 드러납니다."
   fi
   echo "다음: $(next_step)"
+}
+
+snapshot_note() {   # the plaintext snapshot `restore` read, while it is still there
+  [ -z "$SNAPFILE" ] || [ ! -e "$SNAPFILE" ] || echo "주의: 평문 스냅샷이 남아 있습니다: $SNAPFILE ($1)"
 }
 
 # D-REINIT-WHICHKEY: whether the restore happened is decided by the key that opens OpenBao, not by the exit status.
@@ -466,9 +516,9 @@ cmd_finish_restore() {
     fi
     case "$which" in
       old)
-        if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored && rm -f x.snap; then
+        if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored && rm -f "${SNAPFILE:-x.snap}"; then
           rc=0
-          echo "계속: restored. openbao-init은 원본입니다. 복원 직후에는 configure가 필요 없습니다(설정은 스냅샷에 있음). 다음: verify."
+          echo "계속: restored. openbao-init은 $([ -z "$KEPT" ] && echo 원본 || echo "old-key로 입력한 값")입니다. 복원 직후에는 configure가 필요 없습니다(설정은 스냅샷에 있음). 다음: verify."
         else
           echo "중단: 복원 마무리를 끝내지 못했습니다. 원인을 고치고 finish-restore를 다시 실행합니다."
         fi
@@ -482,7 +532,8 @@ cmd_finish_restore() {
       new) if set_phase 'done'; then
           echo "중단: 복원되지 않았습니다. openbao-init은 새 값 그대로입니다. 원인을 고쳐 restore를 다시 실행합니다."
         fi ;;
-      neither) echo "중단: 원본 키와 새 키로 모두 열리지 않습니다. 잘못된 스냅샷입니다. undo --discard-new-data, 그 뒤 gate." ;;
+      neither) echo "중단: 원본 키와 새 키로 모두 열리지 않습니다. 원본 키를 old-key로 손으로 넣었다면 먼저 확인해 old-key, finish-restore를 다시 실행합니다."
+        echo "  원본 키가 맞다면 잘못된 스냅샷입니다: undo --discard-new-data, 그 뒤 gate." ;;
       *) echo "중단: 키를 확인하지 못했습니다($err $err2). finish-restore를 다시 실행합니다." ;;
     esac
     key=''
@@ -490,6 +541,7 @@ cmd_finish_restore() {
     echo "중단: 파드 또는 openbao-init-old-$TS 를 읽지 못했습니다. finish-restore를 다시 실행합니다."
   fi
   resume_bao || rc=1
+  [ "$PHASE" != restored ] || snapshot_note "필요 없으면 지웁니다. cleanup도 지웁니다"
   exit "$rc"
 }
 
@@ -545,6 +597,7 @@ cmd_verify() {
     echo "root 토큰 확인 실패"; rc=1
   fi
   resume_snapshot || rc=1
+  snapshot_note "cleanup이 지웁니다"
   if kubectl get configmap openbao-backup-recipient -n storage >/dev/null 2>&1; then
     run_job bao-snapshot openbao-snapshot 600s || rc=1   # snapshot OK
   fi
@@ -565,7 +618,11 @@ cmd_cleanup() {
   if [ "$(kubectl get cronjob openbao-auto-unseal -n storage -o jsonpath='{.spec.suspend}')" = false ] &&
     [ "$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o jsonpath='{.spec.suspend}')" = "$SNAPWAS" ] &&
     [ "$(kubectl get statefulset argocd-application-controller -n devtools -o jsonpath='{.status.readyReplicas}')" = 1 ]; then
-    plan "rm -f $W/{init.json,key,token,state}; rmdir $W"
+    plan "rm -f $W/{init.json,key,token,state}; rmdir $W" ${SNAPFILE:+"rm -f $SNAPFILE (남아 있으면)"}
+    if [ -n "$SNAPFILE" ] && [ -e "$SNAPFILE" ]; then
+      rm -f "$SNAPFILE" || die "평문 스냅샷 $SNAPFILE 을 지우지 못했습니다. 지운 뒤 cleanup을 다시 실행합니다."
+      echo "평문 스냅샷을 지웠습니다: $SNAPFILE"
+    fi
     rm -f "$W/init.json" "$W/key" "$W/token" "$W/state" "$W/state.new" && rmdir "$W"
     echo "평문 키 파일을 지웠습니다. .old-* 디렉터리와 openbao-init-old-*는 옛 키를 못 찾는다고 정한 뒤 지웁니다."
   else
@@ -623,7 +680,11 @@ cmd_undo() {
     resume_bao && resume_snapshot && mv "$W" "$W.aborted-$TS"; then
     echo "되돌렸습니다. 버린 새 데이터: $DIR.failed-$TS, 그 키: $W.aborted-$TS/init.json (있는 경우)"
     # set-aside copies openbao-init before it records `init`, so from there on no copy means there was no Secret.
-    if [ -z "$have" ]; then
+    if [ -n "$KEPT" ] && [ -n "$old" ]; then
+      echo "openbao-init에는 old-key로 입력한 값이 있습니다(재초기화 전의 openbao-init이 아닐 수 있음)."
+      if [ "$KEPT" = none ]; then echo "old-key 전에는 openbao-init-old-$TS 가 없었습니다. 옛 데이터는 맞는 키로 unseal합니다."
+      else echo "old-key 전에 있던 값은 Secret $KEPT 에 있습니다. 옛 데이터는 맞는 키로 unseal합니다."; fi
+    elif [ -z "$have" ]; then
       echo "openbao-init이 없습니다. 옛 데이터는 맞는 키(오프라인 사본)로 unseal합니다."
     elif [ -n "$old" ]; then
       echo "OpenBao가 봉인된 채면 옛 데이터의 맞는 키로 unseal합니다. openbao-init에는 재초기화 전 값이 있습니다."
@@ -632,6 +693,7 @@ cmd_undo() {
     else
       echo "openbao-init에 있는 값은 버린 새 데이터의 것이라 옛 데이터를 열지 못합니다(재초기화 전에는 이 Secret이 없었음). 맞는 키로 unseal합니다."
     fi
+    snapshot_note "필요 없으면 지웁니다"
     echo "옛 데이터가 열리고 새 데이터가 필요 없으면: rm -f $W.aborted-$TS/{init.json,key,token}"
   else
     echo "중단: 되돌리지 못했습니다. 원인을 고치고 undo를 다시 실행합니다."
@@ -644,12 +706,19 @@ cmd_status() {
   echo "PHASE=${PHASE:-없음}"
   [ -z "$PHASE" ] || echo "TS=$TS DIR=$DIR"
   echo "bao status (initialized sealed): $(bao_state)"
+  snapshot_note "restore에 필요 없으면 지웁니다. cleanup도 지웁니다"
   echo "다음: $(next_step)"
 }
 
 tmp_cleanup() { rm -f "$W/state.new" 2>/dev/null || true; }   # a half-written state file; never a key file
 
 die() { echo "중단: $*"; exit 1; }
+recently_written() {   # modified less than GATE_TTL seconds ago; a time in the future (clock set back) is not recent
+  local at age
+  at=$(stat -L -c %Y "$1" 2>/dev/null || stat -L -f %m "$1") || return 0
+  age=$(($(date +%s) - at))
+  [ "$age" -ge 0 ] && [ "$age" -lt "$GATE_TTL" ]
+}
 # D-REINIT-USER: the hazard is a second user who does not see, or cannot continue, a running procedure.
 preflight() {
   local parent path
@@ -658,7 +727,7 @@ preflight() {
   for path in "$W" "$GATE_RECORD"; do
     # another user's EXPIRED gate record stands for nothing: `gate` replaces it
     [ ! -e "$path" ] || [ -O "$path" ] ||
-      { [ "$path" = "$GATE_RECORD" ] && [ -z "$(find -H "$path" -maxdepth 0 -mmin "-$((GATE_TTL / 60))")" ]; } ||
+      { [ "$path" = "$GATE_RECORD" ] && ! recently_written "$path"; } ||
       die "$path 는 사용자 $(find "$path" -maxdepth 0 -printf '%u' 2>/dev/null || stat -f %Su "$path")의 것입니다. 그 사용자로 실행합니다."
   done
   if [ -z "${KUBECONFIG:-}" ]; then

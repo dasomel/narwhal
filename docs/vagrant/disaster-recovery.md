@@ -1901,11 +1901,14 @@ bash "$R" --version
   만든 것이면 소유자를 알려 주고 중단합니다. 시작한 사용자로 끝까지 진행합니다.
 - `KUBECONFIG`가 없으면 설치 스크립트와 같은 `/home/vagrant/.kube/config-local`을 씁니다. Kakao의 `ubuntu`는 이 파일을
   읽지 못하므로 `sudo -i`가 필요합니다. 첫 줄에 쓰는 kubeconfig가 출력됩니다.
-- 한 번에 한 명령만 실행됩니다(`flock`). `status`는 언제든 됩니다. 잠겨 있다고 나오면 `sudo fuser -v /home/vagrant`에서
+- 한 번에 한 명령만 실행됩니다(`flock`). `status`는 lock 없이 실행되지만, 다른 명령처럼 다른 사용자의 작업 폴더면 거부합니다. 잠겨 있다고 나오면 `sudo fuser -v /home/vagrant`에서
   ACCESS 열에 `f`가 있는 `bash`, `kubectl`이 잡고 있는 프로세스입니다.
 - `configure`는 노드의 `/home/vagrant/scripts/cluster/`에 있는 `11-3`, `13-2`를 실행합니다(`config-local`과
   `lib.sh`를 읽고 `/home/vagrant/.narwhal`에 씁니다).
-- Kakao에서의 실행은 스크립트를 읽고 정한 것이며 노드에서 시험하지 않았습니다.
+- **시험한 범위:** 단일 노드 kind 클러스터에서 실제 OpenBao와 NFS CSI로 실행했습니다. Keycloak과 Argo CD는 대역이었고 SSO
+  토큰 대신 `cluster-admin` 토큰을 썼습니다. Kakao, 실제 SSH 끊김, SSO 로그인, 여러 노드는 시험하지 않았습니다. 시험 뒤에
+  바꾼 동작(남은 `x.snap` 처리, `save`의 다음 단계 안내, 공간 확인, `old-key` 뒤의 `undo` 안내, 빈 root 토큰)은 stub으로만
+  확인했습니다.
 
 #### 명령
 
@@ -1916,7 +1919,7 @@ bash "$R" --version
 | 지금 어디인지, 다음이 무엇인지 (셸이 끊겼을 때 먼저) | `bash $R status` |
 | 1. 관문. 아무것도 지우지 않음. `openbao-init`의 키가 있으면 unseal을 한 번 해 보고, 열리면 중단 | `bash $R gate` |
 | 1'. 로그로 데이터 손상이 확실할 때만(예: `failed to open bolt file`) | `bash $R gate --data-is-corrupt`, 2도 `stop --data-is-corrupt` |
-| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
+| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. 작업 폴더와 NFS의 남은 공간(50 MB와 스냅샷 사본 크기)을 먼저 확인. Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
 | 3. **먼저 `nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)와 웹 UI의 고아 삭제를 끔.** 옛 `openbao-init`·스냅샷 사본, 옛 데이터 디렉터리 이동 | `bash $R set-aside` |
 | 4. 새로 초기화. 키와 토큰은 `/home/vagrant/narwhal-bao-reinit`(700)의 600 파일에만. `bao`가 도는 동안(보통 60초 안) Ctrl-C는 효과가 없음 | `bash $R init` |
 | 5. unseal, `openbao-init` 저장·확인, 정지한 것 재개 | `bash $R save` |
@@ -1956,12 +1959,20 @@ bash "$R" --version
 | `restored` | 원본 / 스냅샷 | `verify`, `cleanup` (`configure`는 필요 없음) |
 | `undoing` | 되돌리는 중 | `undo`를 다시 실행(`save` 뒤에 시작했으면 `--discard-new-data`). 다른 명령은 거부 |
 
+`PHASE=save`인데 `init.json`이 비어 있으면 `status`가 OpenBao를 보고 다음을 정합니다. 초기화됐으면 `undo`
+(`--discard-new-data` 없이. 새 저장소의 키는 잃었지만 비어 있습니다), 안 됐으면 `save`(`init` 단계로 되돌림)입니다.
+
 **되돌리기가 중간에 끊겼으면 `undo`를 다시 실행합니다.**
+
+**도중에 디스크가 가득 차면** 단계를 기록할 수 없어 `undo`를 포함한 모든 명령이 중단하며, 멈춘 OpenBao와 Argo CD는 멈춘
+채입니다. `df -h /home/vagrant /srv/nfs/k8s/storage`로 확인해 공간을 만든 뒤 `status`가 알려 주는 명령(`stop` 중이었으면
+`undo`)을 실행합니다. 급해도 `.old-*`, `.failed-*`, 스냅샷 사본, `$W`를 지워 공간을 만들지 마세요.
 
 `state` 파일이 비었거나 손상되면 모든 명령이 중단하고 남아 있는 `.old-*`, `.failed-*`, `openbao-init-old-*`를 보여 줍니다.
 아무것도 지우지 말고, 위 표와 그 목록으로 어디까지 갔는지 정한 뒤 `$W/state`를 다음 형식으로 고칩니다(`TS`는 `.old-<TS>`의
 숫자, `SNAPWAS`는 정지 전 `openbao-snapshot`의 `suspend`: `true`, `false`, 없으면 빈 값. `undoing`이면
-`UNDOFROM=<되돌리기 시작 때의 PHASE>` 줄도 넣음).
+`UNDOFROM=<되돌리기 시작 때의 PHASE>` 줄도 넣음). `restore`를 실행했으면 `SNAPFILE=<x.snap의 절대 경로>`, `old-key`를
+실행했으면 `KEPT=<-prev1 Secret 이름 또는 none>` 줄이 더 있으며, 있던 줄은 그대로 둡니다.
 
 ```text
 TS=20260101000000
@@ -1979,7 +1990,8 @@ PHASE=init
    `sudo cat /srv/nfs/k8s/storage/openbao-snapshots/raft/last-success`에 있습니다(`set-aside` 뒤의 사본은
    `openbao-snapshots.old-*/raft/`). 워크스테이션에서 [정책 문서 8절](../common/storage-protection-policy.md)의
    3번으로 복호화하고 `tar -tzf x.snap`이 성공하는지 봅니다. 평문 `x.snap`은 워크스테이션과 master-1 모두
-   `chmod 600`으로 두고, 복원이 끝나면 `rm -f x.snap`으로 지웁니다.
+   `chmod 600`으로 둡니다. `restore`는 그 경로를 기록하고, `finish-restore`가 복원에 성공하면 지웁니다. 남아 있으면
+   `status`, `verify`, `undo`가 알려 주고 `cleanup`이 지웁니다. 워크스테이션의 사본은 `rm -f x.snap`으로 지웁니다.
 2. `x.snap`이 있는 디렉터리에서 `restore`를 실행합니다(`configure` 전이라 멈출 쓰기 클라이언트가 없습니다).
 3. 같은 디렉터리에서 `finish-restore`를 실행합니다(여러 번 실행해도 됨). 파드를 다시 띄우고 **어느 키로 열리는지**로
    복원 여부를 정합니다. `restored`가 되면 `x.snap`을 지우고, `verify`와 `cleanup`을 합니다. 복원 직후에는 `configure`가
@@ -1991,7 +2003,11 @@ PHASE=init
 않습니다(stdin으로 두 줄을 줄 수도 있음. 명령행 인자로는 받지 않음). Secret을 손으로 만들거나 고치지 마세요. 그것이 옛 키의
 유일한 사본일 수 있습니다.
 
-- 빈 값이나 형식이 다른 값은 거부합니다(키는 base64 44자 또는 hex 64/66자, 토큰은 `s.`로 시작).
+- 빈 키나 형식이 다른 값은 거부합니다(키는 base64 44자 또는 hex 64/66자, 토큰은 `s.`로 시작). `init.json`의 `["..."]` 괄호와
+  따옴표는 빼고 넣습니다.
+- root 토큰을 잃었으면 빈 줄을 넣습니다. 경고하고 저장하며, 토큰이 필요하면 아래 '새 root 토큰'으로 만듭니다.
+- 이 뒤의 `undo`는 `openbao-init`에 입력한 값이 들어간다는 것과 그 전 값이 있는 Secret 이름을 알려 줍니다.
+- `finish-restore`가 어느 키로도 열리지 않는다고 하면, 스냅샷을 의심하기 전에 입력한 키를 확인해 다시 실행합니다.
 - Secret이 이미 있으면 먼저 `openbao-init-old-<TS>-prev<N>`으로 복사한 뒤 씁니다. 지우지 않습니다.
 - `finish-restore`가 끊겨 OpenBao가 봉인된 때가 아니면 값이 맞는지 확인할 방법이 없고, 그렇게 출력합니다.
 - `set-aside` 전에는 거부합니다(`set-aside`가 같은 Secret을 `openbao-init`에서 씁니다).
@@ -2044,7 +2060,7 @@ unset SSO_TOKEN
 ```
 
 위의 두 블록은 OpenBao 2.7.3 로컬 dev
-서버에서 `path "*"` 정책의 토큰으로 확인했습니다. 실제 SSO 로그인과 클러스터에서는 확인하지 않았습니다.
+서버와 kind 클러스터에서 `path "*"` 정책의 토큰으로 확인했습니다. 실제 SSO 로그인으로는 확인하지 않았습니다.
 
 SSO를 쓸 수 없으면 unseal 키만으로 하는 generate-root는 기본 설정에서 거부됩니다
 (listener `disable_unauthed_generate_root_endpoints=false` 필요).

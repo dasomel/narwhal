@@ -184,10 +184,22 @@ class Box:
             (top / "narwhal-bao-reinit.gate").write_text("" if age is None else f"{int(time.time()) - age}\n")
         if "foreign_record" in setup:   # a link to a file of root, long unmodified
             (top / "narwhal-bao-reinit.gate").symlink_to("/bin/ls")
-            if setup["foreign_record"] == "fresh":   # root cannot be impersonated, so `find` says it is fresh
+            if setup["foreign_record"] != "expired":   # root cannot be impersonated, so `stat` names the time
+                at = int(time.time()) + {"fresh": 0, "future": 3600}[setup["foreign_record"]]
+                (top / "stat").write_text(f'#!/bin/bash\ncase "$*" in *%Y*) echo {at} ;; *%m*) echo {at} ;; '
+                                          '*) exec /usr/bin/stat "$@" ;; esac\n')
+                (top / "stat").chmod(0o755)
                 (top / "find").write_text('#!/bin/bash\n[[ "$*" != *-mmin* ]] || { echo "$2"; exit; }\n'
-                                          'exec /usr/bin/find "$@"\n')
+                                          'exec /usr/bin/find "$@"\n')   # -mmin also matches a time in the future
                 (top / "find").chmod(0o755)
+        if "df" in setup:   # available KB of the work directory and of the NFS directory
+            (top / "df").write_text('#!/bin/bash\necho Filesystem\ncase "${@: -1}" in */nfs/*) n=%d ;; *) n=%d ;; esac\n'
+                                    'echo "fs 1 1 $n 1%% /"\n' % (setup["df"][1], setup["df"][0]))
+            (top / "df").chmod(0o755)
+        if setup.get("rm_kill"):   # the shell dies when the plaintext snapshot is about to be removed
+            (top / "rm").write_text('#!/bin/bash\n[[ "$*" != *x.snap* ]] || [ -e "$STUB_DIR/rm-killed" ] || '
+                                    '{ : > "$STUB_DIR/rm-killed"; kill -9 0; }\nexec /bin/rm "$@"\n')
+            (top / "rm").chmod(0o755)
         for name, values in setup.get("secrets", {}).items():
             (top / f"{name}.key").write_text(values[0])
             (top / f"{name}.tok").write_text(values[1])
@@ -250,6 +262,7 @@ class Box:
                 "prev_secrets": sorted(f"{p.stem}={p.read_text()}" for p in top.glob("openbao-init-old-1-prev*.key")),
                 "leaked": any(v in out or v in self.read(top / "argv") for v in (GOODKEY, GOODTOK, OTHERKEY)),
                 "unverified": "확인되지 않음" in out,
+                "plain": (top / "x.snap").exists(),
                 "init_key": "newkey" in self.read(self.work / "init.json"),
                 "pwned": (top / "pwned").exists(),
                 "no_next": "다음(30분 안에)" not in out and "다음: stop" not in out,
@@ -265,6 +278,7 @@ class Box:
                 "kept": (top / "openbao-init-old-1.key").exists(),
                 "calls": self.read(top / "calls").split(),
                 "keys": (self.work / "init.json").exists(),
+                "claims_init": "초기화됐는데 키 출력이 없습니다" in out,
                 "au": self.read(top / "au"),
                 "snap": self.read(top / "snap"),
                 "ran": self.read(top / "ran").split("\n"),
@@ -292,7 +306,7 @@ def run_case(script: str, case: dict) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         box = Box(tmp, script, case)
         for args, env in case.get("before", []):
-            box.run(args, env)
+            box.run(args, env, typed=f"{GOODKEY}\n{GOODTOK}\n" if env.get("STUB_TYPED") else None)
         (box.top / "argv").write_text("")
         holder = os.open(box.top, os.O_RDONLY)
         try:
@@ -399,6 +413,8 @@ CASES = [
         case("gate", "the work directory of another user", NO, env={"NARWHAL_BAO_WORKDIR": "/usr"},
              says=["root의 것"]),
         case("status", "a fresh gate record of another user", {"code": 1}, foreign_record="fresh", says=["의 것"]),
+        case("status", "a gate record of another user from before the clock was set back", {"code": 0},
+             foreign_record="future"),
         case("gate", "an expired gate record of another user", YES, foreign_record="expired", **WRONG)]),
     # M5: a work directory without a valid phase
     *[case(cmd, f"damaged state ({label})", {"code": 1, "moved_nothing": False, "pwned": False, "calls": []},
@@ -440,8 +456,8 @@ CASES = [
     # M-B: openbao-init-old-<TS> is never replaced by a typo, and never without a copy
     case("old-key", "empty input", {"code": 1, "old_secret": ["oldkey", "oldtok"], "prev_secrets": []},
          phase="done", typed="\n\n"),
-    case("old-key", "no token", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
-         typed=f"{GOODKEY}\n"),
+    case("old-key", "an empty root token", {"code": 0, "old_secret": [GOODKEY, ""]}, phase="done",
+         typed=f"{GOODKEY}\n\n", says=["root 토큰 없이 저장"]),
     case("old-key", "a truncated key", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
          typed=f"{GOODKEY[:20]}\n{GOODTOK}\n"),
     case("old-key", "a key in place of the token", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
@@ -485,6 +501,49 @@ CASES = [
          says=["Ctrl-C는 효과가 없습니다"]),
     case("init", "names the holder of the lock", {"code": 1}, phase="init", state="False True", locked=True,
          says=["sudo fuser -v"]),
+
+    # trial of 3275972e
+    case("status", "names the plaintext snapshot left by a killed finish-restore", {"plain": True}, phase="done",
+         rm_kill=True, before=[("restore", {}), ("finish-restore", {})], says=["평문 스냅샷이 남아"]),
+    case("verify", "names the plaintext snapshot left by a killed finish-restore", {"plain": True, "code": 0},
+         phase="done", rm_kill=True, before=[("restore", {}), ("finish-restore", {})], says=["평문 스냅샷이 남아"]),
+    case("cleanup", "removes the plaintext snapshot left by a killed finish-restore",
+         {"plain": False, "code": 0, "phase": "-"}, phase="done", rm_kill=True,
+         before=[("restore", {}), ("finish-restore", {}), ("verify", {})]),
+    case("cleanup", "removes the snapshot of a restore that was killed before it started",
+         {"plain": False, "code": 0}, phase="done", before=[("restore", killed("cp x.snap *"))]),
+    case("cleanup", "leaves a file it was never given", {"plain": True, "code": 0}, phase="done"),
+    case(DISCARD, "after old-key names where the earlier value is", {"code": 0, "pre_value": False}, phase="done",
+         before=[("old-key", {"STUB_TYPED": "1"})], says=["old-key로 입력한 값", "openbao-init-old-1-prev1"]),
+    case(DISCARD, "after a second old-key still names the first copy", {"code": 0, "pre_value": False},
+         phase="done", before=[("old-key", {"STUB_TYPED": "1"}), ("old-key", {"STUB_TYPED": "1"})],
+         says=["openbao-init-old-1-prev1 에"]),
+    case("status", "save with no key output after init ran", {"code": 0}, phase="save", init_json="",
+         state="True True", says=["다음: undo"]),
+    case("status", "save with no key output, init never ran", {"code": 0}, phase="save", init_json="",
+         state="False True", says=["다음: save"]),
+    case("status", "save with no key output, state unreadable", {"code": 0}, phase="save", init_json="", state="",
+         says=["openbao-0을 확인"]),
+    case("save", "an unreadable pod is not an initialized one", {"code": 1, "claims_init": False}, phase="save",
+         init_json="", state="", says=["알 수 없습니다"]),
+    case("gate", "accepted key, still sealed: the pod may have restarted", {**NO, "more_shares": True},
+         env={"STUB_THRESHOLD": "1"}, says=["gate를 다시"]),
+    case("stop", "no space for the work directory", {"code": 1, "phase": "-", "au": "false", "calls": []},
+         record="fresh", df=(10, 10**8), says=["공간이 부족"], **WRONG),
+    case("stop", "no space for the snapshot copy", {"code": 1, "phase": "-", "au": "false"}, record="fresh",
+         df=(10**8, 51200), snapshots=True, says=["공간이 부족"], **WRONG),
+    case("stop", "enough space", {"code": 0, "phase": "stopped"}, record="fresh", df=(10**8, 10**8),
+         snapshots=True, **WRONG),
+    case("finish-restore", "a key that was typed may be the wrong part", {"code": 1, "bad_snapshot": True},
+         phase="restoring", goodkey="otherkey", says=["old-key로 손으로 넣었다면"]),
+    case("old-key", "the list form of init.json", {"code": 1}, phase="done",
+         typed=f'["{GOODKEY}"]\n{GOODTOK}\n', says=["괄호와 따옴표를 빼고"]),
+
+    case("cleanup", "a state file naming another file to remove", {"code": 1, "phase": "done"}, phase="done",
+         state_text="TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=done\nSNAPFILE=/etc/hosts\n",
+         says=["올바른 PHASE가 없습니다"]),
+    case("status", "an unknown KEPT", {"code": 1}, phase="done",
+         state_text="TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=done\nKEPT=$(id)\n", says=["올바른 PHASE가 없습니다"]),
 
     case("set-aside", "stopped", {"data": "-", "old": True, "kept": True, "phase": "init"}, phase="stopped"),
     case("set-aside", "the copy is excluded from Velero", {"labels": ["openbao-init-old"], "phase": "init"},
@@ -612,7 +671,7 @@ CASES = [
          before=[("restore", killed("exec -i*snapshot restore*"))]),
 
     case("finish-restore", "restore worked",
-         {"secret": "oldkey", "phase": "restored", "code": 0, "no_step6": True, "token_warned": False},
+         {"secret": "oldkey", "phase": "restored", "code": 0, "no_step6": True, "token_warned": False, "plain": False},
          phase="restoring", goodkey="oldkey", goodtok="oldtok"),
     case("finish-restore", "restore did not happen", {"secret": "newkey", "phase": "done", "code": 1},
          phase="restoring"),
@@ -719,9 +778,32 @@ MUTATIONS = [
     ("set-aside", 'sudo mkdir -p "$copy.partial" && sudo cp -a "$snap/." "$copy.partial/" && sudo mv "$copy.partial" "$copy"',
      'sudo mkdir -p "$copy" && sudo cp -a "$snap/." "$copy/"'),
     ("set-aside", "  copy=$snap.old-$TS\n", "  copy=$snap.old-$TS$RANDOM\n"),
+    # after the trial of 3275972e
+    ("status", 'save) if [ -s "$W/init.json" ]; then echo "save"', 'save) if true; then echo "save"'),
+    ("status", '"True "*) echo "undo (', '"True "*) echo "save ('),
+    ("status", '*) echo "openbao-0을 확인한', '*) echo "save'),
+    ("save", 'elif [[ "$(bao_state)" == "True "* ]]; then', "elif true; then"),
+    ("gate", "잠시 뒤 gate를 다시 실행합니다.", ""),
+    ("stop", "  check_space\n", ""),
+    ("stop", '[ "$work" -ge "$MIN_FREE_KB" ] &&', "true &&"),
+    ("stop", '[ "$nfs" -ge "$need" ] ||', "true ||"),
+    ("stop", "need=$((need + size))", ":"),
+    ("cleanup", 'rm -f "$SNAPFILE" || die', 'true || die'),
+    ("cleanup", "SNAPFILE=$PWD/x.snap && set_phase 'done' &&", "SNAPFILE=$PWD/x.snap &&"),
+    ("status", 'snapshot_note "restore에 필요 없으면', 'true "restore에 필요 없으면'),
+    ("verify", '  snapshot_note "cleanup이 지웁니다"', "  true"),
+    ("finish-restore", ' && rm -f "${SNAPFILE:-x.snap}"; then', "; then"),
+    ("undo", 'if [ -n "$KEPT" ] && [ -n "$old" ]; then', "if false; then"),
+    ("undo", 'if [ -z "$KEPT" ]; then   # only', "if true; then   # only"),
+    ("finish-restore", "원본 키를 old-key로 손으로 넣었다면", ""),
+    ("old-key", '  if [ -z "$token" ]; then\n    echo "경고', '  if false; then\n    echo "경고'),
+    ("old-key", '[[ "$key" != \\[* ]] || echo', "true || echo"),
+    ("status", '|| return 0\n  age=$(($(date +%s) - at))\n  [ "$age" -ge 0 ] && ', "|| return 0\n  age=$(($(date +%s) - at))\n  "),
+    ("cleanup", '[[ "$SNAPFILE" == */x.snap ]]; }', "true; }"),
+    ("status", '[[ "$KEPT" =~ ^openbao-init-old-[0-9]+-prev[0-9]+$ ]] || bad=yes', "true"),
     # expiry and override of the gate record
-    ("stop", '[ "$age" -ge 0 ] && [ "$age" -lt "$GATE_TTL" ]', "true"),
-    ("status", '[ "$age" -ge 0 ] && [ "$age" -lt "$GATE_TTL" ]', "true"),
+    ("stop", '|| return 1\n  age=$(($(date +%s) - at))\n  [ "$age" -ge 0 ] && [ "$age" -lt "$GATE_TTL" ]', "|| return 1\n  true"),
+    ("status", '|| return 1\n  age=$(($(date +%s) - at))\n  [ "$age" -ge 0 ] && [ "$age" -lt "$GATE_TTL" ]', "|| return 1\n  true"),
     ("stop", '  gate_check "$CORRUPT" || { rm -f "$GATE_RECORD"; exit 1; }', '  gate_check yes || { rm -f "$GATE_RECORD"; exit 1; }'),
     ("stop", 'gate_check "$CORRUPT" || { rm -f "$GATE_RECORD"; exit 1; }', 'gate_check "$CORRUPT" || exit 1'),
     ("gate", "( umask 077; date +%s", "( date +%s"),
@@ -768,9 +850,9 @@ MUTATIONS = [
     ("status", '[[ "$TS" =~ ^[0-9]+$ ]] && ', ""),
     ("status", '[ "$PHASE" != undoing ] || known_phase "$UNDOFROM" || bad=yes', "true"),
     ("finish-restore", 'if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored &&', 'if set_phase restored && copy_secret "openbao-init-old-$TS" openbao-init &&'),
-    ("stop", '[ "$age" -ge 0 ] && ', ""),
+    ("stop", '|| return 1\n  age=$(($(date +%s) - at))\n  [ "$age" -ge 0 ] && ', "|| return 1\n  age=$(($(date +%s) - at))\n  "),
     ("status", 'for path in "$W" "$GATE_RECORD"; do', 'for path in "$W"; do'),
-    ("gate", '{ [ "$path" = "$GATE_RECORD" ] && [ -z "$(find -H "$path" -maxdepth 0 -mmin "-$((GATE_TTL / 60))")" ]; } ||', "false ||"),
+    ("gate", '{ [ "$path" = "$GATE_RECORD" ] && ! recently_written "$path"; } ||', "false ||"),
     ("init", '  echo "init을 실행합니다.', '  true "init을 실행합니다.'),
     ("init", "  잡고 있는 프로세스: sudo fuser -v", "  "),
     ("configure", "  set_phase undoing || exit 1", "  true"),

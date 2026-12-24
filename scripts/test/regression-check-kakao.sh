@@ -3967,6 +3967,10 @@ PYEOF'
   # R511 (D-INIT-TAINT-RERUN, #1167): a rerun of master-1 provisioning removed the taint from every control plane.
   check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; bootstrap-pending exists when kubeadm init starts, 03-cni-install.sh retires it before it publishes the join files and scripts 02 to 05 hold one untaint command; 12 mutations caught" \
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
+
+  # R513 (D-HALF-JOIN, #1172): a failed control plane join was reported as "already joined" on every rerun.
+  check R513 "02-join-control-plane.sh does not take kubelet.conf as a finished join (#1172): run whole against stubs for Vagrant and Kakao, a rerun of a finished node returns 0 also with the API away, a half-joined node (at kubeadm, at a later step, after a reset, by an older version) gets an error with the next step and keeps its join file; 8 mutations caught" \
+    python3 scripts/test/lib/check-half-join.py --mutation-verify
 }
 
 #=========================================

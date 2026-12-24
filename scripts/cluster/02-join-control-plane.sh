@@ -45,6 +45,24 @@ harden_joined_node() {
   fi
 }
 
+# D-HALF-JOIN (#1172): kubelet.conf does not prove a control plane join. It can exist after `kubeadm join` failed
+# (measured at etcd-join: an unstarted etcd learner, no Node object). Proof is what this script writes only after
+# the join and its API server steps succeeded: the kube-vip manifest (Vagrant) or the vagrant kubeconfig (Kakao,
+# no kube-vip). Both are local, so a rerun needs no API server, and nodes joined by older versions have them; the
+# join below removes both first, so a copy from before a `kubeadm reset` proves nothing.
+# Cost: a failure of one of those later steps also ends here. Escape hatch: docs/vagrant/operations.md section 6.
+if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
+  JOIN_PROOF=/home/vagrant/.kube/config
+else
+  JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml
+fi
+if [[ -f /etc/kubernetes/kubelet.conf && ! -f "${JOIN_PROOF}" ]]; then
+  echo "ERROR: this node joined only half way: kubelet.conf is present, ${JOIN_PROOF} is not." >&2
+  echo "       Nothing was changed. Next step: docs/vagrant/operations.md section 6, half-joined control plane" >&2
+  echo "       (check the etcd member list first; then kubeadm reset here, remove the member on master-1, join again)." >&2
+  exit 1
+fi
+
 # D-HARBOR-NODE-CA (KISA-IMG-01): synchronize Harbor containerd CA trust for late-joining
 # control-plane nodes via shared scripts/common/lib-harbor-ca.sh (Vagrant runs this script
 # from /tmp/vagrant-shell, so resolve the guest /home/vagrant path first and fail loudly if missing).
@@ -75,6 +93,9 @@ fi
 
 MAX_RETRIES=60
 RETRY_INTERVAL=10
+
+# D-HALF-JOIN: a new join starts here, so no earlier proof of one may stay.
+sudo rm -f /etc/kubernetes/manifests/kube-vip.yaml /home/vagrant/.kube/config
 
 #=========================================
 # Fetch join command from master-1

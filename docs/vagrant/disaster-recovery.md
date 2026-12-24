@@ -395,6 +395,8 @@ echo "RUN=$RUN NAME=$NAME PEER=$PEER IP=$IP IMG=$IMG"
 ```
 
 `NAME`, `PEER`, `IMG`가 비었거나 `NAME`이 이 노드가 아니면, 또는 `STOP:`이 나오면 **멈춘다**.
+다시 붙인 control plane은 `kubeadm join`이 manifest를 새로 쓰므로 [설정]이 `STOP:`을 낼 수 있다. join 뒤에는 예상된
+것이며 [사고 닫기]는 그대로 동작한다.
 
 ```bash
 # [사고 시작] 복구할 때만, 노드마다 한 번. /etc/kubernetes(manifest, PKI, 암호화 키)의 사본을 RUN에 남긴다
@@ -799,8 +801,8 @@ umount /mnt/pgcheck
 
 ```bash
 # [CNPG 최후 수단] master-1에서. DB가 어디서도 돌지 않을 때만
-COPY=/srv/nfs/cnpg-before-$(now)
-have_space /srv/nfs/k8s/database /srv/nfs 1 && [ ! -e "$COPY" ] && cp -a /srv/nfs/k8s/database "$COPY" \
+COPY=/srv/nfs/k8s/cnpg-before-$(now)
+have_space /srv/nfs/k8s/database /srv/nfs/k8s 1 && [ ! -e "$COPY" ] && cp -a /srv/nfs/k8s/database "$COPY" \
   && echo "복사 완료: $COPY. 이제 [API 시작]에서 CNPG_OK=yes"
 ```
 
@@ -875,8 +877,8 @@ k get pods -n kube-system -l component=etcd    # etcd-narwhal-master-1만 남을
 #### 되돌리기
 
 다른 control plane을 reset하기 **전에만** 한다. revision이 1000000000 내려가므로 새 값을 본 모든 kubelet과
-controller를 다시 시작해야 한다. [API 시작] 뒤에 쓴 것은 모두
-없어진다. 먼저 master-1에서 [중지].
+controller를 다시 시작해야 한다. [API 시작] 뒤에 쓴 것은 모두 없어진다. 먼저 master-1에서
+[중지].
 
 ```bash
 # [되돌리기] master-1에서

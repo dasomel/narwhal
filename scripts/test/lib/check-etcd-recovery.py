@@ -476,6 +476,8 @@ def case_cnpg_disk(n):
         (data / "global").mkdir(parents=True)
         (data / "pg_wal").mkdir()
         (data / "global/pg_control").write_text("c")
+        data.chmod(0o700)
+        os.utime(data / "global/pg_control", (1000000, 1000000))
         (data / f"pg_wal/0000000{3 - i}00000000000000A1").write_text("w")
         if standby:
             (data / "standby.signal").write_text("")
@@ -486,12 +488,20 @@ def case_cnpg_disk(n):
     assert not n.calls(" run --rm"), "pg_controldata without an instance name"
     assert "in production" in n.sh("CNPG 제어 파일", values={"INST": "narwhal-db-1"})
     assert "options=rbind:ro" in n.calls(" run --rm")[0] and "ro," in n.calls("mount -t")[0], "data mounted writable"
+    share = base.parent  # the only path on the NFS disk: beside it is master-1's root disk, with etcd
     n.put("free", "1")
     n.sh("CNPG 최후 수단")
-    assert not list(base.parent.parent.glob("cnpg-before-*")), "copy without free space"
+    assert not list(share.parent.rglob("cnpg-before-*")), "copy without free space"
     n.put("free", "100000")
     n.sh("CNPG 최후 수단")
-    assert list(base.parent.parent.glob("cnpg-before-*/narwhal-db-1/pgdata/global/pg_control"))
+    assert not list(share.parent.glob("cnpg-before-*")), "the copy goes to the root disk"
+    copies = list(share.glob("cnpg-before-*"))
+    assert len(copies) == 1 and (copies[0] / "narwhal-db-1/pgdata/global/pg_control").is_file(), copies
+    assert (copies[0] / "narwhal-db-1/pgdata").stat().st_mode & 0o777 == 0o700, "the copy loses the mode"
+    # ownership cannot be tested without root; a kept time shows that cp preserves attributes
+    assert (copies[0] / "narwhal-db-1/pgdata/global/pg_control").stat().st_mtime == 1000000, "attributes are lost"
+    assert any(c.endswith("/srv/nfs/k8s") for c in n.calls("df -Pm")), "space checked on another filesystem"
+    assert "cnpg-before" not in n.sh("CNPG 디스크"), "the copy is read as a data directory"
 
 
 def case_snapshot(n):
@@ -847,7 +857,10 @@ MUTATIONS = [
     ('[ "${f##*/}" = etcd.yaml ] && ls -d', 'ls -d'),
     ('[ ! -f "$d/standby.signal" ] || role=standby', 'true'),
     ('options=rbind:ro', 'options=rbind:rw'),
-    ('have_space /srv/nfs/k8s/database /srv/nfs 1 && ', ""),
+    ('have_space /srv/nfs/k8s/database /srv/nfs/k8s 1 && ', ""),
+    ("COPY=/srv/nfs/k8s/cnpg-before-", "COPY=/srv/nfs/cnpg-before-"),
+    ("/srv/nfs/k8s 1 && [ ! -e", "/srv/nfs 1 && [ ! -e"),
+    ('cp -a /srv/nfs/k8s/database "$COPY"', 'cp -r /srv/nfs/k8s/database "$COPY"'),
     ('[ -s "$RUN/old-data" ] || ', ""),
     ('[ "$CNPG_OK" = yes ] && ', ""),
     ('[ -z "$stale" ] || ', "true || "),

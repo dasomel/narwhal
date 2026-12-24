@@ -31,25 +31,31 @@ if [ ! -f "${MANIFEST}" ]; then
   exit 1
 fi
 
-APISERVER_ENDPOINT="${APISERVER_ENDPOINT:-https://127.0.0.1:6443/livez}"
-# D-LIVEZ-WAIT (#1172): every path ends with an API server that answers, also the one that has nothing to patch:
+# D-LIVEZ-WAIT (#1172): every path ends with an API server that serves, also the one that has nothing to patch:
 # a rerun after a patch the server did not come back from must not report success (02-join-control-plane.sh would
-# record the join as finished). Up: 200, or 401/403 where anonymous access to /livez is off. No answer and any
-# other status (500: a failing check) are not up. Cost: a rerun on a node whose API server is stopped waits
-# 5 minutes and fails.
+# record the join as finished). Serving: /livez answers 200, asked with this node's admin.conf, three times in a
+# row. The HTTP status of an anonymous request is no proof: a starting server, or one without etcd quorum,
+# answers 403 and can die right after (measured in the #1174 join trial). admin.conf also keeps the check
+# working with anonymous access off. Cost: a healthy node waits 10 s; a rerun on a node whose API server is
+# stopped waits 5 minutes or more and fails.
+APISERVER_ENDPOINT="${APISERVER_ENDPOINT:-https://127.0.0.1:6443}"
+ADMIN_KUBECONFIG="${ADMIN_KUBECONFIG:-/etc/kubernetes/admin.conf}"
 wait_for_apiserver() {
-  local attempt code
+  local attempt streak=0
   for attempt in $(seq 1 60); do
-    code=$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' "${APISERVER_ENDPOINT}" || true)
-    case "${code}" in
-      200|401|403)
-        echo "kube-apiserver answers after ${attempt} check(s) (HTTP ${code})."
+    if sudo kubectl --kubeconfig="${ADMIN_KUBECONFIG}" --server="${APISERVER_ENDPOINT}" --request-timeout=5s \
+      get --raw /livez >/dev/null 2>&1; then
+      streak=$((streak + 1))
+      if [ "${streak}" -ge 3 ]; then
+        echo "kube-apiserver serves after ${attempt} check(s)."
         return 0
-        ;;
-    esac
+      fi
+    else
+      streak=0
+    fi
     sleep 5
   done
-  echo "ERROR: kube-apiserver did not come back within 5 minutes (last HTTP status: ${code})." >&2
+  echo "ERROR: kube-apiserver does not serve: /livez did not answer 200 three times in a row." >&2
   echo "       Check: sudo crictl ps -a | grep apiserver; sudo journalctl -u kubelet -n 50" >&2
   return 1
 }

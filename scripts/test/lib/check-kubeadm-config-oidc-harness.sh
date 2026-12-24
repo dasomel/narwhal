@@ -59,7 +59,7 @@ WIRING_MUTATIONS.extend([
     ("dist: context not pinned", DIST,
      'kubectl --context "${ctx}" --request-timeout=20s', 'kubectl --request-timeout=20s'),
     ("join: switched to local kubectl", JOIN,
-     '    if cluster_config="$(sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\',
+     '    if cluster_config="$(timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\',
      '    if cluster_config="$(kubectl -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\' 2>/dev/null)" \\'),
 ])
 
@@ -393,7 +393,7 @@ import re, sys
 def code(path):
     return "".join(line for line in open(path) if not line.lstrip().startswith("#"))
 join = code(sys.argv[1])
-remote = '    if cluster_config="$(sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\'
+remote = '    if cluster_config="$(timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\'
 assert remote in join, "Vagrant must read kubeadm-config over SSH"
 assert not re.search(r"kubectl\s+-n\s+kube-system\s+get", join), "Vagrant must not require local kubeconfig"
 assert "expected_ca_sha" not in join

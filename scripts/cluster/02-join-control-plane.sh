@@ -111,12 +111,14 @@ if [[ -f /etc/kubernetes/kubelet.conf ]] && [[ "${resume_join:-false}" != true ]
   harden_joined_node
   sync_harbor_containerd_ca "${MASTER1_IP}"
   echo "=== Control Plane Join Done (already joined) ==="
-  kubectl get nodes 2>/dev/null || true
+  kubectl get nodes --request-timeout=10s 2>/dev/null || true
   exit 0
 fi
 
 MAX_RETRIES=60
 RETRY_INTERVAL=10
+# D-SSH-BOUNDS (#1172): every ssh/scp to master-1 has a connect limit, keepalives and `timeout 60`, so that a
+# master-1 that hangs ends in an error here (and in lib-harbor-ca.sh) instead of a run that never returns.
 
 if [[ "${resume_join}" != true ]]; then # D-HALF-JOIN: only a new join needs anything from master-1
 #=========================================
@@ -133,7 +135,7 @@ else
   # older copy keeps its mode under scp, so it goes first; the new one is readable by this user only.
   sudo rm -f /tmp/join-control-plane.sh
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
       "vagrant@${MASTER1_IP}:/home/vagrant/join-control-plane.sh" /tmp/join-control-plane.sh 2>/dev/null); then
       echo "Join command fetched successfully"
       break
@@ -161,7 +163,7 @@ if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   [[ -f /tmp/admission-config.yaml ]] && sudo install -o root -g root -m 600 /tmp/admission-config.yaml /etc/kubernetes/admission/admission-config.yaml
 else
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}:/home/vagrant/admission-config.yaml" /tmp/admission-config.yaml 2>/dev/null); then
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}:/home/vagrant/admission-config.yaml" /tmp/admission-config.yaml 2>/dev/null); then
       sudo install -o root -g root -m 600 /tmp/admission-config.yaml /etc/kubernetes/admission/admission-config.yaml
       break
     fi
@@ -175,7 +177,7 @@ if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
 else
   echo "Fetching encryption-config.yaml from master-1 (same AES key)..."
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
       "vagrant@${MASTER1_IP}:/home/vagrant/encryption-config.yaml" /tmp/encryption-config.yaml 2>/dev/null); then
       (umask 077; sudo install -o root -g root -m 600 /tmp/encryption-config.yaml /etc/kubernetes/enc/encryption-config.yaml)
       echo "encryption-config fetched"
@@ -224,7 +226,7 @@ else
   # every initial join. The real fix is pinning master-1's SSH host key (out of scope).
   cluster_config=""
   for i in $(seq 1 $MAX_RETRIES); do
-    if cluster_config="$(sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \
+    if cluster_config="$(timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \
       "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'" 2>/dev/null)" \
       && [ -n "${cluster_config}" ]; then
       break
@@ -242,7 +244,7 @@ else
     echo "Fetching oidc-ca.crt from master-1 (kubeadm-config references oidc-ca-file)..."
     # Read via sudo cat on master-1 because CIS 1.1.20 (D-NODE-PKI-PERMS) tightens
     # /etc/kubernetes/pki/*.crt to 0600 root:root (matching distribute-join-kakao.sh).
-    sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \
+    timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \
       "sudo cat /etc/kubernetes/pki/oidc-ca.crt" > /tmp/oidc-ca.crt 2>/dev/null || true
   fi
 fi
@@ -491,4 +493,4 @@ echo "=== Control Plane Join Done ==="
 # Explicit --kubeconfig rather than the inherited KUBECONFIG: the driver exports
 # ~/.kube/config-local, which only master-1 has, so kubectl here fell back to
 # localhost:8080 and "connection refused" looked like a broken control plane.
-kubectl --kubeconfig=/etc/kubernetes/admin.conf get nodes || true
+kubectl --kubeconfig=/etc/kubernetes/admin.conf --request-timeout=10s get nodes || true

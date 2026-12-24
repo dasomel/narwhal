@@ -3969,7 +3969,7 @@ PYEOF'
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 
   # R513 (D-HALF-JOIN, #1172): a failed control plane join was reported as "already joined" on every rerun.
-  check R513 "02-join-control-plane.sh does not take kubelet.conf as a finished join (#1172): run whole against stubs with PROVIDER unset, vagrant and kakao, a finished node is skipped also with the API away, a finished kubeadm join with a failed later step is resumed without master-1 and leaves the files of a normal join, the real memory patch does not succeed on a rerun while /livez is down or 5xx, a half-joined node (at kubeadm, after a reset, by an older version) gets an error with the next step and no file changes; 21 mutations caught" \
+  check R513 "02-join-control-plane.sh does not take kubelet.conf as a finished join (#1172): run whole against stubs with PROVIDER unset, vagrant and kakao, a finished node is skipped also with the API away, a finished kubeadm join with a failed later step is resumed without master-1 and leaves the files of a normal join, the real memory patch succeeds only when /livez answers 200 three times in a row (not on 403, 200-then-dead or alternating answers), every ssh/scp of the join path is bounded and a Harbor CA that could not be fetched is installed by the next run, a half-joined node (at kubeadm, after a reset, by an older version) gets an error with the next step and no file changes; 26 mutations caught" \
     python3 scripts/test/lib/check-half-join.py --mutation-verify
 }
 

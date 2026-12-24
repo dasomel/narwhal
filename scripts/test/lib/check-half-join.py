@@ -18,6 +18,9 @@ from hang_timeout import HANG_TIMEOUT
 ROOT = Path(__file__).resolve().parents[3]
 JOIN = "scripts/cluster/02-join-control-plane.sh"
 PATCH = "scripts/cluster/patch-apiserver-memory.sh"
+HARBOR = "scripts/common/lib-harbor-ca.sh"
+WORKER = "scripts/cluster/02-join-worker.sh"
+INSTALLED = "harbor-ca.installed"  # written by the stub of the node script that installs the CA
 REG = "scripts/test/regression-check-kakao.sh"
 KUBELET = "etc/kubernetes/kubelet.conf"
 VIPFILE = "etc/kubernetes/manifests/kube-vip.yaml"
@@ -44,14 +47,35 @@ echo apiserver >"$FAKE/etc/kubernetes/manifests/kube-apiserver.yaml"
   exec install "${args[@]}"
 fi
 exec "$@"''',
-    "sshpass": '''[ "$MASTER1" = down ] && exit 1
+    # MASTER1: up, down, or hung (accepts and never answers). HARBOR=unreachable: only the Harbor CA probe fails.
+    "sshpass": '''case "$BOUNDED $*" in
+  "1 "*ConnectTimeout=*ServerAliveInterval=*ServerAliveCountMax=*) ;;
+  *) echo "$*" >>"$FAKE/counters/unbounded" ;;
+esac
+[ "$MASTER1" = down ] && exit 255
+[ "$MASTER1" = hung ] && exec /bin/sleep 20
 for last; do :; done
 case "$*" in
+  *HARBOR_CA_PRESENT*) [ "$HARBOR" != unreachable ] || exit 255; echo HARBOR_CA_PRESENT ;;
+  *" scp "*ca.crt" "*|*"scp -o"*ca.crt" "*) echo ca >"$last" ;;
   *" scp "*|*"scp -o"*) cat "$FAKE/master1/$(basename "$last")" >"$last" ;;
   *) echo ClusterConfiguration ;;
 esac''',
+    "timeout": 't=30; [ "$MASTER1" = hung ] && t=1\nshift\nBOUNDED=1 exec /usr/bin/timeout "$t" "$@"',
     "sed": '[ "$1" = -i ] && exit 0\nexec /usr/bin/sed "$@"',
-    "kubectl": '[ "$API" = up ]',
+    # LIVEZ: the answers in order, the last one repeats. kubectl gets them with the admin kubeconfig; curl (an
+    # anonymous request) is there so that a script that asks that way gets the same answers.
+    "kubectl": '''case "$*" in
+  *"get --raw /livez"*)
+    case "$*" in *"--kubeconfig=$FAKE/etc/kubernetes/admin.conf --server=https://127.0.0.1:6443 "*) ;; *) exit 1 ;; esac
+    [ -s "$FAKE/etc/kubernetes/admin.conf" ] || exit 1
+    [ "$("$(dirname "$0")/next-answer")" = 200 ] ;;
+  *) [ "$API" = up ] ;;
+esac''',
+    "next-answer": '''n=$(cat "$FAKE/counters/livez" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$FAKE/counters/livez"
+read -r -a answers <<<"$LIVEZ"
+[ "$n" -le "${#answers[@]}" ] || n=${#answers[@]}
+echo "${answers[$((n - 1))]}"''',
     # For patch-apiserver-memory.sh: read, add and verify the GOMEMLIMIT entry of the manifest.
     "yq": '''for last; do :; done
 case "$*" in
@@ -61,10 +85,11 @@ case "$*" in
   *) echo key ;;
 esac''',
     "cp": '[ "$1" = --update=none ] || exec /bin/cp "$@"\n[ -e "$3" ] || exec /bin/cp "$2" "$3"',
-    "curl": 'printf %s "$LIVEZ"\n[ "$LIVEZ" != 000 ]',
+    "curl": 'code=$("$(dirname "$0")/next-answer")\nprintf %s "$code"\n[ "$code" != 000 ]',
     "chown": "exit 0",
     "sleep": "exit 0",
-    "seq": "printf '1\\n2\\n3\\n'",  # three tries of each wait loop are enough here, and much faster than 60
+    # eight tries of each wait loop are enough here, and much faster than 60
+    "seq": "printf '1\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\n'",
 }
 
 
@@ -78,14 +103,13 @@ def stub_dir():
     return holder
 
 
-def make_root(fake, source, patch_source):
-    for d in ("tmp", "master1", "root", "etc/kubernetes/manifests", "etc/kubernetes/pki", "home/vagrant/scripts/cluster",
+def make_root(fake, source, patch_source, harbor_source):
+    for d in ("counters", "tmp", "master1", "root", "etc/kubernetes/manifests", "etc/kubernetes/pki", "home/vagrant/scripts/cluster",
               "home/vagrant/scripts/common", "var/log"):
         (fake / d).mkdir(parents=True, exist_ok=True)
     common = fake / "home/vagrant/scripts/common"
     for lib in (ROOT / "scripts/common").glob("lib*.sh"):
         shutil.copy(lib, common / lib.name)
-    (common / "lib-harbor-ca.sh").write_text("sync_harbor_containerd_ca() { :; }\n")
     (common / "lib-kubelet-kernel-defaults.sh").write_text("ensure_kubelet_kernel_defaults() { :; }\n")
     shutil.copytree(ROOT / "scripts/ops/lib/kubeadm-patches", fake / "home/vagrant/scripts/ops/lib/kubeadm-patches")
     (fake / "home/vagrant/scripts/cluster/harden-node-files.sh").write_text(":\n")
@@ -94,9 +118,12 @@ def make_root(fake, source, patch_source):
         (fake / d / "join-control-plane.sh").write_text(JOINLINE)
         (fake / d / "encryption-config.yaml").write_text("fake\n")
         (fake / d / "admission-config.yaml").write_text("fake\n")
+    (fake / "tmp/harbor-ca.crt").write_text("ca\n")
     # One pass, so that an inserted path is never rewritten (on Linux the temporary directory is under /tmp).
     paths = re.compile(r"(?<![\w.}])/(etc|home/vagrant|tmp|root|var/log)\b")
-    for path, text in ((fake / "join.sh", source),
+    (fake / "home/vagrant/scripts/cluster/08-6b-harbor-containerd-tls-node.sh").write_text(
+        f'echo installed >"$FAKE/{INSTALLED}"\n')
+    for path, text in ((fake / "join.sh", source), (common / "lib-harbor-ca.sh", harbor_source),
                        (fake / "home/vagrant/scripts/cluster/patch-apiserver-memory.sh", patch_source)):
         path.write_text(paths.sub(lambda m: f"{fake}/{m.group(1)}", text))
         path.chmod(0o755)
@@ -107,12 +134,13 @@ class Node:
         self.fake, self.provider = fake, provider  # provider None: PROVIDER unset, as Vagrant runs it
         self.normal = normal  # later() of a normal join
 
-    def run(self, kubeadm="ok", livez="200", api="up", master1="up"):
+    def run(self, kubeadm="ok", livez="200", api="up", master1="up", harbor="up"):
         fake = self.fake
         if self.provider == "kakao" and master1 == "up":  # the operator stages the join file
             (fake / JOINFILE).write_text(JOINLINE)
+        self.drop("counters/livez")
         env = dict(os.environ, PATH=f"{stub_dir().name}:{os.environ['PATH']}", FAKE=str(fake),
-                   KUBEADM=kubeadm, LIVEZ=livez, API=api, MASTER1=master1, NODE_IP="192.0.2.12",
+                   KUBEADM=kubeadm, LIVEZ=livez, API=api, MASTER1=master1, HARBOR=harbor, BOUNDED="", NODE_IP="192.0.2.12",
                    STAGE_DIR=f"{fake}/home/vagrant", CNI_CONF_DIR=f"{fake}/cni", CNI_WAIT_TIMEOUT="0",
                    TMPDIR=str(fake / "tmp"), MANIFEST=str(fake / APISERVER))
         env.pop("PROVIDER", None)
@@ -147,7 +175,8 @@ class Node:
 
     def tree(self):
         return {str(p.relative_to(self.fake)): (p.stat().st_mode, p.read_bytes()) for p in self.fake.rglob("*")
-                if p.is_file() and p.name != "join.sh"}
+                if p.is_file() and p.name != "join.sh"
+                and p.relative_to(self.fake).parts[0] != "counters"}
 
 
 def proof_of(n):
@@ -182,16 +211,20 @@ def refused(n, what, **run):
 
 
 def resumed(n, what):
-    """kubeadm join succeeded and a later step did not: the rerun finishes it, without kubeadm or master-1."""
+    """kubeadm join succeeded and a later step did not: the rerun finishes it without kubeadm. With master-1 away
+    only the Harbor CA step is left, the run says so (Vagrant), and the next one installs it."""
     before = n.calls()
     r = n.run(master1="down")
-    if r.returncode != 0 or n.calls() != before or not n.has(proof_of(n)) or n.has(JOINFILE):
+    if (r.returncode == 0) != (n.provider == "kakao") or n.calls() != before or not n.has(proof_of(n)) \
+            or n.has(JOINFILE):
         yield f"{what}: the later steps did not finish (rc={r.returncode}, calls {before}->{n.calls()}): {err(r)}"
         return
     differ = [rel for rel, data in n.later().items() if data != n.normal[rel]]
     if differ:
         yield f"{what}: a resume leaves other files than a normal join: {differ}"
     yield from joined(n, f"{what}, then")
+    if not n.has(INSTALLED):
+        yield f"{what}: the Harbor CA is missing on a node reported as joined"
 
 
 def fresh_then_rerun(n):
@@ -222,23 +255,49 @@ def failed_before_kubelet_conf(n):
         yield f"early failure: the rerun did not join again (rc={r.returncode}, calls={n.calls()})"
 
 
+# What /livez answers to a server that does not serve (403: measured while starting and without etcd quorum).
+NOT_SERVING = {"000": "no answer", "403": "403", "403 000": "403 then dead", "500": "a failing check",
+               "000 403 000 403 000 403 000 403": "000 and 403 alternating", "200 000": "200 once then dead",
+               "200 200 000": "200 twice then dead", "200 000 200 000 200 000 200 000": "200 and 000 alternating"}
+
+
 def later_step_failed(n):
-    """The real memory patch: written once, but the API server does not come back."""
-    if n.run(livez="000").returncode == 0:
-        yield "API server not back after the patch: rc=0"
-    for livez in ("000", "500", "503"):  # the rerun finds the manifest patched
-        if n.run(livez=livez).returncode == 0 or n.has(proof_of(n)):
-            yield f"API server still not up (HTTP {livez}): reported as finished"
+    """The real memory patch: written once, but the API server does not serve afterwards."""
+    for livez, what in [("000", "no answer after the patch"), *NOT_SERVING.items()]:  # reruns find it patched
+        r = n.run(livez=livez)
+        if r.returncode == 0 or n.has(proof_of(n)):
+            yield f"{what}: reported as serving (rc={r.returncode})"
             return
     yield from resumed(n, "API server patch failed")
 
 
-def anonymous_access_off(n):
-    for code in ("401", "403"):
-        n.reset()
-        r = n.run(livez=code)
-        if r.returncode != 0:
-            yield f"API server answering HTTP {code} counted as down: rc={r.returncode}"
+def starting_then_serving(n):
+    r = n.run(livez="000 403 200 000 200 200 200")
+    if r.returncode != 0 or not n.has(proof_of(n)):
+        yield f"a server that came up after a few tries is refused: rc={r.returncode}: {err(r)}"
+
+
+def master1_hung(n):
+    """master-1 accepts and never answers: an error, not a run that never returns."""
+    if n.provider == "kakao":
+        return  # no ssh from a Kakao node
+    if n.run(master1="hung").returncode == 0 or n.calls():
+        yield "master-1 hung, fresh node: not refused before kubeadm"
+    if n.run().returncode != 0:
+        yield "after master-1 recovered: the join failed"
+    if n.run(master1="hung").returncode == 0:
+        yield "master-1 hung, finished node: rc=0"
+
+
+def harbor_ca_step_failed(n):
+    if n.provider == "kakao":
+        return  # the operator stages the CA; nothing is fetched from master-1
+    for run in ("first join", "rerun"):
+        if n.run(harbor="unreachable").returncode == 0 or n.has(INSTALLED):
+            yield f"Harbor CA unreachable, {run}: reported as success"
+    yield from joined(n, "Harbor CA reachable again")
+    if not n.has(INSTALLED):
+        yield "the Harbor CA is missing on a node reported as joined"
 
 
 def kube_vip_step_failed(n):
@@ -293,26 +352,38 @@ def legacy_half(n):
     yield from resumed(n, "mark set by hand")
 
 
-STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, anonymous_access_off,
+STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, starting_then_serving, master1_hung, harbor_ca_step_failed,
           kube_vip_step_failed,
           reset_then_half, only_kubelet_conf_removed_then_half, lost_kubelet_conf_master1_away, legacy_finished,
           legacy_half]
 
 
+def unbounded(t):
+    """Every ssh/scp of the join path, the worker's too, has a connect limit, keepalives and `timeout`."""
+    words = ("timeout 60 sshpass", "ConnectTimeout=", "ServerAliveInterval=", "ServerAliveCountMax=")
+    return [f"unbounded ssh in {path}: {line.strip()[:80]}" for path in (JOIN, WORKER, HARBOR)
+            for line in t[path].splitlines()
+            if "sshpass -p" in line and not line.lstrip().startswith("#") and not all(w in line for w in words)]
+
+
 def check(t, first_only=None):
-    errors = []
+    errors = unbounded(t)
+    if first_only and any(first_only in e for e in errors):
+        return errors
     for provider in (None, "vagrant", "kakao"):
         with tempfile.TemporaryDirectory() as tmp:  # what a normal join leaves
-            make_root(Path(tmp), t[JOIN], t[PATCH])
+            make_root(Path(tmp), t[JOIN], t[PATCH], t[HARBOR])
             node = Node(Path(tmp), provider, None)
             r = node.run()
             if r.returncode != 0:
-                return [f"{provider or 'unset'}: fresh join: rc={r.returncode}: {err(r)}"]
+                return errors + [f"{provider or 'unset'}: fresh join: rc={r.returncode}: {err(r)}"]
             normal = node.later()
         for state in STATES:
             with tempfile.TemporaryDirectory() as tmp:
-                make_root(Path(tmp), t[JOIN], t[PATCH])
+                make_root(Path(tmp), t[JOIN], t[PATCH], t[HARBOR])
                 errors += [f"{provider or 'unset'}: {e}" for e in state(Node(Path(tmp), provider, normal))]
+                if (Path(tmp) / "counters/unbounded").exists():
+                    errors.append(f"{provider or 'unset'}: {state.__name__}: unbounded ssh call to master-1")
             if first_only and any(first_only in e for e in errors):
                 return errors
     if "check R513 " not in t[REG] or "check-half-join.py --mutation-verify" not in t[REG]:
@@ -361,9 +432,18 @@ MUTATIONS = [
 # name, file, old, new, text the failure must contain
 OTHER = [
     ("an already patched server is not waited for", PATCH, "  wait_for_apiserver\n  exit 0\n", "  exit 0\n",
-     "API server still not up (HTTP 000)"),
-    ("any HTTP answer counts", PATCH, "200|401|403)", "[1-9]*)", "API server still not up (HTTP 500)"),
-    ("401 and 403 count as down", PATCH, "200|401|403)", "200)", "API server answering HTTP 401 counted as down"),
+     "no answer: reported as serving"),
+    ("one answer is enough", PATCH, "-ge 3 ]", "-ge 1 ]", "200 once then dead: reported as serving"),
+    ("a failure does not reset the count", PATCH, "      streak=0\n", "      :\n",
+     "200 and 000 alternating: reported as serving"),
+    ("the admin kubeconfig is not used", PATCH, '--kubeconfig="${ADMIN_KUBECONFIG}" ', "", "fresh join: rc=1"),
+    ("the Harbor probe has no timeout", HARBOR, 'timeout 60 sshpass -p "vagrant" ssh', 'sshpass -p "vagrant" ssh',
+     "unbounded ssh"),
+    ("a fetch without connect limit", JOIN, "-o ConnectTimeout=10 ", "", "unbounded ssh"),
+    ("the worker fetch is unbounded", WORKER, "timeout 60 sshpass", "sshpass", "unbounded ssh"),
+    ("a joined node gets no Harbor CA", JOIN,
+     '  sync_harbor_containerd_ca "${MASTER1_IP}"\n  echo "=== Control Plane Join Done (already',
+     '  echo "=== Control Plane Join Done (already', "the Harbor CA is missing"),
     ("a resume skips the root kubeconfig", JOIN, "sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config",
      '[[ "${resume_join:-false}" == true ]] || sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config',
      "a resume leaves other files than a normal join"),
@@ -379,7 +459,7 @@ def mutate(text, old, new):
 
 
 def main():
-    t = {p: (ROOT / p).read_text() for p in (JOIN, PATCH, REG)}
+    t = {p: (ROOT / p).read_text() for p in (JOIN, PATCH, HARBOR, WORKER, REG)}
     errors = check(t)
     if errors:
         print("\n".join(f"FAIL: {e}" for e in errors))

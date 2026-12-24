@@ -569,6 +569,9 @@ vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo prese
 - `present`: `vagrant provision master-2`를 한 번 실행해 본다. `kubeadm join`은 성공했고 뒤 단계(API server
   설정, kube-vip 등)만 실패한 노드는 그 단계를 이어서 끝낸다. `this node joined only half way`로 멈추면 join이
   끝나지 않은 것이다. 스크립트는 아무것도 바꾸지 않고 join 파일도 남긴다. 이때 아래 1-4를 순서대로 한다.
+  이어서 끝내는 단계는 API server의 `/livez`가 `admin.conf`로 물었을 때 200을 세 번 연속 답해야 지나간다. Vagrant는
+  마지막에 master-1에서 Harbor CA를 가져오므로, master-1에 닿지 않거나 응답이 멈추면 제한 시간 뒤 오류로 끝난다.
+  master-1이 돌아온 뒤 다시 provision하면 CA까지 설치한다.
 
 스크립트의 판단 기준(D-HALF-JOIN)은 노드의 파일 두 개다. 완료 증거는 Vagrant에서
 `/etc/kubernetes/manifests/kube-vip.yaml`, Kakao에서 `/home/vagrant/.kube/config`이고(빈 파일은 없는 것으로 본다),

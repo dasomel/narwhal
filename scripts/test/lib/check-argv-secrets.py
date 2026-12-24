@@ -363,7 +363,9 @@ def join_uses(path, commands):
             # A word with a nested `$( )` is judged by the commands inside it, which the lexer lists too.
             if not JOIN_FILE.search(w) or "$(" in w:
                 continue
-            if command_head(plain) in JOIN_USE or (command_head(plain) == "sshpass" and "scp" in plain[:k]):
+            # `timeout 60 sshpass ... scp` is the bounded fetch (D-SSH-BOUNDS).
+            fetch = command_head(plain) == "sshpass" or (command_head(plain) == "timeout" and "sshpass" in plain[:k])
+            if command_head(plain) in JOIN_USE or (fetch and "scp" in plain[:k]):
                 continue
             if k and plain[k - 1] in ("-f", "-r", "-s", "-e") and {"[", "[[", "test"} & set(plain[:k]):
                 continue
@@ -1480,7 +1482,8 @@ def mutations():
          "bao login or token lookup"),
         ("doc: JWT back in curl -d", VALKEY_DOC, "curl -sk -X POST -d @-",
          'curl -sk -X POST -d "{\\"jwt\\":\\"$JWT\\"}"', "JWT is in a curl argument"),
-        ("worker fetch keeps the source mode", JOIN_W, "(umask 077; sshpass", "(sshpass", "readable by others"),
+        ("worker fetch keeps the source mode", JOIN_W, "(umask 077; timeout 60 sshpass", "(timeout 60 sshpass",
+         "readable by others"),
         ("old join file not removed before the fetch", JOIN_CP, "rm -f /tmp/join-control-plane.sh\n  for", "for",
          "readable by others"),
         ("join file kept after the join", JOIN_W,

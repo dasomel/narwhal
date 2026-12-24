@@ -1,6 +1,6 @@
 import { cacheGet, cacheSet } from "./valkey"
 import { cacheKeys, cacheTtl } from "./cache-keys"
-import { getAlerts } from "./alertmanager"
+import { getAlertsOrThrow } from "./alertmanager"
 import { getArgoAppsResult, type ArgoDependency } from "./argocd"
 import { getClusterMetrics } from "./prometheus"
 import { getK8sApiServer } from "./config"
@@ -30,6 +30,7 @@ const COPY_WARNING = [
   "Something's bubbling up",
   "The depths are restless",
 ]
+const COPY_UNKNOWN = ["Status not fully checked"]
 const COPY_CRITICAL = [
   "Deep trouble",
   "Emergency surfaced",
@@ -51,6 +52,7 @@ function pickIndex(state: MascotState, variants: string[]): number {
 function pickCopyTitle(state: MascotState): string {
   if (state === "critical") return COPY_CRITICAL[pickIndex(state, COPY_CRITICAL)]
   if (state === "warning") return COPY_WARNING[pickIndex(state, COPY_WARNING)]
+  if (state === "unknown") return COPY_UNKNOWN[0]
   return COPY_HEALTHY[pickIndex(state, COPY_HEALTHY)]
 }
 
@@ -193,7 +195,8 @@ function nodeToIncident(node: NodePressureInfo): HeroIncident {
 // Node pressure fetch (direct K8s API — no external lib dep)
 // ---------------------------------------------------------------------------
 
-async function getNodePressureNodes(): Promise<NodePressureInfo[]> {
+/** null: the nodes could not be read (#1180). */
+async function getNodePressureNodes(): Promise<NodePressureInfo[] | null> {
   try {
     const res = await fetchWithPolicy(`${getK8sApiServer()}/api/v1/nodes`, {
       headers: {
@@ -201,7 +204,7 @@ async function getNodePressureNodes(): Promise<NodePressureInfo[]> {
         Accept: "application/json",
       },
     }, { ...K8S_POLICY, timeoutMs: 5000 })
-    if (!res.ok) return []
+    if (!res.ok) return null
 
     const data = await readJsonWithPolicy<{ items?: Array<{
       metadata: { name: string }
@@ -226,7 +229,7 @@ async function getNodePressureNodes(): Promise<NodePressureInfo[]> {
       )
     )
   } catch {
-    return []
+    return null
   }
 }
 
@@ -254,7 +257,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   // Fan out in parallel — cache failures handled inside each fetcher
   const [alertsResult, appsResult, metricsResult, pressureResult] =
     await Promise.allSettled([
-      getAlerts(),
+      getAlertsOrThrow(),
       getArgoAppsResult(),
       getClusterMetrics(),
       scope.all ? getNodePressureNodes() : Promise.resolve([]),
@@ -275,7 +278,13 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
     ),
   )
   const metrics = metricsResult.status === "fulfilled" ? metricsResult.value : null
-  const pressureNodes = scope.all && pressureResult.status === "fulfilled" ? pressureResult.value : []
+  const pressure = pressureResult.status === "fulfilled" ? pressureResult.value : null
+  const pressureNodes = scope.all ? (pressure ?? []) : []
+  const unavailable = [
+    ...(alertsResult.status === "rejected" ? ["alerts"] : []),
+    ...(scope.all && pressure === null ? ["nodes"] : []),
+    ...(argocdState.state === "ok" ? [] : ["argocd"]),
+  ]
 
   // Threshold logic
   const criticalAlerts = alerts.filter((a) => a.labels.severity === "critical")
@@ -300,8 +309,9 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
     mode = "radar"
     mascot = "warning"
   } else {
+    // A problem that was read wins; without one, an unread source means we do not know.
     mode = "summary"
-    mascot = "healthy"
+    mascot = unavailable.length > 0 ? "unknown" : "healthy"
   }
 
   // Build incidents
@@ -323,10 +333,11 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   const incidents = allIncidents.slice(0, 5)
 
   // Summary metrics
-  const nodeTotal = metrics?.nodes?.total ?? 0
-  const nodeReady = metrics?.nodes?.ready ?? 0
-  const podTotal = metrics?.pods?.total ?? 0
-  const podRunning = metrics?.pods?.running ?? 0
+  const round = (n: number | null | undefined) => (n == null ? null : Math.round(n))
+  const nodeTotal = round(metrics?.nodes?.total)
+  const nodeReady = round(metrics?.nodes?.ready)
+  const podTotal = round(metrics?.pods?.total)
+  const podRunning = round(metrics?.pods?.running)
   const cpu = metrics?.cpu ?? null
   const memory = metrics?.memory ?? null
 
@@ -345,8 +356,10 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   // Copy
   const title = pickCopyTitle(mascot)
   let subtitle: string
-  if (mode === "summary") {
-    subtitle = `${nodeTotal} nodes · ${podTotal} pods · 0 incidents`
+  if (mascot === "unknown") {
+    subtitle = "" // the unread sources are in `unavailable`; the page names them in its language
+  } else if (mode === "summary") {
+    subtitle = `${nodeTotal ?? "—"} nodes · ${podTotal ?? "—"} pods · 0 incidents`
   } else if (mascot === "critical") {
     const parts: string[] = []
     if (criticalAlerts.length) parts.push(`${criticalAlerts.length} critical alert${criticalAlerts.length > 1 ? "s" : ""}`)
@@ -364,8 +377,8 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
     mode,
     mascot,
     summary: {
-      nodes: { ready: Math.round(nodeReady), total: Math.round(nodeTotal) },
-      pods: { running: Math.round(podRunning), total: Math.round(podTotal) },
+      nodes: { ready: nodeReady, total: nodeTotal },
+      pods: { running: podRunning, total: podTotal },
       cpu,
       memory,
       syncedAgo: formatSyncedAgo(latestSyncTs),
@@ -375,6 +388,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
     copy: { title, subtitle },
     generatedAt: new Date().toISOString(),
     dependencies: { argocd: argocdState },
+    unavailable,
   }
 }
 
@@ -389,7 +403,9 @@ export async function getHeroResponse(scope: EffectiveScope): Promise<HeroRespon
   // Cost: during an outage each request waits for the ArgoCD timeout instead of being
   // absorbed by the cache (intended). Escape hatch: drop the guard to cache again.
   // Cache failure is non-fatal — cacheSet swallows errors internally
-  if (hero.dependencies?.argocd.state === "ok") await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
+  // Unread counts are not kept either (D-1180-NOCACHE-PARTIAL in prometheus.ts).
+  const counted = hero.summary?.nodes.total != null && hero.summary.pods.total != null
+  if (hero.unavailable?.length === 0 && counted) await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
 
   return hero
 }

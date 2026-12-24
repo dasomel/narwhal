@@ -6,6 +6,7 @@ export const VARIANT_COUNTS: Record<MascotState, number> = {
   healthy: 3,
   warning: 3,
   critical: 3,
+  unknown: 1,
   loading: 2,
 }
 

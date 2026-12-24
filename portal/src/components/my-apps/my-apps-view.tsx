@@ -68,6 +68,9 @@ export function MyAppsView() {
   }
 
   const hasMapping = data.scope.hasMapping
+  const argocdUnread = data.unavailable?.includes("argocd")
+  const alertsUnread = data.unavailable?.includes("alerts")
+  const unread = <DataState state="unavailable" onRetry={() => { void refetch() }} />
 
   return (
     <div className="space-y-6">
@@ -82,7 +85,7 @@ export function MyAppsView() {
 
       {/* Hero zone — pre-fetched data, no second /api/hero call */}
       {hasMapping ? (
-        <MyAppsHero hero={data.hero} />
+        <MyAppsHero hero={data.hero} unavailable={data.unavailable} />
       ) : (
         <MyAppsHeroEmpty />
       )}
@@ -106,17 +109,17 @@ export function MyAppsView() {
           {/* Your apps */}
           <section>
             <h2 className="text-[13px] font-semibold text-foreground mb-3">{t("myApps.sections.apps")}</h2>
-            <ArgoCDAppsTable apps={data.scopedApps} />
+            {argocdUnread ? unread : <ArgoCDAppsTable apps={data.scopedApps} />}
           </section>
 
           {/* Your alerts */}
           <section>
-            <ScopedAlertsList alerts={data.scopedAlerts} />
+            {alertsUnread ? unread : <ScopedAlertsList alerts={data.scopedAlerts} />}
           </section>
 
           {/* Recent deploys */}
           <section>
-            <ScopedDeploysList events={data.scopedEvents} />
+            {argocdUnread ? unread : <ScopedDeploysList events={data.scopedEvents} />}
           </section>
         </div>
       )}

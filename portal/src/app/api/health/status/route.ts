@@ -1,3 +1,4 @@
+import { getAppVersion } from "@/lib/app-version"
 import { NextResponse } from "next/server"
 import { validateRuntimeConfig } from "@/lib/config"
 import { getValkey } from "@/lib/valkey"
@@ -99,7 +100,7 @@ export async function GET() {
   return NextResponse.json({
     status: config.valid && !requiredDependencyDown ? "healthy" : "degraded",
     environment: config.environment,
-    version: process.env.npm_package_version ?? "0.1.0",
+    version: getAppVersion().version,
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
     config: {

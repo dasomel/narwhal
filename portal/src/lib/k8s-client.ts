@@ -131,11 +131,12 @@ async function emptyIfNotInstalled<T extends { items: unknown[] }>(
   }
 }
 
-function isNotFoundStatus(body: string | undefined): boolean {
+/** `resource`: also require the Status to be about that resource (e.g. "nodes"). */
+function isNotFoundStatus(body: string | undefined, resource?: string): boolean {
   if (!body) return false
   try {
-    const status = JSON.parse(body) as { kind?: unknown; reason?: unknown }
-    return status.kind === "Status" && status.reason === "NotFound"
+    const status = JSON.parse(body) as { kind?: unknown; reason?: unknown; details?: { kind?: unknown } }
+    return status.kind === "Status" && status.reason === "NotFound" && (!resource || status.details?.kind === resource)
   } catch {
     return false
   }
@@ -1343,8 +1344,8 @@ interface NodeListForReadiness {
   }>
 }
 
-/** Node Ready-condition counts, shared by /api/cluster and /api/status. */
-export async function getNodeReadiness(): Promise<NodeReadiness> {
+/** Node Ready-condition counts for /api/status. null: the nodes could not be read (#1180). */
+export async function getNodeReadiness(): Promise<NodeReadiness | null> {
   const cached = await cacheGet<NodeReadiness>(cacheKeys.k8sNodeReadiness())
   if (cached) return cached
   try {
@@ -1358,7 +1359,7 @@ export async function getNodeReadiness(): Promise<NodeReadiness> {
     return result
   } catch (err) {
     console.warn("[k8s] node readiness fetch failed:", (err as Error).message)
-    return { total: 0, ready: 0 }
+    return null
   }
 }
 
@@ -1376,7 +1377,7 @@ interface ControlPlanePodListRaw {
 }
 
 /** kube-system tier=control-plane pod health (apiserver/etcd/scheduler/controller-manager), shared by /api/cluster and /api/status. */
-export async function getControlPlaneHealth(): Promise<ControlPlanePodHealth[]> {
+export async function getControlPlaneHealth(): Promise<ControlPlanePodHealth[] | null> {
   const cached = await cacheGet<ControlPlanePodHealth[]>(cacheKeys.k8sControlPlaneHealth())
   if (cached) return cached
   try {
@@ -1397,7 +1398,7 @@ export async function getControlPlaneHealth(): Promise<ControlPlanePodHealth[]> 
     return pods
   } catch (err) {
     console.warn("[k8s] control-plane health fetch failed:", (err as Error).message)
-    return []
+    return null
   }
 }
 
@@ -1706,6 +1707,12 @@ function runtimesFromNodeStatus(status: {
   ]
 }
 
+/** Short, fixed wording for the browser: no URL, token or upstream message. */
+export function readFailureReason(err: unknown): string {
+  return err instanceof K8sHttpError ? `http_${err.status}` : "unreachable"
+}
+
+/** null: no such node. Any other read failure throws (#1180). */
 export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
   try {
     assertK8sNodeName(name)
@@ -1842,165 +1849,9 @@ export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
     return detail
   } catch (err) {
     console.warn(`[k8s] Node detail fetch failed for ${name}:`, (err as Error).message)
-    if (process.env.NODE_ENV === "development") {
-      return {
-        name,
-        internalIP: "192.168.0.100",
-        externalIP: "",
-        kubeletVersion: "v1.28.0 (mock)",
-        kubeProxyVersion: "v1.28.0 (mock)",
-        osImage: "Ubuntu 22.04 LTS",
-        operatingSystem: "linux",
-        kernelVersion: "5.15.0-100-generic",
-        architecture: "amd64",
-        containerRuntime: "containerd://1.6.24",
-        providerID: "mock://instance-0",
-        machineID: "mock-machine-id",
-        systemUUID: "mock-system-uuid",
-        createdAt: new Date().toISOString(),
-        conditions: [
-          { type: "Ready", status: "True", message: "kubelet is posting ready status", lastTransitionTime: new Date().toISOString() }
-        ],
-        labels: {
-          "kubernetes.io/hostname": name,
-          ...(name.includes("master") ? { "node-role.kubernetes.io/control-plane": "" } : { "node-role.kubernetes.io/worker": "" }),
-        },
-        taints: name.includes("master") ? [{ key: "node-role.kubernetes.io/control-plane", effect: "NoSchedule" }] : [],
-        capacity: { cpu: "8", memory: "16384Ki", pods: "110" },
-        allocatable: { cpu: "8", memory: "16384Ki", pods: "110" },
-        systemStatus: {
-          rebootRequired: true,
-          securityUpdates: 3,
-          standardUpdates: 12,
-          packageUpdates: [
-            { name: "openssl", currentVersion: "3.0.2-0ubuntu1.12", targetVersion: "3.0.2-0ubuntu1.15", cve: "CVE-2024-2511", reason: { ko: "SSL/TLS 세션 재사용 시 메모리 누수 취약점 해결", en: "Fix memory leak on SSL/TLS session reuse" }, link: "https://nvd.nist.gov/vuln/detail/CVE-2024-2511", severity: "High" },
-            { name: "linux-image-5.15.0-100-generic", currentVersion: "5.15.0-100.110", targetVersion: "5.15.0-101.111", cve: "CVE-2024-1086", reason: { ko: "Local Privilege Escalation (LPE) 취약점 및 커널 패닉 안정성 패치", en: "Local Privilege Escalation (LPE) vulnerability and kernel panic stability patch" }, link: "https://nvd.nist.gov/vuln/detail/CVE-2024-1086", severity: "Critical" },
-            { name: "libc-bin", currentVersion: "2.35-0ubuntu3.6", targetVersion: "2.35-0ubuntu3.8", cve: "CVE-2024-2961", reason: { ko: "iconv() out-of-bounds write — 원격 코드 실행 가능", en: "iconv() out-of-bounds write — remote code execution possible" }, link: "https://nvd.nist.gov/vuln/detail/CVE-2024-2961", severity: "Medium" },
-          ],
-          k8sBinaries: [
-            { name: "kubelet", version: "v1.28.0", installedAt: "2024-03-01", updateAvailable: "v1.28.8" },
-            { name: "containerd.io", version: "1.6.24", installedAt: "2024-03-01", updateAvailable: "1.7.13" },
-          ],
-          kernelParams: [
-            { param: "net.core.somaxconn",         currentValue: "4096",   recommendedValue: "65535",  group: "network",    description: { ko: "소켓 연결 대기열", en: "Socket connection backlog" },                      impact: { ko: "고부하 상황 접속 지연/거부 방지", en: "Prevent connection delay/rejection under high load" },     configHint: { location: "/etc/sysctl.d/99-k8s-tuning.conf", command: "sysctl -w net.core.somaxconn=65535",         autoApply: "node-ssh" } },
-            { param: "net.core.netdev_max_backlog", currentValue: "1000",   recommendedValue: "65535",  group: "network",    description: { ko: "NIC 패킷 수신 대기 큐", en: "NIC packet receive backlog queue" },            impact: { ko: "패킷 드롭 및 네트워크 병목 방지", en: "Prevent packet drops and network bottlenecks" },          configHint: { location: "/etc/sysctl.d/99-k8s-tuning.conf", command: "sysctl -w net.core.netdev_max_backlog=65535", autoApply: "node-ssh" } },
-            { param: "vm.swappiness",               currentValue: "60",     recommendedValue: "0",      group: "resource",   description: { ko: "메모리 스왑 사용 빈도", en: "Memory swap frequency" },                      impact: { ko: "스왑 I/O 병목에 의한 노드 포즈 방지", en: "Prevent node pause caused by swap I/O bottleneck" },    configHint: { location: "/etc/sysctl.d/99-k8s-tuning.conf", command: "sysctl -w vm.swappiness=0",                  autoApply: "node-ssh" } },
-            { param: "fs.file-max",                 currentValue: "100000", recommendedValue: "2097152", group: "filesystem", description: { ko: "시스템 전체 파일 핸들 한도", en: "System-wide file handle limit" },            impact: { ko: "Too many open files 에러 원천 차단", en: "Eliminate 'Too many open files' errors at root" },       configHint: { location: "/etc/sysctl.d/99-k8s-tuning.conf", command: "sysctl -w fs.file-max=2097152",               autoApply: "node-ssh" } },
-            { param: "net.ipv4.conf.all.rp_filter", currentValue: "0",      recommendedValue: "1",      group: "security",   description: { ko: "IP Spoofing 방지 필터", en: "IP spoofing prevention filter" },              impact: { ko: "네트워크 소스 위조 공격 원천 차단", en: "Block network source address spoofing attacks" },        configHint: { location: "/etc/sysctl.d/99-k8s-tuning.conf", command: "sysctl -w net.ipv4.conf.all.rp_filter=1",    autoApply: "node-ssh" } },
-          ],
-          kernelModules: [
-            { name: "br_netfilter", required: true, loaded: true,  purpose: "Bridge netfilter — iptables on bridge traffic (required for K8s)", configHint: { location: "/etc/modules-load.d/k8s.conf", command: "modprobe br_netfilter", autoApply: "node-ssh" } },
-            { name: "overlay",      required: true, loaded: true,  purpose: "OverlayFS — container layer storage (containerd)",                  configHint: { location: "/etc/modules-load.d/k8s.conf", command: "modprobe overlay",      autoApply: "node-ssh" } },
-            { name: "ip_vs",        required: true, loaded: true,  purpose: "IPVS — kube-proxy load balancing",                                 configHint: { location: "/etc/modules-load.d/k8s.conf", command: "modprobe ip_vs",        autoApply: "node-ssh" } },
-            { name: "ip_vs_rr",     required: true, loaded: false, purpose: "IPVS round-robin scheduler",                                       configHint: { location: "/etc/modules-load.d/k8s.conf", command: "modprobe ip_vs_rr",     autoApply: "node-ssh" } },
-            { name: "nf_conntrack", required: true, loaded: true,  purpose: "Connection tracking for iptables/Cilium",                          configHint: { location: "/etc/modules-load.d/k8s.conf", command: "modprobe nf_conntrack", autoApply: "node-ssh" } },
-          ],
-          resourceLimits: [
-            { name: "nofile",  scope: "soft", currentValue: "1024",  recommendedValue: "1048576",  description: { ko: "열린 파일 디스크립터 수 (soft)", en: "Open file descriptor count (soft)" }, configHint: { location: "/etc/security/limits.d/k8s.conf", autoApply: "node-ssh" } },
-            { name: "nofile",  scope: "hard", currentValue: "4096",  recommendedValue: "1048576",  description: { ko: "열린 파일 디스크립터 수 (hard)", en: "Open file descriptor count (hard)" }, configHint: { location: "/etc/security/limits.d/k8s.conf", autoApply: "node-ssh" } },
-            { name: "nproc",   scope: "soft", currentValue: "1024",  recommendedValue: "unlimited", description: { ko: "최대 프로세스 수 (soft)", en: "Max process count (soft)" },        configHint: { location: "/etc/security/limits.d/k8s.conf", autoApply: "node-ssh" } },
-            { name: "memlock", scope: "hard", currentValue: "65536", recommendedValue: "unlimited", description: { ko: "잠금 메모리 크기 (hard)", en: "Locked memory size (hard)" },        configHint: { location: "/etc/security/limits.d/k8s.conf", autoApply: "node-ssh" } },
-          ],
-          requiredPackages: [
-            { name: "socat",     installed: true,  purpose: { ko: "kubectl port-forward 등 TCP 포워딩", en: "TCP forwarding for kubectl port-forward etc." }, configHint: { location: "apt package (on node)", command: "apt-get install -y socat",     autoApply: "node-ssh" } },
-            { name: "conntrack", installed: true,  purpose: { ko: "kube-proxy conntrack 관리", en: "kube-proxy conntrack management" },          configHint: { location: "apt package (on node)", command: "apt-get install -y conntrack", autoApply: "node-ssh" } },
-            { name: "ipset",     installed: false, purpose: { ko: "IPVS 기반 서비스 관리", en: "IPVS-based service management" },              configHint: { location: "apt package (on node)", command: "apt-get install -y ipset",     autoApply: "node-ssh" } },
-            { name: "jq",        installed: true,  purpose: { ko: "JSON 파싱 유틸리티", en: "JSON parsing utility" },                 configHint: { location: "apt package (on node)", command: "apt-get install -y jq",        autoApply: "node-ssh" } },
-          ],
-          diskTuning: [
-            {
-              device: "/dev/sda",
-              ioScheduler: { current: "mq-deadline", recommended: "none" },
-              readAheadKb: { current: 128, recommended: 0 },
-              mountOptions: ["rw", "relatime"],
-              noatimeConfigured: false,
-              fsType: "ext4",
-              xfsPrjquota: false,
-              description: { ko: "SSD 최적화 I/O 스케줄러, read-ahead, noatime 마운트로 디스크 처리량 향상", en: "SSD-optimized I/O scheduler, read-ahead, and noatime mount for disk throughput" },
-              configHint: { location: "/etc/fstab + /sys/block/sda/queue/{scheduler,read_ahead_kb}", command: "bash /etc/kube-ready-box/05-disk-tuning.sh", autoApply: "node-ssh" },
-            },
-            {
-              device: "/dev/sdb",
-              ioScheduler: { current: "none", recommended: "none" },
-              readAheadKb: { current: 0, recommended: 0 },
-              mountOptions: ["rw", "noatime", "prjquota"],
-              noatimeConfigured: true,
-              fsType: "xfs",
-              xfsPrjquota: true,
-              description: { ko: "XFS prjquota 마운트 — NFS quota agent를 위한 프로젝트 쿼터 활성화", en: "XFS prjquota mount — project quota enabled for NFS quota agent" },
-              configHint: { location: "/etc/fstab + /sys/block/sdb/queue/{scheduler,read_ahead_kb}", command: "bash /etc/kube-ready-box/05-disk-tuning.sh", autoApply: "node-ssh" },
-            },
-          ],
-          lvmAutoExtend: {
-            serviceName: "lvm2-monitor.service",
-            enabled: true,
-            description: { ko: "LVM thin pool 자동 확장 (Docker/containerd overlay2)", en: "LVM thin pool auto-extension (Docker/containerd overlay2)" },
-            configHint: { location: "/etc/systemd/system/extend-lvm.service", command: "systemctl enable --now extend-lvm.service", autoApply: "node-ssh" },
-          },
-          nicTuning: [
-            {
-              interface: "eth0",
-              ringBufferRx: { current: 256, recommended: 4096 },
-              ringBufferTx: { current: 256, recommended: 4096 },
-              offloading: { tso: true, gso: true, gro: true },
-              coalescingUsec: { rx: 50, tx: 50 },
-              description: { ko: "NIC 버퍼·offloading·interrupt coalescing으로 네트워크 처리량 향상", en: "NIC buffer, offloading, and interrupt coalescing for network throughput" },
-              configHint: { location: "ethtool persistent config (networkd or /etc/network/if-up.d)", command: "ethtool -G eth0 rx 4096 tx 4096", autoApply: "node-ssh" },
-            },
-            {
-              interface: "eth1",
-              ringBufferRx: { current: 4096, recommended: 4096 },
-              ringBufferTx: { current: 4096, recommended: 4096 },
-              offloading: { tso: true, gso: true, gro: false },
-              coalescingUsec: { rx: 100, tx: 100 },
-              description: { ko: "NIC 버퍼·offloading·interrupt coalescing으로 네트워크 처리량 향상", en: "NIC buffer, offloading, and interrupt coalescing for network throughput" },
-              configHint: { location: "ethtool persistent config (networkd or /etc/network/if-up.d)", command: "ethtool -G eth1 rx 4096 tx 4096", autoApply: "node-ssh" },
-            },
-          ],
-          runtimeStatus: [
-            { name: "containerd", active: true, version: "1.6.24", description: { ko: "컨테이너 런타임 / kubelet 데몬 실행 상태", en: "Container runtime / kubelet daemon running status" }, configHint: { location: "systemctl unit (containerd.service)", command: "systemctl status containerd", autoApply: "node-ssh" } },
-            { name: "kubelet",    active: true, version: "v1.28.0", description: { ko: "컨테이너 런타임 / kubelet 데몬 실행 상태", en: "Container runtime / kubelet daemon running status" }, configHint: { location: "systemctl unit (kubelet.service)",    command: "systemctl status kubelet",    autoApply: "node-ssh" } },
-          ],
-          cgroup: { version: "v2", controllers: ["cpu", "memory", "io", "hugetlb", "pids"], description: { ko: "리소스 격리/제한을 위한 cgroup 버전 (v2 권장: unified hierarchy)", en: "cgroup version for resource isolation/limits (v2 recommended: unified hierarchy)" }, configHint: { location: "GRUB_CMDLINE_LINUX in /etc/default/grub (systemd.unified_cgroup_hierarchy=1)", command: "update-grub && reboot", autoApply: "manual" } },
-          swap: { enabled: false, configuredInFstab: false, totalMb: 0, description: { ko: "스왑 비활성화는 K8s kubelet 필수 조건 (Pod 메모리 예측성 보장)", en: "Swap disabled is a K8s kubelet requirement (Pod memory predictability)" }, configHint: { location: "/etc/fstab", command: "swapoff -a && sed -i '/swap/d' /etc/fstab", autoApply: "node-ssh" } },
-          k8sTuning: {
-            clusterVersion: { kubernetes: "v1.28.0", clusterAge: "47d", isPatchCurrent: false, description: { ko: "Kubernetes 릴리스 버전과 클러스터 운영 기간", en: "Kubernetes release version and cluster operational age" } },
-            kubeletConfig: [
-              { key: "maxPods",                       currentValue: "110",   recommendedValue: "250",   source: "KubeletConfiguration", description: { ko: "노드당 최대 파드 수", en: "Max Pods per node" },                              impact: { ko: "대규모 배포 시 파드 스케줄링 가능 수 제한", en: "Limits schedulable Pods in large-scale deployments" },          configHint: { location: "/var/lib/kubelet/config.yaml", command: "kubectl -n kube-system edit cm kubelet-config && systemctl restart kubelet", autoApply: "kubectl" } },
-              { key: "evictionHard.memory.available", currentValue: "100Mi", recommendedValue: "500Mi", source: "KubeletConfiguration", description: { ko: "메모리 부족 시 강제 퇴거 임계값", en: "Hard memory eviction threshold" },             impact: { ko: "OOM Kill 전 조기 퇴거로 노드 안정성 확보", en: "Early eviction before OOM Kill for node stability" },           configHint: { location: "/var/lib/kubelet/config.yaml", command: "kubectl -n kube-system edit cm kubelet-config && systemctl restart kubelet", autoApply: "kubectl" } },
-              { key: "kubeAPIQPS",                    currentValue: "5",     recommendedValue: "50",    source: "KubeletConfiguration", description: { ko: "kubelet → API서버 QPS 한도", en: "kubelet to API server QPS limit" },              impact: { ko: "대규모 클러스터에서 API 서버 플러딩 방지", en: "Prevent API server flooding in large clusters" },               configHint: { location: "/var/lib/kubelet/config.yaml", command: "kubectl -n kube-system edit cm kubelet-config && systemctl restart kubelet", autoApply: "kubectl" } },
-            ],
-            kubeProxyConfig: [
-              { key: "mode",                 currentValue: "iptables", recommendedValue: "ipvs",   source: "kube-proxy ConfigMap", description: { ko: "kube-proxy 동작 모드", en: "kube-proxy operating mode" },                                  impact: { ko: "IPVS는 대규모 서비스에서 iptables보다 O(1) 조회", en: "IPVS provides O(1) lookup vs iptables at scale" },       configHint: { location: "ConfigMap kube-proxy (namespace kube-system)", command: "kubectl -n kube-system edit cm kube-proxy", autoApply: "kubectl" } },
-              { key: "conntrack.maxPerCore", currentValue: "32768",    recommendedValue: "131072", source: "kube-proxy ConfigMap", description: { ko: "코어당 conntrack 테이블 최대 항목 수", en: "Max conntrack table entries per core" },             impact: { ko: "대규모 서비스 연결 시 conntrack 테이블 소진 방지", en: "Prevent conntrack table exhaustion under high service load" }, configHint: { location: "ConfigMap kube-proxy (namespace kube-system)", command: "kubectl -n kube-system edit cm kube-proxy", autoApply: "kubectl" } },
-            ],
-            containerdConfig: [
-              { key: "snapshotter",  currentValue: "overlayfs", recommendedValue: "overlayfs", source: "/etc/containerd/config.toml", description: { ko: "컨테이너 레이어 스냅샷 드라이버", en: "Container layer snapshot driver" },        impact: { ko: "overlayfs가 devicemapper 대비 성능 우수", en: "overlayfs outperforms devicemapper" },                              configHint: { location: "/etc/containerd/config.toml", command: "sudo systemctl restart containerd", autoApply: "node-ssh" } },
-              { key: "systemdCgroup", currentValue: "true",      recommendedValue: "true",      source: "/etc/containerd/config.toml", description: { ko: "systemd cgroup 드라이버 사용 여부", en: "Use systemd cgroup driver" },              impact: { ko: "kubelet과 cgroup 드라이버 불일치 시 노드 불안정", en: "Node instability if cgroup driver mismatches kubelet" },   configHint: { location: "/etc/containerd/config.toml", command: "sudo systemctl restart containerd", autoApply: "node-ssh" } },
-            ],
-            cniPlugin: {
-              name: "Cilium",
-              version: "1.15.3",
-              mode: "kube-proxy replacement",
-              kubeProxyReplacement: true,
-              hubbleEnabled: true,
-              encryptionMode: "wireguard",
-              ipamMode: "cluster-pool",
-              description: { ko: "eBPF 기반 CNI. kube-proxy 완전 대체, Hubble 네트워크 가시성, WireGuard 암호화 활성화", en: "eBPF CNI with full kube-proxy replacement, Hubble network visibility, and WireGuard encryption" },
-              configHint: { location: "ConfigMap cilium-config (kube-system)", command: "kubectl -n kube-system edit cm cilium-config && kubectl -n kube-system rollout restart ds/cilium", autoApply: "kubectl" },
-            },
-            controlPlaneFlags: name.includes("master") ? [
-              { component: "kube-apiserver",          flag: "--audit-log-maxsize",          currentValue: "100",          recommendedValue: "200",          description: { ko: "감사 로그 파일 최대 크기(MB)", en: "Audit log file max size (MB)" },                       impact: { ko: "로그 로테이션 주기 조정으로 디스크 사용 최적화", en: "Optimizes disk usage by tuning log rotation frequency" },    configHint: { location: "/etc/kubernetes/manifests/kube-apiserver.yaml",          command: "sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml",          autoApply: "node-ssh" } },
-              { component: "kube-apiserver",          flag: "--request-timeout",            currentValue: "1m0s",         recommendedValue: "3m0s",         description: { ko: "API 서버 요청 타임아웃", en: "API server request timeout" },                              impact: { ko: "대용량 리소스 조회 시 타임아웃 방지", en: "Prevents timeouts on large resource list requests" },             configHint: { location: "/etc/kubernetes/manifests/kube-apiserver.yaml",          command: "sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml",          autoApply: "node-ssh" } },
-              { component: "kube-controller-manager", flag: "--node-monitor-grace-period",  currentValue: "40s",          recommendedValue: "20s",          description: { ko: "노드 장애 감지 유예 기간", en: "Node failure detection grace period" },                    impact: { ko: "노드 장애 감지 및 파드 재스케줄링 속도 향상", en: "Faster node failure detection and pod rescheduling" },         configHint: { location: "/etc/kubernetes/manifests/kube-controller-manager.yaml", command: "sudo vi /etc/kubernetes/manifests/kube-controller-manager.yaml", autoApply: "node-ssh" } },
-              { component: "kube-scheduler",          flag: "--profile",                    currentValue: "default-scheduler", recommendedValue: "default-scheduler", description: { ko: "스케줄러 프로파일", en: "Scheduler profile" },                              impact: { ko: "커스텀 스케줄링 정책 적용 가능", en: "Enables custom scheduling policy configuration" },                  configHint: { location: "/etc/kubernetes/manifests/kube-scheduler.yaml",           command: "sudo vi /etc/kubernetes/manifests/kube-scheduler.yaml",           autoApply: "node-ssh" } },
-              { component: "etcd",                    flag: "--quota-backend-bytes",        currentValue: "2147483648",   recommendedValue: "8589934592",   description: { ko: "etcd 백엔드 저장소 최대 크기(8GiB)", en: "etcd backend storage quota (8GiB)" },              impact: { ko: "대규모 클러스터에서 etcd alarm 발생 방지", en: "Prevents etcd storage quota alarm in large clusters" },         configHint: { location: "/etc/kubernetes/manifests/etcd.yaml",                    command: "sudo vi /etc/kubernetes/manifests/etcd.yaml",                    autoApply: "node-ssh" } },
-            ] : [],
-          },
-        }
-      }
-    }
-    return null
+    // As D-NOT-INSTALLED: a bare or proxy 404 is not proof; only the API server's Status for a Node is.
+    if (err instanceof K8sHttpError && err.status === 404 && isNotFoundStatus(err.body, "nodes")) return null
+    throw err
   }
 }
 
@@ -2044,8 +1895,10 @@ export async function getPodsByNode(nodeName: string): Promise<PodInfo[] | null>
       const ready = p.status.containerStatuses?.filter((c) => c.ready).length ?? 0
       const total = p.spec.containers.length
       const readyCondition = p.status.conditions?.find((c) => c.type === "Ready")
-      const waitingReason = [...(p.status.initContainerStatuses ?? []), ...(p.status.containerStatuses ?? [])]
-        .find((c) => c.state?.waiting?.reason)?.state?.waiting?.reason
+      const waiting = [...(p.status.initContainerStatuses ?? []), ...(p.status.containerStatuses ?? [])]
+        .flatMap((c) => c.state?.waiting?.reason ?? [])
+      // ContainerCreating and PodInitializing are normal steps; any other reason says more.
+      const waitingReason = waiting.find((r) => r !== "ContainerCreating" && r !== "PodInitializing") ?? waiting[0]
       return {
         ...(waitingReason ? { waitingReason } : {}),
         ...(readyCondition ? { ready: readyCondition.status === "True" } : {}),
@@ -2061,13 +1914,7 @@ export async function getPodsByNode(nodeName: string): Promise<PodInfo[] | null>
       }
     })
   } catch (err) {
-    if (process.env.NODE_ENV === "development") {
-      return [
-        { name: "mock-pod-1", namespace: "default", status: "Running", nodeName, createdAt: new Date().toISOString(), containersReady: 1, containersTotal: 1, labels: { app: "frontend" } },
-        { name: "mock-pod-2", namespace: "kube-system", status: "Pending", nodeName, createdAt: new Date().toISOString(), containersReady: 0, containersTotal: 1, labels: { "k8s-app": "coredns" } },
-        { name: "mock-pod-3", namespace: "default", status: "Running", nodeName, createdAt: new Date().toISOString(), containersReady: 2, containersTotal: 2, labels: { app: "backend-api" } }
-      ]
-    }
+    console.warn(`[k8s] Pods of node ${nodeName} could not be read:`, (err as Error).message)
     return null
   }
 }

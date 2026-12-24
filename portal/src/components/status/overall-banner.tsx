@@ -24,12 +24,21 @@ const badgeKey: Record<PlatformStatus["overall"], TranslationKey> = {
 export function OverallBanner({ status }: { status: PlatformStatus }) {
   const t = useT()
 
-  const nonHealthy = status.components.filter((c) => c.status !== "healthy")
-  const names = nonHealthy.map((c) => c.name).join(", ")
-  const headline =
-    status.overall === "healthy"
-      ? t(headlineKey.healthy)
-      : t(headlineKey[status.overall], { count: nonHealthy.length, names })
+  // Components that could not be read are "unknown", never counted as degraded (#1180).
+  const problems = status.components.filter((c) => c.status === "degraded" || c.status === "down")
+  const unread = status.components.filter((c) => c.status === "unknown")
+  const counted = (list: typeof unread) => ({ count: list.length, names: list.map((c) => c.name).join(", ") })
+
+  function buildHeadline(): string {
+    if (status.overall === "healthy") return t(headlineKey.healthy)
+    if (status.overall !== "unknown" && problems.length > 0) return t(headlineKey[status.overall], counted(problems))
+    const parts: string[] = []
+    if (status.incidents.length > 0) parts.push(t("status.headline.incidents", { count: status.incidents.length }))
+    if (unread.length > 0) parts.push(t("status.headline.unknown", counted(unread)))
+    else if (status.nodes === null) parts.push(t("status.headline.incomplete"))
+    return parts.join(" · ")
+  }
+  const headline = buildHeadline()
 
   return (
     <Card className="p-6">
@@ -47,7 +56,7 @@ export function OverallBanner({ status }: { status: PlatformStatus }) {
         </Tooltip>
         <div className="flex items-center gap-4 text-sm text-muted-foreground shrink-0">
           <span>
-            {t("status.nodes.label", { ready: status.nodes.ready, total: status.nodes.total })}
+            {status.nodes ? t("status.nodes.label", { ready: status.nodes.ready, total: status.nodes.total }) : t("status.nodes.unavailable")}
           </span>
           <span className="hidden sm:inline">
             {t("status.generatedAt", { time: new Date(status.generatedAt).toLocaleTimeString() })}

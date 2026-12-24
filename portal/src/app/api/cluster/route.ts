@@ -18,7 +18,7 @@ export interface ClusterInfra {
     roles: string[]
     cpu: { used: number | null; total: number; percent: number | null }
     memory: { usedGi: number | null; totalGi: number; percent: number | null }
-    pods: { running: number; total: number }
+    pods: { running: number; total: number } | null
     kubeletVersion: string
     osImage: string
   }>
@@ -30,17 +30,20 @@ export interface ClusterInfra {
   }>
   namespaces: Array<{
     name: string
-    podCount: number
+    podCount: number | null
     status: "Active" | "Terminating"
   }>
   summary: {
-    totalNodes: number
-    readyNodes: number
-    totalPods: number
-    totalNamespaces: number
+    /** null: that list could not be read (#1180). */
+    totalNodes: number | null
+    readyNodes: number | null
+    totalPods: number | null
+    totalNamespaces: number | null
     /** portal#52: true when the pod or namespace list hit its page cap — totals below are then a partial view. */
     truncated: boolean
   }
+  /** #1180: lists that could not be read: "nodes", "control-plane", "pods", "namespaces". */
+  unavailable?: string[]
 }
 
 // Fallback used only when the DEFAULT_CLUSTER_ID cluster is registered but its
@@ -125,6 +128,8 @@ function redactClusterInfra(infra: ClusterInfra, scope: EffectiveScope): Cluster
     ...infra,
     nodes: [],
     controlPlane: [],
+    // They never see the control plane, so its read failure is not theirs to see either.
+    unavailable: infra.unavailable?.filter((source) => source !== "control-plane"),
     namespaces: infra.namespaces.filter((ns) => namespaceVisible(ns.name, scope)),
   }
 }
@@ -227,6 +232,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const podsRead = allPodsResult.status === "fulfilled"
     const allPods = allPodsResult.status === "fulfilled" ? allPodsResult.value.items : []
     const podCountByNode = new Map<string, { running: number; total: number }>()
     for (const pod of allPods) {
@@ -266,7 +272,7 @@ export async function GET(request: NextRequest) {
           totalGi: Math.round(totalMemGi * 100) / 100,
           percent: usedMemGi !== null && totalMemGi > 0 ? Math.round((usedMemGi / totalMemGi) * 100) : null,
         },
-        pods: podCountByNode.get(n.metadata.name) ?? { running: 0, total: 0 },
+        pods: podsRead ? (podCountByNode.get(n.metadata.name) ?? { running: 0, total: 0 }) : null,
         kubeletVersion: n.status.nodeInfo.kubeletVersion,
         osImage: n.status.nodeInfo.osImage,
       }
@@ -299,12 +305,17 @@ export async function GET(request: NextRequest) {
 
     const namespaces: ClusterInfra["namespaces"] = rawNamespaces.map((ns) => ({
       name: ns.metadata.name,
-      podCount: podCountByNs.get(ns.metadata.name) ?? 0,
+      podCount: podsRead ? (podCountByNs.get(ns.metadata.name) ?? 0) : null,
       status: (ns.status.phase === "Terminating" ? "Terminating" : "Active") as "Active" | "Terminating",
     }))
 
-    const readyNodes = nodes.filter((n) => n.status === "Ready").length
-    const totalPods = allPods.length
+    const nodesRead = nodesResult.status === "fulfilled"
+    const unavailable = ([
+      ["nodes", nodesResult],
+      ["control-plane", controlPlanePodResult],
+      ["pods", allPodsResult],
+      ["namespaces", namespacesResult],
+    ] as const).filter(([, r]) => r.status === "rejected").map(([name]) => name)
 
     const result: ClusterInfra = redactClusterInfra({
       freshness: { source: "live", observedAt: new Date().toISOString() },
@@ -312,17 +323,18 @@ export async function GET(request: NextRequest) {
       controlPlane,
       namespaces,
       summary: {
-        totalNodes: nodes.length,
-        readyNodes,
-        totalPods,
-        totalNamespaces: namespaces.length,
+        totalNodes: nodesRead ? nodes.length : null,
+        readyNodes: nodesRead ? nodes.filter((n) => n.status === "Ready").length : null,
+        totalPods: podsRead ? allPods.length : null,
+        totalNamespaces: namespacesResult.status === "fulfilled" ? namespaces.length : null,
         truncated:
           (allPodsResult.status === "fulfilled" && allPodsResult.value.truncated) ||
           (namespacesResult.status === "fulfilled" && namespacesResult.value.truncated),
       },
+      unavailable,
     }, scope)
 
-    await cacheSet(cacheKey, result, 30)
+    if (unavailable.length === 0) await cacheSet(cacheKey, result, 30)
     return withScopeHeader(NextResponse.json(result), scope)
   } catch (err) {
     if (err instanceof K8sClusterContextError) {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { requireRole, getActorId } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { runHostJob } from "@/lib/k8s-job-runner"
-import { getNodeDetail } from "@/lib/k8s-client"
+import { getNodeDetail, readFailureReason } from "@/lib/k8s-client"
 import { buildJobScript, parseVerification, type ApplyTarget } from "@/lib/tuning-commands"
 import { getApprovalLedger, recordOutcome, type ApprovalOutcome } from "@/lib/approval-ledger"
 import {
@@ -86,7 +86,12 @@ export async function POST(
     throw err
   }
 
-  const detail = await getNodeDetail(nodeName)
+  let detail
+  try {
+    detail = await getNodeDetail(nodeName)
+  } catch (err) {
+    return NextResponse.json({ error: "Node could not be read", reason: readFailureReason(err) }, { status: 503 })
+  }
   if (!detail) {
     return NextResponse.json({ error: "Node not found" }, { status: 404 })
   }

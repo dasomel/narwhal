@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppsResult, type ArgoDependency } from "@/lib/argocd"
 import { appRevisionLabel, revisionLabel } from "@/lib/argo-revision"
-import { getAlerts } from "@/lib/alertmanager"
+import { getAlertsOrThrow } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
@@ -29,7 +29,8 @@ interface RawAlert {
 
 function buildScopedHero(
   apps: ArgoCDApp[],
-  alerts: MyAppsAlert[]
+  alerts: MyAppsAlert[],
+  unavailable: string[] = [],
 ): { mode: HeroMode; mascot: MascotState; title: string; subtitle: string; incidents: HeroIncident[] } {
   const criticalAlerts = alerts.filter((a) => a.labels.severity === "critical")
   const warningAlerts = alerts.filter((a) => a.labels.severity !== "critical")
@@ -49,7 +50,7 @@ function buildScopedHero(
     mascot = "warning"
   } else {
     mode = "summary"
-    mascot = "healthy"
+    mascot = unavailable.length > 0 ? "unknown" : "healthy"
   }
 
   // Build incidents
@@ -97,6 +98,11 @@ function buildScopedHero(
     if (warningAlerts.length) parts.push(`${warningAlerts.length} warning${warningAlerts.length !== 1 ? "s" : ""}`)
     if (outOfSyncApps.length) parts.push(`${outOfSyncApps.length} of your app${outOfSyncApps.length !== 1 ? "s" : ""} ${outOfSyncApps.length === 1 ? "is" : "are"} drifting`)
     subtitle = parts.join(" · ")
+  }
+
+  if (mascot === "unknown") {
+    title = "Status not fully checked"
+    subtitle = "" // the unread sources are in `unavailable`
   }
 
   return { mode, mascot, title, subtitle, incidents: incidents.slice(0, 5) }
@@ -312,7 +318,7 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
     // Fan out in parallel
     const [rawAppsResult, rawAlertsResult] = await Promise.allSettled([
       getArgoAppsResult(),
-      getAlerts(),
+      getAlertsOrThrow(),
     ])
 
     const argoResult = rawAppsResult.status === "fulfilled" ? rawAppsResult.value : null
@@ -322,6 +328,10 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
       ? { state: argoResult.state, ...(argoResult.reason ? { reason: argoResult.reason } : {}) }
       : { state: "unavailable", reason: "upstream_error" }
     const rawAlerts = rawAlertsResult.status === "fulfilled" ? rawAlertsResult.value : []
+    const unavailable = [
+      ...(rawAlertsResult.status === "rejected" ? ["alerts"] : []),
+      ...(argocdState.state === "ok" ? [] : ["argocd"]),
+    ]
 
     // Filter apps to scope
     const scopedApps: ArgoCDApp[] = rawApps
@@ -356,7 +366,7 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
     const scopedEvents = buildScopedEvents(rawApps, scopedAlerts, scope)
 
     // Build scoped hero
-    const hero = buildScopedHero(scopedApps, scopedAlerts)
+    const hero = buildScopedHero(scopedApps, scopedAlerts, unavailable)
 
     const response: MyAppsResponse = {
       scope: responseScope,
@@ -366,10 +376,11 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
       hero,
       generatedAt: new Date().toISOString(),
       dependencies: { argocd: argocdState },
+      unavailable,
     }
 
     // Do not pin an outage for the cache TTL (the next request should retry ArgoCD).
-    if (argocdState.state === "ok") await cacheSet(cacheKey, response, cacheTtl("myApps"))
+    if (unavailable.length === 0) await cacheSet(cacheKey, response, cacheTtl("myApps"))
     return withScopeHeader(NextResponse.json(response), scope)
   } catch (err) {
     console.error("[api/my-apps]", err)

@@ -325,7 +325,7 @@ describe("Prometheus Telemetry Semantics & Projections (Issue #51)", () => {
         })
       )
 
-      const nodes = await getNodeMetrics()
+      const nodes = (await getNodeMetrics())!
       expect(nodes).toHaveLength(1)
       const n = nodes[0]
       expect(n.node).toBe("worker-1")
@@ -422,7 +422,7 @@ describe("Prometheus Telemetry Semantics & Projections (Issue #51)", () => {
         })
       )
 
-      const nodes = await getNodeMetrics()
+      const nodes = (await getNodeMetrics())!
       expect(nodes).toHaveLength(1)
       const n = nodes[0]
       expect(n.cpu.usagePercent).toBe(0)

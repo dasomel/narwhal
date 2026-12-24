@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { getAlerts } from "@/lib/alertmanager"
+import { getAlertsOrThrow } from "@/lib/alertmanager"
 import { auth } from "@/lib/auth"
 import { alertVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 
@@ -32,7 +32,13 @@ export async function GET(request: Request) {
       )
     }
 
-    const alerts = (await getAlerts()).filter((a) => alertVisible(a.labels, scope))
+    const all = await getAlertsOrThrow().catch((err) => {
+      console.warn("[api/alerts] Alertmanager could not be read:", (err as Error).message)
+      return null
+    })
+    // #1180: an empty list means "no alerts"; a failed read must not look like that.
+    if (!all) return NextResponse.json({ error: "Alerts could not be read", reason: "alertmanager_unavailable" }, { status: 503 })
+    const alerts = all.filter((a) => alertVisible(a.labels, scope))
 
     const filtered = severityFilter
       ? alerts.filter((a) => a.labels.severity === severityFilter)

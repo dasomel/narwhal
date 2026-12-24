@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 
 import { requireRole, getActorId } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getNodeDetail } from "@/lib/k8s-client"
+import { getNodeDetail, readFailureReason } from "@/lib/k8s-client"
 import { issueTuningApproval, validateTuningItems } from "@/lib/tuning-approval"
 import { assertK8sNodeName, ValidationError, toValidationErrorBody } from "@/lib/validation"
 
@@ -29,7 +29,12 @@ export async function POST(
     throw err
   }
 
-  const detail = await getNodeDetail(nodeName)
+  let detail
+  try {
+    detail = await getNodeDetail(nodeName)
+  } catch (err) {
+    return NextResponse.json({ error: "Node could not be read", reason: readFailureReason(err) }, { status: 503 })
+  }
   if (!detail) return NextResponse.json({ error: "Node not found" }, { status: 404 })
   const isControlPlane =
     (detail.taints ?? []).some((t) => t.key === CONTROL_PLANE_TAINT || t.key === MASTER_TAINT) ||

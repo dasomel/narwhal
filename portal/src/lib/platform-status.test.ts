@@ -145,3 +145,24 @@ describe("getPlatformStatus single-flight (#53: no provider stampede during an o
     expect(getArgoAppsOrThrow).toHaveBeenCalledTimes(2)
   })
 })
+
+describe("getPlatformStatus when the cluster cannot be read (#1180)", () => {
+  beforeEach(() => {
+    vi.mocked(cacheGet).mockReset().mockResolvedValue(null)
+    vi.mocked(cacheSet).mockReset().mockResolvedValue(undefined as never)
+    vi.mocked(getArgoAppsOrThrow).mockReset().mockResolvedValue([healthyArgoApp] as never)
+    vi.mocked(getAlertsOrThrow).mockReset().mockResolvedValue([])
+    vi.mocked(getNodeReadiness).mockResolvedValue(null)
+    vi.mocked(getControlPlaneHealth).mockResolvedValue(null)
+  })
+
+  it("reports no node count, names what is missing and keeps the rest", async () => {
+    const status = await getPlatformStatus()
+    expect(status.nodes).toBeNull()
+    expect(status.overall).not.toBe("healthy")
+    expect(status.summary).toBe("Status incomplete: nodes, control-plane unreachable")
+    expect(status.components.find((c) => c.id === "apiserver")).toMatchObject({ status: "unknown", detail: "provider unreachable" })
+    expect(status.components.find((c) => c.id === "keycloak")?.status).toBe("healthy")
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+})

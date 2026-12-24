@@ -92,7 +92,8 @@ export interface NodeResourceMetric {
 
 export interface NodeMetric {
   node: string
-  role: string
+  /** null: the role query failed (#1180). */
+  role: string | null
   cpu: NodeResourceMetric
   memory: NodeResourceMetric
   disk: NodeResourceMetric
@@ -516,6 +517,10 @@ export async function queryRange(
   options?: { clusterId?: string }
 ): Promise<RangeDataPoint[]> {
   const res = await queryRangeExplicit(promql, durationMinutes, stepSeconds, options)
+  // #1180: as queryVector does; an empty series means "no data", not "could not be read".
+  if (res.status === "unavailable") {
+    throw new Error(`Prometheus query failed: ${res.error ?? "unavailable"}`)
+  }
   return res.data
 }
 
@@ -535,7 +540,7 @@ export async function getNodePodCountExplicit(
     }
   }
 
-  const res = await queryScalarExplicit(`count(kube_pod_info{node="${nodeName}"}) or vector(0)`, { clusterId })
+  const res = await queryScalarExplicit(`count(kube_pod_info{node="${nodeName}"}) or 0 * count(kube_node_info{node="${nodeName}"})`, { clusterId })
   if (res.status === "ok" || res.status === "stale") {
     return {
       ...res,
@@ -554,7 +559,7 @@ export async function getNodePodCount(nodeName: string, clusterId: string = DEFA
  * Get node metrics with deterministic canonical matching and explicit telemetry status.
  * Missing or failed queries preserve null rather than collapsing into 0.
  */
-export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Promise<NodeMetric[]> {
+export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Promise<NodeMetric[] | null> {
   const cacheKey = cacheKeys.promNodeMetrics(clusterId)
   const cached = await cacheGet<NodeMetric[]>(cacheKey)
   if (cached !== null) return cached
@@ -573,8 +578,10 @@ export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Pr
     ),
   ])
 
-  if (nodeInfo.status === "unavailable") {
-    return []
+  // #1180: null is "not read"; it is not cached and is not the same as no nodes. A cluster
+  // has at least one node, so a Prometheus that knows none has not told us about them.
+  if (nodeInfo.status === "unavailable" || nodeInfo.results.length === 0) {
+    return null
   }
 
   const nodes = nodeInfo.results
@@ -589,7 +596,8 @@ export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Pr
       .map((r) => r.metric.role)
       .filter(Boolean)
     const isControlPlane = roles.some((r) => r === "control-plane" || r === "master")
-    const role = isControlPlane ? "control-plane" : (roles[0] ?? "worker")
+    // A node without a role label is a worker; a failed role query says nothing.
+    const role = nodeRoles.status === "unavailable" ? null : isControlPlane ? "control-plane" : (roles[0] ?? "worker")
 
     // Match each resource metric canonically
     const coresMatch = matchSeriesForNode(cpuCores.results, nodeName, nodeIp)
@@ -642,7 +650,10 @@ export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Pr
     }
   })
 
-  await cacheSet(cacheKey, metrics, cacheTtl("promNodeMetrics"))
+  // D-1180-NOCACHE-PARTIAL: an answer with a failed query is not kept. Cost: every poll repeats
+  // the failed queries while Prometheus struggles (answered ones stay in the per-query cache).
+  const reads = [nodeRoles, cpuCores, cpuUsage, memTotal, memUsage, diskTotal, diskUsage]
+  if (reads.every((r) => r.status !== "unavailable")) await cacheSet(cacheKey, metrics, cacheTtl("promNodeMetrics"))
   return metrics
 }
 
@@ -845,6 +856,8 @@ export async function getClusterMetrics(
     },
   }
 
-  await cacheSet(cacheKey, projection, cacheTtl("promCluster"))
+  // D-1180-NOCACHE-PARTIAL: as for node metrics. Cost: also repeats the Kubernetes fallback.
+  const complete = cpuUsage.status !== "unavailable" && memUsage.status !== "unavailable" && nodeTotal !== null && podTotal !== null
+  if (complete) await cacheSet(cacheKey, projection, cacheTtl("promCluster"))
   return projection
 }

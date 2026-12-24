@@ -611,8 +611,8 @@ etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 �
 막 돌아온 직후에는 `member remove`가 `Forbidden`이나 `unhealthy cluster`로 거부될 수 있다. 1분쯤 뒤 다시
 실행한다(시험에서는 34초 뒤 성공했다).
 되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)의
-시나리오 2(1개 멤버로 강제 복구) 또는 시나리오 3(snapshot 복구)을 따른다. 그 절의 `master-1`은 여기서는
-`narwhal-master-1`이다.
+데이터가 남은 노드가 있으면 시나리오 2(쿼럼 손실, 데이터는 남아 있음), 없으면 시나리오 3(snapshot에서 복원)을
+따른다.
 
 > **주의: 멤버 ID를 잘못 지우면 etcd 정족수가 깨져 클러스터 전체가 멈춘다.** `member remove` 전에 그 줄의
 > peer 주소가 실패한 노드의 IP(master-2는 `192.168.56.11`, master-3은 `192.168.56.12`)인지 확인한다.

@@ -912,8 +912,8 @@ TARGET=
 아무 출력도 없으면 조건 하나가 거짓이다. 어느 것인지 확인하기 전에는 `kubeadm reset`을 직접 실행하지 않는다.
 
 join 파일은 [`operations.md` 6절](./operations.md#6-worker-노드-추가)의 **"join 파일 다시 만들기"** 블록으로 master-1에서
-만든다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
-출력하지 않는지 본다. join 파일 블록이 오류 없이 끝난 **뒤에** 따로 실행한다.
+만든다. 그 블록의 마지막 줄 `vagrant provision master-2`는 **붙여 넣지 않는다.** 아래 [join]에서 따로 실행한다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
+출력하지 않는지 본다. join 파일 블록이 오류 없이 끝난 **뒤에** 붙이는 노드 이름으로 실행한다.
 
 ```bash
 : "[join] 호스트에서"
@@ -2396,9 +2396,10 @@ bash "$R" --version
 - `configure`는 노드의 `/home/vagrant/scripts/cluster/`에 있는 `11-3`, `13-2`를 실행합니다(`config-local`과
   `lib.sh`를 읽고 `/home/vagrant/.narwhal`에 씁니다).
 - **시험한 범위:** 단일 노드 kind 클러스터에서 실제 OpenBao와 NFS CSI로 실행했습니다. Keycloak과 Argo CD는 대역이었고 SSO
-  토큰 대신 `cluster-admin` 토큰을 썼습니다. Kakao, 실제 SSH 끊김, SSO 로그인, 여러 노드는 시험하지 않았습니다. 시험 뒤에
-  바꾼 동작(남은 `x.snap` 처리, `save`의 다음 단계 안내, 공간 확인, `old-key` 뒤의 `undo` 안내, 빈 root 토큰)은 stub으로만
-  확인했습니다.
+  토큰 대신 `cluster-admin` 토큰을 썼습니다. 첫 시험 뒤에 바꾼 동작(남은 `x.snap` 처리, `save`의 다음 단계 안내, 공간 확인,
+  `old-key` 뒤의 `undo` 안내, 빈 root 토큰)은 두 번째 시험(2026-12-24, `9d628c10`, 실제 OpenBao 2.7.3과 NFS)에서 통과했습니다.
+  Kakao, 실제 SSH 끊김, SSO 로그인, 여러 노드는 시험하지 않았고, symlink, 중간에 끊긴 입력, mount가 안 된 경로도 시험하지
+  않았습니다.
 
 #### 명령
 

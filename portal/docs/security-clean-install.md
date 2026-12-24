@@ -245,14 +245,15 @@ OPENBAO_TOKEN=<vault token 또는 AppRole secret_id>
 OpenBao 초기화 + 토큰 발급(로컬 개발용):
 ```bash
 vault operator init -key-shares=5 -key-threshold=3   # 최초 1회만
-vault operator unseal <key1>; vault operator unseal <key2>; vault operator unseal <key3>
+# 키를 명령행에 쓰지 않는다: 인자 없이 실행하면 터미널에서 묻는다
+vault operator unseal; vault operator unseal; vault operator unseal
 # AppRole 권장
 vault auth enable approle
 vault write auth/approle/role/idp-portal token_policies="idp-portal" \
   token_ttl=1h token_max_ttl=4h
 ROLE_ID=$(vault read -field=role_id auth/approle/role/idp-portal/role-id)
 SECRET_ID=$(vault write -f -field=secret_id auth/approle/role/idp-portal/secret-id)
-TOKEN=$(vault write -field=token auth/approle/login role_id=$ROLE_ID secret_id=$SECRET_ID)
+TOKEN=$(printf '%s' "$SECRET_ID" | vault write -field=token auth/approle/login role_id="$ROLE_ID" secret_id=-)
 echo $TOKEN  # → OPENBAO_TOKEN
 ```
 
@@ -261,7 +262,7 @@ echo $TOKEN  # → OPENBAO_TOKEN
 **검증:**
 ```bash
 # 정적 토큰(OPENBAO_TOKEN) 사용 시
-curl -sk -H "X-Vault-Token: $OPENBAO_TOKEN" "$OPENBAO_ADDR/v1/sys/health" | jq .
+printf 'header = "X-Vault-Token: %s"\n' "$OPENBAO_TOKEN" | curl -sk -K - "$OPENBAO_ADDR/v1/sys/health" | jq .
 
 # Kubernetes auth 사용 시 (파드 안에서)
 JWT=$(cat /var/run/secrets/openbao/token)

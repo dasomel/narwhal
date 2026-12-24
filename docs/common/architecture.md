@@ -610,8 +610,18 @@ TOKEN=$(kubectl oidc-login get-token \
   --oidc-issuer-url=https://keycloak.local.narwhal.internal/realms/narwhal \
   --oidc-client-id=kubernetes | jq -r '.status.token')
 
-# kubectl 사용
-kubectl --token=$TOKEN get nodes
+# kubectl 사용: 토큰은 명령행(`ps`)에 두지 않고 임시 kubeconfig(mktemp, 600)에 쓴다
+CFG=$(mktemp)
+cat > "$CFG" <<EOF
+apiVersion: v1
+kind: Config
+clusters: [{name: narwhal, cluster: {server: "https://192.168.56.100:6443", insecure-skip-tls-verify: true}}]
+users: [{name: me, user: {token: "${TOKEN}"}}]
+contexts: [{name: me, context: {cluster: narwhal, user: me}}]
+current-context: me
+EOF
+kubectl --kubeconfig="$CFG" get nodes
+rm -f "$CFG"
 ```
 
 ---

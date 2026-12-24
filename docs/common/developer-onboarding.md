@@ -125,12 +125,18 @@ TOKEN=$(kubectl oidc-login get-token \
   --oidc-issuer-url=https://keycloak.local.narwhal.internal/realms/narwhal \
   --oidc-client-id=kubernetes | jq -r '.status.token')
 
-# X.509 인증을 우회하려면 KUBECONFIG=/dev/null 필수
-KUBECONFIG=/dev/null kubectl \
-  --server=https://192.168.56.100:6443 \
-  --insecure-skip-tls-verify \
-  --token="${TOKEN}" \
-  get pods -n dev
+# 토큰은 명령행(`ps`)에 두지 않고 임시 kubeconfig(mktemp, 600)에 쓴다. 이 파일만 읽으므로 X.509 인증을 우회한다.
+CFG=$(mktemp)
+cat > "$CFG" <<EOF
+apiVersion: v1
+kind: Config
+clusters: [{name: narwhal, cluster: {server: "https://192.168.56.100:6443", insecure-skip-tls-verify: true}}]
+users: [{name: me, user: {token: "${TOKEN}"}}]
+contexts: [{name: me, context: {cluster: narwhal, user: me}}]
+current-context: me
+EOF
+kubectl --kubeconfig="$CFG" get pods -n dev
+rm -f "$CFG"
 ```
 
 ### 컨텍스트 목록

@@ -28,6 +28,7 @@ function Unread({ sources }: { sources?: string[] }) {
   const t = useT()
   if (!sources?.length) return null
   const labels: Record<string, string> = {
+    namespaces: t("hero.unavailable.namespaces"),
     alerts: t("hero.unavailable.alerts"),
     nodes: t("hero.unavailable.nodes"),
     argocd: t("hero.unavailable.argocd"),

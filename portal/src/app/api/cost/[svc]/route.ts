@@ -10,7 +10,7 @@ import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { getArgoAppResult } from "@/lib/argocd"
 import { CostPricingConfigurationError, getCostByService, getCostPricing } from "@/lib/cost"
-import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
+import { appVisible, getEffectiveScope, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 import { ValidationError, toValidationErrorBody, K8S_NAME_RE, K8S_NAMESPACE_RE } from "@/lib/validation"
 
 export const dynamic = "force-dynamic"
@@ -37,6 +37,7 @@ export async function GET(
     // pinned to it — a duplicate service label in another team's namespace can't
     // leak through.
     const effScope = await getEffectiveScope(gate.session)
+    if (isScopeUnread(effScope)) return unreadScopeResponse()
     const argo = await getArgoAppResult(svc)
     // D-377-APP-RESULT: an unreachable ArgoCD is 503, not "Service not found".
     if (argo.state === "unavailable") {

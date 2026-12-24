@@ -5,7 +5,7 @@ import { appRevisionLabel, revisionLabel } from "@/lib/argo-revision"
 import { getAlertsOrThrow } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
-import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
+import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader, type EffectiveScope, isScopeUnread } from "@/lib/scope"
 import type { ArgoCDApp, HeroIncident, HeroAction, HeroMode, MascotState } from "@/types/api"
 import type { TimelineEvent } from "@/app/api/events/route"
 import type { MyAppsResponse, MyAppsAlert } from "@/types/my-apps"
@@ -260,7 +260,7 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
     teams: sessionTeams,
     user: session.user,
     error: session.error,
-  })
+  }, undefined, { allowUnread: true })
   if ("denied" in scoped) return scoped.denied
   const { scope } = scoped
   const cacheKey = cacheKeys.myApps(userSub, scope.fingerprint)
@@ -329,6 +329,7 @@ export async function GET(): Promise<NextResponse<MyAppsResponse | { error: stri
       : { state: "unavailable", reason: "upstream_error" }
     const rawAlerts = rawAlertsResult.status === "fulfilled" ? rawAlertsResult.value : []
     const unavailable = [
+      ...(isScopeUnread(scope) ? ["namespaces"] : []),
       ...(rawAlertsResult.status === "rejected" ? ["alerts"] : []),
       ...(argocdState.state === "ok" ? [] : ["argocd"]),
     ]

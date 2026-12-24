@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { useT, useLocale } from "@/lib/i18n-client"
 import { apiFetch } from "@/lib/scope-guard"
+import { readScorecard, type ScorecardReadError } from "@/components/governance/scorecard-fetch"
 import { DataState } from "@/components/ui/data-state"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -42,7 +43,7 @@ function RulesModal() {
   const t = useT()
   const { data, isLoading, isError, refetch } = useQuery<ScorecardRulesResponse>({
     queryKey: ["scorecard-rules"],
-    queryFn: ({ signal }) => apiFetch("/api/scorecards/rules", { signal }).then((r) => r.json()),
+    queryFn: ({ signal }) => apiFetch("/api/scorecards/rules", { signal }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() }),
     staleTime: 5 * 60 * 1000,
   })
 
@@ -90,9 +91,9 @@ interface ServiceQualityTabProps {
 export function ServiceQualityTab({ serviceName }: ServiceQualityTabProps) {
   const t = useT()
   const locale = useLocale()
-  const { data, isLoading, refetch } = useQuery<ScorecardDetailResponse>({
+  const { data, isLoading, isError, error, refetch } = useQuery<ScorecardDetailResponse>({
     queryKey: ["scorecard-detail", serviceName],
-    queryFn: ({ signal }) => apiFetch(`/api/scorecards/${encodeURIComponent(serviceName)}`, { signal }).then((r) => r.json()),
+    queryFn: ({ signal }) => apiFetch(`/api/scorecards/${encodeURIComponent(serviceName)}`, { signal }).then((r) => readScorecard<ScorecardDetailResponse>(r)),
     staleTime: 5 * 60 * 1000,
   })
 
@@ -100,11 +101,10 @@ export function ServiceQualityTab({ serviceName }: ServiceQualityTabProps) {
     return <DataState state="loading" onRetry={() => { void refetch() }} />
   }
 
-  if (data && "error" in data) {
-    const errData = data as { error?: string; message?: string } | undefined
-    const isConfigMapMissing = errData?.message?.includes("ConfigMap")
+  if (isError && !data) {
+    const rulesMissing = (error as ScorecardReadError | null)?.rulesMissing
     return (
-      <DataState state="unavailable" onRetry={() => { void refetch() }} reason={isConfigMapMissing ? t("scorecard.rulesMissing") : (errData?.message ?? t("scorecard.loadError"))} />
+      <DataState state="unavailable" onRetry={() => { void refetch() }} reason={rulesMissing ? t("scorecard.rulesMissing") : undefined} />
     )
   }
 
@@ -116,6 +116,7 @@ export function ServiceQualityTab({ serviceName }: ServiceQualityTabProps) {
 
   return (
     <div className="space-y-4">
+      {isError && <DataState state="stale" onRetry={() => { void refetch() }} />}
       {hasUnavailableRules && <DataState state="partial" reason={t("scorecard.loadError")} />}
       {/* Score header card */}
       <Card>

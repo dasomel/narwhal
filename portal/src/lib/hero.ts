@@ -7,7 +7,7 @@ import { getK8sApiServer } from "./config"
 import { getK8sBearerToken } from "./k8s-token"
 import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import { K8S_POLICY } from "./k8s-client"
-import { alertVisible, appVisible, type EffectiveScope } from "./scope"
+import { alertVisible, appVisible, type EffectiveScope, isScopeUnread } from "./scope"
 import type {
   HeroResponse,
   HeroIncident,
@@ -281,6 +281,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   const pressure = pressureResult.status === "fulfilled" ? pressureResult.value : null
   const pressureNodes = scope.all ? (pressure ?? []) : []
   const unavailable = [
+    ...(isScopeUnread(scope) ? ["namespaces"] : []),
     ...(alertsResult.status === "rejected" ? ["alerts"] : []),
     ...(scope.all && pressure === null ? ["nodes"] : []),
     ...(argocdState.state === "ok" ? [] : ["argocd"]),
@@ -404,7 +405,8 @@ export async function getHeroResponse(scope: EffectiveScope): Promise<HeroRespon
   // absorbed by the cache (intended). Escape hatch: drop the guard to cache again.
   // Cache failure is non-fatal — cacheSet swallows errors internally
   // Unread counts are not kept either (D-1180-NOCACHE-PARTIAL in prometheus.ts).
-  const counted = hero.summary?.nodes.total != null && hero.summary.pods.total != null
+  const s = hero.summary
+  const counted = s != null && [s.nodes.total, s.nodes.ready, s.pods.total, s.pods.running].every((count) => count != null)
   if (hero.unavailable?.length === 0 && counted) await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
 
   return hero

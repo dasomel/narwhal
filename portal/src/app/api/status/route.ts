@@ -10,7 +10,7 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   try {
-    const scoped = await requireEffectiveScope(session)
+    const scoped = await requireEffectiveScope(session, undefined, { allowUnread: true })
     if ("denied" in scoped) return scoped.denied
     const status = await getPlatformStatus(scoped.scope)
     return withScopeHeader(NextResponse.json(status), scoped.scope)

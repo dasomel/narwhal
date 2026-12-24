@@ -10,7 +10,7 @@ import {
 } from "@/lib/domain/restore"
 import { getNamespacesForScope } from "@/lib/k8s-client"
 import { TEAM_LABEL } from "@/lib/role-filter"
-import { getEffectiveScope, namespaceVisible } from "@/lib/scope"
+import { getEffectiveScope, namespaceVisible, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
 
 const NAMESPACE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -42,6 +42,7 @@ export async function POST(req: Request) {
   let namespaces
   try {
     const scope = await getEffectiveScope(gate.session, DEFAULT_CLUSTER_ID)
+    if (isScopeUnread(scope)) return unreadScopeResponse()
     if (!namespaceVisible(body.source_namespace, scope) || !namespaceVisible(body.target_namespace, scope)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }

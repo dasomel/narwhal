@@ -14,7 +14,7 @@ import {
 import { beginOperation, completeOperation, failOperation } from "@/lib/operation-context"
 import { claimIdempotencyKey, fulfillIdempotencyKey, getIdempotencyStore } from "@/lib/idempotency"
 import { checkSilenceScope, type SilenceMatcher } from "@/lib/alert-silence-scope"
-import { getEffectiveScope } from "@/lib/scope"
+import { getEffectiveScope, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 import { invalidateFor } from "@/lib/cache-invalidation"
 
 export const dynamic = "force-dynamic"
@@ -114,6 +114,7 @@ export async function POST(req: Request) {
     console.error("[api/alerts/silence] scope lookup failed", err instanceof Error ? err.name : "unknown")
     return NextResponse.json({ error: "Silence tenant scope unavailable; denied (fail closed)" }, { status: 503 })
   }
+  if (isScopeUnread(scope)) return unreadScopeResponse()
   const scopeVerdict = checkSilenceScope(matchers, session.user.role, scope)
   if (!scopeVerdict.ok) {
     const errorKind = scopeVerdict.status === 403 ? "Forbidden" : "ValidationError"
@@ -214,6 +215,7 @@ export async function DELETE(req: Request) {
         console.error("[api/alerts/silence] scope lookup failed", err instanceof Error ? err.name : "unknown")
         return NextResponse.json({ error: "Silence tenant scope unavailable; denied (fail closed)" }, { status: 503 })
       }
+      if (isScopeUnread(scope)) return unreadScopeResponse()
       const scopeVerdict = checkSilenceScope(
         existing.matchers.map((m) => ({ name: m.name, value: m.value, isRegex: m.isRegex === true, isEqual: m.isEqual })),
         session.user.role,

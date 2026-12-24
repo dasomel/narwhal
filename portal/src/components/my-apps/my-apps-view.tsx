@@ -68,8 +68,9 @@ export function MyAppsView() {
   }
 
   const hasMapping = data.scope.hasMapping
-  const argocdUnread = data.unavailable?.includes("argocd")
-  const alertsUnread = data.unavailable?.includes("alerts")
+  const namespacesUnread = data.unavailable?.includes("namespaces")
+  const argocdUnread = namespacesUnread || data.unavailable?.includes("argocd")
+  const alertsUnread = namespacesUnread || data.unavailable?.includes("alerts")
   const unread = <DataState state="unavailable" onRetry={() => { void refetch() }} />
 
   return (

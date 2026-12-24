@@ -11,7 +11,7 @@ import {
   getSilence,
   getSilenceOrThrow,
   deleteSilence,
-  getAlerts,
+  getAlertsOrThrow,
   AlertmanagerSilenceOutcomeUnknownError,
 } from "./alertmanager"
 
@@ -166,32 +166,28 @@ describe("alertmanager client (portal#48 shared client migration)", () => {
     })
   })
 
-  describe("getAlerts", () => {
+  describe("getAlertsOrThrow", () => {
     it("returns and caches alerts on success", async () => {
       const alerts = [
         { labels: { alertname: "Foo" }, annotations: {}, status: { state: "active" }, startsAt: "2026-01-01T00:00:00Z" },
       ]
       mockFetch.mockResolvedValueOnce(jsonResponse(alerts))
 
-      const res = await getAlerts()
+      const res = await getAlertsOrThrow()
       expect(res).toEqual(alerts)
       expect(cacheSet).toHaveBeenCalled()
     })
 
-    it("returns [] (non-throwing) on a connection failure", async () => {
-      mockFetch.mockRejectedValueOnce(new Error("Connection refused"))
-      const res = await getAlerts()
-      expect(res).toEqual([])
+    // #1180: the swallowing getAlerts() is gone; a failed read is always an error.
+    it.each([
+      ["a connection failure", () => mockFetch.mockRejectedValueOnce(new Error("Connection refused"))],
+      ["a persistent HTTP 500", () => mockFetch.mockImplementation(async () => new Response(null, { status: 500 }))],
+    ])("throws on %s", async (_label, fail) => {
+      fail()
+      await expect(getAlertsOrThrow()).rejects.toThrow()
     })
 
-    // #53: getAlertsOrThrow refactor must not change getAlerts' swallow contract.
-    it("returns [] (non-throwing) on a persistent HTTP 500", async () => {
-      mockFetch.mockImplementation(async () => new Response(null, { status: 500 }))
-      const res = await getAlerts()
-      expect(res).toEqual([])
-    })
-
-    // portal#48: getAlerts kept its pre-existing 5s AbortController timeout,
+    // portal#48: the read kept its pre-existing 5s AbortController timeout,
     // now expressed as fetchWithPolicy's timeoutMs:5000.
     it("aborts once its 5s timeout elapses", async () => {
       vi.useFakeTimers()
@@ -205,11 +201,9 @@ describe("alertmanager client (portal#48 shared client migration)", () => {
         })
       })
 
-      const pending = getAlerts()
+      const pending = expect(getAlertsOrThrow()).rejects.toThrow()
       await vi.advanceTimersByTimeAsync(5000)
-      const res = await pending
-
-      expect(res).toEqual([])
+      await pending
     })
   })
 

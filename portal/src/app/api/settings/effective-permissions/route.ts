@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getNamespaces } from "@/lib/k8s-client"
 import { configuredMappings, diagnoseClaims, TEAM_LABEL } from "@/lib/role-filter"
-import { getEffectiveScope, hasSessionAccess, withScopeHeader } from "@/lib/scope"
+import { getEffectiveScope, hasSessionAccess, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
 
@@ -61,7 +61,12 @@ export async function GET() {
   const teams = session.teams ?? []
   const hasAccess = await hasSessionAccess(session)
   const namespaces = hasAccess ? await getNamespaces() : []
-  const scope = hasAccess ? await getEffectiveScope(session) : null
+  // #1180: "no namespaces in scope" must not be the answer when the list was not read.
+  if (hasAccess && namespaces.length === 0) return NextResponse.json({ error: "Namespaces could not be read", reason: "unreachable" }, { status: 503 })
+  // #1180: resolved even without access, so an unread list is not reported as an unmapped team.
+  const resolved = await getEffectiveScope(session)
+  if (isScopeUnread(resolved)) return unreadScopeResponse()
+  const scope = hasAccess ? resolved : null
   const diagnosis = diagnoseClaims(groups, teams, namespaces)
   const configured = hasAccess ? configuredMappings() : { teams: [], roleDefaults: {} }
 

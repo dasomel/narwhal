@@ -230,12 +230,3 @@ export async function getAlertsOrThrow(): Promise<Alert[]> {
   await cacheSet(cacheKeys.alertmanagerActive(), alerts, cacheTtl("alertmanagerActive"))
   return alerts
 }
-
-export async function getAlerts(): Promise<Alert[]> {
-  try {
-    return await getAlertsOrThrow()
-  } catch (err) {
-    console.warn("[alertmanager] Connection failed, returning empty:", (err as Error).message)
-    return []
-  }
-}

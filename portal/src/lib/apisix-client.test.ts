@@ -80,14 +80,12 @@ describe("apisix-client credential handling", () => {
     await expect(getRoutes()).rejects.toBeInstanceOf(ApisixCredentialError)
   })
 
-  it("returns an empty list (not throwing) on a genuine connection failure", async () => {
+  it("throws on a genuine connection failure: an empty list would mean no routes (#1180)", async () => {
     process.env.APISIX_API_KEY = "admin-key"
     process.env.APISIX_API_KEY_READONLY = "readonly-key"
     mockFetch.mockRejectedValueOnce(new TypeError("fetch failed"))
 
-    const routes = await getRoutes()
-
-    expect(routes).toEqual([])
+    await expect(getRoutes()).rejects.toThrow()
   })
 
   it("throws ApisixCredentialError in production when APISIX_API_KEY is unset for a write (toggleRoute)", async () => {
@@ -131,15 +129,10 @@ describe("apisix-client credential handling", () => {
       })
     })
 
-    const pending = getRoutes()
+    const pending = expect(getRoutes()).rejects.toThrow("timed out")
     await vi.advanceTimersByTimeAsync(5000)
-    const routes = await pending
+    await pending
     vi.useRealTimers()
-
-    // getRoutes is a non-throwing read helper — a timeout degrades to [], same
-    // as any other connectivity failure (ApisixCredentialError is the only
-    // exception, asserted separately above).
-    expect(routes).toEqual([])
   })
 
   // portal#48: PATCH toggleRoute passes retry: false explicitly — a retryable

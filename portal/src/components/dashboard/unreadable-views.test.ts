@@ -132,3 +132,15 @@ describe("home cards with old data and a failing refresh (#1180 review)", () => 
     expect(home((c) => failed(c, key, data))).toContain(ko["dataState.stale"])
   })
 })
+
+describe("status incidents with the viewer's namespaces unread (#1180 review)", () => {
+  it("says they could not be checked, not that there are none", () => {
+    const client = new QueryClient()
+    client.setQueryData(["platform-status"], {
+      overall: "degraded", summary: "s", nodes: { total: 1, ready: 1 }, incidents: [], generatedAt: new Date().toISOString(),
+      components: [{ id: "namespaces", name: "Namespaces", category: "observability", status: "unknown", detail: "", source: "k8s", impacts: [] }],
+    })
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(StatusView, { isOperator: false })))
+    expect(html).not.toContain(ko["status.incidents.empty"])
+  })
+})

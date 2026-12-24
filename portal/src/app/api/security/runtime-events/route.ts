@@ -41,13 +41,17 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "limit must be a positive integer" }, { status: 400 })
     }
 
-    const events = await getRuntimeEvents({
-      priority: priorityParam ? (priorityParam as FalcoEventPriority) : undefined,
-      sinceMinutes,
-      limit,
-    })
-
-    return NextResponse.json(events)
+    try {
+      const events = await getRuntimeEvents({
+        priority: priorityParam ? (priorityParam as FalcoEventPriority) : undefined,
+        sinceMinutes,
+        limit,
+      })
+      return NextResponse.json(events)
+    } catch (err) {
+      console.warn("[api/security/runtime-events] Loki could not be read:", (err as Error).message)
+      return NextResponse.json({ error: "Runtime events could not be read", reason: "loki_unavailable" }, { status: 503 })
+    }
   } catch (err) {
     console.error("GET /api/security/runtime-events error:", err)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

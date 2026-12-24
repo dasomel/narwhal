@@ -558,9 +558,33 @@ vagrant ssh master-1 -c "sudo sh -c 'F=/home/vagrant/join-command.sh; install -o
 vagrant provision worker-3
 ```
 
-control-plane join이 중간에 실패한 뒤의 재시도도 유효한 토큰과 certificate key가 필요하다. `--config`로 join하면
-kubeadm이 남아 있는 `admin.conf`로 discovery를 건너뛰지 않는다. certificate key는 2시간 뒤 만료되며
-`kubeadm init phase upload-certs --upload-certs`로 다시 만든다.
+control-plane join이 중간에 실패한 뒤의 재시도도 유효한 토큰과 certificate key(2시간 뒤 만료)가 필요하다.
+`--config`로 join하면 kubeadm이 남아 있는 `admin.conf`로 discovery를 건너뛰지 않는다. master-1에서 아래 블록으로
+`join-control-plane.sh`를 다시 만든다. 토큰과 key는 화면에 나오지 않는다. 설정은 클러스터의 `kubeadm-config`에서
+읽으므로 재부팅으로 `/tmp/kubeadm-config.yaml`이 없어도 된다. `advertiseAddress`는 master-1의 주소다.
+(`02-init-cluster.sh`를 다시 실행해도 파일은 생기지만, 모든 control-plane의 taint를 지우고 manifest를 다시 쓰므로
+이 용도로는 쓰지 않는다.)
+
+```bash
+vagrant ssh master-1
+sudo bash <<'EOF'
+set -euo pipefail
+KC=/home/vagrant/.kube/config-local
+F=/home/vagrant/join-control-plane.sh
+CFG=$(mktemp)
+trap 'rm -f "$CFG"' EXIT
+{
+  printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\nlocalAPIEndpoint:\n  advertiseAddress: 192.168.56.10\n---\n'
+  kubectl --kubeconfig "$KC" -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
+} > "$CFG"
+install -o vagrant -g vagrant -m 700 /dev/null "$F"
+KEY=$(kubeadm init phase upload-certs --upload-certs --config="$CFG" --kubeconfig "$KC" | tail -1)
+JOIN=$(kubeadm token create --print-join-command --kubeconfig "$KC")
+echo "$JOIN --control-plane --certificate-key $KEY --ignore-preflight-errors=all" > "$F"
+EOF
+exit
+vagrant provision master-2
+```
 
 ### 노드 확인
 

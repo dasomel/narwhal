@@ -84,6 +84,8 @@ KUBECONFIG_LIB = "scripts/common/lib-kubeconfig.sh"
 SET_CONFIG = "scripts/common/set-config.sh"
 SET_CONFIG_KAKAO = "scripts/cloud/set-config-kakao.sh"
 INIT = "scripts/cluster/02-init-cluster.sh"
+DISTRIBUTE = "scripts/cloud/distribute-join-kakao.sh"
+PROVISION = "scripts/cloud/provision-kakao.sh"
 ONBOARDING_DOC = "docs/common/developer-onboarding.md"
 ARCH_DOC = "docs/common/architecture.md"
 BOOT = "scripts/cluster/14-gitops-bootstrap.sh"
@@ -418,7 +420,8 @@ def argv_forms(words):
             for j, a in enumerate(plain[k + 1:], k + 1):
                 if a.startswith("-p") and expands.search(a[2:] or (plain[j + 1] if j + 1 < len(plain) else "")):
                     out.append(("sshpass -p", "sshpass -p holds an expansion (use sshpass -e)"))
-        if w.rsplit("/", 1)[-1] in ("sh", "bash", "source", ".", "eval") or (w == command_head(plain)
+        if w.rsplit("/", 1)[-1] in ("sh", "bash", "dash", "ash", "ksh", "zsh", "source",
+                                    ".", "eval") or (w == command_head(plain)
                                                                              and JOIN_FILE.search(w)):
             rest = [a for a in no_redirects(plain[k + 1:]) if not a.startswith("-") and a != "pipefail"]
             script = w if JOIN_FILE.search(w) else next(iter(rest), "")
@@ -439,7 +442,9 @@ def argv_forms(words):
     if rest[:2] == ["operator", "unseal"] and any(expands.search(w) for w in operands(rest[2:])):
         out.append(("unseal", "the unseal key is an argument of bao operator unseal"))
     given = rest[1:] if rest[:1] == ["login"] else rest[2:] if rest[:2] == ["token", "lookup"] else []
-    if any(expands.search(w) for w in operands(given) if "=" not in w):
+    if any(expands.search(w) for w in operands(given) if "=" not in w) or any(
+            BAO_FIELD.search(name) and expands.search(value)
+            for name, eq, value in (w.partition("=") for w in operands(given)) if eq):
         out.append(("bao login", "a token is an argument of bao login or token lookup"))
     if rest[:1] == ["write"] or rest[:2] in (["kv", "put"], ["kv", "patch"]):
         for w in rest[1:]:
@@ -597,8 +602,14 @@ def scan_file(path, text):
         errs.append(f"{path}: a certificate or key goes to a fixed path in /tmp")
     if path == INIT:
         for words in commands:
-            if words[:1] == ["chmod"] and any(JOIN_FILE.search(unquote(w)) for w in words):
+            plain = [unquote(w) for w in words]
+            if not any(JOIN_FILE.search(w) for w in plain):
+                continue
+            head = command_head(plain)
+            if head == "chmod":
                 errs.append(f"{path}: a join file gets its mode after it was written")
+            if head == "install" and ("-m" not in plain[:-1] or plain[plain.index("-m") + 1] != "700"):
+                errs.append(f"{path}: a join file is installed with another mode than 700")
     if re.search(r"curl_config|kubectl[^\n]*exec -i|-f - ", text):
         for words in commands:
             if words[0] == "set" and any(re.match(r"^-[a-wyz]*x", w) or w == "xtrace" for w in words[1:]):
@@ -1109,6 +1120,32 @@ def review1142(src, check, variables_for_token, token_ok, sa_token):
     check("kubeconfig locked", lambda: "touch kube/config.lock\n" + helper(), HARD, [sa_token], locked, rc=1)
 
 
+def kakao1142(src, check):
+    """distribute-join-kakao.sh and provision-kakao.sh: who can read a staged join file, and what stays (#1142)."""
+    def place():
+        # The remote shell has no chmod here: the file must never have been readable by others.
+        return ('umask 022; tmp=.; printf secret > ./join-source; '
+                'ssh_node() { bash -c "umask 022; chmod() { :; }; $2"; }\n'
+                + block(src, DISTRIBUTE, "place() {", 'for ip in "${MASTERS[@]:1}"; do')
+                + 'place node join-source /tmp/join-command.sh\n')
+
+    def private(extra, requests):
+        return [] if extra["files"].get("join-command.sh") == 0o600 else ["the staged join file is readable by others"]
+    check("kakao: staging a join file", place, HARD, [], private)
+    check("kakao: staging over an old join file", place, HARD, [], private, files={"join-command.sh": "old\n"})
+
+    def rerun():
+        text = block(src, PROVISION, '  for ip in "${MASTERS[@]:1}"; do', "# containerd only, without")
+        return ('MASTERS=(m1 m2) WORKERS=(w1)\nstage_done() { return 0; }\nnote() { :; }\n'
+                'ssh_node() { bash -c "$2"; }\nstage_join() {\n' + text + "stage_join\n")
+
+    def nothing_left(extra, requests):
+        return [f"a join file stays on a node that already joined: {n}" for n in extra["files"]
+                if n.endswith(".sh")]
+    check("kakao: join rerun on joined nodes", rerun, HARD, [], nothing_left,
+          files={"join-command.sh": "x\n", "join-control-plane.sh": "x\n"})
+
+
 def argv1142(src, check):
     """The join blocks of 02-join-* and the token blocks of set-config* (#1142)."""
     secrets = [TOKEN_VALUE, CERT_KEY]
@@ -1185,6 +1222,7 @@ def argv1142(src, check):
                                     '    echo "Token-based authentication configured'),
           HARD, [sa_token], token_ok("narwhal-token"))
     review1142(src, check, variables, token_ok, sa_token)
+    kakao1142(src, check)
 
 
 OPENBAO_REASONS = ("unseal key unchanged", "0 bao calls", "OIDC client secret", "a secret reached an argv")
@@ -1462,6 +1500,19 @@ def mutations():
          'placeholder="NARWHAL_TOKEN_PLACEHOLDER"', "placeholder of another user"),
         ("python3 not checked first", KUBECONFIG_LIB, "python3 -c ''", "true", "kubeconfig was changed"),
         ("kubeconfig lock not taken", KUBECONFIG_LIB, "os.O_EXCL | ", "", "held the lock"),
+        ("join file run by dash", PORTAL, "", "\nsudo dash /tmp/join-command.sh\n", "join command file is run"),
+        ("join file chmod with sudo", INIT, "", '\nsudo chmod 755 "/home/vagrant/join-command.sh"\n',
+         "mode after it was written"),
+        ("join file installed with another mode", INIT, "",
+         '\nsudo install -m 755 x "/home/vagrant/join-control-plane.sh"\n', "another mode than 700"),
+        ("doc: bao login token=", VALKEY_DOC, "", '\n```bash\nvault login -method=token token="$T"\n```\n',
+         "bao login or token lookup"),
+        ("kakao staging keeps an old mode", DISTRIBUTE, "rm -f '${dest}'; ", "", "readable by others"),
+        ("kakao staging with the default umask", DISTRIBUTE, "umask 077; rm", "rm", "readable by others"),
+        ("kakao join file left on a joined master", PROVISION, '"sudo rm -f /tmp/join-control-plane.sh"', '"true"',
+         "stays on a node"),
+        ("kakao join file left on a joined worker", PROVISION, '"sudo rm -f /tmp/join-command.sh"', '"true"',
+         "stays on a node"),
         ("etcd rotation password back on sshpass -p", "scripts/ops/rotate-etcd-encryption-key.sh",
          """else SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh""",
          """else sshpass -p "${NODE_SSH_PASSWORD:-vagrant}" ssh""", "sshpass -p"),
@@ -1502,7 +1553,8 @@ def main():
     for line in ('curl -H "X-API-KEY: ${K}" u', """kubectl exec p -- sh -c 'curl -H "X-API-KEY: $KEY" u'""",
                  """kubectl exec p -- sh -c 'curl -H "X-API-KEY: $KEY" u' > "$OUT" 2> $E""",
                  "bao operator unseal -tls-skip-verify > /dev/null", "vault operator unseal -tls-skip-verify < key",
-                 "bao operator unseal -address https://127.0.0.1:8200", "vault login -method=oidc"):
+                 "bao operator unseal -address https://127.0.0.1:8200", "vault login -method=oidc",
+                 "vault login -method=userpass username=$U"):
         errs += [f"false positive in a doc: {e}" for e in
                  static({**src, APISIX_DOC: src[APISIX_DOC] + f"\n```bash\n{line}\n```\n"})[:1]]
     for e in errs:

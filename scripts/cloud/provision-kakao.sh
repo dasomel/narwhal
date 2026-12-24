@@ -414,7 +414,11 @@ stage_join() {
   ./scripts/cloud/distribute-join-kakao.sh | sed 's/^/   /'
   # Control planes one at a time: two etcd members joining together can lose quorum.
   for ip in "${MASTERS[@]:1}"; do
-    if stage_done "${ip}" join; then note "${ip} skip (done)"; continue; fi
+    if stage_done "${ip}" join; then
+      # D-1142-JOIN-FILE: distribute-join-kakao.sh staged the file again and no join script will run here.
+      ssh_node "${ip}" "sudo rm -f /tmp/join-control-plane.sh" || note "${ip} WARN: join file not removed"
+      note "${ip} skip (done)"; continue
+    fi
     if run_scripts "${ip}" join cluster/02-join-control-plane.sh; then
       mark_done "${ip}" join; note "${ip} control-plane ok"
     else
@@ -422,7 +426,11 @@ stage_join() {
     fi
   done
   for ip in "${WORKERS[@]}"; do
-    if stage_done "${ip}" join; then note "${ip} skip (done)"; continue; fi
+    if stage_done "${ip}" join; then
+      # D-1142-JOIN-FILE: distribute-join-kakao.sh staged the file again and no join script will run here.
+      ssh_node "${ip}" "sudo rm -f /tmp/join-command.sh" || note "${ip} WARN: join file not removed"
+      note "${ip} skip (done)"; continue
+    fi
     if run_scripts "${ip}" join cluster/02-join-worker.sh; then
       mark_done "${ip}" join; note "${ip} worker ok"
     else

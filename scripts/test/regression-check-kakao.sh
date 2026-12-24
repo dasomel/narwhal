@@ -3974,6 +3974,10 @@ PYEOF'
   # R513 (D-HALF-JOIN, #1172): a failed control plane join was reported as "already joined" on every rerun.
   check R513 "02-join-control-plane.sh does not take kubelet.conf as a finished join (#1172): run whole against stubs with PROVIDER unset, vagrant and kakao, a finished node is skipped also with the API away, a finished kubeadm join with a failed later step is resumed without master-1 and leaves the files of a normal join, a finished node with a valid Harbor CA is not failed for an unreachable master-1, the real memory patch succeeds only when the patched kube-apiserver process serves and /livez answers 200 three times in a row (not on 403, 200-then-dead or alternating answers), every ssh/scp of the join path is bounded and a Harbor CA that could not be fetched is installed by the next run, a half-joined node (at kubeadm, after a reset, by an older version) gets an error with the next step and no file changes; 31 mutations caught" \
     python3 scripts/test/lib/check-half-join.py --mutation-verify
+
+  # R514 (#1175): the etcd recovery commands used node and pod names that no cluster has.
+  check R514 "etcd recovery in disaster-recovery.md section 4 and etcd-recovery-cnpg.md (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), stop the control plane also when kubelet never removes a static pod and the boot-heal timer would bring it back, refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target, an overwritten backup, a stale or old incident directory, a STOPPED with manifests in place and an API server start before the CNPG primary was compared, and do nothing when pasted without the setup block; 92 mutations caught" \
+    python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 }
 
 #=========================================

@@ -495,6 +495,7 @@ vagrant destroy -f
 - [dns-access.md](docs/vagrant/dns-access.md) - `*.local.narwhal.internal` DNS 및 서비스 접근
 - [operations.md](docs/vagrant/operations.md) - 운영 가이드
 - [disaster-recovery.md](docs/vagrant/disaster-recovery.md) - 장애 복구 런북
+- [etcd-recovery-cnpg.md](docs/vagrant/etcd-recovery-cnpg.md) - etcd 복구 중 CNPG primary 확인
 
 **Kakao Cloud** — [`docs/kakao/`](docs/kakao/)
 - [cloud-deployment.md](docs/kakao/cloud-deployment.md) - 토폴로지, egress 프록시, airgap 레지스트리

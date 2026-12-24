@@ -610,9 +610,9 @@ etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 �
 `sudo sh -c 'tail -n 30 /var/log/pods/kube-system_etcd-*/etcd/*.log'`). 응답이 돌아오면 1번부터 다시 한다.
 막 돌아온 직후에는 `member remove`가 `Forbidden`이나 `unhealthy cluster`로 거부될 수 있다. 1분쯤 뒤 다시
 실행한다(시험에서는 34초 뒤 성공했다).
-되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)의
-시나리오 2(1개 멤버로 강제 복구) 또는 시나리오 3(snapshot 복구)을 따른다. 그 절의 `master-1`은 여기서는
-`narwhal-master-1`이다.
+되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)에서,
+데이터가 남은 노드가 있으면 시나리오 2(쿼럼 손실, 데이터는 남아 있음), 없으면 시나리오 3(snapshot에서 복원)을
+따른다.
 
 > **주의: 멤버 ID를 잘못 지우면 etcd 정족수가 깨져 클러스터 전체가 멈춘다.** `member remove` 전에 그 줄의
 > peer 주소가 실패한 노드의 IP(master-2는 `192.168.56.11`, master-3은 `192.168.56.12`)인지 확인한다.
@@ -642,10 +642,17 @@ vagrant ssh master-2 -c "sudo kubeadm reset -f"
 (`02-init-cluster.sh`를 다시 실행해도 파일은 생기지만, manifest와 kubeconfig를 다시 쓰고 직접 실행하면 환경 변수의
 기본값을 쓰므로 이 용도로는 쓰지 않는다.)
 
+아래 세 블록을 **하나씩** 붙여 넣는다. 첫 블록으로 master-1의 셸이 열린 것을 확인한 뒤 둘째 블록을 붙여 넣는다.
+
 ```bash
 vagrant ssh master-1
+```
+
+```bash
+# master-1의 셸에서
 sudo bash <<'EOF'
 set -euo pipefail
+[ -f /etc/kubernetes/admin.conf ] || { echo "control plane 노드에서 실행한다" >&2; exit 1; }
 KC=/home/vagrant/.kube/config-local
 F=/home/vagrant/join-control-plane.sh
 CFG=$(mktemp)
@@ -659,7 +666,11 @@ KEY=$(kubeadm init phase upload-certs --upload-certs --config="$CFG" --kubeconfi
 JOIN=$(kubeadm token create --print-join-command --kubeconfig "$KC")
 echo "$JOIN --control-plane --certificate-key $KEY --ignore-preflight-errors=all" > "$F"
 EOF
-exit
+```
+
+오류 없이 끝났으면 `exit`로 나온 뒤 호스트에서 실행한다.
+
+```bash
 vagrant provision master-2
 ```
 

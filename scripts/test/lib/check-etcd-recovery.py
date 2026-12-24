@@ -25,7 +25,8 @@ RESTORE_FLAGS = {"--data-dir", "--name", "--initial-cluster", "--initial-cluster
 # Sentences a reader acts on and no block can enforce.
 RULES = ("`vagrant halt`한다", "옛 데이터를 가진 다른 노드가 모두 [중지]된 상태에서\n**한 대만** 켜고",
          "**etcd 로그의 단어로 데이터 손상을 판단하지 않는다.**", "**되돌릴 수 없는 지점.**", "하나라도 없으면 다음으로\n가지 않는다",
-         "API 서버가 하나라도 돌면 restore하지 않는다", "Vagrant VM과 Kakao에서는 실행한 적이 없다")
+         "API 서버가 하나라도 돌면 restore하지 않는다", "Vagrant VM과 Kakao에서는 실행한 적이 없다",
+         "manifest가 **옮겨진 상태에서**")
 TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
          "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch")
 # Not a real registry reference, and no source line may start with the image key: the airgap image list generator
@@ -70,7 +71,10 @@ case "$*" in
   *"tasks ls") printf 'TASK PID STATUS\\n'; cat "$T/tasks" 2>/dev/null ;;
   # a running kubelet starts a killed static pod container again at once; "ignore-<id>": it survives SIGTERM
   *"tasks kill "*)
-    if [ -e "$T/slow-${!#}" ]; then echo "${!#}" > "$T/dying"
+    # boot-heal: kubelet is inactive, so it restarts containerd and kubelet, and this call is lost
+    if [ -e "$T/timer-on" ] && [ -e "$T/kubelet-stopped" ]; then rm -f "$T/kubelet-stopped"; exit 1; fi
+    if [ -e "$T/lost-${!#}" ]; then rm "$T/lost-${!#}"
+    elif [ -e "$T/slow-${!#}" ]; then echo "${!#}" > "$T/dying"
     elif [ -e "$T/kubelet-stopped" ] && [ ! -e "$T/ignore-${!#}" ]; then
       grep -v "^${!#} " "$T/tasks" > "$T/tasks.new"; cat "$T/tasks.new" > "$T/tasks"
     fi ;;
@@ -93,9 +97,12 @@ esac''',
   "stop kubelet") [ ! -e "$T/kubelet-wont-stop" ] || exit 1; : > "$T/kubelet-stopped" ;;
   "start kubelet") rm -f "$T/kubelet-stopped"; : > "$T/kubelet-started"; cat "$T/tasks" > "$T/tasks-at-start" 2>/dev/null ;;
   *is-active*) [ ! -e "$T/kubelet-stopped" ] ;;
+  "is-enabled --quiet narwhal-boot-heal.timer") [ -e "$T/timer-enabled" ] ;;
+  "start narwhal-boot-heal.timer") : > "$T/timer-on" ;;
+  "stop narwhal-boot-heal"*) [ ! -e "$T/no-heal" ] || exit 5; [ "$2" != narwhal-boot-heal.timer ] || rm -f "$T/timer-on" ;;
 esac''',
     "sleep": "true", "chown": "true", "kill": "true",
-    "id": "exit 0", "seq": "echo 1 2 3",
+    "id": "exit 0", "seq": "echo 1 2 3 4 5 6 7 8 9 10 11 12",
     "du": 'printf "100\\t%s\\n" "${!#}"',
     "df": 'printf "h\\nfs 0 0 %s\\n" "$(cat "$T/free" 2>/dev/null || echo 100000)"',
     "scp": 'cp "$T/remote" "${!#}"',
@@ -240,6 +247,8 @@ class Node:
         (self.r / "current").write_text(f"{self.run}\n")
         self.put("host", "narwhal-master-1")
         self.put("members", MEMBERS)
+        self.put("timer-on", "")
+        self.put("timer-enabled", "")
         shutil.copytree(self.t / "etc/kubernetes", self.run / "kubernetes")  # as [사고 시작] leaves it
         for tool in TOOLS:
             (self.t / "path" / tool).symlink_to(shutil.which(tool))
@@ -460,9 +469,11 @@ def case_stop_no_api_kubelet(n):
     assert "STOPPED narwhal-master-1" in out and not n.installed(), "the control plane keeps running: " + out
     log = n.calls()
     kills = [i for i, call in enumerate(log) if call.startswith("ctr -n k8s.io tasks kill")]
-    assert [log[i].split()[-3:] for i in kills] == [["-s", "SIGTERM", f"c-{x}"] for x in
-                                                    ("kube-vip", "kube-apiserver", "kube-controller-manager",
-                                                     "kube-scheduler", "etcd")], [log[i] for i in kills]
+    assert [log[i] for i in kills] == [f"ctr -n k8s.io tasks kill -s SIGTERM c-{x}" for x in
+                                       ("kube-vip", "kube-apiserver", "kube-controller-manager", "kube-scheduler",
+                                        "etcd")], [log[i] for i in kills]
+    assert log.index("systemctl stop narwhal-boot-heal.timer") < log.index("systemctl stop kubelet")
+    assert (n.t / "timer-on").exists(), "the boot-heal timer stays off"
     assert log.index("systemctl stop kubelet") < kills[0] and kills[-1] < log.index("systemctl start kubelet")
     assert "app-1 9 RUNNING" in (n.t / "tasks").read_text(), "another container was stopped"
     moves = len(n.calls("mv "))
@@ -475,6 +486,31 @@ def case_stop_slow_etcd(n):
     n.put("slow-c-etcd", "")
     assert "STOPPED narwhal-master-1" in n.sh("중지")
     assert "c-etcd" not in (n.t / "tasks-at-start").read_text(), "kubelet is started before etcd has exited"
+
+
+def case_stop_timer(n):
+    n.runs(*PLANE)
+    n.put("lost-c-etcd", "")
+    assert "STOPPED narwhal-master-1" in n.sh("중지"), "a lost signal is not sent again"
+
+    # a shell closed in the middle: kubelet and the timer are off, the manifests are gone
+    n.runs(*PLANE)
+    (n.t / "timer-on").unlink()
+    n.put("kubelet-stopped", "")
+    assert "STOPPED narwhal-master-1" in n.sh("중지"), "pasting again cannot finish"
+    assert not (n.t / "kubelet-stopped").exists() and (n.t / "timer-on").exists(), "pasting again leaves things off"
+
+    n.runs(*PLANE)
+    n.put("kubelet-wont-stop", "")
+    assert "STOPPED " not in n.sh("중지") and (n.t / "timer-on").exists(), "a failed stop leaves the timer off"
+    (n.t / "kubelet-wont-stop").unlink()
+
+    n.runs(*PLANE)
+    (n.t / "timer-on").unlink()
+    (n.t / "timer-enabled").unlink()
+    n.put("no-heal", "")
+    assert "STOPPED narwhal-master-1" in n.sh("중지"), "a node without boot-heal"
+    assert not (n.t / "timer-on").exists(), "a disabled timer is started"
 
 
 def case_stop_stuck(n):
@@ -827,7 +863,7 @@ def case_receive(n):
     assert not (n.t / "remote").exists()
 
 
-CASES = (case_stop_no_api_kubelet, case_stop_slow_etcd, case_stop_stuck, case_stop_halted_node, case_old_run, case_rollback_after_failure, case_cnpg_disk, case_diagnosis, case_cnpg, case_export, case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
+CASES = (case_stop_no_api_kubelet, case_stop_timer, case_stop_slow_etcd, case_stop_stuck, case_stop_halted_node, case_old_run, case_rollback_after_failure, case_cnpg_disk, case_diagnosis, case_cnpg, case_export, case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
          case_restore_failed, case_restore, case_remove, case_rejoin_master1, case_reset, case_receive)
 
 
@@ -841,7 +877,7 @@ def run_case(code, case):
 
 
 # The tags each case runs; "설정" defines the functions of every block that runs after it.
-USES = {case_stop_no_api_kubelet: ("중지",), case_stop_slow_etcd: ("중지",), case_stop_stuck: ("중지",), case_stop_halted_node: ("중지",), case_old_run: ("설정",), case_rollback_after_failure: ("되돌리기", "교체", "복원"),
+USES = {case_stop_no_api_kubelet: ("중지",), case_stop_timer: ("중지",), case_stop_slow_etcd: ("중지",), case_stop_stuck: ("중지",), case_stop_halted_node: ("중지",), case_old_run: ("설정",), case_rollback_after_failure: ("되돌리기", "교체", "복원"),
         case_cnpg_disk: ("CNPG 디스크", "CNPG 제어 파일", "CNPG 최후 수단"), case_diagnosis: ("진단",), case_cnpg: ("CNPG 상태", "CNPG 실제", "API 시작", "controller 0"),
         case_export: ("내보내기",), case_stopped: ("설정",), case_setup: ("설정", "사고 시작", "사고 닫기", "snapshot"), case_stop: ("중지",), case_no_setup: DESTRUCTIVE,
         case_snapshot: ("snapshot",),
@@ -892,13 +928,17 @@ MUTATIONS = [
      'CP="kube-vip kube-apiserver kube-controller-manager kube-scheduler"'),
     ('ectl member remove "${NEW_ID:?}"', 'mv /etc/kubernetes/manifests/etcd.yaml /tmp/ && ectl member remove "${NEW_ID:?}"'),
     ('tasks kill -s SIGTERM "$id"', 'tasks kill -s SIGKILL "$id"'),
+    ('tasks kill -s SIGTERM "$id"', 'tasks kill -a -s SIGTERM "$id"'),
+    ("if no_manifests; then\n  # boot-heal", "if true; then\n  # boot-heal"),
+    ('  if systemctl stop kubelet; then', '  if true; then'),
+    ('  for u in narwhal-boot-heal.timer ', '  for u in '),
+    ('  ! systemctl is-enabled --quiet narwhal-boot-heal.timer 2>/dev/null || systemctl start narwhal-boot-heal.timer\n', ''),
+    ('! systemctl is-enabled --quiet narwhal-boot-heal.timer 2>/dev/null || ', ''),
+    ('  systemctl start kubelet\n  ! ', '  ! '),
+    ('[ $((i % 10)) != 1 ] || term "$c"', '[ "$i" != 1 ] || term "$c"'),
+    ('        stopped "$c" && break\n        [', '        ['),
+    ("manifest가 **옮겨진 상태에서**", "그 상태에서"),
     ('pod.namespace\\"==kube-system") || return 1\n  for id', 'pod.namespace\\"==default") || return 1\n  for id'),
-    ("if no_manifests && systemctl stop kubelet; then", "if no_manifests; then"),
-    ("if no_manifests && systemctl stop kubelet; then", "if systemctl stop kubelet; then"),
-    ('    term "$c"\n', ""),
-    ("  systemctl start kubelet\nfi", "fi"),
-    ('    for i in $(seq 60); do stopped "$c" && break; sleep 2; done\n  done\n  systemctl start kubelet',
-     '  done\n  systemctl start kubelet'),
     ('have_space /var/lib/etcd "$R" 2 \\\n  && ', ""),
     ("ectl --command-timeout=60s snapshot save", "ectl snapshot save"),
     ('etcd_stopped && have_space /var/lib/etcd "$RUN" 4', 'have_space /var/lib/etcd "$RUN" 4'),

@@ -534,16 +534,24 @@ D=$HOME/narwhal-backups/etcd
 올리기 전의 [etcd 시작] 뒤, 되돌리기 전 포함). kubelet을 다시 켜므로 미뤄 둔 삭제가 나중에 실행되지 않는다.
 
 ```bash
-# [중지] 한 control plane. 다시 붙여 넣어도 된다. SIGKILL은 보내지 않는다
+# [중지] 한 control plane. 다시 붙여 넣어도 된다. SIGKILL은 보내지 않는다. SIGTERM은 20초마다 다시 보낸다
 OFF=${RUN:?}/off-$(now) \
   && install -d -m 700 "$OFF" \
   && { no_manifests || mv /etc/kubernetes/manifests/*.yaml "$OFF/"; }
-if no_manifests && systemctl stop kubelet; then
-  for c in $CP; do
-    term "$c"
-    for i in $(seq 60); do stopped "$c" && break; sleep 2; done
-  done
+if no_manifests; then
+  # boot-heal timer는 2분마다 멈춘 kubelet과 containerd를 되살리므로 잠시 끈다(없는 노드에서도 된다)
+  for u in narwhal-boot-heal.timer narwhal-boot-heal-periodic.service narwhal-boot-heal.service; do systemctl stop "$u" 2>/dev/null; done
+  if systemctl stop kubelet; then
+    for c in $CP; do
+      for i in $(seq 60); do
+        stopped "$c" && break
+        [ $((i % 10)) != 1 ] || term "$c"
+        sleep 2
+      done
+    done
+  fi
   systemctl start kubelet
+  ! systemctl is-enabled --quiet narwhal-boot-heal.timer 2>/dev/null || systemctl start narwhal-boot-heal.timer
 fi
 ok=
 for i in $(seq 5); do
@@ -558,8 +566,13 @@ done
 }
 ```
 
-`STOP:`이면 남은 것을 보고 블록을 다시 붙여 넣는다. manifest가 남아 있으면 [사고 시작]을 먼저 한다. 그래도 컨테이너가
-남을 때의 마지막 방법은, manifest가 **옮겨진 상태에서** `reboot`하고 [설정]·[중지]를 다시 하는 것이다.
+`STOP:`이면 남은 것을 보고 블록을 다시 붙여 넣는다. manifest가 남아 있으면 [사고 시작]을 먼저 한다. 도중에 셸이
+닫히면 kubelet과 boot-heal timer가 꺼진 채 남는다(아무것도 다시 뜨지 않는다). [설정] 뒤 이 블록을 다시 붙여 넣으면 둘 다
+켜진다. 그래도 컨테이너가 남을 때의 마지막 방법은, 블록을 한 번 더 붙여 넣은 다음 manifest가 **옮겨진 상태에서**
+`reboot`하고 [설정]·[중지]를 다시 하는 것이다. master-1을 reboot하면 NFS 서버도 내려가 그동안 워커의 DB Pod가 멈춘다.
+
+쿼럼이 없는 etcd는 SIGTERM에 종료 로그 없이 바로 끝난다(종료 처리는 쿼럼에 들어간 뒤에 걸린다). 안전하다. cold copy에는
+WAL이 들어 있다.
 
 모든 control plane에서 `STOPPED <노드 이름>` 줄을 확인한다(halt한 노드는 그렇게 적어 둔다). 하나라도 없으면 다음으로
 가지 않는다(Kubernetes 문서: API 서버가 하나라도 돌면 restore하지 않는다). 이어서 각 노드에서 VIP가 남았는지 본다.

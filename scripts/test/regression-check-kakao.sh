@@ -3969,7 +3969,7 @@ PYEOF'
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 
   # R512 (D-1160-AUDIT-SIZE, #1160): alloy-logs reads audit.log only, so a small maxsize loses bursts; a large one fills the control-plane root disk.
-  check R512 "apiserver audit log maxsize 1000 / maxbackup 10 (CIS) / maxage 30 set once in 02-init-cluster.sh, total bounded at 11000 MiB, no other source; the existing-cluster procedure runs against a stub kubectl and df and keeps its backup and disk guards; 15 mutations rejected (#1160)" \
+  check R512 "apiserver audit log maxsize 1000 / maxbackup 10 (CIS) / maxage 30 set once in 02-init-cluster.sh, total bounded at 11000 MiB, no mode/compress flag, no other source; the existing-cluster procedure and its rollbacks run against stubs and keep their backup, disk, readiness and one-node guards; 26 mutations rejected (#1160)" \
     python3 scripts/test/lib/check-audit-log-size.py --mutation-verify
 }
 

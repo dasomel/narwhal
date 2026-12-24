@@ -4,6 +4,7 @@
 Usage: check-half-join.py [--mutation-verify]
 Runs the whole of 02-join-control-plane.sh in a temporary root, with stub commands on PATH.
 """
+import functools
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ from hang_timeout import HANG_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[3]
 JOIN = "scripts/cluster/02-join-control-plane.sh"
+PATCH = "scripts/cluster/patch-apiserver-memory.sh"
 REG = "scripts/test/regression-check-kakao.sh"
 KUBELET = "etc/kubernetes/kubelet.conf"
 VIPFILE = "etc/kubernetes/manifests/kube-vip.yaml"
@@ -23,6 +25,9 @@ KUBECONFIG = "home/vagrant/.kube/config"
 JOINFILE = "tmp/join-control-plane.sh"
 MARK = "etc/kubernetes/pki/narwhal-kubeadm-join-done"
 BOOTENV = "etc/kube-vip-bootstrap.env"
+APISERVER = "etc/kubernetes/manifests/kube-apiserver.yaml"
+# What the steps after `kubeadm join` leave behind: a resumed join must leave the same as a normal one.
+LATER = (KUBECONFIG, "root/.kube/config", VIPFILE, "etc/kubernetes/kube-vip.conf", APISERVER)
 # A line every version of the script can use: executed as is, or parsed into a JoinConfiguration.
 JOINLINE = ("kubeadm join 192.0.2.1:6443 --token abcdef.0123456789abcdef --discovery-token-ca-cert-hash sha256:"
             + "0" * 64 + " --control-plane --certificate-key " + "0" * 64 + " --ignore-preflight-errors=all\n")
@@ -31,6 +36,7 @@ STUBS = {
     "kubeadm": '''echo join >>"$FAKE/kubeadm.calls"
 [ "$KUBEADM" = early ] && exit 1
 echo conf | tee "$FAKE/etc/kubernetes/kubelet.conf" >"$FAKE/etc/kubernetes/admin.conf"
+echo apiserver >"$FAKE/etc/kubernetes/manifests/kube-apiserver.yaml"
 [ "$KUBEADM" = ok ]''',
     "sudo": '''if [ "$1" = install ]; then
   shift; args=()
@@ -46,28 +52,42 @@ case "$*" in
 esac''',
     "sed": '[ "$1" = -i ] && exit 0\nexec /usr/bin/sed "$@"',
     "kubectl": '[ "$API" = up ]',
-    "yq": "echo key",
+    # For patch-apiserver-memory.sh: read, add and verify the GOMEMLIMIT entry of the manifest.
+    "yq": '''for last; do :; done
+case "$*" in
+  "-i "*GOMEMLIMIT*) echo GOMEMLIMIT >>"$last" ;;
+  "-i "*) ;;
+  *GOMEMLIMIT*) grep GOMEMLIMIT "$last" ;;
+  *) echo key ;;
+esac''',
+    "cp": '[ "$1" = --update=none ] || exec /bin/cp "$@"\n[ -e "$3" ] || exec /bin/cp "$2" "$3"',
+    "curl": 'printf %s "$LIVEZ"\n[ "$LIVEZ" != 000 ]',
     "chown": "exit 0",
     "sleep": "exit 0",
+    "seq": "printf '1\\n2\\n3\\n'",  # three tries of each wait loop are enough here, and much faster than 60
 }
 
 
-def make_root(fake, source):
-    for d in ("bin", "tmp", "master1", "root", "etc/kubernetes/manifests", "etc/kubernetes/pki", "home/vagrant/scripts/cluster",
+@functools.lru_cache(maxsize=None)
+def stub_dir():
+    """One set of stubs for every root: macOS scans each new executable on its first run."""
+    holder = tempfile.TemporaryDirectory()
+    for name, body in STUBS.items():
+        (Path(holder.name) / name).write_text("#!/bin/bash\n" + body + "\n")
+        (Path(holder.name) / name).chmod(0o755)
+    return holder
+
+
+def make_root(fake, source, patch_source):
+    for d in ("tmp", "master1", "root", "etc/kubernetes/manifests", "etc/kubernetes/pki", "home/vagrant/scripts/cluster",
               "home/vagrant/scripts/common", "var/log"):
         (fake / d).mkdir(parents=True, exist_ok=True)
-    for name, body in STUBS.items():
-        (fake / "bin" / name).write_text("#!/bin/bash\n" + body + "\n")
-        (fake / "bin" / name).chmod(0o755)
     common = fake / "home/vagrant/scripts/common"
     for lib in (ROOT / "scripts/common").glob("lib*.sh"):
         shutil.copy(lib, common / lib.name)
     (common / "lib-harbor-ca.sh").write_text("sync_harbor_containerd_ca() { :; }\n")
     (common / "lib-kubelet-kernel-defaults.sh").write_text("ensure_kubelet_kernel_defaults() { :; }\n")
     shutil.copytree(ROOT / "scripts/ops/lib/kubeadm-patches", fake / "home/vagrant/scripts/ops/lib/kubeadm-patches")
-    patch = fake / "home/vagrant/scripts/cluster/patch-apiserver-memory.sh"
-    patch.write_text('#!/bin/bash\n[ "$PATCH" = ok ]\n')
-    patch.chmod(0o755)
     (fake / "home/vagrant/scripts/cluster/harden-node-files.sh").write_text(":\n")
     (fake / "etc/kube-vip-bootstrap.env").write_text("KUBE_VIP_IMAGE=example/kube-vip:test\nVIP_INTERFACE=test0\n")
     for d in ("master1", "tmp"):  # master1: fetched by scp (Vagrant). tmp: staged by the operator (Kakao).
@@ -76,21 +96,25 @@ def make_root(fake, source):
         (fake / d / "admission-config.yaml").write_text("fake\n")
     # One pass, so that an inserted path is never rewritten (on Linux the temporary directory is under /tmp).
     paths = re.compile(r"(?<![\w.}])/(etc|home/vagrant|tmp|root|var/log)\b")
-    (fake / "join.sh").write_text(paths.sub(lambda m: f"{fake}/{m.group(1)}", source))
+    for path, text in ((fake / "join.sh", source),
+                       (fake / "home/vagrant/scripts/cluster/patch-apiserver-memory.sh", patch_source)):
+        path.write_text(paths.sub(lambda m: f"{fake}/{m.group(1)}", text))
+        path.chmod(0o755)
 
 
 class Node:
-    def __init__(self, fake, provider):
+    def __init__(self, fake, provider, normal):
         self.fake, self.provider = fake, provider  # provider None: PROVIDER unset, as Vagrant runs it
+        self.normal = normal  # later() of a normal join
 
-    def run(self, kubeadm="ok", patch="ok", api="up", master1="up"):
+    def run(self, kubeadm="ok", livez="200", api="up", master1="up"):
         fake = self.fake
         if self.provider == "kakao" and master1 == "up":  # the operator stages the join file
             (fake / JOINFILE).write_text(JOINLINE)
-        env = dict(os.environ, PATH=f"{fake}/bin:{os.environ['PATH']}", FAKE=str(fake),
-                   KUBEADM=kubeadm, PATCH=patch, API=api, MASTER1=master1, NODE_IP="192.0.2.12",
+        env = dict(os.environ, PATH=f"{stub_dir().name}:{os.environ['PATH']}", FAKE=str(fake),
+                   KUBEADM=kubeadm, LIVEZ=livez, API=api, MASTER1=master1, NODE_IP="192.0.2.12",
                    STAGE_DIR=f"{fake}/home/vagrant", CNI_CONF_DIR=f"{fake}/cni", CNI_WAIT_TIMEOUT="0",
-                   TMPDIR=str(fake / "tmp"))
+                   TMPDIR=str(fake / "tmp"), MANIFEST=str(fake / APISERVER))
         env.pop("PROVIDER", None)
         if self.provider:
             env["PROVIDER"] = self.provider
@@ -115,11 +139,15 @@ class Node:
 
     def reset(self):
         """What `kubeadm reset` removes here: the kubeconfigs in /etc/kubernetes, manifests/ and pki/."""
-        self.drop(KUBELET, "etc/kubernetes/admin.conf", VIPFILE, MARK)
+        self.drop(KUBELET, "etc/kubernetes/admin.conf", VIPFILE, APISERVER, MARK)
+
+    def later(self):
+        return {rel: (self.fake / rel).read_bytes().replace(str(self.fake).encode(), b"ROOT") if self.has(rel)
+                else None for rel in LATER}
 
     def tree(self):
         return {str(p.relative_to(self.fake)): (p.stat().st_mode, p.read_bytes()) for p in self.fake.rglob("*")
-                if p.is_file() and p.relative_to(self.fake).parts[0] not in ("bin", "join.sh")}
+                if p.is_file() and p.name != "join.sh"}
 
 
 def proof_of(n):
@@ -160,6 +188,9 @@ def resumed(n, what):
     if r.returncode != 0 or n.calls() != before or not n.has(proof_of(n)) or n.has(JOINFILE):
         yield f"{what}: the later steps did not finish (rc={r.returncode}, calls {before}->{n.calls()}): {err(r)}"
         return
+    differ = [rel for rel, data in n.later().items() if data != n.normal[rel]]
+    if differ:
+        yield f"{what}: a resume leaves other files than a normal join: {differ}"
     yield from joined(n, f"{what}, then")
 
 
@@ -169,7 +200,7 @@ def fresh_then_rerun(n):
         yield f"fresh join: rc={r.returncode}, calls={n.calls()}: {err(r)}"
         return
     yield from joined(n, "finished")
-    yield from joined(n, "finished, API away", api="down")
+    yield from joined(n, "finished, API away", api="down", livez="000")
 
 
 def half_at_kubeadm(n):
@@ -192,11 +223,22 @@ def failed_before_kubelet_conf(n):
 
 
 def later_step_failed(n):
-    if n.run(patch="fail").returncode == 0:
-        yield "failed API server patch: rc=0"
-    if n.run(patch="fail").returncode == 0:
-        yield "API server patch still failing: rc=0"
+    """The real memory patch: written once, but the API server does not come back."""
+    if n.run(livez="000").returncode == 0:
+        yield "API server not back after the patch: rc=0"
+    for livez in ("000", "500", "503"):  # the rerun finds the manifest patched
+        if n.run(livez=livez).returncode == 0 or n.has(proof_of(n)):
+            yield f"API server still not up (HTTP {livez}): reported as finished"
+            return
     yield from resumed(n, "API server patch failed")
+
+
+def anonymous_access_off(n):
+    for code in ("401", "403"):
+        n.reset()
+        r = n.run(livez=code)
+        if r.returncode != 0:
+            yield f"API server answering HTTP {code} counted as down: rc={r.returncode}"
 
 
 def kube_vip_step_failed(n):
@@ -238,11 +280,12 @@ def lost_kubelet_conf_master1_away(n):
 
 def legacy_finished(n):
     n.put(KUBELET, "etc/kubernetes/admin.conf", proof_of(n))
-    yield from joined(n, "joined by an older version", api="down")
+    yield from joined(n, "joined by an older version", api="down", livez="000")
 
 
 def legacy_half(n):
-    n.put(KUBELET, "etc/kubernetes/admin.conf")
+    n.put(KUBELET, "etc/kubernetes/admin.conf", text="conf\n")
+    n.put(APISERVER, text="apiserver\n")
     yield from refused(n, "half joined by an older version")
     n.put(proof_of(n), text="")
     yield from refused(n, "half joined, empty proof file")
@@ -250,7 +293,8 @@ def legacy_half(n):
     yield from resumed(n, "mark set by hand")
 
 
-STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, kube_vip_step_failed,
+STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, anonymous_access_off,
+          kube_vip_step_failed,
           reset_then_half, only_kubelet_conf_removed_then_half, lost_kubelet_conf_master1_away, legacy_finished,
           legacy_half]
 
@@ -258,10 +302,17 @@ STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_s
 def check(t, first_only=None):
     errors = []
     for provider in (None, "vagrant", "kakao"):
+        with tempfile.TemporaryDirectory() as tmp:  # what a normal join leaves
+            make_root(Path(tmp), t[JOIN], t[PATCH])
+            node = Node(Path(tmp), provider, None)
+            r = node.run()
+            if r.returncode != 0:
+                return [f"{provider or 'unset'}: fresh join: rc={r.returncode}: {err(r)}"]
+            normal = node.later()
         for state in STATES:
             with tempfile.TemporaryDirectory() as tmp:
-                make_root(Path(tmp), t[JOIN])
-                errors += [f"{provider or 'unset'}: {e}" for e in state(Node(Path(tmp), provider))]
+                make_root(Path(tmp), t[JOIN], t[PATCH])
+                errors += [f"{provider or 'unset'}: {e}" for e in state(Node(Path(tmp), provider, normal))]
             if first_only and any(first_only in e for e in errors):
                 return errors
     if "check R513 " not in t[REG] or "check-half-join.py --mutation-verify" not in t[REG]:
@@ -307,6 +358,18 @@ MUTATIONS = [
 ]
 
 
+# name, file, old, new, text the failure must contain
+OTHER = [
+    ("an already patched server is not waited for", PATCH, "  wait_for_apiserver\n  exit 0\n", "  exit 0\n",
+     "API server still not up (HTTP 000)"),
+    ("any HTTP answer counts", PATCH, "200|401|403)", "[1-9]*)", "API server still not up (HTTP 500)"),
+    ("401 and 403 count as down", PATCH, "200|401|403)", "200)", "API server answering HTTP 401 counted as down"),
+    ("a resume skips the root kubeconfig", JOIN, "sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config",
+     '[[ "${resume_join:-false}" == true ]] || sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config',
+     "a resume leaves other files than a normal join"),
+]
+
+
 def mutate(text, old, new):
     for o, n in zip(old, new) if isinstance(old, tuple) else [(old, new)]:
         if o not in text:
@@ -316,19 +379,19 @@ def mutate(text, old, new):
 
 
 def main():
-    t = {p: (ROOT / p).read_text() for p in (JOIN, REG)}
+    t = {p: (ROOT / p).read_text() for p in (JOIN, PATCH, REG)}
     errors = check(t)
     if errors:
         print("\n".join(f"FAIL: {e}" for e in errors))
         return 1
     caught = 0
     if "--mutation-verify" in sys.argv:
-        for name, old, new, reason in MUTATIONS:
-            mutated = mutate(t[JOIN], old, new)
+        for name, path, old, new, reason in [(m[0], JOIN, *m[1:]) for m in MUTATIONS] + OTHER:
+            mutated = mutate(t[path], old, new)
             if mutated is None:
                 print(f"FAIL: mutation anchor missing: {name}")
                 return 1
-            found = check(dict(t, **{JOIN: mutated}), first_only=reason)
+            found = check(dict(t, **{path: mutated}), first_only=reason)
             if not any(reason in e for e in found):
                 print(f"FAIL: mutation survived: {name} (expected '{reason}', got {found})")
                 return 1

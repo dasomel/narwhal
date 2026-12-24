@@ -3967,6 +3967,10 @@ PYEOF'
   # R511 (D-INIT-TAINT-RERUN, #1167): a rerun of master-1 provisioning removed the taint from every control plane.
   check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; bootstrap-pending exists when kubeadm init starts, 03-cni-install.sh retires it before it publishes the join files and scripts 02 to 05 hold one untaint command; 12 mutations caught" \
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
+
+  # R512 (D-1160-AUDIT-SIZE, #1160): alloy-logs reads audit.log only, so a small maxsize loses bursts; a large one fills the control-plane root disk.
+  check R512 "apiserver audit log maxsize 1000 / maxbackup 10 (CIS) / maxage 30 set once in 02-init-cluster.sh, total bounded at 11000 MiB, no other source; the existing-cluster procedure runs against a stub kubectl and df and keeps its backup and disk guards; 15 mutations rejected (#1160)" \
+    python3 scripts/test/lib/check-audit-log-size.py --mutation-verify
 }
 
 #=========================================

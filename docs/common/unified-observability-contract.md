@@ -147,7 +147,7 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 
 - kubectl의 WebSocket `exec`/`attach`/`port-forward`는 `GET`(verb `get`), SPDY는 `POST`(verb `create`)다. 그래서 2번 규칙은 verb를 제한하지 않고 4번보다 앞에 있어야 한다.
 - 세션 하나는 `ResponseStarted`(업그레이드 시점)와 `ResponseComplete`(종료 시점) 두 줄을 남긴다. 진행 중인 세션은 첫 줄로 보인다.
-- **`requestURI`에는 명령 인자(`command=`)와 proxy 요청의 query string이 그대로 기록되며 개인정보가 들어 있을 수 있다.** 비밀번호와 토큰을 인자로 넘기지 말 것(stdin 또는 mode 600 파일). Grafana 사용자는 누구나 읽을 수 있는 것으로 보이며(#1152, 로그인으로 확인하지 않음) portal은 `cluster-admin`으로 제한한다. 보존은 Loki 90일, 노드에서는 30일·백업 10개·파일당 100MB이다.
+- **`requestURI`에는 명령 인자(`command=`)와 proxy 요청의 query string이 그대로 기록되며 개인정보가 들어 있을 수 있다.** 비밀번호와 토큰을 인자로 넘기지 말 것(stdin 또는 mode 600 파일). Grafana 사용자는 누구나 읽을 수 있는 것으로 보이며(#1152, 로그인으로 확인하지 않음) portal은 `cluster-admin`으로 제한한다. 보존은 Loki 90일, 노드에서는 30일·백업 10개·파일당 1000MB이다(아래 "감사 로그 파일 크기"; 기존 클러스터는 적용 전까지 100MB).
 - 남아 있는 인자 전달 사례는 #1142에 있다. APISIX runbook 명령은 admin key를 stdin으로 넘긴다(#1149). 이전 명령을 실행했다면 `scripts/cluster/rotate-apisix-admin-key.sh`로 키를 교체한다. stdin/stdout 내용은 기록되지 않는다.
 - 늘어나는 양(계산값, 측정 아님): Kubernetes Dashboard API가 30초마다 `services/proxy`로 metrics-scraper를 확인해 클러스터 전체 하루 약 5,760줄, portal의 kubelet 설정 조회(`nodes/proxy`, 캐시 60초)가 노드당 하루 최대 2,880줄을 더한다. proxy 요청 하나는 두 줄이다.
 - kubelet의 10250 포트를 직접 호출하면 apiserver를 거치지 않아 기록되지 않는다.
@@ -260,6 +260,106 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 # 계속 안 뜨면: tail /var/log/pods/kube-system_kube-apiserver-*/kube-apiserver/*.log
 ```
 
+## 감사 로그 파일 크기 (`D-1160-AUDIT-SIZE`, R512)
+
+apiserver는 `--audit-log-maxsize=1000`(MiB), `--audit-log-maxbackup=10`, `--audit-log-maxage=30`을 쓴다. 원본은 `scripts/cluster/02-init-cluster.sh`의 kubeadm `ClusterConfiguration`이고, join하는 control plane은 그 `kubeadm-config`를 물려받는다.
+
+- **이유:** `alloy-logs`는 `audit.log`만 읽으므로 읽기 전에 로테이션된 파일은 Loki에 없다. 2026-12-24 kind 시험(단일 노드, 6MB 요청 200건을 2-3초에 전송, 각 2회): 100MB에서는 200줄 중 40줄만 읽었고 다른 계정의 이벤트 18건이 사라졌다. 1000MB(그 시험은 백업 5개)에서는 200줄을 모두 읽었다.
+- **백업 10개를 유지하는 이유:** CIS 1.2.21(kube-bench, Trivy KCV0021)이 10 이상을 요구한다. Alloy는 백업을 읽지 않으므로 탐지에는 백업 수가 아니라 파일 크기가 효과가 있다. 그래서 총량은 `maxsize`로 정한다.
+- **디스크 상한:** 디렉터리는 약 11GiB(11 x 1000MiB)이고, 지우는 중인 파일과 Alloy가 연 채로 지워진 파일까지 최대 약 13GiB다(추론, 측정하지 않음). 이전 값은 약 1.1GiB였다. 노드에 남는 기록도 그만큼 늘어난다. 요청을 보낼 수 있는 계정이 채우는 속도를 정하지만 상한은 넘지 않는다.
+- **노드별 여유:** Vagrant 게스트 루트는 첫 부팅에 약 1TB로 늘어나는 sparse 디스크라 실제 한계는 호스트 SSD다(control plane당 약 11GiB가 늘고 vmdk는 줄지 않는다). Kakao 루트 볼륨 기본값 200GB에서는 약 6%다. `volume_size` 최소값 50GB에서는 약 4분의 1이고, `nfs_data_volume_size = 0`(기본)이면 master-1 루트가 PV까지 함께 담으므로 `NodeHighDiskUsage`(85%)와 여유 공간을 먼저 확인한다.
+- **택하지 않은 값:** 100/10과 200/10은 시험의 폭주(약 1.2GB)보다 훨씬 작다. 500/10(약 5.5GiB)은 측정하지 않았고 같은 폭주에서 두 번 로테이션되므로 유실이 예상된다(추론). 2000/10(22GiB 이상)은 50GB 루트에 크다. 1000/5는 시험한 값이지만 CIS에 어긋난다. `--audit-log-compress`는 내용이 압축되지 않으면 상한을 줄이지 못하고 압축 중 파일이 더 쌓일 수 있다.
+- **여전히 유실되는 것:** Alloy가 옛 파일을 읽는 동안 로테이션이 한 번 더 일어나면 그 사이 파일은 읽히지 않는다. 읽는 속도보다 빠른 쓰기가 계속되면 파일 크기와 무관하게 유실된다. 시험보다 큰 폭주는 측정하지 않았다. `AuditLogLinesLost`는 계속 필요하다.
+- **Alloy 메모리 limit(512Mi)은 바꾸지 않았다.** 시험의 최대치는 cgroup `memory.current`(page cache 포함)다. 같은 1000MB, 같은 200줄 폭주에서 188MiB와 504MiB가 나왔고 100MB 파일에서도 #1158 시험은 460MiB였다. OOM kill은 없었다. heap인지 page cache인지는 가르지 못했다.
+
+### 기존 클러스터에 적용 (감사 로그 크기)
+
+새 설치에는 자동 적용된다. 기존 클러스터는 `kubeadm-config`를 먼저 바꾸고(그래야 `kubeadm upgrade`나 join이 옛 값을 다시 쓰지 않는다) control plane을 **한 번에 한 노드씩, 사람이 지켜보며** 바꾼다. static Pod가 다시 만들어지므로 control plane이 1대면 API가 끊긴다(같은 재시작을 kind에서 측정한 값 약 38-48초). 이 절차는 stub으로만 실행했고 실제 클러스터에서는 실행하지 않았다. 모든 블록은 노드의 root 셸(`sudo -i`)에서 순서대로 실행한다.
+
+```bash
+# audit-size 0) kubeadm-config: 클러스터에서 한 번, 아무 control plane에서
+umask 077
+K="kubectl --kubeconfig /etc/kubernetes/admin.conf"
+B=/var/lib/narwhal/audit-log-size/1000x10
+C=$(mktemp)
+install -d -m 700 "$B"
+if $K -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' > "$C" \
+  && [ "$(yq '[.apiServer.extraArgs[] | select(.name == "audit-log-maxsize" or .name == "audit-log-maxbackup")] | length' "$C")" = 2 ]; then
+  [ -e "$B/ClusterConfiguration.yaml" ] || cp "$C" "$B/ClusterConfiguration.yaml"
+  yq -i '(.apiServer.extraArgs[] | select(.name == "audit-log-maxsize") | .value) = "1000" | (.apiServer.extraArgs[] | select(.name == "audit-log-maxbackup") | .value) = "10"' "$C" \
+    && $K -n kube-system patch cm kubeadm-config --type merge -p "$(C="$C" yq -n -o=json '.data.ClusterConfiguration = load_str(strenv(C))')"
+else
+  echo "STOP: ClusterConfiguration을 읽지 못했거나 audit-log 항목이 없다. 바꾼 것 없음"
+fi
+$K -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' | yq '.apiServer.extraArgs[] | select(.name == "audit-log-max*")'
+rm -f "$C"
+```
+
+```bash
+# audit-size 1) 사전 확인과 백업. 백업은 통과했을 때만, 처음 한 번만 만든다
+umask 077
+NODE=<k8s 노드명>; IP=<노드IP>
+M=/etc/kubernetes/manifests/kube-apiserver.yaml
+T=/etc/kubernetes/.narwhal-tmp   # manifests 밖, 같은 파일시스템
+B=/var/lib/narwhal/audit-log-size/1000x10
+L=/var/log/kubernetes/audit
+K="kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443"
+D='del(.metadata.annotations."narwhal.io/audit-log-size") | del(.spec.containers[0].command[] | select(test("^--audit-log-max(size|backup)=")))'
+OK=
+# 최대 13GiB를 더 써도 15%가 남아야 한다 (NodeHighDiskUsage 85%)
+df -Pk "$L" | awk 'NR==2 { ok = ($4 - 13*1024*1024 >= $2 * 0.15) } END { exit !ok }' \
+  && [ "$(grep -cE -- '- --audit-log-max(size|backup)=' "$M")" = 2 ] && $K get --raw /readyz && OK=1
+install -d -m 700 "$T" "$B"
+if [ "$OK" = 1 ] && [ ! -e "$B/kube-apiserver.yaml" ]; then
+  cp -p "$M" "$B/kube-apiserver.yaml.tmp" && mv "$B/kube-apiserver.yaml.tmp" "$B/kube-apiserver.yaml"
+fi
+if [ ! -s "$B/kube-apiserver.yaml" ]; then
+  OK=
+elif cmp -s <(yq "$D" "$M") <(yq "$D" "$B/kube-apiserver.yaml"); then
+  echo "rollback: $B/kube-apiserver.yaml"
+else
+  OK=; echo "STOP: $B 백업 뒤에 manifest가 바뀌었다(업그레이드 등). 이 백업으로 롤백하면 옛 버전으로 돌아간다."
+fi
+```
+
+```bash
+# audit-size 2) 적용: 1)이 통과했을 때만
+if [ "$OK" = 1 ]; then
+  yq '(.spec.containers[0].command[] | select(test("^--audit-log-maxsize="))) = "--audit-log-maxsize=1000" | (.spec.containers[0].command[] | select(test("^--audit-log-maxbackup="))) = "--audit-log-maxbackup=10" | .metadata.annotations."narwhal.io/audit-log-size" = "1000x10"' "$M" > "$T/kube-apiserver.yaml" \
+    && [ -s "$T/kube-apiserver.yaml" ] && mv "$T/kube-apiserver.yaml" "$M"
+else
+  echo "STOP: preflight or backup failed, nothing changed"
+fi
+```
+
+```bash
+# audit-size 3) 확인: 새 Pod(annotation 일치) + Ready + 실행 인자
+for i in $(seq 60); do
+  [ "$($K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.metadata.annotations.narwhal\.io/audit-log-size}' 2>/dev/null)" = 1000x10 ] \
+    && $K get --raw /readyz >/dev/null 2>&1 && break
+  sleep 5
+done
+$K -n kube-system wait --for=condition=Ready "pod/kube-apiserver-$NODE" --timeout=120s
+$K -n kube-system get pod "kube-apiserver-$NODE" -o jsonpath='{.spec.containers[0].command}' | tr ',' '\n' | grep audit-log-max
+ls -l "$L"
+```
+
+세 인자가 `maxsize=1000`, `maxbackup=10`, `maxage=30`이고 Ready이면 다음 노드로 간다. `STOP`이 백업 뒤의 manifest 변경 때문이면 `$B/kube-apiserver.yaml`의 이름을 바꾸고 1)부터 다시 한다.
+
+**롤백**(5분 안에 Ready가 안 되거나 확인이 실패하면). manifest를 백업 시점으로 되돌린다. `kubeadm-config`는 `$B/ClusterConfiguration.yaml`을 0)의 `patch` 명령으로 다시 넣는다. 이미 만들어진 1000MB 백업은 `maxbackup` 개수에서 밀려날 때까지 남는다.
+
+```bash
+# audit-size 롤백
+M=/etc/kubernetes/manifests/kube-apiserver.yaml
+T=/etc/kubernetes/.narwhal-tmp
+B=/var/lib/narwhal/audit-log-size/1000x10
+if [ -s "$B/kube-apiserver.yaml" ]; then
+  install -d -m 700 "$T" && install -m 600 "$B/kube-apiserver.yaml" "$T/kube-apiserver.yaml" && mv "$T/kube-apiserver.yaml" "$M"
+else
+  echo "STOP: backup not found in $B"
+fi
+```
+
 ## 감사 로그 경보 대응
 
 `prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 여섯 개의 대응 절차다(`D-357-AUDIT-ALERTS`, `D-1160-LOSS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.
@@ -288,15 +388,15 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 
 ### AuditLogLinesLost 대응
 
-의미: apiserver가 감사 백엔드로 보낸 이벤트 수(`apiserver_audit_event_total`, 로그 백엔드에서 stage마다 한 줄)가 alloy-logs가 `audit.log`에서 읽은 줄 수(`loki_source_file_read_lines_total`)보다 `window` 라벨의 시간(10분 또는 20분) 동안 100줄 넘게 많다(`D-1160-LOSS`, #1160). alloy-logs는 `audit.log`만 따라가므로, 읽기 전에 로테이션된 파일의 줄은 Loki에 없다. 2026-12-24 #1158 kind 시험에서 최대 크기 요청 200건을 2.7초에 보내 40건만 Loki에 남았다(유실은 측정했고, 그 시험에서 로테이션이 원인인지는 따로 측정하지 않았다). apiserver가 기록에 실패한 이벤트도 이 차이에 들어간다. alloy-logs 읽기 샘플이 최근 2분 안에 하나도 없으면 발화하지 않는다(`D-1160-SCRAPE-GUARD`). 그 상태는 `AuditLogIngestStalled`(5분 뒤)가 맡는다. 여러 파드 중 하나만 없으면 그대로 발화한다. 이 조건은 시험의 원시 샘플을 promtool로 재생해 확인했고 클러스터에서는 확인하지 않았다. 단일 노드에서 alloy-logs가 2분 넘게 없으면 이 경보는 샘플이 돌아올 때까지 조용하고, 3분 수집 차단에서는 아무 경보도 울리지 않았다(유실 0줄).
+의미: apiserver가 감사 백엔드로 보낸 이벤트 수(`apiserver_audit_event_total`, 로그 백엔드에서 stage마다 한 줄)가 alloy-logs가 `audit.log`에서 읽은 줄 수(`loki_source_file_read_lines_total`)보다 `window` 라벨의 시간(10분 또는 20분) 동안 100줄 넘게 많다(`D-1160-LOSS`, #1160). alloy-logs는 `audit.log`만 따라가므로, 읽기 전에 로테이션된 파일의 줄은 Loki에 없다. 2026-12-24 #1158 kind 시험에서 최대 크기 요청 200건을 2.7초에 보내 40건만 Loki에 남았다(유실은 측정했고, 그 시험에서 로테이션이 원인인지는 따로 측정하지 않았다). apiserver가 기록에 실패한 이벤트도 이 차이에 들어간다. alloy-logs 읽기 샘플이 최근 2분 안에 하나도 없으면 발화하지 않는다(`D-1160-SCRAPE-GUARD`). 그 상태는 `AuditLogIngestStalled`(5분 뒤)가 맡는다. 여러 파드 중 하나만 없으면 그대로 발화한다. 이 조건은 시험의 원시 샘플을 promtool로 재생해 확인했고 클러스터에서는 확인하지 않았다. 단일 노드에서 alloy-logs가 2분 넘게 없으면 이 경보는 샘플이 돌아올 때까지 조용하고, 3분 수집 차단에서는 아무 경보도 울리지 않았다(유실 0줄). 단일 노드에서 `alloy-logs` 수집이 5번 중 4번 이상 계속 실패하면 그동안 유실이 있어도 `AuditLogLinesLost`와 `AuditLogIngestStalled`가 모두 조용하다(promtool).
 
 **kind 시험 측정(2026-12-24).** 단일 노드 kind, Kubernetes v1.38.0, kube-prometheus-stack 96.4.0, Loki 22.2.0(파일시스템), k8s-monitoring 4.6.4, 위 조건(guard) 없는 식. 실제 설치와 다른 점: 컨트롤 플레인 1개, kind, 파일시스템 Loki, 합성 부하.
 
 | 상황 | 결과 |
 |---|---|
-| 조용한 부하 / 평상 부하 24분 / 22분 | 경보 없음 |
+| 08:06-08:30의 24분(부하 단계 변화, helm 작업) / 10:23-10:45의 22분(약 10줄/s 일정 부하, 컨테이너 재시작 1회 포함) | 경보 없음 |
 | 최대 크기 요청 200건(폭주 줄 160개 유실), 2회 | 10분 창이 2분 53초, 2분 55초 뒤 발화. 10분 창은 약 7분, 10분 뒤, 20분 창은 약 17분, 20분 뒤 해제 |
-| 같은 폭주 + 약 2줄/s 증가 | 20분 창만 18분 늦게 약 1분 발화 |
+| 같은 폭주 + 약 2줄/s 증가 | 20분 창만 18분 늦게 약 1분 발화(표본 1회) |
 | 같은 폭주 + 약 20줄/s 증가(162줄 유실) | 경보 없음 |
 | alloy-logs 파드 삭제(42줄 유실), 컨테이너 재시작 | 경보 없음 |
 | apiserver 재시작(유실 0줄) | 오탐 없음. 차이는 최저 -1345 |
@@ -306,9 +406,9 @@ kubectl --kubeconfig /etc/kubernetes/admin.conf --server=https://$IP:6443 get --
 | apiserver 메트릭 drop | `AuditLogLossUnobservable` 11분 13초 |
 | 규칙 그룹 평가 시간 | 중앙값 0.84ms, 최대 9.39ms |
 
-**apiserver 재시작 뒤에는 유실이 가려질 수 있다.** 마지막 수집 뒤 종료까지의 이벤트는 카운터에 남지 않고, 창 시작이 수집 공백(시험에서 150초)에 걸리면 `increase()`가 공백 너머를 보지 못해 차이가 음수가 된다. 시험에서 10분 창은 약 12분, 20분 창은 약 22분 동안 -100 아래였다. 시험 모양의 모의에서는 재시작 2분 전부터 3분 뒤까지의 500줄 유실이 끝까지 발화하지 않았고, 그 뒤의 유실은 늦게라도 발화했다. 재시작 전후의 유실은 노드의 감사 로그로 확인한다.
+**apiserver 재시작 뒤에는 유실이 가려질 수 있다.** 마지막 수집 뒤 종료까지의 이벤트는 카운터에 남지 않고, 창 시작이 수집 공백(시험에서 150초)에 걸리면 `increase()`가 공백 너머를 보지 못해 차이가 음수가 된다. 시험에서 10분 창은 약 12분, 20분 창은 약 22분 동안 -100 아래였다. 시험 모양의 모의에서는 재시작 2분 전부터 3분 뒤까지의 500줄 유실이 끝까지 발화하지 않았고, 그 뒤의 유실은 늦게라도 발화했다. 마지막 수집과 apiserver 종료 사이의 유실은 그 이벤트가 카운터에 없으므로 크기와 관계없이 드러나지 않는다. 재시작 전후의 유실은 노드의 감사 로그로 확인한다.
 
-1. 각 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/`를 로테이션 파일까지 먼저 다른 곳에 복사한다. 노드 로그도 `--audit-log-maxbackup=10`, `--audit-log-maxsize=100`으로 오래된 파일을 지운다(같은 시험에서 200건 중 34건이 노드에서도 삭제됨).
+1. 각 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/`를 로테이션 파일까지 먼저 다른 곳에 복사한다. 노드 로그도 `--audit-log-maxbackup=10`, `--audit-log-maxsize=1000`으로 오래된 파일을 지운다(100MB였던 시험에서는 200건 중 34건이 노드에서도 삭제됨). 1000MB에서도 읽는 속도보다 빠르게 계속 쓰이면 유실된다("감사 로그 파일 크기" 절).
 2. `AuditLogWriteFailed`를 확인한다. 발화 중이면 로테이션이 아니라 기록 실패가 원인일 수 있고, 그 이벤트는 노드에도 없을 수 있다.
 3. 경보 시각 전후의 요청 주체를 Loki와 노드 로그의 `user.username`으로 확인한다. 한 주체의 폭주는 다른 사용자의 이벤트도 함께 밀어낼 수 있다.
 4. alloy-logs 재시작과 파드 교체를 확인한다(`kubectl -n monitoring get pod`의 RESTARTS와 AGE). 파드를 새로 만들면 그사이의 줄은 실제로 유실된다. 같은 파드의 컨테이너 재시작은 마지막 수집 뒤 읽은 줄(최대 30초 분)이 카운터에서 빠져 실제 유실 없이도 100줄을 넘을 수 있다.

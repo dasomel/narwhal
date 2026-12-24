@@ -54,10 +54,14 @@ export function SortableHeader({
 function ExpandedVulnPanel({ image }: { image: string }) {
   const t = useT()
 
-  const { data: detail, isLoading } = useQuery<ImageVulnReport>({
+  const { data: detail, isLoading, isError, refetch } = useQuery<ImageVulnReport | null>({
     queryKey: ["security-vuln-detail", image],
-    queryFn: () =>
-      fetch(`/api/security/vulnerabilities?image=${encodeURIComponent(image)}`).then((r) => r.json()),
+    queryFn: async () => {
+      const response = await fetch(`/api/security/vulnerabilities?image=${encodeURIComponent(image)}`)
+      if (response.status === 404) return null
+      if (!response.ok) throw new Error(String(response.status))
+      return response.json()
+    },
     enabled: true,
     staleTime: 60_000,
   })
@@ -76,6 +80,7 @@ function ExpandedVulnPanel({ image }: { image: string }) {
 
   return (
     <div className="px-6 py-4 bg-muted/10 border-t border-dashed">
+      {isError && <div className="mb-2"><DataState state={detail ? "stale" : "unavailable"} onRetry={() => { void refetch() }} /></div>}
       {isLoading ? (
         <span className="text-sm text-muted-foreground animate-pulse">{t("common.loading")}</span>
       ) : detail ? (
@@ -142,7 +147,7 @@ function ExpandedVulnPanel({ image }: { image: string }) {
             </div>
           )}
         </div>
-      ) : (
+      ) : isError ? null : (
         <span className="text-sm text-muted-foreground">{t("common.notFound")}</span>
       )}
     </div>
@@ -171,10 +176,11 @@ export function VulnerabilitiesTable({ initialData }: Props) {
     return params.toString()
   }, [severity, namespace])
 
-  const { data: result = { rows: initialData ?? [], partial: false }, isLoading, isError, refetch } = useQuery<{ rows: WorkloadVulnRow[]; partial: boolean }>({
+  const { data, isLoading, isError, refetch } = useQuery<{ rows: WorkloadVulnRow[]; partial: boolean }>({
     queryKey: ["security-vulnerabilities", severity, namespace],
     queryFn: async () => {
       const response = await fetch(`/api/security/vulnerabilities?${queryParamStr}`)
+      if (!response.ok) throw new Error(String(response.status))
       return {
         rows: await response.json() as WorkloadVulnRow[],
         partial: response.headers.get("X-Partial-Data") === "true",
@@ -185,6 +191,8 @@ export function VulnerabilitiesTable({ initialData }: Props) {
       : undefined,
     staleTime: 60_000,
   })
+  // No fallback to the server-rendered rows: for a filtered query they would be unfiltered.
+  const result = useMemo(() => data ?? { rows: [], partial: false }, [data])
   const rows = result.rows
 
   const allNamespaces = useMemo(() => {
@@ -307,9 +315,10 @@ export function VulnerabilitiesTable({ initialData }: Props) {
       </div>
 
       <Card className="p-0 overflow-hidden">
+        {isError && rows.length > 0 && <div className="p-4 pb-0"><DataState state="stale" onRetry={() => { void refetch() }} /></div>}
         {isLoading ? (
           <DataState state="loading" onRetry={() => { void refetch() }} />
-        ) : isError ? (
+        ) : isError && rows.length === 0 ? (
           <DataState state="unavailable" onRetry={() => { void refetch() }} />
         ) : pageRows.length === 0 ? (
           <DataState state="empty" />

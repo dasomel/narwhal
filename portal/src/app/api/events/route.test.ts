@@ -13,7 +13,7 @@ vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
   return { ...actual, getArgoAppsResult: vi.fn() }
 })
-vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
+vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
@@ -22,7 +22,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 
 const { auth } = await import("@/lib/auth")
 const { getArgoAppsResult } = await import("@/lib/argocd")
-const { getAlerts } = await import("@/lib/alertmanager")
+const { getAlertsOrThrow } = await import("@/lib/alertmanager")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
@@ -87,7 +87,7 @@ beforeEach(() => {
   const cache = new Map<string, unknown>()
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
-  vi.mocked(getAlerts).mockResolvedValue([])
+  vi.mocked(getAlertsOrThrow).mockResolvedValue([])
   vi.mocked(cacheGet).mockImplementation(async (key: string) => cache.get(key) ?? null)
   vi.mocked(cacheSet).mockImplementation(async (key: string, value: unknown) => {
     cache.set(key, value)
@@ -210,7 +210,7 @@ describe("GET /api/events — scope enforcement", () => {
   })
 
   it("filters Alertmanager alerts by structured namespace label, not text", async () => {
-    vi.mocked(getAlerts).mockResolvedValue([platformAlert, frontendAlert] as never)
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([platformAlert, frontendAlert] as never)
     vi.mocked(auth).mockResolvedValue(frontendTeamSession as never)
     const res = await GET(req())
     expect(res.status).toBe(200)
@@ -221,7 +221,7 @@ describe("GET /api/events — scope enforcement", () => {
   })
 
   it("hides namespace-less alerts from non-admins and shows them to cluster-admin", async () => {
-    vi.mocked(getAlerts).mockResolvedValue([platformAlert, frontendAlert, clusterWideAlert] as never)
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([platformAlert, frontendAlert, clusterWideAlert] as never)
 
     vi.mocked(auth).mockResolvedValue(frontendTeamSession as never)
     const devRes = await GET(req())
@@ -282,7 +282,7 @@ describe("GET /api/events — project revocation cache isolation (M2)", () => {
           ], state: "ok" }),
         }
       })
-      vi.doMock("@/lib/alertmanager", () => ({ getAlerts: vi.fn().mockResolvedValue([]) }))
+      vi.doMock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn().mockResolvedValue([]) }))
       vi.doMock("@/lib/valkey", () => ({
         cacheGet: vi.fn(async (key: string) => sharedCache.get(key) ?? null),
         cacheSet: vi.fn(async (key: string, value: unknown) => {
@@ -347,7 +347,7 @@ describe("GET /api/events — ArgoCD dependency state", () => {
   it("flags an unavailable ArgoCD in X-Argocd-State / X-Argocd-Reason, keeps alerts and does not cache", async () => {
     vi.mocked(auth).mockResolvedValue(platformTeamSession as never)
     vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "unavailable", reason: "timeout" })
-    vi.mocked(getAlerts).mockResolvedValue([
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([
       {
         labels: { alertname: "OwnAlert", namespace: "platform-system", severity: "warning" },
         annotations: { summary: "own alert" },

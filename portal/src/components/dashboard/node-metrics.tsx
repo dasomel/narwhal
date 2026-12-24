@@ -10,14 +10,14 @@ import { apiFetchJson } from "@/lib/scope-guard"
 
 interface NodeMetric {
   node: string
-  role: string
+  role: string | null
   cpu: { cores?: number | null; usagePercent: number | null }
   memory: { totalBytes?: number | null; usagePercent: number | null }
   disk: { totalBytes?: number | null; usagePercent: number | null }
 }
 
 interface MetricsResponse {
-  nodeMetrics?: NodeMetric[]
+  nodeMetrics?: NodeMetric[] | null
 }
 
 type SortKey = "node" | "role" | "cpu" | "memory" | "disk"
@@ -101,7 +101,7 @@ export function NodeMetrics() {
     return [...nodes].sort((a, b) => {
       let cmp = 0
       if (sortKey === "node") cmp = a.node.localeCompare(b.node)
-      else if (sortKey === "role") cmp = a.role.localeCompare(b.role)
+      else if (sortKey === "role") cmp = (a.role ?? "").localeCompare(b.role ?? "")
       else if (sortKey === "cpu") cmp = (a.cpu.usagePercent ?? -1) - (b.cpu.usagePercent ?? -1)
       else if (sortKey === "memory") cmp = (a.memory.usagePercent ?? -1) - (b.memory.usagePercent ?? -1)
       else if (sortKey === "disk") cmp = (a.disk.usagePercent ?? -1) - (b.disk.usagePercent ?? -1)
@@ -124,6 +124,8 @@ export function NodeMetrics() {
           <DataState state="loading" onRetry={() => { void refetch() }} />
         ) : isError ? (
           <DataState state="error" onRetry={() => { void refetch() }} />
+        ) : nodes === null ? (
+          <DataState state="unavailable" onRetry={() => { void refetch() }} />
         ) : !nodes || nodes.length === 0 ? (
           <DataState state="empty" />
         ) : (
@@ -160,7 +162,7 @@ export function NodeMetrics() {
                             : "bg-narwhal-accent/15 text-narwhal-accent hover:bg-narwhal-accent/15"
                         }
                       >
-                        {n.role}
+                        {n.role ?? "—"}
                       </Badge>
                     </td>
                     <td className="py-3 pr-4 min-w-[120px]">

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { auth, requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getNamespacesForScope } from "@/lib/k8s-client"
+import { getNamespacesForScope, readFailureReason } from "@/lib/k8s-client"
 import { clusterContextErrorResponse, parseClusterId } from "@/lib/cluster-request"
 import { GiteaError, GiteaCredentialError, isGiteaConfigured, requestTenantNamespace } from "@/lib/gitea"
 import { namespaceVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
@@ -47,7 +47,8 @@ export async function GET(request?: Request) {
   } catch (err) {
     const mapped = clusterContextErrorResponse(err, clusterId)
     if (mapped) return mapped
-    throw err
+    console.warn("[api/namespaces] namespaces could not be read:", (err as Error).message)
+    return NextResponse.json({ error: "Namespaces could not be read", reason: readFailureReason(err) }, { status: 503 })
   }
 }
 

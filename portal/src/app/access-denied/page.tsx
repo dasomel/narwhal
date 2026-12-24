@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation"
 import { AccessDeniedView } from "@/components/auth/access-denied-view"
 import { auth } from "@/lib/auth"
-import { hasSessionAccess } from "@/lib/scope"
+import { getEffectiveScope, hasSessionAccess } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
 
@@ -21,5 +21,7 @@ export default async function AccessDeniedPage({
 
   const account = session.user?.email ?? session.user?.name ?? null
   const role = session.user?.role ?? "guest"
-  return <AccessDeniedView account={account} role={role} variant={scopeChanged ? "scope-changed" : "denied"} />
+  // #1180: denied because the namespace list could not be read is not "you have no team".
+  const unchecked = !scopeChanged && (await getEffectiveScope(session)).namespacesUnread
+  return <AccessDeniedView account={account} role={role} variant={scopeChanged ? "scope-changed" : unchecked ? "unchecked" : "denied"} />
 }

@@ -15,11 +15,12 @@ import { cn } from "@/lib/utils"
 interface AccessDeniedViewProps {
   account: string | null
   role: string
-  variant?: "denied" | "scope-changed"
+  variant?: "denied" | "scope-changed" | "unchecked"
 }
 
 export function AccessDeniedView({ account, role, variant = "denied" }: AccessDeniedViewProps) {
   const scopeChanged = variant === "scope-changed"
+  const unchecked = variant === "unchecked"
   const t = useT()
   const [signingOut, setSigningOut] = useState(false)
 
@@ -58,13 +59,13 @@ export function AccessDeniedView({ account, role, variant = "denied" }: AccessDe
         <Card className="w-full max-w-lg p-6 sm:p-8 space-y-5">
           <div className="flex flex-col items-center gap-3 text-center">
             <Narwhal state="warning" size={72} />
-            <h1 className="text-xl font-bold text-foreground">{scopeChanged ? t("accessDenied.scopeChangedTitle") : t("accessDenied.title")}</h1>
+            <h1 className="text-xl font-bold text-foreground">{scopeChanged ? t("accessDenied.scopeChangedTitle") : unchecked ? t("accessDenied.uncheckedTitle") : t("accessDenied.title")}</h1>
           </div>
 
-          <DataState state="unauthorized" reason={scopeChanged ? t("accessDenied.scopeChangedDescription") : t("accessDenied.description")} />
+          <DataState state="unauthorized" reason={scopeChanged ? t("accessDenied.scopeChangedDescription") : unchecked ? t("accessDenied.uncheckedDescription") : t("accessDenied.description")} />
 
           <p className="text-center text-sm text-muted-foreground">
-            {scopeChanged ? t("accessDenied.scopeChangedHint") : t("accessDenied.hint")}
+            {scopeChanged ? t("accessDenied.scopeChangedHint") : unchecked ? t("accessDenied.uncheckedHint") : t("accessDenied.hint")}
           </p>
 
           {scopeChanged && (

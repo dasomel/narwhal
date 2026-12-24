@@ -129,13 +129,13 @@ export interface RbacResponseV2 { bindings: RbacBindingV2[]; summary: RbacSummar
 
 export interface NamespaceUsageV2 {
   namespace: string
-  cpuPercent: number          // usage / requests * 100 (as today)
-  memoryPercent: number
-  podCount: number
-  cpuUsedCores: number        // absolute, 3 decimals
-  cpuRequestedCores: number
-  memUsedBytes: number
-  memRequestedBytes: number
+  cpuPercent: number | null          // usage / requests * 100 (as today)
+  memoryPercent: number | null
+  podCount: number | null
+  cpuUsedCores: number | null        // absolute, 3 decimals
+  cpuRequestedCores: number | null
+  memUsedBytes: number | null
+  memRequestedBytes: number | null
   noRequestPods: number       // pods in ns with ANY container missing cpu+memory requests
 }
 export interface TopPod {
@@ -155,9 +155,9 @@ export interface ResourcesResponseV2 {
   topCpuPods: TopPod[]        // top 10 by cpu usage, cluster-wide (exclude kube-*)
   topMemPods: TopPod[]        // top 10 by memory
   cluster: {
-    cpuPercent: number
-    memPercent: number
-    totalPods: number
+    cpuPercent: number | null
+    memPercent: number | null
+    totalPods: number | null
     noRequestPods: number
     // See src/app/api/governance/resources/route.ts's ResourcesResponseV2 for why this
     // exists: cpuPercent/memPercent mean different things (cluster capacity vs. requests

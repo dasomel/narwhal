@@ -176,7 +176,7 @@ describe("provider-secret", () => {
       const mockFetch = vi.fn()
       global.fetch = mockFetch
       mockFetch.mockResolvedValueOnce(new Response("{}", { status: 401 }))
-      await getRoutes()
+      await expect(getRoutes()).rejects.toThrow()
       expect(mockFetch.mock.calls[0][1].headers["X-API-KEY"]).toBe("aaaa")
       rewriteSameStamp(file)
       mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ list: [] }), { status: 200, headers: { "content-type": "application/json" } }))

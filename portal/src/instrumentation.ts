@@ -17,6 +17,7 @@ export async function register() {
     // in-cluster Tempo OTLP/HTTP endpoint is the intended default in every environment.
     const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || "http://tempo.monitoring.svc.cluster.local:4318"
 
+    const { getAppVersion } = await import("./lib/app-version")
     const { NodeSDK } = await import("@opentelemetry/sdk-node")
     const { resourceFromAttributes } = await import("@opentelemetry/resources")
     const { OTLPTraceExporter } = await import(
@@ -36,7 +37,7 @@ export async function register() {
     const sdk = new NodeSDK({
       resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME ?? "idp-portal",
-        [ATTR_SERVICE_VERSION]: process.env.npm_package_version ?? "0.1.0",
+        [ATTR_SERVICE_VERSION]: getAppVersion().version,
       }),
       traceExporter: exporter,
       instrumentations: [

@@ -11,7 +11,7 @@ export async function GET(): Promise<NextResponse<HeroResponse | { error: string
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   try {
-    const scoped = await requireEffectiveScope(session)
+    const scoped = await requireEffectiveScope(session, undefined, { allowUnread: true })
     if ("denied" in scoped) return scoped.denied
     const hero = await getHeroResponse(scoped.scope)
     return withScopeHeader(NextResponse.json(hero), scoped.scope)

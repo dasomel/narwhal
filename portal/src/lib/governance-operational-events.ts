@@ -44,7 +44,10 @@ export async function getOperationalEventsResponse(): Promise<NextResponse> {
   }
 
   try {
-    const { items: events, truncated } = await getEventsBounded()
+    const read = await getEventsBounded()
+    // #1180: not cached, and not an empty event list.
+    if (!read) return NextResponse.json({ error: "Events could not be read", reason: "unreachable" }, { status: 503 })
+    const { items: events, truncated } = read
     const items: OperationalEventEntry[] = events
       .filter((event) => event.lastTimestamp || event.firstTimestamp)
       .sort((a, b) => new Date(b.lastTimestamp ?? b.firstTimestamp ?? 0).getTime() - new Date(a.lastTimestamp ?? a.firstTimestamp ?? 0).getTime())

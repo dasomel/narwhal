@@ -15,12 +15,19 @@ interface Route {
   plugins?: Record<string, unknown>
 }
 
+/** An error body is not a route list (#1180). Shared with the prewarmer, which fills the same query. */
+export async function fetchRoutes(): Promise<Route[]> {
+  const response = await fetch("/api/settings/routes")
+  if (!response.ok) throw new Error(String(response.status))
+  return response.json()
+}
+
 export function RoutesTable() {
   const qc = useQueryClient()
   const t = useT()
   const { data: routes, isLoading, isError, refetch } = useQuery<Route[]>({
     queryKey: ["apisix-routes"],
-    queryFn: () => fetch("/api/settings/routes").then((r) => r.json()),
+    queryFn: fetchRoutes,
   })
 
   const toggleMutation = useMutation({
@@ -37,8 +44,10 @@ export function RoutesTable() {
     <Card className="p-5">
       <h2 className="font-semibold text-foreground mb-4">{t("routes.title")}</h2>
       {isLoading ? <DataState state="loading" onRetry={() => { void refetch() }} />
-        : isError ? <DataState state="error" onRetry={() => { void refetch() }} />
+        : isError && !routes?.length ? <DataState state="unavailable" onRetry={() => { void refetch() }} />
         : !routes?.length ? <DataState state="empty" /> : (
+        <>
+        {isError && <DataState state="stale" onRetry={() => { void refetch() }} />}
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-left text-muted-foreground">
@@ -74,6 +83,7 @@ export function RoutesTable() {
             ))}
           </tbody>
         </table>
+        </>
       )}
     </Card>
   )

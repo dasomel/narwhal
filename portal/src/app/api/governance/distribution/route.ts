@@ -77,7 +77,7 @@ export async function GET() {
       getAllPodsForDistribution(),
       getNodeMetrics().catch((err) => {
         console.warn("[governance/distribution] Prometheus getNodeMetrics failed (non-fatal):", err)
-        return []
+        return null
       }),
     ])
     const nodes = nodesResult.items
@@ -238,7 +238,7 @@ export async function GET() {
       const role = controlPlaneNodes.has(name) ? "control-plane" : "worker"
       const podCount = nodePodCounts[name] ?? 0
 
-      const metric = promMetrics.find((m) => m.node === name)
+      const metric = promMetrics?.find((m) => m.node === name)
       const cpuPercent = metric ? metric.cpu.usagePercent : null
       const memPercent = metric ? metric.memory.usagePercent : null
 
@@ -292,7 +292,8 @@ export async function GET() {
     }
 
     try {
-      await cacheSet(cacheKey, response, cacheTtl("governanceDistributionV2"))
+      // Without node metrics the load figures are dashes: not kept (#1180).
+      if (promMetrics) await cacheSet(cacheKey, response, cacheTtl("governanceDistributionV2"))
     } catch (err) {
       console.warn("[governance/distribution] Cache write failed (non-fatal):", err)
     }
@@ -300,6 +301,6 @@ export async function GET() {
     return NextResponse.json(response)
   } catch (err) {
     console.error("[governance/distribution] Error handling GET:", err)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return NextResponse.json({ error: "Distribution could not be read", reason: "upstream_unavailable" }, { status: 503 })
   }
 }

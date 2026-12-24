@@ -3,7 +3,7 @@ import { cacheKeys, cacheTtl } from "./cache-keys"
 import { getArgoAppsOrThrow } from "./argocd"
 import { getAlertsOrThrow } from "./alertmanager"
 import { getNodeReadiness, getControlPlaneHealth, type ControlPlanePodHealth } from "./k8s-client"
-import { alertVisible, type EffectiveScope } from "./scope"
+import { alertVisible, type EffectiveScope, isScopeUnread } from "./scope"
 import type { PlatformStatus, StatusComponent, StatusIncident, ComponentStatus } from "@/types/api"
 
 // ---------------------------------------------------------------------------
@@ -118,6 +118,10 @@ function buildSummary(
 ): string {
   if (overall === "healthy") return "All systems operational"
   const unhealthy = components.filter((c) => c.status === "degraded" || c.status === "down")
+  // Nothing is known to be wrong, something could not be read: do not write "0 component(s)".
+  if (unhealthy.length === 0 && incidents.length === 0 && unavailable.length > 0) {
+    return `Status incomplete: ${unavailable.join(", ")} unreachable`
+  }
   const names = unhealthy.map((c) => c.id).join(", ")
   if (overall === "down") {
     return `Critical outage: ${names || "control-plane"} down`
@@ -140,6 +144,7 @@ function isPlatformStatus(value: unknown): value is PlatformStatus {
     typeof v.generatedAt === "string" &&
     Array.isArray(v.components) &&
     Array.isArray(v.incidents) &&
+    // An answer with unread nodes is never cached, so a cached one always has counts.
     typeof v.nodes?.total === "number" &&
     typeof v.nodes?.ready === "number"
   )
@@ -183,7 +188,7 @@ async function aggregatePlatformStatus(scope?: EffectiveScope): Promise<Platform
   const cached = await cacheGet<unknown>(cacheKey)
   if (isPlatformStatus(cached)) return cached
 
-  // D1 (#53): getArgoApps/getAlerts swallow failure into [] (their READ contract,
+  // D1 (#53): getArgoApps swallows failure into [] (its READ contract,
   // portal#54 D1), so a `fulfilled` result from them proves nothing — an
   // unreachable ArgoCD/Alertmanager looked like "no apps / no incidents" and was
   // reported (and cached) as All systems operational. The OrThrow variants make
@@ -196,15 +201,16 @@ async function aggregatePlatformStatus(scope?: EffectiveScope): Promise<Platform
     getAlertsOrThrow(),
   ])
 
-  const nodes = nodesResult.status === "fulfilled" ? nodesResult.value : { total: 0, ready: 0 }
-  const controlPlanePods = controlPlaneResult.status === "fulfilled" ? controlPlaneResult.value : []
+  const nodes = nodesResult.status === "fulfilled" ? nodesResult.value : null
+  const controlPlanePods = controlPlaneResult.status === "fulfilled" ? controlPlaneResult.value : null
   const argoApps = argoResult.status === "fulfilled" ? argoResult.value : []
   const alerts = alertsResult.status === "fulfilled" ? alertsResult.value : []
 
   const components: StatusComponent[] = [
-    controlPlaneComponent("apiserver", "kube-apiserver", "kube-apiserver", controlPlanePods),
-    controlPlaneComponent("etcd", "etcd", "etcd", controlPlanePods),
+    controlPlaneComponent("apiserver", "kube-apiserver", "kube-apiserver", controlPlanePods ?? []),
+    controlPlaneComponent("etcd", "etcd", "etcd", controlPlanePods ?? []),
   ]
+  if (!controlPlanePods) for (const c of components) c.detail = "provider unreachable"
 
   for (const app of argoApps) {
     const mapping = ARGO_COMPONENT_MAP[app.metadata.name]
@@ -225,6 +231,8 @@ async function aggregatePlatformStatus(scope?: EffectiveScope): Promise<Platform
   // components so the UI shows what we could not observe, and forced to at
   // least degraded below.
   const unavailable: string[] = []
+  if (!nodes) unavailable.push("nodes")
+  if (!controlPlanePods) unavailable.push("control-plane")
   if (argoResult.status === "rejected") {
     unavailable.push("argocd")
     components.push({
@@ -248,6 +256,12 @@ async function aggregatePlatformStatus(scope?: EffectiveScope): Promise<Platform
       source: "alertmanager",
       impacts: [],
     })
+  }
+
+  // #1180: with the viewer's namespaces unread every incident is filtered out; say so.
+  if (scope && isScopeUnread(scope)) {
+    unavailable.push("namespaces")
+    components.push({ id: "namespaces", name: "Namespaces", category: "observability", status: "unknown", detail: "your namespaces could not be read", source: "k8s", impacts: [] })
   }
 
   const componentIds = components.map((c) => c.id)

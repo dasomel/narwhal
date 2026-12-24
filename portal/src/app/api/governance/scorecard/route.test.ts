@@ -13,7 +13,7 @@ vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
   return { ...actual, getArgoAppsOrThrow: vi.fn() }
 })
-vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
+vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
@@ -22,7 +22,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 
 const { auth } = await import("@/lib/auth")
 const { getArgoAppsOrThrow } = await import("@/lib/argocd")
-const { getAlerts } = await import("@/lib/alertmanager")
+const { getAlertsOrThrow } = await import("@/lib/alertmanager")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
@@ -50,7 +50,7 @@ beforeEach(() => {
   const cache = new Map<string, unknown>()
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(getArgoAppsOrThrow).mockResolvedValue([platformApp, frontendApp])
-  vi.mocked(getAlerts).mockResolvedValue([])
+  vi.mocked(getAlertsOrThrow).mockResolvedValue([])
   vi.mocked(cacheGet).mockImplementation(async (key: string) => cache.get(key) ?? null)
   vi.mocked(cacheSet).mockImplementation(async (key: string, value: unknown) => {
     cache.set(key, value)
@@ -140,7 +140,7 @@ describe("GET /api/governance/scorecard — ownership mismatch flag", () => {
       status: { sync: { status: "Synced" }, health: { status: "Healthy" }, resources: [] },
     }
     vi.mocked(getArgoAppsOrThrow).mockResolvedValue([platformApp, appWithoutDestNs])
-    vi.mocked(getAlerts).mockResolvedValue([
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([
       {
         labels: { alertname: "NodeAlertNoNs", severity: "critical" },
         annotations: {},

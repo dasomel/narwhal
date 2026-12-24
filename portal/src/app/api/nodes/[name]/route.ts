@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getNodeDetail } from "@/lib/k8s-client"
+import { getNodeDetail, readFailureReason } from "@/lib/k8s-client"
 import { getNodeMetrics, getNodePodCount } from "@/lib/prometheus"
 import { assertK8sNodeName, ValidationError, toValidationErrorBody } from "@/lib/validation"
 
@@ -36,12 +36,15 @@ export async function GET(
     getNodePodCount(name),
   ])
 
-  if (detail.status === "rejected" || !detail.value) {
+  if (detail.status === "rejected") {
+    return NextResponse.json({ error: "Node could not be read", reason: readFailureReason(detail.reason) }, { status: 503 })
+  }
+  if (!detail.value) {
     return NextResponse.json({ error: "Node not found" }, { status: 404 })
   }
 
   const metrics = nodeMetrics.status === "fulfilled"
-    ? nodeMetrics.value.find((n) => n.node === name)
+    ? nodeMetrics.value?.find((n) => n.node === name)
     : null
 
   return NextResponse.json({

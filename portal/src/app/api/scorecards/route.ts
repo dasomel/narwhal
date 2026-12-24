@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { getArgoAppsResult, appToCatalogService, type ArgoDependency } from "@/lib/argocd"
 import { evaluateAll, loadRules } from "@/lib/scorecard"
-import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
+import { appVisible, getEffectiveScope, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
 
@@ -67,11 +67,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [argoResult, evaluated, scope] = await Promise.all([
-      getArgoAppsResult(),
-      evaluateAll(tierFilter),
-      getEffectiveScope(gate.session),
-    ])
+    // #1180: the scope is checked before any work is done for it.
+    const scope = await getEffectiveScope(gate.session)
+    if (isScopeUnread(scope)) return unreadScopeResponse()
+    const [argoResult, evaluated] = await Promise.all([getArgoAppsResult(), evaluateAll(tierFilter)])
 
     const evals = evaluated.evals
     // D-377-SCORECARD-LIST: unavailable if either the list read or any per-app lookup

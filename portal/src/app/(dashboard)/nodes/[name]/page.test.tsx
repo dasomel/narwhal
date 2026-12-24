@@ -127,6 +127,13 @@ describe("NodeDetailPage values", () => {
     expect(row(await render(), "p")).toContain(`>${ko["health.healthy"]}<`)
   })
 
+  it("says the node could not be checked, not that it does not exist", async () => {
+    mockGetNodeDetail.mockRejectedValue(new Error("ECONNREFUSED"))
+    const html = await render()
+    expect(html).toContain(ko["nodes.unreadable"])
+    expect(html).not.toContain("Node not found")
+  })
+
   it("says the workload list is not available when it cannot be read", async () => {
     mockGetPodsByNode.mockResolvedValue(null)
     expect(await render()).toContain(ko["nodes.workload.unavailable"])

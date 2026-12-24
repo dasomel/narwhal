@@ -10,13 +10,13 @@ export const dynamic = "force-dynamic"
 
 export interface NamespaceUsageV2 {
   namespace: string
-  cpuPercent: number          // usage / requests * 100
-  memoryPercent: number
-  podCount: number
-  cpuUsedCores: number        // absolute, 3 decimals
-  cpuRequestedCores: number
-  memUsedBytes: number
-  memRequestedBytes: number
+  cpuPercent: number | null          // usage / requests * 100
+  memoryPercent: number | null
+  podCount: number | null
+  cpuUsedCores: number | null        // absolute, 3 decimals
+  cpuRequestedCores: number | null
+  memUsedBytes: number | null
+  memRequestedBytes: number | null
   noRequestPods: number       // pods in ns with ANY container missing cpu+memory requests
 }
 
@@ -39,9 +39,10 @@ export interface ResourcesResponseV2 {
   topCpuPods: TopPod[]        // top 10 by cpu usage, cluster-wide (exclude kube-*)
   topMemPods: TopPod[]        // top 10 by memory
   cluster: {
-    cpuPercent: number
-    memPercent: number
-    totalPods: number
+    /** null: the cluster figure could not be read (#1180). */
+    cpuPercent: number | null
+    memPercent: number | null
+    totalPods: number | null
     noRequestPods: number
     /**
      * cpuPercent/memPercent mean different things depending on the caller's scope, and
@@ -89,6 +90,7 @@ export async function GET() {
 
   try {
     const namespaces = await getNamespaces()
+    if (namespaces.length === 0) throw new Error("namespace list could not be read")
     const userNs = namespaces.filter(
       (n) => !n.name.startsWith("kube-") && n.name !== "default" && namespaceVisible(n.name, scope)
     )
@@ -163,22 +165,30 @@ export async function GET() {
       return a.pod.localeCompare(b.pod)
     })
 
+    // #1180: a series that is missing altogether was not measured. Requests and pod counts come
+    // from kube-state-metrics, so without kube_pod_info they are unknown rather than 0.
+    const stateRead = podData.length > 0
+    const cpuUsedRead = cpuUsedData.length > 0
+    const memUsedRead = memUsedData.length > 0
+    const percent = (used: number | null, requested: number | null) =>
+      used === null || requested === null ? null : requested > 0 ? Math.round((used / requested) * 100) : 0
+
     const resultNamespaces: NamespaceUsageV2[] = userNs.slice(0, 30).map((ns) => {
       const name = ns.name
-      const cpuUsed = cpuUsedByNs[name] ?? 0
-      const cpuReq = cpuReqByNs[name] ?? 0
-      const memUsed = memUsedByNs[name] ?? 0
-      const memReq = memReqByNs[name] ?? 0
+      const cpuUsed = cpuUsedRead ? (cpuUsedByNs[name] ?? 0) : null
+      const cpuReq = stateRead ? (cpuReqByNs[name] ?? 0) : null
+      const memUsed = memUsedRead ? (memUsedByNs[name] ?? 0) : null
+      const memReq = stateRead ? (memReqByNs[name] ?? 0) : null
 
       return {
         namespace: name,
-        cpuPercent: cpuReq > 0 ? Math.round((cpuUsed / cpuReq) * 100) : 0,
-        memoryPercent: memReq > 0 ? Math.round((memUsed / memReq) * 100) : 0,
-        podCount: Math.round(podByNs[name] ?? 0),
-        cpuUsedCores: Number(cpuUsed.toFixed(3)),
-        cpuRequestedCores: Number(cpuReq.toFixed(3)),
-        memUsedBytes: Math.round(memUsed),
-        memRequestedBytes: Math.round(memReq),
+        cpuPercent: percent(cpuUsed, cpuReq),
+        memoryPercent: percent(memUsed, memReq),
+        podCount: stateRead ? Math.round(podByNs[name] ?? 0) : null,
+        cpuUsedCores: cpuUsed === null ? null : Number(cpuUsed.toFixed(3)),
+        cpuRequestedCores: cpuReq === null ? null : Number(cpuReq.toFixed(3)),
+        memUsedBytes: memUsed === null ? null : Math.round(memUsed),
+        memRequestedBytes: memReq === null ? null : Math.round(memReq),
         noRequestPods: noRequestPodsByNs[name] ?? 0,
       }
     })
@@ -233,9 +243,9 @@ export async function GET() {
     // the aggregate stays accurate even with >30 visible namespaces.
     const clusterAggregate = scope.all
       ? {
-          cpuPercent: clusterMetrics.cpu ?? 0,
-          memPercent: clusterMetrics.memory ?? 0,
-          totalPods: clusterMetrics.pods?.total ?? 0,
+          cpuPercent: clusterMetrics.cpu ?? null,
+          memPercent: clusterMetrics.memory ?? null,
+          totalPods: clusterMetrics.pods?.total ?? null,
           noRequestPods: clusterNoRequestPods,
           basis: "cluster-capacity" as const,
         }
@@ -249,9 +259,9 @@ export async function GET() {
             podCount += podByNs[ns.name] ?? 0
           }
           return {
-            cpuPercent: cpuReq > 0 ? Math.round((cpuUsed / cpuReq) * 100) : 0,
-            memPercent: memReq > 0 ? Math.round((memUsed / memReq) * 100) : 0,
-            totalPods: Math.round(podCount),
+            cpuPercent: percent(cpuUsedRead ? cpuUsed : null, stateRead ? cpuReq : null),
+            memPercent: percent(memUsedRead ? memUsed : null, stateRead ? memReq : null),
+            totalPods: stateRead ? Math.round(podCount) : null,
             noRequestPods: clusterNoRequestPods,
             basis: "visible-requests" as const,
           }
@@ -270,7 +280,9 @@ export async function GET() {
     }
 
     try {
-      await cacheSet(cacheKey, response, cacheTtl("governanceResourcesV3"))
+      // An answer with an unread cluster figure is not kept.
+      const complete = response.cluster.cpuPercent !== null && response.cluster.memPercent !== null && response.cluster.totalPods !== null && stateRead && cpuUsedRead && memUsedRead
+      if (complete) await cacheSet(cacheKey, response, cacheTtl("governanceResourcesV3"))
     } catch (err) {
       console.warn("[governance/resources] Cache write failed (non-fatal):", err)
     }
@@ -278,6 +290,6 @@ export async function GET() {
     return withScopeHeader(NextResponse.json(response), scope)
   } catch (err) {
     console.error("[governance/resources]", err)
-    return NextResponse.json({ error: "Failed to fetch resources data" }, { status: 500 })
+    return NextResponse.json({ error: "Resources could not be read", reason: "upstream_unavailable" }, { status: 503 })
   }
 }

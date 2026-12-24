@@ -4,18 +4,22 @@ import type { ArgoDependency } from "@/lib/argocd"
 // Phase A: hero, argocd, alerts (severity filter), events (since filter).
 
 export type HeroMode = "summary" | "radar"
-export type MascotState = "healthy" | "warning" | "critical" | "loading"
+/** "unknown": something needed for the verdict could not be read (#1180). */
+export type MascotState = "healthy" | "warning" | "critical" | "unknown" | "loading"
 
 export interface HeroResponse {
   mode: HeroMode
   mascot: MascotState
-  summary: {
-    nodes: { ready: number; total: number }
-    pods: { running: number; total: number }
+  /** null: this hero carries no cluster figures (My Apps). A null figure was not read. */
+  summary: null | {
+    nodes: { ready: number | null; total: number | null }
+    pods: { running: number | null; total: number | null }
     cpu: number | null           // 0-100, null if telemetry unavailable
     memory: number | null        // 0-100, null if telemetry unavailable
     syncedAgo: string | null  // e.g. "2m"
   }
+  /** #1180: sources that could not be read: "alerts", "nodes", "argocd". */
+  unavailable?: string[]
   incidents: HeroIncident[]    // max 5, sorted critical-first then by timestamp desc
   incidentTotalCount: number   // unfiltered total
   copy: {
@@ -115,7 +119,8 @@ export interface PlatformStatus {
   // i18n'd summary from `overall` + `components` + `incidents`, which are the source
   // of truth. Keep this field as a stable English fallback/log line only.
   summary: string
-  nodes: { total: number; ready: number }
+  /** null: the node list could not be read (#1180). */
+  nodes: { total: number; ready: number } | null
   components: StatusComponent[]
   incidents: StatusIncident[]
   generatedAt: string

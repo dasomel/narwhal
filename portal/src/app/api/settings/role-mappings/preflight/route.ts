@@ -20,6 +20,7 @@ export async function GET() {
 
   try {
     const namespaces = await getNamespaces()
+    if (namespaces.length === 0) return NextResponse.json({ error: "Namespaces could not be read", reason: "unreachable" }, { status: 503 })
     const orphanedNamespacePatterns = findOrphanedNamespacePatterns(namespaces)
     const response: RoleMappingPreflightResponse = {
       checkedAt: new Date().toISOString(),

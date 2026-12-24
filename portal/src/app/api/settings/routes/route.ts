@@ -15,7 +15,12 @@ export async function GET() {
     const cached = await cacheGet<any[]>(cacheKeys.routesList())
     if (cached) return NextResponse.json(cached)
 
-    const routes = await getRoutes()
+    const routes = await getRoutes().catch((err) => {
+      if (err instanceof ApisixCredentialError) throw err
+      console.warn("[api/settings/routes] APISIX could not be read:", (err as Error).message)
+      return null
+    })
+    if (!routes) return NextResponse.json({ error: "Routes could not be read", reason: "apisix_unavailable" }, { status: 503 })
     await cacheSet(cacheKeys.routesList(), routes, cacheTtl("routesList"))
     return NextResponse.json(routes)
   }

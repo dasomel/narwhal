@@ -275,9 +275,9 @@ describe("VulnerabilityReport bounded pagination", () => {
     expect(await getWorkloadVulnerabilities()).toEqual([])
     expect(mockCache.size).toBe(0)
 
-    expect(await getImageVulnReport("harbor.local.narwhal.internal/library/app-1:1.0.0")).toBeNull()
+    await expect(getImageVulnReport("harbor.local.narwhal.internal/library/app-1:1.0.0")).rejects.toThrow()
     expect(mockCache.size).toBe(0)
-    expect(warnSpy).toHaveBeenCalledTimes(3)
+    expect(warnSpy).toHaveBeenCalledTimes(2)
   })
 
   it("finds an image in getImageVulnReport that is only on a later page", async () => {

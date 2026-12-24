@@ -114,6 +114,9 @@ export function ArgoCDAppsTable({ apps: propApps }: ArgoCDAppsTableProps = {}) {
         <h3 className="text-[13px] font-semibold text-foreground">{t("argocd.title")}</h3>
         <span className="text-xs text-muted-foreground">{t("argocd.totalApps", { count: totalCount })}</span>
       </div>
+      {syncMutation.isError && (
+        <p role="alert" className="px-4 pb-2 text-xs text-destructive">{t("argocd.syncFailed", { name: syncMutation.variables })}</p>
+      )}
       <Table>
         <TableHeader>
           <TableRow >

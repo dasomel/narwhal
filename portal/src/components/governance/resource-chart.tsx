@@ -229,8 +229,8 @@ export function ResourceChart() {
                   content={({ active, payload, label }) => {
                     if (active && payload && payload.length) {
                       const nsData = payload[0].payload as NamespaceUsageV2
-                      const cpuPercent = nsData.cpuPercent?.toFixed(1) ?? "—"
-                      const memPercent = nsData.memoryPercent?.toFixed(1) ?? "—"
+                      const cpuPercent = percentLabel(nsData.cpuPercent)
+                      const memPercent = percentLabel(nsData.memoryPercent)
                       const cpuUsed = nsData.cpuUsedCores?.toFixed(3) ?? "—"
                       const cpuReq = nsData.cpuRequestedCores?.toFixed(3) ?? "—"
                       const memUsed = nsData.memUsedBytes === null ? "—" : toGiB(nsData.memUsedBytes)
@@ -245,7 +245,7 @@ export function ResourceChart() {
                                 <span className="w-2 h-2 rounded-full bg-[#6366f1]" />
                                 {t("resources.cpu")}
                               </span>
-                              <span className="font-semibold">{cpuPercent}%</span>
+                              <span className="font-semibold">{cpuPercent}</span>
                             </div>
                             <div className="text-[10px] text-muted-foreground pl-3.5">
                               {cpuUsed} / {cpuReq} cores
@@ -256,7 +256,7 @@ export function ResourceChart() {
                                 <span className="w-2 h-2 rounded-full bg-[#10b981]" />
                                 {t("resources.memory")}
                               </span>
-                              <span className="font-semibold">{memPercent}%</span>
+                              <span className="font-semibold">{memPercent}</span>
                             </div>
                             <div className="text-[10px] text-muted-foreground pl-3.5">
                               {memUsed} / {memReq} GiB
@@ -441,4 +441,8 @@ export function ResourceChart() {
       </Dialog>
     </div>
   )
+}
+
+export function percentLabel(value: number | null | undefined): string {
+  return value == null ? "—" : `${value.toFixed(1)}%`
 }

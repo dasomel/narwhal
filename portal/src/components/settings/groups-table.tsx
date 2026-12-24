@@ -63,7 +63,7 @@ export function GroupsTable({ tools }: { tools: PlatformTool[] }) {
     queryFn: fetchGroups,
   })
 
-  const { data: allUsers = [] } = useQuery<User[]>({
+  const { data: allUsers = [], isError: usersUnread, refetch: refetchUsers } = useQuery<User[]>({
     queryKey: ["settings-users"],
     queryFn: () => fetchUsers<User>(),
   })
@@ -147,6 +147,10 @@ export function GroupsTable({ tools }: { tools: PlatformTool[] }) {
         <h2 className="font-semibold text-foreground">{t("groups.title")}</h2>
         <p className="text-xs text-muted-foreground">{t("groups.checkboxHint")}</p>
       </div>
+
+      {usersUnread && (
+        <DataState state={allUsers.length ? "stale" : "unavailable"} reason={t("groups.usersUnread")} onRetry={() => { void refetchUsers() }} />
+      )}
 
       {/* Search */}
       <div className="relative mb-4 max-w-xs">

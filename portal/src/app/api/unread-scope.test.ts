@@ -10,7 +10,7 @@ vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn().mockResolvedValue(null), cach
 vi.mock("@/lib/k8s-client", async (importOriginal) => ({ ...(await importOriginal<object>()), getNamespaces: vi.fn(async () => []), getNodeReadiness: vi.fn(async () => ({ total: 1, ready: 1 })), getControlPlaneHealth: vi.fn(async () => []) }))
 vi.mock("@/lib/prometheus", async (importOriginal) => ({ ...(await importOriginal<object>()), getClusterMetrics: vi.fn(async () => ({ cpu: 1, memory: 1, nodes: { total: 1, ready: 1 }, pods: { total: 1, running: 1 } })) }))
 const critical = { labels: { alertname: "Boom", severity: "critical", namespace: "frontend-web" }, annotations: {}, status: { state: "active" }, startsAt: "2026-12-24T00:00:00Z" }
-vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn(async () => [critical]) }))
+vi.mock("@/lib/alertmanager", async (importOriginal) => ({ ...(await importOriginal<object>()), getAlertsOrThrow: vi.fn(async () => [critical]) }))
 vi.mock("@/lib/argocd", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getArgoAppsResult: vi.fn(async () => ({ apps: [], state: "ok" })),
@@ -22,6 +22,7 @@ vi.mock("@/lib/argocd", async (importOriginal) => ({
 vi.mock("@/lib/scorecard", async (importOriginal) => ({ ...(await importOriginal<object>()), loadRules: vi.fn(async () => ({ rules: [] })) }))
 
 import { cacheSet } from "@/lib/valkey"
+import { requireRole } from "@/lib/auth"
 
 beforeEach(() => {
   vi.mocked(cacheSet).mockClear()
@@ -123,5 +124,19 @@ describe("other users of the scope", () => {
       : Response.json({ items: [] })))
     const { assertAppAccessible } = await vi.importActual<typeof import("@/lib/argocd")>("@/lib/argocd")
     await expect(assertAppAccessible("web", { role: "developer", groups: ["developer"], teams: ["frontend-team"] } as never)).rejects.toThrow("your namespaces could not be read")
+  })
+})
+
+describe("silence deletion", () => {
+  it("is refused with the real reason, and nothing is deleted", async () => {
+    const fetchMock = vi.fn(async (url: string) => String(url).includes("/api/v2/silence/")
+      ? Response.json({ id: "s1", createdBy: "dev@x", matchers: [{ name: "namespace", value: "frontend-web", isRegex: false }] })
+      : Response.json({ items: [] }))
+    vi.stubGlobal("fetch", fetchMock)
+    vi.mocked(requireRole).mockResolvedValueOnce({ session: { ...session, user: { role: "developer", email: "dev@x" } } } as never)
+    const res = await (await load(import("./alerts/silence/route"))).DELETE(new Request("http://x/api/alerts/silence?id=s1", { method: "DELETE" }))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ reason: "namespaces_unread" })
+    expect(fetchMock.mock.calls.some((c) => (c as unknown as [string, RequestInit])[1]?.method === "DELETE")).toBe(false)
   })
 })

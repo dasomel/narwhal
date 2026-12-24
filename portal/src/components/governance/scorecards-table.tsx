@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { useT, useLocale } from "@/lib/i18n-client"
 import { apiFetch, apiFetchJson } from "@/lib/scope-guard"
+import { readScorecard, type ScorecardReadError } from "./scorecard-fetch"
 import { DataState } from "@/components/ui/data-state"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -200,13 +201,13 @@ export function ScorecardsTable() {
   const [sortBy, setSortBy] = useState<"score-desc" | "score-asc" | "name">("score-desc")
 
   const queryKey = ["scorecards", tierFilter, ownerFilter]
-  const { data, isLoading, isError, refetch } = useQuery<ScorecardListResponse>({
+  const { data, isLoading, isError, error, refetch } = useQuery<ScorecardListResponse>({
     queryKey,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams()
       if (tierFilter !== "all") params.set("tier", tierFilter)
       if (ownerFilter !== "all") params.set("owner", ownerFilter)
-      return apiFetch(`/api/scorecards?${params}`, { signal }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
+      return apiFetch(`/api/scorecards?${params}`, { signal }).then((r) => readScorecard<ScorecardListResponse>(r))
     },
     refetchInterval: 60_000,
   })
@@ -215,7 +216,8 @@ export function ScorecardsTable() {
 
   if (isError || !data || "error" in data) {
     const apiMessage = data && "message" in data && typeof data.message === "string" ? data.message : undefined
-    return <DataState state="unavailable" reason={apiMessage ?? t("scorecard.loadErrorConfigMap")} onRetry={() => { void refetch() }} />
+    const rulesMissing = (error as ScorecardReadError | null)?.rulesMissing
+    return <DataState state="unavailable" reason={apiMessage ?? (rulesMissing ? t("scorecard.loadErrorConfigMap") : undefined)} onRetry={() => { void refetch() }} />
   }
 
 

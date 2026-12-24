@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""R510 (#1148): the OpenBao re-initialization of disaster-recovery.md section 12 refuses what would destroy data.
+"""R510 (#1148, #1154): scripts/ops/openbao-reinit.sh (DR runbook section 12) refuses what would destroy data.
 
-The common block and the step, undo, restore and cleanup blocks run in bash against a stub kubectl, sudo and
-sleep and a temporary NFS directory. Independent cases run in at most four threads.
+Its subcommands run in bash against a stub kubectl, sudo and sleep and a temporary NFS directory. A kill is
+`kill -9 0` from a stub, in the script's own process group. Independent cases run in at most four threads.
 """
 import base64
-import re
 import subprocess
 import sys
 import tempfile
@@ -15,10 +14,17 @@ from pathlib import Path
 from hang_timeout import HANG_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = "scripts/ops/openbao-reinit.sh"
 DOC = "docs/vagrant/disaster-recovery.md"
 # The stub keeps one OpenBao in files: state, goodkey/goodtok (what it accepts) and the Secrets <name>.key/.tok.
 KUBECTL = r"""#!/bin/bash
 cd "$STUB_DIR" || exit 1
+printf 'kubectl %s\n' "$*" >> argv
+if [ -n "$STUB_KILL" ] && [ ! -e killed ] && [[ "$*" == $STUB_KILL ]]; then
+  touch killed
+  [ "$STUB_KILL_WHEN" = after ] || kill -9 0
+  STUB_KILL= "$0" "$@"; kill -9 0
+fi
 b64() { [ ! -f "$1" ] || base64 < "$1" | tr -d '\n'; }
 set_bao() { echo "$1" > state; }
 case "$*" in
@@ -70,105 +76,164 @@ for field, ext in (("unseal_keys_b64", "key"), ("root_token", "tok")):
   "get statefulset argocd"*) cat argo ;;
   "get pod openbao-0"*) printf %s "$STUB_POD" ;;
   "get cronjob"*) echo cronjob.batch/openbao-snapshot ;;
+  "create job bao-verify"*) set_bao "True False" ;;
+  "get keycloak"*) printf https://keycloak.example.test ;;
+  "get configmap kubeadm-config"*) echo 'controlPlaneEndpoint: "192.0.2.10:6443"' ;;
   *"openbao -n storage --replicas=1") echo resume >> calls ;;
 esac
 """
-BLOCKS = {"common": ("공통 정의", 0), "gate": ("Step 1:", 0), "move": ("Step 3:", 0), "init": ("Step 4:", 0),
-          "save": ("Step 5:", 0), "cleanup": ("Step 7:", 1), "undo": ("중단하고", 0), "restore": ("스냅샷", 0),
-          "finish": ("스냅샷", 1), "six": ("Step 6:", 0), "seven": ("Step 7:", 0)}
+SUDO = """#!/bin/bash
+printf 'sudo %s\\n' "$*" >> "$STUB_DIR/argv"
+hit=
+[ -z "$STUB_KILL" ] || [ -e "$STUB_DIR/killed" ] || [[ "sudo $*" != $STUB_KILL ]] || hit=1
+[ -z "$hit" ] || { touch "$STUB_DIR/killed"; [ "$STUB_KILL_WHEN" = after ] || kill -9 0; }
+if [ "$1" = install ]; then mkdir -p "${@: -1}"; else "$@"; fi
+rc=$?
+[ -z "$hit" ] || kill -9 0
+exit $rc
+"""
+SECRETS = ("oldkey", "oldtok", "newkey", "newtok", "wrongkey")
 
 
-def blocks(doc: str) -> dict[str, str]:
-    section = doc.partition("\n### OpenBao 재초기화 (키·데이터 손실)\n")[2].partition("\n### Velero에서")[0]
-    found = {}
-    for name, (heading, index) in BLOCKS.items():
-        body = section.partition(f"\n#### {heading}")[2].partition("\n#### ")[0]
-        fenced = re.findall(r"^```bash\n(.*?)^```$", body, re.M | re.S)
-        found[name] = fenced[index] if len(fenced) > index else ""
-    return found
+class Box:
+    """One temporary node: NFS directory, work directory, stub OpenBao and Secrets."""
 
-
-def run_case(code: dict[str, str], case: dict) -> str:
-    """Return "" when the block did what the case expects, else what differs."""
-    with tempfile.TemporaryDirectory() as tmp:
-        top = Path(tmp)
+    def __init__(self, tmp: str, script: str, setup: dict):
+        self.top = top = Path(tmp)
         store = top / "nfs" / "storage"
-        data, old = store / "data-openbao-0", store / "data-openbao-0.old-1"
-        work = top / "narwhal-bao-reinit"
-        phase = case.get("phase")
+        self.data, self.old = store / "data-openbao-0", store / "data-openbao-0.old-1"
+        self.store, self.work = store, top / "narwhal-bao-reinit"
+        phase = setup.get("phase")
         moved = phase in ("save", "done", "restoring", "restored")
         store.mkdir(parents=True)
-        if not case.get("nodata"):
-            data.mkdir()
-            (data / "vault.db").write_text("new" if moved else "old")
+        if not setup.get("nodata"):
+            self.data.mkdir()
+            (self.data / "vault.db").write_text("new" if moved else "old")
         if moved:
-            old.mkdir()
-            (old / "vault.db").write_text("old")
+            self.old.mkdir()
+            (self.old / "vault.db").write_text("old")
             (top / "openbao-init-old-1.key").write_text("oldkey")
             (top / "openbao-init-old-1.tok").write_text("oldtok")
+        if setup.get("snapshots"):
+            (store / "openbao-snapshots" / "raft").mkdir(parents=True)
+            (store / "openbao-snapshots" / "raft" / "a.snap.cms").write_text("snapshot")
         current = "new" if phase in ("done", "restoring", "restored") else "old"
-        (top / "openbao-init.key").write_text(case.get("secret_key", f"{current}key"))
-        (top / "openbao-init.tok").write_text(f"{current}tok")
-        (top / "goodkey").write_text("newkey" if moved else "oldkey")
-        (top / "goodtok").write_text(case.get("goodtok", "newtok" if moved else "oldtok"))
-        (top / "state").write_text(case.get("state", "True False" if moved else "True True"))
+        if not setup.get("nosecret"):
+            (top / "openbao-init.key").write_text(setup.get("secret_key", f"{current}key"))
+            (top / "openbao-init.tok").write_text(f"{current}tok")
+        (top / "goodkey").write_text(setup.get("goodkey", "newkey" if moved else "oldkey"))
+        (top / "goodtok").write_text(setup.get("goodtok", "newtok" if moved else "oldtok"))
+        (top / "state").write_text(setup.get("state", "True False" if moved else "True True"))
         (top / "calls").touch()
-        (top / "au").write_text(case.get("au", "false"))
-        (top / "snap").write_text(case.get("snap", "false"))
-        (top / "argo").write_text(case.get("argo", "1"))
+        (top / "argv").touch()
+        (top / "au").write_text(setup.get("au", "false"))
+        (top / "snap").write_text(setup.get("snap", "false"))
+        (top / "argo").write_text(setup.get("argo", "1"))
         (top / "x.snap").write_text("snapshot")
-        if phase or case.get("work"):
-            work.mkdir()
+        if phase or setup.get("work"):
+            self.work.mkdir()
         if phase:
-            (work / "state").write_text(f"TS=1\nDIR={data}\nSNAPWAS={case.get('was', 'false')}\nPHASE={phase}\n")
-            if moved or "init_json" in case:
-                (work / "init.json").write_text(case.get("init_json", '{"unseal_keys_b64":["newkey"],"root_token":"newtok"}'))
+            (self.work / "state").write_text(
+                f"TS=1\nDIR={self.data}\nSNAPWAS={setup.get('was', 'false')}\nPHASE={phase}\n")
+            if moved or "init_json" in setup:
+                (self.work / "init.json").write_text(
+                    setup.get("init_json", '{"unseal_keys_b64":["newkey"],"root_token":"newtok"}'))
             if current == "new":
-                (work / "key").write_text("newkey")
-                (work / "token").write_text("newtok")
+                (self.work / "key").write_text("newkey")
+                (self.work / "token").write_text("newtok")
+        if "record" in setup:
+            (top / "narwhal-bao-reinit.gate").write_text(setup["record"] + "\n")
+        cluster = top / "scripts" / "cluster"
+        cluster.mkdir(parents=True)
+        for name, short in (("11-3-keycloak-clients.sh", "11-3"), ("13-2-narwhal-portal-bindings.sh", "13-2")):
+            (cluster / name).write_text(f'echo "{short} $DOMAIN $VIP_ADDRESS" >> "$STUB_DIR/ran"\n')
+        (top / "openbao-reinit.sh").write_text(script)
         (top / "kubectl").write_text(KUBECTL)
-        (top / "sudo").write_text('#!/bin/bash\n[ "$1" != install ] || { mkdir -p "${@: -1}"; exit; }\n"$@"\n')
+        (top / "sudo").write_text(SUDO)
         (top / "sleep").write_text("#!/bin/bash\n:\n")
         for stub in ("kubectl", "sudo", "sleep"):
             (top / stub).chmod(0o755)
-        env = {"PATH": f"{tmp}:/usr/bin:/bin:{Path(sys.executable).parent}", "HOME": tmp, "STUB_DIR": tmp,
-               "STUB_SHARE": str(top / "nfs"), "STUB_SUB": "storage/data-openbao-0", "STUB_API_FAIL": "",
-               "STUB_POD": "", "STUB_FAIL_STATUS": "", "STUB_UNSEAL_ERR": "", "STUB_THRESHOLD": "",
-               "STUB_DROP": "", "STUB_RESTORE_FAIL": "", "STUB_JOB_FIRST": "", "STUB_PATCH_FAIL": "",
-               **case.get("env", {})}
-        script = f'{code["common"]}\n{case.get("pre", "")}\n{code[case["block"]]}\necho "GATE=$BAO_GATE CORRUPT=$BAO_CORRUPT DISCARD=$BAO_DISCARD."'
-        out = subprocess.run(["bash", "-c", script], cwd=tmp, env=env, capture_output=True, text=True,
-                             timeout=HANG_TIMEOUT).stdout
+        self.env = {"PATH": f"{tmp}:/usr/bin:/bin:{Path(sys.executable).parent}", "HOME": tmp, "STUB_DIR": tmp,
+                    "NARWHAL_SCRIPTS_DIR": str(top / "scripts"),
+                    "STUB_SHARE": str(top / "nfs"), "STUB_SUB": "storage/data-openbao-0", "STUB_API_FAIL": "",
+                    "STUB_POD": "", "STUB_FAIL_STATUS": "", "STUB_UNSEAL_ERR": "", "STUB_THRESHOLD": "",
+                    "STUB_DROP": "", "STUB_RESTORE_FAIL": "", "STUB_JOB_FIRST": "", "STUB_PATCH_FAIL": "",
+                    "STUB_KILL": "", "STUB_KILL_WHEN": "before", **setup.get("env", {})}
 
-        def read(path: Path) -> str:
-            return path.read_text().strip() if path.exists() else "-"
+    def run(self, args: str, env: dict | None = None, flags: tuple = ()) -> tuple[int, str]:
+        done = subprocess.run(["bash", *flags, str(self.top / "openbao-reinit.sh"), *args.split()], cwd=self.top,
+                              env={**self.env, **(env or {})}, capture_output=True, text=True,
+                              timeout=HANG_TIMEOUT, start_new_session=True)
+        return done.returncode, done.stdout + done.stderr
 
-        state = read(work / "state")
-        got = {"gate": "GATE=yes" in out,
-               "phase": state.split("PHASE=")[1] if "PHASE=" in state else "-",
-               "secret": read(top / "openbao-init.key"),
-               "data": read(data / "vault.db"),
-               "old": old.exists(),
-               "kept": (top / "openbao-init-old-1.key").exists(),
-               "calls": read(top / "calls").split() if read(top / "calls") else [],
-               "keys": (work / "init.json").exists(),
-               "au": read(top / "au"),
-               "snap": read(top / "snap"),
-               "cleared": "CORRUPT= DISCARD=." in out,
-               "resume_failed": "재개하지 못한" in out,
-               "token_warned": "root 토큰이 동작하지" in out,
-               "bad_snapshot": "잘못된 스냅샷" in out,
-               "more_shares": "키 조각이 더 필요" in out}
+    def read(self, path: Path) -> str:
+        return path.read_text().strip() if path.exists() else "-"
+
+    def phase(self) -> str:
+        state = self.read(self.work / "state")
+        return state.split("PHASE=")[1] if "PHASE=" in state else "-"
+
+    def got(self, code: int, out: str) -> dict:
+        top = self.top
+        return {"code": code,
+                "gate": (top / "narwhal-bao-reinit.gate").exists(),
+                "phase": self.phase(),
+                "secret": self.read(top / "openbao-init.key"),
+                "data": self.read(self.data / "vault.db"),
+                "old": self.old.exists(),
+                "kept": (top / "openbao-init-old-1.key").exists(),
+                "calls": self.read(top / "calls").split(),
+                "keys": (self.work / "init.json").exists(),
+                "au": self.read(top / "au"),
+                "snap": self.read(top / "snap"),
+                "ran": self.read(top / "ran").split("\n"),
+                "copies": sorted(p.name.rsplit("-", 1)[0] for p in self.store.glob("openbao-snapshots.old-*")),
+                "resume_failed": "재개하지 못한" in out,
+                "token_warned": "root 토큰이 동작하지" in out,
+                "sso_way": "generate-root를 실행해" in out,
+                "no_step6": "configure가 필요 없습니다" in out,
+                "bad_snapshot": "잘못된 스냅샷" in out,
+                "more_shares": "키 조각이 더 필요" in out,
+                "pre_value": "재초기화 전 값이 있습니다" in out,
+                "discarded_value": "버린 새 데이터의 것" in out,
+                "size": "스냅샷 사본: " in out,
+                "copied": [self.read(p / "raft" / "a.snap.cms") for p in self.store.glob("openbao-snapshots.old-*")]}
+
+    def snapshot(self) -> dict:
+        """Everything the script could change (not the stubs' own logs)."""
+        return {str(p.relative_to(self.top)): p.read_bytes() if p.is_file() else None
+                for p in sorted(self.top.rglob("*"))
+                if p.name not in ("argv", "reads") and p.relative_to(self.top).parts[0] != "Library"}  # macOS python cache
+
+
+def run_case(script: str, case: dict) -> str:
+    """Return "" when the subcommand did what the case expects, else what differs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Box(tmp, script, case)
+        for args, env in case.get("before", []):
+            box.run(args, env)
+        code, out = box.run(case["args"])
+        got = box.got(code, out)
         wrong = {key: got[key] for key, value in case["expect"].items() if got[key] != value}
-        return f"{case['block']}, {case['name']}: got {wrong}: {out.strip()[-300:]}" if wrong else ""
+        for text in case.get("says", []):
+            if text not in out:
+                wrong[f"says {text!r}"] = False
+        return f"{case['args']}, {case['name']}: got {wrong}: {out.strip()[-300:]}" if wrong else ""
 
 
-def case(block: str, name: str, expect: dict, **setup) -> dict:
-    return {"block": block, "name": name, "expect": expect, **setup}
+def case(args: str, name: str, expect: dict, **setup) -> dict:
+    return {"args": args, "name": name, "expect": expect, **setup}
 
 
-NO, YES = {"gate": False}, {"gate": True}
+def killed(pattern: str, when: str = "before") -> dict:
+    return {"STUB_KILL": pattern, "STUB_KILL_WHEN": when}
+
+
+NO, YES = {"gate": False, "code": 1}, {"gate": True, "code": 0}
 WRONG = {"secret_key": "wrongkey"}
+CORRUPT = "gate --data-is-corrupt"
+DISCARD = "undo --discard-new-data"
+STOPPED = {"phase": "stopped", "code": 0, "au": "true", "snap": "true"}
 CASES = [
     case("gate", "open OpenBao", NO, state="True False"),
     case("gate", "only sealed, the stored key opens it", NO),
@@ -176,9 +241,8 @@ CASES = [
     case("gate", "secret lookup error", NO, env={"STUB_API_FAIL": "1"}),
     case("gate", "status unreadable while data exists", NO, state=""),
     case("gate", "second status read fails", NO, env={"STUB_FAIL_STATUS": "2"}, **WRONG),
-    case("gate", "key accepted but still sealed (threshold)", {"gate": False, "more_shares": True},
-         env={"STUB_THRESHOLD": "1"},
-         pre="BAO_CORRUPT=yes"),
+    case(CORRUPT, "key accepted but still sealed (threshold)", {**NO, "more_shares": True},
+         env={"STUB_THRESHOLD": "1"}),
     case("gate", "the stored key in the list form opens it", NO, secret_key='["oldkey"]'),
     case("gate", "previous work directory", NO, work=True, **WRONG),
     case("gate", "NFS directory not on this node", NO, state="False True", env={"STUB_SHARE": "/nonexistent"}),
@@ -189,145 +253,316 @@ CASES = [
     case("gate", 'key [""]', YES, secret_key='[""]'),
     case("gate", "empty storage", YES, state="False True"),
     case("gate", "data directory gone", YES, state="", nodata=True),
-    case("gate", "operator says the data is corrupt", {"gate": True, "cleared": True}, state="",
-         pre="BAO_CORRUPT=yes"),
-    case("gate", "override and an arbitrary unseal error", NO, env={"STUB_UNSEAL_ERR": "connection refused"},
-         pre="BAO_CORRUPT=yes"),
-    case("gate", "override and only the second read fails", NO, env={"STUB_FAIL_STATUS": "2"},
-         pre="BAO_CORRUPT=yes", **WRONG),
-    case("move", "stopped", {"data": "-", "old": True, "kept": True, "phase": "init"}, phase="stopped"),
-    case("move", "data gone", {"old": True, "phase": "init"}, phase="stopped", nodata=True),
-    case("move", "not stopped", {"data": "old", "old": False, "phase": "stopping"}, phase="stopping"),
-    case("move", "pod still there", {"data": "old", "old": False}, phase="stopped",
+    case(CORRUPT, "operator says the data is corrupt", YES, state=""),
+    case("gate", "the corrupt flag of an earlier gate is not kept", NO, state="", before=[(CORRUPT, {})]),
+    case("gate", "the old override variable is ignored", NO, state="", env={"BAO_CORRUPT": "yes"}),
+    case(CORRUPT, "override and an arbitrary unseal error", NO, env={"STUB_UNSEAL_ERR": "connection refused"}),
+    case(CORRUPT, "override and only the second read fails", NO, env={"STUB_FAIL_STATUS": "2"}, **WRONG),
+    case("gate", "a refused gate removes the earlier record", NO, state="True False", record="no"),
+
+    case("gate", "run through sudo", NO, env={"SUDO_USER": "someone"}, **WRONG),
+    case("stop --data-is-corrupt", "a gate flag on another command", {"code": 2, "phase": "-"}, record="no"),
+    case("gate --discard-new-data", "an undo flag on another command", {"code": 2, "gate": False}, **WRONG),
+    case("gate --yes", "an unknown argument", {"code": 2, "gate": False}, **WRONG),
+
+    case("stop", "no gate", {"phase": "-", "code": 1, "au": "false"}, says=["다음: gate"], **WRONG),
+    case("stop", "after the gate", {**STOPPED, "gate": False, "data": "old"}, record="no", **WRONG),
+    case("stop", "OpenBao opens since the gate", {"phase": "-", "gate": False, "code": 1, "au": "false"},
+         record="no", state="True False"),
+    case("stop", "after gate --data-is-corrupt", STOPPED, state="", before=[(CORRUPT, {})]),
+    case("stop", "already stopping", {"phase": "stopping", "code": 1}, record="no", phase="stopping",
+         says=["다음: undo"]),
+
+    case("set-aside", "stopped", {"data": "-", "old": True, "kept": True, "phase": "init"}, phase="stopped"),
+    case("set-aside", "data gone", {"old": True, "phase": "init"}, phase="stopped", nodata=True),
+    case("set-aside", "not stopped", {"data": "old", "old": False, "phase": "stopping", "code": 1},
+         phase="stopping"),
+    case("set-aside", "pod still there", {"data": "old", "old": False, "code": 1}, phase="stopped",
          env={"STUB_POD": "pod/openbao-0"}),
+    case("set-aside", "one snapshot copy, size printed",
+         {"copies": ["openbao-snapshots.old"], "size": True, "phase": "init"}, phase="stopped", snapshots=True),
+    case("set-aside", "re-run after a kill during the snapshot copy",
+         {"copies": ["openbao-snapshots.old"], "copied": ["snapshot"], "phase": "init", "data": "-", "old": True}, phase="stopped",
+         snapshots=True, before=[("set-aside", killed("sudo cp -a *"))]),
+    case("set-aside", "re-run after a kill right after the copy",
+         {"copies": ["openbao-snapshots.old"], "phase": "init"}, phase="stopped", snapshots=True,
+         before=[("set-aside", killed("sudo mv *openbao-snapshots*", "after"))]),
+    case("set-aside", "re-run after a kill right after the data move", {"phase": "init", "data": "-", "old": True},
+         phase="stopped", before=[("set-aside", killed("sudo mv *data-openbao-0 *", "after"))]),
+
     case("init", "empty storage", {"calls": ["resume", "init"], "phase": "save", "keys": True},
          phase="init", state="False True"),
-    case("init", "init.json already there", {"calls": [], "phase": "init"},
+    case("init", "init.json already there", {"calls": [], "phase": "init", "code": 1},
          phase="init", state="False True", init_json="{}"),
     case("init", "empty init.json left by a lost shell", {"calls": ["resume", "init"], "phase": "save"},
          phase="init", state="False True", init_json=""),
-    case("init", "not moved yet", {"calls": [], "phase": "stopped"}, phase="stopped", state="False True"),
-    case("save", "after init, sealed", {"secret": "newkey", "phase": "done"}, phase="save", state="True True"),
-    case("save", "during a restore", {"secret": "newkey", "calls": [], "phase": "restoring"},
+    case("init", "not moved yet", {"calls": [], "phase": "stopped", "code": 1}, phase="stopped",
+         state="False True"),
+
+    case("save", "after init, sealed", {"secret": "newkey", "phase": "done", "code": 0}, phase="save",
+         state="True True"),
+    case("save", "during a restore", {"secret": "newkey", "calls": [], "phase": "restoring", "code": 1},
          phase="restoring", secret_key="newkey"),
-    case("save", "token of another OpenBao", {"secret": "oldkey", "phase": "save"}, phase="save", goodtok="other"),
-    case("save", "key not stored", {"calls": [], "phase": "save"}, phase="save", env={"STUB_DROP": "key"}),
-    case("save", "token not stored", {"calls": [], "phase": "save"}, phase="save", env={"STUB_DROP": "tok"}),
-    case("undo", "after step 5, not confirmed", {"data": "new", "old": True, "secret": "newkey"}, phase="done"),
-    case("undo", "after step 5, confirmed", {"data": "old", "old": False, "secret": "oldkey", "phase": "-"},
-         phase="done", pre="BAO_DISCARD=yes"),
+    case("save", "token of another OpenBao", {"secret": "oldkey", "phase": "save", "code": 1}, phase="save",
+         goodtok="other"),
+    case("save", "key not stored", {"calls": [], "phase": "save", "code": 1}, phase="save",
+         env={"STUB_DROP": "key"}),
+    case("save", "token not stored", {"calls": [], "phase": "save", "code": 1}, phase="save",
+         env={"STUB_DROP": "tok"}),
+    case("save", "killed before init ran", {"phase": "init", "code": 1}, phase="init", state="False True",
+         before=[("init", killed("exec openbao-0*operator init*"))], says=["init을 다시 실행"]),
+    case("init", "again after init never ran", {"phase": "save", "keys": True}, phase="init", state="False True",
+         before=[("init", killed("exec openbao-0*operator init*")), ("save", {})]),
+    case("save", "killed right after init", {"secret": "newkey", "phase": "done", "code": 0}, phase="init",
+         state="False True", before=[("init", killed("exec openbao-0*operator init*", "after"))]),
+
+    case("undo", "after step 5, not confirmed",
+         {"data": "new", "old": True, "secret": "newkey", "code": 1}, phase="done"),
+    case("undo", "the old override variable is ignored", {"data": "new", "secret": "newkey", "code": 1},
+         phase="done", env={"BAO_DISCARD": "yes"}),
+    case(DISCARD, "after step 5, confirmed",
+         {"data": "old", "old": False, "secret": "oldkey", "phase": "-", "code": 0, "pre_value": True,
+          "discarded_value": False}, phase="done"),
     case("undo", "after step 4", {"data": "old", "old": False, "secret": "oldkey", "phase": "-"}, phase="save"),
-    case("restore", "before step 5", {"calls": [], "phase": "init"}, phase="init", state="True False"),
-    case("restore", "already restored", {"calls": [], "phase": "restored"}, phase="restored"),
-    case("restore", "after step 5", {"calls": ["restore"], "phase": "restoring"}, phase="done"),
-    case("finish", "restore worked", {"secret": "oldkey", "phase": "restored"}, phase="restoring",
-         pre="printf oldkey > goodkey; printf oldtok > goodtok"),
-    case("finish", "restore did not happen", {"secret": "newkey", "phase": "done"}, phase="restoring"),
-    case("finish", "restore worked, old root token revoked",
-         {"secret": "oldkey", "phase": "restored", "token_warned": True, "au": "false"}, phase="restoring",
-         pre="printf oldkey > goodkey; printf other > goodtok"),
-    case("finish", "wrong snapshot", {"secret": "newkey", "phase": "restoring", "bad_snapshot": True, "au": "false"},
-         phase="restoring", pre="printf otherkey > goodkey"),
-    case("finish", "unseal Job first, restore did not happen", {"secret": "newkey", "phase": "done"},
+    case(DISCARD, "resumes both CronJobs", {"au": "false", "snap": "false"}, phase="done", au="true", snap="true"),
+    case(DISCARD, "there was no openbao-init before",
+         {"pre_value": False, "discarded_value": True, "phase": "-"}, phase="stopped", nosecret=True,
+         state="False True", before=[("set-aside", {}), ("init", {}), ("save", {})]),
+    case("undo", "while stopping, without a copy", {"pre_value": False, "discarded_value": False, "phase": "-"},
+         phase="stopping", says=["openbao-init은 바꾸지 않았습니다"]),
+    case("undo", "nothing moved", {"phase": "-", "au": "false", "code": 0}, au="true"),
+    case("undo", "re-run after a kill right after the data came back",
+         {"data": "old", "old": False, "secret": "oldkey", "phase": "-", "code": 0}, phase="save",
+         before=[("undo", killed("sudo mv *.old-1 *", "after"))]),
+    case("undo", "re-run after a kill between the two moves",
+         {"data": "old", "old": False, "phase": "-", "code": 0}, phase="save",
+         before=[("undo", killed("sudo mv *.old-1 *"))]),
+    case("undo", "after a kill during stop", {"data": "old", "phase": "-", "au": "false", "code": 0},
+         record="no", before=[("stop", killed("scale statefulset openbao *replicas=0"))], **WRONG),
+
+    case("restore", "before step 5", {"calls": [], "phase": "init", "code": 1}, phase="init", state="True False"),
+    case("restore", "already restored", {"calls": [], "phase": "restored", "code": 1}, phase="restored"),
+    case("restore", "after step 5", {"calls": ["restore"], "phase": "restoring", "code": 0}, phase="done"),
+    case("finish-restore", "after a kill during restore", {"phase": "done", "secret": "newkey"}, phase="done",
+         before=[("restore", killed("exec -i*snapshot restore*"))]),
+
+    case("finish-restore", "restore worked",
+         {"secret": "oldkey", "phase": "restored", "code": 0, "no_step6": True, "token_warned": False},
+         phase="restoring", goodkey="oldkey", goodtok="oldtok"),
+    case("finish-restore", "restore did not happen", {"secret": "newkey", "phase": "done", "code": 1},
+         phase="restoring"),
+    case("finish-restore", "restore worked, old root token revoked",
+         {"secret": "oldkey", "phase": "restored", "token_warned": True, "sso_way": True, "au": "false"},
+         phase="restoring", goodkey="oldkey", goodtok="other"),
+    case("finish-restore", "wrong snapshot",
+         {"secret": "newkey", "phase": "restoring", "bad_snapshot": True, "au": "false", "code": 1},
+         phase="restoring", goodkey="otherkey"),
+    case("finish-restore", "unseal Job first, restore did not happen", {"secret": "newkey", "phase": "done"},
          phase="restoring", env={"STUB_JOB_FIRST": "1"}),
-    case("finish", "unseal Job first with the old Secret", {"secret": "oldkey", "phase": "restored"},
+    case("finish-restore", "unseal Job first with the old Secret", {"secret": "oldkey", "phase": "restored"},
          phase="restoring", secret_key="oldkey", env={"STUB_JOB_FIRST": "1"}),
-    case("finish", "no restore running", {"secret": "newkey", "phase": "done"}, phase="done",
-         pre="printf oldkey > goodkey; printf oldtok > goodtok"),
-    case("cleanup", "keys not saved yet", {"keys": True, "phase": "save"}, phase="save"),
-    case("cleanup", "done", {"keys": False, "phase": "-"}, phase="done"),
-    case("cleanup", "auto-unseal still suspended", {"keys": True}, phase="done", au="true"),
-    case("cleanup", "snapshot CronJob not as it was", {"keys": True}, phase="done", snap="true"),
-    case("cleanup", "snapshot CronJob was suspended before", {"keys": False}, phase="done", snap="true", was="true"),
-    case("cleanup", "Argo CD controller not ready", {"keys": True}, phase="done", argo=""),
-    case("six", "shell lost before the resume", {"au": "false"}, phase="done", au="true"),
-    case("six", "resume fails", {"au": "true", "resume_failed": True}, phase="done", au="true",
-         env={"STUB_PATCH_FAIL": "1"}),
-    case("seven", "shell lost before the resume", {"au": "false", "snap": "false"}, phase="done", au="true",
-         snap="true"),
-    case("seven", "snapshot CronJob was suspended before", {"snap": "true"}, phase="done", snap="true", was="true"),
-    case("seven", "refused phase leaves the CronJobs", {"au": "true", "snap": "true"}, phase="save", au="true",
-         snap="true"),
-    case("undo", "resumes both CronJobs", {"au": "false", "snap": "false", "cleared": True}, phase="done",
-         au="true", snap="true", pre="BAO_DISCARD=yes"),
+    case("finish-restore", "no restore running", {"secret": "newkey", "phase": "done", "code": 1}, phase="done",
+         goodkey="oldkey", goodtok="oldtok"),
+    case("finish-restore", "re-run after a kill after the pod delete",
+         {"secret": "oldkey", "phase": "restored", "au": "false"}, phase="restoring", goodkey="oldkey",
+         goodtok="oldtok", before=[("finish-restore", killed("delete pod openbao-0*", "after"))]),
+    case("finish-restore", "re-run after a kill before the phase is recorded",
+         {"secret": "oldkey", "phase": "restored"}, phase="restoring", goodkey="oldkey", goodtok="oldtok",
+         before=[("finish-restore", killed("replace -f -", "after"))]),
+
+    case("cleanup", "keys not saved yet", {"keys": True, "phase": "save", "code": 1}, phase="save"),
+    case("cleanup", "done", {"keys": False, "phase": "-", "code": 0}, phase="done"),
+    case("cleanup", "auto-unseal still suspended", {"keys": True, "code": 1}, phase="done", au="true"),
+    case("cleanup", "snapshot CronJob not as it was", {"keys": True, "code": 1}, phase="done", snap="true"),
+    case("cleanup", "snapshot CronJob was suspended before", {"keys": False}, phase="done", snap="true",
+         was="true"),
+    case("cleanup", "Argo CD controller not ready", {"keys": True, "code": 1}, phase="done", argo=""),
+
+    case("configure", "shell lost before the resume",
+         {"au": "false", "code": 0, "ran": ["11-3 example.test 192.0.2.10", "13-2 example.test 192.0.2.10"]},
+         phase="done", au="true"),
+    case("configure", "resume fails", {"au": "true", "resume_failed": True, "code": 1, "ran": ["-"]},
+         phase="done", au="true", env={"STUB_PATCH_FAIL": "1"}),
+    case("configure", "before save", {"code": 1, "ran": ["-"]}, phase="save"),
+    case("configure", "after a kill of save before the resume", {"au": "false", "code": 0}, phase="save", au="true",
+         before=[("save", killed("scale statefulset openbao *replicas=1"))]),
+    case("verify", "shell lost before the resume", {"au": "false", "snap": "false", "code": 0}, phase="done",
+         au="true", snap="true"),
+    case("verify", "snapshot CronJob was suspended before", {"snap": "true"}, phase="done", snap="true",
+         was="true"),
+    case("verify", "refused phase leaves the CronJobs", {"au": "true", "snap": "true", "code": 1}, phase="save",
+         au="true", snap="true"),
+    case("status", "names the phase and the next step", {"phase": "stopped", "code": 0}, phase="stopped",
+         says=["PHASE=stopped", "다음: set-aside"]),
 ]
-# (block, text in the runbook, replacement)
+# (subcommand whose cases must catch it, text in the script (exactly once), replacement)
 MUTATIONS = [
-    ("gate", '"True False") echo', '"True False") BAO_GATE=yes; echo'),
-    ("gate", "RC=$?; STATE=$(bao_state); }", "RC=$?; }"),
-    ("gate", 'elif grep -qE \'invalid key|message authentication failed|valid hex or base64\' <<< "$ERR"',
-     "elif true"),
-    ("gate", 'elif ! B64=$(kubectl', 'elif false && B64=$(kubectl'),
+    ("gate", '"True False") echo', '"True False") return 0; echo'),
+    ("gate", "      state=$(bao_state)\n    fi", "    fi"),
+    ("gate", 'elif grep -qE "$BAD_KEY|valid hex or base64" <<< "$err"; then', "elif true; then"),
+    ("gate", "elif ! b64=$(kubectl", "elif false && b64=$(kubectl"),
     ("gate", '&& sudo test ! -e "$DIR/vault.db"; then', "; then"),
-    ("gate", 'elif [ "$RC" = 0 ]; then', "elif false; then"),
+    ("gate", 'elif [ "$rc" = 0 ]; then', "elif false; then"),
     ("gate", "tr -d '[]\" ' | cut -d, -f1", "cat"),
     ("gate", 'if [ -e "$W" ]; then', "if false; then"),
-    ("move", 'if [ "$PHASE" != stopped ] ||', "if false ||"),
-    ("move", '|| [ -n "$POD" ]; then', "; then"),
-    ("init", ' || [ -s "$W/init.json" ]; then', "; then"),
-    ("init", '[ -s "$W/init.json" ]; then', '[ -e "$W/init.json" ]; then'),
-    ("gate", '<<< "$ERR"; then', '<<< "$ERR" || [ "$BAO_CORRUPT" = yes ]; then'),
-    ("gate", ' && [ -z "$FIRST" ]; then', "; then"),
-    ("gate", "BAO_CORRUPT=\necho", "echo"),
-    ("six", "&& resume_bao &&", "&&"),
-    ("seven", "&& resume_bao; then", "; then"),
-    ("seven", "  resume_snapshot\n", "  true\n"),
-    ("six", '-p \'{"spec":{"suspend":false}}\' || rc=1', '-p \'{"spec":{"suspend":false}}\' || true'),
+    ("set-aside", "need_phase stopped\n", "true\n"),
+    ("set-aside", '|| [ -n "$pod" ]; then', "; then"),
+    ("init", '[ "$PHASE" != init ] || [ ! -s "$W/init.json" ] || refuse', "true || refuse"),
+    ("init", '[ "$PHASE" != init ] || [ ! -s "$W/init.json" ]', '[ "$PHASE" != init ] || [ ! -e "$W/init.json" ]'),
+    ("gate", '<<< "$err"; then', '<<< "$err" || [ "$corrupt" = yes ]; then'),
+    ("gate", ' && [ -z "$first" ]; then', "; then"),
+    ("gate", "DRY=no CORRUPT=no", "DRY=no CORRUPT=${BAO_CORRUPT:-no}"),
+    ("configure", 'if resume_bao && [ "$sso"', 'if [ "$sso"'),
+    ("verify", 'resume_bao || refuse', "true || refuse"),
+    ("verify", "  resume_snapshot || rc=1\n", "  true\n"),
+    ("configure", "-p '{\"spec\":{\"suspend\":false}}' || rc=1", "-p '{\"spec\":{\"suspend\":false}}' || true"),
     ("cleanup", "-o jsonpath='{.spec.suspend}')\" = false ] &&", "-o jsonpath='{.spec.suspend}')\" != x ] &&"),
     ("cleanup", '= "$SNAPWAS" ] &&', '!= x ] &&'),
     ("cleanup", "'{.status.readyReplicas}')\" = 1 ]; then", "'{.status.readyReplicas}')\" != x ]; then"),
-    ("undo", "resume_snapshot && mv", "mv"),
-    ("undo", "BAO_DISCARD=\n", "\n"),
-    ("finish", "then WHICH=neither; fi", "then WHICH=; fi"),
-    ("finish", "then WHICH=new\n", "then WHICH=old\n"),
-    ("finish", 'WHICH=old || WHICH=new', 'WHICH=old || WHICH=old'),
-    ("finish", '[ -z "$OLDTOKEN" ] || echo', "true || echo"),
-    ("init", 'if [ "$PHASE" != init ] ||', "if false ||"),
-    ("save", 'if [ "$PHASE" != save ]; then', "if false; then"),
+    ("undo", 'resume_bao && resume_snapshot && mv', "mv"),
+    ("undo", "DISCARD=no\n", "DISCARD=${BAO_DISCARD:-no}\n"),
+    ("finish-restore", "then which=neither; fi", "then which=; fi"),
+    ("finish-restore", "then which=new\n", "then which=old\n"),
+    ("finish-restore", "which=old || which=new", "which=old || which=old"),
+    ("finish-restore", '[ "$token" = ok ] || echo', "true || echo"),
+    ("init", "  need_phase init\n", "  true\n"),
+    ("save", "  need_phase save\n", "  true\n"),
     ("save", ' && token_ok "$W/token" &&', " &&"),
     ("save", 'base64 -d | cmp -s - "$W/key" &&', "base64 -d >/dev/null &&"),
     ("save", 'base64 -d | cmp -s - "$W/token" &&', "base64 -d >/dev/null &&"),
-    ("undo", '[ "$BAO_DISCARD" != yes ]; then', "false; then"),
+    ("undo", '[ "$DISCARD" = yes ] || refuse', "true || refuse"),
     ("undo", 'sudo mv "$DIR.old-$TS" "$DIR"; }; } &&', "true; }; } &&"),
-    ("undo", '{ [ -z "$OLD" ] || copy_secret "openbao-init-old-$TS" openbao-init; } &&', "true &&"),
-    ("restore", 'if [ "$PHASE" = done ] && [ -s x.snap ]', "if [ -s x.snap ]"),
+    ("undo", '{ [ -z "$old" ] || copy_secret "openbao-init-old-$TS" openbao-init; } &&', "true &&"),
+    ("restore", "  need_phase 'done'\n  [ -s x.snap ]", "  [ -s x.snap ]"),
     ("restore", " && set_phase restoring; then", "; then"),
-    ("finish", 'copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored',
-     "true && set_phase restored"),
-    ("finish", 'if [ "$PHASE" != restoring ]; then', "if false; then"),
-    ("cleanup", 'if { [ "$PHASE" = done ] || [ "$PHASE" = restored ]; } &&', "if true &&"),
+    ("finish-restore", 'if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored',
+     "if set_phase restored"),
+    ("finish-restore", "need_phase restoring\n", "true\n"),
+    ("cleanup", "cmd_cleanup() {\n  need_phase 'done' restored\n", "cmd_cleanup() {\n"),
+    # new with the script
+    ("stop", '[ -f "$GATE_RECORD" ] || refuse "gate 통과 기록이 없습니다."\n  read -r corrupt < "$GATE_RECORD"',
+     "corrupt=no"),
+    ("gate", '[ -z "${SUDO_USER:-}" ] ||', "true ||"),
+    ("stop", '[ "$CORRUPT" = no ] || [ "$cmd" = gate ] ||', "true ||"),
+    ("gate", '[ "$DISCARD" = no ] || [ "$cmd" = undo ] ||', "true ||"),
+    ("stop", 'gate_check "$corrupt" || { rm -f "$GATE_RECORD"; exit 1; }', "DIR=x"),
+    ("gate", '[ "$DRY" = yes ] || rm -f "$GATE_RECORD"\n  [ -z "$PHASE" ] || refuse "이미', '[ -z "$PHASE" ] || refuse "이미'),
+    ("set-aside", 'sudo mkdir -p "$copy.partial" && sudo cp -a "$snap/." "$copy.partial/" && sudo mv "$copy.partial" "$copy"',
+     'sudo mkdir -p "$copy" && sudo cp -a "$snap/." "$copy/"'),
+    ("set-aside", "  copy=$snap.old-$TS\n", "  copy=$snap.old-$TS$RANDOM\n"),
+    ("undo", 'elif [ -n "$old" ]; then', "elif true; then"),
+    ("undo", 'elif [ "$PHASE" = stopping ] || [ "$PHASE" = stopped ]; then', "elif false; then"),
 ]
 
 
+def dry_runs(script: str) -> list[str]:
+    """A dry run changes nothing, names what a real run would change, and refuses what a real run refuses."""
+    found = []
+    setups = {"gate": WRONG, "stop": {"record": "no", **WRONG}, "set-aside": {"phase": "stopped", "snapshots": True},
+              "init": {"phase": "init", "state": "False True"}, "save": {"phase": "save", "state": "True True"},
+              "restore": {"phase": "done"}, "finish-restore": {"phase": "restoring", "goodkey": "oldkey"},
+              "configure": {"phase": "done", "au": "true"}, "verify": {"phase": "done", "au": "true"},
+              "cleanup": {"phase": "done"}, "undo": {"phase": "save"}, "status": {"phase": "init"}}
+    for name, setup in setups.items():
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            box = Box(tmp, script, setup)
+            before = box.snapshot()
+            code, out = box.run(f"{name} --dry-run")
+            after = box.snapshot()
+            changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+            if code or changed or (name != "status" and "DRY-RUN: " not in out):
+                found.append(f"{name} --dry-run: code {code}, changed {changed}: {out[-300:]}")
+            real = Box(other, script, setup)
+            real.run(name)
+            plan = "\n".join(line for line in out.splitlines() if line.startswith("DRY-RUN: "))
+            for line in real.read(real.top / "argv").split("\n"):
+                words = line.split()
+                if words[:1] != ["kubectl"] or words[1] not in ("scale", "patch", "delete", "label", "cp"):
+                    continue
+                wanted = " ".join(words[:3 if words[1] == "cp" else 4])
+                if wanted not in plan:
+                    found.append(f"{name} --dry-run does not show: {wanted}")
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Box(tmp, script, {"phase": "stopping"})
+        before = box.snapshot()
+        code, out = box.run("set-aside --dry-run")
+        if not code or before != box.snapshot() or "다음: undo" not in out:
+            found.append(f"dry run out of order: code {code}: {out[-300:]}")
+    return found
+
+
+def whole_run(script: str, flags: tuple = ()) -> list[str]:
+    """Every step in order, with a restore: no key or token on a command line or in the output, also under -x."""
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Box(tmp, script, {"secret_key": "wrongkey", "snapshots": True})
+        seen = ""
+        for step in ("gate", "stop", "set-aside", "init", "save", "restore", "finish-restore", "configure", "verify",
+                     "status", "cleanup"):
+            if step == "init":   # the new data directory is empty
+                (box.top / "state").write_text("False True")
+            if step == "restore":   # the Secret set aside holds the original values of the snapshot
+                for copy in box.top.glob("openbao-init-old-*"):
+                    copy.write_text("oldkey" if copy.suffix == ".key" else "oldtok")
+            code, out = box.run(step, flags=flags)
+            seen += out
+            if code:
+                return [f"whole run {flags}: {step} failed: {out[-400:]}"]
+        if box.phase() != "-" or box.work.exists():
+            return [f"whole run {flags}: the work directory is left"]
+        argv = box.read(box.top / "argv")
+        hidden = [*SECRETS, *(base64.b64encode(s.encode()).decode() for s in SECRETS)]
+        return [f"whole run {flags}: {s} on a command line" for s in hidden if s in argv] + \
+               [f"whole run {flags}: {s} in the output" for s in hidden if s in seen]
+
+
+def temp_files(script: str) -> list[str]:
+    """A terminated init leaves no empty init.json (trap)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Box(tmp, script, {"phase": "init", "state": "False True"})
+        (box.top / "kubectl").write_text(KUBECTL.replace("echo init >> calls;", "echo init >> calls; kill -TERM 0;"))
+        box.run("init")
+        left = [p.name for p in box.work.iterdir() if p.name in ("init.json", "state.new")]
+        return [f"SIGTERM during init left {left}"] if left else []
+
+
 def main() -> int:
+    script = (ROOT / SCRIPT).read_text()
     doc = (ROOT / DOC).read_text()
-    code = blocks(doc)
-    missing = [name for name, text in code.items() if not text]
-    if missing:
-        print(f"R510: {DOC}: OpenBao re-initialization blocks not found: {missing}", file=sys.stderr)
+    section = doc.partition("\n### OpenBao 재초기화 (키·데이터 손실)\n")[2].partition("\n### Velero에서")[0]
+    if "openbao-reinit.sh" not in section or "operator init" in section:
+        print(f"R510: {DOC}: section 12 must call {SCRIPT} and keep no copy of its steps", file=sys.stderr)
         return 1
     with ThreadPoolExecutor(max_workers=4) as pool:
-        found = [line for line in pool.map(lambda c: run_case(code, c), CASES) if line]
+        found = [line for line in pool.map(lambda c: run_case(script, c), CASES) if line]
+        found += dry_runs(script) + whole_run(script) + whole_run(script, ("-x",)) + temp_files(script)
         for line in found:
             print(f"R510: {line}", file=sys.stderr)
         if found:
             return 1
         if "--mutation-verify" not in sys.argv:
             return 0
-        absent = [old for block, old, _ in MUTATIONS if old not in code[block] and old not in code["common"]]
+        absent = [old for _, old, _ in MUTATIONS if script.count(old) != 1]
         if absent:
-            print(f"R510: mutation source not found: {absent}", file=sys.stderr)
+            print(f"R510: mutation source not found exactly once: {absent}", file=sys.stderr)
             return 1
 
         def survives(mutation: tuple[str, str, str]) -> bool:
-            block, old, new = mutation
-            where = block if old in code[block] else "common"
-            changed = {**code, where: code[where].replace(old, new, 1)}
-            return not any(run_case(changed, c) for c in CASES if c["block"] == block)
+            name, old, new = mutation
+            changed = script.replace(old, new, 1)
+            return not any(run_case(changed, c) for c in CASES if c["args"].split()[0] == name)
 
         alive = [m for m, survived in zip(MUTATIONS, pool.map(survives, MUTATIONS)) if survived]
-    for block, old, new in alive:
-        print(f"R510: mutation not caught ({block}): {old!r} -> {new!r}", file=sys.stderr)
+    for name, old, new, checker in (
+            ("dry run", '[ "$DRY" = yes ] || return 0', "return 0", dry_runs),
+            ("xtrace", "set +ax\n", "", lambda s: whole_run(s, ("-x",))),
+            ("key on argv", 'err=$(bao_unseal_stdin < <(printf %s "$key")) || rc=$?',
+             'err=$(kubectl exec -i -n storage openbao-0 -- bao write sys/unseal key="$key" <<< "$key" 2>&1) || rc=$?',
+             whole_run),
+            ("trap", '"$cmd" = status ] || trap tmp_cleanup EXIT', '"$cmd" = status ] || true', temp_files)):
+        if script.count(old) != 1 or not checker(script.replace(old, new, 1)):
+            alive.append((name, old, new))
+    for name, old, new in alive:
+        print(f"R510: mutation not caught ({name}): {old!r} -> {new!r}", file=sys.stderr)
     return 1 if alive else 0
 
 

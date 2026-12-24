@@ -287,7 +287,7 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 
 > **검증 상태: 이 절의 명령은 어떤 클러스터에서도 실행한 적이 없다.** 복구의 핵심(cold copy의 사본을
 > `--force-new-cluster`로 replay → snapshot → revision bump restore)만 로컬 etcd v3.7.3 세 프로세스(TLS 없음, kubeadm
-> 아님)에서 확인했다. `ctr`, static Pod, kube-vip, kubeadm join, Kubernetes 객체 쪽은 확인하지 않았다.
+> 아님)에서, 이 절의 [cold copy]·[replay]·[복원]·[교체] 블록으로 확인했다. `ctr`, static Pod, kube-vip, kubeadm join, Kubernetes 객체 쪽은 확인하지 않았다.
 > 실제 사고에서는 블록을 하나씩 붙여 넣고, 출력이 설명과 다르면 **멈춘다**.
 
 대상은 kubeadm static Pod인 **control plane etcd**다. APISIX etcd는
@@ -560,7 +560,9 @@ done
 ### 시나리오 2: 쿼럼 손실, 데이터는 남아 있음
 
 - **쓰지 않는 경우:** 멈춘 노드를 다시 켜서 2대가 살아날 수 있으면 그렇게 한다(손실 없음).
-- **잃는 것:** 고른 노드의 WAL에 없는 마지막 쓰기(그 노드가 뒤처져 있었다면 성공 응답을 받은 것도).
+- **잃는 것:** 고른 노드가 commit을 기록하지 못한 마지막 쓰기. **성공 응답을 받은 쓰기도 포함될 수 있다.** 로컬
+  측정(3멤버, 100회 쓰기): 마지막 쓰기 직후 전부 죽이면 어느 멤버의 사본(leader 포함)에서도 1건이 빠졌고, 0.3초 뒤에
+  죽이면 남았다. 두 멤버만 죽고 남은 etcd가 계속 돌았던 6번은 빠진 것이 없었다. 그 노드가 뒤처져 있었다면 더 많다.
 - **방법:** 원본을 그대로 두고, 데이터 디렉터리 전체의 cold copy를 만들어 **사본**을 `--force-new-cluster`로 열고
   (WAL까지 replay), 거기서 snapshot을 만들어 시나리오 3으로 master-1에 복원한다.
 
@@ -634,7 +636,8 @@ rm -f "$RUN/restored" "$RUN/swapped"
   && "$R/bin/etcdutl" snapshot status "$NEW/member/snap/db" -w table
 ```
 
-표 두 개를 비교한다. `TOTAL KEYS`가 같고, 두 번째 `REVISION`이 첫 번째보다 1000000000 커야 한다. 아니면 멈춘다.
+표 두 개를 비교한다. 두 번째 `REVISION`은 첫 번째보다 1000000000 크고, 두 번째 `TOTAL KEYS`는 첫 번째와 같거나 1개
+많아야 한다(revision을 올리면 표시용 key가 하나 생긴다). 아니면 멈춘다.
 
 `--bump-revision`과 `--mark-compacted`: Kubernetes informer는 revision(`resourceVersion`)으로 캐시를 갱신한다. revision이
 뒤로 가면 controller가 옛 캐시를 믿는다. 올리고 compaction으로 표시하면 모든 watch가 끊기고 다시 목록을 읽는다.

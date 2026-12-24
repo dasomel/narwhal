@@ -96,8 +96,6 @@ URL_ALLOW = {KANIKO: ("PUSH_URL=",)}
 ARGV_ALLOW = {
     ("scripts/common/lib.sh", "--secret in the pod"): "#1142/#1147: `gitea admin auth` reads the client secret only from "
     "a flag; the pod shell gets it on stdin, so it is on no node argv or request URI, only on the Gitea pod's process list",
-    ("scripts/common/set-config.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
-    ("scripts/cloud/set-config-kakao.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
 }
 # Matched at the end of a variable name, so TOKEN_FILE, SECRET_NAME and KUBE_TOKEN_TTL are not secrets. The listed
 # suffixes still mean a value (ADMIN_PASSWORD_B64, DB_PASSWORD2, GITEA_SECRETS).
@@ -914,7 +912,7 @@ def mutations():
         ("redis password back on -a", "scripts/cluster/13-argocd.sh", 'REDISCLI_AUTH=\\"$REDIS_PASSWORD\\" $CLI',
          '$CLI -a \\"$REDIS_PASSWORD\\"', "redis-cli -a"),
         ("join script inlined elsewhere", BOOT, "", '\nsudo bash -c "$(cat /tmp/x.sh)"\n', "put on argv by sh -c"),
-        ("stale ARGV_ALLOW", "scripts/common/set-config.sh", '--token="${TOKEN}"', "--token=x", "stale ARGV_ALLOW"),
+        ("stale ARGV_ALLOW", LIB, '--secret "$POD_OIDC_SECRET"', "--secret=x", "stale ARGV_ALLOW"),
         ("unseal pod key back", UNSEAL_POD, "printf '%s' \"${KEY}\" | bao write sys/unseal key=-",
          'bao operator unseal "${KEY}"', "secret on argv in a manifest"),
         ("manifest: bao write key", UNSEAL_POD, "", '\nbao write sys/unseal key="$K"\n', "secret on argv in a manifest"),
@@ -999,7 +997,8 @@ def main():
             label, path, old, new, expect = mutation
             if old and src[path].count(old) < 1:
                 return f"FAIL: mutation '{label}' no longer applies"
-            broken = {**src, path: src[path].replace(old, new, 1) if old else src[path] + new}
+            count = -1 if label.startswith("stale") else 1  # a stale entry needs every occurrence gone
+            broken = {**src, path: src[path].replace(old, new, count) if old else src[path] + new}
             server, handler, url = serve()
             try:
                 found = check(broken, handler, url, until=expect)

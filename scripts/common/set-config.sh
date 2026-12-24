@@ -20,6 +20,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# shellcheck source=scripts/common/lib-kubeconfig.sh
+source "${REPO_ROOT}/scripts/common/lib-kubeconfig.sh"
+
 #=========================================
 # Run a command on master-1 and print its stdout.
 #
@@ -229,8 +232,7 @@ case "${AUTH_METHOD}" in
       --embed-certs=true
 
     # Set credentials (token-based)
-    kubectl config set-credentials "${CLUSTER_NAME}-token" \
-      --token="${TOKEN}"
+    kubeconfig_set_token "${CLUSTER_NAME}-token" "${TOKEN}"
 
     # Set context
     kubectl config set-context "${CLUSTER_NAME}-token" \

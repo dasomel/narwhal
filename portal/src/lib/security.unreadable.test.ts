@@ -86,3 +86,10 @@ describe("scanner state that cannot be read", () => {
     expect((await getTrivyDbStatus()).scanner.state).toBe("no-reports")
   })
 })
+
+describe("vulnerability DB freshness with no report", () => {
+  it("is not claimed: there is nothing it could be read from", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => list([])))
+    expect((await getSecuritySummary()).vulnDb).toBeUndefined()
+  })
+})

@@ -65,11 +65,12 @@ export default async function SecurityPage() {
 
   // #1180: a failed read has no counts to show.
   const counts = summary && !summary.failed ? summary : null
-  const initialVulns = vulnList.rows
+  // undefined, not []: a failed read must not seed the table with an empty list.
+  const initialVulns = vulnList.failed ? undefined : vulnList.rows
   const partial = Boolean(summary?.partial) || vulnList.partial
 
   // Top 5 images by total vuln count (server-computed)
-  const top5 = [...initialVulns]
+  const top5 = [...vulnList.rows]
     .sort((a, b) => totalVulns(b) - totalVulns(a))
     .slice(0, 5)
 
@@ -129,7 +130,7 @@ export default async function SecurityPage() {
           <TabsTrigger value="runtime">{t(locale, "security.tab.runtime")}</TabsTrigger>
         </TabsList>
         <TabsContent value="vulnerabilities" className="mt-4">
-          <VulnerabilitiesTable initialData={vulnList.failed ? undefined : initialVulns} />
+          <VulnerabilitiesTable initialData={initialVulns} />
         </TabsContent>
         <TabsContent value="runtime" className="mt-4">
           <RuntimeEventsFeed />

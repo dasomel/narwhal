@@ -221,7 +221,8 @@ export async function getSecuritySummary(): Promise<SecuritySummary> {
       scannedImages: imageSet.size,
       scannedWorkloads: workloadSet.size,
       lastUpdated: latestTs || new Date().toISOString(),
-      vulnDb: computeVulnDbFreshness(latestTs),
+      // With no report and no recorded sync there is nothing to date: no "fresh" claim (#1180).
+      ...(latestTs || process.env.VULN_DB_LAST_SYNC ? { vulnDb: computeVulnDbFreshness(latestTs) } : {}),
       ...(partial ? { partial, partialReason } : {}),
     }
 

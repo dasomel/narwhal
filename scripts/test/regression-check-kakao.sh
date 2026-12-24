@@ -3968,8 +3968,12 @@ PYEOF'
   check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; bootstrap-pending exists when kubeadm init starts, 03-cni-install.sh retires it before it publishes the join files and scripts 02 to 05 hold one untaint command; 12 mutations caught" \
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 
+  # R512 (D-1160-AUDIT-SIZE, #1160): alloy-logs reads audit.log only, so a small maxsize loses bursts; a large one fills the control-plane root disk.
+  check R512 "apiserver audit log maxsize 1000 / maxbackup 10 (CIS) / maxage 30 set once in 02-init-cluster.sh, total bounded at 11000 MiB, no mode/compress flag, no other source; the existing-cluster procedure and its rollbacks run against stubs and keep their backup, disk, readiness and one-node guards; 26 mutations rejected (#1160)" \
+    python3 scripts/test/lib/check-audit-log-size.py --mutation-verify
+
   # R514 (#1175): the etcd recovery commands used node and pod names that no cluster has.
-  check R514 "etcd recovery in disaster-recovery.md section 4 (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, restores with etcdutl and its real flags, and its blocks pass bash -n; the manifest edits run on a kubeadm-shaped fixture and the restore and reset blocks against stubs (not a cluster); 20 mutations caught" \
+  check R514 "etcd recovery in disaster-recovery.md section 4 (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target and an overwritten backup; 48 mutations caught" \
     python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 }
 

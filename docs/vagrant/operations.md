@@ -547,7 +547,110 @@ end
 vagrant up worker-3
 
 # 자동으로 kubeadm join 실행됨
-# join 토큰은 master-1의 /etc/narwhal/join-command에서 읽음
+# join 명령 파일은 master-1의 /home/vagrant/join-command.sh(700, vagrant)에서 scp로 가져온다
+```
+
+join 토큰은 24시간 뒤 만료된다. 만료 뒤에 추가하거나 실패한 join을 다시 시도할 때는 master-1에서 파일을 다시
+만든다. 토큰이 든 파일이므로 먼저 mode 700, 소유자 `vagrant`로 만들고 쓴다.
+
+```bash
+vagrant ssh master-1 -c "sudo sh -c 'F=/home/vagrant/join-command.sh; install -o vagrant -g vagrant -m 700 /dev/null \$F && kubeadm token create --print-join-command > \$F'"
+vagrant provision worker-3
+```
+
+**control-plane join이 실패했을 때: 먼저 두 경우를 구분한다.** 아래는 join이 오류로 끝난 노드에만 적용한다
+(정상 join한 노드에도 `kubelet.conf`가 있으므로, 정상 노드에서는 실행하지 않는다).
+
+```bash
+vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo present || echo missing"
+```
+
+- `missing`: 아래 "join 파일 다시 만들기" 블록만 실행하면 된다.
+- `present`: join 스크립트를 다시 실행하면 안 된다. "already joined"로 rc 0을 내고 노드의 join 파일을 지우지만,
+  그 노드가 control plane이 됐다는 뜻이 아니다. 아래 1-4를 순서대로 한다.
+
+**순서를 지킨다: etcd를 확인하고, 멤버를 제거한 다음에 reset한다.** join은 etcd 멤버를 learner로 추가한 뒤
+승격(투표 멤버)하므로, 승격 뒤에 실패하면 그 멤버는 정족수에 포함된다. Node 객체가 없는 노드에서 `kubeadm reset`을
+먼저 하면 멤버 제거는 건너뛰고 etcd 데이터만 지운다. master-2를 붙이던 중이라면(멤버 2개, 정족수 2) master-1의
+etcd가 정족수를 잃고, 지운 데이터로는 되살릴 수 없어 etcd 복구 절차만 남는다.
+이 순서는 kind 노드 컨테이너와 실제 kubeadm 1.38.0으로 시험했다(2026-12-24). 실패한 노드가 learner이거나 그 노드의
+etcd가 살아 있으면 복구하는 동안 master-1의 API가 끊기지 않았다. 반대로 reset을 먼저 하면 정족수를 잃었다.
+Vagrant VM에서는 실행해 보지 않았다.
+
+```bash
+# 1. master-1: 확인만 한다
+vagrant ssh master-1
+ectl() {
+  kubectl -n kube-system exec etcd-narwhal-master-1 -- etcdctl --endpoints=https://127.0.0.1:2379 \
+    --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
+    --key=/etc/kubernetes/pki/etcd/server.key "$@"
+}
+kubectl get nodes -o wide          # 실패한 노드가 Ready면 중단한다(아래 설명)
+ectl endpoint health --cluster     # 실패한 노드를 뺀 모든 줄이 healthy여야 한다
+ectl member list -w table          # IS LEARNER와 PEER ADDRS를 본다
+```
+
+실패한 노드나 learner가 unhealthy로 나오고 명령이 오류로 끝나는 것은 예상된 결과다. 실패한 노드가 이미 Ready라면
+join의 뒷단계에서 실패한 것이므로 이 절차를 쓰지 않는다. control-plane 역할과 etcd 멤버(started, learner 아님)를
+확인하고 join 로그에서 실패한 단계를 찾는다.
+
+`kubectl`이나 `ectl`이 응답하지 않으면 **중단하고 reset하지 않는다.** etcd가 정족수를 잃은 상태다(승격된 멤버의
+etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 않는다. 먼저 실패한 노드의 etcd를 다시 돌게 한다
+(데이터는 그대로 있다. 포트 차단 같은 원인을 없애고 `sudo systemctl restart kubelet`, 로그는
+`sudo sh -c 'tail -n 30 /var/log/pods/kube-system_etcd-*/etcd/*.log'`). 응답이 돌아오면 1번부터 다시 한다.
+막 돌아온 직후에는 `member remove`가 `Forbidden`이나 `unhealthy cluster`로 거부될 수 있다. 1분쯤 뒤 다시
+실행한다(시험에서는 34초 뒤 성공했다).
+되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)의
+시나리오 2(1개 멤버로 강제 복구) 또는 시나리오 3(snapshot 복구)을 따른다. 그 절의 `master-1`은 여기서는
+`narwhal-master-1`이다.
+
+> **주의: 멤버 ID를 잘못 지우면 etcd 정족수가 깨져 클러스터 전체가 멈춘다.** `member remove` 전에 그 줄의
+> peer 주소가 실패한 노드의 IP(master-2는 `192.168.56.11`, master-3은 `192.168.56.12`)인지 확인한다.
+> master-1(`192.168.56.10`)이나 정상 노드의 ID는 지우지 않는다.
+
+```bash
+# 2. master-1(1번의 셸): 실패한 노드의 멤버를 제거하고 Node 객체를 삭제한다
+ectl member remove <ID>            # PEER ADDRS가 https://192.168.56.11:2380 인 줄의 ID. 그런 줄이 없으면 건너뛴다
+ectl member list -w table          # 그 줄만 없어졌는지 확인한다. 남아 있으면 reset하지 않는다
+kubectl delete node narwhal-master-2 --ignore-not-found
+exit
+```
+
+**목록에서 그 멤버가 없어진 것을 확인한 뒤에만** 다음 블록을 실행한다(그래서 블록을 나눴다).
+
+```bash
+# 3. 실패한 노드(이름을 다시 확인한다)
+vagrant ssh master-2 -c "sudo kubeadm reset -f"
+```
+
+그다음 4번째로 아래 "join 파일 다시 만들기" 블록을 실행하고 노드를 다시 provision한다.
+
+**join 파일 다시 만들기.** 재시도에는 유효한 토큰과 certificate key(2시간 뒤 만료)가 필요하다.
+`--config`로 join하면 kubeadm이 남아 있는 `admin.conf`로 discovery를 건너뛰지 않는다. master-1에서 아래 블록으로
+`join-control-plane.sh`를 다시 만든다. 토큰과 key는 화면에 나오지 않는다. 설정은 클러스터의 `kubeadm-config`에서
+읽으므로 재부팅으로 `/tmp/kubeadm-config.yaml`이 없어도 된다. `advertiseAddress`는 master-1의 주소다.
+(`02-init-cluster.sh`를 다시 실행해도 파일은 생기지만, manifest와 kubeconfig를 다시 쓰고 직접 실행하면 환경 변수의
+기본값을 쓰므로 이 용도로는 쓰지 않는다.)
+
+```bash
+vagrant ssh master-1
+sudo bash <<'EOF'
+set -euo pipefail
+KC=/home/vagrant/.kube/config-local
+F=/home/vagrant/join-control-plane.sh
+CFG=$(mktemp)
+trap 'rm -f "$CFG"' EXIT
+{
+  printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\nlocalAPIEndpoint:\n  advertiseAddress: 192.168.56.10\n---\n'
+  kubectl --kubeconfig "$KC" -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
+} > "$CFG"
+install -o vagrant -g vagrant -m 700 /dev/null "$F"
+KEY=$(kubeadm init phase upload-certs --upload-certs --config="$CFG" --kubeconfig "$KC" | tail -1)
+JOIN=$(kubeadm token create --print-join-command --kubeconfig "$KC")
+echo "$JOIN --control-plane --certificate-key $KEY --ignore-preflight-errors=all" > "$F"
+EOF
+exit
+vagrant provision master-2
 ```
 
 ### 노드 확인

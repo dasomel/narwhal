@@ -378,7 +378,7 @@ code "${JOIN}" | grep -A2 'valid /tmp/oidc-ca.crt could not be obtained' | grep 
 code "${JOIN}" | grep -A2 'cannot read kube-system/kubeadm-config from master-1' | grep 'exit 1' >/dev/null \
   || fail_case "case 11: 02-join joins when kubeadm-config is unreadable"
 inst_line="$(code "${JOIN}" | grep -n 'install -o root -g root -m 0600 /tmp/oidc-ca.crt' | head -n 1 | cut -d: -f1)"
-join_line="$(code "${JOIN}" | grep -n 'sudo bash -c "$(cat /tmp/join-control-plane.sh)' | head -n 1 | cut -d: -f1)"
+join_line="$(code "${JOIN}" | grep -n 'kubeadm_join_from_command /tmp/join-control-plane.sh' | head -n 1 | cut -d: -f1)"
 { [ -n "${inst_line}" ] && [ -n "${join_line}" ] && [ "${inst_line}" -lt "${join_line}" ]; } \
   || fail_case "case 11: the OIDC CA is not installed before kubeadm join"
 code "${DIST}" | grep 'place "${ip}" oidc-ca.crt /tmp/oidc-ca.crt' >/dev/null \

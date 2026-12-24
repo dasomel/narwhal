@@ -16,6 +16,10 @@ multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies 
   - after `env`, `sudo` or `kubectl ... --`: no NAME=value with an expansion whose name or value says it is a secret;
   - bao/vault: no expansion as the key of `operator unseal`, the argument of `login` or `token lookup`, or a
     secret-looking `name=value` of `write` or `kv put/patch`;
+  - no join-command.sh / join-control-plane.sh run by sh, bash, source, eval, a `<` of these or as the command
+    itself; in the two 02-join scripts they may only be an argument of scp, rm, echo, a -f/-r/-s/-e test or
+    kubeadm_join_from_command. 02-init-cluster.sh does not chmod them after writing; set-config* writes nothing to
+    /tmp/narwhal-*; each helper is called after the `source` of its library;
   - no `sshpass -p` with an expansion, no `--token`/`--secret`/`--password`/`--certificate-key` with one, no
     redis-cli/valkey-cli `-a` or `--pass` with one, no `sh -c "$(cat file)"`, and no secret-looking `NAME=$value`
     written into a double-quoted `sh -c` or ssh string (the host expands it). Sites left on purpose are in ARGV_ALLOW with their issue; a stale entry fails;
@@ -26,21 +30,28 @@ multi-line quotes, `$( )`, arrays, `sh -c` strings; comments and heredoc bodies 
   - no xtrace in a script that feeds a secret over stdin;
   - docs/**/*.md and portal/docs/**/*.md (not archive/), fenced bash/sh/zsh/unlabelled blocks: the rules above for
     `kubectl exec`, `run` and `debug` commands (also as `k` or `$K`) and `*_curl` helpers only: `exec`
-    arguments reach the Kubernetes audit log, `run` arguments the Pod spec and etcd (#1149); also a secret-looking `--env NAME=$value` of these. Host
-    commands in docs are not judged, nor is a single-quoted `sh -c` string: it is expanded in the pod only.
-Behaviour: the real blocks of the five changed scripts run with stubs for helm, kubectl, git and openssl, and a curl
+    arguments reach the Kubernetes audit log, `run` arguments the Pod spec and etcd (#1149); also a secret-looking `--env NAME=$value` of these. Of
+    host commands only these are judged (#1142): `kubectl --token=$x`, `vault|bao write` of a secret field,
+    `operator unseal <key>` and an X-Vault-Token header with an expansion. A single-quoted `sh -c` string is
+    expanded in the pod only and is skipped, unless a later word of the command holds an expansion.
+Behaviour: the join blocks of the two 02-join scripts and the token blocks of the two set-config scripts run with
+stubs for sudo, kubeadm and kubectl (argv recorded, the --config file and its mode read, the kubeconfig
+checked; kubeadm failing, a TERM during the join and `set -x` included). The real blocks of the #1137 scripts run with stubs for helm, kubectl, git and openssl, and a curl
 stub that records argv and then runs the real curl against a server on 127.0.0.1. So curl itself parses the config
 on stdin, and the server shows what arrived. The OpenBao blocks of 08-4, 11-3 and 13-2 run the same way with a bao
 stub behind a kubectl stub that runs the real `env`/`sh` (and dash when installed), recording token and stdin. --mutation-verify breaks the sources and expects each one to be caught
 for its stated reason. No cluster needed; needs curl and jq.
 
 Limits, not seen by the static part: `docker login -p`, `docker run -e NAME=$value` and other container tools; a
-secret in a file that a command line runs (the kubeadm `--token` in the join scripts of 02-join-*.sh); a command built in a variable and run by `eval`; a secret in a header or field
+secret in a file that a command line runs (other than the two join files; for those also not: a name built by
+concatenation or a glob, a variable set outside the join scripts, and another script that pipes or redirects the
+file into a shell); a command built in a variable and run by `eval`; a secret in a header or field
 whose name says nothing (`X-Foo: $P`, `?k=$P`, a body field `pin`); `--cookie`, `--pass`, `--proxy-*` values; curl
 under another name (`$HTTP_CLIENT`); wrappers not named above; in docs, commands inside `ssh`, `bash -c` or
 `vagrant ssh -c "kubectl exec ..."` strings, `--new-password`, SQL `PASSWORD '$PW'`, `console` blocks, quoted
 (`> `) blocks, other aliases of kubectl, and a secret written literally or held in a variable whose use shows
-nothing (`echo $T`); other clients (wget, python, skopeo); flags built by
+nothing (`echo $T`); in a runbook a secret spliced into a single-quoted string (`-a '"$P"'`), also after
+`sh -ec`, and `$'...'` strings; other clients (wget, python, skopeo); flags built by
 a function or read from a file; other scripts inside YAML and anything outside the directory trees scanned.
 """
 import base64
@@ -68,6 +79,17 @@ HARBOR = "scripts/cluster/08-5-registry.sh"
 CLIENTS = "scripts/cluster/11-3-keycloak-clients.sh"
 GITEA = "scripts/cluster/12-gitea.sh"
 PORTAL = "scripts/cluster/13-2-narwhal-portal-bindings.sh"
+JOIN_CP = "scripts/cluster/02-join-control-plane.sh"
+JOIN_W = "scripts/cluster/02-join-worker.sh"
+JOIN_LIB = "scripts/common/lib-kubeadm-join.sh"
+KUBECONFIG_LIB = "scripts/common/lib-kubeconfig.sh"
+SET_CONFIG = "scripts/common/set-config.sh"
+SET_CONFIG_KAKAO = "scripts/cloud/set-config-kakao.sh"
+INIT = "scripts/cluster/02-init-cluster.sh"
+DISTRIBUTE = "scripts/cloud/distribute-join-kakao.sh"
+PROVISION = "scripts/cloud/provision-kakao.sh"
+ONBOARDING_DOC = "docs/common/developer-onboarding.md"
+ARCH_DOC = "docs/common/architecture.md"
 BOOT = "scripts/cluster/14-gitops-bootstrap.sh"
 
 # file -> the `--set` words with an expansion that are there today; none is a credential. A stale entry fails.
@@ -96,11 +118,10 @@ URL_ALLOW = {KANIKO: ("PUSH_URL=",)}
 
 # (file, form) -> why it is still there. Each must still match, or the entry fails.
 ARGV_ALLOW = {
+    ("scripts/common/lib-kubeconfig.sh", "--token placeholder"): "#1142: kubectl gets a marker made for this call, "
+    "never the token",
     ("scripts/common/lib.sh", "--secret in the pod"): "#1142/#1147: `gitea admin auth` reads the client secret only from "
     "a flag; the pod shell gets it on stdin, so it is on no node argv or request URI, only on the Gitea pod's process list",
-    ("scripts/common/set-config.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
-    ("scripts/cloud/set-config-kakao.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
-    ("scripts/cluster/02-join-control-plane.sh", "sh -c $(cat)"): "#1142: kubeadm needs `join --config`",
 }
 # Matched at the end of a variable name, so TOKEN_FILE, SECRET_NAME and KUBE_TOKEN_TTL are not secrets. The listed
 # suffixes still mean a value (ADMIN_PASSWORD_B64, DB_PASSWORD2, GITEA_SECRETS).
@@ -110,7 +131,10 @@ SECRET_NAME = re.compile(SECRET_WORD + "$", re.I)
 # NAME=$x with an unescaped `$` inside a string that the host shell expands before `sh -c`/ssh gets it.
 STRING_ASSIGN = re.compile(r"(?<![\w\\$-])\w*" + SECRET_WORD + r"=[\"']?\$(?=[\w{(])", re.I)
 BAO_FIELD = re.compile(r"secret|passw|private_key|^key$|^jwt$|^token$|client_token", re.I)
-SECRET_FLAG = re.compile(r"^(--token|--secret|--password|--client-secret|--certificate-key)(?:=(.*))?$", re.S)
+SECRET_FLAG = re.compile(r"^(--token|--secret|--password|--client-secret|--certificate-key|--discovery-token|"
+                         r"--tls-bootstrap-token)(?:=(.*))?$", re.S)
+# The files 02-init-cluster.sh writes: running one puts the token and certificate key on the argv of kubeadm.
+JOIN_FILE = re.compile(r"(?<![\w-])join-(?:command|control-plane)\.sh")
 REDIS_AUTH = re.compile(r"(?:redis-cli|valkey-cli|\$\{?CLI\}?)[^\n|;&]*?\s(?:-a|--pass)[ \t=]*\\?[\"']?\$")
 YAML_ARGV = re.compile(r"bao operator unseal[^\n|;&>]*\$|--token[= ]|"
                        r"\bbao (?:write|kv put|kv patch)\b[^\n|;&>]*\s(?:[\w.-]*(?:secret|passw)[\w.-]*|key|jwt|token)=[\"']?\$|"
@@ -294,6 +318,81 @@ def kubectl_at(plain):
     return next((k for k, w in enumerate(plain) if w.rsplit("/", 1)[-1] in ("kubectl", "k", "$K", "${K}")), None)
 
 
+REDIRECT = re.compile(r"^(?:\d*(?:<<<|<<-?|<>|>>|>\||>&|<&|<|>)|&>>?)")
+# Flags of bao/vault whose value is the next word.
+BAO_VALUE_FLAG = re.compile(r"^--?(?:address|ca-cert|ca-path|client-cert|client-key|namespace|tls-server-name|format|"
+                            r"field|path|method)$")
+
+
+def no_redirects(words):
+    """The words without redirections and their targets: those are not arguments."""
+    out, skip = [], False
+    for w in words:
+        m = None if re.fullmatch(r"<[^<>]+>", w) else REDIRECT.match(w)  # `<key1>` is a placeholder of a runbook
+        if skip:
+            skip = False
+        elif m:
+            skip = m.group(0) == w
+        else:
+            out.append(w)
+    return out
+
+
+def operands(words):
+    """Positional arguments of a bao/vault subcommand."""
+    words = no_redirects(words)
+    return [w for k, w in enumerate(words)
+            if not w.startswith("-") and not (k and BAO_VALUE_FLAG.match(words[k - 1]))]
+
+
+def command_head(plain):
+    return next((w for w in plain if not (ASSIGNMENT.match(w) or w in KEYWORDS or w.startswith("-"))), "")
+
+
+# What a join script may do with the two join files: fetch, test for, remove, mention, or hand to the helper.
+JOIN_USE = {"scp", "rm", "echo", "kubeadm_join_from_command"}
+JOIN_SCRIPTS = ("scripts/cluster/02-join-control-plane.sh", "scripts/cluster/02-join-worker.sh")
+
+
+def join_uses(path, commands):
+    """In the join scripts, every other command that names a join file (running, reading, piping, a variable)."""
+    errs = []
+    for words in commands:
+        plain = [unquote(w) for w in words]
+        for k, w in enumerate(plain):
+            # A word with a nested `$( )` is judged by the commands inside it, which the lexer lists too.
+            if not JOIN_FILE.search(w) or "$(" in w:
+                continue
+            if command_head(plain) in JOIN_USE or (command_head(plain) == "sshpass" and "scp" in plain[:k]):
+                continue
+            if k and plain[k - 1] in ("-f", "-r", "-s", "-e") and {"[", "[[", "test"} & set(plain[:k]):
+                continue
+            errs.append(f"{path}: a join script does something else with a join command file: {' '.join(words)[:90]}")
+    return errs
+
+
+# helper -> the library that defines it
+HELPERS = {"kubeadm_join_from_command": "lib-kubeadm-join.sh", "kubeconfig_set_token": "lib-kubeconfig.sh"}
+
+
+def unsourced(path, commands):
+    """A helper called before (or without) the `source` of its library."""
+    errs, sourced, held = [], set(), {}
+    for words in commands:
+        plain = [unquote(w) for w in words]
+        for w in plain:
+            m = re.match(r"^([A-Za-z_]\w*)=(.*)$", w, re.S)
+            if m:
+                held[m.group(1)] = held.get(m.group(1), "") + " " + m.group(2)
+        if len(plain) > 1 and plain[0] in ("source", "."):
+            target = plain[1] + " " + held.get(plain[1].strip("${}"), "")
+            sourced |= {lib for lib in HELPERS.values() if lib in target}
+        head = command_head(plain)
+        if head in HELPERS and HELPERS[head] not in sourced and not path.endswith(HELPERS[head]):
+            errs.append(f"{path}: {head} is called without its library being sourced first")
+    return errs
+
+
 def argv_forms(words):
     """[(form, finding)] for one command: the ways other than curl and helm to put a secret on argv (#1142)."""
     out = []
@@ -315,22 +414,39 @@ def argv_forms(words):
         if flag and expands.search(flag.group(2) if flag.group(2) is not None else following):
             # The one value read from stdin by the pod's shell (lib.sh) is its own form, so ARGV_ALLOW cannot cover
             # the same flag written on the node's command line.
-            form = flag.group(1) + (" in the pod" if following == "$POD_OIDC_SECRET" else "")
+            value = flag.group(2) if flag.group(2) is not None else following
+            form = flag.group(1) + (" in the pod" if following == "$POD_OIDC_SECRET" else
+                                    " placeholder" if re.fullmatch(r"\$\{?placeholder\}?", value) else "")
             out.append((form, f"{flag.group(1)} holds an expansion"))
         if w == "sshpass":
             for j, a in enumerate(plain[k + 1:], k + 1):
                 if a.startswith("-p") and expands.search(a[2:] or (plain[j + 1] if j + 1 < len(plain) else "")):
                     out.append(("sshpass -p", "sshpass -p holds an expansion (use sshpass -e)"))
+        if w.rsplit("/", 1)[-1] in ("sh", "bash", "dash", "ash", "ksh", "zsh", "source",
+                                    ".", "eval") or (w == command_head(plain)
+                                                                             and JOIN_FILE.search(w)):
+            rest = [a for a in no_redirects(plain[k + 1:]) if not a.startswith("-") and a != "pipefail"]
+            script = w if JOIN_FILE.search(w) else next(iter(rest), "")
+            if JOIN_FILE.search(script) or any(a == "<" and JOIN_FILE.search(b)
+                                               for a, b in zip(plain[k + 1:], plain[k + 2:])):
+                out.append(("join file run", "a join command file is run, so its token is on the argv of kubeadm "
+                                             "(use kubeadm_join_from_command)"))
         if w == "-c" and k and plain[k - 1].rsplit("/", 1)[-1] in ("sh", "bash") and re.match(r"\$\(\s*cat\s", following):
             out.append(("sh -c $(cat)", "a file's content is put on argv by sh -c"))
+    if kubectl_at(plain) is not None and "config" in plain and "set" in plain:
+        for name, value in zip(plain, plain[1:]):
+            if re.match(r"^users\..+\.(?:token|password)$", name) and expands.search(value):
+                out.append(("config set", f"kubectl config set {name.rsplit('.', 1)[1]} holds an expansion"))
     bao = next((k for k, w in enumerate(plain) if w in ("bao", "vault")), None)
     if bao is None:
         return out
     rest = plain[bao + 1:]
-    if rest[:2] == ["operator", "unseal"] and any(expands.search(w) for w in rest[2:] if not w.startswith("-")):
+    if rest[:2] == ["operator", "unseal"] and any(expands.search(w) for w in operands(rest[2:])):
         out.append(("unseal", "the unseal key is an argument of bao operator unseal"))
     given = rest[1:] if rest[:1] == ["login"] else rest[2:] if rest[:2] == ["token", "lookup"] else []
-    if any(expands.search(w) for w in given if not w.startswith("-") and "=" not in w):
+    if any(expands.search(w) for w in operands(given) if "=" not in w) or any(
+            BAO_FIELD.search(name) and expands.search(value)
+            for name, eq, value in (w.partition("=") for w in operands(given)) if eq):
         out.append(("bao login", "a token is an argument of bao login or token lookup"))
     if rest[:1] == ["write"] or rest[:2] in (["kv", "put"], ["kv", "patch"]):
         for w in rest[1:]:
@@ -422,6 +538,26 @@ def audited(words):
     return bool(plain) and plain[0].endswith("_curl")
 
 
+def doc_host_forms(words):
+    """Host commands of a runbook that are judged too (#1142)."""
+    plain = [unquote(w) for w in words]
+    forms = argv_forms(words)
+    out = [f for form, f in forms if form in ("join file run", "bao login", "config set")]
+    if kubectl_at(plain) is not None or "kubeadm" in plain:
+        out += [f for form, f in forms if form in ("--token", "--certificate-key", "--discovery-token",
+                                                   "--tls-bootstrap-token")]
+    bao = next((k for k, w in enumerate(plain) if w in ("bao", "vault")), None)
+    if bao is not None:
+        out += [f for form, f in forms if form == "bao write"]
+        if plain[bao + 1:bao + 3] == ["operator", "unseal"] and operands(plain[bao + 3:]):
+            out.append("the unseal key is an argument of bao operator unseal (run it without one; it asks)")
+    if any(re.match(r"^(?:-H|--header=)?\s*x-vault-token\s*:.*[$`]", w, re.I) for w in plain):
+        out.append("the X-Vault-Token header holds an expansion (pass it to curl with -K - on stdin)")
+    if any(CURL_NAME.match(w) for w in plain) and any(re.search(r"jwt[\\\"']*\s*:.*[$`]", w, re.I) for w in plain):
+        out.append("the service account JWT is in a curl argument (send the body on stdin with -d @-)")
+    return out
+
+
 def scan_doc(path, text):
     errs = []
     for _, language, body in FENCE.findall(text):
@@ -429,9 +565,13 @@ def scan_doc(path, text):
             continue
         commands = lex(body)
         held = assignments(commands)
+        for words in commands:
+            errs += [f"{path}: {e}: {' '.join(words)[:90]}" for e in doc_host_forms(expand(words, held))]
         for words in filter(audited, commands):
             # A single-quoted `sh -c` string is expanded in the pod: its variables never reach the request URI.
-            words = ["''" if k and words[k - 1] == "-c" and re.fullmatch("'[^']*'", w) else w
+            # Not when a later word holds an expansion: the host expands it and the string can put it in a header.
+            words = ["''" if k and words[k - 1] == "-c" and re.fullmatch("'[^']*'", w)
+                     and not any(re.search(r"[$`]", x) for x in no_redirects(words[k + 1:])) else w
                      for k, w in enumerate(words)]
             if REDIS_AUTH.search(" ".join(words)):
                 errs.append(f"{path}: redis-cli -a holds an expansion (use REDISCLI_AUTH): {' '.join(words)[:90]}")
@@ -456,6 +596,22 @@ def scan_file(path, text):
         errs.append(f"{path}: redis-cli -a holds an expansion (use REDISCLI_AUTH)")
     commands = lex(text)
     errs += scan_commands(path, commands, assignments(commands), seen_set, seen_argv)
+    errs += unsourced(path, commands)
+    if path in JOIN_SCRIPTS:
+        errs += join_uses(path, commands)
+    if path in (SET_CONFIG, SET_CONFIG_KAKAO) and any(re.search(r"/tmp/narwhal-(?:ca|client)\.", w)
+                                                  for words in commands for w in words):
+        errs.append(f"{path}: a certificate or key goes to a fixed path in /tmp")
+    if path == INIT:
+        for words in commands:
+            plain = [unquote(w) for w in words]
+            if not any(JOIN_FILE.search(w) for w in plain):
+                continue
+            head = command_head(plain)
+            if head == "chmod":
+                errs.append(f"{path}: a join file gets its mode after it was written")
+            if head == "install" and ("-m" not in plain[:-1] or plain[plain.index("-m") + 1] != "700"):
+                errs.append(f"{path}: a join file is installed with another mode than 700")
     if re.search(r"curl_config|kubectl[^\n]*exec -i|-f - ", text):
         for words in commands:
             if words[0] == "set" and any(re.match(r"^-[a-wyz]*x", w) or w == "xtrace" for w in words[1:]):
@@ -481,12 +637,58 @@ def static(src):
 # --- behaviour ------------------------------------------------------------
 
 STUB = r'''#!/usr/bin/env python3
-import base64, json, os, re, subprocess, sys
+import base64, json, os, re, stat, subprocess, sys
 d, argv, tool = os.environ["STUB_DIR"], sys.argv[1:], os.path.basename(sys.argv[0])
 with open(d + "/argv.log", "a") as f:
     f.write(tool + "\0" + "\0".join(argv) + "\n")
 def from_stdin():
     return sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+if tool == "python3":
+    if os.environ.get("PY_BROKEN"):
+        sys.exit(127)
+    os.execv(sys.executable, [sys.executable] + argv)
+if tool == "sshpass":
+    os.execvp(argv[2], argv[2:])
+if tool == "scp":
+    # Like scp: a new file gets the source mode less the umask; an existing one keeps its mode.
+    source, target = argv[-2].rsplit("/", 1)[1], argv[-1]
+    old = os.umask(0)
+    os.umask(old)
+    if os.path.exists(d + "/remote-" + source):
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755 & ~old)
+        os.write(fd, open(d + "/remote-" + source, "rb").read())
+        os.close(fd)
+        sys.exit(0)
+    sys.exit(1)
+if tool == "install":
+    mode = int(argv[argv.index("-m") + 1], 8)
+    target = argv[-1]
+    if os.path.exists(target):
+        os.unlink(target)
+    os.close(os.open(target, os.O_WRONLY | os.O_CREAT, 0o600))
+    os.chmod(target, mode)
+    with open(d + "/install.log", "a") as f:
+        f.write(json.dumps(argv) + "\n")
+    sys.exit(0)
+if tool == "sudo":
+    os.execvp(argv[0], argv)
+if tool == "kubeadm" and ("token" in argv or "upload-certs" in argv):
+    with open(d + "/kubeadm-out.log", "a") as f:
+        f.write(json.dumps({"mode": os.fstat(1).st_mode & 0o777 if stat.S_ISREG(os.fstat(1).st_mode) else None, "upload": "upload-certs" in argv}) + "\n")
+    print(os.environ["CERT_KEY"] if "upload-certs" in argv else os.environ["JOIN_LINE"])
+    sys.exit(0)
+if tool == "kubeadm":
+    for name in ("join-command.sh", "join-control-plane.sh"):
+        if os.path.exists(d + "/" + name):
+            with open(d + "/join.mode", "w") as f:
+                f.write(str(os.stat(d + "/" + name).st_mode & 0o777))
+    cfg = argv[argv.index("--config") + 1] if "--config" in argv else None
+    with open(d + "/kubeadm.log", "a") as f:
+        f.write(json.dumps({"argv": argv, "path": cfg, "mode": os.stat(cfg).st_mode & 0o777 if cfg else None,
+                            "config": open(cfg).read() if cfg else None}) + "\n")
+    if os.environ.get("KUBEADM_SIGNAL"):
+        os.kill(os.getppid(), int(os.environ["KUBEADM_SIGNAL"]))
+    sys.exit(int(os.environ.get("KUBEADM_RC", "0")))
 if tool in ("bao", "vault"):
     words = " ".join(argv)
     takes = any(a == "-" or a.endswith("=-") for a in argv)
@@ -514,7 +716,18 @@ if tool == "helm":
     if any(argv[i:i + 2] == ["-f", "-"] for i in range(len(argv))):
         open(d + "/helm.stdin", "wb").write(sys.stdin.buffer.read())
 elif tool == "kubectl":
-    if argv[0] == "get" and "unseal_keys_b64" in " ".join(argv):
+    key = next((a.partition("=")[2] for a in argv if a.startswith("--client-key=")), None)
+    if key:
+        with open(d + "/key.log", "a") as f:
+            f.write(json.dumps({"path": key, "mode": os.stat(key).st_mode & 0o777,
+                                "dir": os.stat(os.path.dirname(key)).st_mode & 0o777,
+                                "private": os.path.realpath(os.path.dirname(key)) != os.path.realpath(d)}) + "\n")
+    elif argv[:2] == ["config", "set-credentials"]:
+        token = next(a.partition("=")[2] for a in argv if a.startswith("--token="))
+        path = os.environ["KUBECONFIG"].split(":")[-1]
+        with open(path, "a") as f:
+            f.write(f"users:\n- name: {argv[2]}\n  user:\n    token: {token}\n")
+    elif argv[0] == "get" and "unseal_keys_b64" in " ".join(argv):
         print(base64.b64encode(os.environ["HARD"].encode()).decode(), end="")
     elif argv[0] == "exec":
         cmd = argv[argv.index("--") + 1:]
@@ -587,30 +800,51 @@ def block(src, path, start, end):
     return text[a:b]
 
 
-def run_block(src, code, hard, handler, server_url, extra_env=None):
+def run_block(src, code, hard, handler, server_url, extra_env=None, files=None):
     """(result, argv log, {helm stdin, git env}, requests) for one block run with the real lib.sh."""
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         stub = STUB.replace("#!/usr/bin/env python3", f"#!{sys.executable} -IS", 1)
-        for name in ("curl", "helm", "kubectl", "git", "openssl", "bao"):
+        for name in ("curl", "helm", "kubectl", "git", "openssl", "bao", "sudo", "kubeadm", "python3", "sshpass", "scp", "install"):
             (d / name).write_text(stub)
             (d / name).chmod(0o755)
         (d / "sleep").write_text("#!/bin/sh\nexit 0\n")
         (d / "sleep").chmod(0o755)
         (d / "lib.sh").write_text(src[LIB])
+        for name, path in (("lib-kubeadm-join.sh", JOIN_LIB), ("lib-kubeconfig.sh", KUBECONFIG_LIB)):
+            (d / name).write_text(src.get(path, ""))
+        for name, content in (files or {}).items():
+            (d / name).write_text(content)
+        (d / "kube").mkdir()
+        (d / "kube" / "config").write_text("apiVersion: v1\nkind: Config\n")
+        (d / "kube" / "config").chmod(0o640)
         (d / "charts").mkdir()
         (d / "charts" / "x-1.0.0.tgz").write_bytes(b"chart")
         del handler.log[:]
         real = subprocess.run(["bash", "-c", "command -v curl"], capture_output=True, text=True).stdout.strip()
         env = dict(os.environ, STUB_DIR=str(d), PATH=f"{d}:{os.environ['PATH']}", SERVER=server_url, REAL_CURL=real,
-                   HARD=hard, CHART_DIR=str(d / "charts"), **(extra_env or {}))
+                   HARD=hard, CHART_DIR=str(d / "charts"), HOME=str(d), KUBECONFIG=str(d / "kube" / "config"),
+                   **(extra_env or {}))
         if env.get("POD_SH"):
             (d / "sh").symlink_to(env["POD_SH"])
         script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code.replace("/tmp/", str(d) + "/")}\necho BLOCK-DONE\n'
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         read = lambda n: (d / n).read_text(encoding="utf-8", errors="surrogateescape") if (d / n).exists() else ""
         bao = [json.loads(line) for line in read("bao.log").splitlines()]
-        return res, read("argv.log"), {"helm": read("helm.stdin"), "git": read("git.env"), "bao": bao}, list(handler.log)
+        kubeadm = [json.loads(line) for line in read("kubeadm.log").splitlines()]
+        for call in kubeadm:
+            call["left"] = bool(call["path"]) and os.path.exists(call["path"])
+        kube = d / "kube"
+        keys = [json.loads(line) for line in read("key.log").splitlines()]
+        for k in keys:
+            k["left"] = os.path.exists(k["path"])
+        modes = {n: (d / n).stat().st_mode & 0o777 for n in os.listdir(d) if n.startswith(("join-", "home-join"))}
+        extra = {"helm": read("helm.stdin"), "git": read("git.env"), "bao": bao, "kubeadm": kubeadm,
+                 "kubeconfig": read("kube/config"), "kubeconfig_mode": (kube / "config").stat().st_mode & 0o777,
+                 "kube_files": sorted(os.listdir(kube)), "keys": keys, "files": modes,
+                 "join_mode": read("join.mode"),
+                 "installs": [json.loads(x) for x in read("install.log").splitlines()], "out": [json.loads(x) for x in read("kubeadm-out.log").splitlines()]}
+        return res, read("argv.log"), extra, list(handler.log)
 
 
 def basic(user, pw):
@@ -620,12 +854,12 @@ def basic(user, pw):
 def behaviour(src, handler, server_url, until=None):
     errs = []
 
-    def check(label, code, pw, secrets, expect, rc=0, extra_env=None):
+    def check(label, code, pw, secrets, expect, rc=0, extra_env=None, files=None):
         """Run one block; `secrets` must be on no argv and in no output; `expect(extra, requests)` returns findings."""
         if until and any(until in e for e in errs):
             return
         try:
-            res, argv, extra, requests = run_block(src, code(), pw, handler, server_url, extra_env)
+            res, argv, extra, requests = run_block(src, code(), pw, handler, server_url, extra_env, files)
         except (ValueError, subprocess.TimeoutExpired) as e:
             errs.append(f"{label}: {e}")
             return
@@ -650,6 +884,8 @@ def behaviour(src, handler, server_url, until=None):
         if any(r[2] != want for r in requests):
             out.append("the server did not receive the right Authorization header")
         return out
+
+    argv1142(src, check)
 
     # The blocks a mutation is expected to break run first, so it stops early; every block still runs otherwise.
     bao_first = until in OPENBAO_REASONS
@@ -769,6 +1005,226 @@ def behaviour(src, handler, server_url, until=None):
     if not bao_first:
         openbao(src, check)
     return errs
+
+
+TOKEN_VALUE = "abcdef.0123456789abcdef"
+CA_HASHES = ["sha256:" + "1f" * 32, "sha256:" + "2e" * 32]
+CERT_KEY = "c3" * 32
+WORKER_JOIN = (f"kubeadm join 192.168.56.100:6443 --token {TOKEN_VALUE} \\\n\t--discovery-token-ca-cert-hash "
+               f"{CA_HASHES[0]} \n")
+# The line 02-init-cluster.sh writes: print-join-command output, then the control-plane flags.
+CP_JOIN = (f"kubeadm join 192.168.56.100:6443 --token {TOKEN_VALUE} --discovery-token-ca-cert-hash {CA_HASHES[0]} "
+           f"--discovery-token-ca-cert-hash={CA_HASHES[1]}  --control-plane --certificate-key {CERT_KEY} "
+           "--ignore-preflight-errors=all\n")
+
+
+def review1142(src, check, variables_for_token, token_ok, sa_token):
+    """File modes and cleanup of the join files and the client key, a stale placeholder, the lock (#1142)."""
+    def fetch_and_join(path, fetch_start, fetch_end, join_start, join_end, prelude):
+        return lambda: (prelude + 'umask 022\nMAX_RETRIES=1 RETRY_INTERVAL=0 MASTER1_IP=h MASTER_IP=h\n'
+                        'source "./lib-kubeadm-join.sh"\n' + block(src, path, fetch_start, fetch_end)
+                        + block(src, path, join_start, join_end))
+
+    scripts = {
+        "control plane": (JOIN_CP, 'if [ "${PROVIDER:-vagrant}" = "kakao" ]; then\n  echo "PROVIDER=kakao: expecting '
+                          'pre-staged /tmp/join-', "# CIS 1.2.30", 'echo "Executing control plane join..."',
+                          "# Same heap bound", "LOCAL_IP=192.168.56.11\n", "join-control-plane.sh", CP_JOIN),
+        "worker": (JOIN_W, "# Fetch join command from master.", "# Determine correct node name",
+                   "ensure_kubelet_kernel_defaults\n\n", "# Harden node file permissions after join",
+                   "NODE_NAME=w\nensure_kubelet_kernel_defaults() { :; }\n", "join-command.sh", WORKER_JOIN)}
+    for label, (path, a, b, c, e, prelude, name, line) in scripts.items():
+        code = fetch_and_join(path, a, b, c, e, prelude)
+
+        def removed(extra, requests, name=name):
+            out = [] if extra["join_mode"] and not int(extra["join_mode"]) & 0o077 else \
+                ["the fetched join file is readable by others"]
+            return out + (["the join file was left after the join"] if name in extra["files"] else [])
+
+        def kept(extra, requests, name=name):
+            if name not in extra["files"]:
+                return ["the join file was removed although the join failed"]
+            return ["the fetched join file is readable by others"] if extra["files"][name] & 0o077 else []
+        remote = {"remote-" + name: line}
+        old = {**remote, name: "old\n"}  # a world-readable copy of an earlier run
+        check(f"{label}: fetched join file", code, HARD, [TOKEN_VALUE], removed, files=remote)
+        check(f"{label}: old join file replaced", code, HARD, [TOKEN_VALUE], removed, files=old)
+        check(f"{label}: join file kept after a failure", code, HARD, [TOKEN_VALUE], kept, rc=7,
+              extra_env={"KUBEADM_RC": "7"}, files=remote)
+        check(f"{label}: pre-staged file on kakao", code, HARD, [TOKEN_VALUE],
+              lambda extra, requests, name=name: ["the pre-staged file was left"] if name in extra["files"] else [],
+              extra_env={"PROVIDER": "kakao"}, files={name: line})
+
+        def joined_before(path=path, name=name):
+            text = block(src, path, "if [[ -f /etc/kubernetes/kubelet.conf ]]; then", "MAX_RETRIES=")
+            return ("harden_joined_node() { :; }\nsync_harbor_containerd_ca() { :; }\ntouch kubelet.conf\n"
+                    "MASTER1_IP=h MASTER_IP=h\n" + text.replace("/etc/kubernetes/kubelet.conf", "kubelet.conf")
+                    .replace("exit 0", "echo BLOCK-DONE; exit 0"))
+        check(f"{label}: rerun on a joined node", joined_before, HARD, [],
+              lambda extra, requests, name=name: ["a join file of an earlier run was left"]
+              if name in extra["files"] else [], files={name: line})
+
+    def init():
+        return ('umask 022\nLOCAL_KUBECONFIG=./kube/config serving_state=./serving\n'
+                + block(src, INIT, 'JOIN_SUFFIX=""', "# Harden node file permissions")
+                .replace("/home/vagrant/", "./home-"))
+
+    def init_ok(extra, requests):
+        out = []
+        if extra["files"] != {"home-join-command.sh": 0o700, "home-join-control-plane.sh": 0o700}:
+            out.append(f"join files are not mode 700: {extra['files']}")
+        written = [call["mode"] for call in extra["out"] if call["mode"] is not None and not call["upload"]]
+        if not written or any(mode & 0o077 for mode in written):
+            out.append("a join file was readable by others while it was written")
+        return out
+    check("join files of master-1", init, HARD, [CERT_KEY], init_ok,
+          extra_env={"CERT_KEY": CERT_KEY, "JOIN_LINE": WORKER_JOIN.replace("\\\n\t", "")})
+
+    def init_owner(extra, requests):
+        owned = [a for a in extra["installs"] if a[:4] == ["-o", "vagrant", "-g", "vagrant"]]
+        return [] if len(owned) == 2 else ["the join files do not get the owner vagrant, so scp cannot read them"]
+    check("owner of the join files of master-1", init, HARD, [], init_owner,
+          extra_env={"CERT_KEY": CERT_KEY, "JOIN_LINE": "x"})
+
+    def cert():
+        return ('CLUSTER_NAME=narwhal API_SERVER=https://127.0.0.1:6443\n'
+                'master_exec() { printf "certificate-authority-data: Y2E=\\nclient-certificate-data: Y3J0\\n'
+                'client-key-data: a2V5\\n"; }\n' + block(src, SET_CONFIG, "# D-1142-CERT-TMP", "\n\n")
+                + "\n" + block(src, SET_CONFIG, "    # Get kubeconfig from master node",
+                                '    echo "Certificate-based authentication configured."'))
+
+    def cert_ok(extra, requests):
+        keys = extra["keys"]
+        if len(keys) != 1:
+            return ["the client key was not handed to kubectl"]
+        out = [] if keys[0]["private"] and keys[0]["dir"] == 0o700 else ["the client key is not in a private directory"]
+        return out + (["the client key was left behind"] if keys[0]["left"] else [])
+    check("set-config client key", cert, HARD, [], cert_ok)
+
+    stale = ("users:\n- name: someone-else\n  user:\n    token: NARWHAL_TOKEN_PLACEHOLDER\n"
+             "- name: third\n  user:\n    token: NARWHAL_TOKEN_PLACEHOLDER_1_2\n")
+    helper = lambda: variables_for_token + 'kubeconfig_set_token narwhal-token "' + sa_token + '"'
+
+    def beside_stale(extra, requests):
+        out = token_ok("narwhal-token")(extra, requests)
+        if extra["kubeconfig"].count("token: NARWHAL_TOKEN_PLACEHOLDER") != 2:
+            out.append("another user's placeholder was touched")
+        return out
+    check("placeholder of another user left over", lambda: f"printf '{stale}' >> kube/config\n" + helper(), HARD,
+          [sa_token], beside_stale)
+
+    def untouched(extra, requests):
+        return [] if extra["kubeconfig"] == "apiVersion: v1\nkind: Config\n" else ["the kubeconfig was changed"]
+    check("no python3", helper, HARD, [sa_token], untouched, rc=1, extra_env={"PY_BROKEN": "1"})
+
+    def locked(extra, requests):
+        return ["the token was written while another kubectl held the lock"] if sa_token in extra["kubeconfig"] \
+            else [] if "config.lock" in extra["kube_files"] else ["the other process's lock was removed"]
+    check("kubeconfig locked", lambda: "touch kube/config.lock\n" + helper(), HARD, [sa_token], locked, rc=1)
+
+
+def kakao1142(src, check):
+    """distribute-join-kakao.sh and provision-kakao.sh: who can read a staged join file, and what stays (#1142)."""
+    def place():
+        # The remote shell has no chmod here: the file must never have been readable by others.
+        return ('umask 022; tmp=.; printf secret > ./join-source; '
+                'ssh_node() { bash -c "umask 022; chmod() { :; }; $2"; }\n'
+                + block(src, DISTRIBUTE, "place() {", 'for ip in "${MASTERS[@]:1}"; do')
+                + 'place node join-source /tmp/join-command.sh\n')
+
+    def private(extra, requests):
+        return [] if extra["files"].get("join-command.sh") == 0o600 else ["the staged join file is readable by others"]
+    check("kakao: staging a join file", place, HARD, [], private)
+    check("kakao: staging over an old join file", place, HARD, [], private, files={"join-command.sh": "old\n"})
+
+    def rerun():
+        text = block(src, PROVISION, '  for ip in "${MASTERS[@]:1}"; do', "# containerd only, without")
+        return ('MASTERS=(m1 m2) WORKERS=(w1)\nstage_done() { return 0; }\nnote() { :; }\n'
+                'ssh_node() { bash -c "$2"; }\nstage_join() {\n' + text + "stage_join\n")
+
+    def nothing_left(extra, requests):
+        return [f"a join file stays on a node that already joined: {n}" for n in extra["files"]
+                if n.endswith(".sh")]
+    check("kakao: join rerun on joined nodes", rerun, HARD, [], nothing_left,
+          files={"join-command.sh": "x\n", "join-control-plane.sh": "x\n"})
+
+
+def argv1142(src, check):
+    """The join blocks of 02-join-* and the token blocks of set-config* (#1142)."""
+    secrets = [TOKEN_VALUE, CERT_KEY]
+
+    def join(path, start, end, variables):
+        return lambda: variables + 'source "./lib-kubeadm-join.sh"\n' + block(src, path, start, end)
+
+    cp = join(JOIN_CP, 'echo "Executing control plane join..."', "# Same heap bound", "LOCAL_IP=192.168.56.11\n")
+    worker = join(JOIN_W, "ensure_kubelet_kernel_defaults\n\n", "# Harden node file permissions after join",
+                  "NODE_NAME=narwhal-worker-1\nensure_kubelet_kernel_defaults() { :; }\n")
+
+    def joined(lines, absent=()):
+        def expect(extra, requests):
+            calls = extra["kubeadm"]
+            if len(calls) != 1 or calls[0]["argv"] != ["join", "--config", calls[0]["path"]]:
+                return ["kubeadm was not run as `join --config <file>`"]
+            out = []
+            if calls[0]["mode"] != 0o600:
+                out.append("the join configuration is not mode 600")
+            if calls[0]["left"]:
+                out.append("the join configuration was left behind")
+            got = [line.strip() for line in calls[0]["config"].splitlines()]
+            out += [f"join configuration lacks {line.split(':')[0]}" for line in lines if line not in got]
+            out += [f"join configuration has {word}" for word in absent if word in calls[0]["config"]]
+            return out
+        return expect
+
+    common = ["apiVersion: kubeadm.k8s.io/v1beta4", "kind: JoinConfiguration",
+              'apiServerEndpoint: "192.168.56.100:6443"', f'token: "{TOKEN_VALUE}"', f'- "{CA_HASHES[0]}"']
+    cp_lines = common + [f'- "{CA_HASHES[1]}"', 'advertiseAddress: "192.168.56.11"', f'certificateKey: "{CERT_KEY}"',
+                         'directory: "/etc/kubernetes/patches"', 'ignorePreflightErrors:', '- "all"']
+    cp_files = {"join-control-plane.sh": CP_JOIN}
+    w_files = {"join-command.sh": WORKER_JOIN}
+    check("control-plane join", cp, HARD, secrets, joined(cp_lines, ["name:"]), files=cp_files)
+    check("control-plane join with set -x", lambda: "set -x\n" + cp(), HARD, secrets, joined(cp_lines), files=cp_files)
+    check("worker join", worker, HARD, secrets,
+          joined(common + ['name: "narwhal-worker-1"'], ["controlPlane", "patches"]), files=w_files)
+    check("kubeadm join fails", cp, HARD, secrets, joined(cp_lines), rc=7, extra_env={"KUBEADM_RC": "7"},
+          files=cp_files)
+    check("TERM during the join", cp, HARD, secrets, joined(cp_lines), rc=143, extra_env={"KUBEADM_SIGNAL": "15"},
+          files=cp_files)
+
+    def refused(extra, requests):
+        return ["kubeadm ran on a join command that must be refused"] if extra["kubeadm"] else []
+    for label, text in (("unknown flag", CP_JOIN.replace("--control-plane", f"--discovery-file {TOKEN_VALUE}")),
+                        ("second command", CP_JOIN + f"echo {TOKEN_VALUE}\n"),
+                        ("worker command on a control plane", WORKER_JOIN),
+                        ("quote in the token", CP_JOIN.replace(TOKEN_VALUE, TOKEN_VALUE + '"'))):
+        check(f"join command with a {label}", cp, HARD, secrets, refused, rc=1,
+              files={"join-control-plane.sh": text})
+    check("control-plane command on a worker", worker, HARD, secrets, refused, rc=1,
+          files={"join-command.sh": CP_JOIN})
+
+    sa_token = "eyJh.bGci-Oi_J9." + "s1gnature" * 4
+    variables = ('CLUSTER_NAME=narwhal API_SERVER=https://127.0.0.1:6443 CA_FILE=./ca SA_NAME=admin-user '
+                 'SA_NAMESPACE=kube-system\nsource "./lib-kubeconfig.sh"\n'
+                 f'master_exec() {{ printf "%s\\r\\n" "{sa_token}"; }}\nssh_master() {{ master_exec; }}\n')
+
+    def token_ok(user):
+        def expect(extra, requests):
+            out = []
+            if f"- name: {user}\n  user:\n    token: {sa_token}\n" not in extra["kubeconfig"]:
+                out.append("the token did not reach the kubeconfig entry")
+            if extra["kubeconfig_mode"] != 0o640 or extra["kube_files"] != ["config"]:
+                out.append("the kubeconfig mode changed or a temporary file was left")
+            return out
+        return expect
+    check("set-config token",
+          lambda: variables + block(src, SET_CONFIG, "    # Create service account and get token", "    # Set cluster")
+          + block(src, SET_CONFIG, "    # Set credentials (token-based)", "    # Set context"),
+          HARD, [sa_token], token_ok("narwhal-token"))
+    check("set-config-kakao token",
+          lambda: variables + block(src, SET_CONFIG_KAKAO, "    TOKEN=$(ssh_master",
+                                    '    echo "Token-based authentication configured'),
+          HARD, [sa_token], token_ok("narwhal-token"))
+    review1142(src, check, variables, token_ok, sa_token)
+    kakao1142(src, check)
 
 
 OPENBAO_REASONS = ("unseal key unchanged", "0 bao calls", "OIDC client secret", "a secret reached an argv")
@@ -917,7 +1373,7 @@ def mutations():
         ("redis password back on -a", "scripts/cluster/13-argocd.sh", 'REDISCLI_AUTH=\\"$REDIS_PASSWORD\\" $CLI',
          '$CLI -a \\"$REDIS_PASSWORD\\"', "redis-cli -a"),
         ("join script inlined elsewhere", BOOT, "", '\nsudo bash -c "$(cat /tmp/x.sh)"\n', "put on argv by sh -c"),
-        ("stale ARGV_ALLOW", "scripts/common/set-config.sh", '--token="${TOKEN}"', "--token=x", "stale ARGV_ALLOW"),
+        ("stale ARGV_ALLOW", LIB, '--secret "$POD_OIDC_SECRET"', "--secret=x", "stale ARGV_ALLOW"),
         ("unseal pod key back", UNSEAL_POD, "printf '%s' \"${KEY}\" | bao write sys/unseal key=-",
          'bao operator unseal "${KEY}"', "secret on argv in a manifest"),
         ("manifest: bao write key", UNSEAL_POD, "", '\nbao write sys/unseal key="$K"\n', "secret on argv in a manifest"),
@@ -958,13 +1414,119 @@ def mutations():
         ("doc: kubectl as $K", APISIX_DOC, "", '\n```bash\n$K -n n exec p -- curl -u "a:$P" u\n```\n', "curl -u/--user"),
         ("doc: key header on kubectl debug", APISIX_DOC, "",
          '\n```bash\nkubectl debug p -it --image=i -- curl -H "X-API-KEY: ${K}" u\n```\n', "auth header"),
+        ("doc: secret after a single-quoted sh -c", APISIX_DOC, "",
+         '\n```bash\nkubectl exec p -- sh -c \'curl -H "X-API-KEY: $1" u\' sh "$ADMIN_KEY"\n```\n', "auth header"),
+        ("doc: onboarding token back on kubectl", ONBOARDING_DOC, 'kubectl --kubeconfig="$CFG" get pods',
+         'kubectl --token="${TOKEN}" get pods', "--token holds an expansion"),
+        ("doc: architecture token back on kubectl", ARCH_DOC, 'kubectl --kubeconfig="$CFG" get nodes',
+         "kubectl --token=$TOKEN get nodes", "--token holds an expansion"),
+        ("doc: unseal key back on the command line", VALKEY_DOC, "vault operator unseal; ",
+         "vault operator unseal <key1>; ", "argument of bao operator unseal"),
+        ("doc: secret_id back on argv", VALKEY_DOC, "secret_id=-)", "secret_id=$SECRET_ID)", "bao write secret_id="),
+        ("doc: vault token header back", VALKEY_DOC, "curl -sk -K - ",
+         'curl -sk -H "X-Vault-Token: $OPENBAO_TOKEN" ', "X-Vault-Token header"),
+        ("control-plane join file run by sh -c again", JOIN_CP, 'kubeadm_join_from_command /tmp/join-control-plane.sh ""',
+         'sudo bash -c "$(cat /tmp/join-control-plane.sh) --apiserver-advertise-address=x"', "join command file is run"),
+        ("worker join file run again", JOIN_W, 'kubeadm_join_from_command /tmp/join-command.sh "${NODE_NAME}"',
+         'sudo bash /tmp/join-command.sh --node-name "${NODE_NAME}"', "join command file is run"),
+        ("join file through eval", JOIN_W, "", '\neval "$(cat /tmp/join-command.sh)"\n', "join command file is run"),
+        ("kubeadm token flag", JOIN_W, "", '\nsudo kubeadm join h:6443 --token "$T"\n', "--token holds an expansion"),
+        ("kubeadm discovery token flag", JOIN_W, "", '\nsudo kubeadm join h:6443 --discovery-token "$T"\n',
+         "--discovery-token holds"),
+        ("join configuration world readable", JOIN_LIB, 'chmod 600 "${config}"', 'chmod 644 "${config}"',
+         "not mode 600"),
+        ("join configuration not removed", JOIN_LIB, """trap 'rm -f "${config}"' EXIT""", ":", "left behind"),
+        ("join traced under set -x", JOIN_LIB, "  set +x\n", "", "a secret was printed"),
+        ("join refusal prints the line", JOIN_LIB, '*) refuse "has a flag', '*) refuse "${text} has a flag',
+         "a secret was printed"),
+        ("token also on the kubeadm argv", JOIN_LIB, 'sudo kubeadm join --config "${config}"',
+         'sudo kubeadm join --config "${config}" "${token}"', "a secret reached an argv"),
+        ("set-config token back on argv", SET_CONFIG, 'kubeconfig_set_token "${CLUSTER_NAME}-token" "${TOKEN}"',
+         'kubectl config set-credentials "${CLUSTER_NAME}-token" --token="${TOKEN}"', "--token holds an expansion"),
+        ("set-config-kakao token back on argv", SET_CONFIG_KAKAO,
+         'kubeconfig_set_token "${CLUSTER_NAME}-token" "${TOKEN}"',
+         'kubectl config set-credentials "${CLUSTER_NAME}-token" --token="${TOKEN}"', "--token holds an expansion"),
+        ("kubeconfig helper passes the token on argv", KUBECONFIG_LIB, "python3 - <<", 'python3 - "${token}" <<',
+         "a secret reached an argv"),
+        ("kubeconfig mode not kept", KUBECONFIG_LIB, "    os.chmod(temporary, stat.S_IMODE(os.stat(path).st_mode))\n",
+         "", "mode changed"),
+        ("worker join script loses its source", JOIN_W, 'source "${KUBEADM_JOIN_LIB}"', ":", "without its library"),
+        ("control plane join script loses its source", JOIN_CP, 'source "${KUBEADM_JOIN_LIB}"', ":",
+         "without its library"),
+        ("set-config loses its source", SET_CONFIG, 'source "${REPO_ROOT}/scripts/common/lib-kubeconfig.sh"', ":",
+         "without its library"),
+        ("set-config-kakao loses its source", SET_CONFIG_KAKAO, "source scripts/common/lib-kubeconfig.sh", ":",
+         "without its library"),
+        ("join file run as a command", JOIN_W, "", "\nsudo /tmp/join-command.sh\n", "join command file is run"),
+        ("join file piped to a shell", JOIN_W, "", "\ncat /tmp/join-command.sh | sudo bash\n", "something else with"),
+        ("join file redirected into a shell", JOIN_W, "", "\nsudo bash < /tmp/join-command.sh\n",
+         "join command file is run"),
+        ("join file held in a variable", JOIN_CP, "", '\nF=/tmp/join-control-plane.sh\nsudo bash "$F"\n',
+         "something else with"),
+        ("join file read into a command", JOIN_W, "", "\nsudo $(cat /tmp/join-command.sh)\n", "something else with"),
+        ("join file after bash options", JOIN_W, "", "\nsudo bash -o pipefail /tmp/join-command.sh\n",
+         "join command file is run"),
+        ("kubectl config set of a token", PORTAL, "", '\nkubectl config set users.x.token "$T"\n',
+         "config set token"),
+        ("doc: join file run", RECOVERY_DOC, "", "\n```bash\nsudo bash /tmp/join-command.sh\n```\n",
+         "join command file is run"),
+        ("doc: kubeadm token", RECOVERY_DOC, "", "\n```bash\nsudo kubeadm join h:6443 --token $T\n```\n",
+         "--token holds an expansion"),
+        ("doc: vault login with a token", VALKEY_DOC, "", "\n```bash\nvault login $T\n```\n",
+         "bao login or token lookup"),
+        ("doc: JWT back in curl -d", VALKEY_DOC, "curl -sk -X POST -d @-",
+         'curl -sk -X POST -d "{\\"jwt\\":\\"$JWT\\"}"', "JWT is in a curl argument"),
+        ("worker fetch keeps the source mode", JOIN_W, "(umask 077; sshpass", "(sshpass", "readable by others"),
+        ("old join file not removed before the fetch", JOIN_CP, "rm -f /tmp/join-control-plane.sh\n  for", "for",
+         "readable by others"),
+        ("join file kept after the join", JOIN_W,
+         'kubeadm_join_from_command /tmp/join-command.sh "${NODE_NAME}"\nsudo rm -f /tmp/join-command.sh',
+         'kubeadm_join_from_command /tmp/join-command.sh "${NODE_NAME}"', "left after the join"),
+        ("join file left on a joined node", JOIN_CP, "  sudo rm -f /tmp/join-control-plane.sh\n  harden", "  harden",
+         "of an earlier run was left"),
+        ("master-1 worker join file default mode", INIT,
+         'sudo install -o vagrant -g vagrant -m 700 /dev/null "/home/vagrant/join-command.sh${JOIN_SUFFIX}"\n', "",
+         "not mode 700"),
+        ("master-1 control plane join file default mode", INIT,
+         'sudo install -o vagrant -g vagrant -m 700 /dev/null "/home/vagrant/join-control-plane.sh${JOIN_SUFFIX}"\n',
+         "", "not mode 700"),
+        ("master-1 join file without owner", INIT,
+         'sudo install -o vagrant -g vagrant -m 700 /dev/null "/home/vagrant/join-command.sh',
+         'sudo install -m 700 /dev/null "/home/vagrant/join-command.sh', "owner vagrant"),
+        ("join file chmod after writing", INIT, "", '\nchmod +x "/home/vagrant/join-command.sh"\n',
+         "mode after it was written"),
+        ("client key back in a fixed path", SET_CONFIG, '> "${CERT_TMP}/client.key"', "> /tmp/narwhal-client.key",
+         "fixed path in /tmp"),
+        ("client key directory left", SET_CONFIG, """trap 'rm -rf "${CERT_TMP}"' EXIT""", ":", "left behind"),
+        ("placeholder is not unique", KUBECONFIG_LIB, 'placeholder="NARWHAL_TOKEN_PLACEHOLDER_$$_${RANDOM}${RANDOM}"',
+         'placeholder="NARWHAL_TOKEN_PLACEHOLDER"', "placeholder of another user"),
+        ("python3 not checked first", KUBECONFIG_LIB, "python3 -c ''", "true", "kubeconfig was changed"),
+        ("kubeconfig lock not taken", KUBECONFIG_LIB, "os.O_EXCL | ", "", "held the lock"),
+        ("join file run by dash", PORTAL, "", "\nsudo dash /tmp/join-command.sh\n", "join command file is run"),
+        ("join file chmod with sudo", INIT, "", '\nsudo chmod 755 "/home/vagrant/join-command.sh"\n',
+         "mode after it was written"),
+        ("join file installed with another mode", INIT, "",
+         '\nsudo install -m 755 x "/home/vagrant/join-control-plane.sh"\n', "another mode than 700"),
+        ("doc: bao login token=", VALKEY_DOC, "", '\n```bash\nvault login -method=token token="$T"\n```\n',
+         "bao login or token lookup"),
+        ("kakao staging keeps an old mode", DISTRIBUTE, "rm -f '${dest}'; ", "", "readable by others"),
+        ("kakao staging with the default umask", DISTRIBUTE, "umask 077; rm", "rm", "readable by others"),
+        ("kakao join file left on a joined master", PROVISION, '"sudo rm -f /tmp/join-control-plane.sh"', '"true"',
+         "stays on a node"),
+        ("kakao join file left on a joined worker", PROVISION, '"sudo rm -f /tmp/join-command.sh"', '"true"',
+         "stays on a node"),
+        ("etcd rotation password back on sshpass -p", "scripts/ops/rotate-etcd-encryption-key.sh",
+         """else SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh""",
+         """else sshpass -p "${NODE_SSH_PASSWORD:-vagrant}" ssh""", "sshpass -p"),
     ]
 
 
 # Lines that must not be findings (the two false positives noted on #1142, and names that only mention a secret).
 CLEAN = ['sudo env TOKEN_FILE="$F" SECRET_NAME="$N" KUBE_TOKEN_TTL="$T" true',
          'sh -c "TOKEN_FILE=${F} BAO_TOKEN=\\$T true"',
-         'curl -s "http://x/a?author=$A"', 'curl -s -H "Idempotency-Key: $ID" http://x']
+         'curl -s "http://x/a?author=$A"', 'curl -s -H "Idempotency-Key: $ID" http://x',
+         'bash "${D}/cluster/02-join-worker.sh"', 'sudo cat /tmp/join-command.sh',
+         'bao operator unseal -address "$A" -tls-skip-verify > "$LOG"', 'bao operator unseal -tls-skip-verify < "$F"']
 
 
 def load():
@@ -990,7 +1552,11 @@ def main():
     errs += [f"false positive on {line}: {e}" for line in CLEAN
              for e in static({**src, BOOT: src[BOOT] + "\n" + line + "\n"})[:1]]
     # In a runbook only audited commands are judged: a host curl stays readable there.
-    for line in ('curl -H "X-API-KEY: ${K}" u', """kubectl exec p -- sh -c 'curl -H "X-API-KEY: $KEY" u'"""):
+    for line in ('curl -H "X-API-KEY: ${K}" u', """kubectl exec p -- sh -c 'curl -H "X-API-KEY: $KEY" u'""",
+                 """kubectl exec p -- sh -c 'curl -H "X-API-KEY: $KEY" u' > "$OUT" 2> $E""",
+                 "bao operator unseal -tls-skip-verify > /dev/null", "vault operator unseal -tls-skip-verify < key",
+                 "bao operator unseal -address https://127.0.0.1:8200", "vault login -method=oidc",
+                 "vault login -method=userpass username=$U"):
         errs += [f"false positive in a doc: {e}" for e in
                  static({**src, APISIX_DOC: src[APISIX_DOC] + f"\n```bash\n{line}\n```\n"})[:1]]
     for e in errs:
@@ -1002,7 +1568,8 @@ def main():
             label, path, old, new, expect = mutation
             if old and src[path].count(old) < 1:
                 return f"FAIL: mutation '{label}' no longer applies"
-            broken = {**src, path: src[path].replace(old, new, 1) if old else src[path] + new}
+            count = -1 if label.startswith("stale") else 1  # a stale entry needs every occurrence gone
+            broken = {**src, path: src[path].replace(old, new, count) if old else src[path] + new}
             server, handler, url = serve()
             try:
                 found = check(broken, handler, url, until=expect)

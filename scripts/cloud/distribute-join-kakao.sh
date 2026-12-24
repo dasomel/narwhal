@@ -19,7 +19,9 @@
 # The certificate key inside join-control-plane.sh expires with the kubeadm-certs
 # secret (2h by default), and the bootstrap token after 24h. Re-run
 # `kubeadm init phase upload-certs --upload-certs` on master-1 and regenerate before
-# re-running this if a join fails on an expired key.
+# re-running this if a join fails on an expired key. A retry of a control-plane join that failed halfway
+# needs a valid token too: with `join --config` kubeadm does not skip discovery through an existing admin.conf.
+# The block that writes a new join-control-plane.sh: docs/vagrant/operations.md section 6 (use master-1's address).
 #
 # Usage (from the repo root, after 02-init-cluster.sh has succeeded on master-1):
 #   ./scripts/cloud/distribute-join-kakao.sh
@@ -171,7 +173,8 @@ fi
 
 place() {
   local ip="$1" src="$2" dest="$3"
-  ssh_node "${ip}" "cat > '${dest}' && chmod 0600 '${dest}'" < "${tmp}/${src}"
+  # D-1142-JOIN-FILE: mode 600 from the first byte; an older file would keep its own mode, so it goes first.
+  ssh_node "${ip}" "umask 077; rm -f '${dest}'; cat > '${dest}'" < "${tmp}/${src}"
 }
 
 for ip in "${MASTERS[@]:1}"; do

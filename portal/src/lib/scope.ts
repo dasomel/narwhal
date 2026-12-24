@@ -169,16 +169,34 @@ export async function requireSessionAccess(
   return accessDeniedResponse()
 }
 
+/**
+ * A restricted scope whose namespace list could not be read. Everything filtered by it comes out
+ * empty, which must not read as "none" or "healthy" (#1180). `all` scopes are not filtered.
+ */
+export function isScopeUnread(scope: Pick<EffectiveScope, "all" | "namespacesUnread">): boolean {
+  return Boolean(scope.namespacesUnread) && !scope.all
+}
+
+export function unreadScopeResponse(): NextResponse<{ error: string; reason: string }> {
+  return NextResponse.json({ error: "Your namespaces could not be read", reason: "namespaces_unread" }, { status: 503 })
+}
+
+/**
+ * D-1180-SCOPE-UNREAD: refuses an unread scope with 503 unless the caller marks it itself
+ * (`allowUnread`: My Apps, hero and status show what they can and say what is missing).
+ */
 export async function requireEffectiveScope(
   session: ScopeSession,
   clusterId: string = DEFAULT_CLUSTER_ID,
-): Promise<{ scope: EffectiveScope } | { denied: NextResponse<AccessDeniedBody> }> {
+  options: { allowUnread?: boolean } = {},
+): Promise<{ scope: EffectiveScope } | { denied: NextResponse<AccessDeniedBody | { error: string; reason: string }> }> {
   if (session.error) return { denied: accessDeniedResponse() }
   const scope = await getEffectiveScope(
     { groups: normalizeScopeGroups(session), teams: session.teams ?? [] },
     clusterId,
   )
   if (!hasEffectiveAccess(scope)) return { denied: accessDeniedResponse(scope.namespacesUnread) }
+  if (!options.allowUnread && isScopeUnread(scope)) return { denied: unreadScopeResponse() }
   return { scope }
 }
 

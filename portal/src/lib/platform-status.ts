@@ -3,7 +3,7 @@ import { cacheKeys, cacheTtl } from "./cache-keys"
 import { getArgoAppsOrThrow } from "./argocd"
 import { getAlertsOrThrow } from "./alertmanager"
 import { getNodeReadiness, getControlPlaneHealth, type ControlPlanePodHealth } from "./k8s-client"
-import { alertVisible, type EffectiveScope } from "./scope"
+import { alertVisible, type EffectiveScope, isScopeUnread } from "./scope"
 import type { PlatformStatus, StatusComponent, StatusIncident, ComponentStatus } from "@/types/api"
 
 // ---------------------------------------------------------------------------
@@ -188,7 +188,7 @@ async function aggregatePlatformStatus(scope?: EffectiveScope): Promise<Platform
   const cached = await cacheGet<unknown>(cacheKey)
   if (isPlatformStatus(cached)) return cached
 
-  // D1 (#53): getArgoApps/getAlerts swallow failure into [] (their READ contract,
+  // D1 (#53): getArgoApps swallows failure into [] (its READ contract,
   // portal#54 D1), so a `fulfilled` result from them proves nothing — an
   // unreachable ArgoCD/Alertmanager looked like "no apps / no incidents" and was
   // reported (and cached) as All systems operational. The OrThrow variants make
@@ -256,6 +256,12 @@ async function aggregatePlatformStatus(scope?: EffectiveScope): Promise<Platform
       source: "alertmanager",
       impacts: [],
     })
+  }
+
+  // #1180: with the viewer's namespaces unread every incident is filtered out; say so.
+  if (scope && isScopeUnread(scope)) {
+    unavailable.push("namespaces")
+    components.push({ id: "namespaces", name: "Namespaces", category: "observability", status: "unknown", detail: "your namespaces could not be read", source: "k8s", impacts: [] })
   }
 
   const componentIds = components.map((c) => c.id)

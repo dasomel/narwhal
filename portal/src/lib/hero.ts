@@ -7,7 +7,7 @@ import { getK8sApiServer } from "./config"
 import { getK8sBearerToken } from "./k8s-token"
 import { fetchWithPolicy, readJsonWithPolicy } from "./http-client"
 import { K8S_POLICY } from "./k8s-client"
-import { alertVisible, appVisible, type EffectiveScope } from "./scope"
+import { alertVisible, appVisible, type EffectiveScope, isScopeUnread } from "./scope"
 import type {
   HeroResponse,
   HeroIncident,
@@ -281,6 +281,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   const pressure = pressureResult.status === "fulfilled" ? pressureResult.value : null
   const pressureNodes = scope.all ? (pressure ?? []) : []
   const unavailable = [
+    ...(isScopeUnread(scope) ? ["namespaces"] : []),
     ...(alertsResult.status === "rejected" ? ["alerts"] : []),
     ...(scope.all && pressure === null ? ["nodes"] : []),
     ...(argocdState.state === "ok" ? [] : ["argocd"]),

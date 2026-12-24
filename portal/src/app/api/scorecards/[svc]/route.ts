@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { getArgoAppResult, appToCatalogService } from "@/lib/argocd"
 import { ArgoUnavailableError, evaluateService, loadRules } from "@/lib/scorecard"
-import { appVisible, getEffectiveScope, withScopeHeader } from "@/lib/scope"
+import { appVisible, getEffectiveScope, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
 
@@ -54,6 +54,8 @@ export async function GET(
   }
 
   try {
+    const scope = await getEffectiveScope(gate.session)
+    if (isScopeUnread(scope)) return unreadScopeResponse()
     const argo = await getArgoAppResult(svc)
     // D-377-SCORECARD: an unreachable ArgoCD is 503 `{ error, reason }`, never the 404 below.
     if (argo.state === "unavailable") {
@@ -68,7 +70,6 @@ export async function GET(
 
     // portal#31: same by-name scope bypass as /api/catalog/[name] — a guessed
     // service id returned full scorecard detail regardless of team ownership.
-    const scope = await getEffectiveScope(gate.session)
     if (!appVisible(app.spec.project ?? "default", app.spec.destination?.namespace ?? app.metadata.namespace ?? "default", scope)) {
       return withScopeHeader(NextResponse.json({ error: "Service not found" }, { status: 404 }), scope)
     }

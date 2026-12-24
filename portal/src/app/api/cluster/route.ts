@@ -6,7 +6,7 @@ import { getCluster, resolveClusterCredentials, clusterCacheKey, DEFAULT_CLUSTER
 import { isValidClusterId } from "@/types/cluster"
 import { K8sClusterContextError, K8S_POLICY } from "@/lib/k8s-client"
 import { fetchWithPolicy, readJsonWithPolicy } from "@/lib/http-client"
-import { getEffectiveScope, namespaceVisible, withScopeHeader, type EffectiveScope } from "@/lib/scope"
+import { getEffectiveScope, namespaceVisible, withScopeHeader, type EffectiveScope, isScopeUnread } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
 
@@ -129,7 +129,11 @@ function redactClusterInfra(infra: ClusterInfra, scope: EffectiveScope): Cluster
     nodes: [],
     controlPlane: [],
     // They never see the control plane, so its read failure is not theirs to see either.
-    unavailable: infra.unavailable?.filter((source) => source !== "control-plane"),
+    unavailable: [
+      ...(infra.unavailable?.filter((source) => source !== "control-plane") ?? []),
+      // #1180: their namespace list is filtered by a list that was not read.
+      ...(isScopeUnread(scope) ? ["namespaces"] : []),
+    ].filter((source, i, all) => all.indexOf(source) === i),
     namespaces: infra.namespaces.filter((ns) => namespaceVisible(ns.name, scope)),
   }
 }
@@ -334,7 +338,7 @@ export async function GET(request: NextRequest) {
       unavailable,
     }, scope)
 
-    if (unavailable.length === 0) await cacheSet(cacheKey, result, 30)
+    if (!result.unavailable?.length) await cacheSet(cacheKey, result, 30)
     return withScopeHeader(NextResponse.json(result), scope)
   } catch (err) {
     if (err instanceof K8sClusterContextError) {

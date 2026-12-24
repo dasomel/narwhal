@@ -11,7 +11,7 @@ import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { getArgoAppResult } from "@/lib/argocd"
 import { CostPricingConfigurationError, getCostPricing, getCostTrend } from "@/lib/cost"
-import { appVisible, getEffectiveScope, namespaceVisible, withScopeHeader } from "@/lib/scope"
+import { appVisible, getEffectiveScope, namespaceVisible, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 import { K8S_NAME_RE, K8S_NAMESPACE_RE, ValidationError, toValidationErrorBody } from "@/lib/validation"
 
 export const dynamic = "force-dynamic"
@@ -69,6 +69,7 @@ export async function GET(req: NextRequest) {
     // PromQL). cluster scope is restricted to visible namespaces inside
     // getCostTrend itself (a non-admin has no single id to deny on).
     const effScope = await getEffectiveScope(gate.session)
+    if (isScopeUnread(effScope)) return unreadScopeResponse()
     if (scope === "namespace" && !namespaceVisible(id, effScope)) {
       return withScopeHeader(NextResponse.json({ error: "Forbidden" }, { status: 403 }), effScope)
     }

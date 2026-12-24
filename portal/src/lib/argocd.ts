@@ -518,6 +518,8 @@ export async function assertAppAccessible(name: string, actor: ArgoActor): Promi
 
   const destNamespace = app.spec.destination?.namespace
   const scope = await getEffectiveScope({ groups: actor.groups ?? [], teams: actor.teams ?? [] })
+  // #1180: still refused, but not as "outside your namespaces".
+  if (scope.namespacesUnread && !scope.all) throw new ArgoForbiddenError("Forbidden: your namespaces could not be read")
   if (!destNamespace || !namespaceVisible(destNamespace, scope)) {
     throw new ArgoForbiddenError(
       `Forbidden: actor not authorized for namespace '${destNamespace ?? "unknown"}'`,

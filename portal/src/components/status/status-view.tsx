@@ -33,8 +33,8 @@ export function StatusView({ isOperator }: { isOperator: boolean }) {
     <div className="space-y-6">
       <OverallBanner status={data} />
       <ComponentGrid status={data} isOperator={isOperator} />
-      {/* The alertmanager component exists only when Alertmanager could not be read (#1180). */}
-      {data.incidents.length === 0 && data.components.some((c) => c.id === "alertmanager" && c.status === "unknown")
+      {/* These components exist only when alerts or the viewer's namespaces could not be read (#1180). */}
+      {data.incidents.length === 0 && data.components.some((c) => (c.id === "alertmanager" || c.id === "namespaces") && c.status === "unknown")
         ? <DataState state="unavailable" reason={t("hero.unavailable.alerts")} onRetry={() => { void refetch() }} />
         : <IncidentList incidents={data.incidents} />}
     </div>

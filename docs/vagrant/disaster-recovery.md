@@ -1875,34 +1875,48 @@ auth `kubernetes`·`oidc`, identity 그룹, 모든 토큰, 직접 추가한 engi
 
 #### 스크립트 준비
 
-첫 번째 control-plane 노드(NFS 서버이기도 함)에서 `sudo` 없이 실행합니다. 노드의 `/home/vagrant/scripts`는 설치 때의
-사본일 수 있으므로, 워크스테이션에서 쓰려는 버전(릴리스 태그나 `main`)을 체크아웃해 올리고 checksum을 비교합니다.
+첫 번째 control-plane 노드(NFS 서버이기도 함)에서 실행합니다. 노드의 `/home/vagrant/scripts`는 설치 때의 사본일 수
+있으므로, 워크스테이션에서 쓰려는 버전(릴리스 태그나 `main`)을 체크아웃해 올리고 checksum을 비교합니다.
+
+| | Vagrant | Kakao |
+|---|---|---|
+| 올리기 | `vagrant upload scripts/ops/openbao-reinit.sh /home/vagrant/openbao-reinit.sh master-1` | `scp scripts/ops/openbao-reinit.sh ubuntu@<master-1>:` |
+| 실행 사용자 | `vagrant ssh master-1` (`vagrant`) | `ubuntu`로 접속한 뒤 `sudo -i` (root) |
+| 스크립트 경로 (`R`) | `/home/vagrant/openbao-reinit.sh` | `/home/ubuntu/openbao-reinit.sh` |
 
 ```bash
 shasum -a 256 scripts/ops/openbao-reinit.sh
-vagrant upload scripts/ops/openbao-reinit.sh /home/vagrant/openbao-reinit.sh master-1
-vagrant ssh master-1
 ```
 
+노드에서 `R`을 위 표의 경로로 정하고 버전을 봅니다(Kakao는 `/home/ubuntu/openbao-reinit.sh`).
+
 ```bash
-R=~/openbao-reinit.sh
+R=/home/vagrant/openbao-reinit.sh
 bash "$R" --version
 ```
 
-버전 줄의 `sha256`이 워크스테이션의 값과 같아야 합니다. `configure`는 노드의 `/home/vagrant/scripts/cluster/`에 있는
-`11-3`, `13-2`를 실행합니다.
+버전 줄의 `sha256`이 워크스테이션의 값과 같아야 합니다.
+
+- 작업 폴더는 모든 사용자에게 같은 `/home/vagrant/narwhal-bao-reinit`입니다(`NARWHAL_BAO_WORKDIR`로 바꿈). 다른 사용자가
+  만든 것이면 소유자를 알려 주고 중단합니다. 시작한 사용자로 끝까지 진행합니다.
+- `KUBECONFIG`가 없으면 설치 스크립트와 같은 `/home/vagrant/.kube/config-local`을 씁니다. Kakao의 `ubuntu`는 이 파일을
+  읽지 못하므로 `sudo -i`가 필요합니다. 첫 줄에 쓰는 kubeconfig가 출력됩니다.
+- 한 번에 한 명령만 실행됩니다(`flock`). `status`는 언제든 됩니다.
+- `configure`는 노드의 `/home/vagrant/scripts/cluster/`에 있는 `11-3`, `13-2`를 실행합니다(`config-local`과
+  `lib.sh`를 읽고 `/home/vagrant/.narwhal`에 씁니다).
+- Kakao에서의 실행은 스크립트를 읽고 정한 것이며 노드에서 시험하지 않았습니다.
 
 #### 명령
 
 모든 명령에 `--dry-run`을 붙이면 아무것도 바꾸지 않고, 확인할 것만 확인한 뒤 실행할 것을 보여 줍니다.
 
-| 상황 | 명령 (새 셸마다 `R=~/openbao-reinit.sh`) |
+| 상황 | 명령 (새 셸마다 `R`을 다시 정함) |
 |---|---|
 | 지금 어디인지, 다음이 무엇인지 (셸이 끊겼을 때 먼저) | `bash $R status` |
 | 1. 관문. 아무것도 지우지 않음. `openbao-init`의 키가 있으면 unseal을 한 번 해 보고, 열리면 중단 | `bash $R gate` |
-| 1'. 로그로 데이터 손상이 확실할 때만(예: `failed to open bolt file`) | `bash $R gate --data-is-corrupt` |
-| 2. Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
-| 3. 옛 `openbao-init`·스냅샷 사본, 옛 데이터 디렉터리 이동 | `bash $R set-aside` |
+| 1'. 로그로 데이터 손상이 확실할 때만(예: `failed to open bolt file`) | `bash $R gate --data-is-corrupt`, 2도 `stop --data-is-corrupt` |
+| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
+| 3. **먼저 `nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)와 웹 UI의 고아 삭제를 끔.** 옛 `openbao-init`·스냅샷 사본, 옛 데이터 디렉터리 이동 | `bash $R set-aside` |
 | 4. 새로 초기화. 키와 토큰은 `~/narwhal-bao-reinit`(700)의 600 파일에만 | `bash $R init` |
 | 5. unseal, `openbao-init` 저장·확인, 정지한 것 재개 | `bash $R save` |
 | 스냅샷이 있으면 (아래) | `bash $R restore`, `bash $R finish-restore` |
@@ -1912,36 +1926,54 @@ bash "$R" --version
 | 되돌리기: 옛 디렉터리와 옛 `openbao-init`을 돌려놓고 재개 | `bash $R undo` |
 | 되돌리기(`save` 뒤). **새 OpenBao에 쓴 값이 운영에서 사라짐** | `bash $R undo --discard-new-data` |
 
-- `set-aside` 전에 `nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)나 웹 UI의 고아 삭제를 켰다면 끝날 때까지 끄세요.
-  스냅샷 사본 `openbao-snapshots.old-<TS>`는 절차 한 번에 하나이며 크기를 출력합니다.
+- 자동 정리와 고아 삭제는 절차가 끝날 때까지 꺼 둡니다.
+- 스냅샷 사본 `openbao-snapshots.old-<TS>`는 절차 한 번에 하나이고 크기를 출력합니다. 데이터 디렉터리는 이동만 하지만
+  스냅샷은 통째로 복사되어 **시도할 때마다 쌓이므로** 여러 번 했다면 `openbao-snapshots.old-*`의 크기를 확인하세요.
+- `gate`의 통과 기록은 30분 뒤 무효입니다. 손상 override는 기록하지 않으므로 `gate`와 `stop`에 각각 줍니다.
 - `configure`는 Argo CD controller가 `Running`이면 실행합니다. `DOMAIN`과 `VIP_ADDRESS`는 실행 중인 클러스터에서 읽습니다.
   `ENABLE_LEGACY_OPENBAO_TOKEN=true`로 설치했다면 `export`하고 실행합니다. 새로 넣을 것은 KV 값과 직접 추가한
   설정·토큰입니다. OIDC client secret은 Keycloak의 값을 `11-3`이 다시 넣습니다.
-- `verify` 뒤 `https://openbao.<도메인>`에 SSO로 로그인합니다. 새 unseal 키와 root 토큰의 오프라인 사본을 새로 만드세요.
+- `verify` 뒤 `https://openbao.<도메인>`에 SSO로 로그인합니다. 스냅샷 복원 뒤 root 토큰 경고가 나오면 아래 '새 root 토큰'을 봅니다. 새 unseal 키와 root 토큰의 오프라인 사본을 새로 만드세요.
 - `.old-*` 디렉터리와 `openbao-init-old-*`는 옛 키를 못 찾는다고 정한 뒤 지웁니다.
 
 #### 진행 상태 (`PHASE`)
 
 각 명령은 `PHASE`를 먼저 확인하고, 순서가 아니면 다음 명령을 알려 주고 중단합니다. 중간에 끊겨도 아래대로 다시 실행합니다.
+아래 `$W`는 `/home/vagrant/narwhal-bao-reinit`입니다.
 
 | `PHASE` | `openbao-init` / NFS 데이터 | 다음 |
 |---|---|---|
 | 없음(작업 폴더 없음) | 원본 / 원본 | `gate`, `stop` |
-| 없음(폴더만 있고 `state` 없음) | 원본 / 원본 | `rm -f ~/narwhal-bao-reinit/state.new; rmdir ~/narwhal-bao-reinit` 뒤 `gate` |
+| 없음(폴더만 있고 `state` 없음) | 원본 / 원본 | `rm -f $W/state.new; rmdir $W` 뒤 `gate` |
 | `stopping` | 원본 / 원본 | `undo`, 그 뒤 `gate` |
 | `stopped` | 원본 / 원본 또는 옮기는 중 | `set-aside` (다시 실행해도 됨) |
 | `init` | 원본(사본 `-old-`) / 옛것은 `.old-*`, 새것은 빈 폴더 | `init` |
-| `save` | 원본 / 새 저장소, 키는 `~/narwhal-bao-reinit/init.json` | `save` |
+| `save` | 원본 / 새 저장소, 키는 `$W/init.json` | `save` |
 | `done` | 새 값 / 새 저장소 | `configure` 또는 `restore` |
 | `restoring` | 새 값 또는 원본 / 새 저장소 또는 스냅샷 | `finish-restore` |
 | `restored` | 원본 / 스냅샷 | `verify`, `cleanup` (`configure`는 필요 없음) |
+| `undoing` | 되돌리는 중 | `undo`를 다시 실행(`save` 뒤에 시작했으면 `--discard-new-data`). 다른 명령은 거부 |
+
+**되돌리기가 중간에 끊겼으면 `undo`를 다시 실행합니다.**
+
+`state` 파일이 비었거나 손상되면 모든 명령이 중단하고 남아 있는 `.old-*`, `.failed-*`, `openbao-init-old-*`를 보여 줍니다.
+아무것도 지우지 말고, 위 표와 그 목록으로 어디까지 갔는지 정한 뒤 `$W/state`를 다음 형식으로 고칩니다(`TS`는 `.old-<TS>`의
+숫자, `SNAPWAS`는 정지 전 `openbao-snapshot`의 `suspend`: `true`, `false`, 없으면 빈 값. `undoing`이면
+`UNDOFROM=<되돌리기 시작 때의 PHASE>` 줄도 넣음).
+
+```text
+TS=20260101000000
+DIR=/srv/nfs/k8s/storage/data-openbao-0
+SNAPWAS=false
+PHASE=init
+```
 
 #### 스냅샷이 있으면 (save 뒤, 첫 번째 선택)
 
 복원한 데이터는 **스냅샷 때의** unseal 키와 root 토큰으로만 열립니다(OpenBao 2.7.3 로컬 확인). 원본 값이 없으면
 복원하지 마세요.
 
-1. **`stop` 전에** 파일을 정하고 복호화를 시험합니다. 파일 이름과 시각(UTC, 이 뒤에 쓴 값은 돌아오지 않음)은
+1. **`stop`(2번) 전에** 파일을 정하고 복호화를 시험합니다. 파일 이름과 시각(UTC, 이 뒤에 쓴 값은 돌아오지 않음)은
    `sudo cat /srv/nfs/k8s/storage/openbao-snapshots/raft/last-success`에 있습니다(`set-aside` 뒤의 사본은
    `openbao-snapshots.old-*/raft/`). 워크스테이션에서 [정책 문서 8절](../common/storage-protection-policy.md)의
    3번으로 복호화하고 `tar -tzf x.snap`이 성공하는지 봅니다. 평문 `x.snap`은 워크스테이션과 master-1 모두
@@ -1951,19 +1983,69 @@ bash "$R" --version
    복원 여부를 정합니다. `restored`가 되면 `x.snap`을 지우고, `verify`와 `cleanup`을 합니다. 복원 직후에는 `configure`가
    필요 없습니다.
 
-원본 값이 오프라인 사본에만 있으면 600 파일로 만들어 `kubectl create secret generic --from-file`(`unseal_keys_b64`,
-`root_token`)로 `openbao-init-old-<TS>`를 만듭니다(`<TS>`는 `status`가 출력).
+##### 원본 값이 오프라인 사본에만 있을 때
 
-**원본 root 토큰이 동작하지 않는다는 경고가 나오면** 데이터와 자동 unseal은 정상입니다. 토큰이 필요하면 먼저 SSO로
-`cluster-admin` 로그인해 그 토큰과 unseal 키로 `bao operator generate-root`를 실행해 새 root 토큰을 만들고
-`openbao-init`에 저장합니다. 키와 토큰은 명령행 인자로 주지 않고 프롬프트나 stdin으로 넣습니다. 저장은 master-1에서:
+`openbao-init-old-<TS>`를 손으로 만듭니다. `restore` 전에 합니다. `read`는 입력을 기다리므로 **한 블록씩** 붙여 넣고,
+값은 화면에 보이지 않습니다. 이미 Secret이 있으면 바꿉니다. `TS`는 `status`가 출력한 값입니다.
+
+```bash
+read -r TS
+```
+
+```bash
+read -rs UNSEAL_KEY
+```
 
 ```bash
 read -rs ROOT_TOKEN
-printf '{"data":{"root_token":"%s"}}' "$(printf %s "$ROOT_TOKEN" | base64 -w0)" |
-  kubectl patch secret openbao-init -n storage --type=merge --patch-file=/dev/stdin
-unset ROOT_TOKEN
 ```
+
+```bash
+d=$(mktemp -d) && ( umask 077; printf %s "$UNSEAL_KEY" > "$d/key"; printf %s "$ROOT_TOKEN" > "$d/token" ) &&
+  kubectl create secret generic "openbao-init-old-$TS" -n storage --from-file=unseal_keys_b64="$d/key" \
+    --from-file=root_token="$d/token" --dry-run=client -o yaml |
+  if kubectl get secret "openbao-init-old-$TS" -n storage >/dev/null 2>&1; then kubectl replace -f -; else kubectl create -f -; fi &&
+  kubectl label secret "openbao-init-old-$TS" -n storage velero.io/exclude-from-backup=true --overwrite
+rm -rf "${d:?}"; unset UNSEAL_KEY ROOT_TOKEN
+```
+
+##### 새 root 토큰 (원본 root 토큰이 동작하지 않을 때)
+
+데이터와 자동 unseal은 정상입니다. 토큰이 필요하면 SSO로 `cluster-admin` 로그인한 토큰(UI 사용자 메뉴의 Copy token)과
+`openbao-init`의 unseal 키로 새 root 토큰을 만들어 `openbao-init`에 저장합니다. 키, 토큰, 일회용 비밀번호는 stdin으로만
+전달합니다(`kubectl exec` 인자는 audit log에 남습니다).
+
+```bash
+read -rs SSO_TOKEN
+```
+
+```bash
+NEW_TOKEN=$({ printf '%s\n' "$SSO_TOKEN"
+  kubectl get secret openbao-init -n storage -o jsonpath='{.data.unseal_keys_b64}' | base64 -d | tr -d '[]" ' | cut -d, -f1
+} | kubectl exec -i -n storage openbao-0 -- sh -c '
+  read -r BAO_TOKEN; export BAO_TOKEN; read -r KEY
+  field() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p"; }
+  S=sys/generate-root-token
+  begin=$(bao write -f -tls-skip-verify -format=json "$S/attempt") || exit 1
+  nonce=$(printf %s "$begin" | field nonce) otp=$(printf %s "$begin" | field otp)
+  enc=$(printf "{\"nonce\":\"%s\",\"key\":\"%s\"}" "$nonce" "$KEY" |
+    bao write -tls-skip-verify -format=json "$S/update" - | field encoded_token)
+  [ -n "$enc" ] || exit 1
+  printf "{\"encoded_token\":\"%s\",\"otp\":\"%s\"}" "$enc" "$otp" |
+    bao write -tls-skip-verify -field=token sys/decode-token -
+')
+if [ -n "$NEW_TOKEN" ]; then
+  printf '{"data":{"root_token":"%s"}}' "$(printf %s "$NEW_TOKEN" | base64 | tr -d '\n')" |
+    kubectl patch secret openbao-init -n storage --type=merge --patch-file=/dev/stdin
+else
+  echo "중단: 새 토큰을 만들지 못했습니다. 위 오류를 봅니다."
+fi
+unset SSO_TOKEN NEW_TOKEN
+```
+
+`root token generation already in progress`가 나오면 같은 방식(SSO 토큰은 stdin)으로
+`bao delete -tls-skip-verify sys/generate-root-token/attempt`를 실행한 뒤 다시 합니다. 이 블록은 OpenBao 2.7.3 로컬 dev
+서버에서 `path "*"` 정책의 토큰으로 확인했습니다. 실제 SSO 로그인과 클러스터에서는 확인하지 않았습니다.
 
 SSO를 쓸 수 없으면 unseal 키만으로 하는 generate-root는 기본 설정에서 거부됩니다
 (listener `disable_unauthed_generate_root_endpoints=false` 필요).

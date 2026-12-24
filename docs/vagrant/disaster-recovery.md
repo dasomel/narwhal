@@ -98,7 +98,7 @@ kubectl uncordon worker-1
 vagrant ssh worker-1 -c "df -h"
 
 # 미사용 컨테이너 이미지 정리
-vagrant ssh worker-1 -c "sudo crictl rmi --prune"
+vagrant ssh worker-1 -c "sudo ctr -n k8s.io images prune --all"
 
 # 로그 정리
 vagrant ssh worker-1 -c "sudo journalctl --vacuum-size=1G"
@@ -155,7 +155,7 @@ VM을 다시 켜도 멤버가 unhealthy이거나 `unstarted`이면
 ```bash
 # master-2의 kube-vip Static Pod 확인
 vagrant ssh master-2 -c "sudo cat /etc/kubernetes/manifests/kube-vip.yaml | head -20"
-vagrant ssh master-2 -c "sudo crictl ps | grep kube-vip"
+vagrant ssh master-2 -c "sudo ps -ef | grep [k]ube-vip"
 ```
 
 ### 검증
@@ -209,7 +209,7 @@ vagrant up master-1
 
 # 기동 후 상태 확인
 vagrant ssh master-1 -c "sudo systemctl status kubelet"
-vagrant ssh master-1 -c "sudo crictl ps | grep -E 'etcd|apiserver|controller|scheduler'"
+vagrant ssh master-1 -c "sudo ps -e -o pid,etime,comm | grep -E 'etcd|kube-apiserver|kube-controller|kube-scheduler'"
 ```
 
 #### Step 3: NFS 서버 복구
@@ -285,9 +285,10 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 
 ## 4. etcd 클러스터 복구
 
-> **검증 상태: 이 절의 복구 명령은 어떤 클러스터에서도 실행한 적이 없다.** etcd v3.7.3 도움말·소스,
-> kubeadm v1.38.0 소스, etcd·Kubernetes 문서, 이 저장소의 스크립트를 읽고 작성했다. `bash -n` 검사와
-> manifest 편집 블록의 fixture 실행(R514)만 통과했다. 실제 사고에서는 각 블록의 출력을 확인하며 진행한다.
+> **검증 상태: 이 절의 명령은 어떤 클러스터에서도 실행한 적이 없다.** 복구의 핵심(cold copy의 사본을
+> `--force-new-cluster`로 replay → snapshot → revision bump restore)만 로컬 etcd v3.7.3 세 프로세스(TLS 없음, kubeadm
+> 아님)에서 확인했다. `ctr`, static Pod, kube-vip, kubeadm join, Kubernetes 객체 쪽은 확인하지 않았다.
+> 실제 사고에서는 블록을 하나씩 붙여 넣고, 출력이 설명과 다르면 **멈춘다**.
 
 대상은 kubeadm static Pod인 **control plane etcd**다. APISIX etcd는
 [`apisix-etcd-recovery.md`](../common/apisix-etcd-recovery.md)를 따른다.
@@ -296,407 +297,500 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 |---|---|
 | 노드 = etcd 멤버 이름 | `narwhal-master-1`, `narwhal-master-2`, `narwhal-master-3` (Vagrant VM 이름은 `master-1` 등) |
 | static Pod 이름 | `etcd-narwhal-master-1`, `etcd-narwhal-master-2`, `etcd-narwhal-master-3` |
-| IP / peer / client | `192.168.56.10`, `192.168.56.11`, `192.168.56.12` / `:2380` / `:2379` |
+| IP (peer `:2380`, client `:2379`) | `192.168.56.10`, `192.168.56.11`, `192.168.56.12` |
 | VIP (kube-vip) | `192.168.56.100` |
 | manifest / 데이터 | `/etc/kubernetes/manifests/etcd.yaml` / `/var/lib/etcd` |
 | 인증서 | `/etc/kubernetes/pki/etcd/` (`ca.crt`, `server.crt`, `server.key`) |
 | etcd | 3.7.3 (`registry.k8s.io/etcd:3.7.3-0`). 이미지에 shell이 없고 `etcd`, `etcdctl`, `etcdutl`만 있다 |
 | Secret 암호화 키 | `/etc/kubernetes/enc/encryption-config.yaml` |
 
-Kakao는 노드 이름이 `host-<IP의 점을 -로 바꾼 것>`이고 VM·join 명령이 다르다. 아래 블록은 이름과 IP를 manifest에서
-읽지만, VM 명령과 join 절차는 Vagrant 기준이다.
+**이 절이 다루지 않는 것. 해당하면 여기서 멈추고 데이터를 그대로 둔다.** master-1의 VM이나 디스크를 잃음, VM을 모두
+새로 만듦(PKI와 암호화 키가 달라진다, [13절](#13-전체-클러스터-재구축)), Kakao(이름·VM·join 명령이 다르다),
+CNPG primary가 복원된 상태와 다름.
 
-**snapshot은 자동으로 만들어지지 않는다.** 있는 것은 직접 만든 것과, `upgrade-k8s.sh`가 업그레이드 직전에 첫
-control plane의 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`에 남긴 것뿐이다. 둘 다 암호화되지 않은
-파일이다(Secret 값만 API 서버 키로 암호화되어 있다). Velero 백업은 etcd snapshot이 아니다.
-
-### 어느 시나리오인가
-
-먼저 control plane마다 확인한다([공통 준비](#공통-준비-control-plane-노드에서)의 `ectl` 사용).
-API 서버가 응답하지 않아도 `ectl`은 동작한다(`kubectl exec`가 아니라 `crictl exec`).
-
-| 증상 | 판별 | 시나리오 |
-|---|---|---|
-| `kubectl`은 되고, 한 멤버만 unhealthy 또는 `unstarted` | 3개 중 2개의 `ectl endpoint health`가 성공 | [1](#시나리오-1-멤버-하나-손실-쿼럼-유지) |
-| `kubectl`이 timeout, 2개 이상 노드의 etcd가 죽었거나 leader 없음. **데이터가 온전한 노드가 하나 있다** | 그 노드에서 `ectl endpoint status`가 응답(leader 없음 표시) | [2](#시나리오-2-쿼럼-손실-데이터-하나는-온전) |
-| 모든 데이터가 없거나 손상, 또는 과거 시점으로 되돌려야 함 | etcd 로그에 `panic`, `corrupt`; 쓸 수 있는 것은 snapshot뿐 | [3](#시나리오-3-etcd-snapshot에서-복구) |
-| control plane이 1대 (`NARWHAL_TOPOLOGY=single`) | `ectl member list`가 1줄 | [4](#시나리오-4-단일-control-plane) |
-
-**복구 전에 배제할 것. 아래는 데이터를 건드리지 않는다.** VM이 꺼짐(켠다, 2절·3절), `df -h /var/lib` 가득 참,
-`ectl alarm list`의 `NOSPACE`(compaction·defrag, [etcd 운영 기준](../common/etcd-operations.md) D4), 인증서 만료
-(`sudo kubeadm certs check-expiration`, [7절](#7-인증서-만료-대응)), 시계 어긋남(`timedatectl`), kubelet·containerd
-중지. 로그: `sudo crictl ps -a --name '^etcd$'`로 ID를 찾고 `sudo crictl logs --tail=50 <ID>`.
+**snapshot은 자동으로 만들어지지 않는다.** 직접 만든 것과, `upgrade-k8s.sh`가 업그레이드 직전에 남긴
+`/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`뿐이다. 암호화되지 않은 파일이다(Secret 값만 API 서버 키로
+암호화되어 있다). Velero 백업은 etcd snapshot이 아니다.
 
 ### 공통 준비 (control plane 노드에서)
 
-`vagrant ssh master-1` 후 `sudo -i`. 새 셸마다 이 블록을 다시 실행한다.
+`vagrant ssh master-1` 후 `sudo -i`. **새 셸마다 [설정]을 다시 실행한다.** 한 사고의 파일은
+`/root/etcd-recovery/current`가 가리키는 한 디렉터리(`RUN`)에 모인다. 지난 사고의 `current`가 남아 있으면 먼저 다른
+이름으로 옮긴다. 노드에는 CRI 조회 도구(`cri-tools`)가 없다. 컨테이너 조회는 `ctr`, etcd 도구는 노드의 etcd 이미지에서 꺼내 쓴다.
 
 ```bash
-# [설정] 아무것도 바꾸지 않는다(작업 디렉터리만 만든다)
+# [설정] /etc/kubernetes의 첫 사본(manifest, PKI, 암호화 키)을 RUN에 남긴다
 R=/root/etcd-recovery
-install -d -m 700 "$R"
-TS=$(date -u +%Y%m%dT%H%M%SZ)
-M=/etc/kubernetes/manifests/etcd.yaml
-[ -f "$M" ] || M=$R/manifests-off/etcd.yaml
+install -d -m 700 "$R" "$R/bin" "$R/mnt"
+[ -s "$R/current" ] || echo "$R/run-$(hostname)-$(date -u +%Y%m%dT%H%M%SZ)" > "$R/current"
+RUN=$(cat "$R/current")
+install -d -m 700 "$RUN"
+[ -d "$RUN/kubernetes" ] || cp -a /etc/kubernetes "$RUN/kubernetes"
+M=$RUN/kubernetes/manifests/etcd.yaml
 NAME=$(sed -n 's/^ *- --name=//p' "$M")
 PEER=$(sed -n 's/^ *- --initial-advertise-peer-urls=//p' "$M")
 IP=${PEER#https://}
 IP=${IP%:2380}
 IMG=$(sed -n 's/^ *image: //p' "$M")
+now() { date -u +%Y%m%dT%H%M%SZ; }
+# 이름이 $1인 kube-system 컨테이너: 조회가 성공했고 도는 것이 없을 때만 참
+stopped() {
+  local tasks ids id state
+  tasks=$(ctr -n k8s.io tasks ls) || return 1
+  case "$tasks" in TASK*) ;; *) return 1 ;; esac
+  ids=$(ctr -n k8s.io containers ls -q "labels.\"io.kubernetes.container.name\"==$1,labels.\"io.kubernetes.pod.namespace\"==kube-system") || return 1
+  for id in $ids; do
+    state=$(printf '%s\n' "$tasks" | awk -v id="$id" '$1 == id { print $3 }') || return 1
+    [ -z "$state" ] || [ "$state" = STOPPED ] || return 1
+  done
+}
+etcd_stopped() { stopped etcd; }
+# $2의 파일시스템에 $1 크기의 $3배 + 512MB가 비어 있을 때만 참
+have_space() {
+  local need free
+  need=$(du -sm "$1" | awk -v f="$3" '{ print $1 * f + 512 }')
+  free=$(df -Pm "$2" | awk 'NR == 2 { print $4 }')
+  [ -n "$need" ] && [ -n "$free" ] && [ "$free" -ge "$need" ]
+}
 ectl() {
-  local c
-  c=$(crictl ps -q --name '^etcd$' --label io.kubernetes.pod.namespace=kube-system)
-  [ -n "$c" ] || { echo "etcd container is not running" >&2; return 1; }
-  crictl exec "$c" /usr/local/bin/etcdctl --endpoints=https://127.0.0.1:2379 \
+  "$R/bin/etcdctl" --command-timeout=30s --endpoints=https://127.0.0.1:2379 \
     --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
     --key=/etc/kubernetes/pki/etcd/server.key "$@"
 }
 k() { kubectl --kubeconfig=/etc/kubernetes/admin.conf --server="https://$IP:6443" "$@"; }
-echo "NAME=$NAME PEER=$PEER IP=$IP IMG=$IMG"
+echo "RUN=$RUN NAME=$NAME PEER=$PEER IP=$IP IMG=$IMG"
 ```
 
-`NAME`, `PEER`, `IMG` 중 하나라도 비었거나 `NAME`이 이 노드가 아니면 **중단한다**.
+`NAME`, `PEER`, `IMG`가 비었거나 `NAME`이 이 노드가 아니면 **멈춘다**.
 
 ```bash
-# [확인] 상태
-ectl endpoint status -w table
-ectl endpoint health
-ectl member list -w table --consistency=s   # 쿼럼이 없어도 이 노드가 아는 목록을 보여 준다
-df -h /var/lib
-```
-
-**복구 도구.** etcd 3.6부터 restore와 snapshot status는 `etcdctl`이 아니라 `etcdutl`이다. 노드에 없으므로, etcd가
-쓰는 이미지에서 꺼낸다(같은 버전, 내려받지 않음).
-
-```bash
-# [준비] etcdutl 꺼내기
-install -d -m 700 "$R/mnt"
-ctr -n k8s.io images mount "${IMG:?}" "$R/mnt" \
-  && install -m 700 "$R/mnt/usr/local/bin/etcdutl" "$R/etcdutl"
+# [도구] 노드의 etcd 이미지에서 꺼낸다(내려받지 않는다)
+ctr -n k8s.io images mount "${IMG:?}" "${R:?}/mnt" \
+  && install -m 700 "$R/mnt/usr/local/bin/etcd" "$R/mnt/usr/local/bin/etcdctl" "$R/mnt/usr/local/bin/etcdutl" "$R/bin/"
 ctr -n k8s.io images unmount "$R/mnt"
-"$R/etcdutl" version
+"$R/bin/etcdutl" version
 ```
 
-**안전 사본. 모든 시나리오에서, 살아 있는 control plane마다 먼저 한다.** 지금 데이터가 마지막 남은 것일 수 있다.
+#### 진단: 디스크와 로그부터
+
+클라이언트가 응답하지 않는 것은 데이터가 없다는 뜻이 **아니다**. 쿼럼 없이 다시 시작한 etcd는 데이터가 온전해도
+응답하지 않고 kubelet이 계속 재시작한다. control plane마다 실행한다.
 
 ```bash
-# [안전 사본] manifest, PKI, 암호화 키
-cp -a /etc/kubernetes "$R/kubernetes-$TS"
+# [진단] 아무것도 바꾸지 않는다
+hostname
+ls -l /var/lib/etcd/member/snap/db /var/lib/etcd/member/wal
+df -h /var/lib
+timedatectl | grep -i synchronized
+kubeadm certs check-expiration
+grep -h -E 'panic|corrupt|database space exceeded|NOSPACE|no space left' /var/log/pods/kube-system_etcd-*/etcd/*.log | tail -n 20
+for p in 10 11 12; do timeout 3 bash -c "</dev/tcp/192.168.56.$p/2380" 2>/dev/null && echo ".$p:2380 open" || echo ".$p:2380 closed"; done
+etcd_stopped && echo "etcd container not running" || echo "etcd container running (or ctr failed)"
+ectl endpoint health
+```
+
+**먼저 배제한다. 하나라도 해당하면 etcd 복구가 아니다. 데이터를 건드리지 않고 그 원인을 고친다.**
+
+| 보이는 것 | 원인 |
+|---|---|
+| `ectl endpoint health`는 2대 이상에서 성공하는데 `kubectl`만 실패 | API 서버, VIP, kubeconfig (2절·3절) |
+| 인증서 만료 (`ectl`도 인증서를 쓰므로 죽은 etcd처럼 보인다) | [7절](#7-인증서-만료-대응) |
+| 디스크 가득 참, 로그의 `NOSPACE`/`database space exceeded` | 공간 확보, compaction·defrag ([etcd 운영 기준](../common/etcd-operations.md) D4) |
+| 시계 어긋남 | 시간 동기화 |
+| 각 노드의 etcd는 도는데 서로의 `2380`이 `closed` | 네트워크 분리 |
+| VM·kubelet·containerd가 꺼져 있음 | 먼저 켠다 |
+
+### 어느 시나리오인가
+
+| 판별 (디스크·로그·진단 결과) | 시나리오 |
+|---|---|
+| 한 멤버만 계속 실패하고 나머지 2대의 `ectl endpoint health`가 성공 | [1](#시나리오-1-멤버-하나-손실-쿼럼-유지) |
+| 2대 이상 실패(죽었거나, 컨테이너가 돌거나 재시작을 반복하며 `ectl`이 timeout). `member/snap/db`와 `member/wal`이 있고 로그에 `corrupt`가 없는 노드가 있다 | [2](#시나리오-2-쿼럼-손실-데이터는-남아-있음) |
+| 그런 노드가 하나도 없다. 또는 과거 시점으로 되돌린다 | [3](#시나리오-3-snapshot에서-복원) |
+
+control plane이 1대(`NARWHAL_TOPOLOGY=single`)면 시나리오 1은 없다. 데이터가 있는데 뜨지 않으면 2, 손상됐으면 3이고,
+다른 control plane에 관한 단계는 건너뛴다. 복구 동안 API는 내려간다.
+
+### 자주 쓰는 블록
+
+**snapshot** (etcd가 응답할 때). 파일 이름에 노드와 시각이 들어가며 덮어쓰지 않는다.
+
+```bash
+# [snapshot]
+S=${RUN:?}/snapshot-$(hostname)-$(now).db
+have_space /var/lib/etcd "$RUN" 2 \
+  && ectl --command-timeout=60s snapshot save "$S" \
+  && "$R/bin/etcdutl" snapshot status "$S" -w table \
+  && echo "$S"
+```
+
+**노드 밖으로 복사.** 평소 백업도 이 방법이다. 파일마다 실행한다.
+
+```bash
+# [내보내기] 노드에서. F에 복사할 파일의 전체 경로를 적는다
+F=
+install -o vagrant -g vagrant -m 600 "${F:?}" /home/vagrant/etcd-transfer
 ```
 
 ```bash
-# [안전 snapshot] etcd가 떠 있으면(쿼럼이 없어도) 시도한다
-ectl snapshot save "/var/lib/etcd/safety-$TS.db" \
-  && mv "/var/lib/etcd/safety-$TS.db" "$R/" \
-  && chmod 600 "$R/safety-$TS.db" \
-  && "$R/etcdutl" snapshot status "$R/safety-$TS.db" -w table
-```
-
-**snapshot을 노드 밖으로 복사한다.** 평소에도 같은 방법으로 만들어 둔다. 파일과 암호화 키는 서로 다른 곳에
-접근을 제한해 보관한다. 키가 없으면 복구해도 Secret을 읽을 수 없다.
-
-```bash
-# 노드(root): 위에서 만든 파일을 vagrant 계정이 읽게 임시 복사
-install -o vagrant -g vagrant -m 600 "$R/safety-$TS.db" /home/vagrant/etcd-snapshot.db
-sha256sum /home/vagrant/etcd-snapshot.db
-```
-
-```bash
-# 호스트: 복사하고 해시를 비교한 뒤 노드의 임시 사본을 지운다
+# [받기] 호스트에서. VM은 파일이 있는 VM, OUT은 저장 이름(노드와 시각이 들어간 원래 이름)
+VM=master-1
+OUT=
+D=$HOME/narwhal-backups/etcd
 umask 077
-mkdir -p ~/narwhal-backups
-vagrant ssh-config master-1 > ~/narwhal-backups/ssh-config
-scp -F ~/narwhal-backups/ssh-config master-1:/home/vagrant/etcd-snapshot.db ~/narwhal-backups/etcd-snapshot.db \
-  && shasum -a 256 ~/narwhal-backups/etcd-snapshot.db \
-  && vagrant ssh master-1 -c "rm /home/vagrant/etcd-snapshot.db"
+mkdir -p "$D" \
+  && [ -n "$OUT" ] && [ ! -e "$D/$OUT" ] \
+  && vagrant ssh-config "$VM" > "$D/ssh-config-$VM" \
+  && scp -F "$D/ssh-config-$VM" "$VM:/home/vagrant/etcd-transfer" "$D/$OUT" \
+  && [ "$(shasum -a 256 < "$D/$OUT")" = "$(vagrant ssh "$VM" -c 'sha256sum < /home/vagrant/etcd-transfer' | tr -d '\r')" ] \
+  && vagrant ssh "$VM" -c 'rm /home/vagrant/etcd-transfer' \
+  && echo "OK $D/$OUT"
 ```
 
-복원할 때는 반대로 `scp -F ~/narwhal-backups/ssh-config <파일> master-1:/home/vagrant/`로 올리고, 노드에서
-`/root/etcd-recovery/`로 `mv`한 뒤 `sha256sum`을 다시 비교한다.
+암호화 키도 같은 방법으로 받는다(`F=/etc/kubernetes/enc/encryption-config.yaml`). 받은 뒤 snapshot과 **다른 곳**으로
+옮겨 접근을 제한한다. 키가 없으면 복원해도 Secret을 읽을 수 없다. 호스트에서 노드로 보낼 때는
+`scp -F "$D/ssh-config-$VM" <파일> "$VM:/home/vagrant/etcd-transfer"` 후 노드에서 `mv`하고 `sha256sum`을 비교한다.
+
+**중지** (시나리오 1·2·3, 되돌리기). **옛 데이터를 가진 control plane은 한 번에 하나만 다룬다.** 접속할 수 없는데
+켜져 있을 수 있는 노드는 `vagrant halt`한다. 나중에 켤 때는 다른 노드가 모두 [중지]된 상태에서 **한 대만** 켜고,
+바로 [설정]·[중지]를 하고, `STOPPED`를 본 뒤 다음 대를 켠다. 옛 멤버 2대가 함께 돌면 옛 클러스터가 다시 쿼럼을 만들어
+같은 VIP 뒤에서 쓰기를 받는다.
+
+```bash
+# [중지] 한 control plane. manifest를 먼저 옮기고, 멈춘 것을 ctr로 확인한다
+OFF=${RUN:?}/off-$(now)
+install -d -m 700 "$OFF"
+mv /etc/kubernetes/manifests/*.yaml "$OFF/"
+ok=
+for i in $(seq 60); do
+  stopped etcd && stopped kube-apiserver && { ok=1; break; }
+  sleep 2
+done
+[ -n "$ok" ] && echo "STOPPED $(hostname)" || echo "STOP: $(hostname)에서 아직 돈다(또는 ctr 조회 실패). 다음 단계 금지"
+```
+
+모든 control plane에서 `STOPPED <노드 이름>` 줄을 확인한다(halt한 노드는 그렇게 적어 둔다). 하나라도 없으면 다음으로
+가지 않는다(Kubernetes 문서: API 서버가 하나라도 돌면 restore하지 않는다). 이어서 각 노드에서 VIP가 남았는지 본다.
+
+```bash
+# [VIP] 아무것도 나오지 않아야 한다. 인터페이스 이름이 나오면: ip addr del 192.168.56.100/32 dev <이름>
+ip -o -4 addr show | awk '$4 == "192.168.56.100/32" { print $2 }'
+```
 
 ### 시나리오 1: 멤버 하나 손실 (쿼럼 유지)
 
-- **쓰지 않는 경우:** 2개가 healthy가 아니면 `member remove`를 하지 않는다(시나리오 2). VM·kubelet을 다시 켜서
-  해결되면 그것으로 끝낸다.
-- **잃는 것:** 없다. 데이터는 다른 두 멤버에 있다.
-- **준비:** 실패한 노드와 정상 노드 하나에서 [공통 준비](#공통-준비-control-plane-노드에서)의 설정과 안전 사본.
+- **쓰지 않는 경우:** 한 번의 health 실패. VM을 다시 켜고 디스크·시계를 확인한 뒤에도 **5분 넘게 반복**될 때만 쓴다.
+  2대가 healthy가 아니면 시나리오 2다.
+- **잃는 것:** 없다.
+- **위험:** `member remove` 뒤부터 새 멤버를 승격할 때까지 남은 2대가 모두 있어야 한다(2/2). 그동안 두 노드를
+  재시작하지 않는다. 시작 전에 정상 노드에서 [snapshot]을 만들어 [받기]까지 한다.
 
 ```bash
 # [확인] 정상 노드에서. 실패한 노드의 줄(PEER ADDRS)과 ID를 확인한다
-ectl endpoint health --cluster     # 실패한 노드만 unhealthy여야 한다(명령은 오류로 끝난다)
+ectl endpoint health --cluster
+ectl member list -w table
+```
+
+실패한 노드(접속할 수 있으면)에서 [설정]과 [중지]를 한다.
+
+```bash
+# [제거] 정상 노드에서. 실패한 노드의 ID만 적는다. 정상 노드의 ID를 지우면 클러스터가 멈춘다
+ID=
+ectl member remove "${ID:?}"
 ectl member list -w table
 ```
 
 ```bash
-# [중지] 실패한 노드에서(접속할 수 있으면). etcd를 멈추고 데이터를 옆으로 옮긴다(지우지 않는다)
-install -d -m 700 "$R/manifests-off"
-mv /etc/kubernetes/manifests/etcd.yaml "$R/manifests-off/"
-sleep 30
-[ -z "$(crictl ps -q --name '^etcd$' --label io.kubernetes.pod.namespace=kube-system)" ] \
-  && mv /var/lib/etcd "/var/lib/etcd.old-$TS"
+# [데이터 옮기기] 실패한 노드에서
+etcd_stopped && [ -d /var/lib/etcd ] && mv /var/lib/etcd "/var/lib/etcd.old-$(now)"
 ```
 
+접속할 수 없거나 VM 디스크가 손상된 노드를 새로 만드는 절차는 다루지 않는다.
+
+**1A. 실패한 노드가 master-2 또는 master-3이면** Node를 지우고
+[나머지 control plane 다시 붙이기](#나머지-control-plane-다시-붙이기)를 그 노드에 대해 한다.
+
 ```bash
-# [제거] 정상 노드에서. 실패한 노드의 ID만 넣는다. 정상 노드의 ID를 지우면 클러스터 전체가 멈춘다
-ID=          # 위 목록에서 실패한 노드의 ID를 = 뒤에 적는다
-ectl member remove "${ID:?}"
-ectl member list -w table          # 그 줄만 없어졌어야 한다
+# [Node 삭제] 정상 노드에서. 1A에서만
+NODE=
+[ "${NODE:?}" != narwhal-master-1 ] && k delete node "$NODE" --ignore-not-found
 ```
 
-접속할 수 없거나 VM 디스크가 손상된 노드를 새로 만드는 절차는 여기서 다루지 않는다.
-
-**1A. 실패한 노드가 master-2 또는 master-3이면** 그 Node를 지우고
-[나머지 control plane 다시 붙이기](#나머지-control-plane-다시-붙이기)를 그 노드에 대해 실행한다.
+**1B. 실패한 노드가 master-1이면** `vagrant provision master-1`과 `kubeadm reset`을 **하지 않는다**
+(`02-init-cluster.sh`는 `admin.conf`가 없으면 `kubeadm init`으로 새 클러스터를 만든다). etcd 멤버만 교체한다.
 
 ```bash
-# [Node 삭제] 정상 노드에서. 1A에서만(master-1의 Node는 지우지 않는다). 이름을 확인하고 넣는다
-NODE=        # narwhal-master-2 또는 narwhal-master-3
-k delete node "${NODE:?}" --ignore-not-found
-```
-
-**1B. 실패한 노드가 master-1이면 `vagrant provision master-1`로 붙이지 않는다.** `02-init-cluster.sh`는
-`admin.conf`가 없는 노드에서 `kubeadm init`으로 **새 클러스터**를 만든다. `kubeadm reset`도 하지 않고, 노드의
-설정은 둔 채 etcd 멤버만 교체한다(etcd의 remove → add 절차). 노드 자체를 잃었다면 이 절차 밖이다(3절, 13절).
-
-```bash
-# [추가] 정상 노드에서. 출력의 ETCD_INITIAL_CLUSTER="..." 값을 복사해 둔다
+# [추가] 정상 노드에서. 출력의 ETCD_INITIAL_CLUSTER="..." 값을 복사한다
 ectl member add narwhal-master-1 --learner --peer-urls=https://192.168.56.10:2380
 ```
 
 ```bash
-# [manifest] master-1에서. IC에는 위 출력의 따옴표 안 값을 그대로 넣는다
-IC=''        # 따옴표 안에 ETCD_INITIAL_CLUSTER 값을 넣는다
+# [manifest] master-1에서. IC= 뒤에 위 따옴표 안의 값을 적는다
+IC=
 awk -v ic="${IC:?}" '
   /^ *- --initial-cluster-state=/ { next }
   /^ *- --initial-cluster=/ { match($0, /^ */); p = substr($0, 1, RLENGTH)
     print p "- --initial-cluster=" ic; print p "- --initial-cluster-state=existing"; next }
-  { print }' "$R/manifests-off/etcd.yaml" > "$R/etcd-rejoin.yaml"
-diff "$R/manifests-off/etcd.yaml" "$R/etcd-rejoin.yaml"
+  { print }' "${RUN:?}/kubernetes/manifests/etcd.yaml" > "$RUN/etcd-rejoin.yaml"
+diff "$RUN/kubernetes/manifests/etcd.yaml" "$RUN/etcd-rejoin.yaml"
 ```
 
 ```bash
-# [시작] master-1에서. diff가 위 두 인자만 바꿨고 /var/lib/etcd가 없을 때
-[ ! -e /var/lib/etcd ] && grep -q -- '- --initial-cluster-state=existing' "$R/etcd-rejoin.yaml" \
-  && install -m 600 "$R/etcd-rejoin.yaml" /etc/kubernetes/manifests/etcd.yaml \
-  && mv "$R/manifests-off/etcd.yaml" "$R/etcd-before-rejoin-$TS.yaml"
+# [learner 시작] master-1에서. diff가 위 두 인자만 바꿨을 때
+etcd_stopped && [ ! -e /var/lib/etcd ] && grep -q -- '- --initial-cluster-state=existing' "${RUN:?}/etcd-rejoin.yaml" \
+  && install -m 600 "$RUN/etcd-rejoin.yaml" /etc/kubernetes/manifests/etcd.yaml
 ```
 
 ```bash
-# [승격] 정상 노드에서. learner가 따라잡기 전에는 거부되므로 잠시 뒤 다시 실행한다
-ectl member list -w table          # 새 줄이 started, IS LEARNER=true
-NEW_ID=      # 새 줄의 ID
-ectl member promote "${NEW_ID:?}"
-ectl endpoint health --cluster     # 3줄 모두 healthy
-```
-
-```bash
-# [마무리] master-1에서. 데이터 소유자를 노드 hardening(CIS 1.1.12) 상태로 되돌린다
-chown -R etcd:etcd /var/lib/etcd && chmod 700 /var/lib/etcd
-```
-
-### 시나리오 2: 쿼럼 손실, 데이터 하나는 온전
-
-- **쓰지 않는 경우:** 멈춘 노드를 다시 켜서 2개가 살아날 수 있으면 먼저 그렇게 한다(데이터 손실 없음).
-- **잃는 것:** 남은 노드에 반영되지 않은 마지막 쓰기. 이미 성공 응답을 받은 것일 수 있다.
-- **방법:** 남은 노드에서 snapshot을 만들고 [시나리오 3](#시나리오-3-etcd-snapshot에서-복구)으로
-  **master-1에서** 복원한다. 새 cluster ID가 생겨 옛 멤버가 끼어들 수 없다. etcd 문서는
-  `--force-new-cluster`를 강하게 권하지 않으므로 그것은 2B의 대안이다.
-
-여러 노드에 데이터가 남아 있으면 각 노드에서 `ectl endpoint status -w table`의 `RAFT APPLIED INDEX`가 가장 큰
-것을 고른다. 그 노드에서 공통 준비의 안전 snapshot(`safety-*.db`)을 만들고 호스트를 거쳐 master-1의
-`/root/etcd-recovery/`로 옮긴 뒤 해시를 비교한다. `snapshot save`가 실패하면 etcd를 멈춘 뒤 데이터 파일을 쓴다
-(WAL에만 있는 최근 쓰기는 빠질 수 있다). 이 파일은 시나리오 3의 restore에 `--skip-hash-check`를 더해야 한다.
-
-```bash
-# [대체 사본] 남은 노드의 etcd manifest를 옮겨 etcd를 멈춘 뒤에만
-[ -z "$(crictl ps -q --name '^etcd$' --label io.kubernetes.pod.namespace=kube-system)" ] \
-  && install -m 600 /var/lib/etcd/member/snap/db "$R/safety-$TS.db"
-```
-
-master-1 노드 자체를 잃었으면 남은 노드에서 그 노드의 `NAME`/`PEER`로 시나리오 3을 실행할 수 있지만, master-1을
-다시 만드는 절차는 이 문서에 없다(13절).
-
-#### 2B. `--force-new-cluster` (snapshot을 만들 수 없고 etcd는 뜨는 경우)
-
-다른 control plane의 etcd를 **모두 멈춘 뒤에만**(시나리오 3의 [중지] 블록) 남은 노드에서 실행한다. 살아 있는 옛
-멤버가 접속하면 panic할 수 있다. 플래그는 etcd 3.7.3에 있으며, **성공하면 바로 제거한다.** 남겨 두면 etcd가 다시
-시작할 때마다 나중에 붙인 멤버를 버린다.
-
-```bash
-# [추가] 플래그를 넣은 manifest를 만들어 적용한다
-awk '{ print } /^ *- etcd$/ { match($0, /^ */); print substr($0, 1, RLENGTH) "- --force-new-cluster" }' \
-  /etc/kubernetes/manifests/etcd.yaml > "$R/etcd-force.yaml"
-[ "$(grep -c -- '- --force-new-cluster' "$R/etcd-force.yaml")" = 1 ] \
-  && install -m 600 "$R/etcd-force.yaml" /etc/kubernetes/manifests/etcd.yaml
-```
-
-```bash
-# [확인] 1분 안에: 멤버 1개, healthy
+# [승격] 정상 노드에서. 새 줄이 started, IS LEARNER=true. 따라잡기 전에는 거부되므로 잠시 뒤 다시 한다
 ectl member list -w table
-ectl endpoint health
+NEW_ID=
+ectl member promote "${NEW_ID:?}"
+ectl endpoint health --cluster
 ```
 
 ```bash
-# [제거] 반드시. 그 뒤 멤버 1개·healthy를 다시 확인한다
-awk '!/^ *- --force-new-cluster$/' /etc/kubernetes/manifests/etcd.yaml > "$R/etcd-final.yaml"
-grep -q -- '- --name=' "$R/etcd-final.yaml" \
-  && install -m 600 "$R/etcd-final.yaml" /etc/kubernetes/manifests/etcd.yaml
+# [마무리] master-1에서. 3줄 모두 healthy일 때
+for f in kube-apiserver kube-controller-manager kube-scheduler kube-vip; do
+  install -m 600 "${RUN:?}/kubernetes/manifests/$f.yaml" /etc/kubernetes/manifests/
+done
+! id -u etcd >/dev/null 2>&1 || chown -R etcd:etcd /var/lib/etcd
 ```
 
-옮겼던 다른 manifest를 남은 노드에서 돌려놓고(시나리오 3의 [시작] 블록 중 `mv` 줄) 검증한 뒤, 시나리오 3의
-[정리]와 워커 kubelet 재시작을 하고 나머지 control plane을 다시 붙인다. revision은 올리지 않는다.
+### 시나리오 2: 쿼럼 손실, 데이터는 남아 있음
 
-### 시나리오 3: etcd Snapshot에서 복구
+- **쓰지 않는 경우:** 멈춘 노드를 다시 켜서 2대가 살아날 수 있으면 그렇게 한다(손실 없음).
+- **잃는 것:** 고른 노드의 WAL에 없는 마지막 쓰기(그 노드가 뒤처져 있었다면 성공 응답을 받은 것도).
+- **방법:** 원본을 그대로 두고, 데이터 디렉터리 전체의 cold copy를 만들어 **사본**을 `--force-new-cluster`로 열고
+  (WAL까지 replay), 거기서 snapshot을 만들어 시나리오 3으로 master-1에 복원한다.
 
-- **쓰지 않는 경우:** 쿼럼이 있는데 객체 몇 개를 되살리려는 목적(Git, [6절 Velero](#6-velero-전체-클러스터-복원)).
-  snapshot의 etcd minor 버전이 지금 이미지(`IMG`)와 다르면 쓰지 않는다. VM을 모두 새로 만들었으면 PKI와 암호화
-  키가 달라 snapshot만으로는 부족하다([13절](#13-전체-클러스터-재구축)).
-- **잃는 것:** snapshot 이후의 모든 Kubernetes 객체 변경. [복구 뒤 확인](#snapshot보다-새로운-것)을 본다.
-- **전제:** master-1의 `/etc/kubernetes`(PKI, 암호화 키)가 온전하다. snapshot 시점 뒤에 암호화 키를 바꿨다면 그
-  시점의 키가 있어야 한다.
-- **준비:** 모든 control plane에서 [공통 준비](#공통-준비-control-plane-노드에서)(설정, 안전 사본, 가능하면 안전
-  snapshot). master-1에서 `etcdutl`을 꺼내고 snapshot을 `/root/etcd-recovery/`에 둔다.
+1. 모든 control plane에서 [설정], [도구], [중지], [VIP].
+2. 데이터가 남은 노드마다 cold copy.
 
 ```bash
-# [확인] master-1. SNAP을 실제 파일로 바꾼다. 해시·revision·키 수가 그럴듯해야 한다
-SNAP=$R/safety-REPLACE.db
-"$R/etcdutl" snapshot status "$SNAP" -w table
-ls "$R/manifests-off" 2>/dev/null    # 비어 있어야 한다. 지난 작업의 파일이 있으면 다른 곳으로 옮긴다
+# [cold copy] etcd가 멈춘 노드에서. 원본은 읽기만 한다
+COLD=${RUN:?}/cold-$(hostname)-$(now)
+etcd_stopped && have_space /var/lib/etcd "$RUN" 4 \
+  && cp -a /var/lib/etcd "$COLD" \
+  && tar -C "$RUN" -czf "$COLD.tar.gz" "$(basename "$COLD")" \
+  && echo "$COLD" > "$RUN/cold" \
+  && "$R/bin/etcdutl" snapshot status "$COLD/member/snap/db" -w table \
+  && echo "$COLD.tar.gz"
 ```
 
-**모든 control plane에서 API 서버와 etcd를 멈춘다**(Kubernetes 문서: API 서버가 하나라도 돌면 restore하지 않는다).
-master-2, master-3, master-1 순서. `kube-vip.yaml`도 함께 옮겨지며 VIP는 내려간다. 워커의 Pod는 계속 돌지만 API는
-없다. 접속할 수 없는데 켜져 있을 수 있는 control plane은 `vagrant halt`한다.
+3. `*.tar.gz`를 [내보내기]·[받기]로 호스트에 둔다. 노드가 여럿이면 `REVISION`이 가장 큰 노드를 고른다(같으면 master-1).
+4. 고른 노드에서 replay한다. 네트워크 포트를 열지 않는다(unix socket).
 
 ```bash
-# [중지] 각 control plane
-install -d -m 700 "$R/manifests-off"
-mv /etc/kubernetes/manifests/*.yaml "$R/manifests-off/"
-sleep 30
-crictl ps --label io.kubernetes.pod.namespace=kube-system --name '^(etcd|kube-apiserver)$'   # 0줄
+# [replay] 고른 노드에서. cold copy의 사본만 연다
+WORK=${RUN:?}/work-$(now)
+SNAP=$RUN/replayed-$(hostname)-$(now).db
+etcd_stopped && cp -a "$(cat "$RUN/cold")" "$WORK" && install -d -m 700 "$WORK.sock" && (
+  cd "$WORK.sock" || exit 1
+  "$R/bin/etcd" --name "${NAME:?}" --data-dir "$WORK" --force-new-cluster \
+    --listen-client-urls unix://c:0 --advertise-client-urls unix://c:0 --listen-peer-urls unix://p:0 > "$WORK.log" 2>&1 &
+  pid=$!
+  for i in $(seq 30); do "$R/bin/etcdctl" --endpoints=unix://c:0 --command-timeout=2s endpoint health && break; sleep 2; done
+  "$R/bin/etcdctl" --endpoints=unix://c:0 --command-timeout=60s snapshot save "$SNAP"
+  rc=$?
+  kill "$pid"
+  wait "$pid" 2>/dev/null
+  exit "$rc"
+) && echo "$SNAP" > "$RUN/snapshot" && "$R/bin/etcdutl" snapshot status "$SNAP" -w table
 ```
 
+`Snapshot saved`와 표가 나오지 않으면 멈춘다(`$WORK.log`를 본다). 고른 노드가 master-1이 아니면 그 `.db`를 호스트를
+거쳐 master-1의 `RUN`으로 옮기고, master-1에서 `echo "$RUN/<파일 이름>" > "$RUN/snapshot"`.
+이어서 [시나리오 3](#시나리오-3-snapshot에서-복원)의 [복원]부터 한다. master-2·3의 원본 데이터는 그대로 남는다.
+
+### 시나리오 3: snapshot에서 복원
+
+- **쓰지 않는 경우:** 쿼럼이 있고 객체 몇 개만 되살리려는 목적(Git, [6절 Velero](#6-velero-전체-클러스터-복원)).
+  snapshot의 etcd minor 버전이 `IMG`와 다르다. 직접 만든 것이 아닌 raw `db` 파일이다(시나리오 2의 replay를 거친다).
+- **잃는 것:** snapshot 이후의 모든 객체 변경.
+- **전제:** master-1의 `/etc/kubernetes`가 온전하다. snapshot 뒤에 암호화 키를 바꿨다면 그때의 키가 있어야 한다.
+- **준비:** 모든 control plane에서 [설정], [도구](master-1), [중지], [VIP]. 외부 snapshot은 master-1의 `RUN`에 두고
+  `echo "$RUN/<파일 이름>" > "$RUN/snapshot"`.
+
+**1) 새 디렉터리에 복원한다.** 지금 데이터는 건드리지 않는다.
+
 ```bash
-# [복원] master-1에서만. 옛 데이터는 옮길 뿐 지우지 않는다
-[ -z "$(crictl ps -q --name '^etcd$' --label io.kubernetes.pod.namespace=kube-system)" ] \
-  && "$R/etcdutl" snapshot status "${SNAP:?}" \
-  && { [ ! -e /var/lib/etcd ] || mv /var/lib/etcd "/var/lib/etcd.old-$TS"; } \
-  && "$R/etcdutl" snapshot restore "$SNAP" \
-       --data-dir /var/lib/etcd \
+# [복원] master-1에서
+NEW=/var/lib/etcd-new-$(now)
+SNAP=$(cat "${RUN:?}/snapshot")
+rm -f "$RUN/restored" "$RUN/swapped"
+[ "$(hostname)" = narwhal-master-1 ] && etcd_stopped && stopped kube-apiserver \
+  && [ -s "$SNAP" ] && [ ! -e "$NEW" ] && have_space "$SNAP" /var/lib 2 \
+  && "$R/bin/etcdutl" snapshot status "$SNAP" -w table \
+  && "$R/bin/etcdutl" snapshot restore "$SNAP" \
+       --data-dir "$NEW" \
        --name "${NAME:?}" \
        --initial-cluster "$NAME=${PEER:?}" \
-       --initial-cluster-token "narwhal-restore-$TS" \
+       --initial-cluster-token "narwhal-restore-$(now)" \
        --initial-advertise-peer-urls "$PEER" \
        --bump-revision 1000000000 \
-       --mark-compacted
+       --mark-compacted \
+  && echo "$NEW" > "$RUN/restored" \
+  && "$R/bin/etcdutl" snapshot status "$NEW/member/snap/db" -w table
 ```
 
-`--bump-revision`과 `--mark-compacted`가 필요한 이유: Kubernetes의 informer는 revision(`resourceVersion`)으로 로컬
-캐시를 갱신한다. 그대로 복원하면 revision이 뒤로 가서 controller가 옛 캐시를 믿거나 변경을 놓친다. revision을
-올리고 compaction으로 표시하면 모든 watch가 끊기고 다시 목록을 읽는다. 값은 etcd 문서의 예(초당 1500 미만 쓰기면
-1주일 분)다. 복원 멤버는 master-1 하나뿐이며, 나머지는 kubeadm join으로 붙인다. 데이터가 있으면 manifest의
-`--initial-cluster*` 인자는 무시된다.
+표 두 개를 비교한다. `TOTAL KEYS`가 같고, 두 번째 `REVISION`이 첫 번째보다 1000000000 커야 한다. 아니면 멈춘다.
+
+`--bump-revision`과 `--mark-compacted`: Kubernetes informer는 revision(`resourceVersion`)으로 캐시를 갱신한다. revision이
+뒤로 가면 controller가 옛 캐시를 믿는다. 올리고 compaction으로 표시하면 모든 watch가 끊기고 다시 목록을 읽는다.
+
+**2) 교체한다.** 옛 데이터는 옮길 뿐 지우지 않는다.
 
 ```bash
-# [시작] master-1
-id -u etcd >/dev/null && chown -R etcd:etcd /var/lib/etcd
-mv "$R/manifests-off/"*.yaml /etc/kubernetes/manifests/
-systemctl restart kubelet
+# [교체] master-1에서
+NEW=$(cat "${RUN:?}/restored")
+OLD=/var/lib/etcd.old-$(now)
+etcd_stopped && [ -d "${NEW:?}/member/wal" ] \
+  && { [ ! -e /var/lib/etcd ] || { [ ! -e "$OLD" ] && mv /var/lib/etcd "$OLD" && echo "$OLD" > "$RUN/old-data"; }; } \
+  && mv "$NEW" /var/lib/etcd \
+  && echo ok > "$RUN/swapped" \
+  && { ! id -u etcd >/dev/null 2>&1 || chown -R etcd:etcd /var/lib/etcd; }
+```
+
+**3) etcd만 시작한다.** 데이터 없이 시작하면 빈 클러스터가 `healthy`로 뜨므로, 교체 기록이 없으면 시작하지 않는다.
+
+```bash
+# [etcd 시작] master-1에서
+[ "$(cat "${RUN:?}/swapped")" = ok ] && [ -d /var/lib/etcd/member/wal ] \
+  && install -m 600 "$RUN/kubernetes/manifests/etcd.yaml" /etc/kubernetes/manifests/etcd.yaml
 ```
 
 ```bash
-# [검증] master-1. 1~2분 걸린다
+# [etcd 확인] 1~2분 안에: narwhal-master-1 한 줄, healthy, REVISION은 1000000000 이상
+ectl member list -w table
 ectl endpoint health
-ectl member list -w table            # narwhal-master-1 하나
-k get --raw='/readyz'
-k get secrets -A >/dev/null && echo secrets-readable   # 실패하면 암호화 키가 다르다
-k get nodes
-ip addr show | grep 192.168.56.100   # VIP
+ectl endpoint status -w table
 ```
 
-snapshot에 남아 있는 다른 control plane의 Node를 지운다. 남기면 그 노드의 etcd Pod 기록 때문에 join의 상태 검사가
-방해받을 수 있다.
+**4) API 서버를 시작하고, Argo CD application controller와 CNPG operator를 바로 내린다.** controller manager는 아직
+없으므로 지운 Pod가 다시 생기지 않는다. 두 Pod는 워커에서 계속 떠 있었으므로 API가 돌아온 직후 잠깐은 동작할 수
+있다. 두 블록을 이어서 실행한다.
 
 ```bash
-# [정리] master-1. 검증이 성공한 뒤
+# [API 시작] master-1에서
+[ "$(ectl member list | grep -c .)" = 1 ] && ectl endpoint health \
+  && install -m 600 "${RUN:?}/kubernetes/manifests/kube-apiserver.yaml" "$RUN/kubernetes/manifests/kube-vip.yaml" /etc/kubernetes/manifests/
+```
+
+```bash
+# [controller 0] master-1에서. 원래 replica 수를 RUN에 적어 두고 0으로 만든 뒤 Pod를 지운다
+for i in $(seq 120); do k get --raw=/readyz >/dev/null 2>&1 && break; sleep 2; done
+[ -s "${RUN:?}/replicas-argo" ] || k get statefulset argocd-application-controller -n devtools -o jsonpath='{.spec.replicas}' > "$RUN/replicas-argo"
+[ -s "$RUN/replicas-cnpg" ] || k get deployment cnpg-cloudnative-pg -n platform-system -o jsonpath='{.spec.replicas}' > "$RUN/replicas-cnpg"
+k scale statefulset argocd-application-controller -n devtools --replicas=0
+k scale deployment cnpg-cloudnative-pg -n platform-system --replicas=0
+k delete pod -n devtools -l app.kubernetes.io/name=argocd-application-controller --timeout=120s
+k delete pod -n platform-system -l app.kubernetes.io/name=cloudnative-pg --timeout=120s
+```
+
+`scale`이 실패하면(webhook 오류 등) 멈춘다.
+
+**5) 실제 상태와 비교한다.** controller manager와 scheduler는 아직 시작하지 않는다.
+
+```bash
+# [비교] master-1에서. PV는 NFS 디렉터리와, CNPG는 status와 실제 primary를 비교한다
+k get secrets -A >/dev/null && echo secrets-readable
+k get nodes
+k get pv
+ls /srv/nfs/k8s
+k get cluster narwhal-db -n database -o jsonpath='{.status.currentPrimary} {.status.targetPrimary}{"\n"}'
+for p in narwhal-db-1 narwhal-db-2; do echo "$p in_recovery=$(k exec -n database "$p" -c postgres -- psql -Atc 'select pg_is_in_recovery()')"; done
+```
+
+- `secrets-readable`이 없으면 암호화 키가 다르다. [되돌리기].
+- `in_recovery=f`인 인스턴스가 정확히 하나이고 `currentPrimary`와 같아야 한다. 아니면 **여기서 멈춘다.** operator를
+  올리지 않는다(이 절이 다루지 않는다, [5절](#5-데이터베이스-cnpg-복구)).
+- snapshot 뒤에 만든 PV는 객체가 없고 NFS 디렉터리만 남는다. 뒤에 지운 PV는 객체가 되살아나지만 데이터가 없다.
+  디렉터리를 지우지 않는다.
+
+**6) Node 정리, 나머지 controller 시작.**
+
+```bash
+# [Node 정리] master-1에서. single이면 지울 것이 없다
 k delete node narwhal-master-2 narwhal-master-3 --ignore-not-found
 ```
 
-워커의 kubelet을 다시 시작한다(Kubernetes 문서 권장). 호스트에서 워커마다
-`vagrant ssh worker-1 -c "sudo systemctl restart kubelet"`. 그다음
-[나머지 control plane 다시 붙이기](#나머지-control-plane-다시-붙이기)를 실행한다.
+```bash
+# [controller 시작] master-1에서
+install -m 600 "${RUN:?}/kubernetes/manifests/kube-controller-manager.yaml" "$RUN/kubernetes/manifests/kube-scheduler.yaml" /etc/kubernetes/manifests/
+systemctl restart kubelet
+```
 
-**복원이 잘못되면:** 다시 [중지]하고, `/var/lib/etcd`를 `/var/lib/etcd.failed-<시각>`으로, `etcd.old-<시각>`을
-`/var/lib/etcd`로 옮기고, `manifests-off`의 파일을 돌려놓는다. 다른 control plane을 reset하기 전이면 그쪽 manifest도
-돌려놓으면 원래 상태다.
+호스트에서 워커마다 `vagrant ssh worker-1 -c "sudo systemctl restart kubelet"`(Kubernetes 문서 권장). 그다음 Git에 있는
+내용이 snapshot보다 새로우면 Argo CD가 다시 적용하고 prune 설정에 따라 지운다는 것을 확인하고, 둘을 올린다.
 
-### 시나리오 4: 단일 control plane
+```bash
+# [복귀] master-1에서. [비교]가 모두 맞을 때만
+k scale deployment cnpg-cloudnative-pg -n platform-system --replicas="$(cat "${RUN:?}/replicas-cnpg")"
+k scale statefulset argocd-application-controller -n devtools --replicas="$(cat "$RUN/replicas-argo")"
+k get pods -n kube-system -l component=etcd    # etcd-narwhal-master-1만 남을 때까지 기다린다
+```
 
-멤버가 하나라 쿼럼 복구나 멤버 교체가 없다. etcd가 뜨지 않으면 먼저 위의 "배제할 것"을 본다. 데이터가 손상됐고
-snapshot이 있으면 시나리오 3을 `narwhal-master-1`에서 실행한다(다른 control plane 단계와 [정리]는 건너뛴다).
-snapshot도 손상 전 데이터 파일도 없으면 [13절](#13-전체-클러스터-재구축)이다. 복구 동안 API는 내려가 있다.
+#### 되돌리기
+
+다른 control plane을 reset하기 **전에만** 한다. revision이 1000000000 내려가므로 새 값을 본 모든 kubelet과
+controller를 다시 시작해야 한다. 먼저 master-1에서 [중지].
+
+```bash
+# [되돌리기] master-1에서
+OLD=$(cat "${RUN:?}/old-data")
+etcd_stopped && [ -d "${OLD:?}/member/wal" ] \
+  && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \
+  && mv "$OLD" /var/lib/etcd \
+  && rm "$RUN/swapped" \
+  && install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/ \
+  && systemctl restart kubelet
+```
+
+`STOPPED`였던 다른 control plane마다 [설정] 후 `install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/`,
+워커마다 kubelet 재시작, [복귀]로 내렸던 것을 올리고, `kube-system` 밖에서 API를 watch하는 Pod(operator)를 다시 시작한다.
 
 ### 나머지 control plane 다시 붙이기
 
-**옛 etcd 데이터를 가진 채 켜거나 붙이지 않는다.** 한 번에 한 노드씩, master-1의 etcd가 healthy하고 그 노드의
-멤버가 목록에 없는 것을 확인한 뒤 한다.
+**한 번에 한 대.** 붙이기 전마다 master-1에서 [snapshot]·[받기]를 한다. 대상 노드는 [중지]된 상태다(새 셸이면 [설정],
+[도구]).
 
 ```bash
-# [정리] 다시 붙일 노드(master-2 또는 master-3)에서. 이름을 먼저 확인한다
-hostname
-ls -d /var/lib/etcd* 2>/dev/null
-```
-
-```bash
-# [reset] 같은 노드. 데이터는 먼저 옮긴다(kubeadm reset은 /var/lib/etcd 안을 지운다)
-[ "$(hostname)" != narwhal-master-1 ] \
-  && { [ ! -e /var/lib/etcd ] || mv /var/lib/etcd "/var/lib/etcd.old-$(date -u +%Y%m%dT%H%M%SZ)"; } \
+# [reset] 다시 붙일 노드에서. TARGET= 뒤에 그 노드 이름을 직접 적는다
+TARGET=
+[ -n "$TARGET" ] && [ "$TARGET" = "$(hostname)" ] && [ "$TARGET" != narwhal-master-1 ] && etcd_stopped \
+  && members=$(ectl --endpoints=https://192.168.56.10:2379 member list) && [ -n "$members" ] \
+  && ! grep -q -e "$TARGET" -e "//${IP:?}:2380" <<< "$members" \
+  && { [ ! -e /var/lib/etcd ] || mv /var/lib/etcd "/var/lib/etcd.old-$(now)"; } \
   && kubeadm reset -f
 ```
 
-master-1에서 join 파일을 다시 만든다(토큰 24시간, certificate key 2시간). 암호화 설정 사본이 현재 것과 같은지 먼저
-본다: `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`(출력이 없어야 한다).
+아무 출력도 없으면 조건 하나가 거짓이다. 어느 것인지 확인하기 전에는 `kubeadm reset`을 직접 실행하지 않는다.
+
+join 파일은 [`operations.md` 6절](./operations.md#6-worker-노드-추가)의 **"join 파일 다시 만들기"** 블록으로 master-1에서
+만든다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
+출력하지 않는지 본다. join 파일 블록이 오류 없이 끝난 **뒤에** 따로 실행한다.
 
 ```bash
-vagrant ssh master-1
-sudo bash <<'EOF'
-set -euo pipefail
-KC=/home/vagrant/.kube/config-local
-F=/home/vagrant/join-control-plane.sh
-CFG=$(mktemp)
-trap 'rm -f "$CFG"' EXIT
-{
-  printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\nlocalAPIEndpoint:\n  advertiseAddress: 192.168.56.10\n---\n'
-  kubectl --kubeconfig "$KC" -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
-} > "$CFG"
-install -o vagrant -g vagrant -m 700 /dev/null "$F"
-KEY=$(kubeadm init phase upload-certs --upload-certs --config="$CFG" --kubeconfig "$KC" | tail -1)
-JOIN=$(kubeadm token create --print-join-command --kubeconfig "$KC")
-echo "$JOIN --control-plane --certificate-key $KEY --ignore-preflight-errors=all" > "$F"
-EOF
-exit
+# [join] 호스트에서
 vagrant provision master-2
 ```
 
-두 번째 노드는 `vagrant provision master-3`. 붙인 뒤마다 `ectl member list -w table`과
-`ectl endpoint health --cluster`를 확인한다. etcd hardening(`--component etcd`)을 적용했던 클러스터는 새로 붙은
-노드에 [다시 적용](../common/compliance-hardening.md)한다.
+```bash
+# [join 확인] master-1에서. 새 멤버가 started, learner 아님, 모두 healthy
+ectl member list -w table
+ectl endpoint health --cluster
+```
 
-### snapshot보다 새로운 것
-
-복원 직후부터 controller가 옛 객체를 기준으로 실제 상태를 맞춘다. 아래를 확인한다.
-
-| 대상 | 생길 수 있는 일 | 확인 |
-|---|---|---|
-| PV/PVC | snapshot 뒤에 만든 것은 객체가 없고 NFS 디렉터리만 남는다. 뒤에 지운 것은 객체가 되살아나지만 데이터가 없다 | `k get pv`와 master-1 `ls /srv/nfs/k8s` 비교. 디렉터리를 지우지 않는다 |
-| Argo CD | Git은 snapshot보다 새로우므로 다시 적용하고, prune 설정에 따라 지운다 | `k get applications -n devtools` |
-| CNPG | `Cluster` status의 primary가 실제와 다를 수 있다 | `k get cluster,pods,pvc -n database`, [5절](#5-데이터베이스-cnpg-복구) |
-| Pod·인증서·Secret | 뒤에 만든 Pod는 kubelet이 제거한다. 뒤에 바꾼 Secret(비밀번호, 토큰)은 옛 값이 된다 | 앱 로그, SSO 로그인 |
+join이 실패하면 **reset하지 않는다.** [`operations.md` 6절](./operations.md#6-worker-노드-추가)의 실패한 join 절차(멤버
+제거가 먼저다)를 따른다. 승격 뒤에 실패해 2대 중 1대가 죽었으면 쿼럼 손실이므로 master-1에서 시나리오 2를 한다.
+둘째 노드는 `master-3`. etcd hardening(`--component etcd`)을 적용했던 클러스터는 새 노드에
+[다시 적용](../common/compliance-hardening.md)한다.
 
 ### 검증
 
 ```bash
-# master-1(설정 블록을 실행한 셸)
+# master-1
 ectl member list -w table            # control plane 수만큼, 모두 started, learner 없음
 ectl endpoint health --cluster
 ectl endpoint status --cluster -w table
@@ -706,8 +800,8 @@ k get nodes
 k get pods -n kube-system
 ```
 
-끝난 뒤 새 snapshot을 만든다. `/var/lib/etcd.old-*`, `/root/etcd-recovery/`(키와 Secret 포함)는 복구를 확인한 다음
-날짜를 정해 지운다.
+끝난 뒤 [snapshot]·[받기]를 한다. `/var/lib/etcd.old-*`와 `/root/etcd-recovery/`(키와 Secret 포함)는 복구를 확인한 다음
+날짜를 정해 지운다. `current`는 다른 이름으로 옮긴다.
 
 근거: [etcd v3.7 Disaster recovery](https://etcd.io/docs/v3.7/op-guide/recovery/),
 [Kubernetes: Operating etcd clusters](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/).
@@ -2547,8 +2641,8 @@ kubectl -n storage get podvolumebackups.velero.io -l "velero.io/backup-name=${LA
 kubectl exec -n storage deployment/velero -- velero backup get
 ```
 
-etcd snapshot은 [4절 공통 준비](#공통-준비-control-plane-노드에서)의 [설정]·[안전 snapshot] 블록으로 만들고, **호스트로 복사해
-해시를 확인한 뒤에만** 다음 단계로 간다. 새로 만든 클러스터는 PKI와 암호화 키가 달라, 이 snapshot을 그대로 복원할 수
+etcd snapshot은 [4절 공통 준비](#공통-준비-control-plane-노드에서)의 [설정]·[도구] 뒤 [snapshot] 블록으로 만들고, **[내보내기]·[받기]로
+호스트에 복사한 뒤에만** 다음 단계로 간다. 새로 만든 클러스터는 PKI와 암호화 키가 달라, 이 snapshot을 그대로 복원할 수
 없다(4절 시나리오 3의 전제).
 
 #### Step 2: 클러스터 삭제 및 재생성
@@ -2665,7 +2759,7 @@ vagrant ssh master-1 -c "dig @127.0.0.1 keycloak.local.narwhal.internal +short"
 ### etcd 빠른 진단
 
 ```bash
-# etcd 멤버 목록과 health (API 서버가 응답할 때). 응답하지 않으면 4절의 ectl(crictl)을 쓴다
+# etcd 멤버 목록과 health (API 서버가 응답할 때). 응답하지 않으면 4절의 ectl을 쓴다
 for cmd in "member list -w table" "endpoint health --cluster"; do
   vagrant ssh master-1 -c "kubectl exec -n kube-system etcd-narwhal-master-1 -- etcdctl $cmd \
     --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt \

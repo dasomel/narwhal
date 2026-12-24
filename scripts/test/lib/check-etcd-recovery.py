@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
-"""R514 (#1175): the etcd recovery of disaster-recovery.md uses the names, paths, image and commands of this repo.
+"""R514 (#1175): the etcd recovery of disaster-recovery.md uses this repo's names and its blocks refuse what destroys data.
 
-Section 4 is read against the Vagrantfile, 02-init-cluster.sh and the kubeadm image list; its bash blocks pass
-`bash -n`; the manifest edits run on a kubeadm-shaped fixture; the restore and reset blocks run against stubs.
-It does not run etcd or a cluster.
+Section 4 is read against the Vagrantfile, 02-init-cluster.sh and the kubeadm image list, and its bash blocks pass
+`bash -n`. The blocks then run on a fake control plane: a temporary tree, and a PATH that holds only stubs and a few
+coreutils, so a missing runtime tool is really missing. It does not run etcd or a cluster.
 """
-import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from hang_timeout import HANG_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[3]
 DOC = "docs/vagrant/disaster-recovery.md"
+OPS = "docs/vagrant/operations.md"
 RESTORE_FLAGS = {"--data-dir", "--name", "--initial-cluster", "--initial-cluster-token",
-                 "--initial-advertise-peer-urls", "--bump-revision", "--mark-compacted", "--skip-hash-check"}
+                 "--initial-advertise-peer-urls", "--bump-revision", "--mark-compacted"}
+# Sentences a reader acts on and no block can enforce.
+RULES = ("`vagrant halt`한다", "**한 대만** 켜고", "하나라도 없으면 다음으로\n가지 않는다",
+         "API 서버가 하나라도 돌면 restore하지 않는다", "어떤 클러스터에서도 실행한 적이 없다")
+TOOLS = ("bash", "sed", "awk", "grep", "cp", "mv", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
+         "gzip", "tr")
+# Not a real registry reference, and no source line may start with the image key: the airgap image list generator
+# collects such lines from scripts/ (R475).
+IMAGE = "fixture.invalid/etcd:0"
 MANIFEST = """apiVersion: v1
 kind: Pod
 spec:
@@ -28,8 +38,57 @@ spec:
     - --initial-advertise-peer-urls=https://192.168.56.10:2380
     - --initial-cluster=narwhal-master-1=https://192.168.56.10:2380
     - --name=narwhal-master-1
-    image: registry.k8s.io/etcd:0.0.0-0
-"""
+    @IMAGE@
+""".replace("@IMAGE@", "image: " + IMAGE)
+MANIFESTS = ("etcd", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-vip")
+MEMBERS = "aa, started, narwhal-master-1, https://192.168.56.10:2380, https://192.168.56.10:2379, false"
+FILTER = 'labels."io.kubernetes.container.name"==%s,labels."io.kubernetes.pod.namespace"==kube-system'
+# Every stub appends "<tool> <args>" to $T/calls. Files in $T steer them.
+STUBS = {
+    "ctr": '''[ ! -e "$T/ctr-fail" ] || exit 1
+[ ! -e "$T/ctr-garbage" ] || { echo oops; exit 0; }
+case "$*" in
+  *"tasks ls") printf 'TASK PID STATUS\\n'; cat "$T/tasks" 2>/dev/null ;;
+  *"containers ls -q "*)
+    for n in etcd kube-apiserver; do
+      [ "${!#}" != "$(printf "$FILTER" "$n")" ] || cat "$T/ids-$n" 2>/dev/null
+    done ;;
+esac
+true''',
+    "hostname": 'cat "$T/host"',
+    "kubectl": '''case "$*" in
+  *"get statefulset argocd-application-controller"*) printf 1 ;;
+  *"get deployment cnpg-cloudnative-pg"*) printf 2 ;;
+esac''',
+    "kubeadm": "true", "systemctl": "true", "sleep": "true", "chown": "true", "kill": "true",
+    "id": "exit 0", "seq": "echo 1 2 3",
+    "du": 'printf "100\\t%s\\n" "${!#}"',
+    "df": 'printf "h\\nfs 0 0 %s\\n" "$(cat "$T/free" 2>/dev/null || echo 100000)"',
+    "scp": 'cp "$T/remote" "${!#}"',
+    "shasum": "cat",
+    "vagrant": '''case "$*" in
+  ssh-config*) echo cfg ;;
+  *"sha256sum <"*) cat "$T/remote-hash" 2>/dev/null || cat "$T/remote" ;;
+  *"-c rm "*etcd-transfer) rm "$T/remote" ;;
+esac''',
+}
+TOOL_STUBS = {
+    "etcdctl": '''case "$*" in
+  *"snapshot save"*) echo snap > "${!#}" ;;
+  *"member list"*) [ ! -e "$T/members-fail" ] || exit 1; cat "$T/members" ;;
+  *unix://*"endpoint health"*)  # the replay kills etcd right after: wait until the stub logged its start
+    end=$((SECONDS + 20)); until grep -q '^etcd --name' "$T/calls" || [ "$SECONDS" -ge "$end" ]; do :; done ;;
+  *"endpoint health"*) [ ! -e "$T/unhealthy" ] ;;
+esac''',
+    "etcdutl": '''case "$*" in
+  "snapshot restore"*)
+    d=$(echo "$*" | sed -n 's/.*--data-dir \\([^ ]*\\).*/\\1/p')
+    mkdir -p "$d/member/snap"
+    [ ! -e "$T/restore-fail" ] || exit 1
+    mkdir -p "$d/member/wal"; echo restored > "$d/member/snap/db" ;;
+esac''',
+    "etcd": "true",
+}
 
 
 def facts():
@@ -55,9 +114,9 @@ def facts():
     }
 
 
-def section(doc, start, end):
-    a = doc.index(start)
-    return doc[a:doc.index(end, a)]
+def section4(doc):
+    a = doc.index("## 4. etcd 클러스터 복구\n\n>")
+    return doc[a:doc.index("\n## 5. ", a)]
 
 
 def slug(heading):
@@ -68,195 +127,539 @@ def blocks(sec):
     return re.findall(r"^```bash\n(.*?)^```$", sec, re.M | re.S)
 
 
-def tagged(sec, tag):
-    found = [b for b in blocks(sec) if b.startswith(f"# [{tag}]")]
-    return found[0] if len(found) == 1 else None
-
-
-def run(script, env):
-    return subprocess.run(["bash", "-c", script], env={**os.environ, **env}, capture_output=True, text=True,
-                          timeout=HANG_TIMEOUT)
+def tagged(sec):
+    """{tag: block} for the blocks whose first line is '# [tag] ...'."""
+    found = {}
+    for block in blocks(sec):
+        tag = re.match(r"# \[([^\]]+)\]", block)
+        if tag:
+            found[tag.group(1)] = block
+    return found
 
 
 def static(doc, fact):
     errors = []
     nodes, image = fact["nodes"], fact["image"]
-    sec = section(doc, "## 4. etcd 클러스터 복구\n", "\n## 5. ")
+    sec = section4(doc)
     version = image.rsplit(":", 1)[1].split("-")[0]
     required = [image, f"etcd v{version}", fact["vip"], "/etc/kubernetes/manifests/etcd.yaml", "/var/lib/etcd",
                 "/etc/kubernetes/pki/etcd/ca.crt", "/etc/kubernetes/pki/etcd/server.crt",
                 "/etc/kubernetes/pki/etcd/server.key", "/etc/kubernetes/enc/encryption-config.yaml",
-                "어떤 클러스터에서도 실행한 적이 없다"]
+                *RULES]
+    joins = re.findall(r"\]\((\./operations\.md[^)]*)\)", sec)
+    if not joins or any(link != "./operations.md#6-worker-노드-추가" for link in joins):
+        errors.append(f"section 4 does not link the join file block in operations.md section 6: {joins}")
     for name, ip in nodes.items():
         required += [f"`{name}`", f"`etcd-{name}`", f"`{ip}`"]
     errors += [f"section 4 lacks {text!r}" for text in required if text not in sec]
     errors += [f"section 4 names another etcd image: {found}"
                for found in re.findall(r"registry\.k8s\.io/etcd:[\w.\-]+", sec) if found != image]
     for bad in (r"etcd-master-", r"kube-vip-master-", r"--name[= ]master-\d", r"(?<![\w-])master-\d=https",
-                r"etcdctl[^\n]*snapshot (restore|status)", r"member add master-"):
+                r"etcdctl[^\n]*snapshot (restore|status)", r"member add master-", r"crictl "):
         errors += [f"wrong name or command in the runbook: {m.group(0)!r}" for m in re.finditer(bad, doc)]
-    for name in re.findall(r"narwhal-master-\d+", doc):
-        if name not in nodes:
-            errors.append(f"unknown control plane name {name}")
+    errors += [f"section 4 has {bad!r}" for bad in ("rm -rf", "rm -r ", "upload-certs", "delete node --all")
+               if bad in sec]
+    errors += [f"unknown control plane name {n}" for n in re.findall(r"narwhal-master-\d+", doc) if n not in nodes]
     for name, peer in re.findall(r"member add (\S+).*--peer-urls=(\S+)", sec):
         if f"https://{nodes.get(name)}:2380" != peer:
             errors.append(f"member add {name} has the peer URL {peer}")
-    restore = tagged(sec, "복원") or ""
+    restore = tagged(sec).get("복원", "")
     flags = set(re.findall(r"(--[a-z][a-z\-]+)", restore.split("snapshot restore", 1)[-1]))
-    errors += [f"etcdutl {version} has no restore flag {f}" for f in sorted(flags - RESTORE_FLAGS)]
-    errors += [f"the restore lacks {f}" for f in ("--bump-revision", "--mark-compacted", "--name",
-                                                  "--initial-cluster", "--initial-advertise-peer-urls")
-               if f not in flags]
+    if flags != RESTORE_FLAGS:
+        errors.append(f"the restore flags differ from etcdutl {version}: {sorted(flags ^ RESTORE_FLAGS)}")
     for number, block in enumerate(blocks(sec), 1):
         result = subprocess.run(["bash", "-n"], input=block, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         if result.returncode:
             errors.append(f"bash -n fails on block {number} of section 4: {result.stderr.strip()}")
     anchors = {slug(h) for h in re.findall(r"^#{2,4} (.+)$", doc, re.M)}
     errors += [f"broken anchor #{a}" for a in re.findall(r"\]\(#([^)]+)\)", doc) if a not in anchors]
-    errors += [f"broken link {link}" for link in re.findall(r"\]\((\.\./[^)#]+)", sec)
+    errors += [f"broken link {link}" for link in re.findall(r"\]\((\.\.?/[^)#]+)", sec)
                if not (ROOT / DOC).parent.joinpath(link).is_file()]
+    if "## 6. Worker 노드 추가" not in (ROOT / OPS).read_text():
+        errors.append(f"{OPS} has no section 6 for the join link")
     return errors
 
 
-def stub(path, body):
-    path.write_text("#!/bin/bash\n" + body + "\n")
-    path.chmod(0o755)
+class Node:
+    """A fake control plane in a temporary directory."""
 
-
-def behaviour(doc):
-    """Run the manifest edits and the two destructive blocks of section 4 in a temporary directory."""
-    errors = []
-    sec = section(doc, "## 4. etcd 클러스터 복구\n", "\n## 5. ")
-    tags = ("설정", "manifest", "시작] master-1에서. diff", "추가] 플래그", "제거] 반드시", "복원", "reset")
-    code = {tag: next((b for b in blocks(sec) if b.startswith(f"# [{tag}")), None) for tag in tags}
-    missing = [tag for tag, block in code.items() if block is None]
-    if missing:
-        return [f"section 4 lacks the blocks {missing}"]
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        work, manifests, data = tmp / "work", tmp / "manifests", tmp / "data"
-        for directory in (work / "manifests-off", manifests, tmp / "bin"):
+    def __init__(self, tmp, code):
+        self.t, self.code = Path(tmp), code
+        self.live = self.t / "var/lib/etcd"
+        self.manifests = self.t / "etc/kubernetes/manifests"
+        self.r = self.t / "root/etcd-recovery"
+        self.run = self.r / "run-case"
+        for directory in (self.live / "member/wal", self.live / "member/snap", self.manifests, self.run,
+                          self.r / "bin", self.t / "path", self.t / "home/vagrant"):
             directory.mkdir(parents=True)
+        (self.live / "member/snap/db").write_text("live\n")
+        for name in MANIFESTS:
+            (self.manifests / f"{name}.yaml").write_text(MANIFEST if name == "etcd" else f"{name}\n")
+        (self.r / "current").write_text(f"{self.run}\n")
+        self.put("host", "narwhal-master-1")
+        self.put("members", MEMBERS)
+        for tool in TOOLS:
+            (self.t / "path" / tool).symlink_to(shutil.which(tool))
+        for name, body in STUBS.items():
+            self.stub(self.t / "path" / name, name, body)
+        for name, body in TOOL_STUBS.items():
+            self.stub(self.r / "bin" / name, name, body)
 
-        def local(block):
-            return (block.replace("/etc/kubernetes/manifests", str(manifests)).replace("/var/lib/etcd", str(data))
-                    .replace("/root/etcd-recovery", str(work)))
+    def stub(self, path, name, body):
+        path.write_text(f'#!{shutil.which("bash")}\necho "{name} $*" >> "$T/calls"\n{body}\n')
+        path.chmod(0o755)
 
-        env = {"R": str(work), "TS": "T1", "STUB": str(tmp), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
-        live, off = manifests / "etcd.yaml", work / "manifests-off/etcd.yaml"
+    def put(self, name, text):
+        (self.t / name).write_text(text + "\n")
 
-        live.write_text(MANIFEST)
-        out = run(local(code["설정"]), env).stdout
-        want = "NAME=narwhal-master-1 PEER=https://192.168.56.10:2380 IP=192.168.56.10 IMG=registry.k8s.io/etcd:0.0.0-0"
-        if want not in out:
-            errors.append(f"the setup block does not read the manifest: {out.strip()!r}")
+    def etcd_runs(self, name="etcd"):
+        self.put(f"ids-{name}", f"c-{name}")
+        self.put("tasks", f"c-{name} 1 RUNNING")
 
-        live.unlink()
-        off.write_text(MANIFEST)
-        cluster = "narwhal-master-2=https://192.168.56.11:2380,narwhal-master-1=https://192.168.56.10:2380"
-        run(local(code["manifest"]).replace("IC=''", f"IC='{cluster}'"), env)
-        rejoin = work / "etcd-rejoin.yaml"
-        want = MANIFEST.replace("--initial-cluster=narwhal-master-1=https://192.168.56.10:2380",
-                                f"--initial-cluster={cluster}\n    - --initial-cluster-state=existing")
-        if not rejoin.is_file() or rejoin.read_text() != want:
-            errors.append("the rejoin edit does not set initial-cluster and initial-cluster-state=existing only")
-        data.mkdir()
-        run(local(code["시작] master-1에서. diff"]), env)
-        if live.exists():
-            errors.append("the rejoin starts etcd although the old data directory is still there")
-        data.rmdir()
-        run(local(code["시작] master-1에서. diff"]), env)
-        if not live.is_file() or off.exists():
-            errors.append("the rejoin does not install the manifest and clear manifests-off")
+    def local(self, text):
+        for prefix in ("/etc/kubernetes", "/var/lib", "/var/log", "/root/etcd-recovery", "/home/vagrant"):
+            text = text.replace(prefix, f"{self.t}{prefix}")
+        return text
 
-        live.write_text(MANIFEST)
-        run(local(code["추가] 플래그"]), env)
-        forced = MANIFEST.replace("    - etcd\n", "    - etcd\n    - --force-new-cluster\n")
-        if live.read_text() != forced:
-            errors.append("the force-new-cluster block does not add exactly the flag")
-        run(local(code["제거] 반드시"]), env)
-        if live.read_text() != MANIFEST:
-            errors.append("the removal block does not remove the --force-new-cluster flag")
+    def sh(self, *tags, values=None, setup=True):
+        """Run the tagged blocks in one shell, after the setup block; values fill the empty assignments."""
+        script = []
+        for tag in (("설정",) if setup else ()) + tags:
+            block = self.code[tag]
+            for name, value in (values or {}).items():
+                block = re.sub(rf"(?m)^{name}=[^\n]*$", lambda _: f"{name}='{value}'", block)
+            script.append(self.local(block))
+        env = {"PATH": str(self.t / "path"), "T": str(self.t), "FILTER": FILTER, "HOME": str(self.t / "home")}
+        return subprocess.run([str(self.t / "path/bash"), "-c", "\n".join(script)], env=env, cwd=self.t,
+                              capture_output=True, text=True, timeout=HANG_TIMEOUT).stdout
 
-        stub(tmp / "bin/crictl", 'cat "$STUB/running" 2>/dev/null; true')
-        stub(work / "etcdutl", 'echo "$*" >> "$STUB/utl"')
-        restore_env = {**env, "SNAP": "s.db", "NAME": "narwhal-master-1", "PEER": "https://192.168.56.10:2380"}
-        data.mkdir()
-        (tmp / "running").write_text("abc\n")
-        run(local(code["복원"]), restore_env)
-        if (tmp / "utl").exists() or not data.is_dir():
-            errors.append("the restore acts while the etcd container runs")
-        (tmp / "running").unlink()
-        run(local(code["복원"]), restore_env)
-        calls = (tmp / "utl").read_text() if (tmp / "utl").exists() else ""
-        want = (f"snapshot restore s.db --data-dir {data} --name narwhal-master-1 --initial-cluster "
-                "narwhal-master-1=https://192.168.56.10:2380 --initial-cluster-token narwhal-restore-T1 "
-                "--initial-advertise-peer-urls https://192.168.56.10:2380 --bump-revision 1000000000 --mark-compacted")
-        if want not in calls or data.exists() or not Path(f"{data}.old-T1").is_dir():
-            errors.append("the restore does not move the old data aside and restore as this member")
+    def calls(self, word=""):
+        log = self.t / "calls"
+        return [c for c in log.read_text().splitlines() if word in c] if log.exists() else []
 
-        stub(tmp / "bin/kubeadm", 'echo "$*" >> "$STUB/kubeadm"')
-        for host, reset in (("narwhal-master-1", False), ("narwhal-master-2", True)):
-            stub(tmp / "bin/hostname", f"echo {host}")
-            data.mkdir(exist_ok=True)
-            run(local(code["reset"]), env)
-            if (tmp / "kubeadm").exists() != reset or data.exists() == reset:
-                errors.append(f"the reset block on {host}: expected reset={reset} with the data moved first")
-    return errors
+    def installed(self):
+        return sorted(p.stem for p in self.manifests.glob("*.yaml"))
+
+    def old_dirs(self):
+        return [p for p in self.live.parent.glob("etcd.old-*") if (p / "member/snap/db").read_text() == "live\n"]
+
+    def stop_all(self):
+        """The state after [중지]: pristine copy made, manifests away, nothing running."""
+        self.sh()
+        for path in self.manifests.glob("*.yaml"):
+            path.unlink()
+
+    def untouched(self):
+        return (self.live / "member/snap/db").is_file() and (self.live / "member/snap/db").read_text() == "live\n"
 
 
-def evaluate(doc, fact):
+def case_stopped(n):
+    probe = "etcd_stopped && echo yes || echo no"
+    n.code["probe"] = probe
+
+    def answer():
+        return n.sh("probe").split()[-1]
+
+    assert answer() == "yes", "nothing runs"
+    n.etcd_runs()
+    assert answer() == "no", "a running etcd counts as stopped"
+    n.put("tasks", "c-etcd 1 STOPPED")
+    assert answer() == "yes", "a stopped task counts as running"
+    n.put("tasks", "c-etcd 1 PAUSED")
+    assert answer() == "no", "a paused etcd counts as stopped"
+    n.put("ctr-garbage", "")
+    assert answer() == "no", "an unreadable task list counts as stopped"
+    (n.t / "ctr-garbage").unlink()
+    n.put("tasks", "")
+    n.put("ctr-fail", "")
+    assert answer() == "no", "a failing ctr counts as stopped"
+    (n.t / "ctr-fail").unlink()
+    (n.t / "path/ctr").unlink()
+    assert answer() == "no", "a missing ctr counts as stopped"
+
+
+def case_setup(n):
+    out = n.sh()
+    want = "NAME=narwhal-master-1 PEER=https://192.168.56.10:2380 IP=192.168.56.10 IMG=" + IMAGE
+    assert want in out, out
+    (n.manifests / "etcd.yaml").unlink()
+    assert want in n.sh(), "a second shell lost the values"
+    assert (n.run / "kubernetes/manifests/etcd.yaml").is_file(), "the first copy of /etc/kubernetes is gone"
+
+
+def case_stop(n):
+    n.etcd_runs()
+    out = n.sh("중지")
+    assert "STOP:" in out and "STOPPED " not in out, out
+    (n.t / "tasks").unlink()
+    for name in MANIFESTS:
+        (n.manifests / f"{name}.yaml").write_text(name)
+    out = n.sh("중지")
+    assert "STOPPED narwhal-master-1" in out and not n.installed(), out
+    for name in MANIFESTS:
+        assert list(n.run.glob(f"off-*/{name}.yaml")), f"{name}.yaml was not kept"
+    assert n.untouched()
+    n.etcd_runs("kube-apiserver")
+    assert "STOPPED " not in n.sh("중지"), "a running API server is reported stopped"
+
+
+def case_snapshot(n):
+    n.put("free", "1")
+    n.sh("snapshot")
+    assert not n.calls("snapshot save"), "snapshot without free space"
+    n.put("free", "100000")
+    n.sh("snapshot")
+    saved = n.calls("snapshot save")
+    assert saved and re.search(r"--command-timeout=60s snapshot save \S+/snapshot-narwhal-master-1-\d{8}T\d{6}Z\.db$",
+                               saved[0]), saved
+
+
+def case_cold_copy(n):
+    n.stop_all()
+    n.etcd_runs()
+    n.sh("cold copy")
+    assert not list(n.run.glob("cold-*")), "cold copy of a running etcd"
+    (n.t / "tasks").unlink()
+    n.put("free", "1")
+    n.sh("cold copy")
+    assert not list(n.run.glob("cold-*")), "cold copy without free space"
+    n.put("free", "100000")
+    n.sh("cold copy")
+    assert list(n.run.glob("cold-*/member/wal")) and list(n.run.glob("cold-*.tar.gz")) and n.untouched()
+
+
+def case_replay(n):
+    n.stop_all()
+    n.sh("cold copy")
+    n.etcd_runs()
+    n.sh("replay")
+    assert not n.calls("etcd --name"), "replay beside a running etcd"
+    (n.t / "tasks").unlink()
+    n.sh("replay")
+    etcd = n.calls("etcd --name")
+    assert etcd and "--force-new-cluster" in etcd[0], etcd
+    assert re.search(r"--data-dir \S+/run-case/work-", etcd[0]), "replay does not use a copy of the cold copy"
+    assert "http" not in etcd[0] and "unix://" in etcd[0], "replay opens a network port"
+    assert (n.run / "snapshot").is_file() and n.untouched()
+
+
+def restore_ready(n):
+    n.stop_all()
+    (n.run / "snap.db").write_text("snap\n")
+    (n.run / "snapshot").write_text(f"{n.run}/snap.db\n")
+
+
+def case_restore_refused(n):
+    restore_ready(n)
+    n.etcd_runs()
+    n.sh("복원")
+    n.etcd_runs("kube-apiserver")
+    n.sh("복원")
+    (n.t / "tasks").unlink()
+    n.put("host", "narwhal-master-2")
+    n.sh("복원")
+    n.put("host", "narwhal-master-1")
+    n.put("free", "1")
+    n.sh("복원")
+    n.put("free", "100000")
+    (n.t / "path/ctr").rename(n.t / "ctr.away")
+    n.sh("복원")
+    (n.t / "ctr.away").rename(n.t / "path/ctr")
+    (n.run / "snapshot").write_text("\n")
+    n.sh("복원")
+    assert not n.calls("snapshot restore"), n.calls("snapshot restore")
+    assert n.untouched()
+
+
+def case_restore_failed(n):
+    restore_ready(n)
+    n.put("restore-fail", "")
+    (n.run / "restored").write_text("stale\n")
+    (n.run / "swapped").write_text("ok\n")
+    n.sh("복원")
+    assert n.calls("snapshot restore") and not (n.run / "restored").exists(), "a failed restore is recorded as done"
+    n.sh("교체")
+    n.sh("etcd 시작")
+    assert not n.installed(), "etcd is started after a failed restore"
+    assert n.untouched() and not n.old_dirs(), "a failed restore moved the live data"
+
+
+def case_restore(n):
+    restore_ready(n)
+    n.sh("복원")
+    call = n.calls("snapshot restore")[0]
+    for part in (r"--data-dir \S+/var/lib/etcd-new-", r"--name narwhal-master-1 ",
+                 r"--initial-cluster narwhal-master-1=https://192\.168\.56\.10:2380 ",
+                 r"--initial-cluster-token narwhal-restore-\d",
+                 r"--initial-advertise-peer-urls https://192\.168\.56\.10:2380 ",
+                 r"--bump-revision 1000000000 --mark-compacted"):
+        assert re.search(part, call), f"restore lacks {part}: {call}"
+    assert n.untouched(), "the restore wrote into the live data directory"
+    n.sh("etcd 시작")
+    assert not n.installed(), "etcd starts before the swap"
+    n.etcd_runs()
+    n.sh("교체")
+    assert n.untouched(), "swap under a running etcd"
+    (n.t / "tasks").unlink()
+    n.sh("교체")
+    assert n.old_dirs() and (n.live / "member/snap/db").read_text() == "restored\n", "swap lost a directory"
+    n.sh("etcd 시작")
+    assert n.installed() == ["etcd"], n.installed()
+
+    n.put("members", MEMBERS + "\n" + MEMBERS.replace("aa", "bb"))
+    n.sh("API 시작")
+    assert n.installed() == ["etcd"], "the API server starts beside a second member"
+    n.put("members", MEMBERS)
+    n.put("unhealthy", "")
+    n.sh("API 시작")
+    assert n.installed() == ["etcd"], "the API server starts on an unhealthy etcd"
+    (n.t / "unhealthy").unlink()
+    n.sh("API 시작")
+    assert n.installed() == ["etcd", "kube-apiserver", "kube-vip"], n.installed()
+
+    n.sh("controller 0")
+    for want in ("scale statefulset argocd-application-controller -n devtools --replicas=0",
+                 "scale deployment cnpg-cloudnative-pg -n platform-system --replicas=0",
+                 "delete pod -n devtools -l app.kubernetes.io/name=argocd-application-controller",
+                 "delete pod -n platform-system -l app.kubernetes.io/name=cloudnative-pg"):
+        assert n.calls(want), f"controller 0 lacks {want}"
+    assert (n.run / "replicas-cnpg").read_text() == "2"
+    n.sh("Node 정리")
+    deleted = n.calls("delete node")
+    assert len(deleted) == 1 and deleted[0].endswith("delete node narwhal-master-2 narwhal-master-3 "
+                                                     "--ignore-not-found"), deleted
+    n.sh("controller 시작")
+    assert n.installed() == sorted(MANIFESTS), n.installed()
+    n.sh("복귀")
+    assert n.calls("deployment cnpg-cloudnative-pg -n platform-system --replicas=2"), "replicas not restored"
+
+    n.etcd_runs()
+    n.sh("되돌리기")
+    assert (n.live / "member/snap/db").read_text() == "restored\n", "rollback under a running etcd"
+    (n.t / "tasks").unlink()
+    n.sh("되돌리기")
+    assert n.untouched(), "rollback does not bring the old data back"
+    assert list(n.live.parent.glob("etcd.failed-*")), "rollback did not keep the restored data"
+
+
+def case_remove(n):
+    n.sh("제거")
+    assert not n.calls("member remove"), "member remove without an ID"
+    n.sh("제거", values={"ID": "abc"})
+    assert n.calls("member remove abc")
+    n.etcd_runs()
+    n.sh("데이터 옮기기")
+    assert n.untouched(), "data moved under a running etcd"
+    (n.t / "tasks").unlink()
+    n.sh("데이터 옮기기")
+    assert n.old_dirs() and not n.live.exists(), "the data is not kept beside"
+    n.sh("Node 삭제")
+    n.sh("Node 삭제", values={"NODE": "narwhal-master-1"})
+    assert not n.calls("delete node"), "Node deleted without a name or for master-1"
+    n.sh("Node 삭제", values={"NODE": "narwhal-master-3"})
+    assert n.calls("delete node narwhal-master-3 --ignore-not-found")
+
+
+def case_rejoin_master1(n):
+    n.sh("추가")
+    assert n.calls("member add narwhal-master-1 --learner --peer-urls=https://192.168.56.10:2380"), n.calls("member")
+    n.stop_all()
+    n.sh("manifest")
+    assert not (n.run / "etcd-rejoin.yaml").exists(), "manifest written without IC"
+    cluster = "narwhal-master-2=https://192.168.56.11:2380,narwhal-master-1=https://192.168.56.10:2380"
+    n.sh("manifest", values={"IC": cluster})
+    want = MANIFEST.replace("--initial-cluster=narwhal-master-1=https://192.168.56.10:2380",
+                            f"--initial-cluster={cluster}\n    - --initial-cluster-state=existing")
+    assert (n.run / "etcd-rejoin.yaml").read_text() == want, "the rejoin edit changes more or less than it says"
+    n.sh("learner 시작")
+    assert not n.installed(), "the learner starts on the old data"
+    n.live.rename(n.t / "moved")
+    n.sh("learner 시작")
+    assert n.installed() == ["etcd"]
+    n.sh("마무리")
+    assert n.installed() == sorted(MANIFESTS)
+
+
+def case_reset(n):
+    def refused(why):
+        assert not n.calls("kubeadm reset") and n.untouched(), f"reset although {why}"
+
+    own = MANIFEST.replace("master-1", "master-2").replace("56.10", "56.11")
+    (n.manifests / "etcd.yaml").write_text(own)
+    n.put("host", "narwhal-master-2")
+    target = {"TARGET": "narwhal-master-2"}
+    n.sh("reset")
+    refused("no target is named")
+    n.sh("reset", values={"TARGET": "narwhal-master-3"})
+    refused("the target is another node")
+    n.put("host", "narwhal-master-1")
+    n.put("members", "aa, started, other, https://10.0.0.1:2380, x, false")
+    n.sh("reset", values={"TARGET": "narwhal-master-1"})
+    refused("the target is master-1")
+    n.put("members", MEMBERS)
+    n.put("host", "narwhal-master-2")
+    n.etcd_runs()
+    n.sh("reset", values=target)
+    refused("etcd runs")
+    (n.t / "tasks").unlink()
+    n.put("members-fail", "")
+    n.sh("reset", values=target)
+    refused("the member list failed")
+    (n.t / "members-fail").unlink()
+    (n.t / "members").write_text("")
+    n.sh("reset", values=target)
+    refused("the member list is empty")
+    n.put("members", MEMBERS + "\nbb, started, narwhal-master-2, https://10.0.0.2:2380, x, false")
+    n.sh("reset", values=target)
+    refused("the node is still a member")
+    n.put("members", MEMBERS + "\nbb, unstarted, , https://192.168.56.11:2380, x, true")
+    n.sh("reset", values=target)
+    refused("its peer URL is still a member")
+    n.put("members", MEMBERS)
+    n.sh("reset", values=target)
+    assert n.calls("kubeadm reset -f") and n.old_dirs(), "the allowed reset did not move the data and run"
+
+
+def case_receive(n):
+    out = {"OUT": "etcd-a.db"}
+    saved = n.t / "home/narwhal-backups/etcd/etcd-a.db"
+    n.put("remote", "one")
+    n.sh("받기", setup=False)
+    assert not n.calls("scp "), "copy without a name"
+    n.put("remote-hash", "other")
+    assert "OK " not in n.sh("받기", values=out, setup=False) and (n.t / "remote").exists(), "hash mismatch accepted"
+    (n.t / "remote-hash").unlink()
+    saved.write_text("previous\n")
+    n.sh("받기", values=out, setup=False)
+    assert saved.read_text() == "previous\n", "a previous backup was overwritten"
+    saved.unlink()
+    assert "OK " in n.sh("받기", values=out, setup=False) and saved.read_text() == "one\n"
+    assert not (n.t / "remote").exists()
+
+
+CASES = (case_stopped, case_setup, case_stop, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
+         case_restore_failed, case_restore, case_remove, case_rejoin_master1, case_reset, case_receive)
+
+
+def run_case(code, case):
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            case(Node(tmp, dict(code)))
+        except (AssertionError, OSError, IndexError, KeyError) as err:
+            return f"{case.__name__}: {err!r}"[:400]
+    return None
+
+
+# The tags each case runs; "설정" defines the functions of every block that runs after it.
+USES = {case_stopped: ("설정",), case_setup: ("설정",), case_stop: ("중지",), case_snapshot: ("snapshot",),
+        case_cold_copy: ("cold copy",), case_replay: ("cold copy", "replay"), case_restore_refused: ("복원",),
+        case_restore_failed: ("복원", "교체", "etcd 시작"),
+        case_restore: ("복원", "교체", "etcd 시작", "API 시작", "controller 0", "Node 정리", "controller 시작", "복귀", "되돌리기"),
+        case_remove: ("제거", "데이터 옮기기", "Node 삭제"), case_rejoin_master1: ("추가", "manifest", "learner 시작", "마무리"),
+        case_reset: ("reset",), case_receive: ("받기",)}
+
+
+def caught(mutant, fact, code):
+    """True if the check turns red on the mutant; code holds the blocks of the unchanged document."""
+    try:
+        if static(mutant, fact):
+            return True
+        changed = tagged(section4(mutant))
+    except ValueError:
+        return True
+    tags = {tag for tag in code.keys() | changed.keys() if code.get(tag) != changed.get(tag)}
+    return any(run_case(changed, case) for case in CASES
+               if tags & set(USES[case]) or ("설정" in tags and case is not case_receive))
+
+
+def evaluate(doc, fact, pool):
     try:
         errors = static(doc, fact)
-        return errors + behaviour(doc)
+        code = tagged(section4(doc))
     except ValueError as err:
         return [f"section 4 not found: {err}"]
+    return errors + [e for e in pool.map(lambda case: run_case(code, case), CASES) if e]
 
 
 # (old, new): each must turn the check red.
 MUTATIONS = [
     ("`etcd-narwhal-master-1`", "`etcd-master-1`"),
-    ("etcd-narwhal-master-1 -- etcdctl", "etcd-master-1 -- etcdctl"),
     ("`192.168.56.12`", "`192.168.56.13`"),
     ("registry.k8s.io/etcd:3.7.3-0", "registry.k8s.io/etcd:3.6.8-0"),
-    ("--peer-urls=https://192.168.56.10:2380", "--peer-urls=https://192.168.56.11:2380"),
-    ("\"$R/etcdutl\" snapshot restore", "etcdctl snapshot restore"),
-    ("       --mark-compacted\n", "       --force\n"),
-    ("       --bump-revision 1000000000 \\\n", ""),
-    ('--name "${NAME:?}"', "--name master-1"),
-    ("ectl endpoint health\nectl member list", "ectl endpoint health\nif true; then\nectl member list"),
-    ("NAME=$(sed -n 's/^ *- --name=//p' \"$M\")", "NAME=master-1"),
-    ('print p "- --initial-cluster-state=existing"; next', "next"),
-    ('[ ! -e /var/lib/etcd ] && grep', "grep"),
-    ('- --force-new-cluster" }\'', '- --force-new-cluster=false" }\''),
-    ("awk '!/^ *- --force-new-cluster$/'", "awk '1'"),
-    ('[ -z "$(crictl ps -q --name \'^etcd$\' --label io.kubernetes.pod.namespace=kube-system)" ] \\\n  && "$R/etcdutl"',
-     'true \\\n  && "$R/etcdutl"'),
-    ('mv /var/lib/etcd "/var/lib/etcd.old-$TS"; } \\\n  && "$R', 'rm -rf /var/lib/etcd; } \\\n  && "$R'),
-    ('[ "$(hostname)" != narwhal-master-1 ] \\', "true \\"),
-    ("(#시나리오-3-etcd-snapshot에서-복구)", "(#시나리오-3)"),
-    ("어떤 클러스터에서도 실행한 적이 없다", "확인했다"),
+    ('case "$tasks" in TASK*) ;; *) return 1 ;; esac', "true"),
+    ('tasks=$(ctr -n k8s.io tasks ls) || return 1', "tasks=$(ctr -n k8s.io tasks ls) || return 0"),
+    ('[ -z "$state" ] || [ "$state" = STOPPED ] || return 1', '[ "$state" != RUNNING ] || return 1'),
+    ('pod.namespace\\"==kube-system', 'pod.namespace\\"==default'),
+    ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "true"),
+    ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "rm /etc/kubernetes/manifests/*.yaml"),
+    ("stopped etcd && stopped kube-apiserver && { ok=1", "stopped etcd && { ok=1"),
+    ('have_space /var/lib/etcd "$RUN" 2 \\\n  && ', ""),
+    ("ectl --command-timeout=60s snapshot save", "ectl snapshot save"),
+    ('etcd_stopped && have_space /var/lib/etcd "$RUN" 4', 'have_space /var/lib/etcd "$RUN" 4'),
+    ('cp -a /var/lib/etcd "$COLD"', 'mv /var/lib/etcd "$COLD"'),
+    ('etcd_stopped && cp -a "$(cat "$RUN/cold")"', 'cp -a "$(cat "$RUN/cold")"'),
+    ('--data-dir "$WORK" --force-new-cluster', '--data-dir /var/lib/etcd --force-new-cluster'),
+    ('--data-dir "$WORK" --force-new-cluster', '--data-dir "$WORK"'),
+    ("--listen-client-urls unix://c:0", "--listen-client-urls http://0.0.0.0:2379"),
+    ('rm -f "$RUN/restored" "$RUN/swapped"\n', ""),
+    ('[ "$(hostname)" = narwhal-master-1 ] && etcd_stopped && stopped kube-apiserver', "etcd_stopped"),
+    ('&& [ -s "$SNAP" ] && [ ! -e "$NEW" ] && have_space "$SNAP" /var/lib 2', ""),
+    ('  && echo "$NEW" > "$RUN/restored"', '  ; echo "$NEW" > "$RUN/restored"'),
+    ('       --data-dir "$NEW" \\', '       --data-dir /var/lib/etcd \\'),
+    ("       --mark-compacted \\\n", ""),
+    ('etcd_stopped && [ -d "${NEW:?}/member/wal" ]', "true"),
+    ('mv /var/lib/etcd "$OLD" && echo', 'rm -r /var/lib/etcd && echo'),
+    ('[ "$(cat "${RUN:?}/swapped")" = ok ] && ', ""),
+    ('install -m 600 "$RUN/kubernetes/manifests/etcd.yaml" /etc/kubernetes/manifests/etcd.yaml',
+     'install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/'),
+    ('[ "$(ectl member list | grep -c .)" = 1 ] && ectl endpoint health \\\n  && ', ""),
+    ("k scale deployment cnpg-cloudnative-pg -n platform-system --replicas=0\n", ""),
+    ("k delete node narwhal-master-2 narwhal-master-3", "k delete node --all"),
+    ('etcd_stopped && [ -d "${OLD:?}/member/wal" ]', "true"),
+    ('ectl member remove "${ID:?}"', 'ectl member remove "$ID"'),
+    ("etcd_stopped && [ -d /var/lib/etcd ] && mv", "mv"),
+    ('mv /var/lib/etcd "/var/lib/etcd.old-$(now)"\n```', 'rm -rf /var/lib/etcd\n```'),
+    ('[ "${NODE:?}" != narwhal-master-1 ] && ', ""),
+    (" --learner", ""),
+    ('etcd_stopped && [ ! -e /var/lib/etcd ] && grep', "grep"),
+    ('[ -n "$TARGET" ] && [ "$TARGET" = "$(hostname)" ] && ', ""),
+    ('[ "$TARGET" != narwhal-master-1 ] && etcd_stopped', "true"),
+    ('[ -n "$members" ] \\', "true \\"),
+    ('! grep -q -e "$TARGET" -e "//${IP:?}:2380" <<< "$members"', "true"),
+    ("  && kubeadm reset -f\n", '  && kubeadm reset -f && rm -rf /var/lib/etcd.old-*\n'),
+    ('&& [ -n "$OUT" ] && [ ! -e "$D/$OUT" ] \\', "\\"),
+    ('[ "$(shasum -a 256 < "$D/$OUT")" =', 'true ||  [ "$(shasum -a 256 < "$D/$OUT")" ='),
+    ("접속할 수 없는데\n켜져 있을 수 있는 노드는 `vagrant halt`한다.", ""),
+    ("API 서버가 하나라도 돌면 restore하지 않는다", "API 서버가 돌아도 restore한다"),
+    ("./operations.md#6-worker-노드-추가", "./operations.md"),
 ]
 
 
 def main() -> int:
     doc = (ROOT / DOC).read_text()
     fact = facts()
-    errors = evaluate(doc, fact)
-    for error in errors:
-        print(f"R514: {DOC}: {error}", file=sys.stderr)
-    if errors or "--mutation-verify" not in sys.argv:
-        return 1 if errors else 0
-    start = doc.index("## 4. etcd 클러스터 복구\n")
-    for old, new in MUTATIONS:
-        where = doc.find(old, start)
-        if where < 0:
-            print(f"R514: mutation source not found: {old!r}", file=sys.stderr)
-            return 1
-        if not evaluate(doc[:where] + new + doc[where + len(old):], fact):
-            print(f"R514: mutation not caught: {old!r} -> {new!r}", file=sys.stderr)
-            return 1
-    return 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        errors = evaluate(doc, fact, pool)
+        for error in errors:
+            print(f"R514: {DOC}: {error}", file=sys.stderr)
+        if errors or "--mutation-verify" not in sys.argv:
+            return 1 if errors else 0
+        start = doc.index("## 4. etcd 클러스터 복구\n\n>")
+        code = tagged(section4(doc))
+
+        def survives(mutation):
+            old, new = mutation
+            where = doc.find(old, start)
+            if where < 0:
+                return f"mutation source not found: {old!r}"
+            if caught(doc[:where] + new + doc[where + len(old):], fact, code):
+                return None
+            return f"mutation not caught: {old!r} -> {new!r}"
+
+        alive = [line for line in pool.map(survives, MUTATIONS) if line]
+        for line in alive:
+            print(f"R514: {line}", file=sys.stderr)
+    return 1 if alive else 0
 
 
 if __name__ == "__main__":

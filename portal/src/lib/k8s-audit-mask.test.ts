@@ -106,7 +106,7 @@ describe("maskRequestURI", () => {
     expect(maskRequestURI(input)).toEqual({ uri: input, masked: false })
   })
 
-  // Every leak the reviews of #1163 found. A later change must not reopen one.
+  // Every leak that was fixed (#1163, #1164). A later change must not reopen one.
   const pem = "-----BEGIN PRIVATE KEY-----\nMIIE-CANARY-1\nCANARY-2==\n-----END PRIVATE KEY-----\n"
   it.each<[string, string[]]>([
     ["; in an assignment", ["env", "PASSWORD=ab;CANARY"]],
@@ -124,6 +124,23 @@ describe("maskRequestURI", () => {
     ["PEM after --private-key-file", ["cli", "--private-key-file", pem]],
     ["PEM in one argument after a space", ["cli", `--private-key ${pem}`]],
     ["PEM in a script", ["sh", "-c", `cli --private-key ${pem}`]],
+    ["PEM after an unlisted name", ["kubectl", "create", "secret", "generic", "x", `--from-literal=tls.key=${pem}`]],
+    ["PEM inside a quoted text in a script", ["sh", "-c", `echo '${pem}' > /k`]],
+    ["PEM below the first line of YAML", ["x", `a: 1\nprivate_key: |\n${pem}`]],
+    ["PEM after a space", ["x", ` ${pem}`]],
+    ["PEM with \\n written as text", ["x", "--from-literal=tls.key=-----BEGIN RSA PRIVATE KEY-----\\nCANARY\\n-----END RSA PRIVATE KEY-----"]],
+    ["a PGP private key block", ["x", "key: -----BEGIN PGP PRIVATE KEY BLOCK-----\nCANARY\n-----END PGP PRIVATE KEY BLOCK-----"]],
+    ["a key without an END line", ["x", "v: -----BEGIN PRIVATE KEY-----\nCANARY"]],
+    ["a second key", ["x", `a ${pem.replaceAll("CANARY", "x")} b ${pem}`]],
+    ["a secret after assignments", ["env", "A=1 PASSWORD=ab CANARY"]],
+    ["a secret after two assignments", ["x", "A=1 B_2=;x TOKEN=ab CANARY"]],
+    ["a Python f-string", ["python", "-c", `connect(password=f"CANARY")`]],
+    ["a Python rb-string in a script", ["sh", "-c", "x password=rb'CANARY'"]],
+    ["a password in su -c", ["su", "-", "postgres", "-c", "PASSWORD=CANARY psql"]],
+    ["a second argument of su", ["su", "root", "x", "-c", "PASSWORD=ab;CANARY"]],
+    ["su as a searched name", ["find", ".", "-name", "su", "-exec", "--password=ab;CANARY"]],
+    ["a script file after bash -o", ["bash", "-o", "pipefail", "run.sh", "-c", "PASSWORD=ab;CANARY"]],
+    ["-o of an unknown program", ["x", "-o", "sh", "y", "-c", "PASSWORD=ab;CANARY"]],
     ["find -exec is not a script flag", ["find", ".", "-exec", "--password=ab;CANARY"]],
     ["find -exec after a shell name", ["find", ".", "-name", "sh", "-exec", "--password=ab;CANARY"]],
     ["-c of an unknown program", ["x", "-c", "PASSWORD=ab;CANARY"]],
@@ -145,6 +162,16 @@ describe("maskRequestURI", () => {
     [["sh", "-c", "--", "PASSWORD=x; ls /data"], "; ls /data"],
     [["busybox", "sh", "-e", "-c", "-x", "PASSWORD=x && ls /data"], " && ls /data"],
     [["sh", "-c", "Authorization: x; ls /data"], "; ls /data"],
+    [["su", "-c", "PASSWORD=x; ls /data"], "; ls /data"],
+    [["su", "-l", "postgres", "-c", "PASSWORD=x; ls /data"], "; ls /data"],
+    [["/usr/bin/fish", "-c", "PASSWORD=x; ls /data"], "; ls /data"],
+    [["bash", "-o", "pipefail", "-c", "PASSWORD=x; ls /data"], "; ls /data"],
+    [["bash", "-euo", "pipefail", "-c", "PASSWORD=x; ls /data"], "; ls /data"],
+    [["sh", "+x", "-c", "PASSWORD=x; ls /data"], "; ls /data"],
+    [["sh", "-c", `cli '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----'; ls /data`], "'; ls /data"],
+    [["sh", "-c", "cli --private-key -----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----; ls /data"], "; ls /data"],
+    [["sh", "-c", "A=1 PASSWORD=x ls /data"], " ls /data"],
+    [["sh", "-c", "echo 'password=b' ; ls /data"], "' ; ls /data"],
   ])("keeps the command after a value visible in the script of %j", (args, rest) => {
     const r = maskRequestURI(uri(...args))
     expect(shown(r.uri).at(-1)).toContain(`${AUDIT_MASK}${rest}`)
@@ -155,6 +182,12 @@ describe("maskRequestURI", () => {
     [["find", ".", "-exec", "ls", ";"]],
     [["git", "-c", "user.name=a b", "log"]],
     [["curl", "-H", "Accept: a; b", "-H", "X-Request-Id: c d"]],
+    [["x", "--from-literal=tls.crt=-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"]],
+    [["sh", "-c", "echo '-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----' > /k"]],
+    [["grep", "PRIVATE KEY-----", "/etc/x"]],
+    [["env", "A=1 PASSWORD_FILE=/run/x y"]],
+    [["su", "-", "postgres", "-c", "ls"]],
+    [["python", "-c", `f"{user}"`]],
   ])("leaves %j as recorded", (args) => {
     const input = uri(...args)
     expect(maskRequestURI(input)).toEqual({ uri: input, masked: false })
@@ -163,9 +196,9 @@ describe("maskRequestURI", () => {
   it("stays fast on hostile input of the longest accepted line", () => {
     const n = 1024 * 1024
     const fill = (piece: string) => piece.repeat(Math.ceil(n / piece.length))
-    const inputs = ["a", "-", "_", " ", "%", "%2", "token", "token=", "token:'", "--password ", "--token \"", "authorization: bearer ", "secret\"", "password   ", "-token=", "password=\\\"", "password:\"\\", "password:\\\"", "password[", "password[0]", "Authorization: x;", "\\", "-----BEGIN ", "--private-key -----BEGIN "]
+    const inputs = ["a", "-", "_", " ", "%", "%2", "token", "token=", "token:'", "--password ", "--token \"", "authorization: bearer ", "secret\"", "password   ", "-token=", "password=\\\"", "password:\"\\", "password:\\\"", "password[", "password[0]", "Authorization: x;", "\\", "-----BEGIN ", "--private-key -----BEGIN ", "-----BEGIN PRIVATE KEY ", "-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----END PRIVATE KEY----- ", "--private-key -----BEGIN PRIVATE KEY-----END PRIVATE KEY----- ", "A=1 ", "A= ", "password=f\"", "password=rb"]
       .map((piece) => `${exec}?command=${fill(piece)}`)
-    inputs.push(`${exec}?${fill("command=--password&")}`, `${exec}?${fill("a&")}`, `${exec}?${fill("command=sh&command=-c&command=--&")}`)
+    inputs.push(`${exec}?${fill("command=--password&")}`, `${exec}?${fill("a&")}`, `${exec}?${fill("command=sh&command=-c&command=--&")}`, `${exec}?${fill("command=su&command=-o&command=x&")}`)
     for (const input of inputs) {
       const started = performance.now()
       maskRequestURI(input)

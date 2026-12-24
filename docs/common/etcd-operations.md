@@ -60,7 +60,7 @@ kubeadm etcd는 `--listen-metrics-urls=http://0.0.0.0:2381`로 비인증 HTTP �
 ### D6 — 멤버 교체 및 재가입
 
 실제 복구 명령(멤버 1개 손실, 쿼럼 손실, snapshot 복원, 단일 control plane)은
-[재해 복구 4절](../vagrant/disaster-recovery.md#4-etcd-클러스터-복구)에 있다. 클러스터에서 실행해 보지 않은 절차다.
+[재해 복구 4절](../vagrant/disaster-recovery.md#4-etcd-클러스터-복구)에 있다. kind 노드 컨테이너에서 일부를 시험했고 Vagrant VM에서는 실행해 보지 않았다(범위는 4절 머리말).
 
 **PROPOSED 절차 — 아래 preflight 모두 참일 때만 한 번에 한 멤버를 처리한다.**
 

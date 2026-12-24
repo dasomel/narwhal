@@ -642,10 +642,17 @@ vagrant ssh master-2 -c "sudo kubeadm reset -f"
 (`02-init-cluster.sh`를 다시 실행해도 파일은 생기지만, manifest와 kubeconfig를 다시 쓰고 직접 실행하면 환경 변수의
 기본값을 쓰므로 이 용도로는 쓰지 않는다.)
 
+아래 세 블록을 **하나씩** 붙여 넣는다. 첫 블록으로 master-1의 셸이 열린 것을 확인한 뒤 둘째 블록을 붙여 넣는다.
+
 ```bash
 vagrant ssh master-1
+```
+
+```bash
+# master-1의 셸에서
 sudo bash <<'EOF'
 set -euo pipefail
+[ -f /etc/kubernetes/admin.conf ] || { echo "control plane 노드에서 실행한다" >&2; exit 1; }
 KC=/home/vagrant/.kube/config-local
 F=/home/vagrant/join-control-plane.sh
 CFG=$(mktemp)
@@ -659,7 +666,11 @@ KEY=$(kubeadm init phase upload-certs --upload-certs --config="$CFG" --kubeconfi
 JOIN=$(kubeadm token create --print-join-command --kubeconfig "$KC")
 echo "$JOIN --control-plane --certificate-key $KEY --ignore-preflight-errors=all" > "$F"
 EOF
-exit
+```
+
+오류 없이 끝났으면 `exit`로 나온 뒤 호스트에서 실행한다.
+
+```bash
 vagrant provision master-2
 ```
 

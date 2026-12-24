@@ -285,9 +285,15 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 
 ## 4. etcd 클러스터 복구
 
-> **검증 상태: 이 절의 명령은 어떤 클러스터에서도 실행한 적이 없다.** 복구의 핵심(cold copy의 사본을
-> `--force-new-cluster`로 replay → snapshot → revision bump restore)만 로컬 etcd v3.7.3 세 프로세스(TLS 없음, kubeadm
-> 아님)에서, 이 절의 [cold copy]·[replay]·[복원]·[교체] 블록으로 확인했다. `ctr`, static Pod, kube-vip, kubeadm join, Kubernetes 객체 쪽은 확인하지 않았다.
+> **검증 상태: Vagrant VM과 Kakao에서는 실행한 적이 없다.** kind 노드 컨테이너와 실제 kubeadm 1.38.0(etcd v3.7.3, control plane 3,
+> worker 1)에서 2026-12-25에 시험했다(`d5d9d8d6`).
+>
+> - 통과: 도구와 평소 백업, cold copy·replay·복원, CNPG 확인과 단계별 시작, 복원 실패와 되돌리기, 워커 재부팅을 포함한
+>   두 번째 복원, control plane 다시 붙이기, 사고 닫기.
+> - 실패 후 수정: 쿼럼 없이 부팅한 노드에서 예전 [중지]가 멈추지 못했다(다시 붙이기 단계에서는 reboot로 넘겼다).
+> - **[R2 재시험 결과(새 [중지], 쿼럼 없이 부팅한 노드): 아직 기입하지 않음]**
+> - 시험하지 않음: 시나리오 1(1A, 1B), [CNPG 최후 수단], 단일 control plane, 실제 CNPG operator와 Argo CD, 실제 정전.
+>
 > 실제 사고에서는 블록을 하나씩 붙여 넣고, 출력이 설명과 다르면 **멈춘다**.
 
 대상은 kubeadm static Pod인 **control plane etcd**다. APISIX etcd는
@@ -736,6 +742,7 @@ rm -f "$RUN/restored" "$RUN/swapped"
        --mark-compacted \
   && echo "$NEW" > "$RUN/restored" \
   && "$R/bin/etcdutl" snapshot status "$NEW/member/snap/db" -w table
+[ -s "$RUN/restored" ] || echo "STOP: 복원하지 않았다. 위에 etcdutl의 panic이나 오류가 있으면 이 snapshot은 쓸 수 없다(다른 것을 고른다). 없으면 노드 이름, STOPPED, 빈 공간을 확인한다"
 ```
 
 표 두 개를 비교한다. 두 번째 `REVISION`은 첫 번째보다 1000000000 크고, 두 번째 `TOTAL KEYS`는 첫 번째와 같거나 1개
@@ -748,9 +755,10 @@ rm -f "$RUN/restored" "$RUN/swapped"
 
 ```bash
 # [교체] master-1에서
-NEW=$(cat "${RUN:?}/restored")
+NEW=$(cat "${RUN:?}/restored" 2>/dev/null)
 OLD=/var/lib/etcd.old-$(now)
-etcd_stopped && [ -d "${NEW:?}/member/wal" ] \
+[ -n "$NEW" ] || echo "STOP: 복원 기록이 없다. [복원]이 성공한 뒤에 실행한다"
+[ -n "$NEW" ] && etcd_stopped && [ -d "$NEW/member/wal" ] \
   && { [ ! -e /var/lib/etcd ] || { [ ! -e "$OLD" ] && mv /var/lib/etcd "$OLD" \
        && { [ -s "$RUN/old-data" ] || echo "$OLD" > "$RUN/old-data"; }; }; } \
   && mv "$NEW" /var/lib/etcd \
@@ -942,7 +950,8 @@ TARGET=
 아무 출력도 없으면 조건 하나가 거짓이다. 어느 것인지 확인하기 전에는 `kubeadm reset`을 직접 실행하지 않는다.
 
 join 파일은 [`operations.md` 6절](./operations.md#6-worker-노드-추가)의 **"join 파일 다시 만들기"** 블록으로 master-1에서
-만든다. 그 블록의 마지막 줄 `vagrant provision master-2`는 **붙여 넣지 않는다.** 아래 [join]에서 따로 실행한다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
+만든다. 거기의 `vagrant ssh master-1` 블록, 그 셸에서 heredoc 블록까지만 하고 `exit`한다. 마지막
+`vagrant provision master-2` 블록은 **하지 않는다.** 아래 [join]에서 따로 실행한다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
 출력하지 않는지 본다. join 파일 블록이 오류 없이 끝난 **뒤에** 붙이는 노드 이름으로 실행한다.
 
 ```bash

@@ -25,7 +25,7 @@ RESTORE_FLAGS = {"--data-dir", "--name", "--initial-cluster", "--initial-cluster
 # Sentences a reader acts on and no block can enforce.
 RULES = ("`vagrant halt`한다", "옛 데이터를 가진 다른 노드가 모두 [중지]된 상태에서\n**한 대만** 켜고",
          "**etcd 로그의 단어로 데이터 손상을 판단하지 않는다.**", "**되돌릴 수 없는 지점.**", "하나라도 없으면 다음으로\n가지 않는다",
-         "API 서버가 하나라도 돌면 restore하지 않는다", "어떤 클러스터에서도 실행한 적이 없다")
+         "API 서버가 하나라도 돌면 restore하지 않는다", "Vagrant VM과 Kakao에서는 실행한 적이 없다")
 TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
          "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch")
 # Not a real registry reference, and no source line may start with the image key: the airgap image list generator
@@ -653,9 +653,10 @@ def case_restore_failed(n):
     n.put("restore-fail", "")
     (n.run / "restored").write_text("stale\n")
     (n.run / "swapped").write_text("ok\n")
-    n.sh("복원")
+    out = n.sh("복원")
     assert n.calls("snapshot restore") and not (n.run / "restored").exists(), "a failed restore is recorded as done"
-    n.sh("교체")
+    assert "STOP:" in out and "snapshot" in out.split("STOP:")[1], "a failed restore says nothing: " + out
+    assert "STOP:" in n.sh("교체"), "swap after a failed restore says nothing"
     n.sh("etcd 시작")
     assert not n.installed(), "etcd is started after a failed restore"
     assert n.untouched() and not n.old_dirs(), "a failed restore moved the live data"
@@ -912,7 +913,9 @@ MUTATIONS = [
     ('  && echo "$NEW" > "$RUN/restored"', '  ; echo "$NEW" > "$RUN/restored"'),
     ('       --data-dir "$NEW" \\', '       --data-dir /var/lib/etcd \\'),
     ("       --mark-compacted \\\n", ""),
-    ('etcd_stopped && [ -d "${NEW:?}/member/wal" ]', "true"),
+    ('[ -n "$NEW" ] && etcd_stopped && [ -d "$NEW/member/wal" ]', "true"),
+    ('[ -s "$RUN/restored" ] || echo', 'true || echo'),
+    ('[ -n "$NEW" ] || echo', 'true || echo'),
     ('mv /var/lib/etcd "$OLD" \\\n', 'rm -r /var/lib/etcd \\\n'),
     ('[ "$(cat "${RUN:?}/swapped")" = ok ] && ', ""),
     ('install -m 600 "$RUN/kubernetes/manifests/etcd.yaml" /etc/kubernetes/manifests/etcd.yaml',

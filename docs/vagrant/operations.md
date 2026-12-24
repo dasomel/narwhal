@@ -1300,7 +1300,11 @@ only while the first bootstrap is unfinished
 (`/var/lib/narwhal/kubelet-serving-tls/bootstrap-pending` exists); afterwards it
 leaves node taints unchanged (D-INIT-TAINT-RERUN). A cluster whose taints an
 earlier rerun removed gets them back with
-`kubectl taint nodes -l node-role.kubernetes.io/control-plane node-role.kubernetes.io/control-plane:NoSchedule`.
+`kubectl taint nodes -l node-role.kubernetes.io/control-plane node-role.kubernetes.io/control-plane:NoSchedule --overwrite`.
+`NoSchedule` does not evict: pods that already run on the control planes stay
+there until they are restarted. Start the workers before you provision master-1
+again. With all workers down, `03-cni-install.sh` can fail because hubble-relay
+cannot move to a control plane (inferred, not run).
 The reboot healer also
 waits for one Ready node instead of the HA threshold of five.
 In single, provisioning and reboot healing remove

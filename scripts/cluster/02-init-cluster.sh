@@ -357,6 +357,8 @@ else
   # kubelet needs its self-signed fallback until the pod-network approver is up.
   # Cost: a second config and restart. Escape hatch: the ops script can roll back.
   install -d -m 700 /var/lib/narwhal/kubelet-serving-tls
+  # D-INIT-TAINT-RERUN: keep this unconditional and before `kubeadm init`. The taint block below also reads it,
+  # so an init that stops halfway still has its control plane untainted by the rerun.
   touch /var/lib/narwhal/kubelet-serving-tls/bootstrap-pending
   yq 'del(select(.kind == "KubeletConfiguration").serverTLSBootstrap)' \
     /tmp/kubeadm-config.yaml > /tmp/kubeadm-initial-config.yaml

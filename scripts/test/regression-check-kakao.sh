@@ -3965,7 +3965,7 @@ PYEOF'
     python3 scripts/test/lib/check-openbao-reinit.py --mutation-verify
 
   # R511 (D-INIT-TAINT-RERUN, #1167): a rerun of master-1 provisioning removed the taint from every control plane.
-  check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; 03-cni-install.sh retires the file before it publishes the join files; 7 mutations caught" \
+  check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; bootstrap-pending exists when kubeadm init starts, 03-cni-install.sh retires it before it publishes the join files and scripts 02 to 05 hold one untaint command; 12 mutations caught" \
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 }
 

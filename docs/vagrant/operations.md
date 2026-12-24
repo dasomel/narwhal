@@ -558,12 +558,51 @@ vagrant ssh master-1 -c "sudo sh -c 'F=/home/vagrant/join-command.sh; install -o
 vagrant provision worker-3
 ```
 
-control-plane join이 중간에 실패한 뒤의 재시도도 유효한 토큰과 certificate key(2시간 뒤 만료)가 필요하다.
+**control-plane join이 실패했을 때: 먼저 두 경우를 구분한다.** 아래는 join이 오류로 끝난 노드에만 적용한다
+(정상 join한 노드에도 `kubelet.conf`가 있으므로, 정상 노드에서는 실행하지 않는다).
+
+```bash
+vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo present || echo missing"
+```
+
+- `missing`: 아래 "join 파일 다시 만들기" 블록만 실행하면 된다.
+- `present`: join 스크립트를 다시 실행하면 안 된다. "already joined"로 rc 0을 내고 노드의 join 파일을 지우지만,
+  그 노드는 control plane이 아니다(Node 객체 없음, API 서버 crash loop, etcd에 learner 멤버가 남음).
+  `kubeadm reset`만으로는 멤버가 남는다. 아래 1-3을 한 뒤 "join 파일 다시 만들기"로 간다.
+
+> **주의: 멤버 ID를 잘못 지우면 etcd 정족수가 깨져 클러스터 전체가 멈춘다.** `member remove` 전에 그 줄의
+> peer 주소가 실패한 노드의 IP(master-2는 `192.168.56.11`, master-3은 `192.168.56.12`)인지 확인한다.
+> master-1(`192.168.56.10`)이나 정상 노드의 ID는 지우지 않는다.
+
+```bash
+# 1. 실패한 노드
+vagrant ssh master-2 -c "sudo kubeadm reset -f"
+
+# 2. master-1: 실패한 노드의 etcd 멤버 제거
+vagrant ssh master-1
+ectl() {
+  kubectl -n kube-system exec etcd-narwhal-master-1 -- etcdctl --endpoints=https://127.0.0.1:2379 \
+    --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
+    --key=/etc/kubernetes/pki/etcd/server.key "$@"
+}
+ectl member list -w table      # PEER ADDRS가 https://192.168.56.11:2380 인 줄의 ID를 확인. 없으면 제거하지 않는다
+ectl member remove <ID>
+ectl member list -w table      # 그 줄만 없어졌는지 확인
+
+# 3. Node 객체가 있으면 삭제
+kubectl delete node narwhal-master-2 --ignore-not-found
+exit
+```
+
+이 순서로 다시 join해 Ready, etcd 멤버 3개, learner 없음을 kind 노드에서 확인했다. 멤버를 지우지 않는 방법은
+시도하지 않았다.
+
+**join 파일 다시 만들기.** 재시도에는 유효한 토큰과 certificate key(2시간 뒤 만료)가 필요하다.
 `--config`로 join하면 kubeadm이 남아 있는 `admin.conf`로 discovery를 건너뛰지 않는다. master-1에서 아래 블록으로
 `join-control-plane.sh`를 다시 만든다. 토큰과 key는 화면에 나오지 않는다. 설정은 클러스터의 `kubeadm-config`에서
 읽으므로 재부팅으로 `/tmp/kubeadm-config.yaml`이 없어도 된다. `advertiseAddress`는 master-1의 주소다.
-(`02-init-cluster.sh`를 다시 실행해도 파일은 생기지만, 모든 control-plane의 taint를 지우고 manifest를 다시 쓰므로
-이 용도로는 쓰지 않는다.)
+(`02-init-cluster.sh`를 다시 실행해도 파일은 생기지만, manifest와 kubeconfig를 다시 쓰고 직접 실행하면 환경 변수의
+기본값을 쓰므로 이 용도로는 쓰지 않는다.)
 
 ```bash
 vagrant ssh master-1

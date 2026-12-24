@@ -105,6 +105,10 @@ hit=
 [ -z "$STUB_KILL" ] || [ -e "$STUB_DIR/killed" ] || [[ "sudo $*" != $STUB_KILL ]] || hit=1
 [ -z "$hit" ] || { touch "$STUB_DIR/killed"; [ "$STUB_KILL_WHEN" = after ] || kill -9 0; }
 [ -z "$STUB_SUDO_FAIL" ] || [[ "$*" != $STUB_SUDO_FAIL ]] || exit 1
+if [ -n "$STUB_SUDO_LATER" ] && [[ "$*" == $STUB_SUDO_LATER ]]; then   # works once, then fails
+  [ ! -e "$STUB_DIR/sudo-once" ] || exit 1
+  touch "$STUB_DIR/sudo-once"
+fi
 if [ "$1" = install ]; then mkdir -p "${@: -1}"; else "$@"; fi
 rc=$?
 [ -z "$hit" ] || kill -9 0
@@ -117,6 +121,7 @@ try:
 except OSError:
     sys.exit(1)
 """
+GOODKEY, GOODTOK, OTHERKEY = "A" * 43 + "=", "s." + "a" * 24, "B" * 43 + "="
 SECRETS = ("oldkey", "oldtok", "newkey", "newtok", "wrongkey")
 
 
@@ -136,8 +141,10 @@ class Box:
             self.data.mkdir()
             (self.data / "vault.db").write_text("new" if moved else "old")
         if moved and not setup.get("noold"):
-            self.old.mkdir()
-            (self.old / "vault.db").write_text("old")
+            if not setup.get("noolddir"):
+                self.old.mkdir()
+            if self.old.exists():
+                (self.old / "vault.db").write_text("old")
             (top / "openbao-init-old-1.key").write_text("oldkey")
             (top / "openbao-init-old-1.tok").write_text("oldtok")
         if setup.get("snapshots"):
@@ -173,8 +180,17 @@ class Box:
         if self.state_new_dir:   # writing the new state file fails, like a full disk
             (self.work / "state.new").mkdir()
         if "record" in setup:
-            age = {"fresh": 0, "old": 3600}.get(setup["record"])
+            age = {"fresh": 0, "old": 3600, "future": -3600}.get(setup["record"])
             (top / "narwhal-bao-reinit.gate").write_text("" if age is None else f"{int(time.time()) - age}\n")
+        if "foreign_record" in setup:   # a link to a file of root, long unmodified
+            (top / "narwhal-bao-reinit.gate").symlink_to("/bin/ls")
+            if setup["foreign_record"] == "fresh":   # root cannot be impersonated, so `find` says it is fresh
+                (top / "find").write_text('#!/bin/bash\n[[ "$*" != *-mmin* ]] || { echo "$2"; exit; }\n'
+                                          'exec /usr/bin/find "$@"\n')
+                (top / "find").chmod(0o755)
+        for name, values in setup.get("secrets", {}).items():
+            (top / f"{name}.key").write_text(values[0])
+            (top / f"{name}.tok").write_text(values[1])
         for name in setup.get("files", []):
             (self.work / name).write_text("x")
         (top / "kubeconfig").write_text("stub")
@@ -197,15 +213,15 @@ class Box:
                     "NARWHAL_SCRIPTS_DIR": str(top / "scripts"),
                     "NARWHAL_BAO_WORKDIR": str(self.work), "NARWHAL_KUBECONFIG": str(top / "kubeconfig"),
                     "STUB_PVC_FAIL": "", "STUB_WAIT_FAIL": "", "STUB_INIT_FAIL": "", "STUB_JOB_FAIL": "", "STUB_NODATA": "",
-                    "STUB_HUP": "", "STUB_INIT_SLOW": "", "STUB_SUDO_FAIL": "",
+                    "STUB_HUP": "", "STUB_INIT_SLOW": "", "STUB_SUDO_FAIL": "", "STUB_SUDO_LATER": "",
                     "STUB_SHARE": str(top / "nfs"), "STUB_SUB": "storage/data-openbao-0", "STUB_API_FAIL": "",
                     "STUB_POD": "", "STUB_FAIL_STATUS": "", "STUB_UNSEAL_ERR": "", "STUB_THRESHOLD": "",
                     "STUB_DROP": "", "STUB_RESTORE_FAIL": "", "STUB_JOB_FIRST": "", "STUB_PATCH_FAIL": "",
                     "STUB_KILL": "", "STUB_KILL_WHEN": "before", **setup.get("env", {})}
 
-    def run(self, args: str, env: dict | None = None, flags: tuple = ()) -> tuple[int, str]:
+    def run(self, args: str, env: dict | None = None, flags: tuple = (), typed: str | None = None) -> tuple[int, str]:
         done = subprocess.run(["bash", *flags, str(self.top / "openbao-reinit.sh"), *args.split()], cwd=self.top,
-                              env={**self.env, **(env or {})}, capture_output=True, text=True,
+                              env={**self.env, **(env or {})}, capture_output=True, text=True, input=typed or "",
                               timeout=HANG_TIMEOUT, start_new_session=True, umask=0o022)
         return done.returncode, done.stdout + done.stderr
 
@@ -230,6 +246,10 @@ class Box:
                 "aborted": (top / "narwhal-bao-reinit.aborted-1" / "init.json").exists(),
                 "labels": sorted(re.sub(r"-\d+$", "", p.stem) for p in top.glob("*.label")),
                 "kubeconfig": last("kubeconfigs") == str(top / "kubeconfig"),
+                "old_secret": [self.read(top / f"openbao-init-old-1.{e}") for e in ("key", "tok")],
+                "prev_secrets": sorted(f"{p.stem}={p.read_text()}" for p in top.glob("openbao-init-old-1-prev*.key")),
+                "leaked": any(v in out or v in self.read(top / "argv") for v in (GOODKEY, GOODTOK, OTHERKEY)),
+                "unverified": "확인되지 않음" in out,
                 "init_key": "newkey" in self.read(self.work / "init.json"),
                 "pwned": (top / "pwned").exists(),
                 "no_next": "다음(30분 안에)" not in out and "다음: stop" not in out,
@@ -278,7 +298,7 @@ def run_case(script: str, case: dict) -> str:
         try:
             if box.locked:
                 fcntl.flock(holder, fcntl.LOCK_EX)
-            code, out = box.run(case["args"])
+            code, out = box.run(case["args"], typed=case.get("typed"))
         finally:
             os.close(holder)
         got = box.got(code, out)
@@ -375,8 +395,11 @@ CASES = [
     case("status", "the kubeconfig of the install scripts", {"code": 0, "kubeconfig": True}),
     case("status", "kubeconfig that cannot be read", {"code": 1}, env={"NARWHAL_KUBECONFIG": "/nonexistent"},
          says=["읽을 수 없습니다"]),
-    *([] if os.geteuid() == 0 else [case("gate", "the work directory of another user", NO,
-                                         env={"NARWHAL_BAO_WORKDIR": "/usr"}, says=["root의 것"])]),
+    *([] if os.geteuid() == 0 else [
+        case("gate", "the work directory of another user", NO, env={"NARWHAL_BAO_WORKDIR": "/usr"},
+             says=["root의 것"]),
+        case("status", "a fresh gate record of another user", {"code": 1}, foreign_record="fresh", says=["의 것"]),
+        case("gate", "an expired gate record of another user", YES, foreign_record="expired", **WRONG)]),
     # M5: a work directory without a valid phase
     *[case(cmd, f"damaged state ({label})", {"code": 1, "moved_nothing": False, "pwned": False, "calls": []},
            phase="done", state_text=text, says=DAMAGED)
@@ -400,6 +423,68 @@ CASES = [
 
     case("gate", "a data path the state file cannot hold", NO, env={"STUB_SUB": "storage/data openbao 0"},
          says=["기록할 수 없는 문자"], **WRONG),
+
+    # M-A: without .old-<TS> the only data is the new store
+    case(DISCARD, "the old data is gone, the new store is there", {"code": 1, "data": "new", "secret": "oldkey",
+                                                                 "phase": "save", "calls": []},
+         phase="save", noolddir=True),
+    case(DISCARD, "the old data is gone after save", {"code": 1, "data": "new", "secret": "newkey", "phase": "done",
+                                                      "calls": []}, phase="done", noolddir=True),
+    case("undo", "sudo test of the old data fails", {"code": 1, "data": "new", "phase": "save", "calls": []},
+         phase="save", env={"STUB_SUDO_FAIL": "test *.old-1"}),
+    case("undo", "sudo test of the old data fails on a repeated undo", {"code": 1, "phase": "undoing", "calls": []},
+         phase="save", before=[("undo", {**killed("wait --for=delete pod/openbao-0*"), "STUB_SUDO_FAIL": ""})],
+         env={"STUB_SUDO_FAIL": "test *.old-1"}),
+    case("undo", "sudo test of the old data fails after the check", {"code": 0, "data": "old", "old": False},
+         phase="save", env={"STUB_SUDO_LATER": "test -d *.old-1"}),
+    # M-B: openbao-init-old-<TS> is never replaced by a typo, and never without a copy
+    case("old-key", "empty input", {"code": 1, "old_secret": ["oldkey", "oldtok"], "prev_secrets": []},
+         phase="done", typed="\n\n"),
+    case("old-key", "no token", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
+         typed=f"{GOODKEY}\n"),
+    case("old-key", "a truncated key", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
+         typed=f"{GOODKEY[:20]}\n{GOODTOK}\n"),
+    case("old-key", "a key in place of the token", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
+         typed=f"{GOODKEY}\n{GOODKEY}\n"),
+    case("old-key", "the existing Secret is set aside first",
+         {"code": 0, "old_secret": [GOODKEY, GOODTOK], "prev_secrets": ["openbao-init-old-1-prev1=oldkey"],
+          "labels": ["openbao-init-old", "openbao-init-old-1-prev1"], "leaked": False, "unverified": True},
+         phase="done", typed=f"{GOODKEY}\n{GOODTOK}\n"),
+    case("old-key", "an earlier copy is kept too",
+         {"code": 0, "prev_secrets": ["openbao-init-old-1-prev1=first", "openbao-init-old-1-prev2=oldkey"]},
+         phase="done", secrets={"openbao-init-old-1-prev1": ["first", "first"]},
+         typed=f"{GOODKEY}\n{GOODTOK}\n"),
+    case("old-key", "the copy fails", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
+         env={"STUB_DROP": "key"}, typed=f"{GOODKEY}\n{GOODTOK}\n"),
+    case("old-key", "the lookup fails", {"code": 1, "old_secret": ["oldkey", "oldtok"]}, phase="done",
+         env={"STUB_API_FAIL": "1"}, typed=f"{GOODKEY}\n{GOODTOK}\n"),
+    case("old-key", "no Secret yet", {"code": 0, "old_secret": [GOODKEY, GOODTOK], "prev_secrets": []},
+         phase="done", noold=True, typed=f"{GOODKEY}\n{GOODTOK}\n"),
+    case("old-key", "before set-aside, which would replace it", {"code": 1}, phase="stopped",
+         typed=f"{GOODKEY}\n{GOODTOK}\n"),
+    case("old-key", "verified by a sealed OpenBao after a restore", {"code": 0, "unverified": False},
+         phase="restoring", state="True True", goodkey=GOODKEY, goodtok=GOODTOK,
+         typed=f"{GOODKEY}\n{GOODTOK}\n", says=["이 unseal 키로 열렸습니다", "root 토큰도 동작"]),
+    case("old-key", "a key that OpenBao does not take", {"code": 0, "unverified": True}, phase="restoring",
+         state="True True", goodkey=GOODKEY, goodtok=GOODTOK, typed=f"{OTHERKEY}\n{GOODTOK}\n"),
+    # LOW
+    case("status", "a repeated key in the state file", {"code": 1}, phase="done",
+         state_text="TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=init\nPHASE=done\n", says=DAMAGED),
+    case("status", "a TS that is no number", {"code": 1}, phase="done",
+         state_text="TS=x\nDIR=$DIR\nSNAPWAS=false\nPHASE=done\n", says=["올바른 PHASE가 없습니다"]),
+    case("status", "undoing without UNDOFROM", {"code": 1}, phase="done",
+         state_text="TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=undoing\n", says=["올바른 PHASE가 없습니다"]),
+    case("status", "an unknown UNDOFROM", {"code": 1}, phase="done",
+         state_text="TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=undoing\nUNDOFROM=x\n", says=["올바른 PHASE가 없습니다"]),
+    case("finish-restore", "killed before the old Secret is written", {"phase": "restoring", "secret": "newkey"},
+         phase="restoring", goodkey="oldkey", goodtok="oldtok", env=killed("replace -f -")),
+    case("stop", "a gate record from the future", {"code": 1, "phase": "-", "gate": False, "au": "false"},
+         record="future", **WRONG),
+    case("undo", "removes the gate record", {"gate": False, "code": 0}, record="fresh"),
+    case("init", "says that Ctrl-C has no effect", {"phase": "save"}, phase="init", state="False True",
+         says=["Ctrl-C는 효과가 없습니다"]),
+    case("init", "names the holder of the lock", {"code": 1}, phase="init", state="False True", locked=True,
+         says=["sudo fuser -v"]),
 
     case("set-aside", "stopped", {"data": "-", "old": True, "kept": True, "phase": "init"}, phase="stopped"),
     case("set-aside", "the copy is excluded from Velero", {"labels": ["openbao-init-old"], "phase": "init"},
@@ -657,12 +742,37 @@ MUTATIONS = [
     ("stop", "    kubectl scale statefulset openbao -n storage --replicas=0 &&\n    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s && set_phase stopped", "    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s && set_phase stopped"),
     ("stop", "--timeout=180s && set_phase stopped", "--timeout=180s; set_phase stopped"),
     ("stop", 'mkdir -m 700 "$W"', 'mkdir "$W"'),
-    ("undo", "    kubectl scale statefulset openbao -n storage --replicas=0 &&\n    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&\n    { ! sudo", "    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&\n    { ! sudo"),
-    ("undo", "    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&\n    { ! sudo", "    { ! sudo"),
+    ("undo", "    kubectl scale statefulset openbao -n storage --replicas=0 &&\n    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&\n    { [ ", "    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&\n    { [ "),
+    ("undo", "    kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&\n    { [ ", "    { [ "),
     ("undo", 'sudo mv "$DIR" "$DIR.failed-$TS"', 'sudo rm -rf "$DIR"'),
     ("undo", 'resume_bao && resume_snapshot && mv "$W" "$W.aborted-$TS"', 'resume_bao && resume_snapshot && rm -rf "$W"'),
     ("undo", 'sudo test -d "${DIR%/*}" || refuse', "true || refuse"),
-    ("undo", 'sudo test -d "$DIR.old-$TS" || sudo test -d "$DIR" ||\n        refuse', "true ||\n        refuse"),
+    ("undo", '[ "$old_there" = yes ] || { [ "$PHASE" = undoing ]', '[ "$old_there" = yes ] || { true'),
+    ("undo", '        refuse "옛 데이터 $DIR.old-$TS 가 없습니다.', '        true "옛 데이터 $DIR.old-$TS 가 없습니다.'),
+    ("undo", 'elif sudo test ! -e "$DIR.old-$TS"; then old_there=no', 'elif true; then old_there=no'),
+    ("undo", '{ [ "$old_there" = no ] ||', '{ ! sudo test -d "$DIR.old-$TS" ||'),
+    ("undo", '[ "$DRY" = yes ] || rm -f "$GATE_RECORD"\n  if [ -z "$PHASE" ]', 'if [ -z "$PHASE" ]'),
+    # old-key
+    ("old-key", "need_phase init save 'done' restoring", "true"),
+    ("old-key", '[[ "$key" =~ $KEY_FORM ]] ||', "true ||"),
+    ("old-key", '[[ "$token" =~ $TOKEN_FORM ]] ||', "true ||"),
+    ("old-key", 'die "$name 을 조회하지 못했습니다.', 'true "$name 을 조회하지 못했습니다.'),
+    ("old-key", '  if [ -n "$have" ]; then\n    while :; do', '  if false; then\n    while :; do'),
+    ("old-key", '      [ -n "$have" ] || break\n', "      break\n"),
+    ("old-key", '    copy_secret "$name" "$aside" && [ "$(secret_data "$name")" = "$(secret_data "$aside")" ] ||\n      die', '    copy_secret "$name" "$aside" || true ||\n      die'),
+    ("old-key", '    echo "확인되지 않음: 지금 OpenBao로는', '    echo "지금 OpenBao로는'),
+    ("old-key", 'if [ "$PHASE" = restoring ] && [ "$(bao_state)" = "True True" ]; then', "if false; then"),
+    ("old-key", '    if [ "$(bao_state)" = "True False" ]; then\n      echo "확인:', '    if true; then\n      echo "확인:'),
+    # state file, gate record
+    ("status", '    [[ "$seen" != *" $key "* ]] || bad=yes\n', ""),
+    ("status", '[[ "$TS" =~ ^[0-9]+$ ]] && ', ""),
+    ("status", '[ "$PHASE" != undoing ] || known_phase "$UNDOFROM" || bad=yes', "true"),
+    ("finish-restore", 'if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored &&', 'if set_phase restored && copy_secret "openbao-init-old-$TS" openbao-init &&'),
+    ("stop", '[ "$age" -ge 0 ] && ', ""),
+    ("status", 'for path in "$W" "$GATE_RECORD"; do', 'for path in "$W"; do'),
+    ("gate", '{ [ "$path" = "$GATE_RECORD" ] && [ -z "$(find -H "$path" -maxdepth 0 -mmin "-$((GATE_TTL / 60))")" ]; } ||', "false ||"),
+    ("init", '  echo "init을 실행합니다.', '  true "init을 실행합니다.'),
+    ("init", "  잡고 있는 프로세스: sudo fuser -v", "  "),
     ("configure", "  set_phase undoing || exit 1", "  true"),
     ("undo", '  [ "$from" != undoing ] || from=$UNDOFROM\n  case', "  case"),
     # secrets
@@ -670,7 +780,8 @@ MUTATIONS = [
     ("init", "trap '' HUP INT TERM; umask 077;", "trap '' HUP INT TERM;"),
     ("save", "( umask 077; python3", "( python3"),
     ("save", '    kubectl label secret openbao-init -n storage velero.io/exclude-from-backup=true --overwrite &&\n', ""),
-    ("set-aside", '"labels":{"velero.io/exclude-from-backup":"true"}', '"labels":{}'),
+    ("set-aside", '"labels":{"velero.io/exclude-from-backup":"true"}},"data":s.get', '"labels":{}},"data":s.get'),
+    ("old-key", '"labels":{"velero.io/exclude-from-backup":"true"}},"data":{"unseal', '"labels":{}},"data":{"unseal'),
     ("set-aside", '"data":s.get("data",{})}', '"data":s["data"]}'),
     # checks before and after
     ("init", ' && [ "$(bao_state)" = "False True" ]; }; then', "; }; then"),
@@ -764,41 +875,39 @@ def signalled(script: str) -> list[str]:
 
 
 def doc_blocks(section: str) -> list[str]:
-    """The two manual blocks of section 12 (old Secret by hand, new root token): no value on a command line."""
+    """The new-root-token block of section 12: no value on a command line, stored only when OpenBao takes it."""
     found = []
     blocks = re.findall(r"^```bash\n(.*?)^```$", section, re.M | re.S)
-    old = "".join(b for b in blocks if re.search(r"read -r TS\b|openbao-init-old-\$TS|^read -rs (UNSEAL_KEY|ROOT_TOKEN)", b, re.M))
-    token = "".join(b for b in blocks if "SSO_TOKEN" in b)
-    for name, script, typed, exists in (("old Secret", old, "7\noldkey\noldtok\n", False),
-                                        ("old Secret again", old, "7\noldkey\noldtok\n", True),
-                                        ("new root token", token, "oldtok\n", True)):
-        if not script:
-            found.append(f"section 12: no block for {name}")
-            continue
+    with_read = {word: next((blocks[i - 1] + b for i, b in enumerate(blocks) if word in b), "")
+                 for word in ("NEW_TOKEN", "bao delete -tls-skip-verify sys/generate-root-token")}
+    token, cancel = with_read.values()
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Box(tmp, "", {})
+        done = subprocess.run(["bash", "-c", cancel], cwd=box.top, env=box.env, input="oldtok\n",
+                              capture_output=True, text=True, timeout=HANG_TIMEOUT)
+        argv = box.read(box.top / "argv")
+        if "generate-root-token/attempt" not in argv or "oldtok" in argv + done.stdout + done.stderr:
+            found.append(f"cancel a root token attempt: no such call, or a value on a command line: {done.stderr[-200:]}")
+    if "kubectl create secret generic" in section:
+        found.append("section 12 writes a Secret by hand again: use old-key")
+    for name, made, works in (("accepted", GOODTOK, True), ("refused by OpenBao", GOODTOK, False),
+                              ("not a token", "warning: x", False), ("none", "", True)):
         with tempfile.TemporaryDirectory() as tmp:
-            box = Box(tmp, "", {})
-            if exists:
-                (box.top / "openbao-init-old-7.key").write_text("x")
-                (box.top / "openbao-init-old-7.tok").write_text("x")
+            box = Box(tmp, "", {"state": "True False", "goodtok": made if works else "s.other"})
             stub = KUBECTL.replace('case "$*" in', '''case "$*" in
   "patch secret openbao-init "*) cat > patched; exit ;;
-  "exec -i"*"generate-root-token"*) cat >/dev/null; echo newtok; exit ;;''', 1)
+  "exec -i"*"sys/decode-token"*) cat >/dev/null; printf %s "$STUB_NEW"; exit ;;''', 1)
             (box.top / "kubectl").write_text(stub)
-            done = subprocess.run(["bash", "-c", script], cwd=box.top, env={**box.env, "TMPDIR": tmp}, input=typed,
-                                  capture_output=True, text=True, timeout=HANG_TIMEOUT)
+            done = subprocess.run(["bash", "-c", token], cwd=box.top, env={**box.env, "STUB_NEW": made},
+                                  input="oldtok\n", capture_output=True, text=True, timeout=HANG_TIMEOUT)
             argv = box.read(box.top / "argv")
-            hidden = [*SECRETS, *(base64.b64encode(v.encode()).decode() for v in SECRETS)]
+            hidden = [v for v in (*SECRETS, GOODTOK) if v]
+            hidden += [base64.b64encode(v.encode()).decode() for v in hidden]
             if any(v in argv or v in done.stdout + done.stderr for v in hidden):
-                found.append(f"{name}: a value on a command line or in the output")
-            if name.startswith("old"):
-                got = [box.read(box.top / f"openbao-init-old-7.{e}") for e in ("key", "tok")]
-                if got != ["oldkey", "oldtok"] or not (box.top / "openbao-init-old-7.label").exists():
-                    found.append(f"{name}: got {got}, velero label "
-                                 f"{(box.top / 'openbao-init-old-7.label').exists()}: {done.stderr[-200:]}")
-                if list(box.top.glob("tmp.*")):
-                    found.append(f"{name}: temporary key files left")
-            elif base64.b64encode(b"newtok").decode() not in box.read(box.top / "patched"):
-                found.append(f"{name}: openbao-init not patched: {done.stderr[-200:]}")
+                found.append(f"new root token, {name}: a value on a command line or in the output")
+            patched = base64.b64encode(made.encode()).decode() in box.read(box.top / "patched") and bool(made)
+            if patched != (name == "accepted") or (name != "accepted" and (box.top / "patched").exists()):
+                found.append(f"new root token, {name}: patched={patched}: {done.stdout[-200:]}{done.stderr[-200:]}")
     return found
 
 

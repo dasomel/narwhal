@@ -20,6 +20,9 @@ GATE_TTL=1800
 SCRIPTS_DIR=${NARWHAL_SCRIPTS_DIR:-/home/vagrant/scripts}
 BAD_KEY='invalid key|message authentication failed'
 DIR_FORM='^/[A-Za-z0-9._/-]+$'   # what the state file may name
+# 32 or 33 bytes as base64 or hex, and a service token: what `old-key` accepts.
+KEY_FORM='^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{44}|[0-9a-fA-F]{64}|[0-9a-fA-F]{66})$'
+TOKEN_FORM='^s\.[A-Za-z0-9._-]{20,}$'
 PHASE='' TS='' DIR='' SNAPWAS='' UNDOFROM=''
 DRY=no CORRUPT=no DISCARD=no VIA_CORRUPT=no
 
@@ -32,6 +35,7 @@ usage: openbao-reinit.sh <command> [--dry-run]
   set-aside                 copy the old Secret and snapshots aside, move the old data directory
   init                      initialize the empty OpenBao; keys go to mode 600 files
   save                      unseal, write the Secret openbao-init, resume
+  old-key                   make openbao-init-old-<TS> from the offline copy (hidden prompts, or 2 lines on stdin)
   restore                   restore ./x.snap into the new OpenBao (first choice when data was lost)
   finish-restore            decide by which key opens OpenBao whether the restore happened
   configure                 recreate auth, policies and KV mounts (11-3 and 13-2)
@@ -49,7 +53,7 @@ version_line() { echo "openbao-reinit.sh ${VERSION} (sha256 $( (sha256sum "$0" 2
 record_valid() {   # gate passed less than GATE_TTL seconds ago
   local at='' age
   [ -f "$GATE_RECORD" ] || return 1
-  read -r at < "$GATE_RECORD" || true
+  read -r at 2>/dev/null < "$GATE_RECORD" || true
   [[ "$at" =~ ^[1-9][0-9]*$ ]] || return 1
   age=$(($(date +%s) - at))
   [ "$age" -ge 0 ] && [ "$age" -lt "$GATE_TTL" ]
@@ -101,7 +105,7 @@ known_phase() { case "$1" in stopping|stopped|init|save|done|restoring|restored|
 # D-REINIT-STATE: the state file is parsed, never sourced. 1 = the work directory exists but does not say where the
 # procedure is: then nothing may run.
 read_state() {
-  local line key value bad=no
+  local line key value bad=no seen=' '
   [ -e "$W" ] || return 0
   if [ ! -f "$W/state" ]; then   # `stop` died before its first record: nothing was changed
     [ -z "$(find "$W" -mindepth 1 ! -name state.new)" ] && return 0
@@ -110,6 +114,8 @@ read_state() {
   while IFS= read -r line || [ -n "$line" ]; do
     key=${line%%=*} value=${line#*=}
     [ "$value" != "''" ] || value=''
+    [[ "$seen" != *" $key "* ]] || bad=yes
+    seen+="$key "
     case "$key" in
       TS) TS=$value ;;
       DIR) DIR=$value ;;
@@ -312,10 +318,12 @@ cmd_init() {
     echo "중단: 빈 OpenBao가 아닙니다($(bao_state)). undo를 실행합니다."; exit 1
   fi
   set_phase save || exit 1
-  # D-REINIT-INIT: the only copy of the new keys is this output. A dropped session or Ctrl-C must not stop it, and
-  # no trap removes the file: it goes only here, after bao has finished, when it is empty.
-  ( trap '' HUP INT TERM; umask 077; kubectl exec openbao-0 -n storage -- bao operator init -tls-skip-verify \
-      -key-shares=1 -key-threshold=1 -format=json > "$W/init.json" ) || rc=$?
+  # D-REINIT-INIT: the only copy of the new keys is this output. HUP and INT are ignored (bash and kubectl keep
+  # them ignored), so a dropped session or Ctrl-C does not stop it. TERM still ends kubectl. No trap removes the
+  # file: it goes only here, after kubectl has ended, when it is empty. The bao client gives up after 60 s.
+  echo "init을 실행합니다. 보통 60초(bao 클라이언트 제한) 안에 끝나며 그동안 Ctrl-C는 효과가 없습니다. 더 걸리면 다른 셸에서 kubectl 프로세스를 종료(TERM)합니다."
+  ( trap '' HUP INT TERM; umask 077; kubectl exec openbao-0 -n storage -- env BAO_CLIENT_TIMEOUT=60s \
+      bao operator init -tls-skip-verify -key-shares=1 -key-threshold=1 -format=json > "$W/init.json" ) || rc=$?
   [ -s "$W/init.json" ] || rm -f "$W/init.json"
   if [ "$rc" != 0 ] || [ ! -s "$W/init.json" ]; then
     echo "중단: bao operator init이 실패했거나 출력이 없습니다. save를 실행해 상태를 확인합니다."; exit 1
@@ -374,8 +382,60 @@ cmd_restore() {
     fi
     echo "계속: 성공이든 실패든 finish-restore를 실행합니다."
   else
-    echo "중단: 복원을 시작하지 않았습니다(token 파일, OpenBao 상태, openbao-init-old-$TS 를 확인)."; exit 1
+    echo "중단: 복원을 시작하지 않았습니다(token 파일, OpenBao 상태, openbao-init-old-$TS 를 확인. Secret이 없으면 old-key)."; exit 1
   fi
+}
+
+secret_data() { kubectl get secret "$1" -n storage -o jsonpath='{.data}'; }
+# D-REINIT-OLDKEY: openbao-init-old-<TS> can be the only copy of the old key, so nothing replaces it before it has
+# been copied to a new name, and only input of the right form is written. Only after `set-aside`, which writes the
+# same Secret from openbao-init.
+cmd_old_key() {
+  local key='' token='' name aside='' have n=1
+  need_phase init save 'done' restoring
+  name=openbao-init-old-$TS
+  plan "unseal 키와 root 토큰을 묻고(또는 stdin 두 줄) 형식을 확인" \
+    "$name 이 있으면 $name-prev<N> 으로 복사" "kubectl create/replace Secret $name (Velero 제외 label)"
+  IFS=$' \t\r\n' read -rsp 'unseal key (화면에 보이지 않음): ' key || true
+  [ ! -t 0 ] || echo
+  [[ "$key" =~ $KEY_FORM ]] || { echo "중단: unseal 키의 형식이 아닙니다(base64 44자 또는 hex 64/66자). 아무것도 바꾸지 않았습니다."; exit 1; }
+  IFS=$' \t\r\n' read -rsp 'root token (화면에 보이지 않음): ' token || true
+  [ ! -t 0 ] || echo
+  [[ "$token" =~ $TOKEN_FORM ]] || { echo "중단: root 토큰의 형식이 아닙니다(s. 로 시작). 아무것도 바꾸지 않았습니다."; exit 1; }
+  have=$(kubectl get secret "$name" -n storage --ignore-not-found -o name) || die "$name 을 조회하지 못했습니다. 아무것도 바꾸지 않았습니다."
+  if [ -n "$have" ]; then
+    while :; do
+      aside=$name-prev$n
+      n=$((n + 1))
+      have=$(kubectl get secret "$aside" -n storage --ignore-not-found -o name) || die "$aside 를 조회하지 못했습니다. 아무것도 바꾸지 않았습니다."
+      [ -n "$have" ] || break
+    done
+    copy_secret "$name" "$aside" && [ "$(secret_data "$name")" = "$(secret_data "$aside")" ] ||
+      die "기존 $name 을 $aside 로 남기지 못했습니다. $name 은 바꾸지 않았습니다."
+    echo "기존 값은 $aside 에 남겼습니다."
+  fi
+  if printf '%s\n%s\n' "$key" "$token" |
+    python3 -c 'import base64,json,sys; k,t=sys.stdin.read().split("\n")[:2]; e=lambda v: base64.b64encode(v.encode()).decode(); print(json.dumps({"apiVersion":"v1","kind":"Secret","type":"Opaque","metadata":{"name":sys.argv[1],"namespace":"storage","labels":{"velero.io/exclude-from-backup":"true"}},"data":{"unseal_keys_b64":e(k),"root_token":e(t)}}))' "$name" |
+    if [ -n "$aside" ]; then kubectl replace -f -; else kubectl create -f -; fi &&
+    kubectl get secret "$name" -n storage -o jsonpath='{.data.unseal_keys_b64}' | base64 -d | cmp -s - <(printf %s "$key") &&
+    kubectl get secret "$name" -n storage -o jsonpath='{.data.root_token}' | base64 -d | cmp -s - <(printf %s "$token"); then
+    echo "$name 을 저장했습니다."
+  else
+    die "$name 을 저장하지 않았거나 확인하지 못했습니다. old-key를 다시 실행합니다."
+  fi
+  # Only a sealed OpenBao after a restore can hold the old data; elsewhere it cannot say anything about this key.
+  if [ "$PHASE" = restoring ] && [ "$(bao_state)" = "True True" ]; then
+    bao_unseal_stdin < <(printf %s "$key") >/dev/null || true
+    if [ "$(bao_state)" = "True False" ]; then
+      echo "확인: OpenBao가 이 unseal 키로 열렸습니다."
+      if bao_lookup < <(printf %s "$token"); then echo "확인: root 토큰도 동작합니다."; else echo "root 토큰은 확인되지 않았습니다(폐기됐거나 틀림)."; fi
+    else
+      echo "확인되지 않음: 지금 OpenBao는 이 키로 열리지 않습니다(복원이 안 됐거나 키가 틀림)."
+    fi
+  else
+    echo "확인되지 않음: 지금 OpenBao로는 옛 키와 토큰을 확인할 수 없습니다. 맞는지는 finish-restore나 undo 뒤 unseal에서 드러납니다."
+  fi
+  echo "다음: $(next_step)"
 }
 
 # D-REINIT-WHICHKEY: whether the restore happened is decided by the key that opens OpenBao, not by the exit status.
@@ -514,7 +574,7 @@ cmd_cleanup() {
 }
 
 cmd_undo() {
-  local old='' have='' from
+  local old='' have='' from old_there
   [ "$DRY" = yes ] || rm -f "$GATE_RECORD"
   if [ -z "$PHASE" ]; then
     plan "옮긴 것이 없어 재개만 함: openbao와 argocd-application-controller를 1로, openbao-auto-unseal 재개"
@@ -530,10 +590,16 @@ cmd_undo() {
   esac
   # D-REINIT-UNDOCHECK: without the NFS directory, "no .old" would read as "nothing was moved".
   sudo test -d "${DIR%/*}" || refuse "${DIR%/*} 를 읽지 못합니다. NFS 디스크 마운트와 sudo를 확인합니다. 아무것도 바꾸지 않았습니다."
+  # Decided once: "absent" needs its own positive answer, so a failing sudo refuses instead of skipping the move.
+  if sudo test -d "$DIR.old-$TS"; then old_there=yes
+  elif sudo test ! -e "$DIR.old-$TS"; then old_there=no
+  else refuse "$DIR.old-$TS 를 확인하지 못했습니다(sudo). 아무것도 바꾸지 않았습니다."; fi
+  # After `set-aside` the old data is in .old-<TS>, and from `save` on DIR is the NEW store. DIR counts alone only
+  # when an earlier `undo` may already have moved the old data back.
   case "$from" in
     init|save|done|restoring|restored)
-      sudo test -d "$DIR.old-$TS" || sudo test -d "$DIR" ||
-        refuse "$DIR 도 $DIR.old-$TS 도 없습니다. 아무것도 바꾸지 않았습니다." ;;
+      [ "$old_there" = yes ] || { [ "$PHASE" = undoing ] && sudo test -d "$DIR"; } ||
+        refuse "옛 데이터 $DIR.old-$TS 가 없습니다. 아무것도 바꾸지 않았습니다." ;;
   esac
   plan "kubectl scale statefulset argocd-application-controller -n devtools --replicas=0" \
     "kubectl scale statefulset openbao -n storage --replicas=0" \
@@ -549,7 +615,7 @@ cmd_undo() {
     kubectl wait --for=delete pod/argocd-application-controller-0 -n devtools --timeout=120s &&
     kubectl scale statefulset openbao -n storage --replicas=0 &&
     kubectl wait --for=delete pod/openbao-0 -n storage --timeout=180s &&
-    { ! sudo test -d "$DIR.old-$TS" ||
+    { [ "$old_there" = no ] ||
       { { ! sudo test -d "$DIR" || sudo mv "$DIR" "$DIR.failed-$TS"; } && sudo mv "$DIR.old-$TS" "$DIR"; }; } &&
     old=$(kubectl get secret "openbao-init-old-$TS" -n storage --ignore-not-found -o name) &&
     { [ -z "$old" ] || copy_secret "openbao-init-old-$TS" openbao-init; } &&
@@ -590,7 +656,9 @@ preflight() {
   parent=$(dirname "$W")
   [ -d "$parent" ] && [ -x "$parent" ] || die "$parent 에 들어갈 수 없습니다. Vagrant는 vagrant 사용자, Kakao는 sudo -i로 실행합니다."
   for path in "$W" "$GATE_RECORD"; do
+    # another user's EXPIRED gate record stands for nothing: `gate` replaces it
     [ ! -e "$path" ] || [ -O "$path" ] ||
+      { [ "$path" = "$GATE_RECORD" ] && [ -z "$(find -H "$path" -maxdepth 0 -mmin "-$((GATE_TTL / 60))")" ]; } ||
       die "$path 는 사용자 $(find "$path" -maxdepth 0 -printf '%u' 2>/dev/null || stat -f %Su "$path")의 것입니다. 그 사용자로 실행합니다."
   done
   if [ -z "${KUBECONFIG:-}" ]; then
@@ -605,7 +673,8 @@ preflight() {
 take_lock() {
   command -v flock >/dev/null || die "flock이 없습니다(util-linux)."
   exec 9< "$(dirname "$W")"
-  flock -n 9 || die "다른 openbao-reinit이 실행 중입니다(끊긴 셸의 kubectl이 남았을 수 있음). 끝난 뒤 다시 실행합니다."
+  flock -n 9 || die "다른 openbao-reinit이 실행 중입니다(끊긴 셸의 kubectl이 남았을 수 있음). 끝난 뒤 다시 실행합니다.
+  잡고 있는 프로세스: sudo fuser -v $(dirname "$W")  (ACCESS 열에 f가 있는 bash, kubectl)"
 }
 
 main() {
@@ -617,7 +686,7 @@ main() {
       --dry-run) DRY=yes ;;
       --data-is-corrupt) CORRUPT=yes ;;
       --discard-new-data) DISCARD=yes ;;
-      gate|stop|set-aside|init|save|restore|finish-restore|configure|verify|cleanup|undo|status)
+      gate|stop|set-aside|init|save|old-key|restore|finish-restore|configure|verify|cleanup|undo|status)
         [ -z "$cmd" ] || { usage >&2; exit 2; }
         cmd=$1 ;;
       *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;

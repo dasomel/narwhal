@@ -1,4 +1,6 @@
 "use client"
+
+import { fetchRoutes } from "./routes-table"
 import { useQuery } from "@tanstack/react-query"
 import { useEffect } from "react"
 
@@ -18,7 +20,7 @@ export function SettingsPrewarmer() {
 
   const routesQuery = useQuery({
     queryKey: ["apisix-routes"],
-    queryFn: () => fetch("/api/settings/routes").then((r) => r.json()),
+    queryFn: fetchRoutes,
     staleTime: 60_000,
   })
 

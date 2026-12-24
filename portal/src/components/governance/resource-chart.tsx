@@ -106,21 +106,21 @@ export function ResourceChart() {
   const statCards = [
     {
       label: scopedBasis ? t("resources.stat.cpuUsageScoped") : t("resources.stat.cpuUsage"),
-      value: `${cluster.cpuPercent.toFixed(1)}%`,
+      value: cluster.cpuPercent === null ? "—" : `${cluster.cpuPercent.toFixed(1)}%`,
       color: "text-indigo-600 dark:text-indigo-400",
       bg: "bg-indigo-50/50 border-indigo-150/40 dark:bg-indigo-950/20 dark:border-indigo-900/40",
       tooltip: usageTooltip,
     },
     {
       label: scopedBasis ? t("resources.stat.memUsageScoped") : t("resources.stat.memUsage"),
-      value: `${cluster.memPercent.toFixed(1)}%`,
+      value: cluster.memPercent === null ? "—" : `${cluster.memPercent.toFixed(1)}%`,
       color: "text-emerald-600 dark:text-emerald-400",
       bg: "bg-emerald-50/50 border-emerald-150/40 dark:bg-emerald-950/20 dark:border-emerald-900/40",
       tooltip: usageTooltip,
     },
     {
       label: t("resources.stat.totalPods"),
-      value: cluster.totalPods,
+      value: cluster.totalPods ?? "—",
       color: "text-foreground",
       bg: "bg-card border-border"
     },

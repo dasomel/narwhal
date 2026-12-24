@@ -61,6 +61,8 @@ export async function GET() {
   const teams = session.teams ?? []
   const hasAccess = await hasSessionAccess(session)
   const namespaces = hasAccess ? await getNamespaces() : []
+  // #1180: "no namespaces in scope" must not be the answer when the list was not read.
+  if (hasAccess && namespaces.length === 0) return NextResponse.json({ error: "Namespaces could not be read", reason: "unreachable" }, { status: 503 })
   const scope = hasAccess ? await getEffectiveScope(session) : null
   const diagnosis = diagnoseClaims(groups, teams, namespaces)
   const configured = hasAccess ? configuredMappings() : { teams: [], roleDefaults: {} }

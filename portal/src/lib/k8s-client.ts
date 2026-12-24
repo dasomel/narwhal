@@ -662,11 +662,17 @@ export async function getNamespacesForScope(scope: {
   clusterId?: string
 }): Promise<NamespaceInfo[]> {
   const clusterId = scope.clusterId
-  if (scope.all) return getNamespaces(clusterId)
+  // #1180: a cluster has namespaces, so an empty full list means it was not read.
+  const readAll = async () => {
+    const all = await getNamespaces(clusterId)
+    if (all.length === 0) throw new Error("namespace list could not be read")
+    return all
+  }
+  if (scope.all) return readAll()
 
   const names = Array.from(scope.namespaces)
   if (names.length === 0 || names.length > SMALL_SCOPE_NAMESPACE_THRESHOLD) {
-    const all = await getNamespaces(clusterId)
+    const all = await readAll()
     return all.filter((ns) => scope.namespaces.has(ns.name))
   }
 
@@ -678,8 +684,9 @@ export async function getNamespacesForScope(scope: {
       return toNamespaceInfo(raw)
     } catch (err) {
       if (err instanceof K8sClusterContextError) throw err
+      if (err instanceof K8sHttpError && err.status === 404) return null
       console.warn(`[k8s] Namespace fetch failed for ${name}:`, (err as Error).message)
-      return null
+      throw err
     }
   })
   return results.filter((r): r is NamespaceInfo => r !== null)
@@ -877,7 +884,7 @@ export async function getEvents(namespace?: string): Promise<K8sEvent[] | null> 
   }
 }
 
-export async function getEventsBounded(): Promise<{ items: K8sEvent[]; truncated: boolean }> {
+export async function getEventsBounded(): Promise<{ items: K8sEvent[]; truncated: boolean } | null> {
   try {
     const { items, truncated } = await listBounded<RawEvent>("/api/v1/events", { maxPages: EVENTS_MAX_PAGES })
     return {
@@ -895,7 +902,7 @@ export async function getEventsBounded(): Promise<{ items: K8sEvent[]; truncated
       truncated,
     }
   } catch {
-    return { items: [], truncated: false }
+    return null
   }
 }
 
@@ -2104,30 +2111,6 @@ export async function getPodsList(namespace: string, app?: string, clusterId?: s
   } catch (err) {
     if (err instanceof K8sClusterContextError) throw err
     console.warn(`[getPodsList] Failed to fetch pods list in ${namespace}:`, err)
-    if (process.env.NODE_ENV === "development") {
-      return [
-        {
-          name: app ? `${app}-pod-1` : "mock-pod-1",
-          namespace,
-          phase: "Running",
-          ready: "1/1",
-          restarts: 0,
-          node: "mock-node-1",
-          age: new Date().toISOString(),
-          images: ["nginx:latest"],
-        },
-        {
-          name: app ? `${app}-pod-2` : "mock-pod-2",
-          namespace,
-          phase: "Running",
-          ready: "2/2",
-          restarts: 1,
-          node: "mock-node-2",
-          age: new Date().toISOString(),
-          images: ["redis:alpine", "postgres:15"],
-        },
-      ]
-    }
     throw err
   }
 }
@@ -2201,37 +2184,6 @@ export async function getPodDetail(namespace: string, name: string, clusterId?: 
   } catch (err) {
     if (err instanceof K8sClusterContextError) throw err
     console.warn(`[getPodDetail] Failed to fetch pod detail for ${namespace}/${name}:`, err)
-    if (process.env.NODE_ENV === "development") {
-      return {
-        name,
-        namespace,
-        phase: "Running",
-        podIP: "10.244.1.23",
-        node: "mock-node-1",
-        qosClass: "Burstable",
-        serviceAccount: "default",
-        createdAt: new Date().toISOString(),
-        labels: { app: name, tier: "frontend" },
-        owner: { kind: "ReplicaSet", name: `${name}-abcde` },
-        containers: [
-          {
-            name: "main",
-            image: "nginx:latest",
-            ready: true,
-            restarts: 0,
-            state: "running",
-            requests: { cpu: "100m", memory: "128Mi" },
-            limits: { cpu: "500m", memory: "512Mi" },
-          },
-        ],
-        conditions: [
-          { type: "Initialized", status: "True" },
-          { type: "Ready", status: "True" },
-          { type: "ContainersReady", status: "True" },
-          { type: "PodScheduled", status: "True" },
-        ],
-      }
-    }
     throw err
   }
 }
@@ -2284,26 +2236,6 @@ export async function getResourceEvents(namespace: string, name: string, cluster
   } catch (err) {
     if (err instanceof K8sClusterContextError) throw err
     console.warn(`[getResourceEvents] Failed to fetch events for ${namespace}/${name}:`, err)
-    if (process.env.NODE_ENV === "development") {
-      return [
-        {
-          type: "Normal",
-          reason: "Scheduled",
-          message: `Successfully assigned ${namespace}/${name} to mock-node-1`,
-          count: 1,
-          firstSeen: new Date().toISOString(),
-          lastSeen: new Date().toISOString(),
-        },
-        {
-          type: "Normal",
-          reason: "Pulled",
-          message: "Container image already present on machine",
-          count: 1,
-          firstSeen: new Date().toISOString(),
-          lastSeen: new Date().toISOString(),
-        },
-      ]
-    }
     throw err
   }
 }
@@ -2342,40 +2274,6 @@ export async function getClusterRoles(clusterId?: string): Promise<K8sClusterRol
     if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] ClusterRoles fetch failed:", (err as Error).message)
     // The dev fixture stands in for the local cluster only; never present it as another cluster's roles.
-    if (isDefaultCluster(clusterId) && process.env.NODE_ENV === "development") {
-      return [
-        {
-          name: "cluster-admin",
-          rules: [
-            {
-              apiGroups: ["*"],
-              resources: ["*"],
-              verbs: ["*"],
-            },
-          ],
-        },
-        {
-          name: "admin",
-          rules: [
-            {
-              apiGroups: ["*"],
-              resources: ["*"],
-              verbs: ["*"],
-            },
-          ],
-        },
-        {
-          name: "view",
-          rules: [
-            {
-              apiGroups: ["*"],
-              resources: ["*"],
-              verbs: ["get", "list", "watch"],
-            },
-          ],
-        },
-      ]
-    }
     // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
     return readerFailure(err, "getClusterRoles", clusterId)
   }
@@ -2397,21 +2295,6 @@ export async function getRoles(clusterId?: string): Promise<K8sRole[]> {
     if (err instanceof K8sClusterContextError) throw err
     console.warn("[k8s] Roles fetch failed:", (err as Error).message)
     // The dev fixture stands in for the local cluster only; never present it as another cluster's roles.
-    if (isDefaultCluster(clusterId) && process.env.NODE_ENV === "development") {
-      return [
-        {
-          name: "namespace-editor",
-          namespace: "default",
-          rules: [
-            {
-              apiGroups: ["*"],
-              resources: ["*"],
-              verbs: ["create", "update", "patch", "delete"],
-            },
-          ],
-        },
-      ]
-    }
     // D-READER-UNAVAILABLE: a failed read is an error, never an empty role list.
     return readerFailure(err, "getRoles", clusterId)
   }
@@ -2442,45 +2325,7 @@ export interface K8sRawPodMinimal {
 const CLUSTER_WIDE_POD_MAX_PAGES = 100
 
 export async function getAllPodsMinimal(): Promise<BoundedList<K8sRawPodMinimal>> {
-  try {
-    return await listBounded<K8sRawPodMinimal>("/api/v1/pods", { maxPages: CLUSTER_WIDE_POD_MAX_PAGES })
-  } catch (err) {
-    console.warn("[k8s] Failed to fetch all pods:", (err as Error).message)
-    if (process.env.NODE_ENV === "development") {
-      return {
-        truncated: false,
-        pages: 1,
-        items: [
-          {
-            metadata: { name: "frontend-pod-1", namespace: "default" },
-            spec: {
-              containers: [
-                { name: "web", resources: { requests: { cpu: "100m", memory: "128Mi" } } },
-              ],
-            },
-          },
-          {
-            metadata: { name: "frontend-pod-2", namespace: "default" },
-            spec: {
-              containers: [
-                { name: "web", resources: { requests: { cpu: "100m" } } },
-              ],
-            },
-          },
-          {
-            metadata: { name: "backend-pod-1", namespace: "default" },
-            spec: {
-              containers: [
-                { name: "api", resources: {} },
-              ],
-            },
-          },
-        ],
-      }
-    }
-    // #52 review: a failed or expired pagination must not read as "empty cluster".
-    return { items: [], truncated: true, pages: 0 }
-  }
+  return await listBounded<K8sRawPodMinimal>("/api/v1/pods", { maxPages: CLUSTER_WIDE_POD_MAX_PAGES })
 }
 
 export interface K8sPodForDistribution {
@@ -2511,136 +2356,11 @@ export interface K8sNodeForDistribution {
 }
 
 export async function getAllNodesForDistribution(): Promise<BoundedList<K8sNodeForDistribution>> {
-  try {
-    return await listBounded<K8sNodeForDistribution>("/api/v1/nodes")
-  } catch (err) {
-    console.warn("[k8s] Failed to fetch all nodes for distribution:", (err as Error).message)
-    if (process.env.NODE_ENV === "development") {
-      return {
-        truncated: false,
-        pages: 1,
-        items: [
-          { metadata: { name: "node-master-1", labels: { "node-role.kubernetes.io/control-plane": "" } } },
-          { metadata: { name: "node-worker-1", labels: { "kubernetes.io/hostname": "node-worker-1" } } },
-          { metadata: { name: "node-worker-2", labels: { "kubernetes.io/hostname": "node-worker-2" } } },
-          { metadata: { name: "node-worker-3", labels: { "kubernetes.io/hostname": "node-worker-3" } } },
-        ],
-      }
-    }
-    // #52 review: a failed or expired pagination must not read as "empty cluster".
-    return { items: [], truncated: true, pages: 0 }
-  }
+  return await listBounded<K8sNodeForDistribution>("/api/v1/nodes")
 }
 
 export async function getAllPodsForDistribution(): Promise<BoundedList<K8sPodForDistribution>> {
-  try {
-    return await listBounded<K8sPodForDistribution>("/api/v1/pods", { maxPages: CLUSTER_WIDE_POD_MAX_PAGES })
-  } catch (err) {
-    console.warn("[k8s] Failed to fetch all pods for distribution:", (err as Error).message)
-    if (process.env.NODE_ENV === "development") {
-      return { truncated: false, pages: 1, items: [
-        {
-          metadata: {
-            name: "app-auth-1",
-            namespace: "auth",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-auth-12345678", uid: "uid1" }]
-          },
-          spec: { nodeName: "node-worker-1" }
-        },
-        {
-          metadata: {
-            name: "app-auth-2",
-            namespace: "auth",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-auth-12345678", uid: "uid1" }]
-          },
-          spec: { nodeName: "node-worker-1" }
-        },
-        {
-          metadata: {
-            name: "app-auth-3",
-            namespace: "auth",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-auth-12345678", uid: "uid1" }]
-          },
-          spec: { nodeName: "node-worker-1" }
-        },
-        {
-          metadata: {
-            name: "app-payment-1",
-            namespace: "finance",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-payment-87654321", uid: "uid2" }]
-          },
-          spec: { nodeName: "node-worker-1" }
-        },
-        {
-          metadata: {
-            name: "app-payment-2",
-            namespace: "finance",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-payment-87654321", uid: "uid2" }]
-          },
-          spec: { nodeName: "node-worker-2" }
-        },
-        {
-          metadata: {
-            name: "app-frontend-1",
-            namespace: "default",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-frontend-77777777", uid: "uid3" }]
-          },
-          spec: {
-            nodeName: "node-worker-1",
-            affinity: { podAntiAffinity: {} }
-          }
-        },
-        {
-          metadata: {
-            name: "app-frontend-2",
-            namespace: "default",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-frontend-77777777", uid: "uid3" }]
-          },
-          spec: {
-            nodeName: "node-worker-2",
-            affinity: { podAntiAffinity: {} }
-          }
-        },
-        {
-          metadata: {
-            name: "app-frontend-3",
-            namespace: "default",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "app-frontend-77777777", uid: "uid3" }]
-          },
-          spec: {
-            nodeName: "node-worker-3",
-            affinity: { podAntiAffinity: {} }
-          }
-        },
-        {
-          metadata: {
-            name: "leaked-app-1",
-            namespace: "default",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "leaked-app-66666666", uid: "uid4" }]
-          },
-          spec: { nodeName: "node-master-1" }
-        },
-        {
-          metadata: {
-            name: "kube-apiserver-node-master-1",
-            namespace: "kube-system",
-            ownerReferences: []
-          },
-          spec: { nodeName: "node-master-1" }
-        },
-        {
-          metadata: {
-            name: "aws-node-master-1",
-            namespace: "kube-system",
-            ownerReferences: [{ apiVersion: "apps/v1", kind: "DaemonSet", name: "aws-node", uid: "uid5" }]
-          },
-          spec: { nodeName: "node-master-1" }
-        }
-      ] }
-    }
-    // #52 review: a failed or expired pagination must not read as "empty cluster".
-    return { items: [], truncated: true, pages: 0 }
-  }
+  return await listBounded<K8sPodForDistribution>("/api/v1/pods", { maxPages: CLUSTER_WIDE_POD_MAX_PAGES })
 }
 
 // D3 (#610): fixed-name helpers preserve the GitOps/RBAC get/update/patch-only

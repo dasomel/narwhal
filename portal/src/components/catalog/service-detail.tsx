@@ -21,6 +21,7 @@ import { ServiceActions } from "./service-actions"
 
 interface DetailResponse {
   app: ArgoApp
+  alertsState?: "unavailable"
   alerts: Array<{
     labels: Record<string, string>
     annotations: Record<string, string>
@@ -165,6 +166,7 @@ export function ServiceDetail() {
       </div>
 
       {/* Alerts */}
+      {data.alertsState === "unavailable" && <DataState state="unavailable" reason={t("hero.unavailable.alerts")} onRetry={() => { void refetch() }} />}
       {alerts.length > 0 && (
         <Card className="border-red-200">
           <CardHeader className="pb-2">

@@ -19,6 +19,8 @@ import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
 import { ACCESS_NOT_GRANTED_CODE, SCOPE_FINGERPRINT_HEADER } from "./scope-constants"
 
 export interface EffectiveScope {
+  /** #1180: the namespace list could not be read, so label-owned access is unknown (and denied). */
+  namespacesUnread?: boolean
   /** Every namespace — cluster-admin or an explicit team wildcard. */
   all: boolean
   namespaces: Set<string>
@@ -152,9 +154,9 @@ export async function hasSessionAccess(
   return (await resolveEffectiveAccess(session, clusterId)).allowed
 }
 
-export function accessDeniedResponse(): NextResponse<AccessDeniedBody> {
+export function accessDeniedResponse(unchecked = false): NextResponse<AccessDeniedBody> {
   return NextResponse.json<AccessDeniedBody>(
-    { error: "Forbidden", code: ACCESS_NOT_GRANTED_CODE },
+    { error: unchecked ? "Access could not be checked" : "Forbidden", code: ACCESS_NOT_GRANTED_CODE },
     { status: 403 },
   )
 }
@@ -176,7 +178,7 @@ export async function requireEffectiveScope(
     { groups: normalizeScopeGroups(session), teams: session.teams ?? [] },
     clusterId,
   )
-  if (!hasEffectiveAccess(scope)) return { denied: accessDeniedResponse() }
+  if (!hasEffectiveAccess(scope)) return { denied: accessDeniedResponse(scope.namespacesUnread) }
   return { scope }
 }
 
@@ -218,7 +220,10 @@ export async function getEffectiveScope(session: ScopeSession, clusterId: string
   // cluster throws K8sClusterContextError (400/503) instead of an empty-but-valid scope.
   // Cost: callers that pass a non-default clusterId must handle that error. Escape hatch:
   // omit clusterId (DEFAULT_CLUSTER_ID) for the unchanged global behavior.
+  // #1180: a cluster has namespaces, so an empty list means it could not be read. The scope
+  // stays as narrow as that list makes it; only the message says why.
   const namespaces = await getNamespaces(clusterId)
+  const namespacesUnread = namespaces.length === 0
   const resolved = resolveNamespaceScope(namespaces, scope, teams)
   return {
     all: resolved.all,
@@ -241,6 +246,7 @@ export async function getEffectiveScope(session: ScopeSession, clusterId: string
     ),
     resolved,
     clusterId,
+    ...(namespacesUnread ? { namespacesUnread } : {}),
   }
 }
 

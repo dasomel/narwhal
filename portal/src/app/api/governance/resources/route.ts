@@ -39,9 +39,10 @@ export interface ResourcesResponseV2 {
   topCpuPods: TopPod[]        // top 10 by cpu usage, cluster-wide (exclude kube-*)
   topMemPods: TopPod[]        // top 10 by memory
   cluster: {
-    cpuPercent: number
-    memPercent: number
-    totalPods: number
+    /** null: the cluster figure could not be read (#1180). */
+    cpuPercent: number | null
+    memPercent: number | null
+    totalPods: number | null
     noRequestPods: number
     /**
      * cpuPercent/memPercent mean different things depending on the caller's scope, and
@@ -89,6 +90,7 @@ export async function GET() {
 
   try {
     const namespaces = await getNamespaces()
+    if (namespaces.length === 0) throw new Error("namespace list could not be read")
     const userNs = namespaces.filter(
       (n) => !n.name.startsWith("kube-") && n.name !== "default" && namespaceVisible(n.name, scope)
     )
@@ -233,9 +235,9 @@ export async function GET() {
     // the aggregate stays accurate even with >30 visible namespaces.
     const clusterAggregate = scope.all
       ? {
-          cpuPercent: clusterMetrics.cpu ?? 0,
-          memPercent: clusterMetrics.memory ?? 0,
-          totalPods: clusterMetrics.pods?.total ?? 0,
+          cpuPercent: clusterMetrics.cpu ?? null,
+          memPercent: clusterMetrics.memory ?? null,
+          totalPods: clusterMetrics.pods?.total ?? null,
           noRequestPods: clusterNoRequestPods,
           basis: "cluster-capacity" as const,
         }
@@ -270,7 +272,9 @@ export async function GET() {
     }
 
     try {
-      await cacheSet(cacheKey, response, cacheTtl("governanceResourcesV3"))
+      // An answer with an unread cluster figure is not kept.
+      const complete = response.cluster.cpuPercent !== null && response.cluster.memPercent !== null && response.cluster.totalPods !== null
+      if (complete) await cacheSet(cacheKey, response, cacheTtl("governanceResourcesV3"))
     } catch (err) {
       console.warn("[governance/resources] Cache write failed (non-fatal):", err)
     }
@@ -278,6 +282,6 @@ export async function GET() {
     return withScopeHeader(NextResponse.json(response), scope)
   } catch (err) {
     console.error("[governance/resources]", err)
-    return NextResponse.json({ error: "Failed to fetch resources data" }, { status: 500 })
+    return NextResponse.json({ error: "Resources could not be read", reason: "upstream_unavailable" }, { status: 503 })
   }
 }

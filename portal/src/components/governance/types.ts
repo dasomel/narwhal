@@ -155,9 +155,9 @@ export interface ResourcesResponseV2 {
   topCpuPods: TopPod[]        // top 10 by cpu usage, cluster-wide (exclude kube-*)
   topMemPods: TopPod[]        // top 10 by memory
   cluster: {
-    cpuPercent: number
-    memPercent: number
-    totalPods: number
+    cpuPercent: number | null
+    memPercent: number | null
+    totalPods: number | null
     noRequestPods: number
     // See src/app/api/governance/resources/route.ts's ResourcesResponseV2 for why this
     // exists: cpuPercent/memPercent mean different things (cluster capacity vs. requests

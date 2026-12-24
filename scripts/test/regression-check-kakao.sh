@@ -3973,7 +3973,7 @@ PYEOF'
     python3 scripts/test/lib/check-audit-log-size.py --mutation-verify
 
   # R514 (#1175): the etcd recovery commands used node and pod names that no cluster has.
-  check R514 "etcd recovery in disaster-recovery.md section 4 (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target and an overwritten backup, and do nothing when pasted without the setup block; 49 mutations caught" \
+  check R514 "etcd recovery in disaster-recovery.md section 4 (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target, an overwritten backup, a stale incident directory and an API server start before the CNPG primary was compared, and do nothing when pasted without the setup block; 61 mutations caught" \
     python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 }
 

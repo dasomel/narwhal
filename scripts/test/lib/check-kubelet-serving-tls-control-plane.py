@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import sys
 
-from hang_timeout import HANG_TIMEOUT
+from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
 
 ROOT = Path(__file__).resolve().parents[3]
 INIT = "scripts/cluster/02-init-cluster.sh"
@@ -168,9 +168,9 @@ def flow(files, scenario):
         events = root / "events"
         before = [p.read_bytes() for p in (*api, *kcm, cm)]
 
-        def run(*options, failure="", bad_peer="", stale_api=""):
+        def run(*options, failure="", bad_peer="", stale_api="", wait=SUCCESS_WAIT):
             events.write_text("")
-            base = ["bash", str(root / OPS), "--kubeconfig", str(root / "admin.conf"), "--timeout", "6"]
+            base = ["bash", str(root / OPS), "--kubeconfig", str(root / "admin.conf"), "--timeout", wait]
             for host in HOSTS:
                 base += ["--node", f"{host}=tester@{host}"]
             try:
@@ -198,13 +198,14 @@ def flow(files, scenario):
         if scenario not in ("all", "apply", "rollback"):
             return
         if scenario == "all":
-            logged = run("--control-plane", failure="restoring previous kube-apiserver manifest", stale_api=MASTERS[0])
+            # Expiry is the subject for the stale apiserver only; the wait before it must succeed, hence 30 s and not a few.
+            logged = run("--control-plane", failure="restoring previous kube-apiserver manifest", stale_api=MASTERS[0], wait="30")
             assert "patch" not in logged and all(f"ready {MASTERS[1]} " not in line for line in logged)
             assert [p.read_bytes() for p in (*api, cm)] == [*before[:len(api)], before[-1]]
 
         logged = run("--control-plane")
         assert logged[:6] == probes and logged[-1] == "patch", logged
-        assert (root / "flock").read_text().split("\n").count("-w 6 9") >= 2, (root / "flock").read_text()
+        assert (root / "flock").read_text().split("\n").count(f"-w {SUCCESS_WAIT} 9") >= 2, (root / "flock").read_text()
         assert [line.split()[1:3] for line in logged[6:-1]] == [
             [host, component] for host in MASTERS for component in ("kube-controller-manager", "kube-apiserver")]
         assert all(p.read_text().count(FLAG) == 1 and "--profiling=false" in p.read_text() for p in api)

@@ -21,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from hang_timeout import HANG_TIMEOUT
+from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -337,7 +337,7 @@ def behavioural_test(root: Path):
             env_a = {
                 **base_env,
                 "CNI_CONF_DIR": str(cni_a),
-                "CNI_WAIT_TIMEOUT": "5",
+                "CNI_WAIT_TIMEOUT": SUCCESS_WAIT,
                 "CNI_WAIT_INTERVAL": "1",
                 "STUB_LOG": str(log_a),
             }

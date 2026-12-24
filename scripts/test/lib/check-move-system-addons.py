@@ -24,7 +24,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from hang_timeout import HANG_TIMEOUT
+from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
 
 ROOT = Path(__file__).resolve().parents[3]
 PATHS = {
@@ -283,7 +283,8 @@ def initial_state(app_ns="platform-system"):
 
 
 class Sandbox:
-    def __init__(self, tmp: Path, script_text: str):
+    def __init__(self, tmp: Path, script_text: str, wait: str):
+        self.wait = wait
         self.tmp = tmp
         (tmp / "bin").mkdir(exist_ok=True)
         stub = tmp / "bin" / "kubectl"
@@ -308,7 +309,7 @@ class Sandbox:
     def run(self, *flags, extra_env=None):
         env = {**os.environ, **(extra_env or {}), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "STUB_STATE": str(self.state_path),
                "STUB_LOG": str(self.log_path), "MOVE_POLL_SECONDS": "0"}
-        return subprocess.run(["bash", str(self.script), *flags, "--timeout", "3"], text=True, capture_output=True, env=env, timeout=HANG_TIMEOUT)
+        return subprocess.run(["bash", str(self.script), *flags, "--timeout", self.wait], text=True, capture_output=True, env=env, timeout=HANG_TIMEOUT)
 
 
 def names(state, ns):
@@ -328,10 +329,12 @@ def mutating(entry):
         entry["verb"] == "apply" and "--dry-run=server" not in args)
 
 
-def check_script(script_text: str) -> list[str]:
+def check_script(script_text: str, wait: str = "3") -> list[str]:
+    # wait is the script's --timeout. The real script must pass, so it gets a long one (main). A mutant must fail, and a short
+    # one keeps the run short: a slow machine can then only reject a mutant for the wrong reason, never fail the check.
     errs: list[str] = []
     with tempfile.TemporaryDirectory(prefix="r441-") as tmp:
-        sb = Sandbox(Path(tmp), script_text)
+        sb = Sandbox(Path(tmp), script_text, wait)
 
         def expect(cond, message):
             if not cond:
@@ -516,7 +519,7 @@ STATIC_MUTATIONS = [
 
 def main() -> int:
     texts = {key: read(rel) for key, rel in PATHS.items()}
-    errs = check_static(texts) + check_script(texts["move"])
+    errs = check_static(texts) + check_script(texts["move"], SUCCESS_WAIT)
     if errs:
         print("\n".join(errs), file=sys.stderr)
         return 1

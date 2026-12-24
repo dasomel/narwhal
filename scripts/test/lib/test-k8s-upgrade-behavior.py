@@ -12,15 +12,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 
-from hang_timeout import HANG_TIMEOUT
+from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
 
 ROOT = Path(__file__).resolve().parents[3]
 UPGRADE_SH = ROOT / "scripts/ops/upgrade-k8s.sh"
 BASH_BIN = "/bin/bash" if Path("/bin/bash").is_file() else "bash"
 GOOD_REL_DATE = (date.today() - timedelta(days=14)).isoformat()
+_STOP = threading.Event()  # set on Ctrl-C: the running cases start no further script
 
 APISERVER_YAML_TMPL = """apiVersion: v1
 kind: Pod
@@ -991,11 +993,13 @@ sys.exit(2)
 
 
 def run_cli(env_info: dict, node_args: list[str], extra: list[str], overrides: dict | None = None) -> subprocess.CompletedProcess:
+    if _STOP.is_set():
+        raise RuntimeError("interrupted")
     env = {k: v for k, v in env_info.items() if isinstance(v, str) and k != "kubeconfig"}
     env["HOME"] = os.environ.get("HOME", "/tmp")
     if overrides:
         env.update(overrides)
-    cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_info["kubeconfig"], "--timeout", "5"] + node_args + extra
+    cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_info["kubeconfig"], "--timeout", SUCCESS_WAIT] + node_args + extra
     return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
 
 
@@ -1250,9 +1254,9 @@ def test_plus1_minor_apply_kube_bench_report_history_and_rollback():
         )
         assert r.returncode == 0, f"+1 minor apply failed: {r.stdout}\n{r.stderr}"
         log = env["log_file"].read_text()
-        assert "kubectl drain master-1 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in log
-        assert "kubectl drain master-2 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in log
-        assert "kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in log
+        assert f"kubectl drain master-1 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in log
+        assert f"kubectl drain master-2 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in log
+        assert f"kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in log
         assert "--patches" in log
         assert "/v1.36/deb/" in (root / "nodes/master-1/etc/apt/sources.list.d/kubernetes.list").read_text()
 
@@ -1324,7 +1328,7 @@ def test_drain_failure_and_cluster_keyed_state():
         nargs = ["--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1"]
         r = run_cli(env, nargs, ["--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"], overrides={"STUB_FAIL_DRAIN_NODE": "worker-1"})
         assert r.returncode != 0
-        assert "kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in env["log_file"].read_text()
+        assert f"kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in env["log_file"].read_text()
         assert "UNCORDON COMMAND:" in r.stderr and "uncordon worker-1" in r.stderr
 
     # Finding 13: state.json keyed per cluster server URL hash
@@ -1564,7 +1568,7 @@ def test_l1_to_l8_and_open_questions():
         sub_env2["HOME"] = os.environ.get("HOME", "/tmp")
         sub_env2["STUB_SLEEP_KUBEADM_NODE"] = "master-1"
         sub_env2["STUB_SLEEP_KUBEADM_SECS"] = "5"
-        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_sig["kubeconfig"], "--timeout", "5", "--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1", "--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
+        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_sig["kubeconfig"], "--timeout", SUCCESS_WAIT, "--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1", "--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
         proc = subprocess.Popen(cmd, env=sub_env2, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         deadline = time.time() + HANG_TIMEOUT
         while time.time() < deadline:
@@ -1869,7 +1873,8 @@ def test_kubeadm_retry_once_after_local_readyz_and_report_fallback():
     # Local apiserver never becomes ready within --timeout -> no retry, FAIL with resume hint.
     with tempfile.TemporaryDirectory() as td:
         env = make_env(Path(td), [("master-1", "control-plane", "v1.35.7")])
-        r = run_cli(env, nargs, _apply_args(), overrides={"STUB_KUBEADM_FAIL_FIRST": "1", "STUB_NODE_READYZ_FAIL_FIRST": "9999"})
+        # Expiry is the subject here: a later --timeout wins over the one run_cli passes.
+        r = run_cli(env, nargs, _apply_args() + ["--timeout", "5"], overrides={"STUB_KUBEADM_FAIL_FIRST": "1", "STUB_NODE_READYZ_FAIL_FIRST": "9999"})
         assert r.returncode != 0
         assert env["log_file"].read_text().count("kubeadm master-1 upgrade apply") == 1
         assert "did not become ready" in r.stderr and "--apply --resume" in r.stderr, r.stderr
@@ -2056,7 +2061,7 @@ def test_fix6_apply_failure_and_signal_hint_order_and_state_write_failure():
         sub_env["HOME"] = os.environ.get("HOME", "/tmp")
         sub_env["STUB_SLEEP_KUBEADM_NODE"] = "master-2"
         sub_env["STUB_SLEEP_KUBEADM_SECS"] = "5"
-        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env["kubeconfig"], "--timeout", "5", "--node", "master-1=u@master-1", "--node", "master-2=u@master-2"] + plain
+        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env["kubeconfig"], "--timeout", SUCCESS_WAIT, "--node", "master-1=u@master-1", "--node", "master-2=u@master-2"] + plain
         proc = subprocess.Popen(cmd, env=sub_env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         deadline = time.time() + HANG_TIMEOUT
         while time.time() < deadline:
@@ -2328,10 +2333,16 @@ def main() -> int:
     # Every case has its own temp dir, stubs, state dir and environment, so they run in parallel (#1141).
     pool = ThreadPoolExecutor(max_workers=4)
     futures = {pool.submit(fn): fn.__name__ for fn in tests}
-    for done in as_completed(futures):
-        if done.exception() is not None:
-            break  # leave the loop here: as_completed() is never told about a cancelled future and would wait for ever
-    pool.shutdown(cancel_futures=True)  # start no further case, wait for the running ones
+    try:
+        for done in as_completed(futures):
+            if done.exception() is not None:
+                break  # leave the loop here: as_completed() is never told about a cancelled future and would wait for ever
+        pool.shutdown(cancel_futures=True)  # cancel the queued cases, wait for the running ones
+    except BaseException:  # Ctrl-C
+        _STOP.set()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)
     failed = False
     for fut, name in futures.items():
         if fut.cancelled() or fut.exception() is None:

@@ -7,4 +7,15 @@ No retry on expiry: that would hide a real hang. A mutation that can loop for ev
 """
 import os
 
-HANG_TIMEOUT = 180 * float(os.environ.get("NARWHAL_TEST_TIMEOUT_SCALE", "1"))
+_raw = os.environ.get("NARWHAL_TEST_TIMEOUT_SCALE", "1")
+try:
+    _scale = float(_raw)
+except ValueError:
+    _scale = 0.0
+if not 0 < _scale < float("inf"):  # also rejects nan
+    raise SystemExit(f"NARWHAL_TEST_TIMEOUT_SCALE must be a finite number above 0, got {_raw!r}")
+
+HANG_TIMEOUT = 180 * _scale
+# The wait limit (--timeout or *_TIMEOUT, whole seconds) to give a script under test whose run is expected to succeed: a small
+# one there fails on a slow machine. Below HANG_TIMEOUT, so a script that does give up reports it itself.
+SUCCESS_WAIT = str(max(1, int(HANG_TIMEOUT // 3)))

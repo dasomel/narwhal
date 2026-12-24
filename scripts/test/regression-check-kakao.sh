@@ -28,8 +28,9 @@ set -euo pipefail
 #
 # Timeouts in scripts/test/lib (#1141): a limit on a stubbed script run is only a guard against a hang, so use
 # HANG_TIMEOUT from lib/hang_timeout.py (scaled by NARWHAL_TEST_TIMEOUT_SCALE), never a small number of its own and
-# never a retry. A check whose subject IS a time limit passes that limit to the script under test (its --timeout flag
-# or *_TIMEOUT variable). Bound a mutation that can loop for ever with a stub, not with the limit.
+# never a retry. The wait limit given to the script under test (--timeout, *_TIMEOUT) is SUCCESS_WAIT where the run must
+# succeed; keep a small one only where expiry is the subject, or in a mutation run (a mutant must fail anyway). Bound a
+# mutation that can loop for ever with a stub, not with the limit.
 #
 # Usage:
 #   scripts/test/regression-check-kakao.sh --static

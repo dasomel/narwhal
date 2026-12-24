@@ -566,8 +566,16 @@ vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo prese
 ```
 
 - `missing`: 아래 "join 파일 다시 만들기" 블록만 실행하면 된다.
-- `present`: join 스크립트를 다시 실행하면 안 된다. "already joined"로 rc 0을 내고 노드의 join 파일을 지우지만,
-  그 노드가 control plane이 됐다는 뜻이 아니다. 아래 1-4를 순서대로 한다.
+- `present`: `vagrant provision master-2`를 한 번 실행해 본다. `kubeadm join`은 성공했고 뒤 단계(API server
+  설정, kube-vip 등)만 실패한 노드는 그 단계를 이어서 끝낸다. `this node joined only half way`로 멈추면 join이
+  끝나지 않은 것이다. 스크립트는 아무것도 바꾸지 않고 join 파일도 남긴다. 이때 아래 1-4를 순서대로 한다.
+  이어서 끝내는 단계는 API server의 `/livez`가 `admin.conf`로 물었을 때 200을 세 번 연속 답해야 지나간다. Vagrant는
+  마지막에 master-1에서 Harbor CA를 가져오므로, master-1에 닿지 않거나 응답이 멈추면 제한 시간 뒤 오류로 끝난다.
+  master-1이 돌아온 뒤 다시 provision하면 CA까지 설치한다.
+
+스크립트의 판단 기준(D-HALF-JOIN)은 노드의 파일 두 개다. 완료 증거는 Vagrant에서
+`/etc/kubernetes/manifests/kube-vip.yaml`, Kakao에서 `/home/vagrant/.kube/config`이고(빈 파일은 없는 것으로 본다),
+`/etc/kubernetes/pki/narwhal-kubeadm-join-done`은 `kubeadm join`이 성공한 직후에 쓴다(`kubeadm reset`이 지운다).
 
 **순서를 지킨다: etcd를 확인하고, 멤버를 제거한 다음에 reset한다.** join은 etcd 멤버를 learner로 추가한 뒤
 승격(투표 멤버)하므로, 승격 뒤에 실패하면 그 멤버는 정족수에 포함된다. Node 객체가 없는 노드에서 `kubeadm reset`을
@@ -592,7 +600,9 @@ ectl member list -w table          # IS LEARNER와 PEER ADDRS를 본다
 
 실패한 노드나 learner가 unhealthy로 나오고 명령이 오류로 끝나는 것은 예상된 결과다. 실패한 노드가 이미 Ready라면
 join의 뒷단계에서 실패한 것이므로 이 절차를 쓰지 않는다. control-plane 역할과 etcd 멤버(started, learner 아님)를
-확인하고 join 로그에서 실패한 단계를 찾는다.
+확인하고 join 로그에서 실패한 단계를 찾는다. 둘 다 확인됐는데도 스크립트가 `joined only half way`로 멈추면(이
+기록이 생기기 전의 스크립트로 join한 노드), 노드에서
+`sudo touch /etc/kubernetes/pki/narwhal-kubeadm-join-done`을 실행하고 다시 provision해 뒤 단계를 끝낸다.
 
 `kubectl`이나 `ectl`이 응답하지 않으면 **중단하고 reset하지 않는다.** etcd가 정족수를 잃은 상태다(승격된 멤버의
 etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 않는다. 먼저 실패한 노드의 etcd를 다시 돌게 한다
@@ -652,6 +662,13 @@ EOF
 exit
 vagrant provision master-2
 ```
+
+**Kakao의 경우.** 판단과 순서는 같고 이름과 명령만 다르다. 노드 이름은 `host-<private IP의 점을 -로 바꾼 것>`,
+etcd Pod는 `etcd-host-<master-1 IP>`, 멤버의 peer 주소는 `https://<실패한 노드의 private IP>:2380`이다. 노드와
+master-1에는 bastion을 거쳐 SSH로 접속하고(`vagrant ssh`, `vagrant provision`은 쓰지 않는다), join 파일 블록의
+`advertiseAddress`는 master-1의 private IP로 바꾼다. 마지막에는 운영 호스트에서
+`./scripts/cloud/provision-kakao.sh join`을 실행한다. 파일을 다시 나눠 주고, 성공 기록이 없는 노드만 join한다.
+이 변경 전에 성공으로 기록된 노드는 건너뛰므로 `FORCE=1`로만 다시 검사된다. Kakao 절차는 실행해 보지 않았다.
 
 ### 노드 확인
 

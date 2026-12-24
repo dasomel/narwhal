@@ -45,6 +45,34 @@ harden_joined_node() {
   fi
 }
 
+# D-HALF-JOIN (#1172): kubelet.conf does not prove a control plane join. It can exist after `kubeadm join` failed
+# (measured at etcd-join: an unstarted etcd learner, no Node object). Two local records decide, so that a rerun
+# needs no API server:
+#   JOIN_PROOF   the last file of the later steps: kube-vip manifest (Vagrant), vagrant kubeconfig (Kakao).
+#                Nodes joined by older versions have it. Empty counts as missing.
+#   JOINED_MARK  written directly after `kubeadm join` succeeds. Mark without proof: a later step failed, so
+#                this run repeats those steps. It lives in pki/, which `kubeadm reset` empties.
+# Both are removed directly before a new `kubeadm join`. Neither one: stop, change nothing.
+# Cost: an older version's node whose later step failed has no mark and is refused.
+# Escape hatch: docs/vagrant/operations.md section 6.
+if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
+  JOIN_PROOF=/home/vagrant/.kube/config
+else
+  JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml
+fi
+JOINED_MARK=/etc/kubernetes/pki/narwhal-kubeadm-join-done
+resume_join=false
+if [[ -f /etc/kubernetes/kubelet.conf && ! -s "${JOIN_PROOF}" ]]; then
+  if [[ ! -f "${JOINED_MARK}" ]]; then
+    echo "ERROR: this node joined only half way: kubelet.conf is present, ${JOIN_PROOF} is not," >&2
+    echo "       and no finished \`kubeadm join\` is recorded. Nothing was changed." >&2
+    echo "       Next step: docs/vagrant/operations.md section 6 (check etcd first; reset this node last)." >&2
+    exit 1
+  fi
+  echo "kubeadm join succeeded earlier, a later step did not finish — repeating the later steps"
+  resume_join=true
+fi
+
 # D-HARBOR-NODE-CA (KISA-IMG-01): synchronize Harbor containerd CA trust for late-joining
 # control-plane nodes via shared scripts/common/lib-harbor-ca.sh (Vagrant runs this script
 # from /tmp/vagrant-shell, so resolve the guest /home/vagrant path first and fail loudly if missing).
@@ -76,20 +104,33 @@ source "${KUBEADM_JOIN_LIB}"
 # ("etcd data-dir not empty", ports in use, pki files already exist) on a
 # node that already joined, which up.sh's node-readiness loop can trigger
 # via a spurious `vagrant provision` while CNI is still converging.
-if [[ -f /etc/kubernetes/kubelet.conf ]]; then
+if [[ -f /etc/kubernetes/kubelet.conf ]] && [[ "${resume_join:-false}" != true ]]; then
   echo "Node already joined (kubelet.conf present) — skipping kubeadm join"
   # D-1142-JOIN-FILE: a copy an earlier run left behind.
   sudo rm -f /tmp/join-control-plane.sh
   harden_joined_node
-  sync_harbor_containerd_ca "${MASTER1_IP}"
+  # D-JOINED-CA-WARN (#1172): up.sh answers a failure with `vagrant reload --provision`, so a finished node must
+  # not fail only because master-1 is away: that reboot can cost etcd quorum. A good local CA turns the failed
+  # sync into a warning; a missing or bad one stays an error. Cost: a CA rotated meanwhile arrives with the next
+  # run that reaches master-1.
+  if ! sync_harbor_containerd_ca "${MASTER1_IP}"; then
+    if ! harbor_ca_check_local; then
+      echo "ERROR: ${HARBOR_CA_LOCAL_MSG}, and it could not be synchronized from master-1" >&2
+      exit 1
+    fi
+    echo "WARN: Harbor CA not synchronized from master-1; keeping the valid local one. Run this again when master-1 is back." >&2
+  fi
   echo "=== Control Plane Join Done (already joined) ==="
-  kubectl get nodes 2>/dev/null || true
+  kubectl get nodes --request-timeout=10s 2>/dev/null || true
   exit 0
 fi
 
 MAX_RETRIES=60
 RETRY_INTERVAL=10
+# D-SSH-BOUNDS (#1172): every ssh/scp to master-1 has a connect limit, keepalives and `timeout 60`, so that a
+# master-1 that hangs ends in an error here (and in lib-harbor-ca.sh) instead of a run that never returns.
 
+if [[ "${resume_join}" != true ]]; then # D-HALF-JOIN: only a new join needs anything from master-1
 #=========================================
 # Fetch join command from master-1
 #=========================================
@@ -104,7 +145,7 @@ else
   # older copy keeps its mode under scp, so it goes first; the new one is readable by this user only.
   sudo rm -f /tmp/join-control-plane.sh
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
       "vagrant@${MASTER1_IP}:/home/vagrant/join-control-plane.sh" /tmp/join-control-plane.sh 2>/dev/null); then
       echo "Join command fetched successfully"
       break
@@ -132,7 +173,7 @@ if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   [[ -f /tmp/admission-config.yaml ]] && sudo install -o root -g root -m 600 /tmp/admission-config.yaml /etc/kubernetes/admission/admission-config.yaml
 else
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}:/home/vagrant/admission-config.yaml" /tmp/admission-config.yaml 2>/dev/null); then
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}:/home/vagrant/admission-config.yaml" /tmp/admission-config.yaml 2>/dev/null); then
       sudo install -o root -g root -m 600 /tmp/admission-config.yaml /etc/kubernetes/admission/admission-config.yaml
       break
     fi
@@ -146,7 +187,7 @@ if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
 else
   echo "Fetching encryption-config.yaml from master-1 (same AES key)..."
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
       "vagrant@${MASTER1_IP}:/home/vagrant/encryption-config.yaml" /tmp/encryption-config.yaml 2>/dev/null); then
       (umask 077; sudo install -o root -g root -m 600 /tmp/encryption-config.yaml /etc/kubernetes/enc/encryption-config.yaml)
       echo "encryption-config fetched"
@@ -195,7 +236,7 @@ else
   # every initial join. The real fix is pinning master-1's SSH host key (out of scope).
   cluster_config=""
   for i in $(seq 1 $MAX_RETRIES); do
-    if cluster_config="$(sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \
+    if cluster_config="$(timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \
       "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'" 2>/dev/null)" \
       && [ -n "${cluster_config}" ]; then
       break
@@ -213,7 +254,7 @@ else
     echo "Fetching oidc-ca.crt from master-1 (kubeadm-config references oidc-ca-file)..."
     # Read via sudo cat on master-1 because CIS 1.1.20 (D-NODE-PKI-PERMS) tightens
     # /etc/kubernetes/pki/*.crt to 0600 root:root (matching distribute-join-kakao.sh).
-    sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \
+    timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \
       "sudo cat /etc/kubernetes/pki/oidc-ca.crt" > /tmp/oidc-ca.crt 2>/dev/null || true
   fi
 fi
@@ -252,6 +293,7 @@ rules:
     verbs: ["get", "list", "watch"]
   - level: Metadata
 AUDEOF
+fi # end of what only a new join needs
 
 #=========================================
 # Join control plane
@@ -315,7 +357,13 @@ if [[ ! "${LOCAL_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
   echo "ERROR: refusing non-IPv4 LOCAL_IP for kubeadm join: ${LOCAL_IP}" >&2
   exit 1
 fi
-kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
+if [[ "${resume_join:-false}" != true ]]; then
+  # D-HALF-JOIN: directly before the join, so that a run that stops earlier removes nothing.
+  sudo rm -f /etc/kubernetes/manifests/kube-vip.yaml /home/vagrant/.kube/config \
+    /etc/kubernetes/pki/narwhal-kubeadm-join-done
+  kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
+  sudo touch /etc/kubernetes/pki/narwhal-kubeadm-join-done
+fi
 sudo rm -f /tmp/join-control-plane.sh # D-1142-JOIN-FILE: only after a successful join; a retry needs it
 
 # Same heap bound master-1 applies in 02-init-cluster.sh: this node renders its apiserver
@@ -455,4 +503,4 @@ echo "=== Control Plane Join Done ==="
 # Explicit --kubeconfig rather than the inherited KUBECONFIG: the driver exports
 # ~/.kube/config-local, which only master-1 has, so kubectl here fell back to
 # localhost:8080 and "connection refused" looked like a broken control plane.
-kubectl --kubeconfig=/etc/kubernetes/admin.conf get nodes || true
+kubectl --kubeconfig=/etc/kubernetes/admin.conf --request-timeout=10s get nodes || true

@@ -99,7 +99,7 @@ else
   # older copy keeps its mode under scp, so it goes first; the new one is readable by this user only.
   sudo rm -f /tmp/join-command.sh
   for i in $(seq 1 $MAX_RETRIES); do
-    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+    if (umask 077; timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
       "vagrant@${MASTER_IP}:/home/vagrant/join-command.sh" /tmp/join-command.sh 2>/dev/null); then
       echo "Join command fetched successfully"
       break

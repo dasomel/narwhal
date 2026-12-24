@@ -363,7 +363,9 @@ def join_uses(path, commands):
             # A word with a nested `$( )` is judged by the commands inside it, which the lexer lists too.
             if not JOIN_FILE.search(w) or "$(" in w:
                 continue
-            if command_head(plain) in JOIN_USE or (command_head(plain) == "sshpass" and "scp" in plain[:k]):
+            # `timeout 60 sshpass ... scp` is the bounded fetch (D-SSH-BOUNDS).
+            fetch = command_head(plain) == "sshpass" or (command_head(plain) == "timeout" and "sshpass" in plain[:k])
+            if command_head(plain) in JOIN_USE or (fetch and "scp" in plain[:k]):
                 continue
             if k and plain[k - 1] in ("-f", "-r", "-s", "-e") and {"[", "[[", "test"} & set(plain[:k]):
                 continue
@@ -827,7 +829,11 @@ def run_block(src, code, hard, handler, server_url, extra_env=None, files=None):
                    **(extra_env or {}))
         if env.get("POD_SH"):
             (d / "sh").symlink_to(env["POD_SH"])
-        script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code.replace("/tmp/", str(d) + "/")}\necho BLOCK-DONE\n'
+        code = code.replace("/tmp/", str(d) + "/")
+        for real in ("/etc/kubernetes/manifests/kube-vip.yaml", "/etc/kubernetes/pki/narwhal-kubeadm-join-done",
+                     "/home/vagrant/.kube/config"):  # D-HALF-JOIN: the join block removes and writes these
+            code = code.replace(real, "./" + real.rsplit("/", 1)[1])
+        script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code}\necho BLOCK-DONE\n'
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         read = lambda n: (d / n).read_text(encoding="utf-8", errors="surrogateescape") if (d / n).exists() else ""
         bao = [json.loads(line) for line in read("bao.log").splitlines()]
@@ -1055,7 +1061,7 @@ def review1142(src, check, variables_for_token, token_ok, sa_token):
               extra_env={"PROVIDER": "kakao"}, files={name: line})
 
         def joined_before(path=path, name=name):
-            text = block(src, path, "if [[ -f /etc/kubernetes/kubelet.conf ]]; then", "MAX_RETRIES=")
+            text = block(src, path, "if [[ -f /etc/kubernetes/kubelet.conf ]]", "MAX_RETRIES=")
             return ("harden_joined_node() { :; }\nsync_harbor_containerd_ca() { :; }\ntouch kubelet.conf\n"
                     "MASTER1_IP=h MASTER_IP=h\n" + text.replace("/etc/kubernetes/kubelet.conf", "kubelet.conf")
                     .replace("exit 0", "echo BLOCK-DONE; exit 0"))
@@ -1476,7 +1482,8 @@ def mutations():
          "bao login or token lookup"),
         ("doc: JWT back in curl -d", VALKEY_DOC, "curl -sk -X POST -d @-",
          'curl -sk -X POST -d "{\\"jwt\\":\\"$JWT\\"}"', "JWT is in a curl argument"),
-        ("worker fetch keeps the source mode", JOIN_W, "(umask 077; sshpass", "(sshpass", "readable by others"),
+        ("worker fetch keeps the source mode", JOIN_W, "(umask 077; timeout 60 sshpass", "(timeout 60 sshpass",
+         "readable by others"),
         ("old join file not removed before the fetch", JOIN_CP, "rm -f /tmp/join-control-plane.sh\n  for", "for",
          "readable by others"),
         ("join file kept after the join", JOIN_W,

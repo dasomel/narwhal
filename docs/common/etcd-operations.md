@@ -68,7 +68,7 @@ kubeadm etcd는 `--listen-metrics-urls=http://0.0.0.0:2381`로 비인증 HTTP �
 5. 새 member ID, peer/client URL, 인증서 identity를 inventory와 대조한다. 전체 endpoint health 및 `member list`에 기대한 홀수 멤버가 `started` 상태로 표시되고 API `/readyz`가 성공하기 전에는 다음 멤버를 교체하지 않는다.
 6. 실패 시 추가 remove/add를 중지하고 현재 cluster ID, 멤버 목록, endpoint status, kubelet/static Pod 로그를 수집한다. 기존 데이터 디렉터리 삭제, quorum 강제 축소, 임의 `member add`는 별도 승인된 복구 계획 없이는 금지한다.
 
-저장소의 join 스크립트는 이미 가입한 노드에서 `kubelet.conf` 존재 시 skip한다. 이는 idempotency guard이지 etcd member replacement/rejoin 검증이나 안전한 member removal 절차가 아니다.
+저장소의 worker join 스크립트는 `kubelet.conf`가 있으면 skip한다. control plane join 스크립트는 `kubelet.conf`만으로는 skip하지 않고 join이 끝났다는 증거도 확인한다(D-HALF-JOIN, `docs/vagrant/operations.md` 6절). 이는 idempotency guard이지 etcd member replacement/rejoin 검증이나 안전한 member removal 절차가 아니다.
 
 ### D7 — audit, 승인, 오프라인 재현
 

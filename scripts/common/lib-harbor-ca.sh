@@ -230,7 +230,7 @@ sync_harbor_containerd_ca() {
   else
     local probe_rc=0
     probe_remote_harbor_ca "${harbor_ca_remote}" 0 \
-      sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o UserKnownHostsFile=/dev/null \
       "vagrant@${master_ip}" || probe_rc=$?
     if [ "${probe_rc}" -eq 2 ]; then
       echo "Harbor CA not yet provisioned on master-1 (${harbor_ca_remote}); 08-6-tls-routes.sh will distribute it in Phase 2"
@@ -241,7 +241,7 @@ sync_harbor_containerd_ca() {
 
     tmp_ca="$(mktemp "${TMPDIR:-/tmp}/harbor-ca.XXXXXX")"
     cleanup_tmp_ca=1
-    if ! sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    if ! timeout 60 sshpass -p "vagrant" scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o UserKnownHostsFile=/dev/null \
       "vagrant@${master_ip}:${harbor_ca_remote}" "${tmp_ca}" 2>/dev/null; then
       rm -f "${tmp_ca}"
       echo "ERROR: Harbor CA exists on master-1 (${harbor_ca_remote}) but could not be copied to this node" >&2

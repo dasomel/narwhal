@@ -31,11 +31,50 @@ if [ ! -f "${MANIFEST}" ]; then
   exit 1
 fi
 
+# D-LIVEZ-WAIT (#1172): every path ends with an API server that serves, also the one that has nothing to patch:
+# a rerun after a patch the server did not come back from must not report success (02-join-control-plane.sh would
+# record the join as finished). Serving: /livez answers 200, asked with this node's admin.conf, three times in a
+# row, by a kube-apiserver that has GOMEMLIMIT in its environment (the server of the old manifest answers 200
+# until kubelet stops it). The HTTP status of an anonymous request is no proof: a starting server, or one
+# without etcd quorum, answers 403 and can die right after (measured in the #1174 join trial). admin.conf also
+# keeps the check working with anonymous access off. Cost: a healthy node waits 10 s; a server that does not
+# serve fails the run after 60 tries: about 5 minutes if it refuses at once, up to about 15 if it hangs or
+# throttles.
+APISERVER_ENDPOINT="${APISERVER_ENDPOINT:-https://127.0.0.1:6443}"
+ADMIN_KUBECONFIG="${ADMIN_KUBECONFIG:-/etc/kubernetes/admin.conf}"
+PROC_DIR="${PROC_DIR:-/proc}"
+wait_for_apiserver() {
+  local attempt running streak=0
+  for attempt in $(seq 1 60); do
+    # shellcheck disable=SC2016 # expanded by the inner sh
+    running=$(sudo sh -c 'for p in "$1"/[0-9]*; do
+      [ "$(cat "$p/comm" 2>/dev/null)" = kube-apiserver ] && tr "\0" "\n" <"$p/environ"
+    done' sh "${PROC_DIR}" 2>/dev/null || true)
+    if grep -q '^GOMEMLIMIT=' <<<"${running}" &&
+      sudo kubectl --kubeconfig="${ADMIN_KUBECONFIG}" --server="${APISERVER_ENDPOINT}" --request-timeout=5s \
+        get --raw /livez >/dev/null 2>&1; then
+      streak=$((streak + 1))
+      if [ "${streak}" -ge 3 ]; then
+        echo "kube-apiserver serves after ${attempt} check(s)."
+        return 0
+      fi
+    else
+      streak=0
+    fi
+    sleep 5
+  done
+  echo "ERROR: the patched kube-apiserver does not serve: no three 200 answers of /livez in a row from a process" >&2
+  echo "       with GOMEMLIMIT in 60 tries (about 5 minutes, up to 15 with a hanging or throttling server)." >&2
+  echo "       Check: sudo crictl ps -a | grep apiserver; sudo journalctl -u kubelet -n 50" >&2
+  return 1
+}
+
 # Capture, then test — no grep -q on a live pipe (SIGPIPE + pipefail reads as "absent").
 apiserver_env=$(sudo yq '.spec.containers[] | select(.name=="kube-apiserver") | .env[]? | select(.name=="GOMEMLIMIT")' \
      "${MANIFEST}" 2>/dev/null || true)
 if grep -q GOMEMLIMIT <<<"${apiserver_env}"; then
-  echo "kube-apiserver already has GOMEMLIMIT — nothing to do"
+  echo "kube-apiserver already has GOMEMLIMIT — nothing to patch"
+  wait_for_apiserver
   exit 0
 fi
 
@@ -76,16 +115,5 @@ echo "Patched. Waiting for kubelet to restart kube-apiserver..."
 #
 # Sleep first: /livez answers until kubelet actually stops the old container, so
 # polling immediately would match the process we are about to kill.
-APISERVER_ENDPOINT="${APISERVER_ENDPOINT:-https://127.0.0.1:6443/livez}"
 sleep 5
-for attempt in $(seq 1 60); do
-  if curl -sk --max-time 5 -o /dev/null "${APISERVER_ENDPOINT}"; then
-    echo "kube-apiserver is back after ${attempt} check(s)."
-    exit 0
-  fi
-  sleep 5
-done
-
-echo "ERROR: kube-apiserver did not come back within 5 minutes of the memory patch." >&2
-echo "       Check: sudo crictl ps -a | grep apiserver; sudo journalctl -u kubelet -n 50" >&2
-exit 1
+wait_for_apiserver

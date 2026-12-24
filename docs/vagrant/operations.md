@@ -610,7 +610,7 @@ etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 �
 `sudo sh -c 'tail -n 30 /var/log/pods/kube-system_etcd-*/etcd/*.log'`). 응답이 돌아오면 1번부터 다시 한다.
 막 돌아온 직후에는 `member remove`가 `Forbidden`이나 `unhealthy cluster`로 거부될 수 있다. 1분쯤 뒤 다시
 실행한다(시험에서는 34초 뒤 성공했다).
-되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)의
+되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)에서,
 데이터가 남은 노드가 있으면 시나리오 2(쿼럼 손실, 데이터는 남아 있음), 없으면 시나리오 3(snapshot에서 복원)을
 따른다.
 

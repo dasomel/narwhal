@@ -378,6 +378,14 @@ stopped() {
 }
 etcd_stopped() { stopped etcd; }
 no_manifests() { local f; for f in /etc/kubernetes/manifests/*.yaml; do [ ! -e "$f" ] || return 1; done; }
+CP="kube-vip kube-apiserver kube-controller-manager kube-scheduler etcd"
+cp_stopped() { local c; for c in $CP; do stopped "$c" || return 1; done; }
+# 이름이 $1인 kube-system 컨테이너에 SIGTERM을 보낸다. 다른 namespace의 Pod와 sandbox는 건드리지 않는다
+term() {
+  local ids id
+  ids=$(ctr -n k8s.io containers ls -q "labels.\"io.kubernetes.container.name\"==$1,labels.\"io.kubernetes.pod.namespace\"==kube-system") || return 1
+  for id in $ids; do ctr -n k8s.io tasks kill -s SIGTERM "$id" 2>/dev/null; done
+}
 # $2의 파일시스템에 $1 크기의 $3배 + 512MB가 비어 있을 때만 참
 have_space() {
   local need free
@@ -494,7 +502,7 @@ D=$HOME/narwhal-backups/etcd
 (
   umask 077
   mkdir -p "$D" \
-    && [ -n "$OUT" ] && [ ! -e "$D/$OUT" ] \
+    && { [ -n "$OUT" ] && [ ! -e "$D/$OUT" ] || { echo "STOP: OUT이 비었거나 $D/$OUT 이 이미 있다. 아무것도 복사하지 않았다"; false; }; } \
     && vagrant ssh-config "$VM" > "$D/ssh-config-$VM" \
     && scp -F "$D/ssh-config-$VM" "$VM:/home/vagrant/etcd-transfer" "$D/$OUT" \
     && [ "$(shasum -a 256 < "$D/$OUT")" = "$(vagrant ssh "$VM" -c 'sha256sum < /home/vagrant/etcd-transfer' | tr -d '\r')" ] \
@@ -507,25 +515,45 @@ D=$HOME/narwhal-backups/etcd
 옮겨 접근을 제한한다. 키가 없으면 복원해도 Secret을 읽을 수 없다. 호스트에서 노드로 보낼 때는
 `scp -F "$D/ssh-config-$VM" <파일> "$VM:/home/vagrant/etcd-transfer"` 후 노드에서 `mv`하고 `sha256sum`을 비교한다.
 
-**중지** (시나리오 1·2·3, 되돌리기). **옛 데이터를 가진 control plane은 한 번에 하나만 다룬다.** 접속할 수 없는데
+**중지** (시나리오 1·2·3, 되돌리기, learner 취소). **옛 데이터를 가진 control plane은 한 번에 하나만 다룬다.** 접속할 수 없는데
 켜져 있을 수 있는 노드는 `vagrant halt`한다. 나중에 켤 때는 옛 데이터를 가진 다른 노드가 모두 [중지]된 상태에서
 **한 대만** 켜고(복원해서 돌고 있는 master-1은 그대로 둔다),
 바로 [설정]·[사고 시작]·[중지]를 하고, `STOPPED`를 본 뒤 다음 대를 켠다. 옛 멤버 2대가 함께 돌면 옛 클러스터가 다시 쿼럼을 만들어
 같은 VIP 뒤에서 쓰기를 받는다.
 
+부팅한 뒤 API 서버를 한 번도 보지 못한 kubelet은 manifest를 옮겨도 static Pod를 지우지 않는다(kubelet v1.38은 모든
+설정 출처를 보기 전에는 Pod를 지우지 않는다). 쿼럼을 잃고 재부팅한 노드가 그렇다. 그래서 manifest를 옮긴 뒤 kubelet을
+멈추고, control plane 컨테이너 5개에만 SIGTERM을 보내고, kubelet을 다시 켠다. 그 노드의 다른 Pod는 멈추지 않는다.
+그래서 복구 중에 etcd나 다른 control plane을 다시 멈출 때도 manifest만 옮기지 말고 **항상 [중지]를 쓴다**(API 서버를
+올리기 전의 [etcd 시작] 뒤, 되돌리기 전 포함). kubelet을 다시 켜므로 미뤄 둔 삭제가 나중에 실행되지 않는다.
+
 ```bash
-# [중지] 한 control plane. manifest를 먼저 옮기고, 멈춘 것을 ctr로 확인한다
+# [중지] 한 control plane. 다시 붙여 넣어도 된다. SIGKILL은 보내지 않는다
 OFF=${RUN:?}/off-$(now) \
   && install -d -m 700 "$OFF" \
-  && mv /etc/kubernetes/manifests/*.yaml "$OFF/"
+  && { no_manifests || mv /etc/kubernetes/manifests/*.yaml "$OFF/"; }
+if no_manifests && systemctl stop kubelet; then
+  for c in $CP; do
+    term "$c"
+    for i in $(seq 60); do stopped "$c" && break; sleep 2; done
+  done
+  systemctl start kubelet
+fi
 ok=
-for i in $(seq 60); do
-  no_manifests && stopped etcd && stopped kube-apiserver && sleep 10 && stopped etcd && stopped kube-apiserver \
-    && { ok=1; break; }
+for i in $(seq 5); do
+  no_manifests && systemctl is-active --quiet kubelet && cp_stopped && sleep 10 && cp_stopped && { ok=1; break; }
   sleep 2
 done
-[ -n "$ok" ] && echo "STOPPED $(hostname)" || echo "STOP: $(hostname)에서 아직 돌거나 manifest가 남아 있다([사고 시작]을 했는가), 또는 ctr 조회 실패. 다음 단계 금지. kubelet이 멈춰 있으면 manifest를 옮겨도 계속 돈다: systemctl status kubelet"
+[ -n "$ok" ] && echo "STOPPED $(hostname)" || {
+  echo "STOP: $(hostname). 다음 단계 금지. 남은 것:"
+  ls /etc/kubernetes/manifests/*.yaml 2>/dev/null
+  for c in $CP; do stopped "$c" || echo "  $c 컨테이너(실행 중이거나 ctr 조회 실패)"; done
+  echo "  kubelet: $(systemctl is-active kubelet)"
+}
 ```
+
+`STOP:`이면 남은 것을 보고 블록을 다시 붙여 넣는다. manifest가 남아 있으면 [사고 시작]을 먼저 한다. 그래도 컨테이너가
+남을 때의 마지막 방법은, manifest가 **옮겨진 상태에서** `reboot`하고 [설정]·[중지]를 다시 하는 것이다.
 
 모든 control plane에서 `STOPPED <노드 이름>` 줄을 확인한다(halt한 노드는 그렇게 적어 둔다). 하나라도 없으면 다음으로
 가지 않는다(Kubernetes 문서: API 서버가 하나라도 돌면 restore하지 않는다). 이어서 각 노드에서 VIP가 남았는지 본다.
@@ -796,6 +824,8 @@ umount /mnt/pgcheck
 **최후 수단 (둘 다 맞출 수 없을 때).** 데이터베이스 하나 때문에 클러스터를 계속 내려 둘 수 없으면, DB 디렉터리를 먼저
 복사하고 진행한다. **위험:** instance manager가 복원한 status를 따라 뒤처진 인스턴스를 승격할 수 있고, snapshot 뒤의
 쓰기는 `pg_rewind`로 버려질 수 있다. 그 데이터는 복사본에만 남으며 되살리는 것은 수작업이다([5절](#5-데이터베이스-cnpg-복구)).
+복사 전에 nfs-quota-agent의 자동 정리(`cleanup-dry-run=false`)를 켰다면 끄고, 웹 UI에서 고아 디렉터리를 삭제하지
+않는다(복사본은 PV가 없는 디렉터리다).
 먼저 워커를 모두 `vagrant halt`하고(single이면 [CNPG 실제]에 답하는 DB가 없을 때만), [controller 0] 뒤에 켠다. 워커가
 꺼져 있어 webhook이 `scale`을 막으면 워커를 켜고 바로 [controller 0]을 다시 실행한다.
 
@@ -919,6 +949,9 @@ join 파일은 [`operations.md` 6절](./operations.md#6-worker-노드-추가)의
 : "[join] 호스트에서"
 vagrant provision master-2
 ```
+
+join은 API 서버를 기다리느라 최대 약 15분 걸릴 수 있다. `joined only half way` 오류나 API 서버 manifest가 없다는 오류는
+[reset]을 건너뛴 것이다. 복구하는 동안 `up.sh`를 실행하지 않는다(노드를 다시 provision하거나 재부팅할 수 있다).
 
 ```bash
 # [join 확인] master-1에서. 새 멤버가 started, learner 아님, 모두 healthy

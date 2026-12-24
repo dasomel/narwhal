@@ -51,9 +51,15 @@ STUBS = {
     "timeout": "exit 1", "timedatectl": "true",
     "mount": "true", "umount": "true",
     "ctr": '''[ ! -e "$T/ctr-fail" ] || exit 1
-# flap: nothing runs at the first look, etcd runs at every later one (a restart loop)
-if [ -e "$T/flap" ] && [ "$*" = "-n k8s.io tasks ls" ]; then
-  printf 'TASK PID STATUS\\n'; [ ! -e "$T/flapped" ] || echo "c-etcd 1 RUNNING"; : > "$T/flapped"; exit 0
+if [ "$*" = "-n k8s.io tasks ls" ] && [ -e "$T/dying" ]; then
+  if [ -e "$T/looked" ]; then
+    grep -v "^$(cat "$T/dying") " "$T/tasks" > "$T/tasks.new"; cat "$T/tasks.new" > "$T/tasks"; rm "$T/dying"
+  else : > "$T/looked"; fi
+fi
+# flap: nothing runs at the first look after kubelet is back, etcd runs at every later one (a restart loop)
+if [ -e "$T/flap" ] && [ -e "$T/kubelet-started" ] && [ "$*" = "-n k8s.io tasks ls" ]; then
+  printf 'TASK PID STATUS\\n'; echo x >> "$T/flapped"
+  [ "$(grep -c . "$T/flapped")" -le 5 ] || echo "c-etcd 1 RUNNING"; exit 0
 fi
 case "$*" in
   *"images ls -q") echo "ghcr.io/cloudnative-pg/postgresql@sha256:0"; exit 0 ;;
@@ -62,8 +68,14 @@ esac
 [ ! -e "$T/ctr-garbage" ] || { echo oops; exit 0; }
 case "$*" in
   *"tasks ls") printf 'TASK PID STATUS\\n'; cat "$T/tasks" 2>/dev/null ;;
+  # a running kubelet starts a killed static pod container again at once; "ignore-<id>": it survives SIGTERM
+  *"tasks kill "*)
+    if [ -e "$T/slow-${!#}" ]; then echo "${!#}" > "$T/dying"
+    elif [ -e "$T/kubelet-stopped" ] && [ ! -e "$T/ignore-${!#}" ]; then
+      grep -v "^${!#} " "$T/tasks" > "$T/tasks.new"; cat "$T/tasks.new" > "$T/tasks"
+    fi ;;
   *"containers ls -q "*)
-    for n in etcd kube-apiserver; do
+    for n in etcd kube-apiserver kube-controller-manager kube-scheduler kube-vip; do
       [ "${!#}" != "$(printf "$FILTER" "$n")" ] || cat "$T/ids-$n" 2>/dev/null
     done
     case "$*" in *'namespace"==database'*'name"==postgres') echo db1 ;; esac ;;
@@ -76,7 +88,13 @@ true''',
   *"get deployment cnpg-cloudnative-pg"*) [ ! -e "$T/get-fail" ] || exit 1; printf 2 ;;
   *"get statefulset argocd-application-controller"*) printf 1 ;;
 esac''',
-    "kubeadm": "true", "systemctl": "true", "sleep": "true", "chown": "true", "kill": "true",
+    "kubeadm": "true",
+    "systemctl": '''case "$*" in
+  "stop kubelet") [ ! -e "$T/kubelet-wont-stop" ] || exit 1; : > "$T/kubelet-stopped" ;;
+  "start kubelet") rm -f "$T/kubelet-stopped"; : > "$T/kubelet-started"; cat "$T/tasks" > "$T/tasks-at-start" 2>/dev/null ;;
+  *is-active*) [ ! -e "$T/kubelet-stopped" ] ;;
+esac''',
+    "sleep": "true", "chown": "true", "kill": "true",
     "id": "exit 0", "seq": "echo 1 2 3",
     "du": 'printf "100\\t%s\\n" "${!#}"',
     "df": 'printf "h\\nfs 0 0 %s\\n" "$(cat "$T/free" 2>/dev/null || echo 100000)"',
@@ -164,6 +182,10 @@ def static(doc, fact):
                 "/etc/kubernetes/pki/etcd/ca.crt", "/etc/kubernetes/pki/etcd/server.crt",
                 "/etc/kubernetes/pki/etcd/server.key", "/etc/kubernetes/enc/encryption-config.yaml",
                 *RULES]
+    # while no API answers, kubelet removes no static pod: only the stop block may take a manifest away
+    for tag, block in tagged(sec).items():
+        if tag != "중지" and re.search(r"\b(mv|rm)\b[^\n]*/etc/kubernetes/manifests", block):
+            errors.append(f"[{tag}] takes a manifest away and relies on kubelet to stop it")
     if re.search(r"grep[^\n]*kube-system_etcd-", sec):
         errors.append("section 4 searches the etcd log: a healthy etcd logs the word corrupt")
     joins = re.findall(r"\]\((\./operations\.md[^)]*)\)", sec)
@@ -238,6 +260,11 @@ class Node:
     def etcd_runs(self, name="etcd"):
         self.put(f"ids-{name}", f"c-{name}")
         self.put("tasks", f"c-{name} 1 RUNNING")
+
+    def runs(self, *names):
+        for name in names:
+            self.put(f"ids-{name}", f"c-{name}")
+        self.put("tasks", "\n".join([f"c-{name} 1 RUNNING" for name in names] + ["app-1 9 RUNNING"]))
 
     def local(self, text):
         for prefix in ("/etc/kubernetes", "/var/lib", "/var/log", "/root/etcd-recovery", "/home/vagrant",
@@ -399,9 +426,11 @@ def case_export(n):
 
 
 def case_stop(n):
-    n.etcd_runs()
+    n.runs("etcd")
+    n.put("ignore-c-etcd", "")
     out = n.sh("중지")
     assert "STOP:" in out and "STOPPED " not in out, out
+    (n.t / "ignore-c-etcd").unlink()
     (n.t / "tasks").unlink()
     for name in MANIFESTS:
         (n.manifests / f"{name}.yaml").write_text(MANIFEST if name == "etcd" else f"{name}\n")
@@ -410,12 +439,58 @@ def case_stop(n):
     for name in MANIFESTS:
         assert list(n.run.glob(f"off-*/{name}.yaml")), f"{name}.yaml was not kept"
     assert n.untouched()
-    n.etcd_runs("kube-apiserver")
-    assert "STOPPED " not in n.sh("중지"), "a running API server is reported stopped"
+    for name in ("kube-apiserver", "kube-vip"):
+        n.runs(name)
+        n.put(f"ignore-c-{name}", "")
+        assert "STOPPED " not in n.sh("중지"), f"a running {name} is reported stopped"
     (n.t / "tasks").unlink()
     n.put("ids-etcd", "c-etcd")
     n.put("flap", "")
+    (n.t / "kubelet-started").unlink()
     assert "STOPPED " not in n.sh("중지"), "an etcd in a restart loop is reported stopped"
+
+
+PLANE = ("etcd", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-vip")
+
+
+def case_stop_no_api_kubelet(n):
+    # booted while no API was reachable: kubelet never removes the static pods (v1.38 deletePod)
+    n.runs(*PLANE)
+    out = n.sh("중지")
+    assert "STOPPED narwhal-master-1" in out and not n.installed(), "the control plane keeps running: " + out
+    log = n.calls()
+    kills = [i for i, call in enumerate(log) if call.startswith("ctr -n k8s.io tasks kill")]
+    assert [log[i].split()[-3:] for i in kills] == [["-s", "SIGTERM", f"c-{x}"] for x in
+                                                    ("kube-vip", "kube-apiserver", "kube-controller-manager",
+                                                     "kube-scheduler", "etcd")], [log[i] for i in kills]
+    assert log.index("systemctl stop kubelet") < kills[0] and kills[-1] < log.index("systemctl start kubelet")
+    assert "app-1 9 RUNNING" in (n.t / "tasks").read_text(), "another container was stopped"
+    moves = len(n.calls("mv "))
+    out = n.sh("중지")
+    assert "STOPPED narwhal-master-1" in out and len(n.calls("mv ")) == moves, "pasting the block again fails"
+
+
+def case_stop_slow_etcd(n):
+    n.runs(*PLANE)
+    n.put("slow-c-etcd", "")
+    assert "STOPPED narwhal-master-1" in n.sh("중지")
+    assert "c-etcd" not in (n.t / "tasks-at-start").read_text(), "kubelet is started before etcd has exited"
+
+
+def case_stop_stuck(n):
+    n.runs(*PLANE)
+    n.put("ignore-c-etcd", "")
+    out = n.sh("중지")
+    assert "STOPPED " not in out and "STOP:" in out and "etcd" in out.split("STOP:")[1], out
+    assert not (n.t / "kubelet-stopped").exists(), "a failed stop leaves kubelet off"
+    moves = len(n.calls("mv "))
+    assert "STOPPED " not in n.sh("중지") and len(n.calls("mv ")) == moves, "pasted again after a STOP"
+    (n.t / "ignore-c-etcd").unlink()
+    assert "STOPPED " in n.sh("중지"), "pasting again cannot finish the stop"
+    n.runs(*PLANE)
+    n.put("kubelet-wont-stop", "")
+    before = len(n.calls("tasks kill"))
+    assert "STOPPED " not in n.sh("중지") and len(n.calls("tasks kill")) == before, "killed beside a running kubelet"
 
 
 def case_stop_halted_node(n):
@@ -424,6 +499,7 @@ def case_stop_halted_node(n):
     (n.r / "current").unlink()
     out = n.sh("중지", typed=True)
     assert n.installed() == sorted(MANIFESTS) and "STOPPED " not in out, "STOPPED with every manifest in place"
+    assert not n.calls("systemctl stop") and not n.calls("tasks kill"), "stopped something with manifests in place"
     n.run.mkdir()
     (n.r / "current").write_text(f"{n.run}\n")
     shutil.copytree(n.t / "etc/kubernetes", n.run / "kubernetes")
@@ -742,14 +818,15 @@ def case_receive(n):
     assert "OK " not in n.sh("받기", values=out, setup=False) and (n.t / "remote").exists(), "hash mismatch accepted"
     (n.t / "remote-hash").unlink()
     saved.write_text("previous\n")
-    n.sh("받기", values=out, setup=False)
+    refused = n.sh("받기", values=out, setup=False)
     assert saved.read_text() == "previous\n", "a previous backup was overwritten"
+    assert "STOP:" in refused and "OK " not in refused, "an existing name is refused without saying why"
     saved.unlink()
     assert "OK " in n.sh("받기", values=out, setup=False) and saved.read_text() == "one\n"
     assert not (n.t / "remote").exists()
 
 
-CASES = (case_stop_halted_node, case_old_run, case_rollback_after_failure, case_cnpg_disk, case_diagnosis, case_cnpg, case_export, case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
+CASES = (case_stop_no_api_kubelet, case_stop_slow_etcd, case_stop_stuck, case_stop_halted_node, case_old_run, case_rollback_after_failure, case_cnpg_disk, case_diagnosis, case_cnpg, case_export, case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
          case_restore_failed, case_restore, case_remove, case_rejoin_master1, case_reset, case_receive)
 
 
@@ -763,7 +840,7 @@ def run_case(code, case):
 
 
 # The tags each case runs; "설정" defines the functions of every block that runs after it.
-USES = {case_stop_halted_node: ("중지",), case_old_run: ("설정",), case_rollback_after_failure: ("되돌리기", "교체", "복원"),
+USES = {case_stop_no_api_kubelet: ("중지",), case_stop_slow_etcd: ("중지",), case_stop_stuck: ("중지",), case_stop_halted_node: ("중지",), case_old_run: ("설정",), case_rollback_after_failure: ("되돌리기", "교체", "복원"),
         case_cnpg_disk: ("CNPG 디스크", "CNPG 제어 파일", "CNPG 최후 수단"), case_diagnosis: ("진단",), case_cnpg: ("CNPG 상태", "CNPG 실제", "API 시작", "controller 0"),
         case_export: ("내보내기",), case_stopped: ("설정",), case_setup: ("설정", "사고 시작", "사고 닫기", "snapshot"), case_stop: ("중지",), case_no_setup: DESTRUCTIVE,
         case_snapshot: ("snapshot",),
@@ -805,10 +882,22 @@ MUTATIONS = [
     ('tasks=$(ctr -n k8s.io tasks ls) || return 1', "tasks=$(ctr -n k8s.io tasks ls) || return 0"),
     ('[ -z "$state" ] || [ "$state" = STOPPED ] || return 1', '[ "$state" != RUNNING ] || return 1'),
     ('pod.namespace\\"==kube-system', 'pod.namespace\\"==default'),
-    ('  && install -d -m 700 "$OFF" \\\n  && mv', '\ninstall -d -m 700 "$OFF"\nmv'),
+    ('  && install -d -m 700 "$OFF" \\\n  && {', '\ninstall -d -m 700 "$OFF"\n{'),
     ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "true"),
     ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "rm /etc/kubernetes/manifests/*.yaml"),
-    ("stopped kube-apiserver && sleep 10 && stopped etcd && stopped kube-apiserver", "sleep 10 && stopped etcd"),
+    ("cp_stopped && sleep 10 && cp_stopped", "cp_stopped"),
+    ('CP="kube-vip ', 'CP="'),
+    ('CP="kube-vip kube-apiserver kube-controller-manager kube-scheduler etcd"',
+     'CP="kube-vip kube-apiserver kube-controller-manager kube-scheduler"'),
+    ('ectl member remove "${NEW_ID:?}"', 'mv /etc/kubernetes/manifests/etcd.yaml /tmp/ && ectl member remove "${NEW_ID:?}"'),
+    ('tasks kill -s SIGTERM "$id"', 'tasks kill -s SIGKILL "$id"'),
+    ('pod.namespace\\"==kube-system") || return 1\n  for id', 'pod.namespace\\"==default") || return 1\n  for id'),
+    ("if no_manifests && systemctl stop kubelet; then", "if no_manifests; then"),
+    ("if no_manifests && systemctl stop kubelet; then", "if systemctl stop kubelet; then"),
+    ('    term "$c"\n', ""),
+    ("  systemctl start kubelet\nfi", "fi"),
+    ('    for i in $(seq 60); do stopped "$c" && break; sleep 2; done\n  done\n  systemctl start kubelet',
+     '  done\n  systemctl start kubelet'),
     ('have_space /var/lib/etcd "$R" 2 \\\n  && ', ""),
     ("ectl --command-timeout=60s snapshot save", "ectl snapshot save"),
     ('etcd_stopped && have_space /var/lib/etcd "$RUN" 4', 'have_space /var/lib/etcd "$RUN" 4'),
@@ -843,7 +932,8 @@ MUTATIONS = [
     ('[ -n "$members" ] \\', "true \\"),
     ('! grep -q -e "$TARGET" -e "//${IP:?}:2380" <<< "$members"', "true"),
     ("  && kubeadm reset -f\n", '  && kubeadm reset -f && rm -rf /var/lib/etcd.old-*\n'),
-    ('&& [ -n "$OUT" ] && [ ! -e "$D/$OUT" ] \\', "\\"),
+    ('[ -n "$OUT" ] && [ ! -e "$D/$OUT" ] ||', "true ||"),
+    ('echo "STOP: OUT이 비었거나', 'true "'),
     ('[ "$(shasum -a 256 < "$D/$OUT")" =', 'true ||  [ "$(shasum -a 256 < "$D/$OUT")" ='),
     ("접속할 수 없는데\n켜져 있을 수 있는 노드는 `vagrant halt`한다.", ""),
     ("API 서버가 하나라도 돌면 restore하지 않는다", "API 서버가 돌아도 restore한다"),
@@ -851,8 +941,8 @@ MUTATIONS = [
     ("옛 데이터를 가진 다른 노드가 모두", "다른 노드가 모두"),
     (' "$RUN/old-data" \\\n  && install', ' \\\n  && install'),
     ('rm -f "$RUN/swapped" "$RUN/old-data"', 'rm "$RUN/swapped" "$RUN/old-data"'),
-    ('no_manifests && stopped etcd', 'stopped etcd'),
-    ('&& sleep 10 && stopped etcd && stopped kube-apiserver \\\n    && { ok=1', '&& { ok=1'),
+    ('no_manifests && systemctl is-active', 'systemctl is-active'),
+    ('{ no_manifests || mv /etc/kubernetes/manifests/*.yaml "$OFF/"; }', 'mv /etc/kubernetes/manifests/*.yaml "$OFF/"'),
     ('[ -n "$(find "$R/current" -mmin -1440)" ] || ', "true || "),
     ('[ "${f##*/}" = etcd.yaml ] && ls -d', 'ls -d'),
     ('[ ! -f "$d/standby.signal" ] || role=standby', 'true'),

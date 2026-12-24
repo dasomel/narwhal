@@ -131,11 +131,12 @@ async function emptyIfNotInstalled<T extends { items: unknown[] }>(
   }
 }
 
-function isNotFoundStatus(body: string | undefined): boolean {
+/** `resource`: also require the Status to be about that resource (e.g. "nodes"). */
+function isNotFoundStatus(body: string | undefined, resource?: string): boolean {
   if (!body) return false
   try {
-    const status = JSON.parse(body) as { kind?: unknown; reason?: unknown }
-    return status.kind === "Status" && status.reason === "NotFound"
+    const status = JSON.parse(body) as { kind?: unknown; reason?: unknown; details?: { kind?: unknown } }
+    return status.kind === "Status" && status.reason === "NotFound" && (!resource || status.details?.kind === resource)
   } catch {
     return false
   }
@@ -1848,7 +1849,8 @@ export async function getNodeDetail(name: string): Promise<NodeDetail | null> {
     return detail
   } catch (err) {
     console.warn(`[k8s] Node detail fetch failed for ${name}:`, (err as Error).message)
-    if (err instanceof K8sHttpError && err.status === 404) return null
+    // As D-NOT-INSTALLED: a bare or proxy 404 is not proof; only the API server's Status for a Node is.
+    if (err instanceof K8sHttpError && err.status === 404 && isNotFoundStatus(err.body, "nodes")) return null
     throw err
   }
 }

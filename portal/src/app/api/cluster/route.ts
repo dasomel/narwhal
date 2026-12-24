@@ -128,6 +128,8 @@ function redactClusterInfra(infra: ClusterInfra, scope: EffectiveScope): Cluster
     ...infra,
     nodes: [],
     controlPlane: [],
+    // They never see the control plane, so its read failure is not theirs to see either.
+    unavailable: infra.unavailable?.filter((source) => source !== "control-plane"),
     namespaces: infra.namespaces.filter((ns) => namespaceVisible(ns.name, scope)),
   }
 }

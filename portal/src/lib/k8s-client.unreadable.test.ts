@@ -36,9 +36,20 @@ describe("unreachable cluster", () => {
     await expect(getNodeDetail("worker-1")).rejects.toThrow()
   })
 
-  it("answers null for a node detail only on 404", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })))
+  const status = (kind: string) => ({ kind: "Status", apiVersion: "v1", status: "Failure", reason: "NotFound", code: 404, details: { name: "worker-1", kind } })
+
+  it("answers null for a node detail only when the API server says the Node is not found", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(status("nodes"), { status: 404 })))
     expect(await getNodeDetail("worker-1")).toBeNull()
+  })
+
+  it.each([
+    ["no body", () => new Response("", { status: 404 })],
+    ["a proxy page", () => new Response("<h1>404 Not Found</h1>", { status: 404 })],
+    ["another resource", () => Response.json(status("pods"), { status: 404 })],
+  ])("throws on a 404 with %s", async (_label, response) => {
+    vi.stubGlobal("fetch", vi.fn(async () => response()))
+    await expect(getNodeDetail("worker-1")).rejects.toThrow()
   })
 
   it("keeps a real empty list and a real zero", async () => {

@@ -578,8 +578,9 @@ export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Pr
     ),
   ])
 
-  // #1180: null is "not read"; it is not cached and is not the same as no nodes.
-  if (nodeInfo.status === "unavailable") {
+  // #1180: null is "not read"; it is not cached and is not the same as no nodes. A cluster
+  // has at least one node, so a Prometheus that knows none has not told us about them.
+  if (nodeInfo.status === "unavailable" || nodeInfo.results.length === 0) {
     return null
   }
 
@@ -649,7 +650,10 @@ export async function getNodeMetrics(clusterId: string = DEFAULT_CLUSTER_ID): Pr
     }
   })
 
-  await cacheSet(cacheKey, metrics, cacheTtl("promNodeMetrics"))
+  // D-1180-NOCACHE-PARTIAL: an answer with a failed query is not kept. Cost: every poll repeats
+  // the failed queries while Prometheus struggles (answered ones stay in the per-query cache).
+  const reads = [nodeRoles, cpuCores, cpuUsage, memTotal, memUsage, diskTotal, diskUsage]
+  if (reads.every((r) => r.status !== "unavailable")) await cacheSet(cacheKey, metrics, cacheTtl("promNodeMetrics"))
   return metrics
 }
 
@@ -852,6 +856,8 @@ export async function getClusterMetrics(
     },
   }
 
-  await cacheSet(cacheKey, projection, cacheTtl("promCluster"))
+  // D-1180-NOCACHE-PARTIAL: as for node metrics. Cost: also repeats the Kubernetes fallback.
+  const complete = cpuUsage.status !== "unavailable" && memUsage.status !== "unavailable" && nodeTotal !== null && podTotal !== null
+  if (complete) await cacheSet(cacheKey, projection, cacheTtl("promCluster"))
   return projection
 }

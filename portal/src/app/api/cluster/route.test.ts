@@ -333,3 +333,17 @@ describe("GET /api/cluster when lists cannot be read (#1180)", () => {
     expect(body.unavailable).toEqual(["pods"])
   })
 })
+
+describe("GET /api/cluster for a restricted user (#1180 review)", () => {
+  it("adds no control-plane card when that list cannot be read", async () => {
+    vi.clearAllMocks()
+    vi.mocked(cacheGetWithMeta).mockResolvedValue(null)
+    mockGetNamespaces.mockResolvedValue([{ name: "a", status: "Active", createdAt: "", labels: { "narwhal.io/team": "tenant-a-team" } }])
+    mockAuth.mockResolvedValue({ groups: ["developer"], teams: ["tenant-a-team"], user: { role: "developer" } })
+    vi.mocked(getCluster).mockResolvedValue({ id: "default" } as never)
+    vi.mocked(resolveClusterCredentials).mockReturnValue({ apiServer: "https://cluster", token: "" } as never)
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("x")) as unknown as typeof fetch
+    const body = await (await GET(req())).json()
+    expect(body.unavailable).toEqual(["nodes", "pods", "namespaces"])
+  })
+})

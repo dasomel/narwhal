@@ -23,13 +23,21 @@ const QUOTE = /["']/
 const INDEX = /\[\w{0,32}\]/y
 /** What `NAME=value` as a whole argument starts with, `--env=` and `name[0]` included. */
 const NOT_ASSIGNMENT = /[^A-Za-z0-9_.=[\]-]/
-// A script is the first operand after `-c`, `-lc`, `-ce` and the like OF A SHELL: `find -exec`, `git -c`
-// and unknown programs are not one, so their arguments are masked to the end.
-const SHELL = /(?:^|\/)(?:ba|z|a|da|k)?sh$/
+// A script is the first operand after `-c`, `-lc`, `-ce` and the like OF A SHELL or `su`: `find -exec`,
+// `git -c` and unknown programs are not one, so their arguments are masked to the end.
+const SHELL = /(?:^|\/)(?:ba|z|a|da|k|fi)?sh$/
+const SU = /(?:^|\/)su$/
+/** `-o`, `-euo`, `+O`: the operand after it is the name of an option (`pipefail`). */
+const NAMED_OPTION = /^[-+][a-zA-Z]*[oO]$/
 const SCRIPT_FLAG = /^-(?!exec)[a-z]*c[a-z]*$/
-const SHELL_OPTION = /^(?:--|-[a-z]+)$/i
-/** A PEM private key is one wherever it stands as an argument. */
-const PRIVATE_KEY = /^-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY/
+const SHELL_OPTION = /^(?:--|[-+][a-z]+)$/i
+/** A PEM private key block is a secret wherever it stands; certificates and public keys are not. */
+const KEY_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY/g
+const KEY_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g
+/** `NAME=value ` before the next assignment in one argument. */
+const LEADING_ASSIGNMENT = /[A-Za-z0-9_.-]+=\S*\s+/y
+/** `f"…"`, `rb'…'`. Not `password=b' ; ls`, where the quote closes an outer string. */
+const STRING_PREFIX = /[rbfu]{1,2}(?=["'][^\s;&|)"'])/iy
 const SPACE = /\s/
 const VALUE_END = /[\s"';&|]/g
 // `;` only before a space: AWS signatures hold `host;x-amz-date`.
@@ -62,11 +70,45 @@ function closingQuote(text: string, quote: string, from: number, escaped: boolea
   return text.length
 }
 
+/** After the END line of the private key block that begins at `begin`; the end of `text` without one. */
+function keyEnd(text: string, begin: number): number {
+  KEY_END.lastIndex = begin
+  return KEY_END.exec(text) ? KEY_END.lastIndex : text.length
+}
+
+/** `spans` together with every private key block in `text`, in order and without overlaps. */
+function withKeys(text: string, spans: Span[]): Span[] {
+  const all = [...spans]
+  const begin = new RegExp(KEY_BEGIN)
+  for (let m = begin.exec(text); m; m = begin.exec(text)) {
+    begin.lastIndex = keyEnd(text, m.index)
+    all.push([m.index, begin.lastIndex])
+  }
+  const merged: Span[] = []
+  for (const [start, end] of all.sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1)
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else merged.push([start, end])
+  }
+  return merged
+}
+
+/** Where the leading `NAME=value ` assignments of an argument end. */
+function afterAssignments(text: string): number {
+  let at = 0
+  LEADING_ASSIGNMENT.lastIndex = 0
+  while (LEADING_ASSIGNMENT.test(text)) at = LEADING_ASSIGNMENT.lastIndex
+  return at
+}
+
 /** Secret values inside one decoded argument or query value. */
 function scan(text: string, script = false): { spans: Span[]; pending: Pending } {
   const spans: Span[] = []
   let pending: Pending
-  const firstOther = text.search(NOT_ASSIGNMENT)
+  // Up to here the argument is assignments only: `A=1 PASSWORD=ab cd`.
+  const assigned = afterAssignments(text)
+  const other = text.slice(assigned).search(NOT_ASSIGNMENT)
+  const firstOther = other < 0 ? text.length : assigned + other
   const words = new RegExp(WORD)
   for (let m = words.exec(text); m; m = words.exec(text)) {
     const word = m[0]
@@ -86,6 +128,8 @@ function scan(text: string, script = false): { spans: Span[]; pending: Pending }
     // Without `=` or `:` only an explicit option (`--password value`) or `Bearer value` names a value.
     else if (!(word.startsWith("-") || name === "bearer") || (i === wordEnd && i < text.length)) continue
     const valueStart = i
+    STRING_PREFIX.lastIndex = i
+    if (STRING_PREFIX.test(text)) i = STRING_PREFIX.lastIndex
     const escaped = escapedQuote(text, i)
     if (escaped) i++
     const quote = QUOTE.test(text[i] ?? "") ? text[i] : undefined
@@ -101,12 +145,15 @@ function scan(text: string, script = false): { spans: Span[]; pending: Pending }
     const pem = text.startsWith("-----BEGIN", i)
     if (!separator && !quote && !pem && text.startsWith("--", i)) continue // the next option, not a value
     let end: number
-    if (!script && separator && (firstOther < 0 || m.index < firstOther)) {
+    if (!script && separator && m.index < firstOther) {
       // The argument is `NAME=value` or `Name: value`: all that follows belongs to the value.
       i = header ? i : valueStart
       end = text.length
-    } else if ((!script && header) || (pem && !quote)) {
+    } else if (!script && header) {
       end = text.length
+    } else if (pem && !quote) {
+      KEY_BEGIN.lastIndex = i
+      end = KEY_BEGIN.exec(text)?.index === i ? keyEnd(text, i) : text.length
     } else if (quote) {
       end = closingQuote(text, quote, i, escaped)
     } else {
@@ -145,6 +192,8 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
   let pending: Pending
   let shell = false // the last operand named a shell
   let script = false // the next operand is its script
+  let user = false // the operand after `su` may be the user
+  let named = false // the next operand is the value of `-o`
   const params = uri
     .slice(query + 1)
     .split("&")
@@ -162,11 +211,17 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
         const option = script && SHELL_OPTION.test(text) // `sh -c -- script`, `sh -c -e script`
         const inScript = script && !option
         if (!option) script = shell && SCRIPT_FLAG.test(text)
-        if (!text.startsWith("-")) shell = SHELL.test(text)
-        if (PRIVATE_KEY.test(text)) {
-          spans = [[0, text.length]]
-          pending = undefined
-        } else if (pending && (text === "=" || text === ":")) {
+        if (NAMED_OPTION.test(text)) {
+          named = shell
+        } else if (!/^[-+]/.test(text)) {
+          if (named) named = false
+          else if (user) user = false
+          else {
+            user = SU.test(text)
+            shell = user || SHELL.test(text)
+          }
+        }
+        if (pending && (text === "=" || text === ":")) {
           spans = [] // `--password = value` as three arguments
         } else if (pending && (!text.startsWith("--") || text.startsWith("-----BEGIN"))) {
           SCHEME.lastIndex = 0
@@ -177,6 +232,7 @@ export function maskRequestURI(uri: string): { uri: string; masked: boolean } {
           ;({ spans, pending } = scan(text, inScript))
         }
       }
+      spans = withKeys(text, spans)
       if (spans.length === 0) return param
       masked = true
       let out = ""

@@ -1919,7 +1919,7 @@ bash "$R" --version
 | 지금 어디인지, 다음이 무엇인지 (셸이 끊겼을 때 먼저) | `bash $R status` |
 | 1. 관문. 아무것도 지우지 않음. `openbao-init`의 키가 있으면 unseal을 한 번 해 보고, 열리면 중단 | `bash $R gate` |
 | 1'. 로그로 데이터 손상이 확실할 때만(예: `failed to open bolt file`) | `bash $R gate --data-is-corrupt`, 2도 `stop --data-is-corrupt` |
-| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. 작업 폴더와 NFS의 남은 공간(50 MB와 스냅샷 사본 크기)을 먼저 확인. Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
+| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. 남은 공간을 먼저 확인(작업 폴더 50 MB 여유분, NFS는 여기에 스냅샷 사본과 지금 데이터 디렉터리 크기를 더함). Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
 | 3. **먼저 `nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)와 웹 UI의 고아 삭제를 끔.** 옛 `openbao-init`·스냅샷 사본, 옛 데이터 디렉터리 이동 | `bash $R set-aside` |
 | 4. 새로 초기화. 키와 토큰은 `/home/vagrant/narwhal-bao-reinit`(700)의 600 파일에만. `bao`가 도는 동안(보통 60초 안) Ctrl-C는 효과가 없음 | `bash $R init` |
 | 5. unseal, `openbao-init` 저장·확인, 정지한 것 재개 | `bash $R save` |
@@ -1991,8 +1991,9 @@ PHASE=init
    `openbao-snapshots.old-*/raft/`). 워크스테이션에서 [정책 문서 8절](../common/storage-protection-policy.md)의
    3번으로 복호화하고 `tar -tzf x.snap`이 성공하는지 봅니다. 평문 `x.snap`은 워크스테이션과 master-1 모두
    `chmod 600`으로 둡니다. `restore`는 그 경로를 기록하고, `finish-restore`가 복원에 성공하면 지웁니다. 남아 있으면
-   `status`, `verify`, `undo`가 알려 주고 `cleanup`이 지웁니다. 워크스테이션의 사본은 `rm -f x.snap`으로 지웁니다.
-2. `x.snap`이 있는 디렉터리에서 `restore`를 실행합니다(`configure` 전이라 멈출 쓰기 클라이언트가 없습니다).
+   `status`, `verify`, `undo`가 알려 주고 `cleanup`이 지웁니다(`restore`는 symlink인 `x.snap`을 거부하며, 뒤에
+   symlink로 바뀌었으면 `cleanup`은 지우지 않고 중단합니다). 워크스테이션의 사본은 `rm -f x.snap`으로 지웁니다.
+2. `x.snap`이 있는 디렉터리(작업 폴더 밖)에서 `restore`를 실행합니다(`configure` 전이라 멈출 쓰기 클라이언트가 없습니다).
 3. 같은 디렉터리에서 `finish-restore`를 실행합니다(여러 번 실행해도 됨). 파드를 다시 띄우고 **어느 키로 열리는지**로
    복원 여부를 정합니다. `restored`가 되면 `x.snap`을 지우고, `verify`와 `cleanup`을 합니다. 복원 직후에는 `configure`가
    필요 없습니다.

@@ -170,7 +170,7 @@ class Box:
             (self.work / "state").write_text(
                 f"TS=1\nDIR={self.data}\nSNAPWAS={setup.get('was', 'false')}\nPHASE={phase}\n")
             if "state_text" in setup:
-                (self.work / "state").write_text(setup["state_text"].replace("$DIR", str(self.data)))
+                (self.work / "state").write_text(setup["state_text"].replace("$DIR", str(self.data)).replace("$TOP", tmp))
             if moved or "init_json" in setup:
                 (self.work / "init.json").write_text(
                     setup.get("init_json", '{"unseal_keys_b64":["newkey"],"root_token":"newtok"}'))
@@ -192,13 +192,24 @@ class Box:
                 (top / "find").write_text('#!/bin/bash\n[[ "$*" != *-mmin* ]] || { echo "$2"; exit; }\n'
                                           'exec /usr/bin/find "$@"\n')   # -mmin also matches a time in the future
                 (top / "find").chmod(0o755)
+        if setup.get("link_snap"):   # x.snap is a link to the real plaintext file
+            (top / "x.snap").unlink()
+            (top / "real.snap").write_text("snapshot")
+            (top / "x.snap").symlink_to(top / "real.snap")
+        if setup.get("bigdata"):
+            (self.data / "raft.db").write_bytes(b"x" * 400_000)
+        self.cwd = self.work if setup.get("cwd") == "work" else top / setup.get("cwd", ".")
+        if "cwd" in setup:
+            self.cwd.mkdir(exist_ok=True)
+            (self.cwd / "x.snap").write_text("snapshot")
         if "df" in setup:   # available KB of the work directory and of the NFS directory
             (top / "df").write_text('#!/bin/bash\necho Filesystem\ncase "${@: -1}" in */nfs/*) n=%d ;; *) n=%d ;; esac\n'
                                     'echo "fs 1 1 $n 1%% /"\n' % (setup["df"][1], setup["df"][0]))
             (top / "df").chmod(0o755)
         if setup.get("rm_kill"):   # the shell dies when the plaintext snapshot is about to be removed
-            (top / "rm").write_text('#!/bin/bash\n[[ "$*" != *x.snap* ]] || [ -e "$STUB_DIR/rm-killed" ] || '
-                                    '{ : > "$STUB_DIR/rm-killed"; kill -9 0; }\nexec /bin/rm "$@"\n')
+            (top / "rm").write_text('#!/bin/bash\n[[ "$*" != *x.snap* ]] || [ -e "$STUB_DIR/rm-killed" ] || {{ '
+                                    ': > "$STUB_DIR/rm-killed"; [ {0} != after ] || /bin/rm "$@"; kill -9 0; }}\n'
+                                    'exec /bin/rm "$@"\n'.format(setup["rm_kill"]))
             (top / "rm").chmod(0o755)
         for name, values in setup.get("secrets", {}).items():
             (top / f"{name}.key").write_text(values[0])
@@ -231,8 +242,9 @@ class Box:
                     "STUB_DROP": "", "STUB_RESTORE_FAIL": "", "STUB_JOB_FIRST": "", "STUB_PATCH_FAIL": "",
                     "STUB_KILL": "", "STUB_KILL_WHEN": "before", **setup.get("env", {})}
 
-    def run(self, args: str, env: dict | None = None, flags: tuple = (), typed: str | None = None) -> tuple[int, str]:
-        done = subprocess.run(["bash", *flags, str(self.top / "openbao-reinit.sh"), *args.split()], cwd=self.top,
+    def run(self, args: str, env: dict | None = None, flags: tuple = (), typed: str | None = None,
+            cwd: Path | None = None) -> tuple[int, str]:
+        done = subprocess.run(["bash", *flags, str(self.top / "openbao-reinit.sh"), *args.split()], cwd=cwd or self.top,
                               env={**self.env, **(env or {})}, capture_output=True, text=True, input=typed or "",
                               timeout=HANG_TIMEOUT, start_new_session=True, umask=0o022)
         return done.returncode, done.stdout + done.stderr
@@ -263,6 +275,11 @@ class Box:
                 "leaked": any(v in out or v in self.read(top / "argv") for v in (GOODKEY, GOODTOK, OTHERKEY)),
                 "unverified": "확인되지 않음" in out,
                 "plain": (top / "x.snap").exists(),
+                "real": (top / "real.snap").exists(),
+                "snapfile": next((line[9:].rsplit("/", 1)[-1] for line in self.read(self.work / "state").split("\n")
+                                  if line.startswith("SNAPFILE=")), "-"),
+                "claims_removed": "평문 스냅샷을 지웠습니다" in out,
+                "names_next": "다음:" in out,
                 "init_key": "newkey" in self.read(self.work / "init.json"),
                 "pwned": (top / "pwned").exists(),
                 "no_next": "다음(30분 안에)" not in out and "다음: stop" not in out,
@@ -312,7 +329,7 @@ def run_case(script: str, case: dict) -> str:
         try:
             if box.locked:
                 fcntl.flock(holder, fcntl.LOCK_EX)
-            code, out = box.run(case["args"], typed=case.get("typed"))
+            code, out = box.run(case["args"], typed=case.get("typed"), cwd=box.cwd)
         finally:
             os.close(holder)
         got = box.got(code, out)
@@ -346,6 +363,7 @@ ARGO0, ARGOWAIT = "scale statefulset argocd-application-controller -n devtools -
     "wait --for=delete pod/argocd-application-controller-0"
 BAO0, BAOWAIT = "scale statefulset openbao -n storage --replicas=0", "wait --for=delete pod/openbao-0"
 BACK = "sudo mv *.old-1 *"   # the data directory coming back in `undo`
+DONE = "TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=done\n"
 DAMAGED = ["올바른 PHASE가 없습니다", "openbao-init-old-1", "data-openbao-0.old-1"]
 CASES = [
     case("gate", "open OpenBao", NO, state="True False"),
@@ -504,11 +522,11 @@ CASES = [
 
     # trial of 3275972e
     case("status", "names the plaintext snapshot left by a killed finish-restore", {"plain": True}, phase="done",
-         rm_kill=True, before=[("restore", {}), ("finish-restore", {})], says=["평문 스냅샷이 남아"]),
+         rm_kill="before", before=[("restore", {}), ("finish-restore", {})], says=["평문 스냅샷이 남아"]),
     case("verify", "names the plaintext snapshot left by a killed finish-restore", {"plain": True, "code": 0},
-         phase="done", rm_kill=True, before=[("restore", {}), ("finish-restore", {})], says=["평문 스냅샷이 남아"]),
+         phase="done", rm_kill="before", before=[("restore", {}), ("finish-restore", {})], says=["평문 스냅샷이 남아"]),
     case("cleanup", "removes the plaintext snapshot left by a killed finish-restore",
-         {"plain": False, "code": 0, "phase": "-"}, phase="done", rm_kill=True,
+         {"plain": False, "code": 0, "phase": "-"}, phase="done", rm_kill="before",
          before=[("restore", {}), ("finish-restore", {}), ("verify", {})]),
     case("cleanup", "removes the snapshot of a restore that was killed before it started",
          {"plain": False, "code": 0}, phase="done", before=[("restore", killed("cp x.snap *"))]),
@@ -544,6 +562,42 @@ CASES = [
          says=["올바른 PHASE가 없습니다"]),
     case("status", "an unknown KEPT", {"code": 1}, phase="done",
          state_text="TS=1\nDIR=$DIR\nSNAPWAS=false\nPHASE=done\nKEPT=$(id)\n", says=["올바른 PHASE가 없습니다"]),
+
+    # fourth review of #1171 (b3847859)
+    case("restore", "a second restore elsewhere would forget the first x.snap", {"code": 1, "calls": [], "plain": True},
+         phase="done", cwd="other", state_text=DONE + "SNAPFILE=$TOP/x.snap\n", says=["다른 곳에 남아"]),
+    case("restore", "again in the same directory", {"code": 0, "phase": "restoring", "snapfile": "x.snap"},
+         phase="done", state_text=DONE + "SNAPFILE=$TOP/x.snap\n"),
+    case("restore", "elsewhere after the first file is gone", {"code": 0, "phase": "restoring"}, phase="done",
+         cwd="other", state_text=DONE + "SNAPFILE=$TOP/nfs/x.snap\n"),
+    case("restore", "x.snap is a symlink", {"code": 1, "calls": [], "real": True, "phase": "done"}, phase="done",
+         link_snap=True, says=["symlink"]),
+    case("cleanup", "the recorded file became a symlink",
+         {"code": 1, "real": True, "claims_removed": False, "keys": True, "phase": "done"}, phase="done",
+         link_snap=True, state_text=DONE + "SNAPFILE=$TOP/x.snap\n", says=["symlink"]),
+    case("finish-restore", "the recorded file became a symlink",
+         {"code": 1, "real": True, "phase": "restored", "snapfile": "x.snap", "au": "false"}, phase="restoring",
+         goodkey="oldkey", goodtok="oldtok", link_snap=True,
+         state_text=DONE.replace("=done", "=restoring") + "SNAPFILE=$TOP/x.snap\n", says=["symlink"]),
+    case("finish-restore", "forgets the path of the file it removed", {"code": 0, "plain": False, "snapfile": "-"},
+         phase="done", before=[("restore", {})]),
+    case("verify", "forgets the path of a file that is gone", {"code": 0, "snapfile": "-"}, phase="done",
+         state_text=DONE + "SNAPFILE=$TOP/nfs/x.snap\n"),
+    case("verify", "after a kill between the removal and the record", {"code": 0, "snapfile": "-", "plain": False},
+         phase="done", rm_kill="after", before=[("restore", {}), ("finish-restore", {})]),
+    case("cleanup", "after a kill between the removal and the record", {"code": 0, "phase": "-", "plain": False},
+         phase="done", rm_kill="after", before=[("restore", {}), ("finish-restore", {}), ("verify", {})]),
+    case("stop", "no space for the restored store", {"code": 1, "phase": "-", "au": "false"}, record="fresh",
+         df=(10**8, 51300), bigdata=True, says=["공간이 부족"], **WRONG),
+    case("old-key", "input that ends after the key", {"code": 1, "old_secret": ["oldkey", "oldtok"],
+                                                     "prev_secrets": []}, phase="done", typed=f"{GOODKEY}\n",
+         says=["입력이 키 뒤에서 끝났습니다"]),
+    case("old-key", "a token without a final newline", {"code": 0, "old_secret": [GOODKEY, GOODTOK]}, phase="done",
+         typed=f"{GOODKEY}\n{GOODTOK}"),
+    case("restore", "inside the work directory", {"code": 1, "calls": [], "phase": "done"}, phase="done", cwd="work",
+         says=["작업 폴더 안에서는"]),
+    case("status", "while another command runs", {"code": 0, "names_next": False}, phase="save", init_json="",
+         state="True True", locked=True, says=["다른 명령이 실행 중"]),
 
     case("set-aside", "stopped", {"data": "-", "old": True, "kept": True, "phase": "init"}, phase="stopped"),
     case("set-aside", "the copy is excluded from Velero", {"labels": ["openbao-init-old"], "phase": "init"},
@@ -788,15 +842,27 @@ MUTATIONS = [
     ("stop", '[ "$work" -ge "$MIN_FREE_KB" ] &&', "true &&"),
     ("stop", '[ "$nfs" -ge "$need" ] ||', "true ||"),
     ("stop", "need=$((need + size))", ":"),
-    ("cleanup", 'rm -f "$SNAPFILE" || die', 'true || die'),
+    # after the fourth review
+    ("stop", 'for path in "$snap" "$DIR"; do', 'for path in "$snap"; do'),
+    ("restore", '[ ! -L x.snap ] || refuse', 'true || refuse'),
+    ("restore", 'case "$(pwd -P)/" in "$(cd "$W" && pwd -P)"/*) refuse', 'case x in y) refuse'),
+    ("restore", '|| [ "$SNAPFILE" -ef x.snap ]; } ||', '|| true; } ||'),
+    ("restore", '|| [ "$SNAPFILE" -ef x.snap ]; } ||', '|| false; } ||'),
+    ("cleanup", '  if [ -L "$SNAPFILE" ]; then\n', "  if false; then\n"),
+    ("cleanup", "    remove_snapshot || exit 1\n", "    remove_snapshot || true\n"),
+    ("finish-restore", '  fi\n  forget_gone_snapshot\n}', "  fi\n}"),
+    ("verify", '"$cmd" = status ] || forget_gone_snapshot || exit 1', '"$cmd" = status ] || true'),
+    ("old-key", '[ "$read_line" = yes ] ||', "true ||"),
+    ("status", '"$(dirname "$W")" && ! flock -n 9; then', '"$(dirname "$W")" && false; then'),
+    ("cleanup", 'rm -f "$SNAPFILE" || { echo', 'true || { echo'),
     ("cleanup", "SNAPFILE=$PWD/x.snap && set_phase 'done' &&", "SNAPFILE=$PWD/x.snap &&"),
     ("status", 'snapshot_note "restore에 필요 없으면', 'true "restore에 필요 없으면'),
     ("verify", '  snapshot_note "cleanup이 지웁니다"', "  true"),
-    ("finish-restore", ' && rm -f "${SNAPFILE:-x.snap}"; then', "; then"),
+    ("finish-restore", '        [ "$PHASE" != restored ] || remove_snapshot || rc=1\n', ""),
     ("undo", 'if [ -n "$KEPT" ] && [ -n "$old" ]; then', "if false; then"),
     ("undo", 'if [ -z "$KEPT" ]; then   # only', "if true; then   # only"),
     ("finish-restore", "원본 키를 old-key로 손으로 넣었다면", ""),
-    ("old-key", '  if [ -z "$token" ]; then\n    echo "경고', '  if false; then\n    echo "경고'),
+    ("old-key", '  if [ -z "$token" ]; then\n    # an empty', '  if false; then\n    # an empty'),
     ("old-key", '[[ "$key" != \\[* ]] || echo', "true || echo"),
     ("status", '|| return 0\n  age=$(($(date +%s) - at))\n  [ "$age" -ge 0 ] && ', "|| return 0\n  age=$(($(date +%s) - at))\n  "),
     ("cleanup", '[[ "$SNAPFILE" == */x.snap ]]; }', "true; }"),
@@ -849,7 +915,7 @@ MUTATIONS = [
     ("status", '    [[ "$seen" != *" $key "* ]] || bad=yes\n', ""),
     ("status", '[[ "$TS" =~ ^[0-9]+$ ]] && ', ""),
     ("status", '[ "$PHASE" != undoing ] || known_phase "$UNDOFROM" || bad=yes', "true"),
-    ("finish-restore", 'if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored &&', 'if set_phase restored && copy_secret "openbao-init-old-$TS" openbao-init &&'),
+    ("finish-restore", 'if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored;', 'if set_phase restored && copy_secret "openbao-init-old-$TS" openbao-init;'),
     ("stop", '|| return 1\n  age=$(($(date +%s) - at))\n  [ "$age" -ge 0 ] && ', "|| return 1\n  age=$(($(date +%s) - at))\n  "),
     ("status", 'for path in "$W" "$GATE_RECORD"; do', 'for path in "$W"; do'),
     ("gate", '{ [ "$path" = "$GATE_RECORD" ] && ! recently_written "$path"; } ||', "false ||"),

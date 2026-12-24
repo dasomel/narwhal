@@ -261,15 +261,17 @@ cmd_gate() {
 }
 
 # D-REINIT-SPACE: a full disk after the stop leaves OpenBao and Argo CD down, because not even `undo` can record its
-# phase. So the space is checked before anything is stopped: MIN_FREE_KB for the work directory, and for the NFS
-# directory additionally one copy of the snapshots.
+# phase. So the space is checked before anything is stopped: MIN_FREE_KB (a margin, not a measured need) for the work
+# directory, and for the NFS directory additionally one copy of the snapshots and a second store as large as the
+# current one (a restore writes it beside .old-<TS>).
 free_kb() { sudo df -Pk "$1" | awk 'NR==2 {print $4}'; }
 check_space() {
-  local snap=${DIR%/*}/openbao-snapshots need=$MIN_FREE_KB work nfs size
-  if sudo test -d "$snap"; then
-    size=$(sudo du -sk "$snap" | cut -f1) || die "$snap 의 크기를 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
+  local snap=${DIR%/*}/openbao-snapshots need=$MIN_FREE_KB work nfs size path
+  for path in "$snap" "$DIR"; do
+    sudo test -d "$path" || continue
+    size=$(sudo du -sk "$path" | cut -f1) || die "$path 의 크기를 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
     need=$((need + size))
-  fi
+  done
   work=$(free_kb "$(dirname "$W")") && nfs=$(free_kb "${DIR%/*}") && [[ "$work" =~ ^[0-9]+$ && "$nfs" =~ ^[0-9]+$ ]] ||
     die "남은 공간을 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
   [ "$work" -ge "$MIN_FREE_KB" ] && [ "$nfs" -ge "$need" ] ||
@@ -403,6 +405,11 @@ cmd_restore() {
   need_phase 'done'
   [ -s x.snap ] || refuse "현재 디렉터리에 x.snap이 없어 복원을 시작하지 않았습니다."
   [[ "$PWD/x.snap" =~ $DIR_FORM ]] || refuse "이 디렉터리 경로는 기록할 수 없습니다. 다른 디렉터리에서 실행합니다."
+  [ ! -L x.snap ] || refuse "x.snap이 symlink입니다. 평문 파일 자체를 x.snap으로 두고 실행합니다."
+  case "$(pwd -P)/" in "$(cd "$W" && pwd -P)"/*) refuse "작업 폴더 안에서는 실행하지 않습니다. 다른 디렉터리에 x.snap을 두고 실행합니다." ;; esac
+  # one path is recorded: a first copy elsewhere must not be forgotten
+  { [ -z "$SNAPFILE" ] || { [ ! -e "$SNAPFILE" ] && [ ! -L "$SNAPFILE" ]; } || [ "$SNAPFILE" -ef x.snap ]; } ||
+    refuse "먼저 쓴 평문 스냅샷이 다른 곳에 남아 있습니다: $SNAPFILE. 지우거나 그 디렉터리에서 restore를 실행합니다."
   plan "kubectl cp x.snap storage/openbao-0:/tmp/restore.snap" \
     "kubectl exec -i -n storage openbao-0 -- bao operator raft snapshot restore -force (토큰은 stdin)"
   if [ -s "$W/token" ] && [ "$(bao_state)" = "True False" ] &&
@@ -437,9 +444,12 @@ cmd_old_key() {
     [[ "$key" != \[* ]] || echo 'init.json의 ["..."] 형태라면 괄호와 따옴표를 빼고 값만 넣습니다.'
     echo "중단: unseal 키의 형식이 아닙니다(base64 44자 또는 hex 64/66자). 아무것도 바꾸지 않았습니다."; exit 1
   }
-  IFS=$' \t\r\n' read -rsp 'root token (화면에 보이지 않음): ' token || true
+  local read_line=yes
+  IFS=$' \t\r\n' read -rsp 'root token (화면에 보이지 않음): ' token || read_line=no
   [ ! -t 0 ] || echo
   if [ -z "$token" ]; then
+    # an empty token is deliberate only when its line arrived; a cut-off pipe ends before it
+    [ "$read_line" = yes ] || { echo "중단: 입력이 키 뒤에서 끝났습니다. 토큰이 없으면 빈 줄을 넣습니다. 아무것도 바꾸지 않았습니다."; exit 1; }
     echo "경고: root 토큰 없이 저장합니다. 복원과 unseal은 키로 되지만, 그 뒤 토큰이 필요하면 새 root 토큰을 만들어야 합니다(문서 12절)."
   else
     [[ "$token" =~ $TOKEN_FORM ]] || { echo "중단: root 토큰의 형식이 아닙니다(s. 로 시작). 아무것도 바꾸지 않았습니다."; exit 1; }
@@ -485,7 +495,28 @@ cmd_old_key() {
 }
 
 snapshot_note() {   # the plaintext snapshot `restore` read, while it is still there
-  [ -z "$SNAPFILE" ] || [ ! -e "$SNAPFILE" ] || echo "주의: 평문 스냅샷이 남아 있습니다: $SNAPFILE ($1)"
+  [ -z "$SNAPFILE" ] || { [ ! -e "$SNAPFILE" ] && [ ! -L "$SNAPFILE" ]; } ||
+    echo "주의: 평문 스냅샷이 남아 있습니다: $SNAPFILE ($1)"
+}
+# D-REINIT-SNAPFILE: the record is dropped only after the file is gone, so a later file at that path is never
+# removed. A kill in between leaves the record; the next command then finds no file and drops it.
+forget_gone_snapshot() {
+  local dir=${SNAPFILE%/*}
+  [ -n "$SNAPFILE" ] && [ ! -e "$SNAPFILE" ] && [ ! -L "$SNAPFILE" ] && { [ ! -e "$dir" ] || [ -x "$dir" ]; } || return 0
+  SNAPFILE=''
+  set_phase "$PHASE"
+}
+remove_snapshot() {   # 1 = a plaintext file may still be there
+  [ -n "$SNAPFILE" ] || return 0
+  if [ -L "$SNAPFILE" ]; then
+    echo "중단: $SNAPFILE 은 symlink라 가리키는 평문 파일을 지우지 않았습니다. 그 파일과 링크를 직접 지웁니다."
+    return 1
+  fi
+  if [ -e "$SNAPFILE" ]; then
+    rm -f "$SNAPFILE" || { echo "중단: 평문 스냅샷 $SNAPFILE 을 지우지 못했습니다. 직접 지웁니다."; return 1; }
+    echo "평문 스냅샷을 지웠습니다: $SNAPFILE"
+  fi
+  forget_gone_snapshot
 }
 
 # D-REINIT-WHICHKEY: whether the restore happened is decided by the key that opens OpenBao, not by the exit status.
@@ -516,12 +547,14 @@ cmd_finish_restore() {
     fi
     case "$which" in
       old)
-        if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored && rm -f "${SNAPFILE:-x.snap}"; then
+        if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored; then
           rc=0
+          [ -n "$SNAPFILE" ] || rm -f x.snap   # a restore started before the path was recorded
           echo "계속: restored. openbao-init은 $([ -z "$KEPT" ] && echo 원본 || echo "old-key로 입력한 값")입니다. 복원 직후에는 configure가 필요 없습니다(설정은 스냅샷에 있음). 다음: verify."
         else
           echo "중단: 복원 마무리를 끝내지 못했습니다. 원인을 고치고 finish-restore를 다시 실행합니다."
         fi
+        [ "$PHASE" != restored ] || remove_snapshot || rc=1
         for _ in {1..6}; do
           kubectl get secret openbao-init -n storage -o jsonpath='{.data.root_token}' | base64 -d | bao_lookup && { token=ok; break; }
           sleep 5
@@ -619,10 +652,7 @@ cmd_cleanup() {
     [ "$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o jsonpath='{.spec.suspend}')" = "$SNAPWAS" ] &&
     [ "$(kubectl get statefulset argocd-application-controller -n devtools -o jsonpath='{.status.readyReplicas}')" = 1 ]; then
     plan "rm -f $W/{init.json,key,token,state}; rmdir $W" ${SNAPFILE:+"rm -f $SNAPFILE (남아 있으면)"}
-    if [ -n "$SNAPFILE" ] && [ -e "$SNAPFILE" ]; then
-      rm -f "$SNAPFILE" || die "평문 스냅샷 $SNAPFILE 을 지우지 못했습니다. 지운 뒤 cleanup을 다시 실행합니다."
-      echo "평문 스냅샷을 지웠습니다: $SNAPFILE"
-    fi
+    remove_snapshot || exit 1
     rm -f "$W/init.json" "$W/key" "$W/token" "$W/state" "$W/state.new" && rmdir "$W"
     echo "평문 키 파일을 지웠습니다. .old-* 디렉터리와 openbao-init-old-*는 옛 키를 못 찾는다고 정한 뒤 지웁니다."
   else
@@ -707,7 +737,13 @@ cmd_status() {
   [ -z "$PHASE" ] || echo "TS=$TS DIR=$DIR"
   echo "bao status (initialized sealed): $(bao_state)"
   snapshot_note "restore에 필요 없으면 지웁니다. cleanup도 지웁니다"
-  echo "다음: $(next_step)"
+  # while another command holds the lock its files are half written: any next step read from them may be wrong
+  if command -v flock >/dev/null && exec 9< "$(dirname "$W")" && ! flock -n 9; then
+    echo "다른 명령이 실행 중입니다. 끝난 뒤 status를 다시 실행합니다."
+  else
+    exec 9<&-
+    echo "다음: $(next_step)"
+  fi
 }
 
 tmp_cleanup() { rm -f "$W/state.new" 2>/dev/null || true; }   # a half-written state file; never a key file
@@ -770,6 +806,7 @@ main() {
   [ "$cmd" = status ] || take_lock
   read_state || { report_damaged; exit 1; }
   [ "$DRY" = yes ] || [ "$cmd" = status ] || trap tmp_cleanup EXIT
+  [ "$DRY" = yes ] || [ "$cmd" = status ] || forget_gone_snapshot || exit 1
   "cmd_${cmd//-/_}"
 }
 

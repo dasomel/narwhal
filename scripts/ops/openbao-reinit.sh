@@ -261,21 +261,28 @@ cmd_gate() {
 }
 
 # D-REINIT-SPACE: a full disk after the stop leaves OpenBao and Argo CD down, because not even `undo` can record its
-# phase. So the space is checked before anything is stopped: MIN_FREE_KB (a margin, not a measured need) for the work
-# directory, and for the NFS directory additionally one copy of the snapshots and a second store as large as the
-# current one (a restore writes it beside .old-<TS>).
+# phase. So the space is checked before anything is stopped. It refuses only below MIN_FREE_KB (a margin, not a
+# measured need) for the work directory, and for the NFS directory that plus one copy of the snapshots. The size of
+# the current data only warns: it is moved, not copied, only a restore writes a second store, and a damaged one may
+# not be readable.
 free_kb() { sudo df -Pk "$1" | awk 'NR==2 {print $4}'; }
 check_space() {
-  local snap=${DIR%/*}/openbao-snapshots need=$MIN_FREE_KB work nfs size path
-  for path in "$snap" "$DIR"; do
-    sudo test -d "$path" || continue
-    size=$(sudo du -sk "$path" | cut -f1) || die "$path 의 크기를 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
-    need=$((need + size))
-  done
+  local snap=${DIR%/*}/openbao-snapshots copy=0 need work nfs store
+  if sudo test -d "$snap"; then
+    copy=$(sudo du -sk "$snap" | cut -f1) || die "$snap 의 크기를 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
+  fi
+  need=$((MIN_FREE_KB + copy))
   work=$(free_kb "$(dirname "$W")") && nfs=$(free_kb "${DIR%/*}") && [[ "$work" =~ ^[0-9]+$ && "$nfs" =~ ^[0-9]+$ ]] ||
     die "남은 공간을 확인하지 못했습니다. 아무것도 멈추지 않았습니다."
   [ "$work" -ge "$MIN_FREE_KB" ] && [ "$nfs" -ge "$need" ] ||
-    die "공간이 부족합니다(작업 폴더 ${work} KB / 필요 ${MIN_FREE_KB} KB, NFS ${nfs} KB / 필요 ${need} KB). 비운 뒤 gate부터 다시. 아무것도 멈추지 않았습니다."
+    die "공간이 부족합니다(작업 폴더 ${work} KB / 필요 ${MIN_FREE_KB} KB, NFS ${nfs} KB / 필요 ${need} KB = 여유분 ${MIN_FREE_KB} + 스냅샷 사본 ${copy}). 비운 뒤 gate부터 다시. 아무것도 멈추지 않았습니다."
+  sudo test -d "$DIR" || return 0
+  if store=$(sudo du -sk "$DIR" 2>/dev/null | cut -f1) && [[ "$store" =~ ^[0-9]+$ ]]; then
+    [ "$nfs" -ge $((need + store)) ] ||
+      echo "주의: 스냅샷을 복원하면 NFS에 약 ${store} KB가 더 필요할 수 있습니다(남은 ${nfs} KB, 지금 필요 ${need} KB). 계속합니다."
+  else
+    echo "주의: $DIR 의 크기를 읽지 못했습니다. 스냅샷을 복원하면 그만큼의 공간이 더 필요할 수 있습니다. 계속합니다."
+  fi
 }
 
 cmd_stop() {
@@ -503,8 +510,13 @@ snapshot_note() {   # the plaintext snapshot `restore` read, while it is still t
 forget_gone_snapshot() {
   local dir=${SNAPFILE%/*}
   [ -n "$SNAPFILE" ] && [ ! -e "$SNAPFILE" ] && [ ! -L "$SNAPFILE" ] && { [ ! -e "$dir" ] || [ -x "$dir" ]; } || return 0
+  echo "기록한 평문 스냅샷이 그 경로에 없습니다: $SNAPFILE (마운트되지 않은 파일 시스템에 있다면 직접 지웁니다). 기록을 지웁니다."
+  drop_snapshot_record
+}
+# a record left behind is harmless, so failing to write the state must not stop the command
+drop_snapshot_record() {
   SNAPFILE=''
-  set_phase "$PHASE"
+  set_phase "$PHASE" >/dev/null || echo "주의: 평문 스냅샷 기록을 지우지 못했습니다(디스크 공간·권한 확인). 계속합니다."
 }
 remove_snapshot() {   # 1 = a plaintext file may still be there
   [ -n "$SNAPFILE" ] || return 0
@@ -515,8 +527,10 @@ remove_snapshot() {   # 1 = a plaintext file may still be there
   if [ -e "$SNAPFILE" ]; then
     rm -f "$SNAPFILE" || { echo "중단: 평문 스냅샷 $SNAPFILE 을 지우지 못했습니다. 직접 지웁니다."; return 1; }
     echo "평문 스냅샷을 지웠습니다: $SNAPFILE"
+    drop_snapshot_record
+  else
+    forget_gone_snapshot
   fi
-  forget_gone_snapshot
 }
 
 # D-REINIT-WHICHKEY: whether the restore happened is decided by the key that opens OpenBao, not by the exit status.
@@ -806,7 +820,7 @@ main() {
   [ "$cmd" = status ] || take_lock
   read_state || { report_damaged; exit 1; }
   [ "$DRY" = yes ] || [ "$cmd" = status ] || trap tmp_cleanup EXIT
-  [ "$DRY" = yes ] || [ "$cmd" = status ] || forget_gone_snapshot || exit 1
+  [ "$DRY" = yes ] || [ "$cmd" = status ] || forget_gone_snapshot
   "cmd_${cmd//-/_}"
 }
 

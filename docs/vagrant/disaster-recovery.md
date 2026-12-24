@@ -1919,7 +1919,7 @@ bash "$R" --version
 | 지금 어디인지, 다음이 무엇인지 (셸이 끊겼을 때 먼저) | `bash $R status` |
 | 1. 관문. 아무것도 지우지 않음. `openbao-init`의 키가 있으면 unseal을 한 번 해 보고, 열리면 중단 | `bash $R gate` |
 | 1'. 로그로 데이터 손상이 확실할 때만(예: `failed to open bolt file`) | `bash $R gate --data-is-corrupt`, 2도 `stop --data-is-corrupt` |
-| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. 남은 공간을 먼저 확인(작업 폴더 50 MB 여유분, NFS는 여기에 스냅샷 사본과 지금 데이터 디렉터리 크기를 더함). Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
+| 2. **먼저 [복호화 시험](#스냅샷이-있으면-save-뒤-첫-번째-선택)(스냅샷이 있으면).** `gate` 뒤 30분 안에. 남은 공간을 먼저 확인(작업 폴더 50 MB 여유분, NFS는 여기에 스냅샷 사본 크기를 더한 만큼 없으면 중단. 지금 데이터 디렉터리 크기만큼의 여유가 없거나 크기를 읽지 못하면 경고만 함: 스냅샷 복원에는 그만큼 더 필요할 수 있음). Argo CD controller(모든 동기화가 멈춤), 자동 unseal·스냅샷 CronJob, OpenBao 정지. 관문을 다시 검사 | `bash $R stop` |
 | 3. **먼저 `nfs-quota-agent`의 자동 정리(`cleanup-dry-run=false`)와 웹 UI의 고아 삭제를 끔.** 옛 `openbao-init`·스냅샷 사본, 옛 데이터 디렉터리 이동 | `bash $R set-aside` |
 | 4. 새로 초기화. 키와 토큰은 `/home/vagrant/narwhal-bao-reinit`(700)의 600 파일에만. `bao`가 도는 동안(보통 60초 안) Ctrl-C는 효과가 없음 | `bash $R init` |
 | 5. unseal, `openbao-init` 저장·확인, 정지한 것 재개 | `bash $R save` |

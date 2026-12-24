@@ -19,7 +19,8 @@
 # The certificate key inside join-control-plane.sh expires with the kubeadm-certs
 # secret (2h by default), and the bootstrap token after 24h. Re-run
 # `kubeadm init phase upload-certs --upload-certs` on master-1 and regenerate before
-# re-running this if a join fails on an expired key.
+# re-running this if a join fails on an expired key. A retry of a control-plane join that failed halfway
+# needs a valid token too: with `join --config` kubeadm does not skip discovery through an existing admin.conf.
 #
 # Usage (from the repo root, after 02-init-cluster.sh has succeeded on master-1):
 #   ./scripts/cloud/distribute-join-kakao.sh

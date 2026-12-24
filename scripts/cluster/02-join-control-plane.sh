@@ -78,6 +78,8 @@ source "${KUBEADM_JOIN_LIB}"
 # via a spurious `vagrant provision` while CNI is still converging.
 if [[ -f /etc/kubernetes/kubelet.conf ]]; then
   echo "Node already joined (kubelet.conf present) — skipping kubeadm join"
+  # D-1142-JOIN-FILE: a copy an earlier run left behind.
+  sudo rm -f /tmp/join-control-plane.sh
   harden_joined_node
   sync_harbor_containerd_ca "${MASTER1_IP}"
   echo "=== Control Plane Join Done (already joined) ==="
@@ -98,9 +100,12 @@ if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   echo "PROVIDER=kakao: expecting pre-staged /tmp/join-control-plane.sh (operator-supplied)"
 else
   echo "Fetching control plane join command from master-1..."
+  # D-1142-JOIN-FILE (#1142): the file holds the token (and on a control plane the certificate key). An
+  # older copy keeps its mode under scp, so it goes first; the new one is readable by this user only.
+  sudo rm -f /tmp/join-control-plane.sh
   for i in $(seq 1 $MAX_RETRIES); do
-    if sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
-      "vagrant@${MASTER1_IP}:/home/vagrant/join-control-plane.sh" /tmp/join-control-plane.sh 2>/dev/null; then
+    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+      "vagrant@${MASTER1_IP}:/home/vagrant/join-control-plane.sh" /tmp/join-control-plane.sh 2>/dev/null); then
       echo "Join command fetched successfully"
       break
     fi
@@ -311,6 +316,7 @@ if [[ ! "${LOCAL_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
   exit 1
 fi
 kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
+sudo rm -f /tmp/join-control-plane.sh # D-1142-JOIN-FILE: only after a successful join; a retry needs it
 
 # Same heap bound master-1 applies in 02-init-cluster.sh: this node renders its apiserver
 # from the shared ClusterConfiguration, which carries no memory request or ceiling.

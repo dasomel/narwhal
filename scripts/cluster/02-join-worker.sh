@@ -78,6 +78,8 @@ source "${KUBEADM_JOIN_LIB}"
 # successful join is already present.
 if [[ -f /etc/kubernetes/kubelet.conf ]]; then
   echo "Node already joined (kubelet.conf present) — skipping kubeadm join"
+  # D-1142-JOIN-FILE: a copy an earlier run left behind.
+  sudo rm -f /tmp/join-command.sh
   harden_joined_node
   sync_harbor_containerd_ca "${MASTER_IP}"
   echo "=== Cluster Join Done (already joined) ==="
@@ -93,9 +95,12 @@ RETRY_INTERVAL=10
 if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   echo "PROVIDER=kakao: expecting pre-staged /tmp/join-command.sh (operator-supplied)"
 else
+  # D-1142-JOIN-FILE (#1142): the file holds the token (and on a control plane the certificate key). An
+  # older copy keeps its mode under scp, so it goes first; the new one is readable by this user only.
+  sudo rm -f /tmp/join-command.sh
   for i in $(seq 1 $MAX_RETRIES); do
-    if sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
-      "vagrant@${MASTER_IP}:/home/vagrant/join-command.sh" /tmp/join-command.sh 2>/dev/null; then
+    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+      "vagrant@${MASTER_IP}:/home/vagrant/join-command.sh" /tmp/join-command.sh 2>/dev/null); then
       echo "Join command fetched successfully"
       break
     fi
@@ -144,6 +149,7 @@ ensure_kubelet_kernel_defaults
 
 # Join cluster with explicit node-name to prevent VMware NAT interface hostname
 kubeadm_join_from_command /tmp/join-command.sh "${NODE_NAME}"
+sudo rm -f /tmp/join-command.sh # D-1142-JOIN-FILE: only after a successful join; a retry needs it
 
 # Harden node file permissions after join (re-uses harden_joined_node above).
 harden_joined_node

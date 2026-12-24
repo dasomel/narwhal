@@ -266,7 +266,7 @@ printf 'header = "X-Vault-Token: %s"\n' "$OPENBAO_TOKEN" | curl -sk -K - "$OPENB
 
 # Kubernetes auth 사용 시 (파드 안에서)
 JWT=$(cat /var/run/secrets/openbao/token)
-curl -sk -X POST -d "{\"role\":\"narwhal-portal\",\"jwt\":\"$JWT\"}" \
+printf '{"role":"narwhal-portal","jwt":"%s"}' "$JWT" | curl -sk -X POST -d @- \
   "$OPENBAO_ADDR/v1/auth/kubernetes/login" | jq .auth.client_token
 ```
 

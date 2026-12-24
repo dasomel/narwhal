@@ -10,6 +10,9 @@
 # ValidateMixedArguments), so all of them are fields of the file.
 # Cost: the line is parsed, not executed, so a new flag from kubeadm stops the join until it is mapped here.
 # Error messages name a flag, never a value. Escape hatch: run the join command file by hand.
+# Retry: with --config kubeadm does not use an existing admin.conf to skip discovery (cmd/join.go), so a
+# retry after a control plane join that failed halfway needs a still valid token (24h) and certificate key
+# (2h); regenerate the join file on master-1 (docs/vagrant/operations.md section 6).
 kubeadm_join_from_command() (
   set +x
   set -euo pipefail

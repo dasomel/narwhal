@@ -573,7 +573,8 @@ vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo prese
 승격(투표 멤버)하므로, 승격 뒤에 실패하면 그 멤버는 정족수에 포함된다. Node 객체가 없는 노드에서 `kubeadm reset`을
 먼저 하면 멤버 제거는 건너뛰고 etcd 데이터만 지운다. master-2를 붙이던 중이라면(멤버 2개, 정족수 2) master-1의
 etcd가 정족수를 잃고, 지운 데이터로는 되살릴 수 없어 etcd 복구 절차만 남는다.
-이 순서는 아직 실행해 보지 않았다.
+이 순서는 kind 노드 컨테이너와 실제 kubeadm 1.38.0으로 시험했다(2026-12-24): 복구하는 동안 master-1의 API가 끊기지
+않았고, 반대로 reset을 먼저 하면 정족수를 잃었다. Vagrant VM에서는 실행해 보지 않았다.
 
 ```bash
 # 1. master-1: 확인만 한다
@@ -596,7 +597,8 @@ join의 뒷단계에서 실패한 것이므로 이 절차를 쓰지 않는다. c
 etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 않는다. 먼저 실패한 노드의 etcd를 다시 돌게 한다
 (데이터는 그대로 있다. 포트 차단 같은 원인을 없애고 `sudo systemctl restart kubelet`, 로그는
 `sudo sh -c 'tail -n 30 /var/log/pods/kube-system_etcd-*/etcd/*.log'`). 응답이 돌아오면 1번부터 다시 한다.
-막 돌아온 직후에는 `member remove`가 `unhealthy cluster`로 거부될 수 있다. 몇 초 뒤 다시 실행한다.
+막 돌아온 직후에는 `member remove`가 `Forbidden`이나 `unhealthy cluster`로 거부될 수 있다. 1분쯤 뒤 다시
+실행한다(시험에서는 34초 뒤 성공했다).
 되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)의
 시나리오 2(1개 멤버로 강제 복구) 또는 시나리오 3(snapshot 복구)을 따른다. 그 절의 `master-1`은 여기서는
 `narwhal-master-1`이다.

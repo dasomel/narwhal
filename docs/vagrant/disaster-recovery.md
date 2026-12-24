@@ -1995,7 +1995,7 @@ PHASE=init
    symlink로 바뀌었으면 `cleanup`은 지우지 않고 중단합니다). 워크스테이션의 사본은 `rm -f x.snap`으로 지웁니다.
 2. `x.snap`이 있는 디렉터리(작업 폴더 밖)에서 `restore`를 실행합니다(`configure` 전이라 멈출 쓰기 클라이언트가 없습니다).
 3. 같은 디렉터리에서 `finish-restore`를 실행합니다(여러 번 실행해도 됨). 파드를 다시 띄우고 **어느 키로 열리는지**로
-   복원 여부를 정합니다. `restored`가 되면 `x.snap`을 지우고, `verify`와 `cleanup`을 합니다. 복원 직후에는 `configure`가
+   복원 여부를 정합니다. `restored`가 되면 `restore`가 기록한 `x.snap`만 지우고, `verify`와 `cleanup`을 합니다. 복원 직후에는 `configure`가
    필요 없습니다.
 
 ##### 원본 값이 오프라인 사본에만 있을 때

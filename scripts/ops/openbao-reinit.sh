@@ -540,7 +540,7 @@ cmd_finish_restore() {
   plan "kubectl patch cronjob openbao-auto-unseal -n storage  # suspend" \
     "kubectl delete pod openbao-0 -n storage" \
     "kubectl exec -i -n storage openbao-0 -- bao write sys/unseal key=-  # 원본 키, 그다음 새 키" \
-    "원본 키로 열리면 kubectl replace secret openbao-init (openbao-init-old-$TS), rm -f x.snap" \
+    "원본 키로 열리면 kubectl replace secret openbao-init (openbao-init-old-$TS)" ${SNAPFILE:+"rm -f $SNAPFILE (원본 키로 열리고 파일이 있으면)"} \
     "kubectl scale statefulset openbao -n storage --replicas=1" \
     "kubectl scale statefulset argocd-application-controller -n devtools --replicas=1" \
     "kubectl patch cronjob openbao-auto-unseal -n storage  # resume"
@@ -563,7 +563,6 @@ cmd_finish_restore() {
       old)
         if copy_secret "openbao-init-old-$TS" openbao-init && set_phase restored; then
           rc=0
-          [ -n "$SNAPFILE" ] || rm -f x.snap   # a restore started before the path was recorded
           echo "계속: restored. openbao-init은 $([ -z "$KEPT" ] && echo 원본 || echo "old-key로 입력한 값")입니다. 복원 직후에는 configure가 필요 없습니다(설정은 스냅샷에 있음). 다음: verify."
         else
           echo "중단: 복원 마무리를 끝내지 못했습니다. 원인을 고치고 finish-restore를 다시 실행합니다."

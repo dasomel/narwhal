@@ -31,8 +31,9 @@ interface SystemStatusInput {
   lvmAutoExtend: LvmAutoExtendInfo | null
   nicTuning: NicTuningInfo[]
   runtimeStatus: RuntimeStatusInfo[]
-  cgroup: CgroupInfo
-  swap: SwapStatusInfo
+  cgroup: CgroupInfo | null
+  swap: SwapStatusInfo | null
+  securityUpdates: number | null
   packageUpdates: PackageUpdate[]
   k8sTuning: K8sTuningInfo
 }

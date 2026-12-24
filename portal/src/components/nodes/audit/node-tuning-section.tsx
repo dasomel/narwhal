@@ -17,7 +17,7 @@ import {
   TRIGGER_LABEL,
   type SystemStatusInput,
 } from "./audit-item-detail"
-import { computeActionItems } from "./system-check-summary"
+import { computeActionItems, computeNotChecked } from "./system-check-summary"
 
 interface NodeTuningSectionProps {
   locale: Locale
@@ -47,7 +47,8 @@ export function NodeTuningSection({ locale, nodeName, userRole, systemStatus }: 
   const [showAll, setShowAll] = useState(false)
 
   const actionIds = computeActionItems(systemStatus)
-  const visibleItems = showAll ? NODE_ITEMS : NODE_ITEMS.filter(it => actionIds.has(it.id))
+  const notChecked = computeNotChecked(systemStatus)
+  const visibleItems = showAll ? NODE_ITEMS : NODE_ITEMS.filter(it => actionIds.has(it.id) || notChecked.has(it.id))
 
   function itemProps(value: string) {
     return {

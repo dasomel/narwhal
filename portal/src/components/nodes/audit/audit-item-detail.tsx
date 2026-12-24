@@ -33,8 +33,9 @@ export interface SystemStatusInput {
   lvmAutoExtend: LvmAutoExtendInfo | null
   nicTuning: NicTuningInfo[]
   runtimeStatus: RuntimeStatusInfo[]
-  cgroup: CgroupInfo
-  swap: SwapStatusInfo
+  cgroup: CgroupInfo | null
+  swap: SwapStatusInfo | null
+  securityUpdates: number | null
   packageUpdates: PackageUpdate[]
   k8sTuning: K8sTuningInfo
 }
@@ -90,13 +91,44 @@ export function formatParamValue(param: string, value: string) {
   )
 }
 
+/** False when the portal read nothing for this item (narwhal#1176). */
+export function hasData(id: string, s: SystemStatusInput): boolean {
+  const k = s.k8sTuning
+  switch (id) {
+    case "kernel-params": return s.kernelParams.length > 0
+    case "kernel-modules": return s.kernelModules.length > 0
+    case "resource-limits": return s.resourceLimits.length > 0
+    case "required-packages": return s.requiredPackages.length > 0
+    case "disk-tuning": return s.diskTuning.length > 0
+    case "lvm-auto-extend": return s.lvmAutoExtend !== null
+    case "nic-tuning": return s.nicTuning.length > 0
+    case "runtime-status": return s.runtimeStatus.length > 0
+    case "cgroup": return s.cgroup !== null
+    case "swap": return s.swap !== null
+    case "security": return s.securityUpdates !== null
+    case "cluster-version": return k.clusterVersion.kubernetes !== null || k.clusterVersion.isPatchCurrent !== null
+    case "cni-plugin": return k.cniPlugin !== null
+    case "kubelet-config": return k.kubeletConfig.length > 0
+    case "kubeproxy-config": return k.cniPlugin !== null && (k.cniPlugin.kubeProxyReplacement || k.kubeProxyConfig.length > 0)
+    case "containerd-config": return k.containerdConfig.length > 0
+    default: return true
+  }
+}
+
+type ConfigRow = { currentValue: string | null; recommendedValue: string | null }
+
+/** null when there is no current value or no recommendation to compare. */
+export function configMatch(r: ConfigRow): boolean | null {
+  return r.currentValue === null || r.recommendedValue === null ? null : r.currentValue === r.recommendedValue
+}
+
 export function ConfigTable({ rows, locale, showAll = true }: {
-  rows: Array<{ key: string; currentValue: string; recommendedValue: string; description: MaybeLocalized; impact: MaybeLocalized; configHint?: ConfigHint }>
+  rows: Array<{ key: string; currentValue: string | null; recommendedValue: string | null; description: MaybeLocalized; impact: MaybeLocalized; configHint?: ConfigHint }>
   locale: Locale
   showAll?: boolean
 }) {
   const t = (key: TranslationKey) => translate(locale, key)
-  const visibleRows = showAll ? rows : rows.filter(r => r.currentValue !== r.recommendedValue)
+  const visibleRows = showAll ? rows : rows.filter(r => configMatch(r) !== true)
   if (visibleRows.length === 0) {
     return <p className="px-8 py-4 text-xs font-black uppercase tracking-widest text-narwhal-success">{t("nodes.audit.allPassed")}</p>
   }
@@ -119,15 +151,15 @@ export function ConfigTable({ rows, locale, showAll = true }: {
                 <p className="font-black font-mono text-foreground text-[12px]">{r.key}</p>
                 {r.configHint && <ConfigHintRow hint={r.configHint} />}
               </td>
-              <td className={`${TD} text-center font-bold text-foreground`}>{r.currentValue}</td>
-              <td className={`${TD} text-center font-black text-blue-600`}>{r.recommendedValue}</td>
+              <td className={`${TD} text-center font-bold text-foreground`}>{r.currentValue ?? t("nodes.audit.notAvailable")}</td>
+              <td className={`${TD} text-center font-black text-blue-600`}>{r.recommendedValue ?? "-"}</td>
               <td className={`${TD} text-muted-foreground max-w-xs`}>
                 <p>{pick(r.description, locale)}</p>
                 {r.impact && <p className="text-xs text-narwhal-accent mt-0.5">{pick(r.impact, locale)}</p>}
               </td>
               <td className={`${TD} text-right`}>
-                {healthBadge(
-                  r.currentValue === r.recommendedValue,
+                {configMatch(r) === null ? "-" : healthBadge(
+                  configMatch(r) === true,
                   t("nodes.audit.badge.healthy"),
                   t("nodes.audit.badge.tuneUp")
                 )}
@@ -559,6 +591,7 @@ function NodeItemDetail({ id, systemStatus: s, locale, nodeName, userRole, showA
     }
 
     case "cgroup": {
+      if (!s.cgroup) return null
       if (!showAll && s.cgroup.version === "v2") {
         return <p className="px-8 py-4 text-xs font-black uppercase tracking-widest text-narwhal-success">{t("nodes.audit.allPassed")}</p>
       }
@@ -590,6 +623,7 @@ function NodeItemDetail({ id, systemStatus: s, locale, nodeName, userRole, showA
     }
 
     case "swap": {
+      if (!s.swap) return null
       if (!showAll && !s.swap.enabled) {
         return <p className="px-8 py-4 text-xs font-black uppercase tracking-widest text-narwhal-success">{t("nodes.audit.allPassed")}</p>
       }
@@ -669,15 +703,17 @@ function K8sItemDetail({ id, systemStatus: s, locale, showAll = true }: AuditIte
             <div className="flex flex-wrap items-center gap-6 text-sm">
               <div className="flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground font-black uppercase tracking-widest">Kubernetes</span>
-                <span className="font-black text-foreground font-mono">{clusterVersion.kubernetes}</span>
+                <span className="font-black text-foreground font-mono">{clusterVersion.kubernetes ?? t("nodes.audit.notAvailable")}</span>
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground font-black uppercase tracking-widest">Cluster Age</span>
-                <span className="font-black text-foreground font-mono">{clusterVersion.clusterAge}</span>
+                <span className="font-black text-foreground font-mono">{clusterVersion.clusterAge ?? t("nodes.audit.notAvailable")}</span>
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground font-black uppercase tracking-widest">Patch Current</span>
-                {healthBadge(clusterVersion.isPatchCurrent, t("nodes.audit.badge.healthy"), t("nodes.audit.badge.tuneUp"))}
+                {clusterVersion.isPatchCurrent === null
+                  ? <span className="font-black text-foreground font-mono">{t("nodes.audit.notAvailable")}</span>
+                  : healthBadge(clusterVersion.isPatchCurrent, t("nodes.audit.badge.healthy"), t("nodes.audit.badge.tuneUp"))}
               </div>
             </div>
             {(clusterVersion as typeof clusterVersion & { description?: string }).description && (
@@ -691,6 +727,7 @@ function K8sItemDetail({ id, systemStatus: s, locale, showAll = true }: AuditIte
       )
 
     case "cni-plugin":
+      if (!cniPlugin) return null
       return (
         <div className="p-6">
           <div className="rounded-xl border border-border bg-muted/50/20 p-5 space-y-4">
@@ -737,7 +774,7 @@ function K8sItemDetail({ id, systemStatus: s, locale, showAll = true }: AuditIte
       return <ConfigTable rows={kubeletConfig} locale={locale} showAll={showAll} />
 
     case "kubeproxy-config":
-      return cniPlugin.kubeProxyReplacement ? (
+      return cniPlugin?.kubeProxyReplacement ? (
         <div className="px-8 py-6 text-sm text-muted-foreground leading-relaxed">
           <p>
             <span className="font-semibold text-foreground">{cniPlugin.name}</span>
@@ -829,5 +866,9 @@ const K8S_IDS = new Set([
  * the SystemCheckSummary action-item list, guaranteeing identical content.
  */
 export function AuditItemDetail(props: AuditItemDetailProps) {
+  const { locale } = props
+  if (!hasData(props.id, props.systemStatus)) {
+    return <p className="px-8 py-4 text-sm text-muted-foreground">{translate(locale, "nodes.audit.notAvailable")}</p>
+  }
   return K8S_IDS.has(props.id) ? <K8sItemDetail {...props} /> : <NodeItemDetail {...props} />
 }

@@ -770,6 +770,9 @@ export const ko = {
   "nodes.audit.showAll": "전체 보기",
   "nodes.audit.actionOnly": "조치 필요만",
   "nodes.audit.allPassed": "모든 검사 통과",
+  "nodes.audit.notAvailable": "확인할 수 없음",
+  "nodes.audit.summary.incomplete": "일부 미확인",
+  "nodes.audit.summary.notChecked": "포털에서 확인할 수 없어 판정하지 않은 항목: {count}개",
 
   // nodes - config hint
   "nodes.audit.configHint": "설정 위치",
@@ -2485,6 +2488,9 @@ export const en: Record<keyof typeof ko, string> = {
   "nodes.audit.showAll": "Show all",
   "nodes.audit.actionOnly": "Action needed only",
   "nodes.audit.allPassed": "All checks passed",
+  "nodes.audit.notAvailable": "Not available",
+  "nodes.audit.summary.incomplete": "Partly unknown",
+  "nodes.audit.summary.notChecked": "Items not judged because the portal cannot read them: {count}",
 
   // nodes - config hint
   "nodes.audit.configHint": "Config Hint",

@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { ClipboardCheck, ChevronDown, CornerDownRight } from "lucide-react"
-import { AuditItemDetail } from "./audit-item-detail"
+import { AuditItemDetail, configMatch, hasData } from "./audit-item-detail"
 import { t as translate } from "@/lib/i18n"
 import type { TranslationKey, Locale } from "@/lib/i18n"
 import type {
@@ -33,8 +33,9 @@ interface SystemStatusInput {
   lvmAutoExtend: LvmAutoExtendInfo | null
   nicTuning: NicTuningInfo[]
   runtimeStatus: RuntimeStatusInfo[]
-  cgroup: CgroupInfo
-  swap: SwapStatusInfo
+  cgroup: CgroupInfo | null
+  swap: SwapStatusInfo | null
+  securityUpdates: number | null
   packageUpdates: PackageUpdate[]
   k8sTuning: K8sTuningInfo
 }
@@ -116,12 +117,12 @@ export function computeActionItems(s: SystemStatusInput): Set<string> {
   }
 
   // cgroup — action when not v2
-  if (s.cgroup.version !== "v2") {
+  if (s.cgroup && s.cgroup.version !== "v2") {
     actionIds.add("cgroup")
   }
 
   // swap — action when enabled
-  if (s.swap.enabled) {
+  if (s.swap?.enabled) {
     actionIds.add("swap")
   }
 
@@ -131,26 +132,36 @@ export function computeActionItems(s: SystemStatusInput): Set<string> {
   }
 
   // k8sTuning.kubeletConfig
-  if (s.k8sTuning.kubeletConfig.some(c => c.currentValue !== c.recommendedValue)) {
+  if (s.k8sTuning.kubeletConfig.some(c => configMatch(c) === false)) {
     actionIds.add("kubelet-config")
   }
 
   // k8sTuning.kubeProxyConfig
-  if (s.k8sTuning.kubeProxyConfig.some(c => c.currentValue !== c.recommendedValue)) {
+  if (s.k8sTuning.kubeProxyConfig.some(c => configMatch(c) === false)) {
     actionIds.add("kubeproxy-config")
   }
 
   // k8sTuning.containerdConfig
-  if (s.k8sTuning.containerdConfig.some(c => c.currentValue !== c.recommendedValue)) {
+  if (s.k8sTuning.containerdConfig.some(c => configMatch(c) === false)) {
     actionIds.add("containerd-config")
   }
 
   // k8sTuning.clusterVersion
-  if (!s.k8sTuning.clusterVersion.isPatchCurrent) {
+  if (s.k8sTuning.clusterVersion.isPatchCurrent === false) {
     actionIds.add("cluster-version")
   }
 
   return actionIds
+}
+
+/** Items with no data or nothing to compare against: neither passed nor failed. */
+export function computeNotChecked(s: SystemStatusInput): Set<string> {
+  const k = s.k8sTuning
+  const ids = new Set(Object.keys(ACTION_ITEM_KEYS).filter((id) => !hasData(id, s)))
+  if (k.clusterVersion.isPatchCurrent === null) ids.add("cluster-version")
+  if (k.kubeletConfig.some((c) => configMatch(c) === null)) ids.add("kubelet-config")
+  if (k.containerdConfig.some((c) => configMatch(c) === null)) ids.add("containerd-config")
+  return ids
 }
 
 function computeCounts(s: SystemStatusInput): { ok: number; action: number; total: number } {
@@ -195,22 +206,26 @@ function computeCounts(s: SystemStatusInput): { ok: number; action: number; tota
     if (r.active) ok++; else action++
   }
   // cgroup
-  if (s.cgroup.version === "v2") ok++; else action++
+  if (s.cgroup) { if (s.cgroup.version === "v2") ok++; else action++ }
   // swap
-  if (!s.swap.enabled) ok++; else action++
+  if (s.swap) { if (!s.swap.enabled) ok++; else action++ }
   // packageUpdates
   for (const _ of s.packageUpdates) { action++ }
   // k8sTuning
   for (const c of s.k8sTuning.kubeletConfig) {
-    if (c.currentValue === c.recommendedValue) ok++; else action++
+    const match = configMatch(c)
+    if (match === true) ok++; else if (match === false) action++
   }
   for (const c of s.k8sTuning.kubeProxyConfig) {
-    if (c.currentValue === c.recommendedValue) ok++; else action++
+    const match = configMatch(c)
+    if (match === true) ok++; else if (match === false) action++
   }
   for (const c of s.k8sTuning.containerdConfig) {
-    if (c.currentValue === c.recommendedValue) ok++; else action++
+    const match = configMatch(c)
+    if (match === true) ok++; else if (match === false) action++
   }
-  if (s.k8sTuning.clusterVersion.isPatchCurrent) ok++; else action++
+  const patch = s.k8sTuning.clusterVersion.isPatchCurrent
+  if (patch === true) ok++; else if (patch === false) action++
 
   return { ok, action, total: ok + action }
 }
@@ -218,7 +233,7 @@ function computeCounts(s: SystemStatusInput): { ok: number; action: number; tota
 export function SystemCheckSummary({ systemStatus, locale, nodeName, userRole }: Props) {
   const t = (key: TranslationKey) => translate(locale, key)
   const { ok, action, total } = computeCounts(systemStatus)
-  const isHealthy = action === 0
+  const notChecked = computeNotChecked(systemStatus).size
   const { toggleItem } = useAuditOpen()
 
   // Inline expansion is LOCAL to the summary card — it does NOT touch the
@@ -287,7 +302,11 @@ export function SystemCheckSummary({ systemStatus, locale, nodeName, userRole }:
               {t("nodes.audit.summary.health")}
             </span>
             <div className="mt-1">
-              {isHealthy ? (
+              {action === 0 && notChecked > 0 ? (
+                <Badge variant="outline" className="font-black text-xs h-6 px-3 leading-none uppercase tracking-widest text-muted-foreground">
+                  {t("nodes.audit.summary.incomplete")}
+                </Badge>
+              ) : action === 0 ? (
                 <Badge
                   variant="outline"
                   className="font-black text-xs h-6 px-3 leading-none uppercase tracking-widest text-narwhal-success border-narwhal-success/30"
@@ -305,6 +324,12 @@ export function SystemCheckSummary({ systemStatus, locale, nodeName, userRole }:
             </div>
           </div>
         </div>
+
+        {notChecked > 0 && (
+          <p className="mt-4 text-xs text-muted-foreground">
+            {translate(locale, "nodes.audit.summary.notChecked", { count: notChecked })}
+          </p>
+        )}
 
         {actionIdList.length > 0 && (
           <div className="mt-6 flex flex-col gap-2">

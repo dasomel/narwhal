@@ -15,7 +15,7 @@ import {
   TRIGGER_LABEL,
   type SystemStatusInput,
 } from "./audit-item-detail"
-import { computeActionItems } from "./system-check-summary"
+import { computeActionItems, computeNotChecked } from "./system-check-summary"
 
 interface K8sTuningSectionProps {
   locale: Locale
@@ -34,6 +34,7 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
   const [showAll, setShowAll] = useState(false)
 
   const actionIds = computeActionItems(systemStatus)
+  const notChecked = computeNotChecked(systemStatus)
 
   function itemProps(value: string) {
     return {
@@ -48,13 +49,13 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
     if (showAll) return true
     // items not tracked by computeActionItems are always shown
     if (!K8S_ITEMS_FILTERABLE.includes(id)) return true
-    return actionIds.has(id)
+    return actionIds.has(id) || notChecked.has(id)
   }
 
   const detailProps = { systemStatus, locale, nodeName, userRole, showAll }
 
   // Count how many filterable items are hidden (action only mode, none triggered)
-  const filterableActionCount = K8S_ITEMS_FILTERABLE.filter(id => actionIds.has(id)).length
+  const filterableActionCount = K8S_ITEMS_FILTERABLE.filter(id => actionIds.has(id) || notChecked.has(id)).length
   const allFilterablePassed = !showAll && filterableActionCount === 0
 
   return (
@@ -133,7 +134,7 @@ export function K8sTuningSection({ locale, systemStatus, nodeName, userRole }: K
                 <span className={`${TRIGGER_LABEL} group-hover:text-amber-500 transition-colors`}>
                   <Activity className="h-4 w-4 text-amber-500" />
                   {t("nodes.audit.kubeProxyConfig")}
-                  {cniPlugin.kubeProxyReplacement && (
+                  {cniPlugin?.kubeProxyReplacement && (
                     <Badge
                       variant="outline"
                       className="ml-2 text-[9px] font-bold uppercase tracking-wider text-narwhal-success border-narwhal-success/30 bg-narwhal-success/10"

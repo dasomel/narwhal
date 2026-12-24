@@ -70,27 +70,19 @@ export async function getRoutes(): Promise<ApisixRoute[]> {
   const cached = await cacheGet<ApisixRoute[]>(cacheKeys.apisixRoutes())
   if (cached) return cached
 
-  try {
-    const res = await fetchWithPolicy(
-      `${apisixUrl()}/apisix/admin/routes`,
-      { headers: { "X-API-KEY": apisixReadonlyKey() } },
-      { timeoutMs: 5000 }
-    )
-    // D-382-9: a 401 drops the cached key so the next call re-reads the mounted file.
-    // The swallow-into-[] behaviour for a rejected read is a separate open item (#382).
-    if (res.status === 401) invalidateProviderSecret("APISIX_API_KEY_READONLY")
-    if (!res.ok) throw new Error(`APISIX routes ${res.status}`)
-    const data = await readJsonWithPolicy<{ list?: Array<{ value: ApisixRoute }> }>(res)
-    const routes: ApisixRoute[] = (data.list ?? []).map((item) => item.value)
-    await cacheSet(cacheKeys.apisixRoutes(), routes, cacheTtl("apisixRoutes"))
-    return routes
-  } catch (err) {
-    // Portal #54: a credential-configuration error is not "provider unreachable" —
-    // let it propagate instead of masking it as an empty route list.
-    if (err instanceof ApisixCredentialError) throw err
-    console.warn("[apisix] Connection failed, returning empty:", (err as Error).message)
-    return []
-  }
+  const res = await fetchWithPolicy(
+    `${apisixUrl()}/apisix/admin/routes`,
+    { headers: { "X-API-KEY": apisixReadonlyKey() } },
+    { timeoutMs: 5000 }
+  )
+  // D-382-9: a 401 drops the cached key so the next call re-reads the mounted file.
+  // A rejected read throws (#1180): an empty list means the gateway has no routes.
+  if (res.status === 401) invalidateProviderSecret("APISIX_API_KEY_READONLY")
+  if (!res.ok) throw new Error(`APISIX routes ${res.status}`)
+  const data = await readJsonWithPolicy<{ list?: Array<{ value: ApisixRoute }> }>(res)
+  const routes: ApisixRoute[] = (data.list ?? []).map((item) => item.value)
+  await cacheSet(cacheKeys.apisixRoutes(), routes, cacheTtl("apisixRoutes"))
+  return routes
 }
 
 export async function toggleRoute(id: string, enable: boolean): Promise<void> {

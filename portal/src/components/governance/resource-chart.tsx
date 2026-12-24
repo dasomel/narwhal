@@ -106,21 +106,21 @@ export function ResourceChart() {
   const statCards = [
     {
       label: scopedBasis ? t("resources.stat.cpuUsageScoped") : t("resources.stat.cpuUsage"),
-      value: `${cluster.cpuPercent.toFixed(1)}%`,
+      value: cluster.cpuPercent === null ? "—" : `${cluster.cpuPercent.toFixed(1)}%`,
       color: "text-indigo-600 dark:text-indigo-400",
       bg: "bg-indigo-50/50 border-indigo-150/40 dark:bg-indigo-950/20 dark:border-indigo-900/40",
       tooltip: usageTooltip,
     },
     {
       label: scopedBasis ? t("resources.stat.memUsageScoped") : t("resources.stat.memUsage"),
-      value: `${cluster.memPercent.toFixed(1)}%`,
+      value: cluster.memPercent === null ? "—" : `${cluster.memPercent.toFixed(1)}%`,
       color: "text-emerald-600 dark:text-emerald-400",
       bg: "bg-emerald-50/50 border-emerald-150/40 dark:bg-emerald-950/20 dark:border-emerald-900/40",
       tooltip: usageTooltip,
     },
     {
       label: t("resources.stat.totalPods"),
-      value: cluster.totalPods,
+      value: cluster.totalPods ?? "—",
       color: "text-foreground",
       bg: "bg-card border-border"
     },
@@ -229,12 +229,12 @@ export function ResourceChart() {
                   content={({ active, payload, label }) => {
                     if (active && payload && payload.length) {
                       const nsData = payload[0].payload as NamespaceUsageV2
-                      const cpuPercent = nsData.cpuPercent.toFixed(1)
-                      const memPercent = nsData.memoryPercent.toFixed(1)
-                      const cpuUsed = nsData.cpuUsedCores.toFixed(3)
-                      const cpuReq = nsData.cpuRequestedCores.toFixed(3)
-                      const memUsed = toGiB(nsData.memUsedBytes)
-                      const memReq = toGiB(nsData.memRequestedBytes)
+                      const cpuPercent = percentLabel(nsData.cpuPercent)
+                      const memPercent = percentLabel(nsData.memoryPercent)
+                      const cpuUsed = nsData.cpuUsedCores?.toFixed(3) ?? "—"
+                      const cpuReq = nsData.cpuRequestedCores?.toFixed(3) ?? "—"
+                      const memUsed = nsData.memUsedBytes === null ? "—" : toGiB(nsData.memUsedBytes)
+                      const memReq = nsData.memRequestedBytes === null ? "—" : toGiB(nsData.memRequestedBytes)
 
                       return (
                         <div className="bg-popover text-popover-foreground p-3 border rounded-lg shadow-sm space-y-2">
@@ -245,7 +245,7 @@ export function ResourceChart() {
                                 <span className="w-2 h-2 rounded-full bg-[#6366f1]" />
                                 {t("resources.cpu")}
                               </span>
-                              <span className="font-semibold">{cpuPercent}%</span>
+                              <span className="font-semibold">{cpuPercent}</span>
                             </div>
                             <div className="text-[10px] text-muted-foreground pl-3.5">
                               {cpuUsed} / {cpuReq} cores
@@ -256,14 +256,14 @@ export function ResourceChart() {
                                 <span className="w-2 h-2 rounded-full bg-[#10b981]" />
                                 {t("resources.memory")}
                               </span>
-                              <span className="font-semibold">{memPercent}%</span>
+                              <span className="font-semibold">{memPercent}</span>
                             </div>
                             <div className="text-[10px] text-muted-foreground pl-3.5">
                               {memUsed} / {memReq} GiB
                             </div>
 
                             <div className="text-[10px] text-muted-foreground border-t pt-1.5 mt-1.5">
-                              Pods: {nsData.podCount} (unconfigured: {nsData.noRequestPods})
+                              Pods: {nsData.podCount ?? "—"} (unconfigured: {nsData.noRequestPods})
                             </div>
                           </div>
                         </div>
@@ -441,4 +441,8 @@ export function ResourceChart() {
       </Dialog>
     </div>
   )
+}
+
+export function percentLabel(value: number | null | undefined): string {
+  return value == null ? "—" : `${value.toFixed(1)}%`
 }

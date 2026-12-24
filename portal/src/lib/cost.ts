@@ -784,8 +784,10 @@ export async function getCostByService(
     queryVector(topPodMemQuery(serviceId, serviceNamespace)),
   ])
   const telemetry = combineTelemetry(settled.map(vectorStatus), queriedAt, rejectReasons(settled))
-  if (telemetry.state === "unavailable") {
-    return { notice: timeoutNotice(settled), telemetry }
+  // #1180: without the CPU or memory query this service's cost would be computed from 0.
+  const [cpuRead, memRead] = settled
+  if (telemetry.state === "unavailable" || cpuRead.status === "rejected" || memRead.status === "rejected") {
+    return { notice: timeoutNotice(settled), telemetry: { ...telemetry, state: "unavailable" as const } }
   }
   const [cpuSettled, memSettled, topCpuSettled, topMemSettled] = settled
   const cpuRes = cpuSettled.status === "fulfilled" ? cpuSettled.value : []

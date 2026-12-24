@@ -141,7 +141,8 @@ def check_hooks(root: Path):
                 )
 
             guard_match = re.search(
-                r'if \[\[ -f /etc/kubernetes/kubelet\.conf \]\]; then(.*?)\nfi',
+                # the control plane script also excludes a resumed join (D-HALF-JOIN)
+                r'if \[\[ -f /etc/kubernetes/kubelet\.conf \]\](?: && \[\[ "\$\{resume_join[^\n]*\]\])?; then(.*?)\nfi',
                 active_text,
                 re.S,
             )
@@ -284,7 +285,7 @@ def mutation_check(root: Path):
             if s != tgt:
                 return t
             return re.sub(
-                r'(if \[\[ -f /etc/kubernetes/kubelet\.conf \]\]; then\n.*?\n)\s*harden_joined_node\n',
+                r'(if \[\[ -f /etc/kubernetes/kubelet\.conf \]\][^\n]*; then\n.*?\n)\s*harden_joined_node\n',
                 r'\1',
                 t,
                 count=1,

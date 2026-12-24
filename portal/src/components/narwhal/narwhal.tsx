@@ -103,7 +103,7 @@ export function Narwhal({ state, size = 120 }: NarwhalProps) {
 
   // loading state
   return (
-    <svg viewBox={viewBox} style={svgStyle} aria-label="Narwhal loading" role="img">
+    <svg viewBox={viewBox} style={svgStyle} aria-label={state === "unknown" ? "Narwhal unknown" : "Narwhal loading"} role="img">
       <ellipse cx="100" cy="70" rx="60" ry="26" fill="#0891b2" opacity="0.7" />
       <path d="M100,70 Q100,90 152,84 Q150,74 100,70 Z" fill="#67e8f9" opacity="0.7" />
       <path d="M42,70 L18,50 L22,72 L18,90 Z" fill="#0891b2" opacity="0.7" />

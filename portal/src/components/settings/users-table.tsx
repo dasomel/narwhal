@@ -17,6 +17,15 @@ const groupColors: Record<string, string> = {
   guest: "bg-narwhal-warning/15 text-narwhal-warning",
 }
 
+/** An error body is not a user list (#1180). Shared with the groups table and the prewarmer. */
+export async function fetchUsers<T = KeycloakUser>(): Promise<T[]> {
+  const response = await fetch("/api/settings/users")
+  if (!response.ok) throw new Error(String(response.status))
+  const users = await response.json()
+  if (!Array.isArray(users)) throw new Error("not a user list")
+  return users
+}
+
 export function UsersTable() {
   const [search, setSearch] = useState("")
   const qc = useQueryClient()
@@ -24,7 +33,7 @@ export function UsersTable() {
   const locale = useLocale()
   const { data: users, isLoading, isError, refetch } = useQuery<KeycloakUser[]>({
     queryKey: ["settings-users"],
-    queryFn: () => fetch("/api/settings/users").then((r) => r.json()),
+    queryFn: () => fetchUsers<KeycloakUser>(),
   })
 
   const toggleMutation = useMutation({

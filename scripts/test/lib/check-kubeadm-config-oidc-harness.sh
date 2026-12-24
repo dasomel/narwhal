@@ -59,7 +59,7 @@ WIRING_MUTATIONS.extend([
     ("dist: context not pinned", DIST,
      'kubectl --context "${ctx}" --request-timeout=20s', 'kubectl --request-timeout=20s'),
     ("join: switched to local kubectl", JOIN,
-     '    if cluster_config="$(sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\',
+     '    if cluster_config="$(timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\',
      '    if cluster_config="$(kubectl -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\' 2>/dev/null)" \\'),
 ])
 
@@ -378,7 +378,7 @@ code "${JOIN}" | grep -A2 'valid /tmp/oidc-ca.crt could not be obtained' | grep 
 code "${JOIN}" | grep -A2 'cannot read kube-system/kubeadm-config from master-1' | grep 'exit 1' >/dev/null \
   || fail_case "case 11: 02-join joins when kubeadm-config is unreadable"
 inst_line="$(code "${JOIN}" | grep -n 'install -o root -g root -m 0600 /tmp/oidc-ca.crt' | head -n 1 | cut -d: -f1)"
-join_line="$(code "${JOIN}" | grep -n 'sudo bash -c "$(cat /tmp/join-control-plane.sh)' | head -n 1 | cut -d: -f1)"
+join_line="$(code "${JOIN}" | grep -n 'kubeadm_join_from_command /tmp/join-control-plane.sh' | head -n 1 | cut -d: -f1)"
 { [ -n "${inst_line}" ] && [ -n "${join_line}" ] && [ "${inst_line}" -lt "${join_line}" ]; } \
   || fail_case "case 11: the OIDC CA is not installed before kubeadm join"
 code "${DIST}" | grep 'place "${ip}" oidc-ca.crt /tmp/oidc-ca.crt' >/dev/null \
@@ -393,7 +393,7 @@ import re, sys
 def code(path):
     return "".join(line for line in open(path) if not line.lstrip().startswith("#"))
 join = code(sys.argv[1])
-remote = '    if cluster_config="$(sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\'
+remote = '    if cluster_config="$(timeout 60 sshpass -p "vagrant" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "vagrant@${MASTER1_IP}" \\\n      "kubectl --kubeconfig=/home/vagrant/.kube/config-local -n kube-system get cm kubeadm-config -o jsonpath=\'{.data.ClusterConfiguration}\'" 2>/dev/null)" \\'
 assert remote in join, "Vagrant must read kubeadm-config over SSH"
 assert not re.search(r"kubectl\s+-n\s+kube-system\s+get", join), "Vagrant must not require local kubeconfig"
 assert "expected_ca_sha" not in join

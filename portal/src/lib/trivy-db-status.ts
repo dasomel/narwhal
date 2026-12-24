@@ -83,15 +83,19 @@ async function readHarborArtifact(repository: string, tag: string): Promise<Harb
   return tagged[0] ?? null
 }
 
+// #1180: without both reads neither "no reports" nor "ok" can be said.
+const unknownScanner: TrivyDbStatus["scanner"] = { state: "unknown", reportCount: null, newestReportAt: null, recentScanFailures: null, lastFailureAt: null }
+
 async function readScanner(): Promise<TrivyDbStatus["scanner"]> {
   const [summary, events] = await Promise.all([getSecuritySummary(), getEvents(SCANNER_NAMESPACE)])
+  if (summary.failed || !events) return unknownScanner
   const failures = events.filter(
     (e) => e.reason === "BackoffLimitExceeded" && e.involvedObject.name.startsWith(SCAN_JOB_PREFIX),
   )
   const times = failures.map((e) => e.lastTimestamp ?? e.firstTimestamp).filter((x): x is string => Boolean(x)).sort()
   const lastFailureAt = times.length ? times[times.length - 1] : null
   const reportCount = summary.scannedWorkloads
-  // getSecuritySummary() degrades to an empty summary stamped "now"; that is not a report time.
+  // With no report the summary is stamped "now"; that is not a report time.
   const newestReportAt = reportCount > 0 ? summary.lastUpdated : null
   let state: TrivyScannerState = reportCount > 0 ? "ok" : "no-reports"
   if (failures.length > 0 && (!newestReportAt || (lastFailureAt !== null && lastFailureAt > newestReportAt))) state = "failing"
@@ -118,7 +122,7 @@ export async function getTrivyDbStatus(): Promise<TrivyDbStatus> {
   )
   const scanner = await readScanner().catch((err): TrivyDbStatus["scanner"] => {
     console.warn("[trivy-db] scanner health read failed:", err instanceof Error ? err.message : err)
-    return { state: "no-reports", reportCount: 0, newestReportAt: null, recentScanFailures: 0, lastFailureAt: null }
+    return unknownScanner
   })
 
   const result: TrivyDbStatus = {
@@ -130,7 +134,7 @@ export async function getTrivyDbStatus(): Promise<TrivyDbStatus> {
     artifacts,
     scanner,
   }
-  // A Harbor outage is transient: do not pin "unknown" for the TTL.
-  if (harborReachable) await cacheSet(cacheKey, result, cacheTtl("trivyDbStatus"))
+  // A Harbor or Kubernetes outage is transient: do not pin "unknown" for the TTL.
+  if (harborReachable && scanner.state !== "unknown") await cacheSet(cacheKey, result, cacheTtl("trivyDbStatus"))
   return result
 }

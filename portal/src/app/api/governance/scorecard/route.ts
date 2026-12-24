@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppsOrThrow } from "@/lib/argocd"
-import { getAlerts } from "@/lib/alertmanager"
+import { getAlertsOrThrow } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
@@ -65,7 +65,7 @@ export async function GET() {
   }
 
   try {
-    const [allApps, alerts] = await Promise.all([getArgoAppsOrThrow(), getAlerts()])
+    const [allApps, alerts] = await Promise.all([getArgoAppsOrThrow(), getAlertsOrThrow()])
     const apps = allApps.filter((app) =>
       appVisible(app.spec.project ?? "default", app.spec.destination?.namespace ?? app.metadata.namespace ?? "default", scope),
     )
@@ -133,6 +133,6 @@ export async function GET() {
     return withScopeHeader(NextResponse.json(records.map((r) => r.item)), scope)
   } catch (err) {
     console.error("[governance/scorecard]", err)
-    return NextResponse.json({ error: "ArgoCD connection failed" }, { status: 503 })
+    return NextResponse.json({ error: "Scorecards could not be read", reason: "upstream_unavailable" }, { status: 503 })
   }
 }

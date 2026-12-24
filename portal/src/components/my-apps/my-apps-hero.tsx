@@ -8,21 +8,17 @@ import type { HeroResponse } from "@/types/api"
 
 interface MyAppsHeroProps {
   hero: MyAppsResponse["hero"]
+  unavailable?: string[]
 }
 
 /** Adapts the MyAppsResponse hero payload into HeroResponse shape for HeroZoneFromData. */
-export function MyAppsHero({ hero }: MyAppsHeroProps) {
+export function MyAppsHero({ hero, unavailable }: MyAppsHeroProps) {
   const heroResponse: HeroResponse = {
     mode: hero.mode,
     mascot: hero.mascot,
-    // summary is not in the my-apps hero payload — provide safe defaults
-    summary: {
-      nodes: { ready: 0, total: 0 },
-      pods: { running: 0, total: 0 },
-      cpu: 0,
-      memory: 0,
-      syncedAgo: null,
-    },
+    // My Apps has no cluster figures; zeros here were read by nobody (#1180).
+    summary: null,
+    unavailable,
     incidents: hero.incidents,
     incidentTotalCount: hero.incidents.length,
     copy: {

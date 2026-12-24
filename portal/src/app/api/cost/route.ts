@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
 import { CostPricingConfigurationError, getCost, getCostPricing } from "@/lib/cost"
-import { getEffectiveScope, withScopeHeader } from "@/lib/scope"
+import { getEffectiveScope, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 import { ValidationError, toValidationErrorBody } from "@/lib/validation"
 
 export const dynamic = "force-dynamic"
@@ -48,6 +48,7 @@ export async function GET(req: NextRequest) {
     // developer/viewer regardless of team ownership — filter to the same
     // effective scope the other scoped routes apply, before any aggregation happens.
     const effScope = await getEffectiveScope(gate.session)
+    if (isScopeUnread(effScope)) return unreadScopeResponse()
     const pricing = getCostPricing()
     const { items, notice, telemetry, exclusions, freshnessSource } = await getCost(
       scope as "cluster" | "namespace" | "service",

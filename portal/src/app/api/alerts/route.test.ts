@@ -15,10 +15,10 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
   return { ...actual, getNamespaces: mockGetNamespaces }
 })
-vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
+vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn() }))
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 
-const { getAlerts } = await import("@/lib/alertmanager")
+const { getAlertsOrThrow } = await import("@/lib/alertmanager")
 const { GET } = await import("./route")
 
 const namespaces: NamespaceInfo[] = [
@@ -53,7 +53,7 @@ describe("GET /api/alerts — tenant scope", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetNamespaces.mockResolvedValue(namespaces)
-    vi.mocked(getAlerts).mockResolvedValue([teamAAlert, teamBAlert, nodeAlert] as never)
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([teamAAlert, teamBAlert, nodeAlert] as never)
   })
 
   it("shows cluster-admin all alerts including namespace-less cluster alerts", async () => {
@@ -138,5 +138,15 @@ describe("GET /api/alerts — tenant scope", () => {
     const revokedRes = await GET(req())
     expect(revokedRes.status).toBe(403)
     expect(await revokedRes.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
+  })
+})
+
+describe("GET /api/alerts when Alertmanager cannot be read (#1180)", () => {
+  it("answers 503 with a short reason, not an empty list", async () => {
+    mockAuth.mockResolvedValue({ groups: ["cluster-admin"], teams: [], user: { role: "cluster-admin" } })
+    vi.mocked(getAlertsOrThrow).mockRejectedValue(new Error("connect ECONNREFUSED http://alertmanager.internal:9093"))
+    const res = await GET(new Request("http://localhost/api/alerts"))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: "Alerts could not be read", reason: "alertmanager_unavailable" })
   })
 })

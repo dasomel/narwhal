@@ -1,4 +1,5 @@
 import { requireDashboardAccess } from "@/lib/dashboard-access"
+import { DataState } from "@/components/ui/data-state"
 import { getLocale } from "@/lib/i18n-server"
 import { t } from "@/lib/i18n"
 import { Badge } from "@/components/ui/badge"
@@ -18,12 +19,14 @@ interface Props {
   params: Promise<{ image: string }>
 }
 
-async function fetchDetail(imageStr: string): Promise<ImageVulnReport | null> {
+async function fetchDetail(imageStr: string): Promise<ImageVulnReport | null | undefined> {
   try {
     const { getImageVulnReport } = await import("@/lib/trivy")
     return await getImageVulnReport(imageStr)
-  } catch {
-    return null
+  } catch (err) {
+    console.warn("[security] image report could not be read:", (err as Error).message)
+    // undefined: the report could not be read, which is not "no report" (#1180).
+    return undefined
   }
 }
 
@@ -64,7 +67,7 @@ export default async function ImageVulnDetailPage({ params }: Props) {
           <h1 className="text-xl font-bold">{t(locale, "security.detail.title")}</h1>
         </div>
         <div className="rounded-lg border bg-card p-8 text-center text-muted-foreground">
-          {t(locale, "common.notFound")}
+          {detail === undefined ? <DataState state="unavailable" reason={t(locale, "security.reportsUnreadable")} /> : t(locale, "common.notFound")}
         </div>
       </div>
     )

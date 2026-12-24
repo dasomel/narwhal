@@ -66,7 +66,8 @@ export interface TrivyDbArtifact {
   digest?: string
 }
 
-export type TrivyScannerState = "ok" | "failing" | "no-reports"
+/** "unknown": the reports or the scan-job events could not be read (#1180). */
+export type TrivyScannerState = "ok" | "failing" | "no-reports" | "unknown"
 
 export interface TrivyDbStatus {
   observedAt: string
@@ -78,10 +79,11 @@ export interface TrivyDbStatus {
   artifacts: TrivyDbArtifact[]
   scanner: {
     state: TrivyScannerState
-    reportCount: number
+    /** null when the state is "unknown". */
+    reportCount: number | null
     newestReportAt: string | null
     /** Scan-job failure events still retained by Kubernetes (events expire, so this is a floor). */
-    recentScanFailures: number
+    recentScanFailures: number | null
     lastFailureAt: string | null
   }
 }

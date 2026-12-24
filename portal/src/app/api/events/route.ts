@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppsResult } from "@/lib/argocd"
 import { revisionLabel } from "@/lib/argo-revision"
-import { getAlerts } from "@/lib/alertmanager"
+import { getAlertsOrThrow } from "@/lib/alertmanager"
 import { cacheGet, cacheSet } from "@/lib/valkey"
 import { cacheKeys, cacheTtl } from "@/lib/cache-keys"
 import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader, type EffectiveScope } from "@/lib/scope"
@@ -112,7 +112,12 @@ export async function GET(request: Request) {
   }
 
   try {
-    const [argo, alerts] = await Promise.all([getArgoAppsResult(), getAlerts()])
+    const [argo, readAlerts] = await Promise.all([getArgoAppsResult(), getAlertsOrThrow().catch(() => null)])
+    // #1180: with neither source there is no timeline to show, not an empty one.
+    if (!readAlerts && argo.state === "unavailable") {
+      return NextResponse.json({ error: "Events could not be read", reason: "upstream_unavailable" }, { status: 503 })
+    }
+    const alerts = readAlerts ?? []
     const apps = argo.apps
 
     const records: CachedTimelineRecord[] = []
@@ -186,7 +191,7 @@ export async function GET(request: Request) {
 
     // Only cache the unfiltered result. D-377-NOCACHE: not while ArgoCD is unavailable,
     // or the deploy/sync history stays missing for the TTL after ArgoCD recovers.
-    if (!sinceDate && argo.state === "ok") {
+    if (!sinceDate && argo.state === "ok" && readAlerts) {
       await cacheSet(cacheKey, records, cacheTtl("eventsTimeline"))
     }
 
@@ -197,6 +202,7 @@ export async function GET(request: Request) {
     // it is flagged with X-Argocd-State / X-Argocd-Reason (typed code, never a message).
     // Cost: UI consumers do not read the header yet (listed open on #377). Escape hatch:
     // wrap the array in an object with `dependency` as a versioned response.
+    if (!readAlerts) response.headers.set("X-Alertmanager-State", "unavailable")
     if (argo.state === "unavailable") {
       response.headers.set("X-Argocd-State", "unavailable")
       if (argo.reason) response.headers.set("X-Argocd-Reason", argo.reason)

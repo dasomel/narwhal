@@ -10,7 +10,7 @@ vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
   return { ...actual, getArgoAppResult: vi.fn() }
 })
-vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
+vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
   return { ...actual, getNamespaces: vi.fn() }
@@ -18,7 +18,7 @@ vi.mock("@/lib/k8s-client", async (importOriginal) => {
 
 const { auth } = await import("@/lib/auth")
 const { getArgoAppResult } = await import("@/lib/argocd")
-const { getAlerts } = await import("@/lib/alertmanager")
+const { getAlertsOrThrow } = await import("@/lib/alertmanager")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { GET } = await import("./route")
 
@@ -44,7 +44,7 @@ function params(name: string) {
 
 beforeEach(() => {
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
-  vi.mocked(getAlerts).mockResolvedValue([])
+  vi.mocked(getAlertsOrThrow).mockResolvedValue([])
   vi.mocked(getArgoAppResult).mockImplementation(async (name: string) => ({ app: name === "platform-app" ? platformApp : null, state: "ok" as const }))
 })
 
@@ -73,7 +73,7 @@ describe("GET /api/catalog/[name] — scope enforcement", () => {
     ["developer", platformTeamSession],
     ["viewer", platformViewerSession],
   ] as const)("hides cross-tenant alerts with matching labels.app and namespace-less node alerts from %s", async (_role, session) => {
-    vi.mocked(getAlerts).mockResolvedValue([
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([
       {
         labels: { alertname: "OwnAlert", namespace: "platform-system", app: "platform-app", severity: "warning" },
         annotations: { summary: "own alert" },

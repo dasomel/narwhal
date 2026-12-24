@@ -100,7 +100,8 @@ describe("GET /api/settings/effective-permissions", () => {
       user: { name: "Admin", email: "admin@example.test", role: "cluster-admin" },
       groups: ["cluster-admin"], teams: [],
     } as never)
-    vi.mocked(getNamespaces).mockResolvedValue([])
+    // A cluster always has namespaces; an empty list now means it could not be read (#1180).
+    vi.mocked(getNamespaces).mockResolvedValue([{ name: "kube-system", status: "Active", createdAt: "", labels: {} }])
 
     const body = await (await GET()).json()
     expect(body.configured.teams.length).toBeGreaterThan(0)

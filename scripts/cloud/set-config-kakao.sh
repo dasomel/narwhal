@@ -36,6 +36,8 @@ AUTH_METHOD="${1:-cert}"
 
 cd "$(dirname "$0")/../.."
 [ -d "${TF_DIR}" ] || { echo "ERROR: ${TF_DIR} not found — run from the narwhal repo" >&2; exit 1; }
+# shellcheck source=scripts/common/lib-kubeconfig.sh
+source scripts/common/lib-kubeconfig.sh
 
 #=========================================
 # Endpoints from OpenTofu state
@@ -229,7 +231,7 @@ case "${AUTH_METHOD}" in
       --certificate-authority="${CA_FILE}" \
       --embed-certs=true
 
-    kubectl config set-credentials "${CLUSTER_NAME}-token" --token="${TOKEN}"
+    kubeconfig_set_token "${CLUSTER_NAME}-token" "${TOKEN}"
 
     kubectl config set-context "${CLUSTER_NAME}-token" \
       --cluster="${CLUSTER_NAME}" \

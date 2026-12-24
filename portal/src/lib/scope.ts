@@ -19,6 +19,8 @@ import { DEFAULT_CLUSTER_ID } from "@/types/cluster"
 import { ACCESS_NOT_GRANTED_CODE, SCOPE_FINGERPRINT_HEADER } from "./scope-constants"
 
 export interface EffectiveScope {
+  /** #1180: the namespace list could not be read, so label-owned access is unknown (and denied). */
+  namespacesUnread?: boolean
   /** Every namespace — cluster-admin or an explicit team wildcard. */
   all: boolean
   namespaces: Set<string>
@@ -152,9 +154,9 @@ export async function hasSessionAccess(
   return (await resolveEffectiveAccess(session, clusterId)).allowed
 }
 
-export function accessDeniedResponse(): NextResponse<AccessDeniedBody> {
+export function accessDeniedResponse(unchecked = false): NextResponse<AccessDeniedBody> {
   return NextResponse.json<AccessDeniedBody>(
-    { error: "Forbidden", code: ACCESS_NOT_GRANTED_CODE },
+    { error: unchecked ? "Access could not be checked" : "Forbidden", code: ACCESS_NOT_GRANTED_CODE },
     { status: 403 },
   )
 }
@@ -167,16 +169,34 @@ export async function requireSessionAccess(
   return accessDeniedResponse()
 }
 
+/**
+ * A restricted scope whose namespace list could not be read. Everything filtered by it comes out
+ * empty, which must not read as "none" or "healthy" (#1180). `all` scopes are not filtered.
+ */
+export function isScopeUnread(scope: Pick<EffectiveScope, "all" | "namespacesUnread">): boolean {
+  return Boolean(scope.namespacesUnread) && !scope.all
+}
+
+export function unreadScopeResponse(): NextResponse<{ error: string; reason: string }> {
+  return NextResponse.json({ error: "Your namespaces could not be read", reason: "namespaces_unread" }, { status: 503 })
+}
+
+/**
+ * D-1180-SCOPE-UNREAD: refuses an unread scope with 503 unless the caller marks it itself
+ * (`allowUnread`: My Apps, hero and status show what they can and say what is missing).
+ */
 export async function requireEffectiveScope(
   session: ScopeSession,
   clusterId: string = DEFAULT_CLUSTER_ID,
-): Promise<{ scope: EffectiveScope } | { denied: NextResponse<AccessDeniedBody> }> {
+  options: { allowUnread?: boolean } = {},
+): Promise<{ scope: EffectiveScope } | { denied: NextResponse<AccessDeniedBody | { error: string; reason: string }> }> {
   if (session.error) return { denied: accessDeniedResponse() }
   const scope = await getEffectiveScope(
     { groups: normalizeScopeGroups(session), teams: session.teams ?? [] },
     clusterId,
   )
-  if (!hasEffectiveAccess(scope)) return { denied: accessDeniedResponse() }
+  if (!hasEffectiveAccess(scope)) return { denied: accessDeniedResponse(scope.namespacesUnread) }
+  if (!options.allowUnread && isScopeUnread(scope)) return { denied: unreadScopeResponse() }
   return { scope }
 }
 
@@ -218,7 +238,10 @@ export async function getEffectiveScope(session: ScopeSession, clusterId: string
   // cluster throws K8sClusterContextError (400/503) instead of an empty-but-valid scope.
   // Cost: callers that pass a non-default clusterId must handle that error. Escape hatch:
   // omit clusterId (DEFAULT_CLUSTER_ID) for the unchanged global behavior.
+  // #1180: a cluster has namespaces, so an empty list means it could not be read. The scope
+  // stays as narrow as that list makes it; only the message says why.
   const namespaces = await getNamespaces(clusterId)
+  const namespacesUnread = namespaces.length === 0
   const resolved = resolveNamespaceScope(namespaces, scope, teams)
   return {
     all: resolved.all,
@@ -241,6 +264,7 @@ export async function getEffectiveScope(session: ScopeSession, clusterId: string
     ),
     resolved,
     clusterId,
+    ...(namespacesUnread ? { namespacesUnread } : {}),
   }
 }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { getArgoAppResult } from "@/lib/argocd"
-import { getAlerts } from "@/lib/alertmanager"
+import { getAlertsOrThrow } from "@/lib/alertmanager"
 import { alertVisible, appVisible, requireEffectiveScope, withScopeHeader } from "@/lib/scope"
 
 export const dynamic = "force-dynamic"
@@ -17,7 +17,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
   const { name } = await params
 
   try {
-    const [argo, alerts] = await Promise.all([getArgoAppResult(name), getAlerts()])
+    const [argo, readAlerts] = await Promise.all([getArgoAppResult(name), getAlertsOrThrow().catch(() => null)])
+    const alerts = readAlerts ?? []
 
     // D-377-APP-RESULT: an unreachable ArgoCD is 503, not "Not found".
     if (argo.state === "unavailable") {
@@ -49,6 +50,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
     return withScopeHeader(NextResponse.json({
       app,
       alerts: relatedAlerts,
+      // #1180: an empty list is only "no alerts" when they were read.
+      ...(readAlerts ? {} : { alertsState: "unavailable" }),
     }), scope)
   } catch (err) {
     console.error("[api/catalog/detail]", err)

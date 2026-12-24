@@ -20,6 +20,8 @@ export interface MyAppsResponse {
     incidents: HeroIncident[]
   }
   generatedAt: string
+  /** #1180: sources that could not be read: "alerts", "argocd". */
+  unavailable?: string[]
   /** #377: ArgoCD read state; "unavailable" means an empty scopedApps is not evidence of no apps. */
   dependencies?: { argocd: ArgoDependency }
 }

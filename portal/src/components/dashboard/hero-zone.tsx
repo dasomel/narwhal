@@ -7,6 +7,7 @@ import { HeroRadar } from "./hero-radar"
 import type { HeroResponse } from "@/types/api"
 import { DataState } from "@/components/ui/data-state"
 import { apiFetchJson } from "@/lib/scope-guard"
+import { useT } from "@/lib/i18n-client"
 
 // Wave SVG path from hero-content.html mockup
 function HeroWave() {
@@ -20,6 +21,19 @@ function HeroWave() {
       <path d="M0,8 Q50,0 100,8 T200,8 T300,8 T400,8 L400,16 L0,16 Z" fill="var(--narwhal-wave)" />
     </svg>
   )
+}
+
+/** Names what could not be read, next to whatever was (#1180). */
+function Unread({ sources }: { sources?: string[] }) {
+  const t = useT()
+  if (!sources?.length) return null
+  const labels: Record<string, string> = {
+    namespaces: t("hero.unavailable.namespaces"),
+    alerts: t("hero.unavailable.alerts"),
+    nodes: t("hero.unavailable.nodes"),
+    argocd: t("hero.unavailable.argocd"),
+  }
+  return <p className="relative mt-2 text-xs text-text-secondary">{sources.map((source) => labels[source] ?? source).join(" · ")}</p>
 }
 
 interface HeroZoneFromDataProps {
@@ -38,6 +52,7 @@ export function HeroZoneFromData({ data }: HeroZoneFromDataProps) {
     >
       <HeroWave />
       {data.mode === "summary" ? <HeroSummary data={data} /> : <HeroRadar data={data} />}
+      <Unread sources={data.unavailable} />
     </div>
   )
 }
@@ -74,6 +89,7 @@ export function HeroZone() {
       ) : (
         <HeroRadar data={data} />
           )}
+          <Unread sources={data.unavailable} />
         </>
       )}
     </div>

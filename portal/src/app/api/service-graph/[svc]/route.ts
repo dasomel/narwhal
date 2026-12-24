@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireRole } from "@/lib/auth"
 import { roleGateErrorResponse } from "@/lib/role-gate-response"
-import { getEffectiveScope, withScopeHeader } from "@/lib/scope"
+import { getEffectiveScope, withScopeHeader, isScopeUnread, unreadScopeResponse } from "@/lib/scope"
 import { getServiceDependencies, isAllowedWindow } from "@/lib/service-graph"
 import { buildServiceNamespaceMap, isServiceInScope } from "@/lib/service-namespace"
 import { ValidationError, toValidationErrorBody, assertK8sName } from "@/lib/validation"
@@ -44,6 +44,7 @@ export async function GET(
     }
 
     const scope = await getEffectiveScope(gate.session)
+    if (isScopeUnread(scope)) return unreadScopeResponse()
     if (!scope.all) {
       const serviceMap = await buildServiceNamespaceMap()
       if (!isServiceInScope(svc, serviceMap, scope)) {

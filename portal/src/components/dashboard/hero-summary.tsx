@@ -13,7 +13,7 @@ export function HeroSummary({ data }: HeroSummaryProps) {
   const { summary, mascot, copy } = data
 
   const cpuColor =
-    summary.cpu !== null
+    summary?.cpu != null
       ? summary.cpu > 90
         ? "text-danger"
         : summary.cpu > 75
@@ -21,7 +21,7 @@ export function HeroSummary({ data }: HeroSummaryProps) {
           : "text-text-secondary"
       : "text-text-secondary"
   const memColor =
-    summary.memory !== null
+    summary?.memory != null
       ? summary.memory > 90
         ? "text-danger"
         : summary.memory > 75
@@ -34,9 +34,11 @@ export function HeroSummary({ data }: HeroSummaryProps) {
       ? "bg-success/15 text-success"
       : mascot === "warning"
         ? "bg-warning/15 text-warning"
-        : "bg-danger/15 text-danger"
+        : mascot === "critical"
+          ? "bg-danger/15 text-danger"
+          : "bg-surface/70 text-text-secondary"
 
-  const stateLabel = mascot === "healthy" ? "● healthy" : mascot === "warning" ? "● warning" : "● critical"
+  const stateLabel = `● ${mascot === "healthy" || mascot === "warning" || mascot === "critical" ? mascot : "unknown"}`
 
   return (
     <div className="flex items-center gap-4">
@@ -44,22 +46,24 @@ export function HeroSummary({ data }: HeroSummaryProps) {
         <Narwhal state={mascot} size={120} />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="text-[17px] font-semibold text-text-primary leading-tight">{copy.title}</div>
-        <div className="text-[13px] text-text-secondary mt-1">{copy.subtitle}</div>
+        <div className="text-[17px] font-semibold text-text-primary leading-tight">{mascot === "unknown" ? t("hero.unknown.title") : copy.title}</div>
+        {copy.subtitle && mascot !== "unknown" && <div className="text-[13px] text-text-secondary mt-1">{copy.subtitle}</div>}
         <div className="mt-3 flex flex-wrap gap-2">
           <span className={`text-xs px-2 py-1 rounded-full font-medium ${stateColor}`}>{stateLabel}</span>
-          <span className={`text-xs px-3 py-1 rounded-full bg-surface/70 ${cpuColor}`}>
-            CPU {summary.cpu !== null ? `${summary.cpu}%` : "—"}
-          </span>
-          <span className={`text-xs px-3 py-1 rounded-full bg-surface/70 ${memColor}`}>
-            MEM {summary.memory !== null ? `${summary.memory}%` : "—"}
-          </span>
-          <span className="text-xs px-3 py-1 rounded-full bg-surface/70 text-text-secondary">
-            Nodes {summary.nodes?.ready ?? "-"}/{summary.nodes?.total ?? "-"}
-          </span>
-          <span className="text-xs px-3 py-1 rounded-full bg-surface/70 text-text-secondary">
-            Pods {summary.pods?.running ?? "-"}
-          </span>
+          {summary && <>
+            <span className={`text-xs px-3 py-1 rounded-full bg-surface/70 ${cpuColor}`}>
+              CPU {summary.cpu !== null ? `${summary.cpu}%` : "—"}
+            </span>
+            <span className={`text-xs px-3 py-1 rounded-full bg-surface/70 ${memColor}`}>
+              MEM {summary.memory !== null ? `${summary.memory}%` : "—"}
+            </span>
+            <span className="text-xs px-3 py-1 rounded-full bg-surface/70 text-text-secondary">
+              Nodes {summary.nodes.ready ?? "—"}/{summary.nodes.total ?? "—"}
+            </span>
+            <span className="text-xs px-3 py-1 rounded-full bg-surface/70 text-text-secondary">
+              Pods {summary.pods.running ?? "—"}
+            </span>
+          </>}
         </div>
       </div>
     </div>

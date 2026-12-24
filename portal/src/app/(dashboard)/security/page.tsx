@@ -19,20 +19,13 @@ async function fetchSecuritySummary(): Promise<SecuritySummary | null> {
   }
 }
 
-async function fetchWorkloadVulnerabilities(): Promise<{ rows: WorkloadVulnRow[]; partial: boolean }> {
+async function fetchWorkloadVulnerabilities(): Promise<{ rows: WorkloadVulnRow[]; partial: boolean; failed?: boolean }> {
   try {
     const { getWorkloadVulnerabilitiesWithMeta } = await import("@/lib/trivy")
     return await getWorkloadVulnerabilitiesWithMeta()
   } catch {
-    return { rows: [], partial: false }
+    return { rows: [], partial: false, failed: true }
   }
-}
-
-const emptySummary: SecuritySummary = {
-  totals: { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 },
-  scannedImages: 0,
-  scannedWorkloads: 0,
-  lastUpdated: new Date().toISOString(),
 }
 
 function totalVulns(row: WorkloadVulnRow): number {
@@ -70,12 +63,14 @@ export default async function SecurityPage() {
     fetchWorkloadVulnerabilities(),
   ])
 
-  const effectiveSummary = summary ?? emptySummary
-  const initialVulns = vulnList.rows
+  // #1180: a failed read has no counts to show.
+  const counts = summary && !summary.failed ? summary : null
+  // undefined, not []: a failed read must not seed the table with an empty list.
+  const initialVulns = vulnList.failed ? undefined : vulnList.rows
   const partial = Boolean(summary?.partial) || vulnList.partial
 
   // Top 5 images by total vuln count (server-computed)
-  const top5 = [...initialVulns]
+  const top5 = [...vulnList.rows]
     .sort((a, b) => totalVulns(b) - totalVulns(a))
     .slice(0, 5)
 
@@ -90,13 +85,13 @@ export default async function SecurityPage() {
       {partial && <DataState state="partial" detailKey="securityPartial" />}
 
       {/* 2. Counter cards */}
-      <SeverityCounters summary={effectiveSummary} locale={locale} />
+      {counts ? <SeverityCounters summary={counts} locale={locale} /> : <DataState state="unavailable" reason={t(locale, "security.reportsUnreadable")} />}
 
       {/* 2b. Scanner DB presence/freshness (cluster-admin only, read-only) */}
       <TrivyDbStatusCard />
 
       {/* 3. Severity distribution chart */}
-      <SeverityDistributionChart summary={effectiveSummary} />
+      {counts && <SeverityDistributionChart summary={counts} />}
 
       {/* 4. Top 5 vulnerable images */}
       {top5.length > 0 && (

@@ -98,7 +98,6 @@ ARGV_ALLOW = {
     "a flag; the pod shell gets it on stdin, so it is on no node argv or request URI, only on the Gitea pod's process list",
     ("scripts/common/set-config.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
     ("scripts/cloud/set-config-kakao.sh", "--token"): "#1142: rewrites a token in the operator's own kubeconfig",
-    ("scripts/cluster/02-join-control-plane.sh", "sh -c $(cat)"): "#1142: kubeadm needs `join --config`",
 }
 # Matched at the end of a variable name, so TOKEN_FILE, SECRET_NAME and KUBE_TOKEN_TTL are not secrets. The listed
 # suffixes still mean a value (ADMIN_PASSWORD_B64, DB_PASSWORD2, GITEA_SECRETS).

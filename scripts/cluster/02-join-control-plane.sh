@@ -59,6 +59,18 @@ fi
 # shellcheck source=scripts/common/lib-harbor-ca.sh
 source "${HARBOR_CA_LIB}"
 
+# D-1142-JOIN-CONFIG (#1142): the join line is turned into a `kubeadm join --config` file, not executed.
+KUBEADM_JOIN_LIB="${STAGE_DIR:-/home/vagrant}/scripts/common/lib-kubeadm-join.sh"
+if [[ ! -r "${KUBEADM_JOIN_LIB}" ]]; then
+  KUBEADM_JOIN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../common" 2>/dev/null && pwd || true)/lib-kubeadm-join.sh"
+fi
+if [[ ! -r "${KUBEADM_JOIN_LIB}" ]]; then
+  echo "ERROR: lib-kubeadm-join.sh not readable at ${KUBEADM_JOIN_LIB}" >&2
+  exit 1
+fi
+# shellcheck source=scripts/common/lib-kubeadm-join.sh
+source "${KUBEADM_JOIN_LIB}"
+
 # D17: idempotency guard — see 02-join-worker.sh for the full rationale.
 # `kubeadm join --control-plane` is not idempotent and hard-fails
 # ("etcd data-dir not empty", ports in use, pki files already exist) on a
@@ -291,14 +303,14 @@ source "${KUBELET_KERNEL_LIB}"
 ensure_kubelet_kernel_defaults
 
 echo "Executing control plane join..."
-# Append --apiserver-advertise-address to use correct network interface and --patches for
+# The advertise address selects the correct network interface; the patches directory holds the
 # control-plane static Pod securityContext hardening (D-CP-STATIC-POD-SC).
-# LOCAL_IP is interpolated into a root shell command: accept only a dotted IPv4 address.
+# LOCAL_IP goes into the join configuration: accept only a dotted IPv4 address.
 if [[ ! "${LOCAL_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
   echo "ERROR: refusing non-IPv4 LOCAL_IP for kubeadm join: ${LOCAL_IP}" >&2
   exit 1
 fi
-sudo bash -c "$(cat /tmp/join-control-plane.sh) --apiserver-advertise-address=${LOCAL_IP} --patches=/etc/kubernetes/patches"
+kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
 
 # Same heap bound master-1 applies in 02-init-cluster.sh: this node renders its apiserver
 # from the shared ClusterConfiguration, which carries no memory request or ceiling.

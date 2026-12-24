@@ -57,6 +57,18 @@ fi
 # shellcheck source=scripts/common/lib-harbor-ca.sh
 source "${HARBOR_CA_LIB}"
 
+# D-1142-JOIN-CONFIG (#1142): the join line is turned into a `kubeadm join --config` file, not executed.
+KUBEADM_JOIN_LIB="${STAGE_DIR:-/home/vagrant}/scripts/common/lib-kubeadm-join.sh"
+if [[ ! -r "${KUBEADM_JOIN_LIB}" ]]; then
+  KUBEADM_JOIN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../common" 2>/dev/null && pwd || true)/lib-kubeadm-join.sh"
+fi
+if [[ ! -r "${KUBEADM_JOIN_LIB}" ]]; then
+  echo "ERROR: lib-kubeadm-join.sh not readable at ${KUBEADM_JOIN_LIB}" >&2
+  exit 1
+fi
+# shellcheck source=scripts/common/lib-kubeadm-join.sh
+source "${KUBEADM_JOIN_LIB}"
+
 # D17: idempotency guard — up.sh's node-readiness loop can call `vagrant
 # provision <vm>` on a worker that already joined (e.g. if a transient
 # SSH/kubectl hiccup makes k8s_ready_nodes momentarily report 0 nodes Ready,
@@ -131,7 +143,7 @@ source "${KUBELET_KERNEL_LIB}"
 ensure_kubelet_kernel_defaults
 
 # Join cluster with explicit node-name to prevent VMware NAT interface hostname
-sudo bash /tmp/join-command.sh --node-name "${NODE_NAME}"
+kubeadm_join_from_command /tmp/join-command.sh "${NODE_NAME}"
 
 # Harden node file permissions after join (re-uses harden_joined_node above).
 harden_joined_node

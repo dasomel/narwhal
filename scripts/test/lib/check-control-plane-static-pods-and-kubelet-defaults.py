@@ -126,12 +126,12 @@ def check_static(files):
 
     join_cp = files[JOIN_CP]
     assert 'etcd+strategic.yaml' not in join_cp, '02-join-control-plane.sh must not stage etcd+strategic.yaml'
-    assert join_cp.index('/etc/kubernetes/patches/${patch_file}') < join_cp.index('$(cat /tmp/join-control-plane.sh)')
-    assert join_cp.index('ensure_kubelet_kernel_defaults') < join_cp.index('$(cat /tmp/join-control-plane.sh)')
-    assert '--patches=/etc/kubernetes/patches' in join_cp
+    assert join_cp.index('/etc/kubernetes/patches/${patch_file}') < join_cp.index('kubeadm_join_from_command /tmp/join-control-plane.sh')
+    assert join_cp.index('ensure_kubelet_kernel_defaults') < join_cp.index('kubeadm_join_from_command /tmp/join-control-plane.sh')
+    assert 'kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches' in join_cp
 
     join_w = files[JOIN_W]
-    assert join_w.index('ensure_kubelet_kernel_defaults') < join_w.index('sudo bash /tmp/join-command.sh')
+    assert join_w.index('ensure_kubelet_kernel_defaults') < join_w.index('kubeadm_join_from_command /tmp/join-command.sh')
 
     # 4. harden-node-files.sh keeps etcd:etcd ownership for CIS 1.1.12 / KCV0059; ops-cp keeps etcd opt-in
     harden_active = '\n'.join(l for l in files[HARDEN].splitlines() if l.strip() and not l.lstrip().startswith('#'))
@@ -1319,7 +1319,7 @@ def main():
             ('add etcd to DEFAULT_COMPONENTS in ops-cp (breaks opt-in)', OPS_CP, 'DEFAULT_COMPONENTS=(kube-scheduler kube-controller-manager kube-apiserver)', 'DEFAULT_COMPONENTS=(kube-scheduler kube-controller-manager etcd kube-apiserver)', lambda fs: check_ops_cp(fs, 'etcd_optin')),
             ('drop patches.directory in 02-init-cluster.sh', INIT, 'directory: /etc/kubernetes/patches', 'directory: /tmp/disabled', check_static),
             ('drop protectKernelDefaults in 02-init-cluster.sh', INIT, 'protectKernelDefaults: true', 'protectKernelDefaults: false', check_static),
-            ('drop --patches in 02-join-control-plane.sh', JOIN_CP, ' --patches=/etc/kubernetes/patches', '', check_static),
+            ('drop --patches in 02-join-control-plane.sh', JOIN_CP, ' "${LOCAL_IP}" /etc/kubernetes/patches', ' "${LOCAL_IP}"', check_static),
             ('drop sysctl guard in 02-join-worker.sh', JOIN_W, 'ensure_kubelet_kernel_defaults', 'true', check_static),
             ('drop sysctl guard in 01-prerequisites.sh', PREREQ, 'ensure_kubelet_kernel_defaults', 'true', check_static),
             ('drift kernel.panic in 95-kubelet-kernel-defaults.conf', SYSCTL_CONF, 'kernel.panic = 10', 'kernel.panic = 0', check_static),

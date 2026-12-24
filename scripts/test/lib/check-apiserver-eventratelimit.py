@@ -150,7 +150,7 @@ def check_static(files):
     assert '[[ -f /tmp/admission-config.yaml ]] && sudo install -o root -g root -m 600 /tmp/admission-config.yaml /etc/kubernetes/admission/admission-config.yaml' in join_text
     assert 'vagrant@${MASTER1_IP}:/home/vagrant/admission-config.yaml' in join_text
     assert '[[ -f /etc/kubernetes/admission/admission-config.yaml ]]' in join_text
-    assert join_text.index('/etc/kubernetes/admission/admission-config.yaml') < join_text.index('$(cat /tmp/join-control-plane.sh)')
+    assert join_text.index('/etc/kubernetes/admission/admission-config.yaml') < join_text.index('kubeadm_join_from_command /tmp/join-control-plane.sh')
 
     kakao_text = files[KAKAO]
     assert 'for f in join-control-plane.sh join-command.sh encryption-config.yaml admission-config.yaml; do' in kakao_text

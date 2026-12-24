@@ -522,6 +522,7 @@ load balancers, DNS and image delivery differ entirely. Start at the index:
 - [dns-access.md](docs/vagrant/dns-access.md) - `*.local.narwhal.internal` DNS and service access
 - [operations.md](docs/vagrant/operations.md) - Operations guide
 - [disaster-recovery.md](docs/vagrant/disaster-recovery.md) - Disaster recovery runbook
+- [etcd-recovery-cnpg.md](docs/vagrant/etcd-recovery-cnpg.md) - CNPG primary check during an etcd recovery
 
 **Kakao Cloud** — [`docs/kakao/`](docs/kakao/)
 

@@ -19,6 +19,11 @@ from hang_timeout import HANG_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[3]
 DOC = "docs/vagrant/disaster-recovery.md"
+# The CNPG paths for a database that does not answer are in their own file. The check reads it as part of section 4
+# (inserted before section 5), so every rule, block case and mutation covers both files.
+CNPG_DOC = "docs/vagrant/etcd-recovery-cnpg.md"
+SPLIT = "<!-- etcd-recovery-cnpg.md -->"
+MOVED = ("CNPG 디스크", "CNPG 제어 파일", "CNPG 최후 수단")
 OPS = "docs/vagrant/operations.md"
 RESTORE_FLAGS = {"--data-dir", "--name", "--initial-cluster", "--initial-cluster-token",
                  "--initial-advertise-peer-urls", "--bump-revision", "--mark-compacted"}
@@ -157,6 +162,30 @@ def facts():
     }
 
 
+def read_doc():
+    dr = (ROOT / DOC).read_text()
+    i = dr.index("\n## 5. ")
+    return dr[:i] + "\n" + SPLIT + "\n" + (ROOT / CNPG_DOC).read_text() + dr[i:]
+
+
+def split_errors(doc):
+    """Each file keeps its blocks, and the two link each other."""
+    if SPLIT not in doc:
+        return [f"{CNPG_DOC} is not read"]
+    main_part, other = doc.split(SPLIT)
+    other = other[:other.index("\n## 5. 데이터베이스 (CNPG) 복구")]
+    errors = [f"[{tag}] belongs in {CNPG_DOC}" for tag in MOVED if tag not in tagged(other) or tag in tagged(main_part)]
+    errors += [f"section 4 lacks [{tag}]" for tag in ("CNPG 상태", "CNPG 실제", "API 시작") if tag not in tagged(main_part)]
+    if "](etcd-recovery-cnpg.md)" not in section4(main_part + "\n## 5. "):
+        errors.append("section 4 does not link etcd-recovery-cnpg.md")
+    anchors = {slug(h) for h in re.findall(r"^#{2,4} (.+)$", doc, re.M)}
+    links = re.findall(r"\]\(disaster-recovery\.md#([^)]+)\)", other)
+    errors += [f"{CNPG_DOC}: broken anchor #{a}" for a in links if a not in anchors]
+    if "4-etcd-클러스터-복구" not in links or "[설정]" not in other.split("```")[0]:
+        errors.append(f"{CNPG_DOC} does not say at its top where it comes from and which shell it needs")
+    return errors
+
+
 def section4(doc):
     a = doc.index("## 4. etcd 클러스터 복구\n\n>")
     return doc[a:doc.index("\n## 5. ", a)]
@@ -181,7 +210,7 @@ def tagged(sec):
 
 
 def static(doc, fact):
-    errors = []
+    errors = split_errors(doc)
     nodes, image = fact["nodes"], fact["image"]
     sec = section4(doc)
     version = image.rsplit(":", 1)[1].split("-")[0]
@@ -981,6 +1010,8 @@ MUTATIONS = [
     ("접속할 수 없는데\n켜져 있을 수 있는 노드는 `vagrant halt`한다.", ""),
     ("API 서버가 하나라도 돌면 restore하지 않는다", "API 서버가 돌아도 restore한다"),
     ("./operations.md#6-worker-노드-추가", "./operations.md"),
+    ("](etcd-recovery-cnpg.md)", "](etcd-recovery.md)"),
+    ("끝나면 [4절](disaster-recovery.md#4-etcd-클러스터-복구)", "끝나면 [4절](disaster-recovery.md#4-etcd)"),
     ("옛 데이터를 가진 다른 노드가 모두", "다른 노드가 모두"),
     (' "$RUN/old-data" \\\n  && install', ' \\\n  && install'),
     ('rm -f "$RUN/swapped" "$RUN/old-data"', 'rm "$RUN/swapped" "$RUN/old-data"'),
@@ -1008,7 +1039,7 @@ MUTATIONS = [
 
 
 def main() -> int:
-    doc = (ROOT / DOC).read_text()
+    doc = read_doc()
     fact = facts()
     with ThreadPoolExecutor(max_workers=4) as pool:
         errors = evaluate(doc, fact, pool)

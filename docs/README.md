@@ -70,6 +70,7 @@ DNS, 이미지 반입 경로)은 완전히 다르다. 섞어두면 어느 절차
 | [dns-access.md](./vagrant/dns-access.md) | `*.local.narwhal.internal` DNS 및 서비스 접근 |
 | [operations.md](./vagrant/operations.md) | 일상 운영 (`vagrant up/halt`, 백업, 스케일) |
 | [disaster-recovery.md](./vagrant/disaster-recovery.md) | 장애 복구 런북 |
+| [etcd-recovery-cnpg.md](./vagrant/etcd-recovery-cnpg.md) | etcd 복구 중 CNPG primary 확인(DB가 답하지 않을 때) |
 | [reboot-recovery.md](./vagrant/reboot-recovery.md) | 재부팅 후 복구 |
 | [reboot-survivability.md](./vagrant/reboot-survivability.md) | 재부팅 내성 설계 |
 

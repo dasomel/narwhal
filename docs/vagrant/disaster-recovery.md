@@ -286,13 +286,17 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 ## 4. etcd 클러스터 복구
 
 > **검증 상태: Vagrant VM과 Kakao에서는 실행한 적이 없다.** kind 노드 컨테이너와 실제 kubeadm 1.38.0(etcd v3.7.3, control plane 3,
-> worker 1)에서 2026-12-25에 시험했다(`d5d9d8d6`).
+> worker 1)에서 2026-12-25에 시험했다. 첫 시험은 `d5d9d8d6`, 고친 뒤의 재시험은 `b3fb33cb`와 `938866c3`이다.
 >
-> - 통과: 도구와 평소 백업, cold copy·replay·복원, CNPG 확인과 단계별 시작, 복원 실패와 되돌리기, 워커 재부팅을 포함한
+> - 통과(`d5d9d8d6`): 도구와 평소 백업, cold copy·replay·복원, CNPG 확인과 단계별 시작, 복원 실패와 되돌리기, 워커 재부팅을 포함한
 >   두 번째 복원, control plane 다시 붙이기, 사고 닫기.
 > - 실패 후 수정: 쿼럼 없이 부팅한 노드에서 예전 [중지]가 멈추지 못했다(다시 붙이기 단계에서는 reboot로 넘겼다).
-> - **[R2 재시험 결과(새 [중지], 쿼럼 없이 부팅한 노드): 아직 기입하지 않음]**
-> - 시험하지 않음: 시나리오 1(1A, 1B), [CNPG 최후 수단], 단일 control plane, 실제 CNPG operator와 Argo CD, 실제 정전.
+> - 재시험 통과(`b3fb33cb`): 새 [중지]로 쿼럼 손실부터 다시 진행, 데이터가 더 새로운 master-2 확인, API 서버가 한 번도 답하지
+>   않은 상태에서 되돌리기.
+> - 재시험 통과(`938866c3`): master-2의 사본으로 복원(확인된 쓰기 61개가 모두 남음), [복귀] 뒤 약 8분 동안 지워지거나 다시 시작된
+>   컨테이너 없음, master-2 다시 붙이기. [중지]는 쿼럼 없이 부팅한 노드에서 19초, 정상 노드에서 13초 걸렸고, 도중에 셸이 닫히거나
+>   containerd가 재시작돼도 끝났다.
+> - 시험하지 않음: [복원]·[교체]의 새 `STOP:` 안내, 시나리오 1(1A, 1B), [CNPG 최후 수단], 단일 control plane, 실제 CNPG operator와 Argo CD, 실제 정전.
 >
 > 실제 사고에서는 블록을 하나씩 붙여 넣고, 출력이 설명과 다르면 **멈춘다**.
 
@@ -311,8 +315,8 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 | Secret 암호화 키 | `/etc/kubernetes/enc/encryption-config.yaml` |
 
 **이 절이 다루지 않는 것. 해당하면 여기서 멈추고 데이터를 그대로 둔다.** master-1의 VM이나 디스크를 잃음, VM을 모두
-새로 만듦(PKI와 암호화 키가 달라진다, [13절](#13-전체-클러스터-재구축)), Kakao(이름·VM·join 명령이 다르다),
-CNPG primary가 복원된 상태와 다름.
+새로 만듦(PKI와 암호화 키가 달라진다, [13절](#13-전체-클러스터-재구축)), Kakao(이름·VM·join 명령이 다르다).
+CNPG primary가 복원된 상태와 다르면 [API 시작] 전에 멈추고 [CNPG 디스크 비교와 최후 수단](etcd-recovery-cnpg.md)을 연다.
 
 **snapshot은 자동으로 만들어지지 않는다.** 직접 만든 것과, `upgrade-k8s.sh`가 업그레이드 직전에 남긴
 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`뿐이다. 암호화되지 않은 파일이다(Secret 값만 API 서버 키로
@@ -567,8 +571,8 @@ done
 ```
 
 `STOP:`이면 남은 것을 보고 블록을 다시 붙여 넣는다. manifest가 남아 있으면 [사고 시작]을 먼저 한다. 도중에 셸이
-닫히면 kubelet과 boot-heal timer가 꺼진 채 남는다(아무것도 다시 뜨지 않는다). [설정] 뒤 이 블록을 다시 붙여 넣으면 둘 다
-켜진다. 그래도 컨테이너가 남을 때의 마지막 방법은, 블록을 한 번 더 붙여 넣은 다음 manifest가 **옮겨진 상태에서**
+닫히면 kubelet과 boot-heal timer가 꺼진 채 남고, **etcd가 아직 돌고 있을 수 있다.** `STOPPED`를 보기 전에는 멈춘 것이
+아니다. 반드시 [설정] 뒤 이 블록을 다시 붙여 넣는다. 그러면 kubelet과 timer도 다시 켜진다. 그래도 컨테이너가 남을 때의 마지막 방법은, 블록을 한 번 더 붙여 넣은 다음 manifest가 **옮겨진 상태에서**
 `reboot`하고 [설정]·[중지]를 다시 하는 것이다. master-1을 reboot하면 NFS 서버도 내려가 그동안 워커의 DB Pod가 멈춘다.
 
 쿼럼이 없는 etcd는 SIGTERM에 종료 로그 없이 바로 끝난다(종료 처리는 쿼럼에 들어간 뒤에 걸린다). 안전하다. cold copy에는

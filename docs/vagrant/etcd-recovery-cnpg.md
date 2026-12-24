@@ -1,6 +1,7 @@
 # etcd 복구 중 CNPG primary 확인: DB가 답하지 않을 때
 
-[재해 복구 4절](disaster-recovery.md#4-etcd-클러스터-복구)의 시나리오 3, 4)에서만 연다. `etcd`는 복원해 시작했고 API
+[재해 복구 4절](disaster-recovery.md#4-etcd-클러스터-복구)의 시나리오 3의 4)단계에서만 연다(시나리오 2에서
+넘어온 경우 포함). `etcd`는 복원해 시작했고 API
 서버는 **아직 올리지 않은** 상태다. 4절의 [CNPG 상태]로 `currentPrimary`, `targetPrimary`, `instances`를 읽어 둔다.
 
 | 블록 | 어디서 | 필요한 것 |

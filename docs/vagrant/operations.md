@@ -573,8 +573,9 @@ vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo prese
 승격(투표 멤버)하므로, 승격 뒤에 실패하면 그 멤버는 정족수에 포함된다. Node 객체가 없는 노드에서 `kubeadm reset`을
 먼저 하면 멤버 제거는 건너뛰고 etcd 데이터만 지운다. master-2를 붙이던 중이라면(멤버 2개, 정족수 2) master-1의
 etcd가 정족수를 잃고, 지운 데이터로는 되살릴 수 없어 etcd 복구 절차만 남는다.
-이 순서는 kind 노드 컨테이너와 실제 kubeadm 1.38.0으로 시험했다(2026-12-24): 복구하는 동안 master-1의 API가 끊기지
-않았고, 반대로 reset을 먼저 하면 정족수를 잃었다. Vagrant VM에서는 실행해 보지 않았다.
+이 순서는 kind 노드 컨테이너와 실제 kubeadm 1.38.0으로 시험했다(2026-12-24). 실패한 노드가 learner이거나 그 노드의
+etcd가 살아 있으면 복구하는 동안 master-1의 API가 끊기지 않았다. 반대로 reset을 먼저 하면 정족수를 잃었다.
+Vagrant VM에서는 실행해 보지 않았다.
 
 ```bash
 # 1. master-1: 확인만 한다

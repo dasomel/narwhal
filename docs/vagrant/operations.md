@@ -583,15 +583,20 @@ ectl() {
     --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
     --key=/etc/kubernetes/pki/etcd/server.key "$@"
 }
-kubectl get nodes -o wide          # 실패한 노드가 Ready면 중단한다(반쯤 join한 상태가 아니다)
-ectl endpoint health --cluster     # master-1 줄은 healthy여야 한다
+kubectl get nodes -o wide          # 실패한 노드가 Ready면 중단한다(아래 설명)
+ectl endpoint health --cluster     # 실패한 노드를 뺀 모든 줄이 healthy여야 한다
 ectl member list -w table          # IS LEARNER와 PEER ADDRS를 본다
 ```
+
+실패한 노드나 learner가 unhealthy로 나오고 명령이 오류로 끝나는 것은 예상된 결과다. 실패한 노드가 이미 Ready라면
+join의 뒷단계에서 실패한 것이므로 이 절차를 쓰지 않는다. control-plane 역할과 etcd 멤버(started, learner 아님)를
+확인하고 join 로그에서 실패한 단계를 찾는다.
 
 `kubectl`이나 `ectl`이 응답하지 않으면 **중단하고 reset하지 않는다.** etcd가 정족수를 잃은 상태다(승격된 멤버의
 etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 않는다. 먼저 실패한 노드의 etcd를 다시 돌게 한다
 (데이터는 그대로 있다. 포트 차단 같은 원인을 없애고 `sudo systemctl restart kubelet`, 로그는
 `sudo sh -c 'tail -n 30 /var/log/pods/kube-system_etcd-*/etcd/*.log'`). 응답이 돌아오면 1번부터 다시 한다.
+막 돌아온 직후에는 `member remove`가 `unhealthy cluster`로 거부될 수 있다. 몇 초 뒤 다시 실행한다.
 되살릴 수 없으면 [재해 복구 가이드 4절 etcd 클러스터 복구](./disaster-recovery.md#4-etcd-클러스터-복구)의
 시나리오 2(1개 멤버로 강제 복구) 또는 시나리오 3(snapshot 복구)을 따른다. 그 절의 `master-1`은 여기서는
 `narwhal-master-1`이다.
@@ -606,7 +611,11 @@ ectl member remove <ID>            # PEER ADDRS가 https://192.168.56.11:2380 �
 ectl member list -w table          # 그 줄만 없어졌는지 확인한다. 남아 있으면 reset하지 않는다
 kubectl delete node narwhal-master-2 --ignore-not-found
 exit
+```
 
+**목록에서 그 멤버가 없어진 것을 확인한 뒤에만** 다음 블록을 실행한다(그래서 블록을 나눴다).
+
+```bash
 # 3. 실패한 노드(이름을 다시 확인한다)
 vagrant ssh master-2 -c "sudo kubeadm reset -f"
 ```

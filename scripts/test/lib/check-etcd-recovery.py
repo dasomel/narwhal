@@ -5,6 +5,7 @@ Section 4 is read against the Vagrantfile, 02-init-cluster.sh and the kubeadm im
 `bash -n`. The blocks then run on a fake control plane: a temporary tree, and a PATH that holds only stubs and a few
 coreutils, so a missing runtime tool is really missing. It does not run etcd or a cluster.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -26,7 +27,7 @@ RULES = ("`vagrant halt`한다", "옛 데이터를 가진 다른 노드가 모�
          "**etcd 로그의 단어로 데이터 손상을 판단하지 않는다.**", "**되돌릴 수 없는 지점.**", "하나라도 없으면 다음으로\n가지 않는다",
          "API 서버가 하나라도 돌면 restore하지 않는다", "어떤 클러스터에서도 실행한 적이 없다")
 TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
-         "gzip", "tr", "ls", "cmp", "head", "tail")
+         "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch")
 # Not a real registry reference, and no source line may start with the image key: the airgap image list generator
 # collects such lines from scripts/ (R475).
 IMAGE = "fixture.invalid/etcd:0"
@@ -48,7 +49,16 @@ FILTER = 'labels."io.kubernetes.container.name"==%s,labels."io.kubernetes.pod.na
 # Every stub appends "<tool> <args>" to $T/calls. Files in $T steer them.
 STUBS = {
     "timeout": "exit 1", "timedatectl": "true",
+    "mount": "true", "umount": "true",
     "ctr": '''[ ! -e "$T/ctr-fail" ] || exit 1
+# flap: nothing runs at the first look, etcd runs at every later one (a restart loop)
+if [ -e "$T/flap" ] && [ "$*" = "-n k8s.io tasks ls" ]; then
+  printf 'TASK PID STATUS\\n'; [ ! -e "$T/flapped" ] || echo "c-etcd 1 RUNNING"; : > "$T/flapped"; exit 0
+fi
+case "$*" in
+  *"images ls -q") echo "ghcr.io/cloudnative-pg/postgresql@sha256:0"; exit 0 ;;
+  *" run --rm "*) echo "Database cluster state: in production"; exit 0 ;;
+esac
 [ ! -e "$T/ctr-garbage" ] || { echo oops; exit 0; }
 case "$*" in
   *"tasks ls") printf 'TASK PID STATUS\\n'; cat "$T/tasks" 2>/dev/null ;;
@@ -230,7 +240,8 @@ class Node:
         self.put("tasks", f"c-{name} 1 RUNNING")
 
     def local(self, text):
-        for prefix in ("/etc/kubernetes", "/var/lib", "/var/log", "/root/etcd-recovery", "/home/vagrant"):
+        for prefix in ("/etc/kubernetes", "/var/lib", "/var/log", "/root/etcd-recovery", "/home/vagrant",
+                       "/srv/nfs", "/mnt/pgcheck"):
             text = text.replace(prefix, f"{self.t}{prefix}")
         return text
 
@@ -322,7 +333,10 @@ def case_setup(n):
     n.sh("사고 시작")
     assert (n.r / "current").read_text().strip() == str(run), "a refused run is silently replaced"
     (run / "off-0").mkdir()
-    assert "STOP:" not in n.sh(), "after [중지] a changed flag refuses the run"
+    assert "STOP:" in n.sh(), "after [중지] a changed API server flag is accepted"
+    live.write_text("kube-apiserver\n")
+    (n.manifests / "etcd.yaml").write_text(MANIFEST + "    - --initial-cluster-state=existing\n")
+    assert "STOP:" not in n.sh(), "the etcd.yaml a rejoin installs refuses the run"
     (n.manifests / "etcd.yaml").write_text(MANIFEST.replace(IMAGE, "fixture.invalid/etcd:1"))
     assert "STOP:" in n.sh(), "another image is accepted"
     n.sh("etcd 시작")
@@ -398,6 +412,24 @@ def case_stop(n):
     assert n.untouched()
     n.etcd_runs("kube-apiserver")
     assert "STOPPED " not in n.sh("중지"), "a running API server is reported stopped"
+    (n.t / "tasks").unlink()
+    n.put("ids-etcd", "c-etcd")
+    n.put("flap", "")
+    assert "STOPPED " not in n.sh("중지"), "an etcd in a restart loop is reported stopped"
+
+
+def case_stop_halted_node(n):
+    # a node that was halted: nothing runs yet, and nobody has started an incident on it
+    shutil.rmtree(n.run)
+    (n.r / "current").unlink()
+    out = n.sh("중지", typed=True)
+    assert n.installed() == sorted(MANIFESTS) and "STOPPED " not in out, "STOPPED with every manifest in place"
+    n.run.mkdir()
+    (n.r / "current").write_text(f"{n.run}\n")
+    shutil.copytree(n.t / "etc/kubernetes", n.run / "kubernetes")
+    (n.t / "path/mv").write_text("#!/nonexistent\n")  # the move fails, the runtime query still says nothing runs
+    out = n.sh("중지")
+    assert n.installed() == sorted(MANIFESTS) and "STOPPED " not in out, "STOPPED although the move failed"
 
 
 # Blocks that move, delete or start something: pasted into a new shell without the setup block, each does nothing.
@@ -411,6 +443,55 @@ def case_no_setup(n):
         assert n.untouched() and n.installed() == sorted(MANIFESTS), f"[{tag}] acted without the setup block"
         assert not n.calls("mv /") and not n.calls("mv -"), f"[{tag}] moves files without the setup block"
         assert not n.calls("kubeadm reset") and not n.calls("snapshot restore"), f"[{tag}] acted without the setup block"
+
+
+def case_old_run(n):
+    """An incident that was never closed: same image, changed flags or just old."""
+    (n.run / "off-0").mkdir()
+    assert "STOP:" not in n.sh(), "a running incident is refused"
+    flags = n.manifests / "kube-apiserver.yaml"
+    flags.write_text("kube-apiserver\n--new-flag\n")
+    assert "STOP:" in n.sh(), "a changed flag is accepted after [중지]"
+    flags.write_text("kube-apiserver\n")
+    old = time.time() - 2 * 86400
+    os.utime(n.r / "current", (old, old))
+    assert "STOP:" in n.sh(), "a run of two days ago is accepted"
+
+
+def case_rollback_after_failure(n):
+    restore_ready(n)
+    n.sh("복원")
+    n.sh("교체")
+    n.put("restore-fail", "")
+    time.sleep(1.1)  # the directory names carry the second
+    n.sh("복원")
+    n.sh("되돌리기")
+    assert n.untouched() and n.installed(), "rollback after a later failed restore leaves no manifests"
+
+
+def case_cnpg_disk(n):
+    base = n.t / "srv/nfs/k8s/database"
+    for i, standby in ((1, False), (2, True)):
+        data = base / f"narwhal-db-{i}/pgdata"
+        (data / "global").mkdir(parents=True)
+        (data / "pg_wal").mkdir()
+        (data / "global/pg_control").write_text("c")
+        (data / f"pg_wal/0000000{3 - i}00000000000000A1").write_text("w")
+        if standby:
+            (data / "standby.signal").write_text("")
+    out = n.sh("CNPG 디스크")
+    assert "narwhal-db-1 role=primary wal=0000000200000000000000A1" in out, out
+    assert "narwhal-db-2 role=standby wal=0000000100000000000000A1" in out, out
+    n.sh("CNPG 제어 파일")
+    assert not n.calls(" run --rm"), "pg_controldata without an instance name"
+    assert "in production" in n.sh("CNPG 제어 파일", values={"INST": "narwhal-db-1"})
+    assert "options=rbind:ro" in n.calls(" run --rm")[0] and "ro," in n.calls("mount -t")[0], "data mounted writable"
+    n.put("free", "1")
+    n.sh("CNPG 최후 수단")
+    assert not list(base.parent.parent.glob("cnpg-before-*")), "copy without free space"
+    n.put("free", "100000")
+    n.sh("CNPG 최후 수단")
+    assert list(base.parent.parent.glob("cnpg-before-*/narwhal-db-1/pgdata/global/pg_control"))
 
 
 def case_snapshot(n):
@@ -658,7 +739,7 @@ def case_receive(n):
     assert not (n.t / "remote").exists()
 
 
-CASES = (case_diagnosis, case_cnpg, case_export, case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
+CASES = (case_stop_halted_node, case_old_run, case_rollback_after_failure, case_cnpg_disk, case_diagnosis, case_cnpg, case_export, case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
          case_restore_failed, case_restore, case_remove, case_rejoin_master1, case_reset, case_receive)
 
 
@@ -672,7 +753,8 @@ def run_case(code, case):
 
 
 # The tags each case runs; "설정" defines the functions of every block that runs after it.
-USES = {case_diagnosis: ("진단",), case_cnpg: ("CNPG 상태", "CNPG 실제", "API 시작", "controller 0"),
+USES = {case_stop_halted_node: ("중지",), case_old_run: ("설정",), case_rollback_after_failure: ("되돌리기", "교체", "복원"),
+        case_cnpg_disk: ("CNPG 디스크", "CNPG 제어 파일", "CNPG 최후 수단"), case_diagnosis: ("진단",), case_cnpg: ("CNPG 상태", "CNPG 실제", "API 시작", "controller 0"),
         case_export: ("내보내기",), case_stopped: ("설정",), case_setup: ("설정", "사고 시작", "사고 닫기", "snapshot"), case_stop: ("중지",), case_no_setup: DESTRUCTIVE,
         case_snapshot: ("snapshot",),
         case_cold_copy: ("cold copy",), case_replay: ("cold copy", "replay"), case_restore_refused: ("복원",),
@@ -716,7 +798,7 @@ MUTATIONS = [
     ('  && install -d -m 700 "$OFF" \\\n  && mv', '\ninstall -d -m 700 "$OFF"\nmv'),
     ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "true"),
     ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "rm /etc/kubernetes/manifests/*.yaml"),
-    ("stopped etcd && stopped kube-apiserver && { ok=1", "stopped etcd && { ok=1"),
+    ("stopped kube-apiserver && sleep 10 && stopped etcd && stopped kube-apiserver", "sleep 10 && stopped etcd"),
     ('have_space /var/lib/etcd "$R" 2 \\\n  && ', ""),
     ("ectl --command-timeout=60s snapshot save", "ectl snapshot save"),
     ('etcd_stopped && have_space /var/lib/etcd "$RUN" 4', 'have_space /var/lib/etcd "$RUN" 4'),
@@ -758,12 +840,19 @@ MUTATIONS = [
     ("./operations.md#6-worker-노드-추가", "./operations.md"),
     ("옛 데이터를 가진 다른 노드가 모두", "다른 노드가 모두"),
     (' "$RUN/old-data" \\\n  && install', ' \\\n  && install'),
-    ('rm "$RUN/swapped" ', 'rm -f '),
+    ('rm -f "$RUN/swapped" "$RUN/old-data"', 'rm "$RUN/swapped" "$RUN/old-data"'),
+    ('no_manifests && stopped etcd', 'stopped etcd'),
+    ('&& sleep 10 && stopped etcd && stopped kube-apiserver \\\n    && { ok=1', '&& { ok=1'),
+    ('[ -n "$(find "$R/current" -mmin -1440)" ] || ', "true || "),
+    ('[ "${f##*/}" = etcd.yaml ] && ls -d', 'ls -d'),
+    ('[ ! -f "$d/standby.signal" ] || role=standby', 'true'),
+    ('options=rbind:ro', 'options=rbind:rw'),
+    ('have_space /srv/nfs/k8s/database /srv/nfs 1 && ', ""),
     ('[ -s "$RUN/old-data" ] || ', ""),
     ('[ "$CNPG_OK" = yes ] && ', ""),
     ('[ -z "$stale" ] || ', "true || "),
-    ('cmp -s "$f" "$c" || stale=1', "true"),
-    ("""[ "$(grep 'image:' "$f")" = "$(grep 'image:' "$c")" ] || stale=1""", "true"),
+    ('cmp -s "$f" "$c" || stale=', 'true || stale='),
+    ("""[ "$(grep 'image:' "$f")" = "$(grep 'image:' "$c")" ] || stale=""", "true || stale="),
     ('    && mv "$new/kubernetes.partial" "$new/kubernetes" \\\n', '    ; mv "$new/kubernetes.partial" "$new/kubernetes" \\\n'),
     ('[ -s "$RUN/replicas-argo" ] && [ -s "$RUN/replicas-cnpg" ] \\\n  && ', ""),
     ('have_space "${F:?}" /home/vagrant 1 && ', ""),

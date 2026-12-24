@@ -321,13 +321,14 @@ CNPG primary가 복원된 상태와 다름.
 | 1 | [설정], [사고 시작], [도구] | 모든 CP | `RUN=...`, etcdutl 버전 |
 | 2 | [진단] → 배제 표 → 판별표 | 모든 CP | 시나리오 번호 |
 | 3 | [중지], [VIP] | 모든 CP, 한 대씩 | `STOPPED <노드>`, VIP 출력 없음 |
-| 4 | [cold copy], [replay] | 데이터가 있는 모든 CP | `Snapshot saved`, `REVISION` 표 |
-| 5 | [복원], [교체] | master-1 | 표 2개(revision +1000000000), 출력 없음 |
+| 4 | [cold copy] → [내보내기]·[받기] → [replay] (시나리오 3은 이 줄 대신 외부 snapshot) | 데이터가 있는 모든 CP, 호스트 | 해시 `OK`, `Snapshot saved`, `REVISION` 표 |
+| 5 | 가장 큰 `REVISION`의 `.db`를 master-1로, [복원], [교체] | master-1 | 표 2개(revision +1000000000), 출력 없음 |
 | 6 | [etcd 시작], [etcd 확인] | master-1 | 멤버 1개, healthy |
-| 7 | [CNPG 상태], [CNPG 실제] | master-1, 워커 | primary 하나, 셋이 같은 이름 |
+| 7 | [CNPG 상태], [CNPG 실제] (답이 없으면 [CNPG 디스크]) | master-1, DB 노드 | primary 하나, 셋이 같은 이름 |
 | 8 | [API 시작], [controller 0] | master-1 | Pod 삭제 |
-| 9 | [비교], [Node 정리], [controller 시작], [복귀] | master-1 | 비교 결과가 모두 맞음 |
-| **10** | [reset] → join → [join 확인] | 나머지 CP, 한 대씩 | **되돌릴 수 없는 지점.** 첫 [reset] 뒤에는 [되돌리기]를 쓸 수 없다 |
+| 9 | [비교], [Node 정리], [controller 시작], 워커 kubelet 재시작, [복귀] | master-1, 호스트 | 비교 결과가 모두 맞음 |
+| **10** | [snapshot]·[받기] → [reset] → join → [join 확인] | 나머지 CP, 한 대씩 | **되돌릴 수 없는 지점.** 첫 [reset] 뒤에는 [되돌리기]를 쓸 수 없다 |
+| 11 | [검증], [snapshot]·[받기], [사고 닫기] | 사고를 시작한 모든 CP | `current` 없음 |
 
 ### 공통 준비 (control plane 노드에서)
 
@@ -340,19 +341,21 @@ CNPG primary가 복원된 상태와 다름.
 R=/root/etcd-recovery
 install -d -m 700 "$R" "$R/bin" "$R/mnt" "$R/snapshots"
 RUN=$(cat "$R/current" 2>/dev/null)
-# 지난 사고의 current가 남아 있으면 옛 manifest를 설치하게 된다: image가 다르거나, 아직 [중지] 전인데 내용이 다르면 쓰지 않는다
+# 지난 사고의 current가 남아 있으면 옛 manifest와 기록을 쓰게 된다. 하루가 지났거나, 지금 manifest가 사본과 다르면 쓰지
+# 않는다(etcd.yaml은 [중지] 뒤에는 복구가 인자를 바꾸므로 image만 본다)
 if [ -n "$RUN" ]; then
   stale=
+  [ -n "$(find "$R/current" -mmin -1440)" ] || stale="하루 넘게 지났다(이어서 하는 사고면 touch $R/current)"
   for f in /etc/kubernetes/manifests/*.yaml; do
     [ -e "$f" ] || continue
     c=$RUN/kubernetes/manifests/${f##*/}
-    if ls -d "$RUN"/off-* >/dev/null 2>&1; then
-      [ "$(grep 'image:' "$f")" = "$(grep 'image:' "$c")" ] || stale=1
+    if [ "${f##*/}" = etcd.yaml ] && ls -d "$RUN"/off-* >/dev/null 2>&1; then
+      [ "$(grep 'image:' "$f")" = "$(grep 'image:' "$c")" ] || stale="$f 의 image가 다르다"
     else
-      cmp -s "$f" "$c" || stale=1
+      cmp -s "$f" "$c" || stale="$f 가 사본과 다르다"
     fi
   done
-  [ -z "$stale" ] || { echo "STOP: 현재 manifest가 $RUN 의 사본과 다르다. 지난 사고의 것이면 mv $R/current $R/done-old 후 다시"; RUN=; }
+  [ -z "$stale" ] || { echo "STOP: $RUN: $stale. 지난 사고면 mv $R/current $R/done-$(date -u +%Y%m%dT%H%M%SZ)"; RUN=; }
 fi
 M=/etc/kubernetes/manifests/etcd.yaml
 [ -z "$RUN" ] || M=$RUN/kubernetes/manifests/etcd.yaml
@@ -374,6 +377,7 @@ stopped() {
   done
 }
 etcd_stopped() { stopped etcd; }
+no_manifests() { local f; for f in /etc/kubernetes/manifests/*.yaml; do [ ! -e "$f" ] || return 1; done; }
 # $2의 파일시스템에 $1 크기의 $3배 + 512MB가 비어 있을 때만 참
 have_space() {
   local need free
@@ -442,7 +446,7 @@ ectl endpoint health
 |---|---|
 | `ectl endpoint health`는 2대 이상에서 성공하는데 `kubectl`만 실패 | API 서버, VIP, kubeconfig (2절·3절) |
 | 인증서 만료 (`ectl`도 인증서를 쓰므로 죽은 etcd처럼 보인다) | [7절](#7-인증서-만료-대응) |
-| 디스크 가득 참, `ectl alarm list`의 `NOSPACE`, API 서버 로그의 `database space exceeded` (etcd 로그에는 남지 않는다) | 공간 확보, compaction·defrag ([etcd 운영 기준](../common/etcd-operations.md) D4) |
+| 디스크 가득 참, `ectl alarm list`의 `NOSPACE`, API 서버 로그의 `database space exceeded` (etcd 로그에는 `exceeded backend quota`가 남거나, 요청이 바로 거부되면 아무것도 남지 않는다) | 공간 확보, compaction·defrag ([etcd 운영 기준](../common/etcd-operations.md) D4) |
 | 시계 어긋남 | 시간 동기화 |
 | 각 노드의 etcd는 도는데 서로의 `2380`이 `closed` | 네트워크 분리 |
 | VM·kubelet·containerd가 꺼져 있음 | 먼저 켠다 |
@@ -504,7 +508,7 @@ D=$HOME/narwhal-backups/etcd
 **중지** (시나리오 1·2·3, 되돌리기). **옛 데이터를 가진 control plane은 한 번에 하나만 다룬다.** 접속할 수 없는데
 켜져 있을 수 있는 노드는 `vagrant halt`한다. 나중에 켤 때는 옛 데이터를 가진 다른 노드가 모두 [중지]된 상태에서
 **한 대만** 켜고(복원해서 돌고 있는 master-1은 그대로 둔다),
-바로 [설정]·[중지]를 하고, `STOPPED`를 본 뒤 다음 대를 켠다. 옛 멤버 2대가 함께 돌면 옛 클러스터가 다시 쿼럼을 만들어
+바로 [설정]·[사고 시작]·[중지]를 하고, `STOPPED`를 본 뒤 다음 대를 켠다. 옛 멤버 2대가 함께 돌면 옛 클러스터가 다시 쿼럼을 만들어
 같은 VIP 뒤에서 쓰기를 받는다.
 
 ```bash
@@ -514,10 +518,11 @@ OFF=${RUN:?}/off-$(now) \
   && mv /etc/kubernetes/manifests/*.yaml "$OFF/"
 ok=
 for i in $(seq 60); do
-  stopped etcd && stopped kube-apiserver && { ok=1; break; }
+  no_manifests && stopped etcd && stopped kube-apiserver && sleep 10 && stopped etcd && stopped kube-apiserver \
+    && { ok=1; break; }
   sleep 2
 done
-[ -n "$ok" ] && echo "STOPPED $(hostname)" || echo "STOP: $(hostname)에서 아직 돈다(또는 ctr 조회 실패). 다음 단계 금지. kubelet이 멈춰 있으면 manifest를 옮겨도 계속 돈다: systemctl status kubelet"
+[ -n "$ok" ] && echo "STOPPED $(hostname)" || echo "STOP: $(hostname)에서 아직 돌거나 manifest가 남아 있다([사고 시작]을 했는가), 또는 ctr 조회 실패. 다음 단계 금지. kubelet이 멈춰 있으면 manifest를 옮겨도 계속 돈다: systemctl status kubelet"
 ```
 
 모든 control plane에서 `STOPPED <노드 이름>` 줄을 확인한다(halt한 노드는 그렇게 적어 둔다). 하나라도 없으면 다음으로
@@ -749,16 +754,54 @@ for f in '"instances":[0-9]*' '"currentPrimary":"[^"]*"' '"targetPrimary":"[^"]*
 ```
 
 ```bash
-# [CNPG 실제] 워커마다 root로. API 없이 DB Pod에 직접 묻는다
+# [CNPG 실제] DB Pod가 있는 노드마다 root로(single이면 master-1). API 없이 직접 묻는다
 for id in $(ctr -n k8s.io containers ls -q 'labels."io.kubernetes.pod.namespace"==database,labels."io.kubernetes.container.name"==postgres'); do
   pod=$(ctr -n k8s.io containers info "$id" | sed -n 's/.*"io.kubernetes.pod.name": *"\([^"]*\)".*/\1/p' | head -n 1)
   echo "$(hostname) $pod in_recovery=$(ctr -n k8s.io tasks exec --exec-id "pg$$-$RANDOM" "$id" psql -Atc 'select pg_is_in_recovery()')"
 done
 ```
 
-모든 워커의 출력에서 `instances` 수만큼 `t` 또는 `f`가 답하고, `in_recovery=f`가 정확히 하나이며, 그 Pod가
-`currentPrimary`와 `targetPrimary` 둘 다와 같아야 한다. 아니면 **API 서버를 시작하지 않고 여기서 멈춘다**(데이터는
-그대로 있다. 이 절이 다루지 않는다).
+`instances` 수만큼 `t` 또는 `f`가 답하고, `in_recovery=f`가 정확히 하나이며, 그 Pod가 `currentPrimary`와
+`targetPrimary` 둘 다와 같으면 `CNPG_OK=yes`다.
+
+**어느 노드에서도 DB가 돌지 않으면**(전체 재부팅 뒤에는 API 없이 시작하지 않는다) 디스크와 비교한다. 데이터는
+master-1의 NFS `/srv/nfs/k8s/database/<인스턴스>/pgdata`에 있다.
+
+```bash
+# [CNPG 디스크] master-1에서. standby.signal이 없는 쪽이 primary였다. TLI는 가장 새 WAL 파일의 timeline
+for d in /srv/nfs/k8s/database/narwhal-db-*/pgdata; do
+  [ -f "$d/global/pg_control" ] || continue
+  role=primary
+  [ ! -f "$d/standby.signal" ] || role=standby
+  inst=${d%/pgdata}
+  echo "${inst##*/} role=$role wal=$(ls "$d/pg_wal" | grep -E '^[0-9A-F]{24}$' | sort | tail -n 1)"
+done
+```
+
+```bash
+# [CNPG 제어 파일] DB image가 있는 워커에서(single이면 master-1). INST= 뒤에 인스턴스 이름. 인스턴스마다 실행
+INST=
+PGIMG=$(ctr -n k8s.io images ls -q | grep '/cloudnative-pg/postgresql[@:]' | head -n 1)
+mkdir -p /mnt/pgcheck && mount -t nfs -o ro,nolock,vers=3 192.168.56.10:/srv/nfs/k8s/database /mnt/pgcheck \
+  && ctr -n k8s.io run --rm --mount "type=bind,src=/mnt/pgcheck/${INST:?}/pgdata,dst=/pgdata,options=rbind:ro" \
+       "${PGIMG:?}" "pgcheck-$$" pg_controldata /pgdata | grep -E 'cluster state|TimeLineID|checkpoint location'
+umount /mnt/pgcheck
+```
+
+`role=primary`가 정확히 하나이고 `currentPrimary`·`targetPrimary`와 같으며, 그 인스턴스의 `cluster state`에 `recovery`가
+없고 `TimeLineID`가 다른 인스턴스보다 작지 않으면 `CNPG_OK=yes`다.
+
+**최후 수단 (둘 다 맞출 수 없을 때).** 데이터베이스 하나 때문에 클러스터를 계속 내려 둘 수 없으면, DB 디렉터리를 먼저
+복사하고 진행한다. **위험:** instance manager가 복원한 status를 따라 뒤처진 인스턴스를 승격할 수 있고, snapshot 뒤의
+쓰기는 `pg_rewind`로 버려질 수 있다. 그 데이터는 복사본에만 남으며 되살리는 것은 수작업이다([5절](#5-데이터베이스-cnpg-복구)).
+먼저 워커를 모두 `vagrant halt`하고(single이면 [CNPG 실제]에 답하는 DB가 없을 때만), [controller 0] 뒤에 켠다.
+
+```bash
+# [CNPG 최후 수단] master-1에서. DB가 어디서도 돌지 않을 때만
+COPY=/srv/nfs/cnpg-before-$(now)
+have_space /srv/nfs/k8s/database /srv/nfs 1 && [ ! -e "$COPY" ] && cp -a /srv/nfs/k8s/database "$COPY" \
+  && echo "복사 완료: $COPY. 이제 [API 시작]에서 CNPG_OK=yes"
+```
 
 **5) API 서버를 시작하고, Argo CD application controller와 CNPG operator를 바로 내린다.** controller manager는 아직
 없으므로 지운 Pod가 다시 생기지 않는다. 두 Pod는 워커에서 계속 떠 있었으므로 API가 돌아온 직후 잠깐은 동작할 수
@@ -831,7 +874,8 @@ k get pods -n kube-system -l component=etcd    # etcd-narwhal-master-1만 남을
 #### 되돌리기
 
 다른 control plane을 reset하기 **전에만** 한다. revision이 1000000000 내려가므로 새 값을 본 모든 kubelet과
-controller를 다시 시작해야 한다. 먼저 master-1에서 [중지].
+controller를 다시 시작해야 한다. [API 시작] 뒤에 쓴 것은 모두
+없어진다. 먼저 master-1에서 [중지].
 
 ```bash
 # [되돌리기] master-1에서
@@ -839,7 +883,7 @@ OLD=$(cat "${RUN:?}/old-data")
 etcd_stopped && [ -d "${OLD:?}/member/wal" ] \
   && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \
   && mv "$OLD" /var/lib/etcd \
-  && rm "$RUN/swapped" "$RUN/old-data" \
+  && rm -f "$RUN/swapped" "$RUN/old-data" \
   && install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/ \
   && systemctl restart kubelet
 ```

@@ -26,6 +26,12 @@ set -euo pipefail
 # field that is always empty is worse than a field that does not exist — see
 # docs/common/test-strategy.md for what's still missing before those can be added.
 #
+# Timeouts in scripts/test/lib (#1141): a limit on a stubbed script run is only a guard against a hang, so use
+# HANG_TIMEOUT from lib/hang_timeout.py (scaled by NARWHAL_TEST_TIMEOUT_SCALE), never a small number of its own and
+# never a retry. The wait limit given to the script under test (--timeout, *_TIMEOUT) is SUCCESS_WAIT where the run must
+# succeed; keep a small one only where expiry is the subject, or in a mutation run (a mutant must fail anyway). Bound a
+# mutation that can loop for ever with a stub, not with the limit.
+#
 # Usage:
 #   scripts/test/regression-check-kakao.sh --static
 #   scripts/test/regression-check-kakao.sh --runtime

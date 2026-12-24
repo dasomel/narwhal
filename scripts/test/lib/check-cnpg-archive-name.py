@@ -33,6 +33,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 DB = "gitops/resources/narwhal-db.yaml"
 STEP = "scripts/cluster/07-cnpg.sh"
@@ -167,7 +169,7 @@ def gate_problems(doc: str, only: str = "") -> list[str]:
                           '\nprintf %s "$ROWS" > "$APPROVED/restored.txt"')
             setup += '\n[ -z "$VERIFIED" ] || touch "$APPROVED/VERIFIED"'
             out = subprocess.run(["bash", "-c", f"{first}\n{setup}\n{run}"], env=env, capture_output=True,
-                                 text=True, timeout=30, check=False).stdout
+                                 text=True, timeout=HANG_TIMEOUT, check=False).stdout
             calls = (home / "log").read_text() if (home / "log").exists() else ""
             if run is stop or run is finish:
                 if approved.exists():

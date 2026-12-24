@@ -12,6 +12,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 DOC = "docs/vagrant/disaster-recovery.md"
 # The stub keeps one OpenBao in files: state, goodkey/goodtok (what it accepts) and the Secrets <name>.key/.tok.
@@ -136,7 +138,7 @@ def run_case(code: dict[str, str], case: dict) -> str:
                **case.get("env", {})}
         script = f'{code["common"]}\n{case.get("pre", "")}\n{code[case["block"]]}\necho "GATE=$BAO_GATE CORRUPT=$BAO_CORRUPT DISCARD=$BAO_DISCARD."'
         out = subprocess.run(["bash", "-c", script], cwd=tmp, env=env, capture_output=True, text=True,
-                             timeout=60).stdout
+                             timeout=HANG_TIMEOUT).stdout
 
         def read(path: Path) -> str:
             return path.read_text().strip() if path.exists() else "-"

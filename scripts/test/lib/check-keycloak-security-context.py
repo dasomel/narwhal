@@ -12,6 +12,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 BOOTSTRAP_SH = ROOT / "scripts/cluster/11-keycloak.sh"
 GITOPS_CR = ROOT / "gitops/charts/narwhal-platform/templates/keycloak-cr.yaml"
@@ -204,7 +206,7 @@ def check(sh_text: str, cr_text: str, run_stub: bool = True) -> list[str]:
             env = dict(os.environ, PATH=f"{td_path}:{os.environ['PATH']}", R359_STATE=str(sf))
             proc = subprocess.run(
                 ["bash", "-c", "set -euo pipefail\n" + block + "\n" + block],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if proc.returncode != 0:
                 errs.append(f"11-keycloak.sh operator patch stub run failed: {proc.stderr}")
@@ -220,7 +222,7 @@ def check(sh_text: str, cr_text: str, run_stub: bool = True) -> list[str]:
             sf.write_text(json.dumps(dep_existing_vol))
             proc2 = subprocess.run(
                 ["bash", "-c", "set -euo pipefail\n" + block],
-                env=env, capture_output=True, text=True, timeout=10,
+                env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if proc2.returncode != 0:
                 errs.append(f"11-keycloak.sh operator patch failed with pre-existing volumes: {proc2.stderr}")

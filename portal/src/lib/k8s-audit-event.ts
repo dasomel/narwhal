@@ -43,6 +43,8 @@
 //   (kind "EventList", events in `items`); the ingest slice must unwrap `items`
 //   and parse each Event, since `parseK8sAuditEvent` rejects the list itself.
 
+import { maskRequestURI } from "./k8s-audit-mask"
+
 export const AUDIT_API_VERSION = "audit.k8s.io/v1"
 export const AUDIT_KIND = "Event"
 
@@ -117,6 +119,8 @@ export interface K8sAuditRecord {
   truncatedFields?: string[]
   /** Fields with no usable value: blank, absent or out of range (D-1150-CUT). Absent when none. */
   omittedFields?: string[]
+  /** D-1156-MASK: fields in which secret-looking values were replaced, so they are not the original. Absent when none. */
+  maskedFields?: string[]
 }
 
 export interface K8sAuditUser {
@@ -282,7 +286,9 @@ function build(input: unknown): K8sAuditRecord {
   const requestURI = optString(input, "requestURI", "requestURI")
   if (requestURI !== undefined) {
     const kept = cut(requestURI, "requestURI", K8S_AUDIT_LIMITS.maxRequestUri, truncated)
-    record.requestURI = kept === requestURI ? kept : trimPartialEscape(kept)
+    const masked = maskRequestURI(kept === requestURI ? kept : trimPartialEscape(kept))
+    record.requestURI = masked.uri
+    if (masked.masked) record.maskedFields = ["requestURI"]
   }
   const impersonated = get(input, "impersonatedUser")
   if (impersonated !== undefined && impersonated !== null) record.impersonatedUser = userInfo(impersonated, "impersonatedUser", marks)

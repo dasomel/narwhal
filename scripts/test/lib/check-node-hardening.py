@@ -21,6 +21,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
+
 ROOT = Path(__file__).resolve().parents[3]
 
 HOOK_SCRIPTS = (
@@ -335,7 +337,7 @@ def behavioural_test(root: Path):
             env_a = {
                 **base_env,
                 "CNI_CONF_DIR": str(cni_a),
-                "CNI_WAIT_TIMEOUT": "5",
+                "CNI_WAIT_TIMEOUT": SUCCESS_WAIT,
                 "CNI_WAIT_INTERVAL": "1",
                 "STUB_LOG": str(log_a),
             }
@@ -356,7 +358,7 @@ def behavioural_test(root: Path):
                 proc.kill()
                 raise AssertionError(f"{rel_path} ran stub before CNI file appeared")
             (cni_a / "05-cilium.conflist").write_text("{}\n")
-            out_a, err_a = proc.communicate(timeout=10)
+            out_a, err_a = proc.communicate(timeout=HANG_TIMEOUT)
             if proc.returncode != 0:
                 raise AssertionError(f"{rel_path} wait-then-harden failed: {out_a} {err_a}")
             if "WARN: no CNI config file appeared" in out_a:
@@ -382,7 +384,7 @@ def behavioural_test(root: Path):
                 },
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=HANG_TIMEOUT,
             )
             if res_b.returncode != 0:
                 raise AssertionError(
@@ -417,7 +419,7 @@ def behavioural_test(root: Path):
                 },
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=HANG_TIMEOUT,
             )
             if res_c.returncode != 0:
                 raise AssertionError(f"{rel_path} BASH_SOURCE fallback failed: {res_c.stdout} {res_c.stderr}")

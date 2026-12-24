@@ -3957,6 +3957,10 @@ PYEOF'
   # R510 (#1148): section 12 of the DR runbook moves OpenBao data only when it cannot be opened.
   check R510 "OpenBao re-initialization in disaster-recovery.md section 12 (#1148), its blocks run against a stub kubectl: the gate refuses an OpenBao that is open, that the stored key opens or partly opens, an unseal or lookup error, unreadable status while data exists (also when only the second read fails), a previous work directory and a node without the NFS directory; the move, init, save, restore, finish, undo and cleanup blocks act only in their phase, keys are never overwritten, the Secret is written and verified only with a token of this OpenBao, undo after step 5 needs a confirmation, steps 6, 7 and undo resume what a lost shell left stopped and clean-up requires it, an empty init.json is no init, restore is decided by which key opens it, and the corrupt-data override applies only to an unreadable status; 41 mutations caught" \
     python3 scripts/test/lib/check-openbao-reinit.py --mutation-verify
+
+  # R511 (D-INIT-TAINT-RERUN, #1167): a rerun of master-1 provisioning removed the taint from every control plane.
+  check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; 03-cni-install.sh retires the file before it publishes the join files; 7 mutations caught" \
+    python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 }
 
 #=========================================

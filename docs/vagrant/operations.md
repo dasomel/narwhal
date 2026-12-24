@@ -1294,7 +1294,14 @@ The existing NFS disk guard still applies; never set
 `NARWHAL_NFS_DISK_GB=0` to bypass topology checks (see section 15).
 kube-vip retains its post-init static Pod and leader election; one member can
 hold the lease, but there is no failover peer. Phase 1 removes the control-plane
-taint as before; Phase 2 keeps it removed only in single. The reboot healer also
+taint as before; Phase 2 keeps it removed only in single. In HA, re-running
+`02-init-cluster.sh` (for example `vagrant provision master-1`) removes the taint
+only while the first bootstrap is unfinished
+(`/var/lib/narwhal/kubelet-serving-tls/bootstrap-pending` exists); afterwards it
+leaves node taints unchanged (D-INIT-TAINT-RERUN). A cluster whose taints an
+earlier rerun removed gets them back with
+`kubectl taint nodes -l node-role.kubernetes.io/control-plane node-role.kubernetes.io/control-plane:NoSchedule`.
+The reboot healer also
 waits for one Ready node instead of the HA threshold of five.
 In single, provisioning and reboot healing remove
 `node.kubernetes.io/exclude-from-external-load-balancers` so MetalLB can announce

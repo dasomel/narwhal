@@ -406,9 +406,18 @@ sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config
 
 # Remove control-plane NoSchedule taint so platform apps can run on master
 # During initial provisioning, no workers exist yet. All pods must schedule on master.
-# Phase 2 restores it for HA; single keeps this node schedulable on every provision.
-echo "Removing control-plane NoSchedule taint for dev environment..."
-kubectl taint nodes --all node-role.kubernetes.io/control-plane- 2>/dev/null || true
+# D-INIT-TAINT-RERUN (#1167): in HA, remove it only while bootstrap-pending exists. This script writes that
+# file before `kubeadm init`, and 03-cni-install renames it once the CNI is up, before it publishes the join
+# files: while it exists this is a fresh or resumed Phase 1. Afterwards the taint belongs to Phase 2 or the
+# operator, and a rerun (up.sh re-provisions a NotReady master-1) leaves it as it is. single keeps this node
+# schedulable on every provision. Cost: a hand-added taint is removed while the bootstrap is unfinished.
+# Escape hatch: kubectl taint nodes --all node-role.kubernetes.io/control-plane-
+if [ "${NARWHAL_TOPOLOGY:-ha}" = "single" ] || [[ -f /var/lib/narwhal/kubelet-serving-tls/bootstrap-pending ]]; then
+  echo "Removing control-plane NoSchedule taint for dev environment..."
+  kubectl taint nodes --all node-role.kubernetes.io/control-plane- 2>/dev/null || true
+else
+  echo "Control-plane bootstrap already finished — leaving node taints unchanged"
+fi
 
 # D-SINGLE-LB-ANNOUNCE: the sole control plane must announce MetalLB IPs to the host.
 # Cost: control-plane LB traffic in single; escape hatch: use HA with worker announcers.

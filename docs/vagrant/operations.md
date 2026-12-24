@@ -566,8 +566,13 @@ vagrant ssh master-2 -c "sudo test -f /etc/kubernetes/kubelet.conf && echo prese
 ```
 
 - `missing`: 아래 "join 파일 다시 만들기" 블록만 실행하면 된다.
-- `present`: join 스크립트를 다시 실행하면 안 된다. "already joined"로 rc 0을 내고 노드의 join 파일을 지우지만,
-  그 노드가 control plane이 됐다는 뜻이 아니다. 아래 1-4를 순서대로 한다.
+- `present`: `vagrant provision master-2`를 한 번 실행해 본다. `kubeadm join`은 성공했고 뒤 단계(API server
+  설정, kube-vip 등)만 실패한 노드는 그 단계를 이어서 끝낸다. `this node joined only half way`로 멈추면 join이
+  끝나지 않은 것이다. 스크립트는 아무것도 바꾸지 않고 join 파일도 남긴다. 이때 아래 1-4를 순서대로 한다.
+
+스크립트의 판단 기준(D-HALF-JOIN)은 노드의 파일 두 개다. 완료 증거는 Vagrant에서
+`/etc/kubernetes/manifests/kube-vip.yaml`, Kakao에서 `/home/vagrant/.kube/config`이고(빈 파일은 없는 것으로 본다),
+`/etc/kubernetes/pki/narwhal-kubeadm-join-done`은 `kubeadm join`이 성공한 직후에 쓴다(`kubeadm reset`이 지운다).
 
 **순서를 지킨다: etcd를 확인하고, 멤버를 제거한 다음에 reset한다.** join은 etcd 멤버를 learner로 추가한 뒤
 승격(투표 멤버)하므로, 승격 뒤에 실패하면 그 멤버는 정족수에 포함된다. Node 객체가 없는 노드에서 `kubeadm reset`을
@@ -590,7 +595,9 @@ ectl member list -w table          # IS LEARNER와 PEER ADDRS를 본다
 
 실패한 노드나 learner가 unhealthy로 나오고 명령이 오류로 끝나는 것은 예상된 결과다. 실패한 노드가 이미 Ready라면
 join의 뒷단계에서 실패한 것이므로 이 절차를 쓰지 않는다. control-plane 역할과 etcd 멤버(started, learner 아님)를
-확인하고 join 로그에서 실패한 단계를 찾는다.
+확인하고 join 로그에서 실패한 단계를 찾는다. 둘 다 확인됐는데도 스크립트가 `joined only half way`로 멈추면(이
+기록이 생기기 전의 스크립트로 join한 노드), 노드에서
+`sudo touch /etc/kubernetes/pki/narwhal-kubeadm-join-done`을 실행하고 다시 provision해 뒤 단계를 끝낸다.
 
 `kubectl`이나 `ectl`이 응답하지 않으면 **중단하고 reset하지 않는다.** etcd가 정족수를 잃은 상태다(승격된 멤버의
 etcd가 멈춘 경우). 정족수가 없으면 `member remove`도 처리되지 않는다. 먼저 실패한 노드의 etcd를 다시 돌게 한다
@@ -650,6 +657,13 @@ exit
 vagrant provision master-2
 ```
 
+**Kakao의 경우.** 판단과 순서는 같고 이름과 명령만 다르다. 노드 이름은 `host-<private IP의 점을 -로 바꾼 것>`,
+etcd Pod는 `etcd-host-<master-1 IP>`, 멤버의 peer 주소는 `https://<실패한 노드의 private IP>:2380`이다. 노드와
+master-1에는 bastion을 거쳐 SSH로 접속하고(`vagrant ssh`, `vagrant provision`은 쓰지 않는다), join 파일 블록의
+`advertiseAddress`는 master-1의 private IP로 바꾼다. 마지막에는 운영 호스트에서
+`./scripts/cloud/provision-kakao.sh join`을 실행한다. 파일을 다시 나눠 주고, 성공 기록이 없는 노드만 join한다.
+이 변경 전에 성공으로 기록된 노드는 건너뛰므로 `FORCE=1`로만 다시 검사된다. Kakao 절차는 실행해 보지 않았다.
+
 ### 노드 확인
 
 ```bash
@@ -675,39 +689,6 @@ vagrant ssh master-1 -c "kubectl get pods -A -o wide | grep worker-3"
 - Master CPU: 2 cores, Memory: 4GB (control-plane only, NoSchedule taint)
 - Worker CPU: 2 cores (Vagrantfile에서 조정 가능)
 - Worker Memory: 8GB (Vagrantfile `WORKER_MEMORY`에서 조정 가능, 2026-11-08 전에는 6GB. 기존 클러스터 적용은 아래 "Worker 메모리 8GB 적용")
-
-### 절반만 join된 control plane 복구
-
-`02-join-control-plane.sh`가 `this node joined only half way`로 멈추면 `kubelet.conf`는 있지만 join 뒤의 단계가
-끝나지 않은 것이다(D-HALF-JOIN). 스크립트는 `kubeadm reset`도 etcd 멤버 제거도 하지 않고 아무것도 바꾸지 않는다.
-완료의 증거는 Vagrant에서 `/etc/kubernetes/manifests/kube-vip.yaml`, Kakao에서 `/home/vagrant/.kube/config`다.
-아래는 `narwhal-master-3`(192.168.56.12)의 예이며, 나머지 control plane 두 대가 건강할 때만 진행한다.
-
-```bash
-# 1. 상태 확인 (master-1). 이 노드가 control-plane Node이고 멤버가 started, learner 아님이면 join 자체는 끝났고
-#    뒤 단계만 빠진 것이다. 복구 절차는 같다.
-vagrant ssh master-1
-kubectl get node narwhal-master-3 --show-labels
-ETCD=(kubectl -n kube-system exec etcd-narwhal-master-1 -- etcdctl --endpoints=https://127.0.0.1:2379
-  --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key)
-"${ETCD[@]}" member list -w table
-exit
-
-# 2. 절반만 join된 노드를 초기화
-vagrant ssh master-3 -c "sudo kubeadm reset -f"
-
-# 3. master-1에서 peer URL이 https://192.168.56.12:2380인 멤버만 제거하고 Node 객체를 지운다 (reset은 learner를 남긴다)
-vagrant ssh master-1
-"${ETCD[@]}" member remove <ID>        # ETCD 배열은 1단계처럼 다시 정의한다
-kubectl delete node narwhal-master-3 --ignore-not-found
-exit
-```
-
-4. join 파일을 master-1에서 다시 만들고(토큰 24시간, certificate key 2시간) `vagrant provision master-3`을 실행한다.
-
-정상인 Kakao 노드에서 `/home/vagrant/.kube/config`를 손으로 지운 것이라면 초기화하지 말고 되돌린다:
-`sudo install -o vagrant -g vagrant -m 600 /etc/kubernetes/admin.conf /home/vagrant/.kube/config`.
-이 변경 전에 성공으로 기록된 Kakao 노드는 `provision-kakao.sh`가 건너뛰므로 `FORCE=1`로만 다시 검사된다.
 
 ---
 

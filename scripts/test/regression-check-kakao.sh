@@ -3969,7 +3969,7 @@ PYEOF'
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 
   # R513 (D-HALF-JOIN, #1172): a failed control plane join was reported as "already joined" on every rerun.
-  check R513 "02-join-control-plane.sh does not take kubelet.conf as a finished join (#1172): run whole against stubs for Vagrant and Kakao, a rerun of a finished node returns 0 also with the API away, a half-joined node (at kubeadm, at a later step, after a reset, by an older version) gets an error with the next step and keeps its join file; 8 mutations caught" \
+  check R513 "02-join-control-plane.sh does not take kubelet.conf as a finished join (#1172): run whole against stubs with PROVIDER unset, vagrant and kakao, a finished node is skipped also with the API away, a finished kubeadm join with a failed later step is resumed without master-1, a half-joined node (at kubeadm, after a reset, by an older version) gets an error with the next step and no file changes; 17 mutations caught" \
     python3 scripts/test/lib/check-half-join.py --mutation-verify
 }
 

@@ -46,21 +46,31 @@ harden_joined_node() {
 }
 
 # D-HALF-JOIN (#1172): kubelet.conf does not prove a control plane join. It can exist after `kubeadm join` failed
-# (measured at etcd-join: an unstarted etcd learner, no Node object). Proof is what this script writes only after
-# the join and its API server steps succeeded: the kube-vip manifest (Vagrant) or the vagrant kubeconfig (Kakao,
-# no kube-vip). Both are local, so a rerun needs no API server, and nodes joined by older versions have them; the
-# join below removes both first, so a copy from before a `kubeadm reset` proves nothing.
-# Cost: a failure of one of those later steps also ends here. Escape hatch: docs/vagrant/operations.md section 6.
+# (measured at etcd-join: an unstarted etcd learner, no Node object). Two local records decide, so that a rerun
+# needs no API server:
+#   JOIN_PROOF   the last file of the later steps: kube-vip manifest (Vagrant), vagrant kubeconfig (Kakao).
+#                Nodes joined by older versions have it. Empty counts as missing.
+#   JOINED_MARK  written directly after `kubeadm join` succeeds. Mark without proof: a later step failed, so
+#                this run repeats those steps. It lives in pki/, which `kubeadm reset` empties.
+# Both are removed directly before a new `kubeadm join`. Neither one: stop, change nothing.
+# Cost: an older version's node whose later step failed has no mark and is refused.
+# Escape hatch: docs/vagrant/operations.md section 6.
 if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   JOIN_PROOF=/home/vagrant/.kube/config
 else
   JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml
 fi
-if [[ -f /etc/kubernetes/kubelet.conf && ! -f "${JOIN_PROOF}" ]]; then
-  echo "ERROR: this node joined only half way: kubelet.conf is present, ${JOIN_PROOF} is not." >&2
-  echo "       Nothing was changed. Next step: docs/vagrant/operations.md section 6, half-joined control plane" >&2
-  echo "       (check the etcd member list first; then kubeadm reset here, remove the member on master-1, join again)." >&2
-  exit 1
+JOINED_MARK=/etc/kubernetes/pki/narwhal-kubeadm-join-done
+resume_join=false
+if [[ -f /etc/kubernetes/kubelet.conf && ! -s "${JOIN_PROOF}" ]]; then
+  if [[ ! -f "${JOINED_MARK}" ]]; then
+    echo "ERROR: this node joined only half way: kubelet.conf is present, ${JOIN_PROOF} is not," >&2
+    echo "       and no finished \`kubeadm join\` is recorded. Nothing was changed." >&2
+    echo "       Next step: docs/vagrant/operations.md section 6 (check etcd first; reset this node last)." >&2
+    exit 1
+  fi
+  echo "kubeadm join succeeded earlier, a later step did not finish — repeating the later steps"
+  resume_join=true
 fi
 
 # D-HARBOR-NODE-CA (KISA-IMG-01): synchronize Harbor containerd CA trust for late-joining
@@ -94,7 +104,7 @@ source "${KUBEADM_JOIN_LIB}"
 # ("etcd data-dir not empty", ports in use, pki files already exist) on a
 # node that already joined, which up.sh's node-readiness loop can trigger
 # via a spurious `vagrant provision` while CNI is still converging.
-if [[ -f /etc/kubernetes/kubelet.conf ]]; then
+if [[ -f /etc/kubernetes/kubelet.conf ]] && [[ "${resume_join:-false}" != true ]]; then
   echo "Node already joined (kubelet.conf present) — skipping kubeadm join"
   # D-1142-JOIN-FILE: a copy an earlier run left behind.
   sudo rm -f /tmp/join-control-plane.sh
@@ -108,9 +118,7 @@ fi
 MAX_RETRIES=60
 RETRY_INTERVAL=10
 
-# D-HALF-JOIN: a new join starts here, so no earlier proof of one may stay.
-sudo rm -f /etc/kubernetes/manifests/kube-vip.yaml /home/vagrant/.kube/config
-
+if [[ "${resume_join}" != true ]]; then # D-HALF-JOIN: only a new join needs anything from master-1
 #=========================================
 # Fetch join command from master-1
 #=========================================
@@ -273,6 +281,7 @@ rules:
     verbs: ["get", "list", "watch"]
   - level: Metadata
 AUDEOF
+fi # end of what only a new join needs
 
 #=========================================
 # Join control plane
@@ -336,7 +345,13 @@ if [[ ! "${LOCAL_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
   echo "ERROR: refusing non-IPv4 LOCAL_IP for kubeadm join: ${LOCAL_IP}" >&2
   exit 1
 fi
-kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
+if [[ "${resume_join:-false}" != true ]]; then
+  # D-HALF-JOIN: directly before the join, so that a run that stops earlier removes nothing.
+  sudo rm -f /etc/kubernetes/manifests/kube-vip.yaml /home/vagrant/.kube/config \
+    /etc/kubernetes/pki/narwhal-kubeadm-join-done
+  kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
+  sudo touch /etc/kubernetes/pki/narwhal-kubeadm-join-done
+fi
 sudo rm -f /tmp/join-control-plane.sh # D-1142-JOIN-FILE: only after a successful join; a retry needs it
 
 # Same heap bound master-1 applies in 02-init-cluster.sh: this node renders its apiserver

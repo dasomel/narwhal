@@ -12,9 +12,10 @@
 # Error messages name a flag, never a value. Escape hatch: run the join command file by hand.
 # Retry: with --config kubeadm does not use an existing admin.conf to skip discovery (cmd/join.go), so a
 # retry after a control plane join that failed halfway needs a still valid token (24h) and certificate key
-# (2h). docs/vagrant/operations.md section 6 tells the two cases apart: without /etc/kubernetes/kubelet.conf a
-# new join file is enough; with it the join scripts report "already joined", and the node must be reset and
-# its etcd member removed first.
+# (2h). docs/vagrant/operations.md section 6 tells the cases apart: without /etc/kubernetes/kubelet.conf a
+# new join file is enough. With it, 02-join-control-plane.sh repeats the later steps if `kubeadm join` had
+# succeeded, and otherwise stops (D-HALF-JOIN): the etcd member is removed first, then the node is reset.
+# 02-join-worker.sh takes kubelet.conf as joined.
 kubeadm_join_from_command() (
   set +x
   set -euo pipefail

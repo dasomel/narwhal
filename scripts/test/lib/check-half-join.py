@@ -21,6 +21,8 @@ KUBELET = "etc/kubernetes/kubelet.conf"
 VIPFILE = "etc/kubernetes/manifests/kube-vip.yaml"
 KUBECONFIG = "home/vagrant/.kube/config"
 JOINFILE = "tmp/join-control-plane.sh"
+MARK = "etc/kubernetes/pki/narwhal-kubeadm-join-done"
+BOOTENV = "etc/kube-vip-bootstrap.env"
 # A line every version of the script can use: executed as is, or parsed into a JoinConfiguration.
 JOINLINE = ("kubeadm join 192.0.2.1:6443 --token abcdef.0123456789abcdef --discovery-token-ca-cert-hash sha256:"
             + "0" * 64 + " --control-plane --certificate-key " + "0" * 64 + " --ignore-preflight-errors=all\n")
@@ -28,7 +30,7 @@ JOINLINE = ("kubeadm join 192.0.2.1:6443 --token abcdef.0123456789abcdef --disco
 STUBS = {
     "kubeadm": '''echo join >>"$FAKE/kubeadm.calls"
 [ "$KUBEADM" = early ] && exit 1
-touch "$FAKE/etc/kubernetes/kubelet.conf" "$FAKE/etc/kubernetes/admin.conf"
+echo conf | tee "$FAKE/etc/kubernetes/kubelet.conf" >"$FAKE/etc/kubernetes/admin.conf"
 [ "$KUBEADM" = ok ]''',
     "sudo": '''if [ "$1" = install ]; then
   shift; args=()
@@ -36,7 +38,8 @@ touch "$FAKE/etc/kubernetes/kubelet.conf" "$FAKE/etc/kubernetes/admin.conf"
   exec install "${args[@]}"
 fi
 exec "$@"''',
-    "sshpass": '''for last; do :; done
+    "sshpass": '''[ "$MASTER1" = down ] && exit 1
+for last; do :; done
 case "$*" in
   *" scp "*|*"scp -o"*) cat "$FAKE/master1/$(basename "$last")" >"$last" ;;
   *) echo ClusterConfiguration ;;
@@ -50,7 +53,7 @@ esac''',
 
 
 def make_root(fake, source):
-    for d in ("bin", "tmp", "master1", "root", "etc/kubernetes/manifests", "home/vagrant/scripts/cluster",
+    for d in ("bin", "tmp", "master1", "root", "etc/kubernetes/manifests", "etc/kubernetes/pki", "home/vagrant/scripts/cluster",
               "home/vagrant/scripts/common", "var/log"):
         (fake / d).mkdir(parents=True, exist_ok=True)
     for name, body in STUBS.items():
@@ -78,15 +81,19 @@ def make_root(fake, source):
 
 class Node:
     def __init__(self, fake, provider):
-        self.fake, self.provider = fake, provider
+        self.fake, self.provider = fake, provider  # provider None: PROVIDER unset, as Vagrant runs it
 
-    def run(self, kubeadm="ok", patch="ok", api="up"):
+    def run(self, kubeadm="ok", patch="ok", api="up", master1="up"):
         fake = self.fake
-        if self.provider == "kakao":
+        if self.provider == "kakao" and master1 == "up":  # the operator stages the join file
             (fake / JOINFILE).write_text(JOINLINE)
-        env = dict(os.environ, PATH=f"{fake}/bin:{os.environ['PATH']}", FAKE=str(fake), PROVIDER=self.provider,
-                   KUBEADM=kubeadm, PATCH=patch, API=api, NODE_IP="192.0.2.12", STAGE_DIR=f"{fake}/home/vagrant",
-                   CNI_CONF_DIR=f"{fake}/cni", CNI_WAIT_TIMEOUT="0", TMPDIR=str(fake / "tmp"))
+        env = dict(os.environ, PATH=f"{fake}/bin:{os.environ['PATH']}", FAKE=str(fake),
+                   KUBEADM=kubeadm, PATCH=patch, API=api, MASTER1=master1, NODE_IP="192.0.2.12",
+                   STAGE_DIR=f"{fake}/home/vagrant", CNI_CONF_DIR=f"{fake}/cni", CNI_WAIT_TIMEOUT="0",
+                   TMPDIR=str(fake / "tmp"))
+        env.pop("PROVIDER", None)
+        if self.provider:
+            env["PROVIDER"] = self.provider
         return subprocess.run(["bash", str(fake / "join.sh")], env=env, capture_output=True, text=True,
                               timeout=HANG_TIMEOUT)
 
@@ -97,52 +104,72 @@ class Node:
         log = self.fake / "kubeadm.calls"
         return len(log.read_text().split()) if log.exists() else 0
 
-    def put(self, *rels):
+    def put(self, *rels, text="x\n"):
         for rel in rels:
             (self.fake / rel).parent.mkdir(parents=True, exist_ok=True)
-            (self.fake / rel).write_text("x\n")
+            (self.fake / rel).write_text(text)
 
     def drop(self, *rels):
         for rel in rels:
             (self.fake / rel).unlink(missing_ok=True)
+
+    def reset(self):
+        """What `kubeadm reset` removes here: the kubeconfigs in /etc/kubernetes, manifests/ and pki/."""
+        self.drop(KUBELET, "etc/kubernetes/admin.conf", VIPFILE, MARK)
+
+    def tree(self):
+        return {str(p.relative_to(self.fake)): (p.stat().st_mode, p.read_bytes()) for p in self.fake.rglob("*")
+                if p.is_file() and p.relative_to(self.fake).parts[0] not in ("bin", "join.sh")}
 
 
 def proof_of(n):
     return KUBECONFIG if n.provider == "kakao" else VIPFILE
 
 
-def joined(n, p, what):
+def err(r):
+    return r.stderr.strip()[-300:]
+
+
+def joined(n, what, **run):
     """A rerun of a joined node: rc 0, no second kubeadm join."""
     before = n.calls()
-    r = p
+    r = n.run(**run)
     if r.returncode != 0 or "already joined" not in r.stdout or n.calls() != before:
-        yield f"{what}: rc={r.returncode}, kubeadm calls {before}->{n.calls()}, want a skip: {r.stderr.strip()[-300:]}"
+        yield f"{what}: rc={r.returncode}, kubeadm calls {before}->{n.calls()}, want a skip: {err(r)}"
 
 
 def refused(n, what, **run):
-    """A rerun of a half-joined node: an error with the next step, nothing run or removed."""
-    before = n.calls()
-    if n.provider == "vagrant":
-        n.put(JOINFILE)  # what the failed run left
+    """A rerun of a half-joined node: an error with the next step, no file changed."""
+    n.put(JOINFILE, text=JOINLINE)  # what the failed run left
+    before = n.tree()
     r = n.run(**run)
     if r.returncode == 0:
         yield f"{what}: half-joined node accepted (rc=0)"
         return
     if "half way" not in r.stderr or "section 6" not in r.stderr:
-        yield f"{what}: no next step in the error: {r.stderr.strip()[-300:]}"
-    if n.calls() != before:
-        yield f"{what}: kubeadm ran on a half-joined node"
-    if not n.has(JOINFILE):
-        yield f"{what}: the node's join file was removed"
+        yield f"{what}: no next step in the error: {err(r)}"
+    after = n.tree()
+    if after != before:
+        yield f"{what}: files changed: {sorted(k for k in {*before, *after} if before.get(k) != after.get(k))}"
+
+
+def resumed(n, what):
+    """kubeadm join succeeded and a later step did not: the rerun finishes it, without kubeadm or master-1."""
+    before = n.calls()
+    r = n.run(master1="down")
+    if r.returncode != 0 or n.calls() != before or not n.has(proof_of(n)) or n.has(JOINFILE):
+        yield f"{what}: the later steps did not finish (rc={r.returncode}, calls {before}->{n.calls()}): {err(r)}"
+        return
+    yield from joined(n, f"{what}, then")
 
 
 def fresh_then_rerun(n):
     r = n.run()
-    if r.returncode != 0 or n.calls() != 1 or not n.has(proof_of(n)):
-        yield f"fresh join: rc={r.returncode}, calls={n.calls()}: {r.stderr.strip()[-300:]}"
+    if r.returncode != 0 or n.calls() != 1 or not n.has(proof_of(n)) or not n.has(MARK):
+        yield f"fresh join: rc={r.returncode}, calls={n.calls()}: {err(r)}"
         return
-    yield from joined(n, n.run(), "finished")
-    yield from joined(n, n.run(api="down"), "finished, API away")
+    yield from joined(n, "finished")
+    yield from joined(n, "finished, API away", api="down")
 
 
 def half_at_kubeadm(n):
@@ -150,11 +177,10 @@ def half_at_kubeadm(n):
         yield "failed join: rc=0"
     yield from refused(n, "half way at kubeadm (etcd-join, mark-control-plane)")
     yield from refused(n, "half way, API away", api="down")
-    # the runbook recovery: kubeadm reset, then join again
-    n.drop(KUBELET, "etc/kubernetes/admin.conf")
+    n.reset()  # the runbook recovery
     r = n.run()
     if r.returncode != 0 or not n.has(proof_of(n)):
-        yield f"rejoin after reset: rc={r.returncode}: {r.stderr.strip()[-300:]}"
+        yield f"rejoin after reset: rc={r.returncode}: {err(r)}"
 
 
 def failed_before_kubelet_conf(n):
@@ -168,37 +194,74 @@ def failed_before_kubelet_conf(n):
 def later_step_failed(n):
     if n.run(patch="fail").returncode == 0:
         yield "failed API server patch: rc=0"
-    yield from refused(n, "half way after kubeadm (API server patch failed)")
+    if n.run(patch="fail").returncode == 0:
+        yield "API server patch still failing: rc=0"
+    yield from resumed(n, "API server patch failed")
 
 
-def reset_keeps_old_proof(n):
-    """kubeadm reset leaves the vagrant kubeconfig; a hand-removed kubelet.conf leaves both files."""
-    n.put(proof_of(n))
+def kube_vip_step_failed(n):
+    if n.provider == "kakao":
+        return
+    env = (n.fake / BOOTENV).read_text()
+    n.drop(BOOTENV)
+    if n.run().returncode == 0:
+        yield "kube-vip step failed: rc=0"
+    n.put(BOOTENV, text=env)
+    yield from resumed(n, "kube-vip step failed")
+
+
+def reset_then_half(n):
+    """kubeadm reset leaves the vagrant kubeconfig behind."""
+    n.run()
+    n.reset()
     n.run(kubeadm="half")
-    yield from refused(n, "half way with a proof file from an earlier join")
+    yield from refused(n, "half way after a reset of a finished node")
+
+
+def only_kubelet_conf_removed_then_half(n):
+    n.run()
+    n.drop(KUBELET)
+    n.run(kubeadm="half")
+    yield from refused(n, "half way with records of an earlier join")
+
+
+def lost_kubelet_conf_master1_away(n):
+    n.run()
+    n.drop(KUBELET, JOINFILE, "tmp/encryption-config.yaml", "tmp/admission-config.yaml")
+    before = n.tree()
+    if n.run(master1="down").returncode == 0:
+        yield "no join command: rc=0"
+    lost = [k for k in (VIPFILE, KUBECONFIG, MARK) if k in before and before[k] != n.tree().get(k)]
+    if lost:
+        yield f"a run that never reached kubeadm join removed {lost}"
 
 
 def legacy_finished(n):
-    n.put(KUBELET, proof_of(n))
-    yield from joined(n, n.run(api="down"), "joined by an older version")
+    n.put(KUBELET, "etc/kubernetes/admin.conf", proof_of(n))
+    yield from joined(n, "joined by an older version", api="down")
 
 
 def legacy_half(n):
-    n.put(KUBELET)
+    n.put(KUBELET, "etc/kubernetes/admin.conf")
     yield from refused(n, "half joined by an older version")
+    n.put(proof_of(n), text="")
+    yield from refused(n, "half joined, empty proof file")
+    n.put(MARK)  # the runbook: the join itself is verified finished
+    yield from resumed(n, "mark set by hand")
 
 
-STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, reset_keeps_old_proof,
-          legacy_finished, legacy_half]
+STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, kube_vip_step_failed,
+          reset_then_half, only_kubelet_conf_removed_then_half, lost_kubelet_conf_master1_away, legacy_finished,
+          legacy_half]
 
 
 def check(t, first_only=None):
     errors = []
-    for provider in ("vagrant", "kakao"):
+    for provider in (None, "vagrant", "kakao"):
         for state in STATES:
             with tempfile.TemporaryDirectory() as tmp:
                 make_root(Path(tmp), t[JOIN])
-                errors += [f"{provider}: {e}" for e in state(Node(Path(tmp), provider))]
+                errors += [f"{provider or 'unset'}: {e}" for e in state(Node(Path(tmp), provider))]
             if first_only and any(first_only in e for e in errors):
                 return errors
     if "check R513 " not in t[REG] or "check-half-join.py --mutation-verify" not in t[REG]:
@@ -206,22 +269,50 @@ def check(t, first_only=None):
     return errors
 
 
-COND = 'if [[ -f /etc/kubernetes/kubelet.conf && ! -f "${JOIN_PROOF}" ]]; then'
-DROP = "sudo rm -f /etc/kubernetes/manifests/kube-vip.yaml /home/vagrant/.kube/config\n"
-# name, old, new, text the failure must contain
+COND = 'if [[ -f /etc/kubernetes/kubelet.conf && ! -s "${JOIN_PROOF}" ]]; then'
+NEEDMARK = 'if [[ ! -f "${JOINED_MARK}" ]]; then'
+DROP = ("  sudo rm -f /etc/kubernetes/manifests/kube-vip.yaml /home/vagrant/.kube/config \\\n"
+        "    /etc/kubernetes/pki/narwhal-kubeadm-join-done\n")
+CALL = '  kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches\n'
+TOUCH = "  sudo touch /etc/kubernetes/pki/narwhal-kubeadm-join-done\n"
+FETCH = 'if [[ "${resume_join}" != true ]]; then # D-HALF-JOIN'
+# name, old (or a tuple), new, text the failure must contain
 MUTATIONS = [
-    ("kubelet.conf alone is proof again", COND, "if false; then", "vagrant: half way at kubeadm (etcd-join, mark-control-plane): half-joined node accepted"),
-    ("half join reported as success", "join again).\" >&2\n  exit 1", "join again).\" >&2\n  exit 0", "half-joined node accepted"),
-    ("error deletes the join file", "  echo \"ERROR: this node joined only half way", "  sudo rm -f /tmp/join-control-plane.sh\n  echo \"ERROR: this node joined only half way",
-     "the node's join file was removed"),
-    ("old proof survives a new join", DROP, "", "kakao: half way with a proof file from an earlier join: half-joined node accepted"),
-    ("Kakao asks for a kube-vip manifest", "  JOIN_PROOF=/home/vagrant/.kube/config\n", "  JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml\n",
-     "kakao: finished: rc=1"),
-    ("Vagrant trusts the kubeconfig", "  JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml\n", "  JOIN_PROOF=/nonexistent\n",
-     "vagrant: finished: rc=1"),
-    ("next step dropped", "operations.md section 6, half-joined control plane", "operations.md", "no next step in the error"),
-    ("a node without kubelet.conf is refused", COND, 'if [[ ! -f "${JOIN_PROOF}" ]]; then', "vagrant: fresh join: rc=1"),
+    ("kubelet.conf alone is proof again", COND, "if false; then",
+     "unset: half way at kubeadm (etcd-join, mark-control-plane): half-joined node accepted"),
+    ("half join reported as success", "reset this node last).\" >&2\n    exit 1", "reset this node last).\" >&2\n    exit 0",
+     "half-joined node accepted"),
+    ("error changes a file", NEEDMARK + "\n", NEEDMARK + "\n    sudo rm -f /tmp/join-control-plane.sh\n", "files changed"),
+    ("a finished kubeadm join is refused", NEEDMARK, "if true; then",
+     "API server patch failed: the later steps did not finish"),
+    ("no mark needed to resume", NEEDMARK, "if false; then", "half way, API away: half-joined node accepted"),
+    ("mark written before the join", CALL + TOUCH, TOUCH + CALL, "half-joined node accepted"),
+    ("old records survive a new join", DROP, "",
+     "kakao: half way after a reset of a finished node: half-joined node accepted"),
+    ("old mark survives a new join", " \\\n    /etc/kubernetes/pki/narwhal-kubeadm-join-done", "",
+     "half way with records of an earlier join: half-joined node accepted"),
+    ("records removed before the fetch", (DROP, FETCH), ("", DROP + FETCH), "never reached kubeadm join removed"),
+    ("a resume joins again", 'if [[ "${resume_join:-false}" != true ]]; then\n  # D-HALF-JOIN', "if true; then\n  # D-HALF-JOIN",
+     "the later steps did not finish"),
+    ("a resume needs master-1", FETCH, "if true; then #", "the later steps did not finish"),
+    ("Kakao asks for a kube-vip manifest", "  JOIN_PROOF=/home/vagrant/.kube/config\n",
+     "  JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml\n", "kakao: finished: rc=0"),
+    ("Vagrant has no proof", "  JOIN_PROOF=/etc/kubernetes/manifests/kube-vip.yaml\n", "  JOIN_PROOF=/nonexistent\n",
+     "unset: joined by an older version"),
+    ("unset PROVIDER taken as Kakao", '"${PROVIDER:-vagrant}" = "kakao" ]; then\n  JOIN_PROOF', '"${PROVIDER:-kakao}" = "kakao" ]; then\n  JOIN_PROOF',
+     "unset: joined by an older version"),
+    ("an empty proof file counts", '! -s "${JOIN_PROOF}"', '! -f "${JOIN_PROOF}"', "half joined, empty proof file: half-joined node accepted"),
+    ("next step dropped", "operations.md section 6 (check etcd", "operations.md (check etcd", "no next step in the error"),
+    ("a node without kubelet.conf is refused", COND, 'if [[ ! -s "${JOIN_PROOF}" ]]; then', "unset: fresh join: rc=1"),
 ]
+
+
+def mutate(text, old, new):
+    for o, n in zip(old, new) if isinstance(old, tuple) else [(old, new)]:
+        if o not in text:
+            return None
+        text = text.replace(o, n, 1)
+    return text
 
 
 def main():
@@ -233,15 +324,16 @@ def main():
     caught = 0
     if "--mutation-verify" in sys.argv:
         for name, old, new, reason in MUTATIONS:
-            if old not in t[JOIN]:
+            mutated = mutate(t[JOIN], old, new)
+            if mutated is None:
                 print(f"FAIL: mutation anchor missing: {name}")
                 return 1
-            found = check(dict(t, **{JOIN: t[JOIN].replace(old, new, 1)}), first_only=reason)
+            found = check(dict(t, **{JOIN: mutated}), first_only=reason)
             if not any(reason in e for e in found):
                 print(f"FAIL: mutation survived: {name} (expected '{reason}', got {found})")
                 return 1
             caught += 1
-    print(f"OK: {len(STATES)} join states for Vagrant and Kakao; {caught} mutations caught")
+    print(f"OK: {len(STATES)} join states, PROVIDER unset, vagrant and kakao; {caught} mutations caught")
     return 0
 
 

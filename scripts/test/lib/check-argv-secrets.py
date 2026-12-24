@@ -827,7 +827,11 @@ def run_block(src, code, hard, handler, server_url, extra_env=None, files=None):
                    **(extra_env or {}))
         if env.get("POD_SH"):
             (d / "sh").symlink_to(env["POD_SH"])
-        script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code.replace("/tmp/", str(d) + "/")}\necho BLOCK-DONE\n'
+        code = code.replace("/tmp/", str(d) + "/")
+        for real in ("/etc/kubernetes/manifests/kube-vip.yaml", "/etc/kubernetes/pki/narwhal-kubeadm-join-done",
+                     "/home/vagrant/.kube/config"):  # D-HALF-JOIN: the join block removes and writes these
+            code = code.replace(real, "./" + real.rsplit("/", 1)[1])
+        script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code}\necho BLOCK-DONE\n'
         res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         read = lambda n: (d / n).read_text(encoding="utf-8", errors="surrogateescape") if (d / n).exists() else ""
         bao = [json.loads(line) for line in read("bao.log").splitlines()]
@@ -1055,7 +1059,7 @@ def review1142(src, check, variables_for_token, token_ok, sa_token):
               extra_env={"PROVIDER": "kakao"}, files={name: line})
 
         def joined_before(path=path, name=name):
-            text = block(src, path, "if [[ -f /etc/kubernetes/kubelet.conf ]]; then", "MAX_RETRIES=")
+            text = block(src, path, "if [[ -f /etc/kubernetes/kubelet.conf ]]", "MAX_RETRIES=")
             return ("harden_joined_node() { :; }\nsync_harbor_containerd_ca() { :; }\ntouch kubelet.conf\n"
                     "MASTER1_IP=h MASTER_IP=h\n" + text.replace("/etc/kubernetes/kubelet.conf", "kubelet.conf")
                     .replace("exit 0", "echo BLOCK-DONE; exit 0"))

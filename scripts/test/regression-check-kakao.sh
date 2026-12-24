@@ -3963,6 +3963,10 @@ PYEOF'
   # R510 (#1148): section 12 of the DR runbook moves OpenBao data only when it cannot be opened.
   check R510 "OpenBao re-initialization script scripts/ops/openbao-reinit.sh (DR section 12, #1148, #1154), its subcommands run against a stub kubectl: gate refuses an OpenBao that is open, that the stored key opens or partly opens, an unseal or lookup error, unreadable status while data exists (also when only the second read fails), a previous work directory, a node without the NFS directory and sudo; stop needs the gate and runs it again; every command acts only in its phase and names the next step, keys are never overwritten, one snapshot copy per procedure, the Secret is written and verified only with a token of this OpenBao, undo after save needs --discard-new-data and names whose value openbao-init holds, configure, verify and undo resume what a kill left stopped and cleanup requires it, restore is decided by which key opens it, a re-run after a kill converges, --dry-run changes nothing, no key or token on a command line or in the output (also under bash -x), section 12 keeps no copy of the steps; 51 script mutations and 4 others caught" \
     python3 scripts/test/lib/check-openbao-reinit.py --mutation-verify
+
+  # R511 (D-INIT-TAINT-RERUN, #1167): a rerun of master-1 provisioning removed the taint from every control plane.
+  check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; bootstrap-pending exists when kubeadm init starts, 03-cni-install.sh retires it before it publishes the join files and scripts 02 to 05 hold one untaint command; 12 mutations caught" \
+    python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
 }
 
 #=========================================

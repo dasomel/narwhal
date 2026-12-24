@@ -115,6 +115,11 @@ describe("node audit with a mix of readings", () => {
     expect(count).not.toContain("text-narwhal-success")
   })
 
+  it("says on the audit tab that the reboot need is unknown", () => {
+    expect(tab(unread)).toContain(t["nodes.status.rebootUnknown"])
+    expect(tab({ ...unread, rebootRequired: false })).not.toContain(t["nodes.status.rebootUnknown"])
+  })
+
   it("makes no continuous-scan claim", () => {
     expect(Object.values(t)).not.toContain("Continuous Scan Insight")
   })

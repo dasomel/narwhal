@@ -114,6 +114,14 @@ describe("NodeDetailPage values", () => {
     expect(html).not.toContain(`>${ko["health.healthy"]}<`)
   })
 
+  it.each([
+    ["crash looping", pod("p", "Running", 0, { waitingReason: "CrashLoopBackOff" }), "CrashLoopBackOff 0/1"],
+    ["waiting for its image", pod("p", "Pending", 0, { waitingReason: "ImagePullBackOff" }), "ImagePullBackOff 0/1"],
+  ])("shows why a %s pod waits", async (_label, p, expected) => {
+    mockGetPodsByNode.mockResolvedValue([p])
+    expect(row(await render(), "p")).toContain(`>${expected}<`)
+  })
+
   it("calls a running, ready pod healthy", async () => {
     mockGetPodsByNode.mockResolvedValue([pod("p", "Running", 1, { ready: true })])
     expect(row(await render(), "p")).toContain(`>${ko["health.healthy"]}<`)
@@ -124,9 +132,9 @@ describe("NodeDetailPage values", () => {
     expect(await render()).toContain(ko["nodes.workload.unavailable"])
   })
 
-  it("shows unknown reboot state and missing capacity instead of nothing or zero", async () => {
+  it("shows missing capacity instead of zero, with no permanent reboot badge in the header", async () => {
     const html = await render()
-    expect(html).toContain(ko["nodes.status.rebootUnknown"])
+    expect(html).not.toContain(ko["nodes.status.rebootUnknown"])
     expect(html).not.toContain("0.0G")
     expect(html).not.toContain(">0G<")
     expect(html).not.toContain("300%")

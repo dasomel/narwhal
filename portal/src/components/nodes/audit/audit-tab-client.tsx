@@ -33,6 +33,7 @@ interface SystemStatusInput {
   cgroup: CgroupInfo | null
   swap: SwapStatusInfo | null
   securityUpdates: number | null
+  rebootRequired: boolean | null
   packageUpdates: PackageUpdate[]
   k8sTuning: K8sTuningInfo
 }

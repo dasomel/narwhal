@@ -36,6 +36,7 @@ interface SystemStatusInput {
   cgroup: CgroupInfo | null
   swap: SwapStatusInfo | null
   securityUpdates: number | null
+  rebootRequired: boolean | null
   packageUpdates: PackageUpdate[]
   k8sTuning: K8sTuningInfo
 }
@@ -335,6 +336,10 @@ export function SystemCheckSummary({ systemStatus, locale, nodeName, userRole }:
           <p className="mt-4 text-xs text-muted-foreground">
             {translate(locale, "nodes.audit.summary.notChecked", { count: notChecked })}
           </p>
+        )}
+
+        {systemStatus.rebootRequired === null && (
+          <p className="mt-1 text-xs text-muted-foreground">{translate(locale, "nodes.status.rebootUnknown")}</p>
         )}
 
         {actionIdList.length > 0 && (

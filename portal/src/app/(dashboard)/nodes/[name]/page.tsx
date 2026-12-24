@@ -41,14 +41,15 @@ const POD_IDLE = "text-muted-foreground border-border bg-muted/50"
 /** What the pod's phase and readiness say; only a running, ready pod is healthy. */
 function podBadge(pod: PodInfo, locale: Locale): { label: string; cls: string } {
   if (pod.terminating) return { label: translate(locale, "podHealth.terminating"), cls: POD_WAIT }
+  const count = `${pod.containersReady}/${pod.containersTotal}`
   switch (pod.status) {
     case "Succeeded": return { label: translate(locale, "podHealth.completed"), cls: POD_IDLE }
     case "Failed": return { label: translate(locale, "podHealth.failed"), cls: POD_BAD }
-    case "Pending": return { label: translate(locale, "podHealth.pending"), cls: POD_WAIT }
+    case "Pending": return { label: pod.waitingReason ? `${pod.waitingReason} ${count}` : translate(locale, "podHealth.pending"), cls: POD_WAIT }
     case "Running":
       return pod.containersTotal > 0 && pod.containersReady === pod.containersTotal && pod.ready !== false
         ? { label: translate(locale, "health.healthy"), cls: POD_OK }
-        : { label: `${translate(locale, "podHealth.notReady")} ${pod.containersReady}/${pod.containersTotal}`, cls: POD_BAD }
+        : { label: `${pod.waitingReason ?? translate(locale, "podHealth.notReady")} ${count}`, cls: POD_BAD }
     default: return { label: translate(locale, "podHealth.unknown"), cls: POD_IDLE }
   }
 }
@@ -137,7 +138,6 @@ export default async function NodeDetailPage({
            </div>
         </div>
         <div className="flex gap-2">
-           {detail.systemStatus.rebootRequired === null && <Badge variant="outline" className="font-bold px-3 py-1 h-7 text-xs text-muted-foreground">{t("nodes.status.rebootUnknown")}</Badge>}
            {detail.systemStatus.rebootRequired && <Badge variant="destructive" className="font-bold px-3 py-1 h-7 text-xs uppercase">{t("nodes.status.reboot")}</Badge>}
            <Badge className={`${isReady ? 'bg-emerald-600' : 'bg-rose-600'} text-white font-bold px-3 py-1 h-7 text-xs leading-none uppercase tracking-wide`}>
              {isReady ? t("nodes.status.ready") : t("nodes.status.notReady")}

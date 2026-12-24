@@ -23,6 +23,16 @@ describe("getPodsByNode", () => {
     expect(await getPodsByNode("worker-1")).toMatchObject([{ ready: false, terminating: true }])
   })
 
+  it.each([
+    ["an init container first", [{ state: { waiting: { reason: "ImagePullBackOff" } } }], [{ ready: false, state: { waiting: { reason: "PodInitializing" } } }], "ImagePullBackOff"],
+    ["a main container", [{ state: { terminated: { reason: "Completed" } } }], [{ ready: false, state: { waiting: { reason: "CrashLoopBackOff" } } }], "CrashLoopBackOff"],
+  ])("carries the waiting reason of %s", async (_label, initContainerStatuses, containerStatuses, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      items: [{ metadata: { name: "a", namespace: "n", creationTimestamp: "" }, spec: { containers: [{}] }, status: { phase: "Pending", initContainerStatuses, containerStatuses } }],
+    })))
+    expect(await getPodsByNode("worker-1")).toMatchObject([{ waitingReason: expected }])
+  })
+
   it("answers null, not an empty node, when the pods cannot be read in production", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")))

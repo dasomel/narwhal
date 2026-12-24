@@ -511,10 +511,12 @@ export async function getLiveCniPlugin(): Promise<CniPluginInfo | null> {
     // Cilium 1.14+ uses string "true" / "partial" / "false"; pre-1.14 used "strict" / "probe" / "partial"
     kubeProxyReplacement: kpr === undefined ? null : kpr === "true" || kpr === "strict" || kpr === "partial",
     hubbleEnabled: d["enable-hubble"] === undefined ? null : d["enable-hubble"] === "true",
+    // The chart writes an encryption key only when that type is enabled, so in a ConfigMap
+    // that was read, no key means no encryption.
     encryptionMode:
       d["enable-wireguard"] === "true" ? "wireguard" :
       d["enable-ipsec"] === "true" ? "ipsec" :
-      d["enable-wireguard"] === undefined || d["enable-ipsec"] === undefined ? null : "none",
+      d["enable-ztunnel"] === "true" ? "ztunnel" : "none",
     ipamMode: d["ipam"] ?? d["ipam-mode"] ?? null,
     description: { ko: "eBPF 기반 CNI (live from cilium-config)", en: "eBPF CNI (live from cilium-config)" },
     configHint: {
@@ -2014,6 +2016,8 @@ export interface PodInfo {
   /** The pod's Ready condition; absent when the API server reported none. */
   ready?: boolean
   terminating?: boolean
+  /** Why a container waits (CrashLoopBackOff, ImagePullBackOff); init containers first. */
+  waitingReason?: string
 }
 
 interface PodList {
@@ -2022,7 +2026,8 @@ interface PodList {
     spec: { nodeName?: string; containers: unknown[] }
     status: {
       phase: string
-      containerStatuses?: Array<{ ready: boolean }>
+      containerStatuses?: Array<{ ready: boolean; state?: { waiting?: { reason?: string } } }>
+      initContainerStatuses?: Array<{ state?: { waiting?: { reason?: string } } }>
       conditions?: Array<{ type: string; status: string }>
     }
   }>
@@ -2039,7 +2044,10 @@ export async function getPodsByNode(nodeName: string): Promise<PodInfo[] | null>
       const ready = p.status.containerStatuses?.filter((c) => c.ready).length ?? 0
       const total = p.spec.containers.length
       const readyCondition = p.status.conditions?.find((c) => c.type === "Ready")
+      const waitingReason = [...(p.status.initContainerStatuses ?? []), ...(p.status.containerStatuses ?? [])]
+        .find((c) => c.state?.waiting?.reason)?.state?.waiting?.reason
       return {
+        ...(waitingReason ? { waitingReason } : {}),
         ...(readyCondition ? { ready: readyCondition.status === "True" } : {}),
         ...(p.metadata.deletionTimestamp ? { terminating: true } : {}),
         name: p.metadata.name,

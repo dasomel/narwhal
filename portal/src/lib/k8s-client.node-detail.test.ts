@@ -5,6 +5,7 @@ vi.mock("./config", () => ({ getK8sApiServer: () => "http://k8s.mock" }))
 vi.mock("./valkey", () => ({ cacheGet: vi.fn().mockResolvedValue(null), cacheSet: vi.fn(), cacheDel: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ requireRole: vi.fn() }))
 
+import { computeNotChecked } from "@/components/nodes/audit/system-check-summary"
 import { getNodeDetail } from "./k8s-client"
 import { cacheSet } from "./valkey"
 
@@ -104,8 +105,28 @@ describe("getNodeDetail in production", () => {
   it("does not fill in Cilium settings whose keys are missing", async () => {
     fakeCluster({ [NODE_PATH]: node(), "/api/v1/namespaces/kube-system/configmaps/cilium-config": { metadata: {}, data: {} } })
     const cni = (await getNodeDetail("worker-1"))!.systemStatus.k8sTuning.cniPlugin!
-    expect(cni).toMatchObject({ version: null, mode: null, kubeProxyReplacement: null, hubbleEnabled: null, encryptionMode: null, ipamMode: null })
+    expect(cni).toMatchObject({ version: null, mode: null, kubeProxyReplacement: null, hubbleEnabled: null, encryptionMode: "none", ipamMode: null })
     expect(cni.description).toMatchObject({ en: expect.not.stringContaining("kube-proxy") })
+  })
+
+  // Keys that chart 1.20.5 renders with the flags of scripts/cluster/03-cni-install.sh. It writes
+  // an encryption key only when encryption is enabled, and only the key of the chosen type.
+  const chartData = { "routing-mode": "tunnel", "tunnel-protocol": "vxlan", "kube-proxy-replacement": "true", "enable-hubble": "true", ipam: "cluster-pool" }
+
+  it.each([
+    ["no encryption key", {}, "none"],
+    ["wireguard", { "enable-wireguard": "true" }, "wireguard"],
+    ["ipsec", { "enable-ipsec": "true" }, "ipsec"],
+    ["ztunnel", { "enable-ztunnel": "true" }, "ztunnel"],
+  ])("reads the encryption mode of a chart ConfigMap: %s", async (_label, keys, expected) => {
+    fakeCluster({
+      [NODE_PATH]: node(),
+      "/api/v1/namespaces/kube-system/configmaps/cilium-config": { metadata: {}, data: { ...chartData, ...keys } },
+      "/apis/apps/v1/namespaces/kube-system/daemonsets/cilium": { spec: { template: { spec: { containers: [{ name: "cilium-agent", image: "quay.io/cilium/cilium:v1.20.5" }] } } } },
+    })
+    const s = (await getNodeDetail("worker-1"))!.systemStatus
+    expect(s.k8sTuning.cniPlugin!.encryptionMode).toBe(expected)
+    expect(computeNotChecked(s).has("cni-plugin")).toBe(false)
   })
 
   it("marks control-plane flags as unread on a control-plane node, and as not applicable on a worker", async () => {

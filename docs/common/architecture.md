@@ -509,7 +509,8 @@ make validate  # Vagrantfile + yq 검증
 
 ```text
 00-kube-vip.sh           → Control Plane VIP 정적 Pod (admin.conf)
-02-join-control-plane.sh → master-1에서 SCP로 join 명령 가져와 실행
+02-join-control-plane.sh → master-1에서 SCP로 join 명령 파일을 가져와, 실행하지 않고
+                           `kubeadm join --config` 파일로 바꿔 join
                            kubeadm join --control-plane (etcd 3-node 쿼럼, 1 fault tolerance)
 ```
 
@@ -610,12 +611,14 @@ TOKEN=$(kubectl oidc-login get-token \
   --oidc-issuer-url=https://keycloak.local.narwhal.internal/realms/narwhal \
   --oidc-client-id=kubernetes | jq -r '.status.token')
 
-# kubectl 사용: 토큰은 명령행(`ps`)에 두지 않고 임시 kubeconfig(mktemp, 600)에 쓴다
+# kubectl 사용: 토큰은 명령행(`ps`)에 두지 않고 임시 kubeconfig(mktemp, 600)에 쓴다.
+# API 서버 인증서는 set-config.sh가 만든 `narwhal` cluster의 CA로 검증한다.
+CA_DATA=$(kubectl config view --raw -o jsonpath='{.clusters[?(@.name=="narwhal")].cluster.certificate-authority-data}')
 CFG=$(mktemp)
 cat > "$CFG" <<EOF
 apiVersion: v1
 kind: Config
-clusters: [{name: narwhal, cluster: {server: "https://192.168.56.100:6443", insecure-skip-tls-verify: true}}]
+clusters: [{name: narwhal, cluster: {server: "https://192.168.56.100:6443", certificate-authority-data: "${CA_DATA}"}}]
 users: [{name: me, user: {token: "${TOKEN}"}}]
 contexts: [{name: me, context: {cluster: narwhal, user: me}}]
 current-context: me

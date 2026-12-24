@@ -547,8 +547,20 @@ end
 vagrant up worker-3
 
 # 자동으로 kubeadm join 실행됨
-# join 토큰은 master-1의 /etc/narwhal/join-command에서 읽음
+# join 명령 파일은 master-1의 /home/vagrant/join-command.sh(700, vagrant)에서 scp로 가져온다
 ```
+
+join 토큰은 24시간 뒤 만료된다. 만료 뒤에 추가하거나 실패한 join을 다시 시도할 때는 master-1에서 파일을 다시
+만든다. 토큰이 든 파일이므로 먼저 mode 700, 소유자 `vagrant`로 만들고 쓴다.
+
+```bash
+vagrant ssh master-1 -c "sudo sh -c 'F=/home/vagrant/join-command.sh; install -o vagrant -g vagrant -m 700 /dev/null \$F && kubeadm token create --print-join-command > \$F'"
+vagrant provision worker-3
+```
+
+control-plane join이 중간에 실패한 뒤의 재시도도 유효한 토큰과 certificate key가 필요하다. `--config`로 join하면
+kubeadm이 남아 있는 `admin.conf`로 discovery를 건너뛰지 않는다. certificate key는 2시간 뒤 만료되며
+`kubeadm init phase upload-certs --upload-certs`로 다시 만든다.
 
 ### 노드 확인
 

@@ -66,6 +66,6 @@ export async function GET(req: Request) {
     return NextResponse.json({ metric, data })
   } catch (err) {
     console.error("[api/metrics/range]", err)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return NextResponse.json({ error: "Metrics could not be read", reason: "prometheus_unavailable" }, { status: 503 })
   }
 }

@@ -147,9 +147,9 @@ describe("getNodeDetail in production", () => {
     expect(row.configHint.command).not.toContain("kubectl")
   })
 
-  it("answers null, not sample data, when the cluster is not reachable", async () => {
+  it("throws, not sample data, when the cluster is not reachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")))
-    expect(await getNodeDetail("worker-1")).toBeNull()
+    await expect(getNodeDetail("worker-1")).rejects.toThrow()
     expect(cacheSet).not.toHaveBeenCalled()
   })
 })

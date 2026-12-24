@@ -302,3 +302,34 @@ describe("GET /api/cluster — tenant scope (narwhal#678)", () => {
     expect(serialized).not.toContain("kube-apiserver")
   })
 })
+
+describe("GET /api/cluster when lists cannot be read (#1180)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(cacheGetWithMeta).mockResolvedValue(null)
+    mockGetNamespaces.mockResolvedValue([])
+    mockAuth.mockResolvedValue(adminSession)
+    vi.mocked(getCluster).mockResolvedValue({ id: "default" } as never)
+    vi.mocked(resolveClusterCredentials).mockReturnValue({ apiServer: "https://cluster", token: "" } as never)
+  })
+
+  it("reports null counts and names the sources, without caching", async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("ECONNREFUSED")) as unknown as typeof fetch
+    const body = await (await GET(req())).json()
+    expect(body.summary).toEqual({ totalNodes: null, readyNodes: null, totalPods: null, totalNamespaces: null, truncated: false })
+    expect(body.unavailable).toEqual(["nodes", "control-plane", "pods", "namespaces"])
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
+  it("keeps what it read and marks only the pods", async () => {
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (String(url).includes("/api/v1/pods?")) return new Response("", { status: 500 })
+      if (String(url).includes("/api/v1/namespaces?")) return Response.json({ items: [{ metadata: { name: "a" }, status: { phase: "Active" } }] })
+      return Response.json({ items: [] })
+    }) as unknown as typeof fetch
+    const body = await (await GET(req())).json()
+    expect(body.summary).toMatchObject({ totalNodes: 0, totalPods: null, totalNamespaces: 1 })
+    expect(body.namespaces[0].podCount).toBeNull()
+    expect(body.unavailable).toEqual(["pods"])
+  })
+})

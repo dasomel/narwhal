@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge"
+import { DataState } from "@/components/ui/data-state"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { getNodeDetail, getPodsByNode, type PodInfo } from "@/lib/k8s-client"
@@ -13,15 +14,16 @@ import { requireDashboardAccess } from "@/lib/dashboard-access"
 
 async function getNodeData(name: string) {
   const [detail, metrics, podCount, pods] = await Promise.all([
-    getNodeDetail(name),
+    // undefined: the node could not be read, which is not "no such node" (#1180).
+    getNodeDetail(name).catch(() => undefined),
     getNodeMetrics(),
     getNodePodCount(name),
     getPodsByNode(name),
   ])
 
-  if (!detail) return null
+  if (!detail) return detail
 
-  const nodeMetrics = metrics.find((m) => m.node === name)
+  const nodeMetrics = metrics?.find((m) => m.node === name)
 
   return {
     detail,
@@ -116,6 +118,10 @@ export default async function NodeDetailPage({
   const [data, locale] = await Promise.all([getNodeData(name), getLocale()])
   const t = (key: TranslationKey) => translate(locale, key)
   const userRole = session?.user?.role
+
+  if (data === undefined) {
+    return <div className="p-6"><DataState state="unavailable" reason={t("nodes.unreadable")} /></div>
+  }
 
   if (!data) {
     return <div className="p-6 text-red-500 font-bold text-center">Node not found</div>

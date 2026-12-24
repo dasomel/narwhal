@@ -19,7 +19,7 @@ vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
   return { ...actual, getArgoAppsResult: vi.fn() }
 })
-vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
+vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn() }))
 vi.mock("@/lib/prometheus", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/prometheus")>()
   return { ...actual, getClusterMetrics: vi.fn() }
@@ -27,7 +27,7 @@ vi.mock("@/lib/prometheus", async (importOriginal) => {
 vi.mock("@/lib/valkey", () => ({ cacheGet: vi.fn(), cacheSet: vi.fn() }))
 
 const { getArgoAppsResult } = await import("@/lib/argocd")
-const { getAlerts } = await import("@/lib/alertmanager")
+const { getAlertsOrThrow } = await import("@/lib/alertmanager")
 const { getClusterMetrics } = await import("@/lib/prometheus")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { GET } = await import("./route")
@@ -60,7 +60,7 @@ describe("GET /api/hero — tenant scope", () => {
       makeApp("team-a-api", "team-a-ns", "Healthy"),
       makeApp("team-b-secret-svc", "team-b-ns", "Degraded"),
     ], state: "ok" })
-    vi.mocked(getAlerts).mockResolvedValue([
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([
       {
         labels: { alertname: "TeamAWarning", namespace: "team-a-ns", severity: "warning" },
         annotations: { summary: "team-a warning" },

@@ -50,16 +50,20 @@ export function ClusterInfraView() {
   if (!validData) return <DataState state="empty" />
   const cpReady = validData.controlPlane.filter((c) => c.status === "Running").length
   const cpTotal = validData.controlPlane.length
+  const unread = (source: string) => validData.unavailable?.includes(source) ?? false
+  const { readyNodes, totalNodes, totalPods, totalNamespaces } = validData.summary
+  const retry = () => { void refetch() }
 
   return <div className="min-w-0 space-y-6">
-    {isError ? <DataState state="error" onRetry={() => { void refetch() }} /> : validData.summary.truncated ? <DataState state="partial" /> : null}
+    {isError ? <DataState state="error" onRetry={() => { void refetch() }} /> : validData.summary.truncated || validData.unavailable?.length ? <DataState state="partial" /> : null}
     <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${cpTotal > 0 ? "xl:grid-cols-4" : "xl:grid-cols-3"}`}>
-      <SummaryCard icon={Server} label={t("arch.nodes")} value={`${validData.summary.readyNodes}/${validData.summary.totalNodes}`} sub={t("arch.ready")} />
-      <SummaryCard icon={Box} label={t("arch.pods")} value={validData.summary.totalPods} />
-      <SummaryCard icon={Layers} label={t("arch.namespaces")} value={validData.summary.totalNamespaces} />
-      {cpTotal > 0 && <SummaryCard icon={Cpu} label={t("arch.controlPlane")} value={`${cpReady}/${cpTotal}`} sub={t("arch.running")} />}
+      <SummaryCard icon={Server} label={t("arch.nodes")} value={totalNodes === null ? "—" : `${readyNodes}/${totalNodes}`} sub={t("arch.ready")} />
+      <SummaryCard icon={Box} label={t("arch.pods")} value={totalPods ?? "—"} />
+      <SummaryCard icon={Layers} label={t("arch.namespaces")} value={totalNamespaces ?? "—"} />
+      {(cpTotal > 0 || unread("control-plane")) && <SummaryCard icon={Cpu} label={t("arch.controlPlane")} value={unread("control-plane") ? "—" : `${cpReady}/${cpTotal}`} sub={t("arch.running")} />}
     </div>
-    {(validData.nodes.length > 0 || validData.summary.totalNodes === 0) && <section className="space-y-4">
+    {unread("nodes") && <DataState state="unavailable" onRetry={retry} />}
+    {(validData.nodes.length > 0 || totalNodes === 0) && <section className="space-y-4">
       <h2 className="text-sm font-medium">{t("arch.nodes")}</h2>
       {validData.nodes.length === 0 ? <DataState state="empty" onRetry={() => { void refetch() }} /> : <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {validData.nodes.map((node) => <Card key={node.name} className="min-w-0 rounded-xl p-5">
@@ -71,7 +75,7 @@ export function ClusterInfraView() {
           <CapacityMeter label={t("arch.cpu")} percent={node.cpu.percent} capacity={t("arch640.capacity", { value: `${node.cpu.total} CPU` })} />
           <CapacityMeter label={t("arch.memory")} percent={node.memory.percent} capacity={t("arch640.capacity", { value: `${node.memory.totalGi} GiB` })} />
           <dl className="space-y-2 border-t border-border pt-4 text-xs">
-            <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{t("arch.pods")}</dt><dd className="font-mono">{node.pods.running}/{node.pods.total}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{t("arch.pods")}</dt><dd className="font-mono">{node.pods ? `${node.pods.running}/${node.pods.total}` : "—"}</dd></div>
             <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{t("arch.version")}</dt><dd className="font-mono">{node.kubeletVersion}</dd></div>
           </dl>
         </Card>)}
@@ -98,7 +102,7 @@ export function ClusterInfraView() {
           </div>
         </div>
         {validData.namespaces.length === 0 ? (
-          <DataState state="empty" />
+          <DataState state={unread("namespaces") ? "unavailable" : "empty"} />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
             {validData.namespaces.map((ns) => {
@@ -123,7 +127,7 @@ export function ClusterInfraView() {
                       variant="outline"
                       className="text-xs px-1 py-0 h-4 border-border text-muted-foreground"
                     >
-                      {ns.podCount} {t("arch.pods")}
+                      {ns.podCount ?? "—"} {t("arch.pods")}
                     </Badge>
                     {ns.status === "Terminating" && (
                       <Badge variant="destructive" className="text-xs px-1 py-0 h-4">

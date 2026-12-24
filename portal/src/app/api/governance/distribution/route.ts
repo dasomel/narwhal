@@ -75,7 +75,7 @@ export async function GET() {
     const [nodesResult, podsResult, promMetrics] = await Promise.all([
       getAllNodesForDistribution(),
       getAllPodsForDistribution(),
-      getNodeMetrics().catch((err) => {
+      getNodeMetrics().then((metrics) => metrics ?? []).catch((err) => {
         console.warn("[governance/distribution] Prometheus getNodeMetrics failed (non-fatal):", err)
         return []
       }),

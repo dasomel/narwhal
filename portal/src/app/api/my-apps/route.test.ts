@@ -23,7 +23,7 @@ vi.mock("@/lib/argocd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/argocd")>()
   return { ...actual, getArgoAppsResult: vi.fn() }
 })
-vi.mock("@/lib/alertmanager", () => ({ getAlerts: vi.fn() }))
+vi.mock("@/lib/alertmanager", () => ({ getAlertsOrThrow: vi.fn() }))
 vi.mock("@/lib/k8s-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/k8s-client")>()
   return { ...actual, getNamespaces: vi.fn() }
@@ -43,7 +43,7 @@ vi.mock("@/lib/valkey", () => ({
 
 const { auth } = await import("@/lib/auth")
 const { getArgoAppsResult } = await import("@/lib/argocd")
-const { getAlerts } = await import("@/lib/alertmanager")
+const { getAlertsOrThrow } = await import("@/lib/alertmanager")
 const { getNamespaces } = await import("@/lib/k8s-client")
 const { cacheGet, cacheSet } = await import("@/lib/valkey")
 const { cacheKeys } = await import("@/lib/cache-keys")
@@ -76,7 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   const cache = new Map<string, unknown>()
   vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [platformApp, frontendApp], state: "ok" })
-  vi.mocked(getAlerts).mockResolvedValue([])
+  vi.mocked(getAlertsOrThrow).mockResolvedValue([])
   vi.mocked(getNamespaces).mockResolvedValue(namespaces)
   vi.mocked(cacheGet).mockImplementation(async (key: string) => cache.get(key) ?? null)
   vi.mocked(cacheSet).mockImplementation(async (key: string, value: unknown) => {
@@ -106,7 +106,7 @@ describe("GET /api/my-apps — scope enforcement", () => {
     if (!allowed) {
       expect(await response.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
       expect(getArgoAppsResult).not.toHaveBeenCalled()
-      expect(getAlerts).not.toHaveBeenCalled()
+      expect(getAlertsOrThrow).not.toHaveBeenCalled()
     }
   })
 
@@ -170,7 +170,7 @@ describe("GET /api/my-apps — tenant-derived views", () => {
         operationState: { phase: "Succeeded", finishedAt: timestamp },
       },
     })), state: "ok" })
-    vi.mocked(getAlerts).mockResolvedValue([
+    vi.mocked(getAlertsOrThrow).mockResolvedValue([
       { labels: { namespace: "platform-system", alertname: "platform-warning", severity: "warning" },
         annotations: { summary: "platform summary" }, status: { state: "active" }, startsAt: timestamp },
       { labels: { namespace: "frontend-app", alertname: "frontend-critical", severity: "critical" },
@@ -200,7 +200,7 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     }
     // Admin miss, tenant miss, then tenant hit: the second read exercises the cache.
     expect(getArgoAppsResult).toHaveBeenCalledTimes(2)
-    expect(getAlerts).toHaveBeenCalledTimes(2)
+    expect(getAlertsOrThrow).toHaveBeenCalledTimes(2)
     expect(cacheSet).toHaveBeenCalledTimes(2)
   })
 
@@ -212,7 +212,7 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
     expect(getArgoAppsResult).not.toHaveBeenCalled()
-    expect(getAlerts).not.toHaveBeenCalled()
+    expect(getAlertsOrThrow).not.toHaveBeenCalled()
   })
 
   it.each(["developer", "viewer"])("scopes a label-only %s team to its namespace (narwhal#659)", async (role) => {
@@ -251,7 +251,7 @@ describe("GET /api/my-apps — tenant-derived views", () => {
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: "Forbidden", code: "ACCESS_NOT_GRANTED" })
     expect(getArgoAppsResult).not.toHaveBeenCalled()
-    expect(getAlerts).not.toHaveBeenCalled()
+    expect(getAlertsOrThrow).not.toHaveBeenCalled()
   })
 
   // D-377-NOCACHE: an outage response must not be pinned for the TTL; an ok one is cached.
@@ -288,5 +288,19 @@ describe("GET /api/my-apps — multi-source applications (#1118)", () => {
 
     expect(body.scopedApps[0].revision).toBe("1234567, v1.20.20")
     expect(body.scopedEvents.map((e) => e.description)).toContain("Deployed revision 1234567, v1.20.20")
+  })
+})
+
+describe("my-apps hero when a source cannot be read (#1180)", () => {
+  it("is unknown, says so, and is not cached", async () => {
+    vi.mocked(auth).mockResolvedValue(platformUserA as never)
+    vi.mocked(getArgoAppsResult).mockResolvedValue({ apps: [], state: "ok" })
+    vi.mocked(getAlertsOrThrow).mockRejectedValue(new Error("x"))
+    vi.mocked(cacheSet).mockClear()
+    const body = await (await GET()).json()
+    expect(body.hero.mascot).toBe("unknown")
+    expect(body.hero.subtitle).toBe("Could not check: alerts")
+    expect(body.unavailable).toEqual(["alerts"])
+    expect(cacheSet).not.toHaveBeenCalled()
   })
 })

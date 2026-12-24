@@ -205,8 +205,13 @@ apiServer:
       value: "30"
     - name: audit-log-maxbackup
       value: "10"
+    # D-1160-AUDIT-SIZE (#1160, R512): alloy-logs reads audit.log only, so a file rotated away before it is read is
+    # lost (kind trial, 200 requests of 6 MB: 40 read at 100, all 200 at 1000). maxbackup stays 10 (CIS 1.2.21 needs
+    # >= 10), so the directory is bounded by maxsize: 11 files (measured peak 10982 MB; allow 13 GiB). Safe: a burst
+    # of up to about one file (1 GB) before Alloy catches up, at any fill; beyond that a whole file can be lost (200
+    # lines from an 872 MB fill survived once, 400 lines lost 166). Existing clusters: docs/common/unified-observability-contract.md.
     - name: audit-log-maxsize
-      value: "100"
+      value: "1000"
   extraVolumes:
     - name: enc
       hostPath: /etc/kubernetes/enc

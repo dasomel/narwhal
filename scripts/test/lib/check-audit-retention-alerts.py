@@ -17,7 +17,8 @@ and the alert path:
   - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
     (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
   - D-1160-LOSS: AuditLogLinesLost (apiserver events minus lines read, both 30s alignments, 10m or 20m, for 2m),
-    AuditLogWriteFailed and AuditLogLossUnobservable with their exact expressions (not measured on a cluster);
+    AuditLogWriteFailed and AuditLogLossUnobservable with their exact expressions; D-1160-SCRAPE-GUARD (no LinesLost
+    without a read sample in 2m) is checked by replaying a kind trial, not on a cluster;
   - the PodMonitor alloy-logs (k8s-monitoring extraObjects) is identical in GitOps and bootstrap, selects
     the alloy-logs pod, scrapes http-metrics and keeps only the two audit-component series and Alloy's write drops;
   - promtool behaviour cases run when promtool is installed (CI has none, the pins above cover it).
@@ -31,6 +32,9 @@ import tempfile
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hang_timeout import HANG_TIMEOUT
 
 LOKI = "gitops/charts/narwhal-apps/templates/loki.yaml"
 K8SMON = "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml"
@@ -76,7 +80,8 @@ def read_sum(window: str, off: str, first_off: str) -> str:
 def loss_branch(window: str, shifted: str) -> str:
     return (
         f'label_replace( ( sum(increase({EVENTS}[{window}] offset 30s)) - {read_sum(window, "", window)} ) > 100 '
-        f'and ( sum(increase({EVENTS}[{window}])) - {read_sum(window, " offset 30s", shifted)} ) > 100, '
+        f'and ( sum(increase({EVENTS}[{window}])) - {read_sum(window, " offset 30s", shifted)} ) > 100 '
+        f'and on() present_over_time({READ}[2m]), '
         f'"window", "{window}", "", "")'
     )
 
@@ -337,6 +342,19 @@ def loss_cases() -> list:
         # known gap: increase() does not see across a scrape gap at the start of its window
         ("loss: KNOWN GAP, alloy scrapes fail for 3m, false alarm one window later", pair(base, bad=lambda i: 80 <= i < 86),
          [("52m", lost, [w10])]),
+        # D-1160-SCRAPE-GUARD, from the 2026-12-24 kind trial (6m scrape block fired while nothing was lost)
+        ("loss: no alarm while alloy scrapes are blocked", pair(base, bad=lambda i: 80 <= i < 92), quiet("42m", "43m", "44m", "45m", "46m")),
+        ("loss: no alarm while scrapes are blocked at 100 events/s", pair(lambda i: 3000, bad=lambda i: 80 <= i < 92),
+         quiet("42m", "43m", "44m", "45m", "46m")),
+        ("loss: one of two alloy-logs pods not scraped is still reported",
+         [events("0+150x80"), events("0+150x80", "b"), read("0+150x80"), read("0+150x39 stale", "b")], [("25m", lost, both)]),
+        # KNOWN GAP, shaped like the trial's API server restart (150s without samples, counter reset): the events between
+        # the last scrape and the shutdown are never counted, so a loss close to the restart is cancelled by them
+        ("loss: KNOWN GAP, 500 lost 3 minutes after an apiserver restart",
+         [events("0+360x40 stale _x3 900+360x3 2840+360x80"), read(" ".join(counter(lambda i: 360 + (500 if i == 48 else 0), at(48, 500))))],
+         quiet("27m", "28m", "30m", "33m", "35m", "40m")),
+        ("loss: control for the restart gap, the same 500 lost without a restart",
+         pair(lambda i: 360 + (500 if i == 48 else 0), at(48, 500)), [("28m", lost, both)]),
         ("loss: read series absent is the stall alert's case", [events(steady), up("1+0x80")],
          quiet("25m") + [("25m", stalled, [{"exp_labels": {"severity": "critical", "component_id": "loki.source.file.kube_apiserver_audit"}}])]),
         ("loss: audit metric absent", [up("1+0x80"), read(steady)],
@@ -435,7 +453,7 @@ def behavior(text: str) -> None:
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "rules.yaml").write_text(yaml.safe_dump({"groups": rules}))
         (Path(d) / "tests.yaml").write_text(yaml.safe_dump({"rule_files": ["rules.yaml"], "evaluation_interval": "30s", "tests": tests}))
-        r = subprocess.run(["promtool", "test", "rules", "tests.yaml"], cwd=d, capture_output=True, text=True)
+        r = subprocess.run(["promtool", "test", "rules", "tests.yaml"], cwd=d, capture_output=True, text=True, timeout=HANG_TIMEOUT)
     if r.returncode != 0:
         print(r.stdout + r.stderr, file=sys.stderr)
         raise SystemExit("FAIL: R458 promtool behaviour cases")
@@ -490,7 +508,10 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("bootstrap loki not scraped", "sh", "    kind: PodMonitor\n    metadata:\n      name: loki\n", "    kind: ServiceMonitor\n    metadata:\n      name: loki\n"),
     ("loss alert removed", "alerts", "- alert: AuditLogLinesLost", "- alert: AuditLogLinesLostOff"),
     ("loss alert threshold raised", "alerts", "              ) > 100\n              and", "              ) > 1000\n              and"),
-    ("loss alert second alignment threshold raised", "alerts", "              ) > 100,\n", "              ) > 1000,\n"),
+    ("loss alert second alignment threshold raised", "alerts", "              ) > 100\n              and on()", "              ) > 1000\n              and on()"),
+    ("loss alert: no read-sample guard", "alerts", "and on() present_over_time(", "or on() present_over_time("),
+    ("loss alert: guard resets on every failed scrape", "alerts", "kube_apiserver_audit\"}[2m]),", "kube_apiserver_audit\"}[30s]),"),
+    ("loss alert: guard too long to stop an alarm during a scrape block", "alerts", "kube_apiserver_audit\"}[2m]),", "kube_apiserver_audit\"}[20m]),"),
     ("loss alert loses the second alignment", "alerts", "              ) > 100\n              and", "              ) > 100\n              or"),
     ("loss alert events no longer shifted", "alerts", "[10m] offset 30s))", "[10m]))"),
     ("loss alert shift widened back to 1m", "alerts", "[10m] offset 30s))", "[10m] offset 1m))"),

@@ -28,28 +28,30 @@
     {
       "id": "e4",
       "type": "bug_fix",
-      "summary": "AuditLogLinesLost (30s alignments over 10m and 20m), AuditLogWriteFailed, AuditLogLossUnobservable. After review: present_over_time ([5m] offset 15m after a second review) first-sample branches in AuditLogBodyDropped, AuditLogLineDiscarded and AuditLogWriteFailed, min_over_time for new alloy-logs series, R458 pins the group shape."
+      "summary": "AuditLogLinesLost (30s alignments over 10m and 20m), AuditLogWriteFailed, AuditLogLossUnobservable. After review: present_over_time ([5m] offset 15m after a second review) first-sample branches in AuditLogBodyDropped, AuditLogLineDiscarded and AuditLogWriteFailed, min_over_time for new alloy-logs series, R458 pins the group shape. After a kind trial: D-1160-SCRAPE-GUARD (no AuditLogLinesLost without a read sample in 2m)."
     },
     {
       "id": "e5",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Static pins and promtool rule unit tests. No cluster.",
+      "scope": "Static pins, promtool rule unit tests, a one-node kind trial of the rules before the scrape guard, and a promtool replay of its raw samples.",
       "evidence": [
-        "test: check-audit-retention-alerts.py --mutation-verify rc 0 (80 mutations rejected, 70 promtool cases)",
+        "test: check-audit-retention-alerts.py --mutation-verify rc 0 (83 mutations rejected, 75 promtool cases)",
         "test: review reproductions on the first commit, re-run after the change: burst hidden by +2/s fires, 1200 lost with +20/s fires, on/off load fires, failed alloy scrapes no longer hide a burst, old write error stays quiet after one failed scrape",
-        "test: local model of increase() over scrape offsets and rate steps (not committed): candidates compared; timestamp() corrections rejected for false alarms"
+        "test: local model of increase() over scrape offsets and rate steps (not committed): candidates compared; timestamp() corrections rejected for false alarms",
+        "runtime: kind trial 2026-12-24 (one node, k8s v1.38.0): 200 maximum-size requests reported after 2m53s and 2m55s; with about +2 lines/s only the 20m window, 18 min late; with +20/s no alert (162 lost); 24 and 22 min of quiet and normal load without an alert; WriteFailed after 44s and 3m02s; LossUnobservable after 11m13s",
+        "test: replay of the trial samples at three evaluation phases: the guard removes only the alarms during the 3 and 6 minute scrape blocks; all other intervals are identical"
       ]
     },
     {
       "id": "e6",
       "type": "limitation",
-      "summary": "Not run on a cluster. Hidden by design: a loss L while L <= 100 + (30 + d) x a rise or (30 - d) x a fall of the event rate (d = event sample age minus read sample age; at most 100 + 60 x change); for good when the change starts within about 3 minutes of the loss and lasts about 17 minutes or more (local model). Losses at or below about 100 lines and after Alloy read a line are not detected; nor is auditing off on one node, and a new apiserver target can hide a loss for up to 20 minutes. False alarms remain possible after alloy-logs scrapes fail for more than 2 minutes, on an alloy-logs restart under load and with bursts of thousands of requests every minute. A repeating load hides losses the same way; about 30 s of lines around an alloy-logs pod replacement can be hidden. The three first-sample rules miss a restart with an equal new value within about 5 minutes and can fire again after a data gap of more than 5 minutes."
+      "summary": "Run only on a one-node kind cluster, before the scrape guard; not on a multi-node installation. Hidden by design: a loss L while L <= 100 + (30 + d) x a rise or (30 - d) x a fall of the event rate (d = event sample age minus read sample age; at most 100 + 60 x change); for good when the change starts within about 3 minutes of the loss and lasts about 17 minutes or more (local model). Losses at or below about 100 lines and after Alloy read a line are not detected; nor is auditing off on one node, and a new apiserver target can hide a loss for up to 20 minutes. False alarms remain possible after alloy-logs scrapes fail for more than 2 minutes, on an alloy-logs restart under load and with bursts of thousands of requests every minute. A repeating load hides losses the same way; about 30 s of lines around an alloy-logs pod replacement can be hidden. The three first-sample rules miss a restart with an equal new value within about 5 minutes and can fire again after a data gap of more than 5 minutes. In the trial the difference fell to -1345 after an apiserver restart, so a loss close to a restart can stay hidden; alarms about 10 and 20 minutes after a blocked scrape remain."
     },
     {
       "id": "e7",
       "type": "completion_claim",
-      "summary": "Static detection change complete; cluster trial pending (e6)."
+      "summary": "Static change, one-node kind trial and replay complete; the guard is not yet verified on a cluster."
     },
     {
       "id": "e8",

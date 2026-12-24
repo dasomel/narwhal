@@ -851,10 +851,20 @@ spec:
     # came and went within the 10m one; each window has its own for: timer (label window). An alloy-logs series
     # not seen in the hour before also counts its smallest sample (increase() drops the first one, and a container
     # restart must not drop the earlier life); present_over_time keeps one failed scrape from making it new. Threshold 100 is
-    # below the one measured burst (160 lost, 2026-12-24, #1158 trial); normal-cluster noise is not measured.
-    # Cost: an alloy-logs restart under load, or 200-2000 requests about every 45s (local model: 13 of
+    # below the measured burst (160 flood lines lost). Cost: an alloy-logs restart under load, or 200-2000 requests about every 45s (local model: 13 of
     # 400 runs, none at 5 min intervals), can raise it; about 30s of lines lost around the replacement of an
     # alloy-logs pod can stay hidden; four range queries per window. Escape hatch: raise the threshold, drop the 20m branch or drop the rule.
+    # D-1160-SCRAPE-GUARD: `and on() present_over_time(<reads>[2m])` keeps the rule quiet while no alloy-logs read
+    # sample is current (a 6 min scrape block fired with nothing lost in the trial; AuditLogIngestStalled owns that
+    # state, after 5 min). One of several pods missing is still reported. 2m tolerates three failed scrapes and ends
+    # before `for:` can complete; an instant selector would restart `for:` on every failed scrape. Checked by replaying
+    # the trial's raw samples through promtool, not on a cluster.
+    # Trial (2026-12-24, one-node kind, k8s v1.38.0, Loki on filesystem, expression without the guard): 200 maximum-size
+    # requests -> 10m fired after 2m53s / 2m55s; with +2 lines/s only 20m, 18 min late, for about 1 min; with +20/s
+    # nothing (162 lost); 24 and 22 min of quiet and normal load without an alert. After an apiserver restart the
+    # difference fell to -1345 (below -100 for about 12 min in 10m, 22 min in 20m): events after the last scrape are
+    # never counted and increase() does not see across the 150s scrape gap when the window starts inside it, so a loss
+    # close to a restart can stay hidden. Alarms 10 and 20 min after a scrape block remain (same gap, read side).
     # AuditLogLossUnobservable covers the apiserver side of that comparison (the metric is ALPHA), the alloy-logs
     # side is AuditLogIngestStalled. AuditLogWriteFailed: the apiserver reported that it could not write an event.
     # OPEN (not covered): AuditLogIngestStalled watches lines READ from the audit file by alloy-logs, not
@@ -927,7 +937,8 @@ spec:
                     ) or vector(0)
                   )
                 )
-              ) > 100,
+              ) > 100
+              and on() present_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[2m]),
               "window", "10m", "", "")
             or
             label_replace(
@@ -955,7 +966,8 @@ spec:
                     ) or vector(0)
                   )
                 )
-              ) > 100,
+              ) > 100
+              and on() present_over_time(loki_source_file_read_lines_total{component_id="loki.source.file.kube_apiserver_audit"}[2m]),
               "window", "20m", "", "")
           for: 2m
           labels:

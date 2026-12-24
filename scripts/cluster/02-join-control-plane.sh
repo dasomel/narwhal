@@ -77,6 +77,18 @@ fi
 # shellcheck source=scripts/common/lib-harbor-ca.sh
 source "${HARBOR_CA_LIB}"
 
+# D-1142-JOIN-CONFIG (#1142): the join line is turned into a `kubeadm join --config` file, not executed.
+KUBEADM_JOIN_LIB="${STAGE_DIR:-/home/vagrant}/scripts/common/lib-kubeadm-join.sh"
+if [[ ! -r "${KUBEADM_JOIN_LIB}" ]]; then
+  KUBEADM_JOIN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../common" 2>/dev/null && pwd || true)/lib-kubeadm-join.sh"
+fi
+if [[ ! -r "${KUBEADM_JOIN_LIB}" ]]; then
+  echo "ERROR: lib-kubeadm-join.sh not readable at ${KUBEADM_JOIN_LIB}" >&2
+  exit 1
+fi
+# shellcheck source=scripts/common/lib-kubeadm-join.sh
+source "${KUBEADM_JOIN_LIB}"
+
 # D17: idempotency guard — see 02-join-worker.sh for the full rationale.
 # `kubeadm join --control-plane` is not idempotent and hard-fails
 # ("etcd data-dir not empty", ports in use, pki files already exist) on a
@@ -84,6 +96,8 @@ source "${HARBOR_CA_LIB}"
 # via a spurious `vagrant provision` while CNI is still converging.
 if [[ -f /etc/kubernetes/kubelet.conf ]]; then
   echo "Node already joined (kubelet.conf present) — skipping kubeadm join"
+  # D-1142-JOIN-FILE: a copy an earlier run left behind.
+  sudo rm -f /tmp/join-control-plane.sh
   harden_joined_node
   sync_harbor_containerd_ca "${MASTER1_IP}"
   echo "=== Control Plane Join Done (already joined) ==="
@@ -107,9 +121,12 @@ if [ "${PROVIDER:-vagrant}" = "kakao" ]; then
   echo "PROVIDER=kakao: expecting pre-staged /tmp/join-control-plane.sh (operator-supplied)"
 else
   echo "Fetching control plane join command from master-1..."
+  # D-1142-JOIN-FILE (#1142): the file holds the token (and on a control plane the certificate key). An
+  # older copy keeps its mode under scp, so it goes first; the new one is readable by this user only.
+  sudo rm -f /tmp/join-control-plane.sh
   for i in $(seq 1 $MAX_RETRIES); do
-    if sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
-      "vagrant@${MASTER1_IP}:/home/vagrant/join-control-plane.sh" /tmp/join-control-plane.sh 2>/dev/null; then
+    if (umask 077; sshpass -p "vagrant" scp -o StrictHostKeyChecking=no \
+      "vagrant@${MASTER1_IP}:/home/vagrant/join-control-plane.sh" /tmp/join-control-plane.sh 2>/dev/null); then
       echo "Join command fetched successfully"
       break
     fi
@@ -312,14 +329,15 @@ source "${KUBELET_KERNEL_LIB}"
 ensure_kubelet_kernel_defaults
 
 echo "Executing control plane join..."
-# Append --apiserver-advertise-address to use correct network interface and --patches for
+# The advertise address selects the correct network interface; the patches directory holds the
 # control-plane static Pod securityContext hardening (D-CP-STATIC-POD-SC).
-# LOCAL_IP is interpolated into a root shell command: accept only a dotted IPv4 address.
+# LOCAL_IP goes into the join configuration: accept only a dotted IPv4 address.
 if [[ ! "${LOCAL_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
   echo "ERROR: refusing non-IPv4 LOCAL_IP for kubeadm join: ${LOCAL_IP}" >&2
   exit 1
 fi
-sudo bash -c "$(cat /tmp/join-control-plane.sh) --apiserver-advertise-address=${LOCAL_IP} --patches=/etc/kubernetes/patches"
+kubeadm_join_from_command /tmp/join-control-plane.sh "" "${LOCAL_IP}" /etc/kubernetes/patches
+sudo rm -f /tmp/join-control-plane.sh # D-1142-JOIN-FILE: only after a successful join; a retry needs it
 
 # Same heap bound master-1 applies in 02-init-cluster.sh: this node renders its apiserver
 # from the shared ClusterConfiguration, which carries no memory request or ceiling.

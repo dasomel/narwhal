@@ -20,6 +20,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# shellcheck source=scripts/common/lib-kubeconfig.sh
+source "${REPO_ROOT}/scripts/common/lib-kubeconfig.sh"
+
+# D-1142-CERT-TMP (#1142): the client key is on disk only in a private directory that goes with the script.
+CERT_TMP="$(mktemp -d)"
+trap 'rm -rf "${CERT_TMP}"' EXIT
+
 #=========================================
 # Run a command on master-1 and print its stdout.
 #
@@ -116,29 +123,26 @@ case "${AUTH_METHOD}" in
     CONFIG=$(master_exec "cat ~/.kube/config")
 
     # Extract certificates
-    echo "$CONFIG" | awk '/certificate-authority-data:/ {print $2}' | base64 -d > /tmp/narwhal-ca.crt
-    echo "$CONFIG" | awk '/client-certificate-data:/ {print $2}' | base64 -d > /tmp/narwhal-client.crt
-    echo "$CONFIG" | awk '/client-key-data:/ {print $2}' | base64 -d > /tmp/narwhal-client.key
+    echo "$CONFIG" | awk '/certificate-authority-data:/ {print $2}' | base64 -d > "${CERT_TMP}/ca.crt"
+    echo "$CONFIG" | awk '/client-certificate-data:/ {print $2}' | base64 -d > "${CERT_TMP}/client.crt"
+    echo "$CONFIG" | awk '/client-key-data:/ {print $2}' | base64 -d > "${CERT_TMP}/client.key"
 
     # Set cluster
     kubectl config set-cluster "${CLUSTER_NAME}" \
       --server="${API_SERVER}" \
-      --certificate-authority=/tmp/narwhal-ca.crt \
+      --certificate-authority="${CERT_TMP}/ca.crt" \
       --embed-certs=true
 
     # Set credentials (certificate-based)
     kubectl config set-credentials "${CLUSTER_NAME}-admin" \
-      --client-certificate=/tmp/narwhal-client.crt \
-      --client-key=/tmp/narwhal-client.key \
+      --client-certificate="${CERT_TMP}/client.crt" \
+      --client-key="${CERT_TMP}/client.key" \
       --embed-certs=true
 
     # Set context
     kubectl config set-context "${CLUSTER_NAME}" \
       --cluster="${CLUSTER_NAME}" \
       --user="${CLUSTER_NAME}-admin"
-
-    # Cleanup temp files
-    rm -f /tmp/narwhal-ca.crt /tmp/narwhal-client.crt /tmp/narwhal-client.key
 
     echo "Certificate-based authentication configured."
     ;;
@@ -158,12 +162,12 @@ case "${AUTH_METHOD}" in
 
     # Get CA certificate from master
     CONFIG=$(master_exec "cat ~/.kube/config")
-    echo "$CONFIG" | awk '/certificate-authority-data:/ {print $2}' | base64 -d > /tmp/narwhal-ca.crt
+    echo "$CONFIG" | awk '/certificate-authority-data:/ {print $2}' | base64 -d > "${CERT_TMP}/ca.crt"
 
     # Set cluster
     kubectl config set-cluster "${CLUSTER_NAME}" \
       --server="${API_SERVER}" \
-      --certificate-authority=/tmp/narwhal-ca.crt \
+      --certificate-authority="${CERT_TMP}/ca.crt" \
       --embed-certs=true
 
     # Check if kubelogin (oidc-login) is installed
@@ -189,9 +193,6 @@ case "${AUTH_METHOD}" in
       --cluster="${CLUSTER_NAME}" \
       --user="${CLUSTER_NAME}-oidc"
 
-    # Cleanup
-    rm -f /tmp/narwhal-ca.crt
-
     echo ""
     echo "OIDC authentication configured."
     echo "Use 'kubectl config use-context ${CLUSTER_NAME}-oidc' to use OIDC auth."
@@ -209,7 +210,7 @@ case "${AUTH_METHOD}" in
 
     # Get CA certificate from master
     CONFIG=$(master_exec "cat ~/.kube/config")
-    echo "$CONFIG" | awk '/certificate-authority-data:/ {print $2}' | base64 -d > /tmp/narwhal-ca.crt
+    echo "$CONFIG" | awk '/certificate-authority-data:/ {print $2}' | base64 -d > "${CERT_TMP}/ca.crt"
 
     # Get or create service account token
     SA_NAME="${SA_NAME:-admin-user}"
@@ -225,20 +226,16 @@ case "${AUTH_METHOD}" in
     # Set cluster
     kubectl config set-cluster "${CLUSTER_NAME}" \
       --server="${API_SERVER}" \
-      --certificate-authority=/tmp/narwhal-ca.crt \
+      --certificate-authority="${CERT_TMP}/ca.crt" \
       --embed-certs=true
 
     # Set credentials (token-based)
-    kubectl config set-credentials "${CLUSTER_NAME}-token" \
-      --token="${TOKEN}"
+    kubeconfig_set_token "${CLUSTER_NAME}-token" "${TOKEN}"
 
     # Set context
     kubectl config set-context "${CLUSTER_NAME}-token" \
       --cluster="${CLUSTER_NAME}" \
       --user="${CLUSTER_NAME}-token"
-
-    # Cleanup
-    rm -f /tmp/narwhal-ca.crt
 
     echo "Token-based authentication configured."
     echo "Token valid for 1 year."

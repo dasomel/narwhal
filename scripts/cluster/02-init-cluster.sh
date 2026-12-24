@@ -555,8 +555,11 @@ if [[ -f "${serving_state}/bootstrap-pending" || -f "${serving_state}/join-pendi
   # 03-cni-install publishes these after the first node is serving a signed cert.
   JOIN_SUFFIX=.pending
 fi
+# D-1142-JOIN-FILE (#1142): both join files hold secrets. They exist as 700, owner vagrant (who fetches them
+# with scp), before the first byte is written; the redirect keeps mode and owner, and so does the rename in
+# 03-cni-install.sh.
+sudo install -o vagrant -g vagrant -m 700 /dev/null "/home/vagrant/join-command.sh${JOIN_SUFFIX}"
 kubeadm token create --print-join-command --kubeconfig "${LOCAL_KUBECONFIG}" > "/home/vagrant/join-command.sh${JOIN_SUFFIX}"
-chmod +x "/home/vagrant/join-command.sh${JOIN_SUFFIX}"
 
 # Generate join command for additional control plane nodes.
 #
@@ -571,8 +574,8 @@ chmod +x "/home/vagrant/join-command.sh${JOIN_SUFFIX}"
 CERT_KEY=$(sudo kubeadm init phase upload-certs --upload-certs \
   --config=/tmp/kubeadm-config.yaml --kubeconfig "${LOCAL_KUBECONFIG}" | tail -1)
 JOIN_CMD=$(kubeadm token create --print-join-command --kubeconfig "${LOCAL_KUBECONFIG}")
+sudo install -o vagrant -g vagrant -m 700 /dev/null "/home/vagrant/join-control-plane.sh${JOIN_SUFFIX}"
 echo "${JOIN_CMD} --control-plane --certificate-key ${CERT_KEY} --ignore-preflight-errors=all" > "/home/vagrant/join-control-plane.sh${JOIN_SUFFIX}"
-chmod +x "/home/vagrant/join-control-plane.sh${JOIN_SUFFIX}"
 
 # Harden node file permissions (CIS 1.1.9, 1.1.12, 4.1.1, 4.1.7, 4.1.9).
 # Non-fatal: failures must not block provisioning.

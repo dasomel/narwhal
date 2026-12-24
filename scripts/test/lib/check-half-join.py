@@ -20,7 +20,9 @@ JOIN = "scripts/cluster/02-join-control-plane.sh"
 PATCH = "scripts/cluster/patch-apiserver-memory.sh"
 HARBOR = "scripts/common/lib-harbor-ca.sh"
 WORKER = "scripts/cluster/02-join-worker.sh"
-INSTALLED = "harbor-ca.installed"  # written by the stub of the node script that installs the CA
+CERTS = "etc/containerd/certs.d/harbor.local.narwhal.internal"
+INSTALLED = CERTS + "/ca.crt"  # installed by the stub of the node script
+ENVIRON = "proc/7/environ"  # of the running kube-apiserver
 REG = "scripts/test/regression-check-kakao.sh"
 KUBELET = "etc/kubernetes/kubelet.conf"
 VIPFILE = "etc/kubernetes/manifests/kube-vip.yaml"
@@ -57,7 +59,7 @@ esac
 for last; do :; done
 case "$*" in
   *HARBOR_CA_PRESENT*) [ "$HARBOR" != unreachable ] || exit 255; echo HARBOR_CA_PRESENT ;;
-  *" scp "*ca.crt" "*|*"scp -o"*ca.crt" "*) echo ca >"$last" ;;
+  *" scp "*ca.crt" "*|*"scp -o"*ca.crt" "*) cp "$FAKE/master1/ca.crt" "$last" ;;
   *" scp "*|*"scp -o"*) cat "$FAKE/master1/$(basename "$last")" >"$last" ;;
   *) echo ClusterConfiguration ;;
 esac''',
@@ -67,7 +69,7 @@ esac''',
     # anonymous request) is there so that a script that asks that way gets the same answers.
     "kubectl": '''case "$*" in
   *"get --raw /livez"*)
-    case "$*" in *"--kubeconfig=$FAKE/etc/kubernetes/admin.conf --server=https://127.0.0.1:6443 "*) ;; *) exit 1 ;; esac
+    case "$*" in *"--kubeconfig=$FAKE/etc/kubernetes/admin.conf --server=https://127.0.0.1:6443 --request-timeout=5s "*) ;; *) exit 1 ;; esac
     [ -s "$FAKE/etc/kubernetes/admin.conf" ] || exit 1
     [ "$("$(dirname "$0")/next-answer")" = 200 ] ;;
   *) [ "$API" = up ] ;;
@@ -88,8 +90,8 @@ esac''',
     "curl": 'code=$("$(dirname "$0")/next-answer")\nprintf %s "$code"\n[ "$code" != 000 ]',
     "chown": "exit 0",
     "sleep": "exit 0",
-    # eight tries of each wait loop are enough here, and much faster than 60
-    "seq": "printf '1\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\n'",
+    # Eight tries of each wait loop are enough here, and much faster than 60. A loop with fewer than 60 gets none.
+    "seq": '[ "$2" -ge 60 ] || exit 0\nprintf \'1\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\n\'',
 }
 
 
@@ -101,6 +103,16 @@ def stub_dir():
         (Path(holder.name) / name).write_text("#!/bin/bash\n" + body + "\n")
         (Path(holder.name) / name).chmod(0o755)
     return holder
+
+
+@functools.lru_cache(maxsize=None)
+def ca(name):
+    """A self-signed certificate that passes validate_harbor_ca_bundle."""
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN={name}",
+                        "-keyout", f"{tmp}/key", "-out", f"{tmp}/crt"], check=True, capture_output=True,
+                       timeout=HANG_TIMEOUT)
+        return Path(f"{tmp}/crt").read_text()
 
 
 def make_root(fake, source, patch_source, harbor_source):
@@ -118,11 +130,16 @@ def make_root(fake, source, patch_source, harbor_source):
         (fake / d / "join-control-plane.sh").write_text(JOINLINE)
         (fake / d / "encryption-config.yaml").write_text("fake\n")
         (fake / d / "admission-config.yaml").write_text("fake\n")
-    (fake / "tmp/harbor-ca.crt").write_text("ca\n")
+    (fake / "tmp/harbor-ca.crt").write_text(ca("first"))
+    (fake / "master1/ca.crt").write_text(ca("first"))
+    (fake / "proc/7").mkdir(parents=True)
+    (fake / "proc/7/comm").write_text("kube-apiserver\n")
+    (fake / ENVIRON).write_text("HOME=/\0GOMEMLIMIT=2GiB\0")
     # One pass, so that an inserted path is never rewritten (on Linux the temporary directory is under /tmp).
     paths = re.compile(r"(?<![\w.}])/(etc|home/vagrant|tmp|root|var/log)\b")
     (fake / "home/vagrant/scripts/cluster/08-6b-harbor-containerd-tls-node.sh").write_text(
-        f'echo installed >"$FAKE/{INSTALLED}"\n')
+        f'mkdir -p "$FAKE/{CERTS}"\ncp "$1" "$FAKE/{INSTALLED}"\n'
+        f'echo "ca = \\"$FAKE/{INSTALLED}\\"" >"$FAKE/{CERTS}/hosts.toml"\n')
     for path, text in ((fake / "join.sh", source), (common / "lib-harbor-ca.sh", harbor_source),
                        (fake / "home/vagrant/scripts/cluster/patch-apiserver-memory.sh", patch_source)):
         path.write_text(paths.sub(lambda m: f"{fake}/{m.group(1)}", text))
@@ -142,7 +159,8 @@ class Node:
         env = dict(os.environ, PATH=f"{stub_dir().name}:{os.environ['PATH']}", FAKE=str(fake),
                    KUBEADM=kubeadm, LIVEZ=livez, API=api, MASTER1=master1, HARBOR=harbor, BOUNDED="", NODE_IP="192.0.2.12",
                    STAGE_DIR=f"{fake}/home/vagrant", CNI_CONF_DIR=f"{fake}/cni", CNI_WAIT_TIMEOUT="0",
-                   TMPDIR=str(fake / "tmp"), MANIFEST=str(fake / APISERVER))
+                   TMPDIR=str(fake / "tmp"), MANIFEST=str(fake / APISERVER), PROC_DIR=str(fake / "proc"))
+        env.pop("DOMAIN", None)
         env.pop("PROVIDER", None)
         if self.provider:
             env["PROVIDER"] = self.provider
@@ -277,6 +295,16 @@ def starting_then_serving(n):
         yield f"a server that came up after a few tries is refused: rc={r.returncode}: {err(r)}"
 
 
+def old_server_answers(n):
+    """200 from the server that still runs the manifest without the patch is not the patched one."""
+    n.put(ENVIRON, text="HOME=/\0")
+    if n.run().returncode == 0 or n.has(proof_of(n)):
+        yield "the old API server answers: reported as serving"
+        return
+    n.put(ENVIRON, text="HOME=/\0GOMEMLIMIT=2GiB\0")
+    yield from resumed(n, "the patched server took over")
+
+
 def master1_hung(n):
     """master-1 accepts and never answers: an error, not a run that never returns."""
     if n.provider == "kakao":
@@ -285,8 +313,29 @@ def master1_hung(n):
         yield "master-1 hung, fresh node: not refused before kubeadm"
     if n.run().returncode != 0:
         yield "after master-1 recovered: the join failed"
-    if n.run(master1="hung").returncode == 0:
-        yield "master-1 hung, finished node: rc=0"
+
+
+def finished_master1_away(n):
+    """A finished node with a good CA is not failed for a master-1 it cannot reach (up.sh would reboot it)."""
+    if n.provider == "kakao":
+        return
+    n.run()
+    (n.fake / "master1/ca.crt").write_text(ca("rotated"))
+    for away in ("hung", "down"):
+        yield from joined(n, f"finished node, good CA, master-1 {away}", master1=away)
+    if (n.fake / INSTALLED).read_text() != ca("first"):
+        yield "master-1 away: the local CA changed"
+    yield from joined(n, "finished node, master-1 back")
+    if (n.fake / INSTALLED).read_text() != ca("rotated"):
+        yield "a CA rotated on master-1 is not picked up"
+    for bad in ("garbage", None):
+        if bad is None:
+            n.drop(INSTALLED)
+        else:
+            n.put(INSTALLED, text=bad)
+        for away in ("hung", "down"):
+            if n.run(master1=away).returncode == 0:
+                yield f"finished node, {'bad' if bad else 'missing'} CA, master-1 {away}: rc=0"
 
 
 def harbor_ca_step_failed(n):
@@ -352,7 +401,7 @@ def legacy_half(n):
     yield from resumed(n, "mark set by hand")
 
 
-STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, starting_then_serving, master1_hung, harbor_ca_step_failed,
+STATES = [fresh_then_rerun, half_at_kubeadm, failed_before_kubelet_conf, later_step_failed, starting_then_serving, old_server_answers, master1_hung, finished_master1_away, harbor_ca_step_failed,
           kube_vip_step_failed,
           reset_then_half, only_kubelet_conf_removed_then_half, lost_kubelet_conf_master1_away, legacy_finished,
           legacy_half]
@@ -436,14 +485,21 @@ OTHER = [
     ("one answer is enough", PATCH, "-ge 3 ]", "-ge 1 ]", "200 once then dead: reported as serving"),
     ("a failure does not reset the count", PATCH, "      streak=0\n", "      :\n",
      "200 and 000 alternating: reported as serving"),
+    ("the process environment is not checked", PATCH, "grep -q '^GOMEMLIMIT=' <<<\"${running}\"", "true",
+     "the old API server answers: reported as serving"),
+    ("kubectl without a request timeout", PATCH, " --request-timeout=5s", "", "fresh join: rc=1"),
+    ("a wait that is too short", PATCH, "seq 1 60", "seq 1 1", "fresh join: rc=1"),
+    ("a good CA does not excuse an unreachable master-1", JOIN, 'if ! harbor_ca_check_local; then', "if true; then",
+     "good CA, master-1 hung: rc=1"),
+    ("a failed CA step is always only a warning", JOIN, 'if ! harbor_ca_check_local; then', "if false; then",
+     "missing CA, master-1 hung: rc=0"),
     ("the admin kubeconfig is not used", PATCH, '--kubeconfig="${ADMIN_KUBECONFIG}" ', "", "fresh join: rc=1"),
     ("the Harbor probe has no timeout", HARBOR, 'timeout 60 sshpass -p "vagrant" ssh', 'sshpass -p "vagrant" ssh',
      "unbounded ssh"),
     ("a fetch without connect limit", JOIN, "-o ConnectTimeout=10 ", "", "unbounded ssh"),
     ("the worker fetch is unbounded", WORKER, "timeout 60 sshpass", "sshpass", "unbounded ssh"),
-    ("a joined node gets no Harbor CA", JOIN,
-     '  sync_harbor_containerd_ca "${MASTER1_IP}"\n  echo "=== Control Plane Join Done (already',
-     '  echo "=== Control Plane Join Done (already', "the Harbor CA is missing"),
+    ("a joined node gets no Harbor CA", JOIN, '  if ! sync_harbor_containerd_ca "${MASTER1_IP}"; then',
+     "  if false; then", "the Harbor CA is missing"),
     ("a resume skips the root kubeconfig", JOIN, "sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config",
      '[[ "${resume_join:-false}" == true ]] || sudo cp -f /etc/kubernetes/admin.conf /root/.kube/config',
      "a resume leaves other files than a normal join"),

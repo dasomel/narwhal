@@ -109,7 +109,17 @@ if [[ -f /etc/kubernetes/kubelet.conf ]] && [[ "${resume_join:-false}" != true ]
   # D-1142-JOIN-FILE: a copy an earlier run left behind.
   sudo rm -f /tmp/join-control-plane.sh
   harden_joined_node
-  sync_harbor_containerd_ca "${MASTER1_IP}"
+  # D-JOINED-CA-WARN (#1172): up.sh answers a failure with `vagrant reload --provision`, so a finished node must
+  # not fail only because master-1 is away: that reboot can cost etcd quorum. A good local CA turns the failed
+  # sync into a warning; a missing or bad one stays an error. Cost: a CA rotated meanwhile arrives with the next
+  # run that reaches master-1.
+  if ! sync_harbor_containerd_ca "${MASTER1_IP}"; then
+    if ! harbor_ca_check_local; then
+      echo "ERROR: ${HARBOR_CA_LOCAL_MSG}, and it could not be synchronized from master-1" >&2
+      exit 1
+    fi
+    echo "WARN: Harbor CA not synchronized from master-1; keeping the valid local one. Run this again when master-1 is back." >&2
+  fi
   echo "=== Control Plane Join Done (already joined) ==="
   kubectl get nodes --request-timeout=10s 2>/dev/null || true
   exit 0

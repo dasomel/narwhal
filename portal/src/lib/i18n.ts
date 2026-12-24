@@ -725,7 +725,6 @@ export const ko = {
   "nodes.audit.badge.healthy": "Healthy",
   "nodes.audit.badge.tuneUp": "Tune Up",
   "nodes.audit.badge.urgent": "Urgent Update",
-  "nodes.audit.scanInsight": "Continuous Scan Insight",
 
   // nodes - audit tuning sections
   "nodes.audit.nodeTuning": "노드 튜닝",
@@ -770,6 +769,18 @@ export const ko = {
   "nodes.audit.showAll": "전체 보기",
   "nodes.audit.actionOnly": "조치 필요만",
   "nodes.audit.allPassed": "모든 검사 통과",
+  "nodes.audit.notAvailable": "확인할 수 없음",
+  "nodes.audit.state.unknown": "미확인",
+  "nodes.status.rebootUnknown": "재부팅 필요 여부 확인 불가",
+  "nodes.workload.unavailable": "파드 목록을 확인할 수 없음",
+  "podHealth.notReady": "준비 안 됨",
+  "podHealth.pending": "대기 중",
+  "podHealth.completed": "완료",
+  "podHealth.failed": "실패",
+  "podHealth.terminating": "종료 중",
+  "podHealth.unknown": "알 수 없음",
+  "nodes.audit.summary.incomplete": "일부 미확인",
+  "nodes.audit.summary.notChecked": "값이 없거나 비교할 기준이 없어 판정하지 않은 항목: {count}개",
 
   // nodes - config hint
   "nodes.audit.configHint": "설정 위치",
@@ -2440,7 +2451,6 @@ export const en: Record<keyof typeof ko, string> = {
   "nodes.audit.badge.healthy": "Healthy",
   "nodes.audit.badge.tuneUp": "Tune Up",
   "nodes.audit.badge.urgent": "Urgent Update",
-  "nodes.audit.scanInsight": "Continuous Scan Insight",
 
   // nodes - audit tuning sections
   "nodes.audit.nodeTuning": "Node Tuning",
@@ -2485,6 +2495,18 @@ export const en: Record<keyof typeof ko, string> = {
   "nodes.audit.showAll": "Show all",
   "nodes.audit.actionOnly": "Action needed only",
   "nodes.audit.allPassed": "All checks passed",
+  "nodes.audit.notAvailable": "Not available",
+  "nodes.audit.state.unknown": "Unknown",
+  "nodes.status.rebootUnknown": "Reboot need unknown",
+  "nodes.workload.unavailable": "Pod list not available",
+  "podHealth.notReady": "Not ready",
+  "podHealth.pending": "Pending",
+  "podHealth.completed": "Completed",
+  "podHealth.failed": "Failed",
+  "podHealth.terminating": "Terminating",
+  "podHealth.unknown": "Unknown",
+  "nodes.audit.summary.incomplete": "Partly unknown",
+  "nodes.audit.summary.notChecked": "Items not judged: no value or nothing to compare with: {count}",
 
   // nodes - config hint
   "nodes.audit.configHint": "Config Hint",

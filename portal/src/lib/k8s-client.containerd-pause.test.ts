@@ -35,5 +35,6 @@ describe("getNodeDetail containerd sandbox recommendation (#976)", () => {
     const row = detail?.systemStatus.k8sTuning.containerdConfig.find((c) => c.key.startsWith("pinned_images.sandbox"))
     expect(row?.recommendedValue).toBe("registry.k8s.io/pause:3.10.2")
     expect(row?.key).toContain("sandbox_image")
+    expect(row?.currentValue).toBeNull()
   })
 })

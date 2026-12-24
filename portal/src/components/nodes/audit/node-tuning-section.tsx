@@ -12,12 +12,13 @@ import type { TranslationKey, Locale } from "@/lib/i18n"
 import { useAuditOpen } from "./audit-open-context"
 import {
   AuditItemDetail,
+  RowState,
   TRIGGER_CLS,
   ITEM_CLS,
   TRIGGER_LABEL,
   type SystemStatusInput,
 } from "./audit-item-detail"
-import { computeActionItems } from "./system-check-summary"
+import { computeActionItems, computeNotChecked } from "./system-check-summary"
 
 interface NodeTuningSectionProps {
   locale: Locale
@@ -47,7 +48,8 @@ export function NodeTuningSection({ locale, nodeName, userRole, systemStatus }: 
   const [showAll, setShowAll] = useState(false)
 
   const actionIds = computeActionItems(systemStatus)
-  const visibleItems = showAll ? NODE_ITEMS : NODE_ITEMS.filter(it => actionIds.has(it.id))
+  const notChecked = computeNotChecked(systemStatus)
+  const visibleItems = showAll ? NODE_ITEMS : NODE_ITEMS.filter(it => actionIds.has(it.id) || notChecked.has(it.id))
 
   function itemProps(value: string) {
     return {
@@ -86,6 +88,7 @@ export function NodeTuningSection({ locale, nodeName, userRole, systemStatus }: 
                   <span className={`${TRIGGER_LABEL} ${hover} transition-colors`}>
                     <Icon className={`h-4 w-4 ${color}`} />
                     {t(labelKey)}
+                    <RowState id={id} actionIds={actionIds} notChecked={notChecked} locale={locale} />
                   </span>
                 </AccordionTrigger>
                 <AccordionContent className="border-t border-border bg-card">

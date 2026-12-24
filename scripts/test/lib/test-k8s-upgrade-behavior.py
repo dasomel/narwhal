@@ -2,6 +2,7 @@
 """R471b (#977): behavioural harness for scripts/ops/upgrade-k8s.sh with stubbed CLIs."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 import json
 import os
@@ -11,12 +12,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
+
+from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
 
 ROOT = Path(__file__).resolve().parents[3]
 UPGRADE_SH = ROOT / "scripts/ops/upgrade-k8s.sh"
 BASH_BIN = "/bin/bash" if Path("/bin/bash").is_file() else "bash"
 GOOD_REL_DATE = (date.today() - timedelta(days=14)).isoformat()
+_STOP = threading.Event()  # set on Ctrl-C: the running cases start no further script
 
 APISERVER_YAML_TMPL = """apiVersion: v1
 kind: Pod
@@ -987,12 +993,14 @@ sys.exit(2)
 
 
 def run_cli(env_info: dict, node_args: list[str], extra: list[str], overrides: dict | None = None) -> subprocess.CompletedProcess:
+    if _STOP.is_set():
+        raise RuntimeError("interrupted")
     env = {k: v for k, v in env_info.items() if isinstance(v, str) and k != "kubeconfig"}
     env["HOME"] = os.environ.get("HOME", "/tmp")
     if overrides:
         env.update(overrides)
-    cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_info["kubeconfig"], "--timeout", "5"] + node_args + extra
-    return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=60)
+    cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_info["kubeconfig"], "--timeout", SUCCESS_WAIT] + node_args + extra
+    return subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
 
 
 def read_report(env_info: dict) -> dict:
@@ -1246,9 +1254,9 @@ def test_plus1_minor_apply_kube_bench_report_history_and_rollback():
         )
         assert r.returncode == 0, f"+1 minor apply failed: {r.stdout}\n{r.stderr}"
         log = env["log_file"].read_text()
-        assert "kubectl drain master-1 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in log
-        assert "kubectl drain master-2 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in log
-        assert "kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in log
+        assert f"kubectl drain master-1 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in log
+        assert f"kubectl drain master-2 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in log
+        assert f"kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in log
         assert "--patches" in log
         assert "/v1.36/deb/" in (root / "nodes/master-1/etc/apt/sources.list.d/kubernetes.list").read_text()
 
@@ -1320,7 +1328,7 @@ def test_drain_failure_and_cluster_keyed_state():
         nargs = ["--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1"]
         r = run_cli(env, nargs, ["--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"], overrides={"STUB_FAIL_DRAIN_NODE": "worker-1"})
         assert r.returncode != 0
-        assert "kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout=5s" in env["log_file"].read_text()
+        assert f"kubectl drain worker-1 --ignore-daemonsets --delete-emptydir-data --timeout={SUCCESS_WAIT}s" in env["log_file"].read_text()
         assert "UNCORDON COMMAND:" in r.stderr and "uncordon worker-1" in r.stderr
 
     # Finding 13: state.json keyed per cluster server URL hash
@@ -1439,7 +1447,7 @@ def test_m1_rollback_readyz_wait_and_timeout():
         sub_env = {k: v for k, v in env_to.items() if isinstance(v, str) and k != "kubeconfig"}
         sub_env["HOME"] = os.environ.get("HOME", "/tmp")
         sub_env["STUB_READYZ_FAIL"] = "1"
-        rb_to = subprocess.run(cmd, env=sub_env, text=True, capture_output=True, timeout=30)
+        rb_to = subprocess.run(cmd, env=sub_env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
         assert rb_to.returncode != 0
         assert "--rollback is idempotent" in rb_to.stderr
         kc_g = next(g for g in read_report(env)["gates"] if g["id"] == "rollback_kubeadm_config")
@@ -1551,7 +1559,7 @@ def test_l1_to_l8_and_open_questions():
         empty_m = root / "empty-manifests"
         empty_m.mkdir()
         sub_env = dict(os.environ, PATH=env["PATH"], STUB_NODE="master-1", STUB_NODE_DIR=str(root / "nodes/master-1"), K8S_MANIFEST_DIR=str(empty_m))
-        r_miss = subprocess.run([BASH_BIN, str(node_sh), "step-kubeadm", "first", "v1.35.8"], env=sub_env, text=True, capture_output=True, timeout=15)
+        r_miss = subprocess.run([BASH_BIN, str(node_sh), "step-kubeadm", "first", "v1.35.8"], env=sub_env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
         assert r_miss.returncode != 0 and "missing or invalid static-pod manifest" in r_miss.stderr, f"L7 missing explicit error: {r_miss.stderr}"
 
         # SIGTERM during apply prints current node's ROLLBACK COMMAND and UNCORDON COMMAND
@@ -1560,15 +1568,15 @@ def test_l1_to_l8_and_open_questions():
         sub_env2["HOME"] = os.environ.get("HOME", "/tmp")
         sub_env2["STUB_SLEEP_KUBEADM_NODE"] = "master-1"
         sub_env2["STUB_SLEEP_KUBEADM_SECS"] = "5"
-        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_sig["kubeconfig"], "--timeout", "5", "--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1", "--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
+        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env_sig["kubeconfig"], "--timeout", SUCCESS_WAIT, "--node", "master-1=u@master-1", "--node", "worker-1=u@worker-1", "--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
         proc = subprocess.Popen(cmd, env=sub_env2, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        deadline = time.time() + 15
+        deadline = time.time() + HANG_TIMEOUT
         while time.time() < deadline:
             if "kubeadm master-1 upgrade apply" in env_sig["log_file"].read_text():
                 break
             time.sleep(0.05)
         os.killpg(proc.pid, signal.SIGTERM)
-        _out, err = proc.communicate(timeout=15)
+        _out, err = proc.communicate(timeout=HANG_TIMEOUT)
         assert proc.returncode != 0 and "ROLLBACK COMMAND:" in err and "UNCORDON COMMAND:" in err, f"L7 SIGTERM must print rollback+uncordon hint; rc={proc.returncode} err={err}"
 
     # L8: stale state.json.lock refuses --apply with holder PID and leaves lock intact
@@ -1865,7 +1873,8 @@ def test_kubeadm_retry_once_after_local_readyz_and_report_fallback():
     # Local apiserver never becomes ready within --timeout -> no retry, FAIL with resume hint.
     with tempfile.TemporaryDirectory() as td:
         env = make_env(Path(td), [("master-1", "control-plane", "v1.35.7")])
-        r = run_cli(env, nargs, _apply_args(), overrides={"STUB_KUBEADM_FAIL_FIRST": "1", "STUB_NODE_READYZ_FAIL_FIRST": "9999"})
+        # Expiry is the subject here: a later --timeout wins over the one run_cli passes.
+        r = run_cli(env, nargs, _apply_args() + ["--timeout", "5"], overrides={"STUB_KUBEADM_FAIL_FIRST": "1", "STUB_NODE_READYZ_FAIL_FIRST": "9999"})
         assert r.returncode != 0
         assert env["log_file"].read_text().count("kubeadm master-1 upgrade apply") == 1
         assert "did not become ready" in r.stderr and "--apply --resume" in r.stderr, r.stderr
@@ -2052,15 +2061,15 @@ def test_fix6_apply_failure_and_signal_hint_order_and_state_write_failure():
         sub_env["HOME"] = os.environ.get("HOME", "/tmp")
         sub_env["STUB_SLEEP_KUBEADM_NODE"] = "master-2"
         sub_env["STUB_SLEEP_KUBEADM_SECS"] = "5"
-        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env["kubeconfig"], "--timeout", "5", "--node", "master-1=u@master-1", "--node", "master-2=u@master-2"] + plain
+        cmd = [BASH_BIN, str(UPGRADE_SH), "--kubeconfig", env["kubeconfig"], "--timeout", SUCCESS_WAIT, "--node", "master-1=u@master-1", "--node", "master-2=u@master-2"] + plain
         proc = subprocess.Popen(cmd, env=sub_env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        deadline = time.time() + 30
+        deadline = time.time() + HANG_TIMEOUT
         while time.time() < deadline:
             if "kubeadm master-2 upgrade node" in env["log_file"].read_text():
                 break
             time.sleep(0.05)
         os.killpg(proc.pid, signal.SIGTERM)
-        _out, err = proc.communicate(timeout=15)
+        _out, err = proc.communicate(timeout=HANG_TIMEOUT)
         order = [ln.split("--node ")[1].split()[0] for ln in err.splitlines() if ln.startswith("ROLLBACK COMMAND:")]
         assert order == ["master-2=u@master-2", "master-1=u@master-1"], f"M5 order {order}\n{err}"
     # L4: a state write that fails around a step is a step FAIL (set -e is off under `if !`), never a silent pass.
@@ -2321,8 +2330,29 @@ def main() -> int:
         test_stale_checkpoint_state_is_reported_and_kept,
         test_verify_cluster_topology_and_mirror_pod_poll,
     ]
-    for fn in tests:
-        fn()
+    # Every case has its own temp dir, stubs, state dir and environment, so they run in parallel (#1141).
+    pool = ThreadPoolExecutor(max_workers=4)
+    futures = {pool.submit(fn): fn.__name__ for fn in tests}
+    try:
+        for done in as_completed(futures):
+            if done.exception() is not None:
+                break  # leave the loop here: as_completed() is never told about a cancelled future and would wait for ever
+        pool.shutdown(cancel_futures=True)  # cancel the queued cases, wait for the running ones
+    except BaseException:  # Ctrl-C
+        _STOP.set()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)
+    failed = False
+    for fut, name in futures.items():
+        if fut.cancelled() or fut.exception() is None:
+            continue
+        failed = True
+        err = fut.exception()
+        print(f"FAIL: R471b {name}: {type(err).__name__}: {err}", file=sys.stderr)
+        traceback.print_exception(type(err), err, err.__traceback__)
+    if failed:
+        return 1
     print(f"PASS: R471b k8s upgrade behavioural harness ({len(tests)} suites passed)")
     return 0
 

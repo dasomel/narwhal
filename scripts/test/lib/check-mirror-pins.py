@@ -15,6 +15,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from hang_timeout import SUCCESS_WAIT
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'scripts/test/check-mirror-pins.py'
 LOAD = (ROOT / 'scripts/airgap/05-load-images.sh').read_text()
@@ -79,7 +81,7 @@ def run(script, *extra, images=None, mirror=None):
     tsv = Path(tmp, 'digests.tsv')
     tsv.write_text('# header\n' + ''.join(f'{k}\t{v}\t2026-10-31T00:00:00Z\tcrane digest\n' for k, v in TSV.items()))
     return subprocess.run([sys.executable, str(script), '--images', str(imgs), '--digests', str(tsv),
-                           '--mirror', mirror, '--timeout', '5', *extra], text=True, capture_output=True)
+                           '--mirror', mirror, '--timeout', SUCCESS_WAIT, *extra], text=True, capture_output=True)
 
 
 def harness(script, parity=True):

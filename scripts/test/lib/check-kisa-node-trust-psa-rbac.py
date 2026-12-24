@@ -43,6 +43,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 
 FILES = {
@@ -360,7 +362,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             )
             p = subprocess.run(
                 [sh, str(node_script), str(ca1), "test.internal"],
-                env=base_env, capture_output=True, text=True, timeout=30,
+                env=base_env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if p.returncode != 0:
                 errs.append(f"[{sh}] 08-6b migration failed: {p.stderr}")
@@ -377,7 +379,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             # 2) Idempotent re-run & CA rotation to CA2 & multi-cert valid bundle
             p2 = subprocess.run(
                 [sh, str(node_script), str(ca1), "test.internal"],
-                env=base_env, capture_output=True, text=True, timeout=30,
+                env=base_env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if p2.returncode != 0 or "already up to date" not in p2.stdout:
                 errs.append(f"[{sh}] 08-6b re-run not idempotent: rc={p2.returncode} out={p2.stdout!r}")
@@ -386,14 +388,14 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             bundle_ok.write_text(ca1.read_text() + "\n" + ca2.read_text(), encoding="utf-8")
             pb_ok = subprocess.run(
                 [sh, str(node_script), str(bundle_ok), "test.internal"],
-                env=base_env, capture_output=True, text=True, timeout=30,
+                env=base_env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pb_ok.returncode != 0:
                 errs.append(f"[{sh}] 08-6b rejected valid multi-cert bundle: {pb_ok.stderr}")
 
             p3 = subprocess.run(
                 [sh, str(node_script), str(ca2), "test.internal"],
-                env=base_env, capture_output=True, text=True, timeout=30,
+                env=base_env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if p3.returncode != 0 or "ca_changed=1" not in p3.stdout or ca_path.read_text(encoding="utf-8") != ca2.read_text(encoding="utf-8"):
                 errs.append(f"[{sh}] 08-6b CA rotation to CA2 failed: rc={p3.returncode} out={p3.stdout!r}")
@@ -428,7 +430,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             ):
                 pb = subprocess.run(
                     [sh, str(node_script), *bad_args],
-                    env=base_env, capture_output=True, text=True, timeout=30,
+                    env=base_env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
                 )
                 if pb.returncode == 0:
                     errs.append(f"[{sh}] 08-6b accepted {bad_label}")
@@ -448,14 +450,14 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             pk = subprocess.run(
                 [sh, str(node_script)],
                 env={**base_env, "DOMAIN": "test.internal"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pk.returncode != 0 or ca_path.read_text(encoding="utf-8") != ca1.read_text(encoding="utf-8"):
                 errs.append(f"[{sh}] 08-6b standalone kubectl mode failed: rc={pk.returncode} err={pk.stderr!r}")
             pk_empty = subprocess.run(
                 [sh, str(node_script)],
                 env={**base_env, "DOMAIN": "test.internal", "FAKE_EMPTY_CA": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pk_empty.returncode == 0:
                 errs.append(f"[{sh}] 08-6b standalone empty-secret mode must fail closed")
@@ -492,28 +494,28 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             )
             pj_absent = subprocess.run(
                 [sh, "-c", join_cmd], env={**base_env, "MASTER_HAS_CA": "0"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pj_absent.returncode != 0 or (j_certs / "harbor.join.test/hosts.toml").exists():
                 errs.append(f"[{sh}] sync_harbor_containerd_ca ABSENT should skip cleanly: rc={pj_absent.returncode}")
 
             pj_ssh_fail = subprocess.run(
                 [sh, "-c", join_cmd], env={**base_env, "FAKE_SSH_FAIL": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pj_ssh_fail.returncode == 0 or "HARBOR_CA_ABSENT" in pj_ssh_fail.stdout or (j_certs / "harbor.join.test/hosts.toml").exists():
                 errs.append(f"[{sh}] sync_harbor_containerd_ca SSH failure must fail loudly, got rc={pj_ssh_fail.returncode}")
 
             pj_unexp = subprocess.run(
                 [sh, "-c", join_cmd], env={**base_env, "FAKE_SSH_UNEXPECTED": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pj_unexp.returncode == 0 or (j_certs / "harbor.join.test/hosts.toml").exists():
                 errs.append(f"[{sh}] sync_harbor_containerd_ca unexpected probe output must fail loudly, got rc={pj_unexp.returncode}")
 
             pj_present = subprocess.run(
                 [sh, "-c", join_cmd], env={**base_env, "MASTER_HAS_CA": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             j_hosts = j_certs / "harbor.join.test/hosts.toml"
             if pj_present.returncode != 0 or not j_hosts.exists() or "skip_verify" in j_hosts.read_text(encoding="utf-8"):
@@ -543,19 +545,19 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             tls_runner.chmod(0o755)
             pt_nfail = subprocess.run(
                 [sh, str(tls_runner)], env={**base_env, "FAKE_NODES_FAIL": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pt_nfail.returncode == 0:
                 errs.append(f"[{sh}] 08-6 must fail loudly when kubectl get nodes fails")
             pt_nempty = subprocess.run(
                 [sh, str(tls_runner)], env={**base_env, "FAKE_NODES_EMPTY": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pt_nempty.returncode == 0:
                 errs.append(f"[{sh}] 08-6 must fail loudly when kubectl get nodes returns empty")
             pt_rfail = subprocess.run(
                 [sh, str(tls_runner)], env={**base_env, "FAKE_SSH_FAIL": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pt_rfail.returncode == 0:
                 errs.append(f"[{sh}] 08-6 must fail loudly when remote node apply fails")
@@ -596,14 +598,14 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             p2_fail = subprocess.run(
                 [sh, str(vagrant_shell)],
                 env={**base_env, "FAKE_086_RC": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if p2_fail.returncode != 0 or not p2_degraded.exists() or "08-6-tls-routes.sh failed" not in p2_degraded.read_text():
                 errs.append(f"[{sh}] 06-phase2-start.sh did not record 08-6 failure in PHASE2_DEGRADED: out={p2_fail.stdout!r}")
             p2_ok = subprocess.run(
                 [sh, str(vagrant_shell)],
                 env={**base_env, "FAKE_086_RC": "0"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if p2_ok.returncode != 0 or p2_degraded.exists():
                 errs.append(f"[{sh}] 06-phase2-start.sh healthy run produced PHASE2_DEGRADED: {p2_degraded.read_text() if p2_degraded.exists() else ''}")
@@ -715,7 +717,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
                 pk_fail = subprocess.run(
                     [sh, str(kakao_apply)],
                     env={**base_env, **kenv, "TF_DIR": str(tf_dir), "DOMAIN": "kakao.test"},
-                    capture_output=True, text=True, timeout=30,
+                    capture_output=True, text=True, timeout=HANG_TIMEOUT,
                 )
                 if pk_fail.returncode == 0:
                     errs.append(f"[{sh}] apply-harbor-ca-kakao.sh swallowed {klabel}")
@@ -725,7 +727,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             pk_ok = subprocess.run(
                 [sh, str(kakao_apply)],
                 env={**base_env, "TF_DIR": str(tf_dir), "DOMAIN": "kakao.test"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pk_ok.returncode != 0:
                 errs.append(f"[{sh}] apply-harbor-ca-kakao.sh success fixture failed: rc={pk_ok.returncode} err={pk_ok.stderr!r}")
@@ -750,7 +752,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
                 pd_fail = subprocess.run(
                     [sh, str(kakao_dist)],
                     env={**base_env, **kenv, "TF_DIR": str(tf_dir), "DOMAIN": "kakao.test"},
-                    capture_output=True, text=True, timeout=30,
+                    capture_output=True, text=True, timeout=HANG_TIMEOUT,
                 )
                 if pd_fail.returncode == 0:
                     errs.append(f"[{sh}] distribute-join-kakao.sh must fail on {mode_label}")
@@ -763,7 +765,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             pd_abs = subprocess.run(
                 [sh, str(kakao_dist)],
                 env={**base_env, "FAKE_KAKAO_HARBOR_MODE": "absent", "TF_DIR": str(tf_dir), "DOMAIN": "kakao.test"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pd_abs.returncode != 0:
                 errs.append(f"[{sh}] distribute-join-kakao.sh ABSENT should continue cleanly: rc={pd_abs.returncode} err={pd_abs.stderr!r}")
@@ -779,7 +781,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             pd_ok = subprocess.run(
                 [sh, str(kakao_dist)],
                 env={**base_env, "FAKE_KAKAO_HARBOR_MODE": "present", "TF_DIR": str(tf_dir), "DOMAIN": "kakao.test"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pd_ok.returncode != 0:
                 errs.append(f"[{sh}] distribute-join-kakao.sh PRESENT failed: rc={pd_ok.returncode} err={pd_ok.stderr!r}")
@@ -854,7 +856,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             psa_log.write_text("", encoding="utf-8")
             pp1 = subprocess.run(
                 [sh, str(psa_script)], env={**base_env, "EXISTING_NS": partial_ns},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pp1.returncode != 0:
                 errs.append(f"[{sh}] apply-psa-labels.sh partial run failed: {pp1.stderr}")
@@ -867,7 +869,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
 
             pp_req_partial = subprocess.run(
                 [sh, str(psa_script), "--require-all"], env={**base_env, "EXISTING_NS": partial_ns},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pp_req_partial.returncode == 0:
                 errs.append(f"[{sh}] apply-psa-labels.sh --require-all must fail when namespaces are missing")
@@ -876,7 +878,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             psa_log.write_text("", encoding="utf-8")
             pp2 = subprocess.run(
                 [sh, str(psa_script), "--require-all"], env={**base_env, "EXISTING_NS": all_14},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pp2.returncode != 0 or "14/14" not in pp2.stdout:
                 errs.append(f"[{sh}] apply-psa-labels.sh 14/14 --require-all run failed: rc={pp2.returncode} out={pp2.stdout!r}")
@@ -905,7 +907,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             ):
                 pp_err = subprocess.run(
                     [sh, str(psa_script)], env={**base_env, "EXISTING_NS": all_14, **err_env},
-                    capture_output=True, text=True, timeout=30,
+                    capture_output=True, text=True, timeout=HANG_TIMEOUT,
                 )
                 if pp_err.returncode == 0:
                     errs.append(f"[{sh}] apply-psa-labels.sh swallowed {err_label}")
@@ -934,7 +936,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
                     "PSA_NS_WAIT_TIMEOUT": "5",
                     "PSA_NS_WAIT_INTERVAL": "1",
                 },
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pg_wait_ok.returncode != 0 or "14/14" not in pg_wait_ok.stdout or "namespace chaos-testing " not in psa_log.read_text(encoding="utf-8"):
                 errs.append(f"[{sh}] 14-gitops-bootstrap PSA wait+strict failed on delayed chaos-testing: rc={pg_wait_ok.returncode} err={pg_wait_ok.stderr!r}")
@@ -949,7 +951,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
                     "PSA_NS_WAIT_TIMEOUT": "0",
                     "PSA_NS_WAIT_INTERVAL": "1",
                 },
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pg_miss.returncode == 0:
                 errs.append(f"[{sh}] 14-gitops-bootstrap must fail loudly when a namespace is missing after wait")
@@ -968,7 +970,7 @@ def check_behavior(texts: dict[str, str]) -> list[str]:
             pg_no_helper = subprocess.run(
                 [sh, str(missing_helper_runner)],
                 env={**base_env, "EXISTING_NS": all_14, "PSA_NS_WAIT_TIMEOUT": "0", "PSA_NS_WAIT_INTERVAL": "1"},
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=HANG_TIMEOUT,
             )
             if pg_no_helper.returncode == 0:
                 errs.append(f"[{sh}] 14-gitops-bootstrap must fail loudly when apply-psa-labels.sh is missing")

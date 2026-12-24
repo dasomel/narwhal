@@ -26,6 +26,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 LIB = "scripts/common/lib.sh"
 REG = "scripts/test/regression-check-kakao.sh"
 # Node-side scripts: run on the Ubuntu VM being provisioned (Vagrant provisioner or staged to
@@ -155,7 +157,7 @@ def run_guard(lib_text, release, env_extra=None):
         env.update(env_extra or {})
         p = subprocess.run(
             [find_bash(), "-c", f'. "{libp}"; require_supported_os; echo REACHED'],
-            env=env, capture_output=True, text=True, timeout=30,
+            env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
         )
         return p.returncode, p.stdout, p.stderr
 

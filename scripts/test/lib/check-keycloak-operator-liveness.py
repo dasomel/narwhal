@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 START_MARKER = '# D-KC-OPERATOR-LIVENESS:'
 END_MARKER = 'echo "Waiting for Keycloak Operator deployment..."'
@@ -146,7 +148,7 @@ def run_block(block: str, dep: dict, repeat: int = 1) -> dict:
         state_file.write_text(json.dumps(copy.deepcopy(dep)))
         env = dict(os.environ, PATH=f'{td_path}:{os.environ["PATH"]}', R348_STATE=str(state_file))
         script = 'set -euo pipefail\n' + '\n'.join([block] * repeat)
-        proc = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, timeout=10)
+        proc = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         assert proc.returncode == 0, f'block failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}'
         return json.loads(state_file.read_text())
 

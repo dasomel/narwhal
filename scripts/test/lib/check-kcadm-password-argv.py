@@ -21,6 +21,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 LIB = "scripts/common/lib.sh"
 VERIFY = "scripts/test/verify-cluster.sh"
 LOGINS = {
@@ -100,7 +102,7 @@ def stub_run(script, errs, label, expect_args=("config", "credentials"), user="u
         pw64 = subprocess.run(["base64"], input=SECRET, capture_output=True, text=True).stdout.strip()
         env = dict(os.environ, LOG=str(d), STUB_KCADM=str(d / "kcadm.sh"), PW64=pw64, PATH=f"{d}:{os.environ['PATH']}")
         res = subprocess.run(["bash", "-c", f"set -euo pipefail\nKC_ADMIN_PASS={SECRET}\n{script}"],
-                             capture_output=True, text=True, timeout=60, env=env)
+                             capture_output=True, text=True, timeout=HANG_TIMEOUT, env=env)
         if res.returncode != 0:
             errs.append(f"{label}: stub run failed rc={res.returncode} ({res.stderr.strip().splitlines()[-1][:80] if res.stderr.strip() else 'no stderr'})")
             return
@@ -122,7 +124,7 @@ def empty_password_run(lib_fn, errs):
         (d / "kubectl").chmod(0o755)
         env = dict(os.environ, LOG=str(d), PATH=f"{d}:{os.environ['PATH']}")
         res = subprocess.run(["bash", "-c", f"set -uo pipefail\n{lib_fn}\nkc_exec_pw '' config credentials; echo rc=$?"],
-                             capture_output=True, text=True, timeout=30, env=env)
+                             capture_output=True, text=True, timeout=HANG_TIMEOUT, env=env)
         if "rc=1" not in res.stdout or (d / "kubectl.ran").exists():
             errs.append("kc_exec_pw must return 1 for an empty password before running kubectl/kcadm")
 

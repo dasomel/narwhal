@@ -67,6 +67,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 LIB = "scripts/common/lib.sh"
 APISIX_DOC = "docs/common/apisix-admin-api.md"
 RECOVERY_DOC = "docs/common/apisix-etcd-recovery.md"
@@ -826,7 +828,7 @@ def run_block(src, code, hard, handler, server_url, extra_env=None, files=None):
         if env.get("POD_SH"):
             (d / "sh").symlink_to(env["POD_SH"])
         script = f'set -euo pipefail\nsource "{d}/lib.sh"\ncd "{d}"\n{code.replace("/tmp/", str(d) + "/")}\necho BLOCK-DONE\n'
-        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         read = lambda n: (d / n).read_text(encoding="utf-8", errors="surrogateescape") if (d / n).exists() else ""
         bao = [json.loads(line) for line in read("bao.log").splitlines()]
         kubeadm = [json.loads(line) for line in read("kubeadm.log").splitlines()]

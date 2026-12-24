@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 PREREQ = 'scripts/common/01-prerequisites.sh'
 SYSCTL_LIB = 'scripts/common/lib-kubelet-kernel-defaults.sh'
@@ -619,7 +621,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             for n in nodes:
                 cmd += ['--node', n]
             cmd += list(extra)
-            res = subprocess.run(cmd, env=env | (ov or {}), text=True, capture_output=True, timeout=45)
+            res = subprocess.run(cmd, env=env | (ov or {}), text=True, capture_output=True, timeout=HANG_TIMEOUT)
             assert (res.returncode != 0) == fail, f'rc={res.returncode}\nOUT:\n{res.stdout}\nERR:\n{res.stderr}'
             return res
 
@@ -886,7 +888,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
             assert not (local_bdir / 'patches/kube-controller-manager+strategic.yaml').exists()
 
             # Execute the exact printed rollback_command hint.
-            res_rb = subprocess.run(['bash', '-c', rb_cmd], env=env, text=True, capture_output=True, timeout=45)
+            res_rb = subprocess.run(['bash', '-c', rb_cmd], env=env, text=True, capture_output=True, timeout=HANG_TIMEOUT)
             assert res_rb.returncode == 0, f'rollback_command failed:\nCMD: {rb_cmd}\nOUT:\n{res_rb.stdout}\nERR:\n{res_rb.stderr}'
             for comp in ALL_STATIC_PODS:
                 assert (root / f'one/etc/kubernetes/manifests/{comp}.yaml').read_text() == sample_manifest(comp)
@@ -1206,7 +1208,7 @@ sys.exit('unexpected kubectl: ' + ' '.join(a))
         def run(extra=(), fail=False, ov=None):
             cmd = ['bash', str(ops_copy), '--kubeconfig', str(kc), '--timeout', '1',
                    '--node', 'master-1=u@master-1', '--node', 'worker-1=u@worker-1', *extra]
-            res = subprocess.run(cmd, env=env | (ov or {}), text=True, capture_output=True, timeout=45)
+            res = subprocess.run(cmd, env=env | (ov or {}), text=True, capture_output=True, timeout=HANG_TIMEOUT)
             assert (res.returncode != 0) == fail, f'rc={res.returncode}\nOUT:\n{res.stdout}\nERR:\n{res.stderr}'
             return res
 

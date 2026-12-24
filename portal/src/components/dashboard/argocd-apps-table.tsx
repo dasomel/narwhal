@@ -88,7 +88,7 @@ export function ArgoCDAppsTable({ apps: propApps }: ArgoCDAppsTableProps = {}) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ appName }),
-      }).then((r) => r.json()),
+      }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["argocd"] }),
   })
 

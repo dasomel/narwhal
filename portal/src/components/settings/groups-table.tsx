@@ -1,4 +1,5 @@
 "use client"
+import { fetchUsers } from "./users-table"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useState } from "react"
 import { Card } from "@/components/ui/card"
@@ -38,6 +39,15 @@ interface User {
 // Local state tracker: { [groupPk]: string[] }
 type PendingMap = Record<string, string[]>
 
+/** An error body is not a group list (#1180). Shared with the prewarmer. */
+export async function fetchGroups(): Promise<Group[]> {
+  const response = await fetch("/api/settings/groups")
+  if (!response.ok) throw new Error(String(response.status))
+  const groups = await response.json()
+  if (!Array.isArray(groups)) throw new Error("not a group list")
+  return groups
+}
+
 export function GroupsTable({ tools }: { tools: PlatformTool[] }) {
   const t = useT()
   const qc = useQueryClient()
@@ -50,20 +60,12 @@ export function GroupsTable({ tools }: { tools: PlatformTool[] }) {
 
   const { data: groups = [], isLoading, isError, refetch } = useQuery<Group[]>({
     queryKey: ["settings-groups"],
-    queryFn: async () => {
-      const res = await fetch("/api/settings/groups")
-      const json = await res.json()
-      return Array.isArray(json) ? json : []
-    },
+    queryFn: fetchGroups,
   })
 
   const { data: allUsers = [] } = useQuery<User[]>({
     queryKey: ["settings-users"],
-    queryFn: async () => {
-      const res = await fetch("/api/settings/users")
-      const json = await res.json()
-      return Array.isArray(json) ? json : []
-    },
+    queryFn: () => fetchUsers<User>(),
   })
 
   const mutation = useMutation({

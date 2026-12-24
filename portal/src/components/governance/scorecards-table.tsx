@@ -206,7 +206,7 @@ export function ScorecardsTable() {
       const params = new URLSearchParams()
       if (tierFilter !== "all") params.set("tier", tierFilter)
       if (ownerFilter !== "all") params.set("owner", ownerFilter)
-      return apiFetch(`/api/scorecards?${params}`, { signal }).then((r) => r.json())
+      return apiFetch(`/api/scorecards?${params}`, { signal }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
     },
     refetchInterval: 60_000,
   })

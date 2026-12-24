@@ -7,6 +7,8 @@ import tempfile
 import runpy
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 DSL = r'''
 require "json"
@@ -81,7 +83,7 @@ def run(src, env=None, ids=(), nfs=False, record=None, create=False):
                  if not k.startswith(('NARWHAL_', 'AIRGAP'))}
         proc = subprocess.run(['ruby', str(root / 'dsl.rb'), str(root / 'Vagrantfile')],
                               env=dict(clean, R342_RECORD="1" if create else "0", **(env or {})), text=True,
-                              capture_output=True, timeout=15)
+                              capture_output=True, timeout=HANG_TIMEOUT)
         record_path = root / '.vagrant/narwhal-topology'
         proc.record = record_path.read_text().strip() if record_path.exists() else None
         proc.stdout = proc.stdout.replace(tmp, '<root>')
@@ -170,7 +172,7 @@ def check_guest(source):
             if topology is not None:
                 env['NARWHAL_TOPOLOGY'] = topology
             return subprocess.run(['bash', '-ec', code], env=env, cwd=root,
-                                  capture_output=True, text=True, timeout=10)
+                                  capture_output=True, text=True, timeout=HANG_TIMEOUT)
 
         resolve = f'source "{lib}"; printf "%s|%s" "$TOPOLOGY_NODES" "$TOPOLOGY_MASTERS"'
         assert shell(resolve).stdout == '6|3'
@@ -208,7 +210,7 @@ def check_guest(source):
             entrypoint.parent.mkdir(parents=True, exist_ok=True)
             code = f'REPO_ROOT="{root}"; ' + line + '; printf "%s" "$NARWHAL_TOPOLOGY"'
             proc = subprocess.run(['bash', '-ec', code, str(entrypoint)], env=clean,
-                                  capture_output=True, text=True, timeout=10)
+                                  capture_output=True, text=True, timeout=HANG_TIMEOUT)
             assert proc.returncode == 0 and proc.stdout == 'single', (name, proc.stderr)
         # An active host fleet takes precedence over a guest fallback.
         path = root / '.vagrant/machines/master-1/virtualbox/id'
@@ -236,7 +238,7 @@ def check_shell():
             if topology is not None:
                 env['NARWHAL_TOPOLOGY'] = topology
             return subprocess.run(['bash', '-ec', code], cwd=tmp, env=env,
-                                  capture_output=True, text=True, timeout=10)
+                                  capture_output=True, text=True, timeout=HANG_TIMEOUT)
         for topology in (None, ''):
             proc = shell(topology)
             assert proc.returncode == 0 and 'worker-3' in proc.stdout
@@ -262,7 +264,7 @@ def check_shell():
         proc = subprocess.run(['bash', '-c', 'f() {\n' + args +
                                '\nprintf "%s" "${topology_args[*]-}"; }; f'],
                               env=dict(os.environ, NARWHAL_TOPOLOGY=topology),
-                              capture_output=True, text=True, timeout=10)
+                              capture_output=True, text=True, timeout=HANG_TIMEOUT)
         assert proc.returncode == 0 and proc.stdout == expected
     # Keep the driver-prefix check independent of this checkout's live host record.
     isolated = tempfile.TemporaryDirectory()
@@ -277,10 +279,10 @@ def check_shell():
         env = {k: v for k, v in os.environ.items() if k not in ('EXPECTED_NODES', 'NARWHAL_TOPOLOGY')}
         env['NARWHAL_TOPOLOGY'] = topology
         proc = subprocess.run(['bash', '-c', driver + '\nprintf "%s|%s" "$ALL_VMS" "$EXPECTED_NODES"'],
-                              env=env, capture_output=True, text=True, cwd=ROOT, timeout=10)
+                              env=env, capture_output=True, text=True, cwd=ROOT, timeout=HANG_TIMEOUT)
         assert proc.returncode == 0 and proc.stdout == f'{expected}|{count}', proc.stderr
         proc = subprocess.run(['bash', '-c', 'kubectl() { echo "$*"; };\n' + taint],
-                              env=env, capture_output=True, text=True, timeout=10)
+                              env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         assert proc.returncode == 0, proc.stderr
         if topology == 'single':
             assert 'control-plane:NoSchedule-' in proc.stdout

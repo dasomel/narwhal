@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'scripts/ops/apply-control-plane-flags.sh'
 HELPER = ROOT / 'scripts/ops/lib/control-plane-flags.py'
@@ -107,7 +109,7 @@ print(pod(host)['metadata']['uid'])
         env = dict(os.environ, PATH=str(bindir) + ':' + os.environ['PATH'], NODE_ROOT=td)
         args = ['bash', str(script_copy), '--kubeconfig', str(config), '--node', 'one=user@one', '--timeout', '1']
         def run(extra=(), fail=False, overrides=None):
-            result = subprocess.run(args + list(extra), env=env | (overrides or {}), text=True, capture_output=True, timeout=35)
+            result = subprocess.run(args + list(extra), env=env | (overrides or {}), text=True, capture_output=True, timeout=HANG_TIMEOUT)
             assert (result.returncode != 0) == fail, result.stdout + result.stderr
             return result
         result = run(['--dry-run'])

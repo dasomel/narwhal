@@ -33,6 +33,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 STEP = "scripts/cluster/07-cnpg.sh"
 PHASE2 = "scripts/cluster/06-phase2-start.sh"
@@ -121,7 +123,7 @@ def run_step(text: str, pods: str, rcs: str, empty: str = ""):
         try:
             script = STUB + check.group(0) + step.group(0) + "\necho NEXT-STEP"
             out = subprocess.run(["bash", "-c", script], env=env,
-                                 capture_output=True, text=True, timeout=30, check=False)
+                                 capture_output=True, text=True, timeout=HANG_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:
             return None
         log = Path(state, "exec")

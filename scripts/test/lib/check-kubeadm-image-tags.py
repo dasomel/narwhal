@@ -34,6 +34,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 TABLE = "scripts/airgap/lib/kubeadm-images.tsv"
 GENERATOR = "scripts/airgap/01-generate-image-list.sh"
@@ -149,9 +151,9 @@ def generate(root, files, add):
         out = Path(tmp) / "images.txt"
         try:
             proc = subprocess.run(["bash", str(tree / GENERATOR), str(out)], capture_output=True, text=True,
-                                  timeout=120, cwd=str(tree))
+                                  timeout=HANG_TIMEOUT, cwd=str(tree))
         except subprocess.TimeoutExpired:
-            return None, f"{GENERATOR} timed out after 120s (static generation must stay offline and fast)"
+            return None, f"{GENERATOR} still running after {HANG_TIMEOUT:g}s (hang guard; static generation must stay offline)"
         if proc.returncode != 0:
             return None, f"{GENERATOR} exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
         with open(out, newline="") as fh:

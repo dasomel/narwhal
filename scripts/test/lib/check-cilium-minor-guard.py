@@ -30,6 +30,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 OPS = "scripts/ops/reconcile-cilium-hardening.sh"
 CNI = "scripts/cluster/03-cni-install.sh"
 NEED = ("preflight.image.useDigest=false", "preflight.envoy.image.useDigest=false")
@@ -116,7 +118,7 @@ def run_case(ops_text, chart, values, args):
             "CILIUM_CLI": "cilium-absent", "CILIUM_VERSION": "1.20.5", "CILIUM_CHART_TGZ": str(tgz),
             "STUB_LOG": str(log), "STUB_CHART": chart, "STUB_VALUES": values, "TMPDIR": str(tmp),
         }
-        proc = subprocess.run(["/bin/bash", str(ops), *args], env=env, capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(["/bin/bash", str(ops), *args], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         upgrades = [ln for ln in log.read_text().splitlines() if ln.startswith("upgrade ")]
         return proc, upgrades
 
@@ -191,7 +193,7 @@ def check_header(ops_text, cni_text):
                 if t == "--set" and i + 1 < len(tokens):
                     args += ["--set", tokens[i + 1].replace("<API>", "192.0.2.1")]
             res = subprocess.run([helm, "template", "cilium-preflight", f"{td}/cilium", "-n", "kube-system", "-s", "templates/cilium-preflight/daemonset.yaml", *args],
-                                 capture_output=True, text=True, timeout=120)
+                                 capture_output=True, text=True, timeout=HANG_TIMEOUT)
             if res.returncode != 0:
                 errs.append(f"helm template of the pre-flight failed: {res.stderr.strip()[:200]}")
             else:

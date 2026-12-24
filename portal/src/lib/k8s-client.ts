@@ -843,7 +843,8 @@ interface RawEvent {
 // D-LIST-PAGE-378: 25 pages x 200 = 5,000 events, the same ceiling as 10 x 500.
 const EVENTS_MAX_PAGES = 25
 
-export async function getEvents(namespace?: string): Promise<K8sEvent[]> {
+/** null: the events could not be read (#1180). */
+export async function getEvents(namespace?: string): Promise<K8sEvent[] | null> {
   if (namespace !== undefined) assertK8sNamespace(namespace)
   const path = namespace
     ? `/api/v1/namespaces/${safeK8sSegment(namespace)}/events`
@@ -872,7 +873,7 @@ export async function getEvents(namespace?: string): Promise<K8sEvent[]> {
     await cacheSet(cacheKey, events, cacheTtl("k8sEventsAll"))
     return events
   } catch {
-    return []
+    return null
   }
 }
 

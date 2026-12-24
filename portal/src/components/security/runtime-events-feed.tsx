@@ -59,7 +59,12 @@ export function RuntimeEventsFeed() {
 
   const { data: eventData, isLoading, isError, refetch } = useQuery<FalcoEvent[]>({
     queryKey: ["security-runtime-events", priority, timeRange],
-    queryFn: () => fetch(`/api/security/runtime-events?${params}`).then((r) => r.json()),
+    queryFn: async () => {
+      const response = await fetch(`/api/security/runtime-events?${params}`)
+      // #1180: an error body is not a list of events.
+      if (!response.ok) throw new Error(String(response.status))
+      return response.json()
+    },
     refetchInterval: autoRefresh ? 15_000 : false,
   })
   const events = useMemo(() => eventData ?? [], [eventData])

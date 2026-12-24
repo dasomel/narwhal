@@ -11,6 +11,8 @@ export async function GET(_req: Request) {
 
   try {
     const summary = await getSecuritySummary()
+    // #1180: the zeros of a failed read are not counts.
+    if (summary.failed) return NextResponse.json({ error: "Vulnerability reports could not be read", reason: "unreachable" }, { status: 503 })
     // #505: body already carries partial/partialReason; the header lets clients check without parsing.
     return NextResponse.json(summary, summary.partial ? { headers: { "X-Partial-Data": "true" } } : undefined)
   } catch (err) {

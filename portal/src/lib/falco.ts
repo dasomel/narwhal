@@ -134,28 +134,24 @@ interface GetRuntimeEventsOpts {
   limit?: number
 }
 
+/** Throws when Loki cannot be read: an empty list means no events (#1180). */
 export async function getRuntimeEvents(opts: GetRuntimeEventsOpts = {}): Promise<FalcoEvent[]> {
   const { priority, sinceMinutes = 60, limit = 100 } = opts
   const cacheKey = cacheKeys.falcoEvents(priority, sinceMinutes, limit)
   const cached = await cacheGet<FalcoEvent[]>(cacheKey)
   if (cached) return cached
 
-  try {
-    // Falcosidekick `source` label = Falco event source (e.g. "syscall"), not literal "falco" (the
-    // literal source=falco exists only on Alertmanager alerts).
-    // Use `rule` label presence as Falco-specific identifier (only Falcosidekick streams have it).
-    const logql = priority
-      ? `{rule=~".+", ${lokiPriorityMatcher(priority)}}`
-      : `{rule=~".+"}`
+  // Falcosidekick `source` label = Falco event source (e.g. "syscall"), not literal "falco" (the
+  // literal source=falco exists only on Alertmanager alerts).
+  // Use `rule` label presence as Falco-specific identifier (only Falcosidekick streams have it).
+  const logql = priority
+    ? `{rule=~".+", ${lokiPriorityMatcher(priority)}}`
+    : `{rule=~".+"}`
 
-    const events = await queryLoki(logql, sinceMinutes, limit)
+  const events = await queryLoki(logql, sinceMinutes, limit)
 
-    await cacheSet(cacheKey, events, cacheTtl("falcoEvents"))
-    return events
-  } catch (err) {
-    console.warn("[falco] getRuntimeEvents failed:", err instanceof Error ? err.message : err)
-    return []
-  }
+  await cacheSet(cacheKey, events, cacheTtl("falcoEvents"))
+  return events
 }
 
 export async function getCriticalRuntimeAlerts(): Promise<FalcoEvent[]> {

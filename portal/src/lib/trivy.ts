@@ -237,6 +237,8 @@ export interface WorkloadVulnerabilityList {
   rows: WorkloadVulnRow[]
   partial: boolean
   partialReason?: PartialReason
+  /** #1180: the reports could not be read; `rows` says nothing about the cluster. */
+  failed?: boolean
 }
 
 export async function getWorkloadVulnerabilitiesWithMeta(): Promise<WorkloadVulnerabilityList> {
@@ -252,7 +254,7 @@ export async function getWorkloadVulnerabilitiesWithMeta(): Promise<WorkloadVuln
     return { rows, partial, partialReason }
   } catch (err) {
     console.warn("[trivy] getWorkloadVulnerabilities failed:", err instanceof Error ? err.message : err)
-    return { rows: [], partial: false }
+    return { rows: [], partial: false, failed: true }
   }
 }
 
@@ -260,33 +262,33 @@ export async function getWorkloadVulnerabilities(): Promise<WorkloadVulnRow[]> {
   return (await getWorkloadVulnerabilitiesWithMeta()).rows
 }
 
+/** null: the image has no report. Throws when that cannot be told (#1180). */
 export async function getImageVulnReport(image: string): Promise<ImageVulnReport | null> {
   const cacheKey = cacheKeys.trivyImage(image)
   const cached = await cacheGet<ImageVulnReport>(cacheKey)
   if (cached) return cached
 
-  try {
-    const { items, partial } = await listVulnerabilityReports()
+  const { items, partial } = await listVulnerabilityReports()
 
-    const item = items.find((i) => buildImageString(i) === image)
-    if (!item) return null
-
-    const row = reportToWorkloadRow(item)
-    const report: ImageVulnReport = {
-      image,
-      digest: item.report.artifact.digest,
-      namespace: row.namespace,
-      workload: { kind: row.kind, name: row.name },
-      summary: row.summary,
-      vulnerabilities: reportToVulnerabilities(item),
-    }
-
-    if (!partial) await cacheSet(cacheKey, report, cacheTtl("trivyImage"))
-    return report
-  } catch (err) {
-    console.warn("[trivy] getImageVulnReport failed:", err instanceof Error ? err.message : err)
+  const item = items.find((i) => buildImageString(i) === image)
+  if (!item) {
+    // A list cut short is not proof that the image has no report.
+    if (partial) throw new Error("VulnerabilityReports list is incomplete")
     return null
   }
+
+  const row = reportToWorkloadRow(item)
+  const report: ImageVulnReport = {
+    image,
+    digest: item.report.artifact.digest,
+    namespace: row.namespace,
+    workload: { kind: row.kind, name: row.name },
+    summary: row.summary,
+    vulnerabilities: reportToVulnerabilities(item),
+  }
+
+  if (!partial) await cacheSet(cacheKey, report, cacheTtl("trivyImage"))
+  return report
 }
 
 export async function getTopVulnerableImages(limit = 5): Promise<WorkloadVulnRow[]> {

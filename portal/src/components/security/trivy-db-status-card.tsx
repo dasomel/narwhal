@@ -79,11 +79,13 @@ export function TrivyDbStatusCard() {
   const { scanner } = data
   const needsFix = data.overall === "stale" || data.overall === "missing"
   const scannerLine =
-    scanner.state === "failing"
-      ? t("security.trivyDb.scanner.failing", { failures: scanner.recentScanFailures, time: scanner.lastFailureAt ? day(scanner.lastFailureAt) : "-", count: scanner.reportCount })
+    scanner.state === "unknown"
+      ? t("security.trivyDb.scanner.unknown")
+      : scanner.state === "failing"
+      ? t("security.trivyDb.scanner.failing", { failures: scanner.recentScanFailures ?? 0, time: scanner.lastFailureAt ? day(scanner.lastFailureAt) : "-", count: scanner.reportCount ?? 0 })
       : scanner.state === "no-reports"
         ? t("security.trivyDb.scanner.noReports")
-        : t("security.trivyDb.scanner.ok", { count: scanner.reportCount, time: scanner.newestReportAt ? day(scanner.newestReportAt) : "-" })
+        : t("security.trivyDb.scanner.ok", { count: scanner.reportCount ?? 0, time: scanner.newestReportAt ? day(scanner.newestReportAt) : "-" })
 
   return (
     <section className="rounded-lg border bg-card p-4 space-y-4" aria-labelledby="trivy-db-title">

@@ -19,20 +19,13 @@ async function fetchSecuritySummary(): Promise<SecuritySummary | null> {
   }
 }
 
-async function fetchWorkloadVulnerabilities(): Promise<{ rows: WorkloadVulnRow[]; partial: boolean }> {
+async function fetchWorkloadVulnerabilities(): Promise<{ rows: WorkloadVulnRow[]; partial: boolean; failed?: boolean }> {
   try {
     const { getWorkloadVulnerabilitiesWithMeta } = await import("@/lib/trivy")
     return await getWorkloadVulnerabilitiesWithMeta()
   } catch {
-    return { rows: [], partial: false }
+    return { rows: [], partial: false, failed: true }
   }
-}
-
-const emptySummary: SecuritySummary = {
-  totals: { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 },
-  scannedImages: 0,
-  scannedWorkloads: 0,
-  lastUpdated: new Date().toISOString(),
 }
 
 function totalVulns(row: WorkloadVulnRow): number {
@@ -70,7 +63,8 @@ export default async function SecurityPage() {
     fetchWorkloadVulnerabilities(),
   ])
 
-  const effectiveSummary = summary ?? emptySummary
+  // #1180: a failed read has no counts to show.
+  const counts = summary && !summary.failed ? summary : null
   const initialVulns = vulnList.rows
   const partial = Boolean(summary?.partial) || vulnList.partial
 
@@ -90,13 +84,13 @@ export default async function SecurityPage() {
       {partial && <DataState state="partial" detailKey="securityPartial" />}
 
       {/* 2. Counter cards */}
-      <SeverityCounters summary={effectiveSummary} locale={locale} />
+      {counts ? <SeverityCounters summary={counts} locale={locale} /> : <DataState state="unavailable" reason={t(locale, "security.reportsUnreadable")} />}
 
       {/* 2b. Scanner DB presence/freshness (cluster-admin only, read-only) */}
       <TrivyDbStatusCard />
 
       {/* 3. Severity distribution chart */}
-      <SeverityDistributionChart summary={effectiveSummary} />
+      {counts && <SeverityDistributionChart summary={counts} />}
 
       {/* 4. Top 5 vulnerable images */}
       {top5.length > 0 && (
@@ -135,7 +129,7 @@ export default async function SecurityPage() {
           <TabsTrigger value="runtime">{t(locale, "security.tab.runtime")}</TabsTrigger>
         </TabsList>
         <TabsContent value="vulnerabilities" className="mt-4">
-          <VulnerabilitiesTable initialData={initialVulns} />
+          <VulnerabilitiesTable initialData={vulnList.failed ? undefined : initialVulns} />
         </TabsContent>
         <TabsContent value="runtime" className="mt-4">
           <RuntimeEventsFeed />

@@ -101,8 +101,8 @@ function buildScopedHero(
   }
 
   if (mascot === "unknown") {
-    title = "Part of the sea is out of sight"
-    subtitle = `Could not check: ${unavailable.join(", ")}`
+    title = "Status not fully checked"
+    subtitle = "" // the unread sources are in `unavailable`
   }
 
   return { mode, mascot, title, subtitle, incidents: incidents.slice(0, 5) }

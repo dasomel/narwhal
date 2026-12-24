@@ -46,8 +46,8 @@ export function HeroSummary({ data }: HeroSummaryProps) {
         <Narwhal state={mascot} size={120} />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="text-[17px] font-semibold text-text-primary leading-tight">{copy.title}</div>
-        <div className="text-[13px] text-text-secondary mt-1">{copy.subtitle}</div>
+        <div className="text-[17px] font-semibold text-text-primary leading-tight">{mascot === "unknown" ? t("hero.unknown.title") : copy.title}</div>
+        {copy.subtitle && mascot !== "unknown" && <div className="text-[13px] text-text-secondary mt-1">{copy.subtitle}</div>}
         <div className="mt-3 flex flex-wrap gap-2">
           <span className={`text-xs px-2 py-1 rounded-full font-medium ${stateColor}`}>{stateLabel}</span>
           {summary && <>

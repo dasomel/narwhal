@@ -30,7 +30,7 @@ const COPY_WARNING = [
   "Something's bubbling up",
   "The depths are restless",
 ]
-const COPY_UNKNOWN = ["Part of the sea is out of sight"]
+const COPY_UNKNOWN = ["Status not fully checked"]
 const COPY_CRITICAL = [
   "Deep trouble",
   "Emergency surfaced",
@@ -357,7 +357,7 @@ export async function buildHeroResponse(scope: EffectiveScope): Promise<HeroResp
   const title = pickCopyTitle(mascot)
   let subtitle: string
   if (mascot === "unknown") {
-    subtitle = `Could not check: ${unavailable.join(", ")}`
+    subtitle = "" // the unread sources are in `unavailable`; the page names them in its language
   } else if (mode === "summary") {
     subtitle = `${nodeTotal ?? "—"} nodes · ${podTotal ?? "—"} pods · 0 incidents`
   } else if (mascot === "critical") {
@@ -403,7 +403,9 @@ export async function getHeroResponse(scope: EffectiveScope): Promise<HeroRespon
   // Cost: during an outage each request waits for the ArgoCD timeout instead of being
   // absorbed by the cache (intended). Escape hatch: drop the guard to cache again.
   // Cache failure is non-fatal — cacheSet swallows errors internally
-  if (hero.unavailable?.length === 0) await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
+  // Unread counts are not kept either (D-1180-NOCACHE-PARTIAL in prometheus.ts).
+  const counted = hero.summary?.nodes.total != null && hero.summary.pods.total != null
+  if (hero.unavailable?.length === 0 && counted) await cacheSet(cacheKey, hero, cacheTtl("heroSummary"))
 
   return hero
 }

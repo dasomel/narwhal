@@ -27,14 +27,18 @@ export function OverallBanner({ status }: { status: PlatformStatus }) {
   // Components that could not be read are "unknown", never counted as degraded (#1180).
   const problems = status.components.filter((c) => c.status === "degraded" || c.status === "down")
   const unread = status.components.filter((c) => c.status === "unknown")
-  const shown = status.overall === "unknown" || problems.length === 0 ? unread : problems
-  const counted = { count: shown.length, names: shown.map((c) => c.name).join(", ") }
-  const headline =
-    status.overall === "healthy"
-      ? t(headlineKey.healthy)
-      : shown.length === 0
-        ? t("status.headline.incomplete")
-        : t(headlineKey[shown === unread ? "unknown" : status.overall], counted)
+  const counted = (list: typeof unread) => ({ count: list.length, names: list.map((c) => c.name).join(", ") })
+
+  function buildHeadline(): string {
+    if (status.overall === "healthy") return t(headlineKey.healthy)
+    if (status.overall !== "unknown" && problems.length > 0) return t(headlineKey[status.overall], counted(problems))
+    const parts: string[] = []
+    if (status.incidents.length > 0) parts.push(t("status.headline.incidents", { count: status.incidents.length }))
+    if (unread.length > 0) parts.push(t("status.headline.unknown", counted(unread)))
+    else if (status.nodes === null) parts.push(t("status.headline.incomplete"))
+    return parts.join(" · ")
+  }
+  const headline = buildHeadline()
 
   return (
     <Card className="p-6">

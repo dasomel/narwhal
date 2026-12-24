@@ -8,7 +8,7 @@ import { StatusView } from "@/components/status/status-view"
 import { ClusterInfraView } from "@/components/architecture/cluster-infra-view"
 import { HeroZoneFromData } from "./hero-zone"
 import { MyAppsHero } from "@/components/my-apps/my-apps-hero"
-import { buildKpiModels } from "./dashboard-overview"
+import { buildKpiModels, DashboardOverview } from "./dashboard-overview"
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
@@ -26,6 +26,12 @@ describe("views of unreadable data (#1180)", () => {
     expect(html).toContain(ko["status.nodes.unavailable"])
     expect(html).not.toContain("0/0")
     expect(html).not.toContain("구성요소 저하")
+  })
+
+  it("says an unknown hero in the reader's language, without an English line", () => {
+    const html = render(createElement(MyAppsHero, { hero: { ...unknownHero, title: "Server title", subtitle: "Server subtitle", incidents: [] }, unavailable: ["alerts"] }))
+    expect(html).toContain(ko["hero.unknown.title"])
+    expect(html).not.toContain("Server")
   })
 
   it("renders the My Apps hero without invented counts and not as healthy", () => {
@@ -73,5 +79,56 @@ describe("views of unreadable data (#1180)", () => {
     expect(html).not.toMatch(/>0\/0<|>0</)
     expect(html).toContain(">—<")
     expect(html).toContain(ko["dataState.unavailable"])
+  })
+})
+
+describe("status banner headline (#1180 review)", () => {
+  const component = (status: string) => ({ id: "apiserver", name: "kube-apiserver", category: "control-plane", status, detail: "", source: "", impacts: [] })
+  const incident = { id: "a", severity: "warning", title: "A", component: null, startsAt: "", summary: "" }
+  const banner = (components: unknown[], incidents: unknown[], nodes: unknown = { total: 1, ready: 1 }) =>
+    render(createElement(OverallBanner, { status: { overall: "degraded", summary: "s", nodes, components, incidents, generatedAt: new Date().toISOString() } as never }))
+
+  it("says there are active incidents when everything was read", () => {
+    const html = banner([component("healthy")], [incident])
+    expect(html).toContain("활성 인시던트 1건")
+    expect(html).not.toContain(ko["status.headline.incomplete"])
+  })
+
+  it("names both the incident and the unread component", () => {
+    const html = banner([component("unknown")], [incident])
+    expect(html).toContain("활성 인시던트 1건")
+    expect(html).toContain("1개 구성요소 상태 불명: kube-apiserver")
+  })
+
+  it("says incomplete only when something is unread", () => {
+    expect(banner([component("healthy")], [], null)).toContain(ko["status.headline.incomplete"])
+  })
+})
+
+describe("home cards with old data and a failing refresh (#1180 review)", () => {
+  /** A query that once answered `data` and whose last refresh failed. */
+  function failed(client: QueryClient, key: unknown[], data: unknown) {
+    client.setQueryData(key, data)
+    client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new Error("503") })
+  }
+  const home = (seed: (client: QueryClient) => void) => {
+    const client = new QueryClient()
+    seed(client)
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(DashboardOverview, { title: "t", description: "d" })))
+  }
+
+  it("does not keep saying there are no alerts", () => {
+    const html = home((c) => failed(c, ["alerts"], []))
+    expect(html).not.toContain(ko["alerts.none"])
+    expect(html).toContain(ko["dataState.unavailable"])
+  })
+
+  it.each([
+    ["alerts", ["alerts"], [{ labels: { alertname: "OldAlert", severity: "warning" } }]],
+    ["charts", ["metrics-range", "cpu", 60], { data: [{ timestamp: 1, value: 2 }] }],
+    ["figures", ["metrics"], { cpu: 1, memory: 1, nodes: { total: 1, ready: 1 }, pods: { total: 1, running: 1 } }],
+    ["ArgoCD counts", ["argocd"], { summary: { total: 1, synced: 1, outOfSync: 0, degraded: 0 } }],
+  ])("marks old %s as stale", (_label, key, data) => {
+    expect(home((c) => failed(c, key, data))).toContain(ko["dataState.stale"])
   })
 })

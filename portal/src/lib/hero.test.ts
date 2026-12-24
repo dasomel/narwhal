@@ -55,3 +55,11 @@ describe("hero when a source cannot be read (#1180)", () => {
     expect(await getHeroResponse(admin)).toMatchObject({ mascot: "critical", unavailable: ["alerts"] })
   })
 })
+
+describe("hero cache (#1180 review)", () => {
+  it("does not keep an answer with unread counts", async () => {
+    vi.mocked(getClusterMetrics).mockResolvedValue(metrics(null))
+    await getHeroResponse(admin)
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+})

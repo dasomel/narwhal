@@ -23,7 +23,7 @@ RESTORE_FLAGS = {"--data-dir", "--name", "--initial-cluster", "--initial-cluster
 # Sentences a reader acts on and no block can enforce.
 RULES = ("`vagrant halt`한다", "**한 대만** 켜고", "하나라도 없으면 다음으로\n가지 않는다",
          "API 서버가 하나라도 돌면 restore하지 않는다", "어떤 클러스터에서도 실행한 적이 없다")
-TOOLS = ("bash", "sed", "awk", "grep", "cp", "mv", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
+TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
          "gzip", "tr")
 # Not a real registry reference, and no source line may start with the image key: the airgap image list generator
 # collects such lines from scripts/ (R475).
@@ -202,6 +202,8 @@ class Node:
             (self.t / "path" / tool).symlink_to(shutil.which(tool))
         for name, body in STUBS.items():
             self.stub(self.t / "path" / name, name, body)
+        # mv is logged: a move into "/" fails on a developer machine and would succeed as root on a node
+        self.stub(self.t / "path/mv", "mv", f'exec {shutil.which("mv")} "$@"')
         for name, body in TOOL_STUBS.items():
             self.stub(self.r / "bin" / name, name, body)
 
@@ -221,7 +223,7 @@ class Node:
             text = text.replace(prefix, f"{self.t}{prefix}")
         return text
 
-    def sh(self, *tags, values=None, setup=True):
+    def sh(self, *tags, values=None, setup=True, typed=False):
         """Run the tagged blocks in one shell, after the setup block; values fill the empty assignments."""
         script = []
         for tag in (("설정",) if setup else ()) + tags:
@@ -229,9 +231,12 @@ class Node:
             for name, value in (values or {}).items():
                 block = re.sub(rf"(?m)^{name}=[^\n]*$", lambda _: f"{name}='{value}'", block)
             script.append(self.local(block))
-        env = {"PATH": str(self.t / "path"), "T": str(self.t), "FILTER": FILTER, "HOME": str(self.t / "home")}
-        return subprocess.run([str(self.t / "path/bash"), "-c", "\n".join(script)], env=env, cwd=self.t,
-                              capture_output=True, text=True, timeout=HANG_TIMEOUT).stdout
+        env = {"PATH": str(self.t / "path"), "T": str(self.t), "FILTER": FILTER, "HOME": str(self.t / "home"), "LC_ALL": "C"}
+        bash, text = str(self.t / "path/bash"), "\n".join(script)
+        # typed: an interactive shell, where a failed ${X:?} ends only its own line and the next lines still run
+        args, stdin = ([bash, "--norc", "--noprofile", "-i"], text) if typed else ([bash, "-c", text], None)
+        return subprocess.run(args, input=stdin, env=env, cwd=self.t, capture_output=True, text=True,
+                              errors="replace", timeout=HANG_TIMEOUT, start_new_session=True).stdout
 
     def calls(self, word=""):
         log = self.t / "calls"
@@ -301,6 +306,19 @@ def case_stop(n):
     assert n.untouched()
     n.etcd_runs("kube-apiserver")
     assert "STOPPED " not in n.sh("중지"), "a running API server is reported stopped"
+
+
+# Blocks that move, delete or start something: pasted into a new shell without the setup block, each does nothing.
+DESTRUCTIVE = ("중지", "데이터 옮기기", "cold copy", "replay", "복원", "교체", "etcd 시작", "API 시작", "learner 시작",
+               "reset", "되돌리기")
+
+
+def case_no_setup(n):
+    for tag in DESTRUCTIVE:
+        n.sh(tag, setup=False, typed=True)
+        assert n.untouched() and n.installed() == sorted(MANIFESTS), f"[{tag}] acted without the setup block"
+        assert not n.calls("mv /") and not n.calls("mv -"), f"[{tag}] moves files without the setup block"
+        assert not n.calls("kubeadm reset") and not n.calls("snapshot restore"), f"[{tag}] acted without the setup block"
 
 
 def case_snapshot(n):
@@ -537,7 +555,7 @@ def case_receive(n):
     assert not (n.t / "remote").exists()
 
 
-CASES = (case_stopped, case_setup, case_stop, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
+CASES = (case_stopped, case_setup, case_stop, case_no_setup, case_snapshot, case_cold_copy, case_replay, case_restore_refused,
          case_restore_failed, case_restore, case_remove, case_rejoin_master1, case_reset, case_receive)
 
 
@@ -551,7 +569,8 @@ def run_case(code, case):
 
 
 # The tags each case runs; "설정" defines the functions of every block that runs after it.
-USES = {case_stopped: ("설정",), case_setup: ("설정",), case_stop: ("중지",), case_snapshot: ("snapshot",),
+USES = {case_stopped: ("설정",), case_setup: ("설정",), case_stop: ("중지",), case_no_setup: DESTRUCTIVE,
+        case_snapshot: ("snapshot",),
         case_cold_copy: ("cold copy",), case_replay: ("cold copy", "replay"), case_restore_refused: ("복원",),
         case_restore_failed: ("복원", "교체", "etcd 시작"),
         case_restore: ("복원", "교체", "etcd 시작", "API 시작", "controller 0", "Node 정리", "controller 시작", "복귀", "되돌리기"),
@@ -590,6 +609,7 @@ MUTATIONS = [
     ('tasks=$(ctr -n k8s.io tasks ls) || return 1', "tasks=$(ctr -n k8s.io tasks ls) || return 0"),
     ('[ -z "$state" ] || [ "$state" = STOPPED ] || return 1', '[ "$state" != RUNNING ] || return 1'),
     ('pod.namespace\\"==kube-system', 'pod.namespace\\"==default'),
+    ('  && install -d -m 700 "$OFF" \\\n  && mv', '\ninstall -d -m 700 "$OFF"\nmv'),
     ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "true"),
     ('mv /etc/kubernetes/manifests/*.yaml "$OFF/"', "rm /etc/kubernetes/manifests/*.yaml"),
     ("stopped etcd && stopped kube-apiserver && { ok=1", "stopped etcd && { ok=1"),

@@ -458,9 +458,9 @@ mkdir -p "$D" \
 
 ```bash
 # [중지] 한 control plane. manifest를 먼저 옮기고, 멈춘 것을 ctr로 확인한다
-OFF=${RUN:?}/off-$(now)
-install -d -m 700 "$OFF"
-mv /etc/kubernetes/manifests/*.yaml "$OFF/"
+OFF=${RUN:?}/off-$(now) \
+  && install -d -m 700 "$OFF" \
+  && mv /etc/kubernetes/manifests/*.yaml "$OFF/"
 ok=
 for i in $(seq 60); do
   stopped etcd && stopped kube-apiserver && { ok=1; break; }

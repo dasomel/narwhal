@@ -22,6 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 F = {
     "images": "scripts/airgap/images.txt",
@@ -196,7 +198,7 @@ def frozen_behavior(refresh_text):
             if "GITHUB_ACTIONS" not in extra_env:
                 env.pop("GITHUB_ACTIONS", None)
             return subprocess.run(["bash", str(lib / "refresh-image-digests.sh"), *args],
-                                  capture_output=True, text=True, env=env, timeout=60)
+                                  capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
 
         r = run({})  # regenerate: frozen rows must keep the old digest although the tag moved
         out = (lib / "image-digests.tsv").read_text()

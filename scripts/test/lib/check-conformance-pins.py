@@ -26,6 +26,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 PINS = "scripts/test/conformance/pinned-versions.env"
 RUNNER = "scripts/test/conformance/run-conformance.sh"
@@ -142,7 +144,7 @@ def bash_run(files, script, kstub=""):
         stub.write_text(STUB_KUBECTL)
         stub.chmod(0o755)
         env = {**os.environ, "PATH": f"{t}/bin:{os.environ['PATH']}", "KSTUB": kstub}
-        p = subprocess.run(["/bin/bash", "-c", f'. "{conf}/run-conformance.sh"; {script}'], capture_output=True, text=True, env=env, timeout=60)
+        p = subprocess.run(["/bin/bash", "-c", f'. "{conf}/run-conformance.sh"; {script}'], capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         return p.returncode, p.stdout, p.stderr
 
 

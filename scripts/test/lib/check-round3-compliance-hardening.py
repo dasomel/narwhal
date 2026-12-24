@@ -24,6 +24,8 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 FILES = {
     "velero_yaml": "gitops/charts/narwhal-apps/templates/velero.yaml",
@@ -212,7 +214,7 @@ def _verify_keycloak(root: Path, keycloak_sh: str, keycloak_cr: str, run_stub: b
         sf.write_text(json.dumps(copy.deepcopy(upstream_dep)))
         proc = subprocess.run(
             ["bash", "-c", "set -euo pipefail\n" + block + "\n" + block],
-            env=env, capture_output=True, text=True, timeout=10,
+            env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
         )
         assert proc.returncode == 0, f"stub kubectl failed: {proc.stderr}"
         res_spec = json.loads(sf.read_text())["spec"]["template"]["spec"]
@@ -232,7 +234,7 @@ def _verify_keycloak(root: Path, keycloak_sh: str, keycloak_cr: str, run_stub: b
         sf.write_text(json.dumps(existing))
         proc2 = subprocess.run(
             ["bash", "-c", "set -euo pipefail\n" + block],
-            env=env, capture_output=True, text=True, timeout=10,
+            env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
         )
         assert proc2.returncode == 0, f"stub kubectl failed with existing volume: {proc2.stderr}"
         res2_spec = json.loads(sf.read_text())["spec"]["template"]["spec"]

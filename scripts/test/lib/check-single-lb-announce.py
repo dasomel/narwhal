@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 LABEL = 'node.kubernetes.io/exclude-from-external-load-balancers-'
 GUARD = 'if [ "${NARWHAL_TOPOLOGY:-ha}" = "single" ]; then'
@@ -26,7 +28,7 @@ def check(code):
         env = dict(os.environ, NARWHAL_TOPOLOGY=topology)
         # Run twice: label removal must remain safe when provisioning/healing repeats.
         proc = subprocess.run(['bash', '-ec', STUB + code + '\n' + code],
-                              env=env, capture_output=True, text=True, timeout=10)
+                              env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         assert proc.returncode == 0, proc.stderr
         calls = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith('[')]
         labels = [c for c in calls if c[0] == 'label']

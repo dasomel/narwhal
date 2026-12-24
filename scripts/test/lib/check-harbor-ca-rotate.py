@@ -12,6 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = (ROOT / 'scripts/cluster/08-6-tls-routes.sh').read_text()
 BLOCK = SCRIPT[SCRIPT.index('CA_CERT=$(kubectl get secret narwhal-wildcard-tls'):
@@ -45,7 +47,7 @@ K8S_CA=k8s
     wrapped = stub + block.replace(
       needle, f'kubectl apply -f -\n    if [ "${{ns}}" = devtools ]; then printf "%s" \'{new}\' > {state}; fi\n  done')
     r = subprocess.run(['bash', '-c', wrapped], text=True, capture_output=True,
-                       stdin=subprocess.DEVNULL, timeout=30)
+                       stdin=subprocess.DEVNULL, timeout=HANG_TIMEOUT)
     return r.returncode, log.read_text(), r.stdout + r.stderr
 
 

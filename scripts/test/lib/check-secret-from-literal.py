@@ -31,6 +31,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 LIB = "scripts/common/lib.sh"
 KANIKO = "portal/scripts/harbor-kaniko-setup.sh"
 HELPERS = ("secret_manifest", "secret_create", "secret_apply", "secret_patch")
@@ -266,7 +268,7 @@ def helper_stub_run(lib, errs):
         def run(script):
             for n in ("all.argv", "kubectl.argv", "kubectl.stdin"):
                 (d / n).unlink(missing_ok=True)
-            res = subprocess.run(["bash", "-c", f"set -euo pipefail\n{code}\n{script}"], capture_output=True, text=True, timeout=60, env=env)
+            res = subprocess.run(["bash", "-c", f"set -euo pipefail\n{code}\n{script}"], capture_output=True, text=True, timeout=HANG_TIMEOUT, env=env)
             got = lambda n: (d / n).read_text() if (d / n).exists() else ""
             return res, got
 

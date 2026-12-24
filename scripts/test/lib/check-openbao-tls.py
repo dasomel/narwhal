@@ -9,6 +9,8 @@ import tempfile
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 APP = ROOT / 'gitops/charts/narwhal-apps/templates/openbao.yaml'
 BOOT = ROOT / 'scripts/cluster/08-4-storage.sh'
@@ -86,7 +88,7 @@ sleep() {
             (d / 'signals').write_text('')
             (proc / '22/comm').write_text('absent\n' if mode == 'missing' else 'bao\n')
             result = subprocess.run(['/bin/sh', '-c', prelude + body], env=dict(env, MODE=mode),
-                                    capture_output=True, text=True, timeout=5)
+                                    capture_output=True, text=True, timeout=HANG_TIMEOUT)
             signals = (d / 'signals').read_text().splitlines()
             assert result.returncode == 0, result.stderr
             assert signals == expected, (mode, signals, expected)
@@ -96,7 +98,7 @@ sleep() {
         # The same wrapper still returns the server status if the watcher crashes.
         wrapped = 'server() { sleep 0.1; return 17; }\nserver ' + script
         wrapped = wrapped.replace('sha256sum /openbao/tls/tls.crt', 'false')
-        result = subprocess.run(['/bin/sh', '-ec', wrapped], capture_output=True, timeout=5)
+        result = subprocess.run(['/bin/sh', '-ec', wrapped], capture_output=True, timeout=HANG_TIMEOUT)
         assert result.returncode == 17, result
 
 
@@ -130,7 +132,7 @@ s_client)
                                    ('forward', 0, 2), ('stale', 1, 7), ('error', 1, 7), ('empty', 1, 7)]:
             (d / 'count').write_text('0')
             result = subprocess.run([shell, str(VERIFY), '/explicit/kubeconfig'],
-                                    env=dict(env, MODE=mode), capture_output=True, timeout=15)
+                                    env=dict(env, MODE=mode), capture_output=True, timeout=HANG_TIMEOUT)
             assert result.returncode == rc, (mode, result.stdout, result.stderr)
             assert int((d / 'count').read_text()) == attempts, mode
 

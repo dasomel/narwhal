@@ -63,6 +63,8 @@ import re
 import sys
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 NOT_INSTALL = "scripts/test/"  # test and operator checks; show-credentials.sh prints credentials on purpose
 STRICT_NAME = re.compile(r"(PASSWORD|PASSWD|_PASS|_TOKEN|API_KEY|ADMIN_KEY|VIEWER_KEY|UNSEAL_KEY|CERT_KEY|CLIENT_SECRET)$")
@@ -346,7 +348,7 @@ def kubeadm_problems(stmt: str) -> list[str]:
     with tempfile.TemporaryDirectory() as d:
         Path(d, "out").write_text("\n".join(r for r, _ in TRANSCRIPT_OUT) + "\n")
         Path(d, "err").write_text("\n".join(r for r, _ in TRANSCRIPT_ERR) + "\n")
-        p = subprocess.run(["bash", "-c", fake], capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "T_OUT": f"{d}/out", "T_ERR": f"{d}/err"})
+        p = subprocess.run(["bash", "-c", fake], capture_output=True, text=True, timeout=HANG_TIMEOUT, env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "T_OUT": f"{d}/out", "T_ERR": f"{d}/err"})
     got = (p.stdout + p.stderr).split("\n")[:-1]
     out = []
     if p.returncode != 3:

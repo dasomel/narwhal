@@ -9,12 +9,14 @@ from pathlib import Path
 
 import yaml
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / 'scripts/gitops/apply-topology.sh'
 
 
 def command(args, **kwargs):
-    proc = subprocess.run(args, capture_output=True, text=True, timeout=30, **kwargs)
+    proc = subprocess.run(args, capture_output=True, text=True, timeout=HANG_TIMEOUT, **kwargs)
     assert proc.returncode == 0, proc.stderr
     return proc.stdout
 

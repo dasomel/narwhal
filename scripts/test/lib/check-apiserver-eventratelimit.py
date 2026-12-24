@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from hang_timeout import HANG_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[3]
 INIT = 'scripts/cluster/02-init-cluster.sh'
 JOIN = 'scripts/cluster/02-join-control-plane.sh'
@@ -367,7 +369,7 @@ def check_ops(files, scenario='all'):
             for n in nodes:
                 cmd += ['--node', n]
             cmd += list(extra)
-            res = subprocess.run(cmd, env=env | (overrides or {}), text=True, capture_output=True, timeout=30)
+            res = subprocess.run(cmd, env=env | (overrides or {}), text=True, capture_output=True, timeout=HANG_TIMEOUT)
             assert (res.returncode != 0) == fail, f'rc={res.returncode}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}'
             return res
 

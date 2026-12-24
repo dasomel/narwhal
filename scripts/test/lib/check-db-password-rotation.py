@@ -20,6 +20,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from hang_timeout import HANG_TIMEOUT
+
 LIB = "scripts/common/lib.sh"
 HARBOR = "scripts/cluster/08-5-registry.sh"
 KEYCLOAK = "scripts/cluster/11-keycloak.sh"
@@ -221,7 +223,7 @@ def run(src, app, state, code=None, prelude=""):
         if code is None:
             code = "\n".join(block(src, *b) for b in BLOCKS[app])
         script = f'set -euo pipefail\nsource "{d}/lib.sh"\n{prelude}\n{code}\necho BLOCK-DONE\n'
-        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=120)
+        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         after = json.loads((d / "state.json").read_text())
         return res, after, (d / "argv.log").read_text(), spec
 
@@ -363,7 +365,7 @@ def paste(src, blocks, role_pw, wanted, oldfile=None, folder=""):
         for old, new in (("/home/vagrant/scripts/common/lib.sh", f"{d}/lib.sh"),
                          ("/home/vagrant/db-rotate", f"{d}/{folder}db-rotate"), ("/home/vagrant", str(d))):
             text = text.replace(old, new)
-        res = subprocess.run(["bash"], input=text, capture_output=True, text=True, env=env, timeout=120)
+        res = subprocess.run(["bash"], input=text, capture_output=True, text=True, env=env, timeout=HANG_TIMEOUT)
         after = json.loads((d / "state.json").read_text())
         changed = after["secrets"] != state["secrets"] or after["roles"] != state["roles"]
         kept = (saved.read_text(), saved.stat().st_mode & 0o777) if saved.exists() else (None, None)
@@ -390,7 +392,7 @@ def runbook_guards(src, caught):
              '${GITEA_CHART_VERSION}"; }\n')
     for label, prelude, runs in (("new unset", "APP=gitea; unset new\n", False), ("new empty", 'APP=gitea new=""\n', False),
                                  ("another application", "APP=harbor new=x\n", False), ("new set", "APP=gitea new=x\n", True)):
-        res = subprocess.run(["bash", "-c", "set -u\n" + agree + prelude + ready], capture_output=True, text=True, timeout=30)
+        res = subprocess.run(["bash", "-c", "set -u\n" + agree + prelude + ready], capture_output=True, text=True, timeout=HANG_TIMEOUT)
         if ("GITEA-SCRIPT-RAN" in res.stdout) != runs:
             errs.append(f"section 5 Gitea block, {label}: 12-gitea.sh {'did not run' if runs else 'ran'}")
         if runs and "GITEA-SCRIPT-RAN d.test 10.0.0.0/8 v1 1" not in res.stdout:

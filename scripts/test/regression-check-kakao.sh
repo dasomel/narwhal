@@ -3967,6 +3967,10 @@ PYEOF'
   # R511 (D-INIT-TAINT-RERUN, #1167): a rerun of master-1 provisioning removed the taint from every control plane.
   check R511 "02-init-cluster.sh removes the control-plane taint only on a fresh or unfinished bootstrap (bootstrap-pending) or in single (#1167); its init guard and taint block, run against stubs in 8 states, keep the taints of a finished HA cluster; bootstrap-pending exists when kubeadm init starts, 03-cni-install.sh retires it before it publishes the join files and scripts 02 to 05 hold one untaint command; 12 mutations caught" \
     python3 scripts/test/lib/check-init-taint-rerun.py --mutation-verify
+
+  # R514 (#1175): the etcd recovery commands used node and pod names that no cluster has.
+  check R514 "etcd recovery in disaster-recovery.md section 4 (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, restores with etcdutl and its real flags, and its blocks pass bash -n; the manifest edits run on a kubeadm-shaped fixture and the restore and reset blocks against stubs (not a cluster); 20 mutations caught" \
+    python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 }
 
 #=========================================

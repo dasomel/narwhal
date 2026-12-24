@@ -794,7 +794,8 @@ umount /mnt/pgcheck
 **최후 수단 (둘 다 맞출 수 없을 때).** 데이터베이스 하나 때문에 클러스터를 계속 내려 둘 수 없으면, DB 디렉터리를 먼저
 복사하고 진행한다. **위험:** instance manager가 복원한 status를 따라 뒤처진 인스턴스를 승격할 수 있고, snapshot 뒤의
 쓰기는 `pg_rewind`로 버려질 수 있다. 그 데이터는 복사본에만 남으며 되살리는 것은 수작업이다([5절](#5-데이터베이스-cnpg-복구)).
-먼저 워커를 모두 `vagrant halt`하고(single이면 [CNPG 실제]에 답하는 DB가 없을 때만), [controller 0] 뒤에 켠다.
+먼저 워커를 모두 `vagrant halt`하고(single이면 [CNPG 실제]에 답하는 DB가 없을 때만), [controller 0] 뒤에 켠다. 워커가
+꺼져 있어 webhook이 `scale`을 막으면 워커를 켜고 바로 [controller 0]을 다시 실행한다.
 
 ```bash
 # [CNPG 최후 수단] master-1에서. DB가 어디서도 돌지 않을 때만
@@ -823,8 +824,8 @@ save "$RUN/replicas-cnpg" deployment cnpg-cloudnative-pg platform-system
 [ -s "$RUN/replicas-argo" ] && [ -s "$RUN/replicas-cnpg" ] \
   && k scale statefulset argocd-application-controller -n devtools --replicas=0 \
   && k scale deployment cnpg-cloudnative-pg -n platform-system --replicas=0 \
-  && k delete pod -n devtools -l app.kubernetes.io/name=argocd-application-controller --timeout=120s \
-  && k delete pod -n platform-system -l app.kubernetes.io/name=cloudnative-pg --timeout=120s \
+  && k delete pod -n devtools -l app.kubernetes.io/name=argocd-application-controller --wait=false \
+  && k delete pod -n platform-system -l app.kubernetes.io/name=cloudnative-pg --wait=false \
   || echo "STOP: replica 수를 읽지 못했거나 scale/삭제가 실패했다"
 ```
 

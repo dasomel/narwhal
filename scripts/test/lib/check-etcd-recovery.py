@@ -176,8 +176,9 @@ def split_errors(doc):
     other = other[:other.index("\n## 5. 데이터베이스 (CNPG) 복구")]
     errors = [f"[{tag}] belongs in {CNPG_DOC}" for tag in MOVED if tag not in tagged(other) or tag in tagged(main_part)]
     errors += [f"section 4 lacks [{tag}]" for tag in ("CNPG 상태", "CNPG 실제", "API 시작") if tag not in tagged(main_part)]
-    if "](etcd-recovery-cnpg.md)" not in section4(main_part + "\n## 5. "):
-        errors.append("section 4 does not link etcd-recovery-cnpg.md")
+    targets = re.findall(r"\[CNPG 디스크 비교와 최후 수단\]\(([^)]*)\)", section4(main_part + "\n## 5. "))
+    if len(targets) != 2 or set(targets) != {"etcd-recovery-cnpg.md"}:
+        errors.append(f"section 4 must link etcd-recovery-cnpg.md at the stop list and before [API 시작], found {targets}")
     anchors = {slug(h) for h in re.findall(r"^#{2,4} (.+)$", doc, re.M)}
     links = re.findall(r"\]\(disaster-recovery\.md#([^)]+)\)", other)
     errors += [f"{CNPG_DOC}: broken anchor #{a}" for a in links if a not in anchors]
@@ -1010,7 +1011,8 @@ MUTATIONS = [
     ("접속할 수 없는데\n켜져 있을 수 있는 노드는 `vagrant halt`한다.", ""),
     ("API 서버가 하나라도 돌면 restore하지 않는다", "API 서버가 돌아도 restore한다"),
     ("./operations.md#6-worker-노드-추가", "./operations.md"),
-    ("](etcd-recovery-cnpg.md)", "](etcd-recovery.md)"),
+    ("](etcd-recovery-cnpg.md)을 연다", "](etcd-recovery.md)을 연다"),
+    ("](etcd-recovery-cnpg.md)을 열어", "](etcd-recovery.md)을 열어"),
     ("끝나면 [4절](disaster-recovery.md#4-etcd-클러스터-복구)", "끝나면 [4절](disaster-recovery.md#4-etcd)"),
     ("옛 데이터를 가진 다른 노드가 모두", "다른 노드가 모두"),
     (' "$RUN/old-data" \\\n  && install', ' \\\n  && install'),

@@ -497,7 +497,7 @@
       "namespace": "storage",
       "name": "seaweedfs-s3-ingress-policy",
       "sourceManifest": "gitops/resources/storage-ingress-policy.yaml",
-      "specSha256": "512ccf8e9bf5d3fcec249cad2ecd3f4dc19fec6567ab3520d7798646b1929fab"
+      "specSha256": "378be98469482a6bd4de582f47b9b7e175756f78bfc909c4f668548ae1f5a600"
     },
     "NetworkPolicy/storage/storage-default-deny-ingress": {
       "kind": "NetworkPolicy",

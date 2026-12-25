@@ -209,7 +209,7 @@ args=" $* "
 case "${args}" in
   *" get --raw /readyz "*) exit 0 ;;
   *" get clusterissuer/narwhal-ca-issuer "*) exit 0 ;;
-  *" get cronjob openbao-snapshot "*)
+  *" get cronjob openbao-snapshot "*|*" get cronjob etcd-snapshot "*)
     if [ -n "${FAKE_CJ_JSON:-}" ]; then
       printf '%s' "${FAKE_CJ_JSON}"
       exit 0

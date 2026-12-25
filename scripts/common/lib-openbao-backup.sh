@@ -15,7 +15,8 @@
 # Output variables below are consumed by sourcing callers (`06-phase2-start.sh`, `verify-*.sh`).
 # shellcheck disable=SC2034
 
-# Checks whether CronJob storage/openbao-snapshot is declared & active and whether
+# Checks whether CronJob storage/<name> (default openbao-snapshot; also etcd-snapshot, #1178, which
+# uses the same recipient ConfigMap) is declared & active and whether
 # ConfigMap storage/openbao-backup-recipient matches the pinned RECIPIENT_FPR.
 # Sets:
 #   OPENBAO_BACKUP_STATE         ok | degraded | absent | suspended | unknown
@@ -27,6 +28,7 @@
 #   1 = degraded (CronJob active, ConfigMap missing/invalid/expired/private-key/mismatch/unpinned)
 #   2 = query or local tool error
 openbao_backup_check_activation() {
+  local cj="${1:-openbao-snapshot}"
   OPENBAO_BACKUP_STATE="unknown"
   OPENBAO_BACKUP_MSG=""
   OPENBAO_BACKUP_LAST_SUCCESS=""
@@ -35,14 +37,14 @@ openbao_backup_check_activation() {
   local cj_json="" cm_json="" cj_meta="" cert_pem=""
   local suspend="" pinned_fpr="" rc=0
 
-  cj_json=$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
+  cj_json=$(kubectl get cronjob "${cj}" -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ]; then
-    OPENBAO_BACKUP_MSG="unable to query CronJob storage/openbao-snapshot"
+    OPENBAO_BACKUP_MSG="unable to query CronJob storage/${cj}"
     return 2
   fi
   if [ -z "${cj_json}" ]; then
     OPENBAO_BACKUP_STATE="absent"
-    OPENBAO_BACKUP_MSG="CronJob storage/openbao-snapshot is not present"
+    OPENBAO_BACKUP_MSG="CronJob storage/${cj} is not present"
     return 0
   fi
 
@@ -59,7 +61,7 @@ spec = cj.get("spec") or {}
 suspend = "true" if spec.get("suspend") is True else "false"
 fpr = ""
 pod = (spec.get("jobTemplate") or {}).get("spec", {}).get("template", {}).get("spec", {})
-for c in pod.get("containers") or []:
+for c in (pod.get("initContainers") or []) + (pod.get("containers") or []):
     for e in c.get("env") or []:
         if e.get("name") == "RECIPIENT_FPR":
             fpr = (e.get("value") or "").strip()
@@ -69,7 +71,7 @@ lsc = status.get("lastScheduleTime", "") or ""
 print(f"{suspend}|{fpr}|{ls}|{lsc}")
 ' 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ] || [ -z "${cj_meta}" ]; then
-    OPENBAO_BACKUP_MSG="unable to parse CronJob storage/openbao-snapshot metadata"
+    OPENBAO_BACKUP_MSG="unable to parse CronJob storage/${cj} metadata"
     return 2
   fi
 
@@ -79,7 +81,7 @@ EOF
 
   if [ "${suspend}" = "true" ]; then
     OPENBAO_BACKUP_STATE="suspended"
-    OPENBAO_BACKUP_MSG="CronJob storage/openbao-snapshot is suspended"
+    OPENBAO_BACKUP_MSG="CronJob storage/${cj} is suspended"
     return 0
   fi
 
@@ -91,7 +93,7 @@ EOF
   fi
   if [ -z "${cm_json}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient is missing (openbao-snapshot pods cannot start)"
+    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient is missing (${cj} pods cannot start)"
     return 1
   fi
 
@@ -185,7 +187,7 @@ sys.stdout.write(val)
   want_norm=$(printf '%s' "${pinned_fpr}" | tr -d ': \r\n' | tr '[:lower:]' '[:upper:]')
   if [ -z "${want_norm}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="CronJob storage/openbao-snapshot RECIPIENT_FPR is empty (recipient ${actual_colon} is not pinned)"
+    OPENBAO_BACKUP_MSG="CronJob storage/${cj} RECIPIENT_FPR is empty (recipient ${actual_colon} is not pinned)"
     return 1
   fi
 

@@ -3978,6 +3978,9 @@ PYEOF'
   # R514 (#1175): the etcd recovery commands used node and pod names that no cluster has.
   check R514 "etcd recovery in disaster-recovery.md section 4 and etcd-recovery-cnpg.md (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), stop the control plane also when kubelet never removes a static pod and the boot-heal timer would bring it back, refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target, an overwritten backup, a stale or old incident directory, a STOPPED with manifests in place and an API server start before the CNPG primary was compared, and do nothing when pasted without the setup block; 92 mutations caught" \
     python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
+  # R517 (#1178): nothing took a regular snapshot of the control-plane etcd.
+  check R517 "scheduled encrypted etcd snapshot (#1178): 6-hourly control-plane CronJob that mounts only the etcd CA and healthcheck client pair, plaintext in a bounded memory volume, etcdutl status before encryption; the manifest's encrypt script refuses a cut, bit-flipped or empty snapshot (appended SHA-256, which status does not check) and every bad recipient; its upload script expires only its own objects older than 7 days and only after a confirmed upload; S3 identity without Read, bucket, ingress rule, activation and encryption-key warnings, alert promtool cases; 28 mutations rejected" \
+    python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify
 }
 
 #=========================================

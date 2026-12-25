@@ -270,6 +270,16 @@ spec:
           port: 8333
         - protocol: TCP
           port: 15008
+    # 5. Control-plane etcd snapshot CronJob (storage) -> S3 (:8333), #1178.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: etcd-snapshot
+      ports:
+        - protocol: TCP
+          port: 8333
+        - protocol: TCP
+          port: 15008
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

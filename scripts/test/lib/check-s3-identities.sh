@@ -54,7 +54,7 @@ field() { base64 -d < "$ST/$1__$2__$3"; }
 seed() { printf '%s' "$4" | base64 | tr -d '\n' > "$ST/$1__$2__$3"; touch "$ST/$1__$2__exists"; }
 run() { local rc=0; ensure_s3_identities >"$k/out" 2>&1 || rc=$?; OUT=$(<"$k/out"); return "$rc"; }
 
-# --- fresh install: 4 client Secrets + server config, random, distinct, bucket-scoped
+# --- fresh install: 5 client Secrets + server config, random, distinct, bucket-scoped
 run || fail "fresh run failed"; [ -z "${DBG:-}" ] || echo "$OUT" | sed "s/[0-9a-fA-F]\{20,\}/<HEX>/g" >&2
 [ "$S3_IDENTITIES_CHANGED" = true ] || fail "fresh run must report a change"
 python3 - "$ST" <<'PY'
@@ -66,6 +66,7 @@ cl = {
   "tempo": ("monitoring","tempo-s3-credentials","S3_ACCESS_KEY_ID","S3_SECRET_ACCESS_KEY","tempo"),
   "velero": ("storage","velero-s3-credentials","access-key","secret-key","velero"),
   "cnpg": ("database","cnpg-s3-credentials","ACCESS_KEY_ID","ACCESS_SECRET_KEY","cnpg-backup"),
+  "etcd": ("storage","etcd-backup-s3-credentials","ACCESS_KEY_ID","ACCESS_SECRET_KEY","etcd-backup"),
 }
 cfg = json.loads(f("storage","seaweedfs-s3-config","seaweedfs_s3_config"))
 ids = {i["name"]: i for i in cfg["identities"]}
@@ -78,6 +79,8 @@ for n,(ns,sec,af,sf,b) in cl.items():
     c = ids[n]["credentials"][0]; assert (c["accessKey"], c["secretKey"]) == (ak, sk), n
     # cross-bucket deny: every action is scoped to this client's own bucket, none is global/Admin
     assert ids[n]["actions"] and all(a.split(":")[1:] == [b] and a.split(":")[0] != "Admin" for a in ids[n]["actions"]), (n, ids[n]["actions"])
+    want = ["Write", "List"] if n == "etcd" else ["Read", "Write", "List", "Tagging"]  # etcd: no Read (#1178)
+    assert [a.split(":")[0] for a in ids[n]["actions"]] == want, (n, ids[n]["actions"])
 cloud = f("storage", "velero-s3-credentials", "cloud")
 ak, sk = f("storage","velero-s3-credentials","access-key"), f("storage","velero-s3-credentials","secret-key")
 # exact bytes, final LF included (what the old `cloud: |` block produced)
@@ -139,7 +142,7 @@ python3 - "$ST" <<'PY'
 import base64, json, sys
 cfg = json.loads(base64.b64decode(open(f"{sys.argv[1]}/storage__seaweedfs-s3-config__seaweedfs_s3_config").read()))
 aks = [i["credentials"][0]["accessKey"] for i in cfg["identities"]]
-assert len(aks) == 4 and len(set(aks)) == 4, "access keys in seaweedfs_s3_config must be unique"
+assert len(aks) == 5 and len(set(aks)) == 5, "access keys in seaweedfs_s3_config must be unique"
 PY
 run || fail "post-duplicate rerun failed"; [ "$S3_IDENTITIES_CHANGED" = false ] || fail "duplicate fix must converge"
 

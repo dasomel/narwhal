@@ -817,6 +817,37 @@ spec:
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/openbao-snapshot-backup.md#4-정기-점검
 
     # -------------------------------------------------------------------------
+    # etcd-backup (#1178, D-etcd-alert): same shape as openbao-backup, for the 6-hourly control-plane
+    # etcd snapshot. No successful run in 8h (6h cadence + 2h slack), or none ever and the CronJob is
+    # older than 8h (also a missing recipient ConfigMap or S3 Secret). Suppressed while suspended.
+    - name: etcd-backup
+      rules:
+        - alert: EtcdSnapshotBackupStale
+          expr: |
+            (
+              (
+                (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="storage",cronjob="etcd-snapshot"}) > 28800)
+                and on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="storage",cronjob="etcd-snapshot"}) > 0)
+              )
+              or
+              (
+                (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="storage",cronjob="etcd-snapshot"}) > 28800)
+                unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="storage",cronjob="etcd-snapshot"}) > 0)
+              )
+            )
+            unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="storage",cronjob="etcd-snapshot"}) == 1)
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubernetes etcd 스냅샷 백업이 8시간 넘게 성공하지 못함"
+            description: >-
+              storage/etcd-snapshot CronJob의 마지막 성공이 8시간을 초과했거나 생성 8시간 뒤에도 한 번도 성공하지 못했습니다.
+              ConfigMap storage/openbao-backup-recipient, Secret storage/etcd-backup-s3-credentials, 버킷 etcd-backup,
+              etcd 데이터베이스 크기(1GiB 초과면 실패)를 확인하세요.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/runbooks/etcd-snapshot-backup.md#4-점검
+
+    # -------------------------------------------------------------------------
     # audit-evidence (#357, D-357-AUDIT-ALERTS): apiserver audit evidence loss in the
     # alloy-logs -> Loki pipeline (R457 pins the pipeline, R458 these rules).
     # Metric names were read from a live alloy-logs /metrics on 2026-12-06 (Alloy v1.17.0) and re-read

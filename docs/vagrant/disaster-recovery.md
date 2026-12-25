@@ -318,9 +318,12 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 새로 만듦(PKI와 암호화 키가 달라진다, [13절](#13-전체-클러스터-재구축)), Kakao(이름·VM·join 명령이 다르다).
 CNPG primary가 복원된 상태와 다르면 [API 시작] 전에 멈추고 [CNPG 디스크 비교와 최후 수단](etcd-recovery-cnpg.md)을 연다.
 
-**snapshot은 자동으로 만들어지지 않는다.** 직접 만든 것과, `upgrade-k8s.sh`가 업그레이드 직전에 남긴
-`/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`뿐이다. 암호화되지 않은 파일이다(Secret 값만 API 서버 키로
-암호화되어 있다). Velero 백업은 etcd snapshot이 아니다.
+**snapshot의 출처는 셋이다.** CronJob `storage/etcd-snapshot`이 6시간마다 SeaweedFS에 올리는 암호화 파일(7일 보관,
+[가져오기와 복호화](../runbooks/etcd-snapshot-backup.md#5-복원); SeaweedFS는 이 클러스터 안에 있어 클러스터를 잃으면 함께
+잃는다), 직접 만든 것, `upgrade-k8s.sh`가 업그레이드 직전에 남긴 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`.
+뒤의 둘은 암호화되지 않은 파일이다(Secret 값만 API 서버 키로 암호화되어 있다). **어느 것이든
+`/etc/kubernetes/enc/encryption-config.yaml`이 있어야 Secret을 읽는다. 이 키는 snapshot과 다른 곳에 따로 보관한다.**
+Velero 백업은 etcd snapshot이 아니다.
 
 ### 한눈에: 쿼럼 손실과 snapshot 복원의 순서
 

@@ -17,6 +17,7 @@ set -uo pipefail
 #   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=seaweedfs"
 #   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=cnpg"
 #   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=openbao"
+#   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=etcd"
 
 _OPENBAO_BK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common/lib-openbao-backup.sh"
 if [ -r "${_OPENBAO_BK_LIB}" ]; then
@@ -547,6 +548,59 @@ PYEOF
     esac
   else
     warn "OpenBao snapshot backup helper not found (${_OPENBAO_BK_LIB})"
+  fi
+  echo ""
+fi
+
+#=========================================
+# 6. CONTROL-PLANE ETCD SNAPSHOT BACKUP (#1178)
+#=========================================
+if should_run "etcd"; then
+  echo "[etcd] Encrypted control-plane etcd snapshot"
+  if declare -F openbao_backup_check_activation >/dev/null 2>&1; then
+    ob_rc=0
+    openbao_backup_check_activation etcd-snapshot || ob_rc=$?
+    case "${OPENBAO_BACKUP_STATE}" in
+      ok)
+        pass "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}"
+        ETCD_BK_AGE=$(python3 -c 'import sys, time
+from datetime import datetime
+print(int(time.time() - datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp()))' \
+          "${OPENBAO_BACKUP_LAST_SUCCESS}" 2>/dev/null || true)
+        if [[ ! "${ETCD_BK_AGE}" =~ ^[0-9]+$ ]]; then
+          if [ -n "${OPENBAO_BACKUP_LAST_SCHEDULE}" ]; then
+            fail "etcd snapshot has no usable lastSuccessfulTime (scheduled at ${OPENBAO_BACKUP_LAST_SCHEDULE})"
+          else
+            warn "etcd snapshot CronJob has not run yet"
+          fi
+        elif [ "${ETCD_BK_AGE}" -le 28800 ]; then
+          pass "etcd snapshot lastSuccessfulTime: ${OPENBAO_BACKUP_LAST_SUCCESS}"
+        else
+          fail "etcd snapshot lastSuccessfulTime is stale (> 8h): ${OPENBAO_BACKUP_LAST_SUCCESS}"
+        fi
+        ;;
+      degraded) fail "etcd snapshot backup DEGRADED: ${OPENBAO_BACKUP_MSG} (see docs/runbooks/etcd-snapshot-backup.md)" ;;
+      suspended) warn "etcd snapshot backup: CronJob storage/etcd-snapshot is suspended" ;;
+      *) warn "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}" ;;
+    esac
+  else
+    warn "etcd snapshot backup helper not found (${_OPENBAO_BK_LIB})"
+  fi
+
+  # D-etcd-enckey: whether /etc/kubernetes/enc was saved off the cluster cannot be observed from here.
+  # The operator records the key file's SHA-256 after saving it (runbook section 3); a missing record,
+  # or a key changed since then, is a warning. The key itself is never copied anywhere by this repo.
+  ENC_FILE="${ETCD_ENC_FILE:-/etc/kubernetes/enc/encryption-config.yaml}"
+  ENC_SUM=$(sudo -n sha256sum "${ENC_FILE}" 2>/dev/null | cut -d' ' -f1)
+  ENC_RECORD=$(kube_get get configmap etcd-backup-enc-record -n storage -o jsonpath='{.data.sha256}')
+  if [ -z "${ENC_SUM}" ]; then
+    warn "cannot read ${ENC_FILE} (run on a control plane with sudo); offline copy of the encryption key unverified"
+  elif [ -z "${ENC_RECORD}" ]; then
+    warn "no record that ${ENC_FILE} was saved off the cluster: an etcd snapshot cannot be restored without it (docs/runbooks/etcd-snapshot-backup.md section 3)"
+  elif [ "${ENC_RECORD}" != "${ENC_SUM}" ]; then
+    warn "${ENC_FILE} changed since it was recorded as saved: save it again (docs/runbooks/etcd-snapshot-backup.md section 3)"
+  else
+    pass "encryption key file matches the recorded offline copy"
   fi
   echo ""
 fi

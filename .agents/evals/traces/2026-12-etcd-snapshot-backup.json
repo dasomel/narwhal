@@ -50,7 +50,7 @@
     {
       "id": "e2f",
       "type": "bug_fix",
-      "summary": "The job and the DR [snapshot] block verify the appended SHA-256. Review fixes: fetch before stopping and a path without the API, absent alert and no suspend exemption, stronger R517, key files kept per rotation, PKI copy, newest 28 kept, ciphertext SHA-256 in the log, activation checks the S3 Secret and last success."
+      "summary": "The job and the DR [snapshot] block verify the appended SHA-256. Review fixes: fetch before stopping (5.3 still works after stopping while the filer runs, and stages to etcd-transfer for [받기]), absent alert and no suspend exemption, stronger R517 and R514, key files kept per rotation and restored on DR rollback, PKI copy, newest 28 kept, ciphertext SHA-256 logged before retention, repeated-restore CoreDNS restart note, activation checks the S3 Secret and last success."
     },
     {
       "id": "e3",
@@ -58,8 +58,8 @@
       "status": "passed",
       "scope": "R517 with mutations and the registered checks that read the changed files, run locally on macOS, except R510 (e4).",
       "evidence": [
-        "test:python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify -> rc=0",
-        "test:python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify -> rc=0",
+        "test:python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify -> rc=0 (53 mutations rejected, also without promtool)",
+        "test:python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify -> rc=0 (94 mutations caught)",
         "test:python3 scripts/test/lib/check-openbao-backup-activation.py --mutation-verify -> rc=0",
         "test:python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify -> rc=0",
         "test:40 further registered checks reading the changed files -> rc=0 (R251 rerun from its full command block)"

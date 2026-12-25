@@ -343,6 +343,10 @@ def behavior_upload(root):
     # young + new = 27, so the newest old object is the 28th and stays
     assert p.returncode == 0 and left == young | {new, old1, foreign}, f"retention: {p.stderr} {sorted(left)}"
     assert "sha256=" + hashlib.sha256(b"ciphertext").hexdigest() in p.stdout, "the log carries the ciphertext SHA-256"
+    # 40 snapshots younger than 7 days: every one stays even above `keep`
+    young40 = {stamp(6, n) for n in range(40)}
+    p, left = run(young40)
+    assert p.returncode == 0 and left == young40 | {new}, f"young > keep: {p.stderr} {len(left)}"
     # a clock far ahead: every stored snapshot looks expired, the newest `keep` names stay all the same
     aged = [stamp(30 + n) for n in range(40)]
     p, left = run(aged)
@@ -353,9 +357,11 @@ def behavior_upload(root):
     assert p.returncode == 0 and mine in left, f"own object kept: {p.stderr}"
     for fail in ("put-object", "etag", "lost", "short-store", "list-objects-v2"):
         p, left = run(everything, fail=fail)
-        assert p.returncode != 0 and everything <= left, f"{fail}: must delete nothing"
+        assert p.returncode != 0 and everything <= left and "snapshot OK:" not in p.stdout, \
+            f"{fail}: must delete nothing and not log OK"
     p, left = run(everything, fail="delete-object")
-    assert p.returncode != 0, "a failed delete must fail the job"
+    assert p.returncode != 0 and "sha256=" + hashlib.sha256(b"ciphertext").hexdigest() in p.stdout, \
+        "a failed delete must fail the job after logging the uploaded snapshot's SHA-256"
     p, left = run(everything, extra_out=True)
     assert p.returncode != 0 and everything <= left, "two files in /out"
 
@@ -364,7 +370,9 @@ FAKE_KUBECTL = """#!/bin/sh
 case " $* " in
   *" get cronjob etcd-snapshot "*) printf '%s' "${CJ:-}" ;;
   *" get configmap openbao-backup-recipient "*) printf '%s' "${CM:-}" ;;
-  *" get secret etcd-backup-s3-credentials "*) printf '%s' "${S3SECRET-secret/etcd-backup-s3-credentials}" ;;
+  *" get secret etcd-backup-s3-credentials "*)
+    [ "${S3SECRET:-}" = FAIL ] && exit 1
+    printf '%s' "${S3SECRET-secret/etcd-backup-s3-credentials}" ;;
   *" get configmap etcd-backup-enc-record "*) printf '%s' "${RECORD:-}" ;;
 esac
 """
@@ -405,6 +413,24 @@ def behavior_checks(root):
         assert rc == 0 and "changed since it was recorded" in out, out
         rc, out = verify(CJ=fresh, CM=cm, RECORD=hashlib.sha256(b"fixture").hexdigest())
         assert rc == 0 and "matches the recorded offline copy" in out and "[WARN]" not in out, out
+        rc, out = verify(CJ=fresh, CM=cm, S3SECRET="FAIL")
+        assert rc == 0 and "unable to query Secret storage/etcd-backup-s3-credentials" in out \
+            and "[PASS] etcd snapshot" not in out, out
+
+        p2 = (root / PHASE2).read_text()
+        p2_snip = p2[p2.index("# The etcd snapshot (#1178)"):p2.index('\nelse\n  echo "WARN: openbao-snapshot')]
+
+        def phase2(**env):
+            cmd = (f'set -euo pipefail; source "{root / LIB_ACT}"; DEGRADED_REASONS=(); ob_wait_attempts=1; ob_wait_interval=0\n'
+                   f'{p2_snip}\nif [[ "${{#DEGRADED_REASONS[@]}}" -gt 0 ]]; then printf "DEGRADED:%s\\n" "${{DEGRADED_REASONS[@]}}"; fi')
+            p = subprocess.run(["bash", "-c", cmd], env=dict(base, **env), capture_output=True, text=True,
+                               check=True, timeout=HANG_TIMEOUT)
+            return p.stdout
+
+        p2_pending = phase2(CJ=never, CM=cm)
+        assert "no successful run yet" in p2_pending and "DEGRADED:" not in p2_pending, p2_pending
+        assert "DEGRADED:etcd-snapshot backup:" in phase2(CJ=never, CM=cm, S3SECRET="")
+        assert "unable to query Secret storage/etcd-backup-s3-credentials (rc=2;" in phase2(CJ=fresh, CM=cm, S3SECRET="FAIL")
 
 
 def check(root):
@@ -436,6 +462,7 @@ MUTATIONS = (
     ("deletes foreign objects", MANIFEST, r"grep -E '^etcd-[0-9]{8}T[0-9]{6}Z\.snap\.cms$'", "grep -E '.'"),
     ("retention too short", MANIFEST, 'value: "7"', 'value: "1"'),
     ("no minimum kept", MANIFEST, "'NR > keep && $1 != new", "'$1 != new"),
+    ("no age check", MANIFEST, " && $1 < cut", ""),
     ("minimum too small", MANIFEST, 'value: "28"', 'value: "3"'),
     ("AES-128", MANIFEST, "-aes-256-cbc", "-aes-128-cbc"),
     ("3DES", MANIFEST, "-aes-256-cbc", "-des-ede3-cbc"),
@@ -454,6 +481,9 @@ MUTATIONS = (
     ("no SHA-256 in the log", MANIFEST, ", sha256=${SHA})", ")"),
     ("Application deploys nothing", APP, 'include: "etcd-backup.yaml"', 'include: "none.yaml"'),
     ("S3 Secret not looked at", LIB_ACT, '[ -z "${s3_secret}" ]', "false"),
+    ("S3 Secret read error ignored", LIB_ACT,
+     "s3-credentials -n storage --ignore-not-found -o name 2>/dev/null) || rc=$?",
+     "s3-credentials -n storage --ignore-not-found -o name 2>/dev/null) || true"),
     ("age not looked at", LIB_ACT, '[ "${success_age}" -gt 28800 ]', "false"),
     ("never succeeded is ok", LIB_ACT, 'OPENBAO_BACKUP_STATE="pending"', 'OPENBAO_BACKUP_STATE="ok"'),
     ("suspend silences", ALERTS, """etcd-snapshot"}) > 0)\n              )\n            )\n""", """etcd-snapshot"}) > 0)\n              )\n            )\n            unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="storage",cronjob="etcd-snapshot"}) >= 0)\n"""),
@@ -462,6 +492,7 @@ MUTATIONS = (
     ("no bucket", STORAGE, "cnpg-backup etcd-backup; do", "cnpg-backup; do"),
     ("no netpol", NETPOL, "app.kubernetes.io/name: etcd-snapshot", "app.kubernetes.io/name: nothing"),
     ("no phase 2 report", PHASE2, "openbao_backup_check_activation etcd-snapshot", "openbao_backup_check_activation"),
+    ("Phase 2 treats pending as degraded", PHASE2, "ok|suspended|pending)", "ok|suspended)"),
     ("init container pin unread", LIB_ACT, '(pod.get("initContainers") or []) + ', ""),
     ("key change unnoticed", VERIFY, '[ "${ENC_RECORD}" != "${ENC_SUM}" ]', "false"),
     ("alert too late", ALERTS, 'cronjob="etcd-snapshot"}) > 28800)\n                and', 'cronjob="etcd-snapshot"}) > 2880000)\n                and'),

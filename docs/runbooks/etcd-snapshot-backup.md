@@ -7,7 +7,7 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
 > **검증 상태:** 2026-12-25 일회용 kubeadm 1.38.0 클러스터(Cilium 대신 kindnet)에서 시험했습니다. 정기 실행과 수동 실행,
 > 2절 3항의 업그레이드 절차, 손상 snapshot·수신자 없음·S3 중단 시 실패, 1GiB 경계, 7일 만료, 5절의 가져오기(API 있음·없음)와
 > 복원, 암호화 키 교체 후 복원이 통과했습니다. **Vagrant·Kakao 클러스터, Cilium·Istio ambient를 거치는 접속, Argo CD 배포,
-> 알림 발생, Kyverno 판정은 시험하지 않았습니다.** 아래에 적은 수정 뒤의 manifest와 문구는 그 시험 뒤에 바뀐 부분이 있습니다.
+> 알림 발생, Kyverno 판정은 시험하지 않았습니다.** 이 문서와 manifest의 일부는 그 시험 뒤에 수정되었습니다.
 
 ## 1. 보호 범위와 한계
 
@@ -69,6 +69,9 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
    kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.create -name etcd-backup' | weed shell"
    kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.list' | weed shell" | grep etcd-backup
    ```
+
+   다시 실행하면 `s3.bucket.create` 줄이 무해한 `error: bucket etcd-backup already exists` 오류를 출력할 수 있으며, 마지막 줄에
+   `etcd-backup`이 나오면 정상입니다.
 
 4. 첫 실행을 확인합니다.
 
@@ -142,8 +145,9 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
 
 ## 5. 복원
 
-**가져오기, 확인, 복호화, 검사는 etcd를 멈추기 전에([중지] 전에) 끝냅니다.** 멈춘 뒤나 노드를 재부팅한 뒤에는 snapshot을
-가져올 수 없게 될 수 있습니다.
+**가져오기, 확인, 복호화, 검사는 되도록 etcd를 멈추기 전에([중지] 전에) 끝냅니다.** 노드를 재부팅한 뒤에는 snapshot을
+가져올 수 없게 될 수 있습니다. 이미 [중지]했더라도 filer(와 SeaweedFS master·volume) 컨테이너가 계속 돌고 있으면 API 없이
+가져오는 5.3절은 그대로 동작합니다.
 
 ### 5.1 어느 snapshot을 쓸까
 
@@ -152,6 +156,8 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
   (`kubectl create job --from=cronjob`으로 만든 수동 Job도 CronJob 소유라서 history limit에 함께 지워집니다)
   (`kubectl -n storage logs job/<이름> -c upload`, API가 없으면 그 Pod가 돈 control plane의
   `/var/log/pods/storage_etcd-snapshot-*/upload/*.log`). 더 오래된 줄은 Loki(클러스터 안, 감사 로그가 아니면 30일)에 있습니다.
+  API가 죽고 Loki도 내려갔으며 `/var/log/pods`에도 로그가 남지 않아 어떤 줄도 찾을 수 없으면, 출처 확인이 되지 않는다는 점을
+  알고 감수한 상태에서 그 snapshot을 쓸 수 있습니다(복호화와 5.4절 3번의 내장 SHA-256 검사는 그대로 수행합니다).
 - 암호화 키와 etcd/Kubernetes 버전이 맞는 것(아래 "얼마나 오래된").
 
 **snapshot에는 출처 증명이 없습니다.** 인증서는 공개 정보이고 S3 키를 가진 주체는 임의의 etcd 내용을 암호화해 올릴 수 있으며,
@@ -191,9 +197,13 @@ F=etcd-<UTC>.snap.cms
 # 두 값(Etag, md5)이 같아야 한다
 ex wget -S -O /dev/null "http://127.0.0.1:8888/buckets/etcd-backup/$F" 2>&1 | grep -i ' etag'
 md5sum < "/root/$F"
+install -o vagrant -g vagrant -m 600 "/root/$F" /home/vagrant/etcd-transfer
 ```
 
-파일 이름이 틀리면 `404`가 나고 빈 파일이 남습니다.
+파일 이름이 틀리면 `404`가 나고 빈 파일이 남습니다. 재해 복구 4절의 `[내보내기]` 블록은 control plane의 `[설정]` 함수(`have_space`)를
+쓰므로 worker에서는 동작하지 않습니다. 위 `install`로 `/home/vagrant/etcd-transfer`에 둔 뒤 운영자 PC(호스트)에서
+[재해 복구 4절의 [받기] 블록](../vagrant/disaster-recovery.md#자주-쓰는-블록)을 `VM=<그 worker, 예: worker-1>`,
+`OUT=etcd-<UTC>.snap.cms`로 실행해 `$HOME/narwhal-backups/etcd/$OUT`으로 가져오고, 끝나면 노드의 `"/root/$F"`도 지웁니다.
 
 **이 방법도 안 되는 경우:** API 서버 없이 그 노드(또는 master·volume Pod의 노드)를 재부팅한 뒤(kubelet은 API 없이 이 Pod들을
 다시 만들지 못합니다), 그 노드나 볼륨 저장소를 잃은 경우. 재부팅만 했고 디스크가 남아 있으면 volume 파일(`/ssd/object_store`)과
@@ -203,7 +213,7 @@ filer 저장소(master-1 NFS의 PVC)의 **사본**으로 임시 `weed server`를
 
 ### 5.4 확인, 복호화, 검사
 
-1. 로그의 값과 비교합니다. 다르면 쓰지 않습니다.
+1. 로그의 값과 비교합니다(5.1절처럼 로그 줄을 찾을 수 없어 출처 확인 없이 감수하고 쓸 때는 건너뜁니다). 다르면 쓰지 않습니다.
 
    ```bash
    sha256sum etcd-<UTC>.snap.cms        # macOS는 shasum -a 256

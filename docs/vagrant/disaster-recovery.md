@@ -334,7 +334,7 @@ Velero 백업은 etcd snapshot이 아니다.
 | 1 | [설정], [사고 시작], [도구] | 모든 CP | `RUN=...`, etcdutl 버전 |
 | 2 | [진단] → 배제 표 → 판별표 | 모든 CP | 시나리오 번호 |
 | 3 | [중지], [VIP] | 모든 CP, 한 대씩 | `STOPPED <노드>`, VIP 출력 없음 |
-| 4 | [cold copy] → [내보내기]·[받기] → [replay] (시나리오 3은 이 줄 대신 외부 snapshot. **3번 [중지] 전에** 가져오기·복호화·검사를 끝낸다) | 데이터가 있는 모든 CP, 호스트 | 해시 `OK`, `Snapshot saved`, `REVISION` 표 |
+| 4 | [cold copy] → [내보내기]·[받기] → [replay] (시나리오 3은 이 줄 대신 외부 snapshot. **3번 [중지] 전에** 가져오기·복호화·검사를 끝낸다. 이미 [중지]했어도 filer가 돌면 5.3절로 가져올 수 있다) | 데이터가 있는 모든 CP, 호스트 | 해시 `OK`, `Snapshot saved`, `REVISION` 표 |
 | 5 | 가장 큰 `REVISION`의 `.db`를 master-1로, [복원], [교체] | master-1 | 표 2개(revision +1000000000), 출력 없음 |
 | 6 | [etcd 시작], [etcd 확인] | master-1 | 멤버 1개, healthy |
 | 7 | [CNPG 상태], [CNPG 실제] (답이 없으면 [CNPG 디스크]) | master-1, DB 노드 | primary 하나, 셋이 같은 이름 |
@@ -743,7 +743,8 @@ revision은 WAL을 반영하지 않으므로 비교에 쓰지 않는다. `Snapsh
 - **잃는 것:** snapshot 이후의 모든 객체 변경.
 - **전제:** master-1의 `/etc/kubernetes`가 온전하다. snapshot 뒤에 암호화 키를 바꿨다면 그때의 키가 있어야 한다.
 - **먼저, 아무것도 멈추기 전에:** SeaweedFS의 snapshot을 쓰면 [가져오기, 확인, 복호화, 검사](../runbooks/etcd-snapshot-backup.md#5-복원)를
-  끝내고, 그 시점의 암호화 키 파일도 준비한다. [중지]·재부팅 뒤에는 가져오지 못할 수 있다.
+  끝내고, 그 시점의 암호화 키 파일도 준비한다. 재부팅 뒤에는 가져오지 못할 수 있다(이미 [중지]했더라도 filer와 SeaweedFS
+  master·volume 컨테이너가 돌고 있으면 API 없이 가져오는 [5.3절](../runbooks/etcd-snapshot-backup.md#53-가져오기-api-서버가-없을-때)은 동작한다).
 - **준비:** 모든 control plane에서 [설정], [사고 시작], [도구](master-1), [중지], [VIP]. 외부 snapshot은 master-1의 `RUN`에 두고
   `echo "$RUN/<파일 이름>" > "$RUN/snapshot"`.
 
@@ -915,6 +916,11 @@ k scale statefulset argocd-application-controller -n devtools --replicas="$(cat 
 k get pods -n kube-system -l component=etcd    # etcd-narwhal-master-1만 남을 때까지 기다린다
 ```
 
+**같은 snapshot을 두 번째로 복원한 경우**(첫 복원에서 API 서버가 이미 응답한 뒤 같은 파일을 다시 `[복원]`한 경우): 두 번 모두 같은
+`REVISION`(+1000000000)에서 시작하므로, 첫 복원을 본 클라이언트가 더 앞선 값을 갖고 있어 watch가 갱신되지 않는다(시험 DR-1에서
+CoreDNS가 5분 넘게 옛 주소를 반환했다). 끝나면 `kubectl -n kube-system rollout restart deploy/coredns`를 실행하고, 옛 데이터로
+동작하는 다른 controller도 다시 시작한다.
+
 #### 되돌리기
 
 다른 control plane을 reset하기 **전에만** 한다. revision이 1000000000 내려가므로 새 값을 본 모든 kubelet과
@@ -928,11 +934,14 @@ etcd_stopped && [ -d "${OLD:?}/member/wal" ] \
   && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \
   && mv "$OLD" /var/lib/etcd \
   && rm -f "$RUN/swapped" "$RUN/old-data" \
+  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \
   && install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/ \
   && systemctl restart kubelet
 ```
 
-`STOPPED`였던 다른 control plane마다 [설정] 후 `install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/`,
+`STOPPED`였던 다른 control plane마다 [설정] 후(키를 바꿨으면 manifest를 되돌리기 전에
+`install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml`을 먼저 실행하고)
+`install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/`,
 워커마다 kubelet 재시작, [복귀]로 내렸던 것을 올리고, `kube-system` 밖에서 API를 watch하는 Pod(operator)를 다시 시작한다.
 
 ### 나머지 control plane 다시 붙이기

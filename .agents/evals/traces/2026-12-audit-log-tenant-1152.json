@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-audit-log-tenant-1152",
+  "task": "Keep the Kubernetes audit log out of Grafana (#1152): Loki tenants, a fixed tenant for Grafana, no Grafana role without a platform group, a script that hides the lines already stored, and alerts on refused pushes. The portal part was released in 1.2.2.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-log-tenant-1152.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/app-sso-permission-matrix.md",
+      "docs/common/lessons-log.md",
+      "docs/common/unified-observability-contract.md",
+      "docs/runbooks/audit-log-tenant.md",
+      "docs/runbooks/seaweedfs-s3-auth.md",
+      "gitops/charts/narwhal-apps/templates/falco.yaml",
+      "gitops/charts/narwhal-apps/templates/k8s-monitoring.yaml",
+      "gitops/charts/narwhal-apps/templates/loki.yaml",
+      "gitops/charts/narwhal-apps/templates/prometheus-stack.yaml",
+      "gitops/resources/grafana-datasources.yaml",
+      "gitops/resources/prometheus-alerts.yaml",
+      "scripts/cluster/08-2-monitoring.sh",
+      "scripts/ops/hide-old-audit-log.sh",
+      "scripts/test/audit-tenant-local.py",
+      "scripts/test/lib/check-audit-log-pipeline.py",
+      "scripts/test/lib/check-audit-retention-alerts.py",
+      "scripts/test/lib/check-audit-tenant.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "GitOps values, the bootstrap copy, alerts, runbook, the operator script and R516/R457/R458. No portal source (in 1.2.2) and no live cluster change. The group guest keeps Viewer; the owner was asked."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "Loki ran with auth_enabled: false and Grafana gave Viewer to everybody, so each Grafana user could query {job=\"kube-apiserver-audit\"}. Grafana 13.4.0 replaces a caller's X-Scope-OrgID with the value of the data source."
+    },
+    {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "Review: hide-old-audit-log.sh ended with rc 0 and 'nothing to do' or 'Done' when a stub Loki answered 500, before and after the delete request."
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "Every captured query of the script ends it on failure; R516 has stub cases for a failure before and after the request and mutations that remove the fix. A warning LogShippingDropped covers pushes that Loki refuses."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and a local trial with the pinned Loki, Alloy and Grafana binaries; no cluster.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-audit-tenant.py --mutation-verify -> rc=0 (R516, with the 1.2.2 portal pin of main)",
+        "test:python3 scripts/test/lib/check-audit-retention-alerts.py --mutation-verify -> rc=0 (R458)",
+        "test:python3 scripts/test/lib/check-audit-log-pipeline.py --mutation-verify -> rc=0 (R457)",
+        "test:python3 scripts/test/audit-tenant-local.py -> 42 pass, 0 fail (Viewer, guest and Editor cannot read audit lines through the proxy, /api/ds/query or resource calls)"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not verified: a cluster (Keycloak login, network policy and mesh, S3 storage, Argo CD order, the alert firing). The runbook has the commands."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "The change is implemented and passes the static checks and the local trial (e4); the rollout and its proof on a cluster are open (e5)."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for review within the stated scope."
+    }
+  ]
+}

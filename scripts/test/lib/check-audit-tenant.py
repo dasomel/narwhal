@@ -9,7 +9,7 @@ Reads the values as YAML, in GitOps and in the 08-2-monitoring.sh bootstrap copy
   - Falcosidekick writes to `fake`; every Grafana Loki data source is fixed to `fake`, none names `audit`;
   - Grafana gives a role to the four platform groups only and refuses everyone else;
   - loki-ingress-policy admits only the known clients (X-Scope-OrgID is no authentication);
-  - the portal asks for `audit` for the audit log and `fake` for Falco events.
+  - the portal asks for `audit` for the audit log and `fake` for Falco events, and the GitOps pin is a release that does.
 scripts/ops/hide-old-audit-log.sh is run against a stub Loki. What Loki and Grafana do with these settings was tried with
 the pinned binaries by scripts/test/audit-tenant-local.py, which is not part of this suite.
 """
@@ -46,7 +46,9 @@ FILES = {
     "audit_reader": "portal/src/lib/k8s-audit-source.ts",
     "falco_reader": "portal/src/lib/falco.ts",
     "hide": "scripts/ops/hide-old-audit-log.sh",
+    "portal": "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
 }
+PORTAL_FLOOR = (1, 2, 2)  # the first release that sends the tenant; an older one cannot read this Loki
 PLATFORM, AUDIT = "fake", "audit"
 ROLES = {"cluster-admin": "GrafanaAdmin", "developer": "Editor", "viewer": "Viewer", "guest": "Viewer"}
 LOKI_CLIENTS = {
@@ -91,6 +93,10 @@ def check(t: dict[str, str]) -> list[str]:
         code = re.sub(r"`.*?`", "``", re.sub(r"^\s*//.*$", "", extra, flags=re.M), flags=re.S)
         proc = re.sub(r"^\s*//.*$", "", r457.audit_blocks(extra).get("loki.process", ""), flags=re.M)
         stages = re.findall(r'stage\.tenant \{\s*value\s*=\s*"([^"]*)"\s*\}', proc)
+        source = re.sub(r"^\s*//.*$", "", r457.audit_blocks(extra).get("loki.source.file", ""), flags=re.M)
+        forward = re.findall(r"forward_to\s*=\s*\[([^\]]*)\]", source)
+        need([f.strip() for f in forward] == ["loki.process.kube_apiserver_audit.receiver"], f"{label}: the audit file source must forward only to the audit loki.process (which sets the tenant), got {forward}")
+        need(code.count("/var/log/kubernetes") == 1, f"{label}: the audit log must have exactly one reader in extraConfig")
         need(stages == [AUDIT], f'{label}: the audit loki.process must have one stage.tenant with value = "{AUDIT}", got {stages}')
         need(len(re.findall(r"stage\s*\.\s*tenant", code)) == 1, f"{label}: only the audit pipeline may set a tenant")
 
@@ -103,7 +109,10 @@ def check(t: dict[str, str]) -> list[str]:
         for body in ((doc or {}).get("data") or {}).values():
             sources += (yaml.safe_load(body) or {}).get("datasources") or []
     prom = r457.values_object(t["prom"])
-    sources += (prom.get("grafana") or {}).get("additionalDataSources") or []
+    grafana = prom.get("grafana") or {}
+    sources += grafana.get("additionalDataSources") or []
+    for body in (grafana.get("datasources") or {}).values():
+        sources += (body or {}).get("datasources") or []
     lokis = [s for s in sources if s.get("type") == "loki" or "loki" in str(s.get("url"))]
     need(len(lokis) >= 1, f"{FILES['ds']}: no Loki data source found")
     for s in lokis:
@@ -112,7 +121,8 @@ def check(t: dict[str, str]) -> list[str]:
         got = [sec.get(k.replace("Name", "Value")) for k in names]
         need(got == [PLATFORM], f"data source {s.get('name')}: X-Scope-OrgID must be fixed to {PLATFORM} (otherwise the caller chooses the tenant), got {got}")
         need(not s.get("editable"), f"data source {s.get('name')}: must not be editable")
-    need("grafana_datasource" not in t["boot"], f"{FILES['boot']}: data sources belong in {FILES['ds']}")
+    need(not t["other_ds"], f"data sources belong in {FILES['ds']}, where this check reads them; also labelled grafana_datasource: {t['other_ds']}")
+    need(not re.search(r"grafana\.(datasources|additionalDataSources)", uncomment(t["boot"])), f"{FILES['boot']}: data sources belong in {FILES['ds']}")
 
     oauth = ((prom.get("grafana") or {}).get("grafana.ini") or {}).get("auth.generic_oauth") or {}
     roles = {}
@@ -121,6 +131,7 @@ def check(t: dict[str, str]) -> list[str]:
         roles[m.group(1) if m else term.strip()] = m.group(2) if m else "ANY USER"
     need(roles == ROLES, f"{FILES['prom']}: Grafana roles must be {ROLES} without a fallback, got {roles}")
     need(oauth.get("role_attribute_strict") is True, f"{FILES['prom']}: role_attribute_strict must be true (otherwise no role means Viewer)")
+    need(not re.search(r"skip_org_role\w*['\"]?\s*[:=]\s*['\"]?true|GF_AUTH", uncomment(t["prom"]) + uncomment(t["boot"])), "Grafana must take the role from Keycloak at every login (no skip_org_role_sync, no GF_AUTH_* override)")
     for key in ("auth.anonymous", "users"):
         need(key not in (prom.get("grafana") or {}).get("grafana.ini", {}), f"{FILES['prom']}: grafana.ini [{key}] can give roles to unknown users; review it with R516")
 
@@ -135,7 +146,25 @@ def check(t: dict[str, str]) -> list[str]:
     for key, const, tenant in (("audit_reader", "AUDIT_LOKI_TENANT", AUDIT), ("falco_reader", "PLATFORM_LOKI_TENANT", PLATFORM)):
         need(re.search(rf'^(export )?const {const} = "{tenant}"$', t[key], flags=re.M) is not None and f'"X-Scope-OrgID": {const} }}' in t[key],
              f"{FILES[key]}: Loki must be asked with X-Scope-OrgID {tenant}")
+    pins = re.findall(r"image: ghcr\.io/dasomel/narwhal-portal:(\S+)", t["portal"])
+    versions = [tuple(map(int, p.split("."))) for p in pins if re.fullmatch(r"\d+\.\d+\.\d+", p)]
+    need(len(versions) == len(pins) == 1 and versions[0] >= PORTAL_FLOOR,
+         f"{FILES['portal']}: the portal pin must be {'.'.join(map(str, PORTAL_FLOOR))} or later (older ones send no tenant and get 401), got {pins}")
     return errors
+
+
+def uncomment(text: str) -> str:
+    return re.sub(r"^\s*#.*$", "", text, flags=re.M)
+
+
+def other_datasources(files: dict[str, str]) -> str:
+    """Files other than the data source file that label an object grafana_datasource."""
+    return " ".join(sorted(p for p, text in files.items() if p != FILES["ds"] and "grafana_datasource" in uncomment(text)))
+
+
+def deployed_files() -> dict[str, str]:
+    paths = [p for d in ("gitops", "scripts/cluster", "scripts/common", "scripts/ops") for p in (ROOT / d).rglob("*")]
+    return {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in paths if p.suffix in (".yaml", ".yml", ".sh", ".tpl", ".json", ".py")}
 
 
 def run_hide(script: str) -> list[str]:
@@ -154,6 +183,8 @@ def run_hide(script: str) -> list[str]:
 
         def do_GET(self) -> None:
             tenant, path = self.headers.get("X-Scope-OrgID"), urllib.parse.urlparse(self.path).path
+            if tenant and state["fails"] == (tenant, bool(state["posts"])):
+                return self.reply(500)
             if path == "/config":
                 return self.reply(200, f"limits_config:\n  deletion_mode: {state['mode']}\n")
             if state["auth"] and not tenant:
@@ -168,8 +199,11 @@ def run_hide(script: str) -> list[str]:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     bad: list[str] = []
-    ready = {"auth": True, "mode": "filter-only", "audit": True, "old": True}
+    # fails: (tenant, after the POST) whose queries get HTTP 500
+    ready = {"auth": True, "mode": "filter-only", "audit": True, "old": True, "fails": None}
     cases = [("hides old lines", {}, 0, 1), ("nothing to hide", {"old": False}, 0, 0), ("Loki without tenants", {"auth": False}, 1, 0),
+             ("a query fails before the POST", {"fails": (PLATFORM, False)}, 1, 0), ("a query fails after the POST", {"fails": (PLATFORM, True)}, 1, 1),
+             ("the audit tenant cannot be read", {"fails": (AUDIT, False)}, 1, 0),
              ("a mode that deletes", {"mode": "filter-and-delete"}, 1, 0), ("Alloy does not write to tenant audit yet", {"audit": False}, 1, 0)]
     with tempfile.NamedTemporaryFile("w", suffix=".sh") as f:
         f.write(script)
@@ -199,15 +233,25 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("bootstrap pod logs in the audit tenant", "boot", "tenantId: fake", "tenantId: audit", "tenantId"),
     ("GitOps audit log in the platform tenant", "alloy", 'value = "audit"', 'value = "fake"', "stage.tenant"),
     ("bootstrap audit tenant stage commented out", "boot", "stage.tenant {", "// stage.tenant {", "stage.tenant"),
+    ("GitOps audit file sent straight to Loki", "alloy", "forward_to    = [loki.process.kube_apiserver_audit.receiver]", "forward_to    = [loki.write.loki.receiver]", "forward only to the audit"),
+    ("bootstrap audit file sent straight to Loki", "boot", "forward_to    = [loki.process.kube_apiserver_audit.receiver]", "forward_to    = [loki.write.loki.receiver]", "forward only to the audit"),
+    ("bootstrap audit file sent to both", "boot", "[loki.process.kube_apiserver_audit.receiver]", "[loki.process.kube_apiserver_audit.receiver, loki.write.loki.receiver]", "forward only to the audit"),
+    ("a second reader of the audit file", "alloy", "              loki.source.file \"kube_apiserver_audit\" {", "              local.file_match \"x\" { path_targets = [{ \"__path__\" = \"/var/log/kubernetes/audit/audit.log\" }] }\n              loki.source.file \"kube_apiserver_audit\" {", "exactly one reader"),
     ("Falco events without a tenant", "falco", 'tenant: "fake"', 'tenant: ""', "falcosidekick"),
     ("data source without a fixed tenant", "ds", "          httpHeaderName1: X-Scope-OrgID\n", "", "X-Scope-OrgID must be fixed"),
     ("data source on the audit tenant", "ds", "httpHeaderValue1: fake", "httpHeaderValue1: audit", "X-Scope-OrgID must be fixed"),
     ("data source on both tenants", "ds", "httpHeaderValue1: fake", "httpHeaderValue1: fake|audit", "X-Scope-OrgID must be fixed"),
     ("second data source without a tenant", "ds", "      - name: Tempo\n", "      - {name: L2, type: loki, url: 'http://loki:3100'}\n      - name: Tempo\n", "data source L2"),
+    ("chart value grafana.datasources without a tenant", "prom", "          grafana.ini:\n", "          datasources: {datasources.yaml: {datasources: [{name: L3, type: loki, url: 'http://loki:3100'}]}}\n          grafana.ini:\n", "data source L3"),
+    ("chart value additionalDataSources without a tenant", "prom", "          grafana.ini:\n", "          additionalDataSources: [{name: L4, type: loki, url: 'http://loki:3100'}]\n          grafana.ini:\n", "data source L4"),
+    ("bootstrap sets a data source by --set", "boot", "    --set grafana.initChownData.enabled=false \\\n", "    --set grafana.initChownData.enabled=false \\\n    --set grafana.additionalDataSources[0].name=L5 \\\n", "data sources belong in"),
     ("editable data source", "ds", "        url: http://loki:3100\n", "        url: http://loki:3100\n        editable: true\n", "editable"),
     ("Viewer fallback back", "prom", "contains(groups[*], 'guest') && 'Viewer'", "'Viewer'", "without a fallback"),
     ("developer loses Editor", "prom", "contains(groups[*], 'developer') && 'Editor' || ", "", "without a fallback"),
     ("strict off", "prom", "role_attribute_strict: true", "role_attribute_strict: false", "role_attribute_strict"),
+    ("roles no longer synced at login", "prom", "              role_attribute_strict: true\n", "              role_attribute_strict: true\n              skip_org_role_sync: true\n", "at every login"),
+    ("roles no longer synced, set globally", "prom", "            auth:\n", "            auth:\n              oauth_skip_org_role_update_sync: true\n", "at every login"),
+    ("strict mode overridden by the environment", "prom", "          grafana.ini:\n", "          env: {GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT: 'false'}\n          grafana.ini:\n", "at every login"),
     ("anonymous access", "prom", "            auth.generic_oauth:\n", "            auth.anonymous: {enabled: true}\n            auth.generic_oauth:\n", "auth.anonymous"),
     ("another pod may reach Loki", "netpol", "    # 7. Loki internal", "    - from:\n        - podSelector: {}\n    # 7. Loki internal", "clients must be"),
     ("the portal reads audit without its tenant", "audit_reader", '{ headers: { "X-Scope-OrgID": AUDIT_LOKI_TENANT } }', "{}", "asked with"),
@@ -218,13 +262,17 @@ HIDE_MUTATIONS = [
     ("hide: tenant check removed", '[ "${code}" = 401 ] ||', "true ||", "Loki without tenants"),
     ("hide: deletion mode check removed", '[ "${mode}" = filter-only ] ||', "true ||", "a mode that deletes"),
     ("hide: audit tenant check removed", '[ "${recent}" = yes ] ||', "true ||", "Alloy does not write"),
-    ("hide: always adds a request", 'if [ "${visible}" = no ]; then', "if false; then", "nothing to hide"),
+    ("hide: a failed query reads as no lines", '- days * DAY )))" || exit 1', '- days * DAY )))"', "a query fails before the POST"),
+    ("hide: a failed query after the POST reads as done", '- days * DAY )))" || exit 1', '- days * DAY )))"', "a query fails after the POST"),
+    ("hide: always adds a request", 'if [ "${visible}" = no ]; then\n', "if false; then\n", "nothing to hide"),
     ("hide: wrong tenant", "-H 'X-Scope-OrgID: fake' \"${LOKI_URL}/loki/api/v1/delete\"", "-H 'X-Scope-OrgID: audit' \"${LOKI_URL}/loki/api/v1/delete\"", "wrong delete request"),
 ]
 
 
 def main() -> int:
     texts = {k: (ROOT / p).read_text(encoding="utf-8") for k, p in FILES.items()}
+    files = deployed_files()
+    texts["other_ds"] = other_datasources(files)
     errors = check(texts) + run_hide(texts["hide"])
     if errors:
         print("\n".join(errors), file=sys.stderr)
@@ -240,6 +288,16 @@ def main() -> int:
             if not any(reason in e for e in errs):
                 print(f"FAIL: mutation {name!r} not rejected for {reason!r}: {errs}", file=sys.stderr)
                 return 1
+        labelled = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n  labels:\n    grafana_datasource: \"1\"\n"
+        for path in ("gitops/resources/x.yaml", "gitops/charts/narwhal-platform/templates/x.yaml", "scripts/cluster/x.sh"):
+            if not any("data sources belong in" in e for e in check({**texts, "other_ds": other_datasources({**files, path: labelled})})):
+                print(f"FAIL: a labelled ConfigMap in {path} is not rejected", file=sys.stderr)
+                return 1
+        old_pin = re.sub(r"(narwhal-portal:)\d+\.\d+\.\d+", r"\g<1>1.2.1", texts["portal"])
+        for pin in (old_pin, old_pin.replace("narwhal-portal:1.2.1", "narwhal-portal:latest")):
+            if not any("portal pin must be" in e for e in check({**texts, "portal": pin})):
+                print("FAIL: a portal pin below the floor is not rejected", file=sys.stderr)
+                return 1
         for name, old, new, reason in HIDE_MUTATIONS:
             if texts["hide"].count(old) != 1:
                 print(f"FAIL: mutation target not found for {name}", file=sys.stderr)
@@ -248,7 +306,7 @@ def main() -> int:
             if not any(reason in e for e in errs):
                 print(f"FAIL: mutation {name!r} not rejected for {reason!r}: {errs}", file=sys.stderr)
                 return 1
-    print(f"PASS: R516 audit log tenant split ({len(MUTATIONS) + len(HIDE_MUTATIONS)} mutations rejected)" if "--mutation-verify" in sys.argv else "PASS: R516 audit log tenant split")
+    print(f"PASS: R516 audit log tenant split ({len(MUTATIONS) + len(HIDE_MUTATIONS) + 5} mutations rejected)" if "--mutation-verify" in sys.argv else "PASS: R516 audit log tenant split")
     return 0
 
 

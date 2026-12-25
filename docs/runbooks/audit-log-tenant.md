@@ -11,11 +11,12 @@ A new cluster needs none of this: the bootstrap starts with the tenants.
 
 Clients first, Loki last. A Loki without tenants ignores the header, so every client can be updated early. A Loki with
 tenants answers 401 to a client that sends none, and Alloy does not retry a 401: those lines are lost to Loki
-(audit lines stay in `/var/log/kubernetes/audit/` on the node).
+(audit lines stay in `/var/log/kubernetes/audit/` on the node). `LogShippingDropped` reports that for Alloy; nothing does
+for Falcosidekick.
 
-1. **Portal.** Roll out a portal image that sends the tenant (the first release after 1.2.2). With an older one, step 3
-   makes the audit route answer 503 `http_401`; 1.2.1 and older also show the runtime events of the security page as
-   an empty list, because they hide the error (#1180).
+1. **Portal.** Roll out 1.2.2 or later, which sends the tenant. With an older one, step 3 makes the audit route answer
+   503 `http_401` and shows the runtime events of the security page as an empty list, because those versions hide the
+   error (#1180).
 2. **Alloy, Falcosidekick, Grafana.** Set `auth_enabled` in `gitops/charts/narwhal-apps/templates/loki.yaml` to `false`
    in the working tree only, push to Gitea and wait until these three show the tenant:
 
@@ -23,7 +24,8 @@ tenants answers 401 to a client that sends none, and Alloy does not retry a 401:
    kubectl -n monitoring get cm -o yaml | grep -c 'tenant_id = "fake"'          # 1 or more
    kubectl -n monitoring get cm -o yaml | grep -A1 'stage.tenant {'             # value = "audit"
    kubectl -n monitoring get cm grafana-datasources-extra -o yaml | grep -A1 secureJsonData
-   kubectl -n security-system rollout status deploy/falco-falcosidekick
+   kubectl -n security-system get secret falco-falcosidekick -o jsonpath='{.data.LOKI_TENANT}' | base64 -d; echo   # fake
+   kubectl -n security-system rollout status deploy/falco-falcosidekick   # the pod reads the Secret only at start
    ```
 
    Alloy and Grafana reload their configuration without a restart; give them two minutes after the ConfigMaps changed.
@@ -36,10 +38,16 @@ tenants answers 401 to a client that sends none, and Alloy does not retry a 401:
 
    It takes up to five minutes and ends with `Done: no audit line is readable in the platform tenant`. It adds a Loki
    delete request; with `deletion_mode: filter-only` (D-1152-HIDE) Loki filters the lines out of every query and
-   erases nothing. They leave the storage with their 90 day retention.
+   erases nothing. They leave the storage with their 90 day retention. The script first prints the kubectl context and
+   the API server it uses.
+5. **Run the script again about 10 minutes later**, and after any crash of Loki in between. Loki uploads its delete
+   requests to the bucket every 5 minutes; a Loki that dies before that forgets the request, and the lines are readable
+   again. `nothing to do` means that the request is still there.
 
-For 24 hours after step 3 a portal window that reaches back before the switch shows only the events after it: the older
-ones are in `fake`. Note the time of the switch.
+**The portal's audit list is incomplete for up to 24 hours after step 3, without saying so.** A window that reaches back
+before the switch can answer `ok` with only the events after it, because the older ones are in `fake`. Write down the
+time of the switch and do not read such a window as "nothing happened before". Windows that start after the switch are
+complete. For the older events see "Older audit events".
 
 ## Check
 
@@ -57,7 +65,7 @@ As a Grafana user of each group (`dev`, `view`, `guest`), with the value of the 
 G=https://grafana.local.narwhal.internal
 for t in fake audit 'audit|fake'; do
   curl -sk -G -b "grafana_session=${S}" -H "X-Scope-OrgID: $t" "$G/api/datasources/proxy/uid/loki/loki/api/v1/query_range" \
-    --data-urlencode "$Q"; echo                                                              # "result":[] each time
+    --data-urlencode "$Q" --data-urlencode since=720h; echo                                  # "result":[] each time
 done
 ```
 

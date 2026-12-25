@@ -152,8 +152,8 @@ Vendor-neutral export는 **PROPOSED** OpenTelemetry OTLP 표준 payload와 Prome
 - 늘어나는 양(계산값, 측정 아님): Kubernetes Dashboard API가 30초마다 `services/proxy`로 metrics-scraper를 확인해 클러스터 전체 하루 약 5,760줄, portal의 kubelet 설정 조회(`nodes/proxy`, 캐시 60초)가 노드당 하루 최대 2,880줄을 더한다. proxy 요청 하나는 두 줄이다.
 - kubelet의 10250 포트를 직접 호출하면 apiserver를 거치지 않아 기록되지 않는다.
 - kubelet의 `exec` probe는 apiserver를 거치지 않아 기록되지 않는다.
-- portal은 `requestURI` query에서 흔한 비밀 이름(`password`, `token`, `secret`, `Authorization` 등) 뒤의 값을 `[masked]`로 가려 보여 주고 `maskedFields`에 표시한다(#1156). 추정 방식이며 보장이 아니고, 호출자가 일부러 명령의 일부를 가리는 데 쓸 수도 있으므로 `maskedFields`가 있는 레코드는 Loki의 원본과 대조한다. Loki와 노드의 원본은 가리지 않으므로 인자로 넘긴 비밀은 교체해야 한다. 범위는 `portal/docs/governance-events-api.md`에 있다.
-- portal은 2048자를 넘는 `requestURI`를 잘라서 보여 주고 `truncatedFields`에 표시한다(#1150). 명령의 뒷부분은 Loki에서 확인한다. 131072바이트를 넘는 줄은 alloy-logs가 잘라 `narwhalTruncated`를 붙여 보내므로(#1155, 아래 "긴 감사 줄") 그 줄의 전체 내용은 노드의 `/var/log/kubernetes/audit/audit.log`에 있다.
+- portal은 `requestURI` query에서 흔한 비밀 이름(`password`, `token`, `secret`, `Authorization` 등) 뒤의 값을 `[masked]`로 가려 보여 주고 `maskedFields`에 표시한다(#1156). 추정 방식이며 보장이 아니고, 호출자가 일부러 명령의 일부를 가리는 데 쓸 수도 있으므로 `maskedFields`가 있는 레코드는 Loki의 원본과 대조한다(Grafana에서는 보이지 않으므로 cluster-admin이 [port-forward](../runbooks/audit-log-tenant.md#check)로 테넌트 `audit`을 조회). Loki와 노드의 원본은 가리지 않으므로 인자로 넘긴 비밀은 교체해야 한다. 범위는 `portal/docs/governance-events-api.md`에 있다.
+- portal은 2048자를 넘는 `requestURI`를 잘라서 보여 주고 `truncatedFields`에 표시한다(#1150). 명령의 뒷부분은 같은 방법으로 Loki의 테넌트 `audit`에서 확인한다. 131072바이트를 넘는 줄은 alloy-logs가 잘라 `narwhalTruncated`를 붙여 보내므로(#1155, 아래 "긴 감사 줄") 그 줄의 전체 내용은 노드의 `/var/log/kubernetes/audit/audit.log`에 있다.
 
 ### 기존 클러스터에 적용
 
@@ -400,9 +400,9 @@ rm -f "$C"
 
 ## 감사 로그 경보 대응
 
-`prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 여섯 개의 대응 절차다(`D-357-AUDIT-ALERTS`, `D-1160-LOSS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.
+`prometheus-alerts.yaml`의 `audit-evidence` 그룹 경보 일곱 개의 대응 절차다(`D-357-AUDIT-ALERTS`, `D-1160-LOSS`, R458). 경보 설명에 적힌 확인 항목을 순서대로 정리한 것이며, 라이브 클러스터에서 재현한 절차가 아니다.
 
-`AuditLogBodyDropped`, `AuditLogWriteFailed`, `AuditLogLineDiscarded`는 첫 증가도 잡기 위해 15분 전까지의 5분 동안 샘플이 없던 카운터를 새 카운터로 본다(`D-1160-FIRST-SAMPLE`; kind 시험에서는 apiserver 재시작 뒤의 `AuditLogWriteFailed`가 3분 2초에 발화한 것만 확인, 나머지는 promtool). 수집이 한두 번 실패해도 오래된 카운터를 새것으로 보지 않는다.
+`AuditLogBodyDropped`, `AuditLogWriteFailed`, `AuditLogLineDiscarded`, `LogShippingDropped`는 첫 증가도 잡기 위해 15분 전까지의 5분 동안 샘플이 없던 카운터를 새 카운터로 본다(`D-1160-FIRST-SAMPLE`; kind 시험에서는 apiserver 재시작 뒤의 `AuditLogWriteFailed`가 3분 2초에 발화한 것만 확인, 나머지는 promtool). 수집이 한두 번 실패해도 오래된 카운터를 새것으로 보지 않는다.
 
 - 놓치는 것: 재시작 뒤 새 값이 이전 값과 같고(예: 1건, 재시작, 1건) 그 새 이벤트가 이전 시리즈의 마지막 샘플에서 약 5분 안에 생긴 경우. 5-15분이면 더 짧게 발화한다.
 - 오탐: 값이 0이 아닌 오래된 카운터는 5분 넘는 수집 데이터 공백이 있으면 15분 뒤 (공백 - 5분) 동안 다시 발화한다.
@@ -499,9 +499,18 @@ rm -f "$C"
 2. `monitoring`의 `loki` 파드 로그에서 거부된 스트림과 크기를 확인한다.
 3. 빠진 이벤트는 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/audit.log`(로테이션 파일 포함)에서 경보 시각 전후를 찾는다.
 4. 이 경보가 다루지 않는 유실:
-   - Alloy가 재시도 끝에 버린 줄(Loki 연결 실패, rate limit 소진). Alloy의 자체 유실은 경보가 없다. PodMonitor `alloy-logs`가 `loki_write_dropped_entries_total`을 수집하므로 Prometheus에서 조회한다(`component_id="loki.write.loki"`는 파드 로그와 함께 쓰므로 감사 줄만의 수치가 아니다).
+   - Alloy가 재시도 끝에 버린 줄(Loki 연결 실패, rate limit 소진). `LogShippingDropped`가 알린다(아래).
    - 감사 로그가 Alloy가 읽는 속도보다 빠르게 로테이션되면 줄이 유실될 수 있다(2026-12-24 리뷰에서 400 MB/s 폭주로 측정, #1158 kind 시험에서 유실 재현, 원인은 그 시험에서 따로 측정하지 않음). `AuditLogLinesLost`가 알린다(가려지는 조건은 위 절). 노드의 로테이션 파일에서 확인한다.
    - Loki가 수집되지 않으면 이 경보는 울리지 않는다.
+
+### LogShippingDropped 대응
+
+의미: `alloy-logs`가 Loki에 보내지 못한 줄을 버렸다(`loki_write_dropped_entries_total{component_id="loki.write.loki"}` 증가, `D-1152-SHIP-ALERT`). 최종 유실만 세고 재시도 중인 줄은 세지 않는다. 감사 로그와 파드 로그가 같은 `loki.write`를 쓰고 메트릭에 테넌트 라벨이 없어 어느 쪽인지는 구분되지 않는다. Falcosidekick은 Loki에 직접 쓰므로 이 경보의 대상이 아니다.
+
+1. `kubectl -n monitoring logs <pod> | grep 'final error sending batch'`에서 `status`와 `tenant`를 본다.
+2. 401(`no org id`)이면 테넌트 없이 보낸 것이다. 렌더링된 Alloy 설정에 `tenant_id = "fake"`와 감사 파이프라인의 `stage.tenant`가 있는지 확인한다(R516, [전환 순서](../runbooks/audit-log-tenant.md)). 401은 재시도하지 않으므로 고칠 때까지 계속 유실된다.
+3. `reason="rate_limited"`는 재시도를 다 쓴 rate limit, `batch_too_large`는 413, 그 밖의 `ingester_error`는 Loki 연결 실패나 거부다. Loki 파드 상태와 로그를 확인한다.
+4. 빠진 감사 이벤트는 컨트롤 플레인 노드의 `/var/log/kubernetes/audit/audit.log`(로테이션 파일 포함)에서 찾는다. 파드 로그는 노드의 `/var/log/pods`에 로테이션되기 전까지 남는다.
 
 ### 긴 감사 줄 (`narwhalTruncated`)
 

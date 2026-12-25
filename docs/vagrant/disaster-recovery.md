@@ -931,13 +931,15 @@ controller를 다시 시작해야 한다. [API 시작] 뒤에 쓴 것은 모두 
 # [되돌리기] master-1에서
 OLD=$(cat "${RUN:?}/old-data")
 etcd_stopped && [ -d "${OLD:?}/member/wal" ] \
+  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \
   && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \
   && mv "$OLD" /var/lib/etcd \
   && rm -f "$RUN/swapped" "$RUN/old-data" \
-  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \
   && install -m 600 "$RUN/kubernetes/manifests/"*.yaml /etc/kubernetes/manifests/ \
   && systemctl restart kubelet
 ```
+
+암호화 키 파일을 가장 먼저 되돌린다. 그 파일이 `$RUN`에 없으면 아무것도 옮기지 않고 멈추므로, 파일을 채운 뒤 다시 붙여 넣는다.
 
 `STOPPED`였던 다른 control plane마다 [설정] 후(키를 바꿨으면 manifest를 되돌리기 전에
 `install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml`을 먼저 실행하고)

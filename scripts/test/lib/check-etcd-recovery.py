@@ -803,6 +803,12 @@ def case_restore(n):
     assert (n.live / "member/snap/db").read_text() == "restored\n", "rollback under a running etcd"
     assert n.enc.read_bytes() == other_key, "rollback under a running etcd replaced the key"
     (n.t / "tasks").unlink()
+    saved = n.run / "kubernetes/enc/encryption-config.yaml"
+    saved.rename(saved.with_suffix(".away"))
+    n.sh("되돌리기")
+    assert (n.live / "member/snap/db").read_text() == "restored\n" and not n.installed() and (n.run / "old-data").exists(), \
+        "rollback without the saved key file moved something"
+    saved.with_suffix(".away").rename(saved)
     n.sh("되돌리기")
     assert n.untouched(), "rollback does not bring the original data back"
     assert n.enc.read_bytes() == ENC and n.enc.stat().st_mode & 0o777 == 0o600, \
@@ -1040,6 +1046,8 @@ MUTATIONS = [
     (' "$RUN/old-data" \\\n  && install', ' \\\n  && install'),
     ('rm -f "$RUN/swapped" "$RUN/old-data"', 'rm "$RUN/swapped" "$RUN/old-data"'),
     ('  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \\\n', ""),
+    ('  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \\\n  && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \\\n  && mv "$OLD" /var/lib/etcd \\\n',
+     '  && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \\\n  && mv "$OLD" /var/lib/etcd \\\n  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \\\n'),
     ('no_manifests && systemctl is-active', 'systemctl is-active'),
     ('{ no_manifests || mv /etc/kubernetes/manifests/*.yaml "$OFF/"; }', 'mv /etc/kubernetes/manifests/*.yaml "$OFF/"'),
     ('[ -n "$(find "$R/current" -mmin -1440)" ] || ', "true || "),

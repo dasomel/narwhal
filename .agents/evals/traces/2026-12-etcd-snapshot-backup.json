@@ -59,7 +59,7 @@
       "scope": "R517 with mutations and the registered checks that read the changed files, run locally on macOS, except R510 (e4).",
       "evidence": [
         "test:python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify -> rc=0 (54 mutations rejected, also without promtool)",
-        "test:python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify -> rc=0 (94 mutations caught)",
+        "test:python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify -> rc=0 (95 mutations caught)",
         "test:python3 scripts/test/lib/check-openbao-backup-activation.py --mutation-verify -> rc=0",
         "test:python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify -> rc=0",
         "test:40 further registered checks reading the changed files -> rc=0 (R251 rerun from its full command block)"
@@ -68,7 +68,7 @@
     {
       "id": "e4",
       "type": "limitation",
-      "summary": "R510 failed again (mutation not caught: the init signal trap); that one mutation was caught 3 of 3 times when run alone and its script is unchanged. Not verified: Vagrant and Kakao clusters, Cilium, Istio ambient, Argo CD sync, Kyverno admission, firing alerts in a live Prometheus. The throwaway-cluster trial ran commit 7181bae1, before the review fixes."
+      "summary": "R510 failed again (mutation not caught: the init signal trap); that one mutation was caught 3 of 3 times when run alone and its script is unchanged. Not verified: Vagrant and Kakao clusters, Cilium, Istio ambient, Argo CD sync, Kyverno admission, firing alerts in a live Prometheus. The throwaway-cluster trial ran commit 7181bae1 and, after the review fixes, 58457d66 with the later text of the runbook; concurrencyPolicy Replace was tried on copies of the CronJob with a shortened schedule."
     },
     {
       "id": "e5",

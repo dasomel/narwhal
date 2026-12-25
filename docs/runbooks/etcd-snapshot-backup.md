@@ -7,7 +7,8 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
 > **검증 상태:** 2026-12-25 일회용 kubeadm 1.38.0 클러스터(Cilium 대신 kindnet)에서 시험했습니다. 정기 실행과 수동 실행,
 > 2절 3항의 업그레이드 절차, 손상 snapshot·수신자 없음·S3 중단 시 실패, 1GiB 경계, 7일 만료, 5절의 가져오기(API 있음·없음)와
 > 복원, 암호화 키 교체 후 복원이 통과했습니다. **Vagrant·Kakao 클러스터, Cilium·Istio ambient를 거치는 접속, Argo CD 배포,
-> 알림 발생, Kyverno 판정은 시험하지 않았습니다.** 이 문서와 manifest의 일부는 그 시험 뒤에 수정되었습니다.
+> 알림 발생, Kyverno 판정은 시험하지 않았습니다.** 리뷰로 고친 뒤에는 control plane 세 대에서 실행
+> 중에 한 대를 잃은 경우와, [중지]한 상태에서 snapshot을 가져와 복원하는 절차를 같은 날 다시 시험해 통과했습니다.
 
 ## 1. 보호 범위와 한계
 
@@ -189,9 +190,10 @@ kill "$PF"
 확인) 그 안에서 꺼냅니다. SeaweedFS의 master·volume Pod도 돌고 있어야 합니다.
 
 ```bash
-# filer가 도는 노드에서 root로. ID가 한 줄이어야 한다
-ID=$(ctr -n k8s.io containers ls -q 'labels."io.kubernetes.pod.namespace"==storage,labels."io.kubernetes.pod.name"==seaweedfs-filer-0,labels."io.kubernetes.container.name"==seaweedfs')
-ex() { ctr -n k8s.io tasks exec --exec-id "x$$-$RANDOM" "$ID" "$@"; }
+# filer가 도는 노드에서 root로. ID가 한 줄이어야 한다. 재시작한 적이 있으면 옛 컨테이너도 목록에 남으므로 도는 것만 고른다
+RUNNING=$(ctr -n k8s.io tasks ls | awk '$3 == "RUNNING" { print $1 }')
+ID=$(ctr -n k8s.io containers ls -q 'labels."io.kubernetes.pod.namespace"==storage,labels."io.kubernetes.pod.name"==seaweedfs-filer-0,labels."io.kubernetes.container.name"==seaweedfs' | grep -Fx "$RUNNING"); echo "$ID"
+ex() { ctr -n k8s.io tasks exec --exec-id "x$$-$RANDOM" "$ID" "$@" </dev/null; }   # </dev/null이 없으면 붙여 넣은 다음 줄들을 삼킨다
 ex sh -c "echo 'fs.ls -l /buckets/etcd-backup' | weed shell"
 F=etcd-<UTC>.snap.cms
 (umask 077; ex wget -qO- "http://127.0.0.1:8888/buckets/etcd-backup/$F" > "/root/$F")

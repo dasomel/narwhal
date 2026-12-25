@@ -46,7 +46,7 @@ def static(root):
     cj, pod = pod_of(root)
     spec, job = cj["spec"], cj["spec"]["jobTemplate"]["spec"]
     assert spec["schedule"] == "15 */6 * * *" and spec["concurrencyPolicy"] == "Replace", "6h schedule, Replace"
-    assert job["activeDeadlineSeconds"] <= 3600 and job["backoffLimit"] <= 2, "bounded job"
+    assert job["activeDeadlineSeconds"] == 1200 and job["backoffLimit"] <= 2, "bounded job"
     assert spec["startingDeadlineSeconds"] == 1200 and not spec.get("suspend"), "20 min start window, not suspended"
     app = (root / APP).read_text()
     assert 'include: "etcd-backup.yaml"' in app and "path: resources" in app, "the Application deploys the manifest"

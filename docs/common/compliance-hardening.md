@@ -237,18 +237,48 @@ The verifier uses `kubectl exec` with `/etc/kubernetes/admin.conf` to run etcdct
 etcd static pod; Python decodes the JSON/base64 values on the node.
 
 Run `sudo scripts/ops/rotate-etcd-encryption-key.sh <master-1-ip> <master-2-ip>
-<master-3-ip>` from master-1. Review `--dry-run` first. On legacy clusters the rotation reads
-the key from the embedded config; its first config mutation creates the separate mode-0600
-key file, making that mutation the documented legacy-layout migration step. The resumable state file records
-the completed phase and new key name, never key bytes; an interrupted rotation (phases `0`–`6`)
-resumes from the last safely completed phase, while a completed rotation clears the state file
-(and treats any remaining `phase 7` state file from an earlier version as finished) so the next
-run starts a new rotation with a new key. Startup output states whether a new rotation started or
-an interrupted one resumed and prints the key names before and after (names only, never key
-material). Rotation adds a second key, rolls each apiserver sequentially, promotes the new key,
-rolls again, rewrites Secrets namespace by namespace, and requires zero unencrypted etcd values
-before removing the old key. Both keys remain available to decrypt during this dual-key decrypt
-window. If verification fails, leave the old key and resume after resolving the cause.
+<master-3-ip>` from master-1 (pass **all** `InternalIP`s of nodes labelled
+`node-role.kubernetes.io/control-plane` with master-1 first, and pass the exact same complete
+list on any resume). Review `sudo scripts/ops/rotate-etcd-encryption-key.sh --dry-run
+<master-1-ip> ...` first (`--dry-run` also requires root so it can read the `0700` state
+directory, `0600` config, and cluster nodes). A `flock` lock prevents concurrent rotation runs,
+and an `EXIT` trap plus locked startup cleanup remove stale temporary files left by crashes.
+The script checks the supplied IP list against live control-plane `InternalIP`s before phase 1
+and again before phase 6, refusing any partial, duplicate, reordered, or unreadable node list.
+
+On legacy clusters the rotation reads the key from the embedded config; its first config
+mutation creates the separate mode-0600 key file, making that mutation the documented
+legacy-layout migration step. The resumable state file records the completed phase and new
+key name, never key bytes; an interrupted rotation (phases `0`–`6`) resumes from the last
+safely completed phase, while a completed rotation clears the state file (and treats any
+remaining `phase 7` state file from an earlier version as finished) so the next run starts a
+new rotation with a new key. Startup output states whether a new rotation started or an
+interrupted one resumed and prints the key names before and after (names only, never key
+material).
+
+Rotation adds a second key, rolls each apiserver sequentially, promotes the new key (failing
+if the new key is missing), rolls again, rewrites every Secret namespace by namespace (refusing
+a failed or empty Secret list or any unrewritten Secret), and runs
+`etcd-encryption-check.sh --strict --require-key <after-key-name> --min-secrets <count>` before
+phase 6 (and again when resuming at phase 5) to prove inside etcd itself that every value
+under `/registry/secrets/` begins with `k8s:enc:aescbc:v1:<after-key-name>:`. Both keys
+remain available to decrypt during this dual-key decrypt window. Master-1 updates its own
+canonical files locally via atomic temp-then-`mv` replacement (never overwritten over SSH) and
+keeps `/home/vagrant/encryption-config.yaml` as the `0600` staged copy; peer masters receive
+synced files via temp files verified non-empty and containing the new key name before `mv`.
+
+**Recovering when the script stops:**
+- **Stopped in phases `0`–`5` (rewrite, verifier, SSH sync, or rollout failure):** the old key
+  is kept on disk and in API servers, so every Secret remains decryptable. Fix the underlying
+  cause (e.g., an immutable/conflicting Secret, unreachable peer SSH, or an apiserver failing
+  `/readyz`), verify master-1's canonical `/etc/kubernetes/enc/encryption-config.yaml` and
+  staged `/home/vagrant/encryption-config.yaml` still match, and re-run the exact same
+  `sudo scripts/ops/rotate-etcd-encryption-key.sh <master-1-ip> <master-2-ip> <master-3-ip>`
+  command with the complete IP list to resume from the last completed phase.
+- **Stopped in phase `6` (after old-key removal on master-1, before phase `7` finishes):**
+  Secrets in etcd were already proved to use the new key; re-run with the same complete IP list
+  to finish syncing `/etc/kubernetes/enc/encryption-config.yaml` (and master-1's staged copy
+  `/home/vagrant/encryption-config.yaml`) and restarting the remaining control-plane nodes.
 
 After rotation, verify that the key really changed without printing key material:
 

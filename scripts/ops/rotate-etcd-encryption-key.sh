@@ -8,18 +8,70 @@ umask 077
 DRY_RUN=0
 if [[ "${1:-}" == --dry-run ]]; then DRY_RUN=1; shift; fi
 if [[ $# -lt 1 ]]; then echo "usage: $0 [--dry-run] master-ip [master-ip ...]" >&2; exit 2; fi
-if (( EUID != 0 && DRY_RUN == 0 )); then echo "run this script with sudo so key bytes stay out of sudo arguments" >&2; exit 1; fi
+if (( EUID != 0 )); then echo "run this script with sudo (including --dry-run) so state, config, and key bytes stay root-protected" >&2; exit 1; fi
 MASTERS=("$@")
 CONFIG="${CONFIG:-/etc/kubernetes/enc/encryption-config.yaml}"
 KEY_FILE="${KEY_FILE:-/etc/kubernetes/enc/encryption-key}"
 STAGE_CONFIG="${STAGE_CONFIG:-/home/vagrant/encryption-config.yaml}"
 MANIFEST="${MANIFEST:-/etc/kubernetes/manifests/kube-apiserver.yaml}"
 STATE="${STATE:-/var/lib/narwhal/etcd-encryption-rotation.state}"
+LOCK_FILE="${LOCK_FILE:-$(dirname "$STATE")/etcd-encryption-rotation.lock}"
 KNOWN_HOSTS="${KNOWN_HOSTS:-${HOME}/.ssh/known_hosts}"
 if [[ -z "${NODE_SSH_USER:-}" ]]; then
   if [[ "${PROVIDER:-}" == kakao ]]; then NODE_SSH_USER=ubuntu; else NODE_SSH_USER=vagrant; fi
 fi
 VERIFY="${VERIFY:-/home/vagrant/scripts/verify/etcd-encryption-check.sh}"
+if [[ -z "${KUBECONFIG:-}" && -r /etc/kubernetes/admin.conf ]]; then
+  export KUBECONFIG=/etc/kubernetes/admin.conf
+fi
+
+TMP_CFG=""
+TMP_KEY=""
+TMP_STATE=""
+TMP_ERR=""
+cleanup_temps() {
+  local f
+  for f in "$TMP_CFG" "$TMP_KEY" "$TMP_STATE" "$TMP_ERR"; do
+    [[ -n "$f" ]] && rm -f "$f" 2>/dev/null || true
+  done
+}
+trap cleanup_temps EXIT
+
+command -v flock >/dev/null || { echo "flock (util-linux) is required" >&2; exit 1; }
+STATE_DIR="$(dirname "$STATE")"
+LOCK_DIR="$(dirname "$LOCK_FILE")"
+if (( DRY_RUN == 0 )); then
+  sudo install -d -m 700 "$STATE_DIR"
+  sudo install -d -m 700 "$LOCK_DIR"
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    echo "another etcd encryption key rotation is already running (lock held: $LOCK_FILE)" >&2
+    exit 1
+  fi
+  for pair in "$(dirname "$CONFIG"):'.encryption-config.*'" "$(dirname "$KEY_FILE"):'.encryption-key.*'" "$STATE_DIR:'.$(basename "$STATE").*'"; do
+    d="${pair%%:*}"
+    pat="${pair#*:}"
+    pat="${pat#\'}"
+    pat="${pat%\'}"
+    if [[ -d "$d" ]]; then
+      find "$d" -maxdepth 1 -type f -name "$pat" -exec rm -f {} + 2>/dev/null || true
+    fi
+  done
+else
+  if [[ -e "$LOCK_FILE" ]]; then
+    exec 9<"$LOCK_FILE"
+    if ! flock -n 9; then
+      echo "another etcd encryption key rotation is already running (lock held: $LOCK_FILE)" >&2
+      exit 1
+    fi
+  fi
+fi
+
+if [[ -e "$STATE_DIR" && ( ! -r "$STATE_DIR" || ! -x "$STATE_DIR" ) ]]; then
+  echo "cannot read rotation state directory: $STATE_DIR" >&2
+  exit 1
+fi
+
 PHASE=0
 NEW_KEY_NAME=""
 STATE_STATUS="none"
@@ -53,9 +105,11 @@ write_state() {
   state_dir="$(dirname "$STATE")"
   sudo install -d -m 700 "$state_dir"
   tmp_state="$(sudo mktemp "${state_dir}/.$(basename "$STATE").XXXXXX")"
+  TMP_STATE="$tmp_state"
   printf '%s %s\n' "$phase" "$key_name" | sudo tee "$tmp_state" >/dev/null
   sudo chmod 600 "$tmp_state"
   sudo mv -f "$tmp_state" "$STATE"
+  TMP_STATE=""
 }
 save_phase() { write_state "$1" "$NEW_KEY_NAME"; PHASE="$1"; }
 save_key_name() { write_state 0 "$NEW_KEY_NAME"; }
@@ -63,14 +117,74 @@ clear_state() {
   (( DRY_RUN )) && return 0
   sudo rm -f "$STATE"
 }
+
+get_local_ips() {
+  hostname -I 2>/dev/null || ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || ifconfig 2>/dev/null | awk '/inet / {print $2}' || true
+}
+
+LOCAL_IPS="$(get_local_ips)"
+is_local_ip() {
+  local ip="$1"
+  [[ " ${LOCAL_IPS} " == *" ${ip} "* ]]
+}
+
+validate_control_planes() {
+  local when="$1" nodes_json expected_ips
+  nodes_json="$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o json)" || {
+    echo "cannot list control-plane nodes ($when); refusing to proceed" >&2
+    return 1
+  }
+  expected_ips="$(python3 -c '
+import json, sys
+items = json.load(sys.stdin).get("items") or []
+ips = []
+for node in items:
+    ip = next((a["address"] for a in (node.get("status") or {}).get("addresses") or [] if a.get("type") == "InternalIP" and a.get("address")), "")
+    if not ip:
+        sys.stderr.write("control-plane node missing InternalIP\n")
+        raise SystemExit(1)
+    ips.append(ip)
+if not ips:
+    sys.stderr.write("no control-plane nodes found\n")
+    raise SystemExit(1)
+print(" ".join(ips))
+' <<< "$nodes_json")" || {
+    echo "cannot parse control-plane node InternalIPs ($when); refusing to proceed" >&2
+    return 1
+  }
+  LOCAL_IPS="$(get_local_ips)"
+  [[ -n "${LOCAL_IPS// /}" ]] || { echo "cannot determine local node IP ($when)" >&2; return 1; }
+  if ! is_local_ip "${MASTERS[0]}"; then
+    echo "local node must be in the master IP list and first ($when): got ${MASTERS[0]}, local IPs: $LOCAL_IPS" >&2
+    return 1
+  fi
+  EXPECTED_CP_IPS="$expected_ips" python3 -c '
+import os, sys
+supplied = sys.argv[1:]
+expected = os.environ["EXPECTED_CP_IPS"].split()
+if len(supplied) != len(set(supplied)):
+    sys.stderr.write(f"duplicate master IPs supplied: {supplied}\n")
+    raise SystemExit(1)
+if set(supplied) != set(expected):
+    sys.stderr.write(f"supplied master IPs {supplied} do not match control-plane InternalIPs {expected}\n")
+    raise SystemExit(1)
+' "${MASTERS[@]}" || return 1
+}
+
 remote() { local ip="$1" cmd="$2"; if (( DRY_RUN )); then printf "DRY-RUN: ssh %s@%s %q\n" "$NODE_SSH_USER" "$ip" "$cmd"; else SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "$cmd"; fi; }
 sync_config() {
-  local ip="$1"
-  if (( DRY_RUN )); then echo "DRY-RUN: stream protected config to ${NODE_SSH_USER}@${ip}:${CONFIG}"; return; fi
-  sudo cat "$CONFIG" | SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "umask 077; sudo tee '$CONFIG' >/dev/null && sudo chown root:root '$CONFIG' && sudo chmod 600 '$CONFIG' && sudo yq -r '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[0].secret' '$CONFIG' | sudo tee '$KEY_FILE' >/dev/null && sudo chown root:root '$KEY_FILE' && sudo chmod 600 '$KEY_FILE'"
-  if [[ "$ip" == "${MASTERS[0]}" ]]; then
-    sudo install -o vagrant -g vagrant -m 600 "$CONFIG" "$STAGE_CONFIG"
+  local ip="$1" target_name="${NEW_KEY_NAME:-}"
+  if is_local_ip "$ip"; then
+    if (( DRY_RUN )); then
+      echo "DRY-RUN: skip ssh config sync for local master ${ip}; stage ${STAGE_CONFIG}"
+    else
+      sudo install -o vagrant -g vagrant -m 600 "$CONFIG" "$STAGE_CONFIG"
+    fi
+    return 0
   fi
+  if (( DRY_RUN )); then echo "DRY-RUN: stream protected config to ${NODE_SSH_USER}@${ip}:${CONFIG}"; return; fi
+  [[ "$target_name" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid target key name for remote sync" >&2; return 1; }
+  sudo cat "$CONFIG" | SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "set -euo pipefail; tmp_cfg=\$(sudo mktemp '$(dirname "$CONFIG")/.encryption-config.XXXXXX'); tmp_key=\$(sudo mktemp '$(dirname "$KEY_FILE")/.encryption-key.XXXXXX'); cleanup_remote() { sudo rm -f \"\$tmp_cfg\" \"\$tmp_key\" 2>/dev/null || true; }; trap cleanup_remote EXIT; umask 077; sudo tee \"\$tmp_cfg\" >/dev/null; sudo chown root:root \"\$tmp_cfg\"; sudo chmod 600 \"\$tmp_cfg\"; sudo test -s \"\$tmp_cfg\"; sudo env TARGET_NAME='$target_name' yq -e '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[] | select(.name == strenv(TARGET_NAME))' \"\$tmp_cfg\" >/dev/null; sudo yq -r '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[0].secret' \"\$tmp_cfg\" | sudo tee \"\$tmp_key\" >/dev/null; sudo chown root:root \"\$tmp_key\"; sudo chmod 600 \"\$tmp_key\"; sudo test -s \"\$tmp_key\"; if sudo grep -Fxq 'null' \"\$tmp_key\"; then exit 1; fi; sudo mv -f \"\$tmp_cfg\" '$CONFIG'; sudo mv -f \"\$tmp_key\" '$KEY_FILE'; trap - EXIT"
 }
 
 restart_one() {
@@ -105,6 +219,7 @@ mutate_config() {
   (( DRY_RUN )) && { echo "DRY-RUN: update protected config (${mode}); key bytes withheld"; return; }
   command -v yq >/dev/null || { echo "yq v4 is required" >&2; return 1; }
   tmp_cfg="$(mktemp "$(dirname "$CONFIG")/.encryption-config.XXXXXX")"
+  TMP_CFG="$tmp_cfg"
   cp "$CONFIG" "$tmp_cfg"
   chmod 600 "$tmp_cfg"
   if [[ "$mode" == add ]]; then
@@ -112,30 +227,50 @@ mutate_config() {
       NEW_KEY="$new_key" NEW_KEY_NAME="$new_name" yq -i '(.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys) += [{"name":strenv(NEW_KEY_NAME),"secret":strenv(NEW_KEY)}]' "$tmp_cfg"
     fi
   elif [[ "$mode" == promote ]]; then
+    if ! NEW_KEY_NAME="$new_name" yq -e '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys[] | select(.name == strenv(NEW_KEY_NAME))' "$tmp_cfg" >/dev/null 2>&1; then
+      rm -f "$tmp_cfg"
+      TMP_CFG=""
+      echo "refusing to promote: target key $new_name not found in $CONFIG" >&2
+      return 1
+    fi
     NEW_KEY_NAME="$new_name" yq -i '(.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys) |= (map(select(.name == strenv(NEW_KEY_NAME))) + map(select(.name != strenv(NEW_KEY_NAME))))' "$tmp_cfg"
+    if ! NEW_KEY_NAME="$new_name" yq -e '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys[0].name == strenv(NEW_KEY_NAME)' "$tmp_cfg" >/dev/null 2>&1; then
+      rm -f "$tmp_cfg"
+      TMP_CFG=""
+      echo "promote did not place $new_name first in $CONFIG" >&2
+      return 1
+    fi
   else
     if ! NEW_KEY_NAME="$new_name" yq -e '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys[] | select(.name == strenv(NEW_KEY_NAME))' "$tmp_cfg" >/dev/null 2>&1; then
       rm -f "$tmp_cfg"
+      TMP_CFG=""
       echo "refusing to remove old keys: target key $new_name not found in $CONFIG" >&2
       return 1
     fi
     NEW_KEY_NAME="$new_name" yq -i '(.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys) |= map(select(.name == strenv(NEW_KEY_NAME)))' "$tmp_cfg"
   fi
   key_count="$(yq -r '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys | length' "$tmp_cfg")"
-  [[ "$key_count" =~ ^[1-9][0-9]*$ ]] || { rm -f "$tmp_cfg"; echo "refusing empty aescbc key list in $CONFIG" >&2; return 1; }
+  [[ "$key_count" =~ ^[1-9][0-9]*$ ]] || { rm -f "$tmp_cfg"; TMP_CFG=""; echo "refusing empty aescbc key list in $CONFIG" >&2; return 1; }
   chown root:root "$tmp_cfg"; chmod 600 "$tmp_cfg"
   mv -f "$tmp_cfg" "$CONFIG"
+  TMP_CFG=""
   install -o vagrant -g vagrant -m 600 "$CONFIG" "$STAGE_CONFIG"
   tmp_key="$(mktemp "$(dirname "$KEY_FILE")/.encryption-key.XXXXXX")"
+  TMP_KEY="$tmp_key"
+  chmod 600 "$tmp_key"
   yq -r '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys[0].secret' "$CONFIG" > "$tmp_key"
+  [[ -s "$tmp_key" ]] && ! grep -Fxq 'null' "$tmp_key" || { rm -f "$tmp_key"; TMP_KEY=""; echo "failed to extract active key from $CONFIG" >&2; return 1; }
   chown root:root "$tmp_key"; chmod 600 "$tmp_key"
   mv -f "$tmp_key" "$KEY_FILE"
+  TMP_KEY=""
 }
 
 if (( DRY_RUN == 0 )); then
   command -v yq >/dev/null || { echo "yq v4 is required" >&2; exit 1; }
   [[ -r "$CONFIG" ]] || { echo "cannot read encryption config: $CONFIG" >&2; exit 1; }
 fi
+
+validate_control_planes "before phase 1"
 
 EXISTING_KEYS=""
 ACTIVE_KEY_NAME=""
@@ -224,34 +359,61 @@ if (( PHASE < 5 )); then
   step 5 'rewrite Secrets in namespace batches, then require zero unencrypted etcd values'
   if (( DRY_RUN )); then echo 'DRY-RUN: kubectl get secrets -A grouped by namespace | kubectl replace -f -; run verifier completeness check';
   else
+    secret_list_json="$(kubectl get secrets --all-namespaces -o json)" || { echo 'Failed to list Secrets; old key remains available.' >&2; exit 1; }
+    secret_lines="$(python3 -c 'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); [print(x["metadata"]["namespace"]+"\t"+x["metadata"]["name"]) for x in items]' <<< "$secret_list_json")" || { echo 'Failed to parse Secret list; old key remains available.' >&2; exit 1; }
+    listed_count=0
+    rewritten_count=0
     failed=0
     rotation_stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    error_file="$(mktemp)"
+    TMP_ERR="$(mktemp)"
     while IFS=$'\t' read -r ns name; do
       [[ -n "$ns" && -n "$name" ]] || continue
+      listed_count=$((listed_count + 1))
       for attempt in 1 2 3 4 5; do
-        if kubectl -n "$ns" get secret "$name" -o json | python3 -c 'import json,sys; x=json.load(sys.stdin); x.setdefault("metadata",{}).setdefault("annotations",{})["narwhal.io/encryption-rotation"]="'"$rotation_stamp"'"; json.dump(x,sys.stdout)' | kubectl replace -f - 2>"$error_file"; then
+        if kubectl -n "$ns" get secret "$name" -o json | python3 -c 'import json,sys; x=json.load(sys.stdin); x.setdefault("metadata",{}).setdefault("annotations",{})["narwhal.io/encryption-rotation"]="'"$rotation_stamp"'"; json.dump(x,sys.stdout)' | kubectl replace -f - 2>"$TMP_ERR"; then
+          rewritten_count=$((rewritten_count + 1))
           break
         fi
-        if grep -qi 'immutable' "$error_file"; then
-          echo "Could not rewrite immutable Secret $ns/$name: $(cat "$error_file")" >&2
-        elif grep -qi 'conflict' "$error_file" && (( attempt < 5 )); then
+        if grep -qi 'immutable' "$TMP_ERR"; then
+          echo "Could not rewrite immutable Secret $ns/$name: $(cat "$TMP_ERR")" >&2
+        elif grep -qi 'conflict' "$TMP_ERR" && (( attempt < 5 )); then
           sleep "$attempt"
           continue
         else
-          echo "Could not rewrite Secret $ns/$name: $(cat "$error_file")" >&2
+          echo "Could not rewrite Secret $ns/$name: $(cat "$TMP_ERR")" >&2
         fi
         failed=1
         break
       done
-    done < <(kubectl get secrets --all-namespaces -o json | python3 -c 'import json,sys; [print(x["metadata"]["namespace"]+"\t"+x["metadata"]["name"]) for x in json.load(sys.stdin).get("items",[])]')
-    rm -f "$error_file"
-    (( failed == 0 )) || { echo 'One or more Secrets could not be rewritten; old key remains available.' >&2; exit 1; }
-    if ! "$VERIFY" --strict "${MASTERS[@]}"; then echo 'Verification failed; old key remains available. Resume after resolving the failure.' >&2; exit 1; fi
+    done <<< "$secret_lines"
+    rm -f "$TMP_ERR"
+    TMP_ERR=""
+    if (( listed_count == 0 )); then
+      echo 'Secret list is empty; refusing to remove old key.' >&2
+      exit 1
+    fi
+    if (( failed != 0 || rewritten_count != listed_count )); then
+      echo "Only $rewritten_count of $listed_count Secrets could be rewritten; old key remains available." >&2
+      exit 1
+    fi
+    if ! "$VERIFY" --strict --require-key "$NEW_KEY_NAME" --min-secrets "$listed_count" "${MASTERS[@]}"; then echo 'Verification failed; old key remains available. Resume after resolving the failure.' >&2; exit 1; fi
   fi
   save_phase 5
+elif (( PHASE == 5 )) && (( DRY_RUN == 0 )); then
+  secret_list_json="$(kubectl get secrets --all-namespaces -o json)" || { echo 'Failed to list Secrets before phase 6; old key remains available.' >&2; exit 1; }
+  listed_count="$(python3 -c 'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); print(len(items))' <<< "$secret_list_json")" || { echo 'Failed to parse Secret list before phase 6; old key remains available.' >&2; exit 1; }
+  if [[ ! "$listed_count" =~ ^[1-9][0-9]*$ ]]; then
+    echo 'Secret list is empty before phase 6; refusing to remove old key.' >&2
+    exit 1
+  fi
+  if ! "$VERIFY" --strict --require-key "$NEW_KEY_NAME" --min-secrets "$listed_count" "${MASTERS[@]}"; then echo 'Verification failed; old key remains available. Resume after resolving the failure.' >&2; exit 1; fi
 fi
-if (( PHASE < 6 )); then step 6 'remove old key only after completeness verification passed'; mutate_config remove-old "$new_key"; save_phase 6; fi
+if (( PHASE < 6 )); then
+  if (( DRY_RUN == 0 )); then
+    validate_control_planes "before phase 6"
+  fi
+  step 6 'remove old key only after completeness verification passed'; mutate_config remove-old "$new_key"; save_phase 6
+fi
 if (( PHASE < 7 )); then
   step 7 'sync final config and roll apiservers one at a time'
   rollout_all

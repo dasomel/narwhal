@@ -240,11 +240,32 @@ Run `sudo scripts/ops/rotate-etcd-encryption-key.sh <master-1-ip> <master-2-ip>
 <master-3-ip>` from master-1. Review `--dry-run` first. On legacy clusters the rotation reads
 the key from the embedded config; its first config mutation creates the separate mode-0600
 key file, making that mutation the documented legacy-layout migration step. The resumable state file records
-the completed phase and new key name, never key bytes. Rotation adds a second key, rolls each apiserver
-sequentially, promotes the new key, rolls again, rewrites Secrets namespace by namespace,
-and requires zero unencrypted etcd values before removing the old key. Both keys remain
-available to decrypt during this dual-key decrypt window. If verification fails, leave the
-old key and resume after resolving the cause.
+the completed phase and new key name, never key bytes; an interrupted rotation (phases `0`–`6`)
+resumes from the last safely completed phase, while a completed rotation clears the state file
+(and treats any remaining `phase 7` state file from an earlier version as finished) so the next
+run starts a new rotation with a new key. Startup output states whether a new rotation started or
+an interrupted one resumed and prints the key names before and after (names only, never key
+material). Rotation adds a second key, rolls each apiserver sequentially, promotes the new key,
+rolls again, rewrites Secrets namespace by namespace, and requires zero unencrypted etcd values
+before removing the old key. Both keys remain available to decrypt during this dual-key decrypt
+window. If verification fails, leave the old key and resume after resolving the cause.
+
+After rotation, verify that the key really changed without printing key material:
+
+1. Check the active key name in `/etc/kubernetes/enc/encryption-config.yaml` on every control-plane
+   node (`sudo yq -r '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys[].name' /etc/kubernetes/enc/encryption-config.yaml`) — only the `after` key name reported by the script should remain, matching across all masters.
+2. Compare `sudo sha256sum /etc/kubernetes/enc/encryption-config.yaml /etc/kubernetes/enc/encryption-key`
+   before and after rotation on every control-plane node and run
+   `sudo /home/vagrant/scripts/verify/etcd-encryption-check.sh <master-1-ip> <master-2-ip> <master-3-ip>`
+   to confirm HA config hash parity and zero unencrypted Secret values in etcd.
+3. Confirm stored Secrets in etcd carry the new key name prefix (`k8s:enc:aescbc:v1:<after-key-name>:`)
+   and the `narwhal.io/encryption-rotation` timestamp annotation, without printing raw Secret bytes.
+4. **Update your separate backup copy of the key file (#1178):** if you back up
+   `/etc/kubernetes/enc/encryption-config.yaml` (or `/etc/kubernetes/enc/encryption-key`)
+   separately from etcd snapshots for disaster recovery (see `docs/vagrant/disaster-recovery.md`),
+   update that offline copy right after rotation and keep it separate from the snapshots. An etcd
+   snapshot taken after rotation cannot be decrypted with the pre-rotation key copy, and once
+   phase 6 removes the old key, any older snapshot still needs the older key copy that encrypted it.
 
 Local `aescbc` is the offline default and keeps key custody on the control-plane hosts, so a
 host compromise also exposes the key. `secretbox` is another local provider if explicitly

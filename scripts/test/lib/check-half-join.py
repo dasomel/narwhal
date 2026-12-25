@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from hang_timeout import HANG_TIMEOUT
+from mutation_runner import Failed, run_cases, write_exe
 
 ROOT = Path(__file__).resolve().parents[3]
 JOIN = "scripts/cluster/02-join-control-plane.sh"
@@ -142,8 +143,7 @@ def make_root(fake, source, patch_source, harbor_source):
         f'echo "ca = \\"$FAKE/{INSTALLED}\\"" >"$FAKE/{CERTS}/hosts.toml"\n')
     for path, text in ((fake / "join.sh", source), (common / "lib-harbor-ca.sh", harbor_source),
                        (fake / "home/vagrant/scripts/cluster/patch-apiserver-memory.sh", patch_source)):
-        path.write_text(paths.sub(lambda m: f"{fake}/{m.group(1)}", text))
-        path.chmod(0o755)
+        write_exe(path, paths.sub(lambda m: f"{fake}/{m.group(1)}", text))  # the join runs the patch script directly
 
 
 class Node:
@@ -415,11 +415,14 @@ def unbounded(t):
             if "sshpass -p" in line and not line.lstrip().startswith("#") and not all(w in line for w in words)]
 
 
-def check(t, first_only=None):
+PROVIDERS = (None, "vagrant", "kakao")
+
+
+def check(t, first_only=None, providers=PROVIDERS):
     errors = unbounded(t)
     if first_only and any(first_only in e for e in errors):
         return errors
-    for provider in (None, "vagrant", "kakao"):
+    for provider in providers:
         with tempfile.TemporaryDirectory() as tmp:  # what a normal join leaves
             make_root(Path(tmp), t[JOIN], t[PATCH], t[HARBOR])
             node = Node(Path(tmp), provider, None)
@@ -516,23 +519,30 @@ def mutate(text, old, new):
 
 def main():
     t = {p: (ROOT / p).read_text() for p in (JOIN, PATCH, HARBOR, WORKER, REG)}
-    errors = check(t)
-    if errors:
-        print("\n".join(f"FAIL: {e}" for e in errors))
-        return 1
-    caught = 0
+    stub_dir(), ca("first"), ca("rotated")  # fill the caches before the threads: two misses would make two values
+
+    def baseline(provider):  # one case per provider: the whole check in one case was the long pole
+        errors = check(t, providers=(provider,))
+        if errors:
+            raise Failed("\n".join(f"FAIL: {e}" for e in errors))
+
+    def mutant(name, path, old, new, reason):
+        mutated = mutate(t[path], old, new)
+        if mutated is None:
+            raise Failed(f"FAIL: mutation anchor missing: {name}")
+        found = check(dict(t, **{path: mutated}), first_only=reason)
+        if not any(reason in e for e in found):
+            raise Failed(f"FAIL: mutation survived: {name} (expected '{reason}', got {found})")
+
+    mutations = []
     if "--mutation-verify" in sys.argv:
-        for name, path, old, new, reason in [(m[0], JOIN, *m[1:]) for m in MUTATIONS] + OTHER:
-            mutated = mutate(t[path], old, new)
-            if mutated is None:
-                print(f"FAIL: mutation anchor missing: {name}")
-                return 1
-            found = check(dict(t, **{path: mutated}), first_only=reason)
-            if not any(reason in e for e in found):
-                print(f"FAIL: mutation survived: {name} (expected '{reason}', got {found})")
-                return 1
-            caught += 1
-    print(f"OK: {len(STATES)} join states, PROVIDER unset, vagrant and kakao; {caught} mutations caught")
+        mutations = [(m[0], JOIN, *m[1:]) for m in MUTATIONS] + OTHER
+    try:
+        run_cases([(f"baseline {p or 'unset'}", lambda p=p: baseline(p)) for p in PROVIDERS] + [(m[0], lambda m=m: mutant(*m)) for m in mutations])
+    except Failed as exc:
+        print(exc)
+        return 1
+    print(f"OK: {len(STATES)} join states, PROVIDER unset, vagrant and kakao; {len(mutations)} mutations caught")
     return 0
 
 

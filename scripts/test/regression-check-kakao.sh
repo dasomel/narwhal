@@ -4037,6 +4037,10 @@ PYEOF'
   # R516 (D-1152-TENANTS, #1152): every Grafana user could read the Kubernetes audit log in Loki.
   check R516 "The Kubernetes audit log is not readable in Grafana (#1152): GitOps and bootstrap Loki run with tenants, without multi-tenant queries and with deletion_mode filter-only, Alloy sends only the audit pipeline to tenant audit, every Grafana Loki data source is fixed to the platform tenant, Grafana gives roles to the four platform groups only (strict), loki-ingress-policy admits only the known clients, the portal asks each tenant by name and is pinned to 1.2.2 or later, and hide-old-audit-log.sh run against a stub Loki adds one delete request in the platform tenant and refuses without tenants, with a deleting mode, before Alloy writes to tenant audit or when a query fails; 46 mutations caught" \
     python3 scripts/test/lib/check-audit-tenant.py --mutation-verify
+
+  # R518 (#1196): rotate-etcd-encryption-key.sh starts a new rotation after phase 7 instead of skipping everything.
+  check R518 "etcd encryption key rotation re-runs after completion (#1196): two rotations in a row produce distinct key names even in the same second and both execute all 7 phases, a legacy phase-7 state file triggers a new rotation on the first run, interrupted states (phases 0-6) resume only remaining phases, invalid state files fail closed, --dry-run reports start/resume with before/after key names and writes nothing, and the runbook documents verification and the #1178 separate key copy reminder; 10 mutations rejected" \
+    python3 scripts/test/lib/check-etcd-key-rotation.py --mutation-verify
 }
 
 #=========================================

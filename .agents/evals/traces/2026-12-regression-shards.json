@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-regression-shards-20261225",
+  "task": "Split the CI job 'Clean-install regression (static)' over 8 runners without losing a check: regression-check-kakao.sh --static --shard K/N, a fail-closed merge of the shard reports, the lint.yml matrix and aggregate job, and R515. Scope: CI and the static test runner; no product code, no cluster change.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-regression-shards.json",
+      ".github/workflows/lint.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "scripts/ci/merge-regression-reports.py",
+      "scripts/test/lib/check-regression-sharding.py",
+      "scripts/test/lib/regression-heavy-checks.tsv",
+      "scripts/test/lib/regression-shard.sh",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Only the static runner, its shard library and table, the merge script, R515, lint.yml, changelogs and the lessons log change. make test keeps the unsharded path. The four slowest checks are made faster in a separate change."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "CI run 51646401326: 622 checks ran one after another in 2683 s; R426 took 531 s, five checks took 47 % of the time. No check or check_not call depends on a side effect of an earlier one; setup lines run in every shard."
+    },
+    {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "The first draft of R515 counted a mutation as caught when its anchor text did not match, and only searched the workflow text. A shard that silently skips a check would have looked green."
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "R515 fails on a missing anchor and executes the shard step and the shard-result gate of lint.yml. The merge requires shards 1..N once each, one commit, one sequence->id map and exactly one run per call; the download step has no continue-on-error."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Shard ownership, merge, unsharded behaviour and policy checks, run locally on macOS; the sharded workflow itself first runs on the pull request.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-regression-sharding.py --mutation-verify -> rc=0 (608 static check statements, one owner of 8 each; 18 mutations rejected)",
+        "test:unsharded runner compared with origin/main on a fixture, one passing and one failing run -> same exit code; stdout, stderr, JSON and Markdown identical after normalizing times and temp paths",
+        "test:python3 -m unittest discover -s scripts/research/tests -> rc=0 (5 tests); -s scripts/ci/tests -> rc=0 (161 tests)",
+        "test:merge with only one shard report -> rc=2 (fails closed as intended)",
+        "test:python3 scripts/ci/check-mutable-inputs.py .github/workflows -> rc=0; python3 scripts/ci/markdownlint-changed.py --base origin/main -> rc=0; bash -n runner -> rc=0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "observation",
+      "summary": "Shard 8/8 run for real on a loaded Mac: 85 PASS, 3 WARN, 1 FAIL (R400, 'step2 did not reach probe poll before SIGTERM'); R400 alone passed afterwards (45 mutations). The cause is inferred to be load, not proven."
+    },
+    {
+      "id": "e6",
+      "type": "limitation",
+      "summary": "Not verified before the pull request: the workflow on GitHub runners (artifacts, matrix result, real shard times). The planned maximum is about 620 s per shard until the four slowest checks are faster."
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "The runner, merge, workflow and R515 are implemented and pass the local checks of e4; the wall time is to be measured on the pull request (e6)."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for review: implementation and local verification (e4)."
+    }
+  ]
+}

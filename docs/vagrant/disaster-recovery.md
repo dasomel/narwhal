@@ -319,7 +319,7 @@ vagrant ssh master-1 -c "dig @127.0.0.1 grafana.local.narwhal.internal +short"
 CNPG primary가 복원된 상태와 다르면 [API 시작] 전에 멈추고 [CNPG 디스크 비교와 최후 수단](etcd-recovery-cnpg.md)을 연다.
 
 **snapshot의 출처는 셋이다.** CronJob `storage/etcd-snapshot`이 6시간마다 SeaweedFS에 올리는 암호화 파일(7일 보관,
-[가져오기와 복호화](../runbooks/etcd-snapshot-backup.md#5-복원); SeaweedFS는 이 클러스터 안에 있어 클러스터를 잃으면 함께
+[가져오기와 복호화](../runbooks/etcd-snapshot-backup.md#5-복원), API가 없을 때 포함; SeaweedFS는 이 클러스터 안에 있어 클러스터를 잃으면 함께
 잃는다), 직접 만든 것, `upgrade-k8s.sh`가 업그레이드 직전에 남긴 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`.
 뒤의 둘은 암호화되지 않은 파일이다(Secret 값만 API 서버 키로 암호화되어 있다). **어느 것이든
 `/etc/kubernetes/enc/encryption-config.yaml`이 있어야 Secret을 읽는다. 이 키는 snapshot과 다른 곳에 따로 보관한다.**
@@ -334,7 +334,7 @@ Velero 백업은 etcd snapshot이 아니다.
 | 1 | [설정], [사고 시작], [도구] | 모든 CP | `RUN=...`, etcdutl 버전 |
 | 2 | [진단] → 배제 표 → 판별표 | 모든 CP | 시나리오 번호 |
 | 3 | [중지], [VIP] | 모든 CP, 한 대씩 | `STOPPED <노드>`, VIP 출력 없음 |
-| 4 | [cold copy] → [내보내기]·[받기] → [replay] (시나리오 3은 이 줄 대신 외부 snapshot) | 데이터가 있는 모든 CP, 호스트 | 해시 `OK`, `Snapshot saved`, `REVISION` 표 |
+| 4 | [cold copy] → [내보내기]·[받기] → [replay] (시나리오 3은 이 줄 대신 외부 snapshot. **3번 [중지] 전에** 가져오기·복호화·검사를 끝낸다) | 데이터가 있는 모든 CP, 호스트 | 해시 `OK`, `Snapshot saved`, `REVISION` 표 |
 | 5 | 가장 큰 `REVISION`의 `.db`를 master-1로, [복원], [교체] | master-1 | 표 2개(revision +1000000000), 출력 없음 |
 | 6 | [etcd 시작], [etcd 확인] | master-1 | 멤버 1개, healthy |
 | 7 | [CNPG 상태], [CNPG 실제] (답이 없으면 [CNPG 디스크]) | master-1, DB 노드 | primary 하나, 셋이 같은 이름 |
@@ -495,7 +495,10 @@ S=${R:?}/snapshots/snapshot-$(hostname)-$(now).db
 have_space /var/lib/etcd "$R" 2 \
   && ectl --command-timeout=60s snapshot save "$S" \
   && "$R/bin/etcdutl" snapshot status "$S" -w table \
-  && echo "$S"
+  && n=$(wc -c < "$S") \
+  && [ "$(head -c $((n - 32)) "$S" | sha256sum | cut -d' ' -f1)" = "$(tail -c 32 "$S" | od -An -v -tx1 | tr -d ' \n')" ] \
+  && echo "$S" \
+  || echo "STOP: snapshot을 만들지 못했거나 파일의 SHA-256이 맞지 않는다. 이 파일을 쓰지 않는다"
 ```
 
 **노드 밖으로 복사.** 평소 백업도 이 방법이다. 파일마다 실행한다.
@@ -739,6 +742,8 @@ revision은 WAL을 반영하지 않으므로 비교에 쓰지 않는다. `Snapsh
   snapshot의 etcd minor 버전이 `IMG`와 다르다. 직접 만든 것이 아닌 raw `db` 파일이다(시나리오 2의 replay를 거친다).
 - **잃는 것:** snapshot 이후의 모든 객체 변경.
 - **전제:** master-1의 `/etc/kubernetes`가 온전하다. snapshot 뒤에 암호화 키를 바꿨다면 그때의 키가 있어야 한다.
+- **먼저, 아무것도 멈추기 전에:** SeaweedFS의 snapshot을 쓰면 [가져오기, 확인, 복호화, 검사](../runbooks/etcd-snapshot-backup.md#5-복원)를
+  끝내고, 그 시점의 암호화 키 파일도 준비한다. [중지]·재부팅 뒤에는 가져오지 못할 수 있다.
 - **준비:** 모든 control plane에서 [설정], [사고 시작], [도구](master-1), [중지], [VIP]. 외부 snapshot은 master-1의 `RUN`에 두고
   `echo "$RUN/<파일 이름>" > "$RUN/snapshot"`.
 
@@ -829,6 +834,22 @@ done
 **5) API 서버를 시작하고, Argo CD application controller와 CNPG operator를 바로 내린다.** controller manager는 아직
 없으므로 지운 Pod가 다시 생기지 않는다. 두 Pod는 워커에서 계속 떠 있었으므로 API가 돌아온 직후 잠깐은 동작할 수
 있다. 두 블록을 이어서 실행한다.
+
+snapshot 뒤에 암호화 키를 바꿨으면 [API 시작] **전에** 그 시점의 키 파일을 **모든 control plane**에 넣는다(파일은
+[내보내기] 아래의 `scp`로 노드의 `/home/vagrant/etcd-transfer`에 올린다). 지금 파일은 [사고 시작]이 `$RUN/kubernetes/enc/`에
+남긴 사본에도 있다. 바꾸지 않았으면 건너뛴다.
+
+틀린 키의 증상(일회용 kubeadm 클러스터, 2026-12-25): 키 파일이 없으면 API 서버가 `error reading encryption provider
+configuration file`로 crash loop하고, 다른 키이면 `/livez`는 정상이지만 `/readyz`가 500이며 Secret 읽기가
+`data from the storage is not transformable`로 실패한다.
+같은 클러스터에서 키를 교체하기 전 snapshot을 복원하고 [API 시작] 전에 옛 키 파일을 넣으면 정상으로 올라왔다.
+
+```bash
+# [키 복원] control plane마다. 두 SHA-256이 같아야 한다
+sha256sum /home/vagrant/etcd-transfer
+install -o root -g root -m 600 /home/vagrant/etcd-transfer /etc/kubernetes/enc/encryption-config.yaml \
+  && rm /home/vagrant/etcd-transfer && sha256sum /etc/kubernetes/enc/encryption-config.yaml
+```
 
 ```bash
 # [API 시작] master-1에서. CNPG 비교가 맞으면 CNPG_OK= 뒤에 yes를 적는다

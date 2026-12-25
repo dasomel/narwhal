@@ -563,20 +563,13 @@ if should_run "etcd"; then
     case "${OPENBAO_BACKUP_STATE}" in
       ok)
         pass "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}"
-        ETCD_BK_AGE=$(python3 -c 'import sys, time
-from datetime import datetime
-print(int(time.time() - datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp()))' \
-          "${OPENBAO_BACKUP_LAST_SUCCESS}" 2>/dev/null || true)
-        if [[ ! "${ETCD_BK_AGE}" =~ ^[0-9]+$ ]]; then
-          if [ -n "${OPENBAO_BACKUP_LAST_SCHEDULE}" ]; then
-            fail "etcd snapshot has no usable lastSuccessfulTime (scheduled at ${OPENBAO_BACKUP_LAST_SCHEDULE})"
-          else
-            warn "etcd snapshot CronJob has not run yet"
-          fi
-        elif [ "${ETCD_BK_AGE}" -le 28800 ]; then
-          pass "etcd snapshot lastSuccessfulTime: ${OPENBAO_BACKUP_LAST_SUCCESS}"
+        pass "etcd snapshot lastSuccessfulTime: ${OPENBAO_BACKUP_LAST_SUCCESS}"
+        ;;
+      pending)
+        if [ -n "${OPENBAO_BACKUP_LAST_SCHEDULE}" ]; then
+          fail "etcd snapshot CronJob scheduled at ${OPENBAO_BACKUP_LAST_SCHEDULE} but has never succeeded"
         else
-          fail "etcd snapshot lastSuccessfulTime is stale (> 8h): ${OPENBAO_BACKUP_LAST_SUCCESS}"
+          warn "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}"
         fi
         ;;
       degraded) fail "etcd snapshot backup DEGRADED: ${OPENBAO_BACKUP_MSG} (see docs/runbooks/etcd-snapshot-backup.md)" ;;
@@ -598,7 +591,7 @@ print(int(time.time() - datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"
   elif [ -z "${ENC_RECORD}" ]; then
     warn "no record that ${ENC_FILE} was saved off the cluster: an etcd snapshot cannot be restored without it (docs/runbooks/etcd-snapshot-backup.md section 3)"
   elif [ "${ENC_RECORD}" != "${ENC_SUM}" ]; then
-    warn "${ENC_FILE} changed since it was recorded as saved: save it again (docs/runbooks/etcd-snapshot-backup.md section 3)"
+    warn "${ENC_FILE} changed since it was recorded as saved: save the new file under a NEW name and keep the older copies until the snapshots taken with them expire (docs/runbooks/etcd-snapshot-backup.md section 3)"
   else
     pass "encryption key file matches the recorded offline copy"
   fi

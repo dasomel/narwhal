@@ -4035,7 +4035,7 @@ PYEOF'
     python3 scripts/test/lib/check-regression-sharding.py --mutation-verify
 
   # R517 (#1178): nothing took a regular snapshot of the control-plane etcd.
-  check R517 "scheduled encrypted etcd snapshot (#1178): 6-hourly control-plane CronJob that mounts only the etcd CA and healthcheck client pair, plaintext in a bounded memory volume, etcdutl status before encryption; the manifest's encrypt script refuses a cut, bit-flipped or empty snapshot (appended SHA-256, which status does not check) and every bad recipient; its upload script expires only its own objects older than 7 days and only after a confirmed upload; S3 identity without Read, bucket, ingress rule, activation and encryption-key warnings, alert promtool cases; 28 mutations rejected" \
+  check R517 "scheduled encrypted etcd snapshot (#1178): 6-hourly control-plane CronJob that mounts only the etcd CA and healthcheck client pair, plaintext in a bounded memory volume, etcdutl status before encryption; the manifest's encrypt script refuses a cut, bit-flipped or empty snapshot (appended SHA-256, which status does not check) and every bad recipient; its upload script expires only its own objects older than 7 days and outside the newest 28, only after a confirmed upload, and logs the ciphertext SHA-256; weak, EC and expiring recipients are refused; S3 identity without Read, bucket, ingress rule, activation (S3 Secret and last success too) and encryption-key warnings, stale and absent alert promtool cases; 50 mutations rejected" \
     python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify
 }
 

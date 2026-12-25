@@ -1352,6 +1352,7 @@ if should_run "platform"; then
       ok)        pass "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}" ;;
       degraded)  warn "etcd snapshot backup DEGRADED: ${OPENBAO_BACKUP_MSG} (see docs/runbooks/etcd-snapshot-backup.md)" ;;
       suspended) warn "etcd snapshot backup: CronJob is suspended" ;;
+      pending)   warn "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}" ;;
       absent)    skip "etcd snapshot backup: CronJob storage/etcd-snapshot not present" ;;
       *)         warn "etcd snapshot backup check inconclusive (${ob_rc}): ${OPENBAO_BACKUP_MSG}" ;;
     esac

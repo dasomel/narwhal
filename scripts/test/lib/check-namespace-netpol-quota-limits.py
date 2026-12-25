@@ -498,7 +498,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("security-system limits.memory ignores scan Job bursts", QUOTAS, "limits.memory: 75Gi", "limits.memory: 7Gi"),
     ("security-system limits.cpu ignores scan Job bursts", QUOTAS, 'limits.cpu: "96"', 'limits.cpu: "4"'),
     ("storage limits.cpu ignores maintenance Job bursts", QUOTAS, 'limits.cpu: "80"', 'limits.cpu: "36"'),
-    ("storage limits.memory reverts below 15-node need after s3 1Gi", QUOTAS, "limits.memory: 34Gi", "limits.memory: 31Gi"),
+    ("storage limits.memory reverts below 15-node need after s3 1Gi", QUOTAS, "limits.memory: 34Gi", "limits.memory: 33Gi"),
     ("platform-system requests.cpu back to 2", QUOTAS, '    requests.cpu: "4"\n    requests.memory: 6Gi', '    requests.cpu: "2"\n    requests.memory: 6Gi'),
     ("istio-system limits.memory sized for one node (ha/Kakao DaemonSets rejected)", QUOTAS, "limits.memory: 44Gi", "limits.memory: 7Gi"),
     ("istio-system limits.cpu sized for one node", QUOTAS, 'limits.cpu: "165"', 'limits.cpu: "30"'),

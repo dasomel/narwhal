@@ -1,5 +1,6 @@
 # Scheduled encrypted snapshot of the Kubernetes control-plane etcd (#1178).
 # Runbook: docs/runbooks/etcd-snapshot-backup.md. Checked by R517.
+# A database just under 1GiB peaked at 1231MiB of the 1280Mi pod limit (trial, 2026-12-25).
 #
 # D-rpo: every 6 hours, kept 7 days. Alert EtcdSnapshotBackupStale fires after 8h without a success.
 # D-etcd-job: a CronJob pinned to the control planes (not a systemd timer), so three control planes
@@ -239,6 +240,9 @@ spec:
                   value: etcd-backup
                 - name: KEEP_DAYS
                   value: "7"
+                # The newest KEEP_MIN snapshots stay whatever the clock says (28 = 7 days x 4).
+                - name: KEEP_MIN
+                  value: "28"
               command:
                 - /bin/sh
                 - -ec
@@ -265,16 +269,21 @@ spec:
                     | awk -v k="${NAME}" -v s="${SIZE}" -v e="\"${MD5}\"" '$1 == k && $2 == s && $3 == e { f = 1 } END { exit !f }' \
                     || fail "${NAME} is not in the listing with ${SIZE} bytes"
 
-                  # Retention runs only after the upload above is confirmed, and never removes this run's object.
+                  # Retention runs only after the upload above is confirmed. An object goes only if it is older
+                  # than KEEP_DAYS AND not among the newest KEEP_MIN names: a clock set far ahead would
+                  # otherwise expire every good snapshot in one run. It never removes this run's object.
                   CUTOFF=$(jq -rn --argjson d "${KEEP_DAYS}" 'now - $d * 86400 | strftime("%Y%m%dT%H%M%SZ")')
                   EXPIRED=$(printf '%s\n' "${LIST}" | awk '{ print $1 }' \
-                    | grep -E '^etcd-[0-9]{8}T[0-9]{6}Z\.snap\.cms$' \
-                    | awk -v cut="etcd-${CUTOFF}.snap.cms" -v new="${NAME}" '$1 != new && $1 < cut' || true)
+                    | grep -E '^etcd-[0-9]{8}T[0-9]{6}Z\.snap\.cms$' | sort -r \
+                    | awk -v cut="etcd-${CUTOFF}.snap.cms" -v new="${NAME}" -v keep="${KEEP_MIN}" \
+                        'NR > keep && $1 != new && $1 < cut' || true)
                   for old in ${EXPIRED}; do
                     s3 delete-object --bucket "${BUCKET}" --key "${old}" >/dev/null
                     echo "expired: ${old}"
                   done
-                  echo "snapshot OK: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC)"
+                  # The SHA-256 is what a restore compares the fetched file with (runbook section 5).
+                  SHA=$(sha256sum < "$1" | cut -d' ' -f1)
+                  echo "snapshot OK: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA})"
               resources:
                 requests:
                   cpu: 10m

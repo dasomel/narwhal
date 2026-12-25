@@ -316,7 +316,7 @@ if [[ -r "${OPENBAO_BK_LIB}" ]]; then
   ob_rc=0
   openbao_backup_check_activation etcd-snapshot || ob_rc=$?
   case "${OPENBAO_BACKUP_STATE}" in
-    ok|suspended)
+    ok|suspended|pending)
       echo "  etcd snapshot backup check: ${OPENBAO_BACKUP_MSG}"
       ;;
     *)

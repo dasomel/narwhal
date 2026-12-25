@@ -33,7 +33,8 @@ VERIFY = "scripts/test/verify-backup.sh"
 IMAGES = "scripts/airgap/images.txt"
 KUBEADM = "scripts/airgap/lib/kubeadm-images.tsv"
 VERSIONS = "Vagrantfile"
-FILES = (MANIFEST, OPENBAO, ALERTS, NETPOL, LIB_S3, LIB_ACT, STORAGE, PHASE2, VERIFY, IMAGES, KUBEADM, VERSIONS)
+APP = "gitops/charts/narwhal-apps/templates/etcd-backup.yaml"
+FILES = (APP, MANIFEST, OPENBAO, ALERTS, NETPOL, LIB_S3, LIB_ACT, STORAGE, PHASE2, VERIFY, IMAGES, KUBEADM, VERSIONS)
 
 
 def pod_of(root):
@@ -46,6 +47,9 @@ def static(root):
     spec, job = cj["spec"], cj["spec"]["jobTemplate"]["spec"]
     assert spec["schedule"] == "15 */6 * * *" and spec["concurrencyPolicy"] == "Forbid", "6h schedule, Forbid"
     assert job["activeDeadlineSeconds"] <= 3600 and job["backoffLimit"] <= 2, "bounded job"
+    assert spec["startingDeadlineSeconds"] == 1200 and not spec.get("suspend"), "20 min start window, not suspended"
+    app = (root / APP).read_text()
+    assert 'include: "etcd-backup.yaml"' in app and "path: resources" in app, "the Application deploys the manifest"
     assert pod["nodeSelector"] == {"node-role.kubernetes.io/control-plane": ""}, "control planes only"
     assert any(t.get("key") == "node-role.kubernetes.io/control-plane" for t in pod["tolerations"]), "toleration"
     assert pod["automountServiceAccountToken"] is False and not pod.get("hostNetwork"), "no SA token, no hostNetwork"
@@ -76,6 +80,13 @@ def static(root):
         assert int(limit.removesuffix("Mi")) >= 1024 + 256, f"{name} memory limit must cover the 1Gi tmpfs: {limit}"
     labels = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
     assert labels["velero.io/exclude-from-backup"] == "true", "Velero must not back up the plaintext"
+    notes = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["annotations"]
+    assert notes["backup.velero.io/backup-volumes-excludes"] == "work,out", "volume exclusion"
+    upload = by["upload"]
+    assert upload["securityContext"]["runAsNonRoot"] is True and upload["securityContext"]["runAsUser"] > 0, "upload non-root"
+    env = {e["name"]: e.get("value") for e in upload["env"]}
+    assert env["S3_ENDPOINT"] == "http://seaweedfs-s3.storage.svc.cluster.local:8333" and env["BUCKET"] == "etcd-backup", env
+    assert env["KEEP_MIN"] == "28" and env["KEEP_DAYS"] == "7", env
     command = " ".join(by["snapshot"]["command"])
     assert "--endpoints=https://$(HOST_IP):2379" in command and "healthcheck-client.key" in command \
         and command.endswith("snapshot save /work/etcd.snap"), command
@@ -111,43 +122,49 @@ def static(root):
     assert "openbao_backup_check_activation etcd-snapshot" in phase2, "Phase 2 reports the activation state"
 
 
-def alert_rule(root):
+def alert_rule(root, name="EtcdSnapshotBackupStale"):
     for doc in yaml.safe_load_all((root / ALERTS).read_text()):
         for group in (doc or {}).get("spec", {}).get("groups", []):
             for rule in group["rules"]:
-                if rule.get("alert") == "EtcdSnapshotBackupStale":
+                if rule.get("alert") == name:
                     return rule
-    raise AssertionError("alert EtcdSnapshotBackupStale is missing")
+    raise AssertionError(f"alert {name} is missing")
 
 
 def alerts(root):
-    rule = alert_rule(root)
+    rule, gone = alert_rule(root), alert_rule(root, "EtcdSnapshotBackupAbsent")
     assert rule["for"] == "15m" and rule["labels"]["severity"] == "critical"
+    assert gone["for"] == "15m" and gone["labels"]["severity"] == "critical"
     if not shutil.which("promtool"):
         print("SKIP: promtool unavailable; R517 alert cases not run")
         return
     sel = '{namespace="storage",cronjob="etcd-snapshot"}'
-    fire = [{"exp_labels": {"severity": "critical", "namespace": "storage", "cronjob": "etcd-snapshot"},
-             "exp_annotations": rule["annotations"]}]
+    fire = {r["alert"]: [{"exp_labels": {"severity": "critical", "namespace": "storage", "cronjob": "etcd-snapshot"},
+                          "exp_annotations": r["annotations"]}] for r in (rule, gone)}
 
-    def case(values, at, expect):
+    def case(values, at, expect=(), suspend="0x600"):
+        if values:
+            values = dict(values, kube_cronjob_spec_suspend=suspend)
         series = [{"series": f"{m}{sel}", "values": v} for m, v in values.items()]
         return {"interval": "1m", "input_series": series,
-                "alert_rule_test": [{"eval_time": at, "alertname": "EtcdSnapshotBackupStale",
-                                     "exp_alerts": fire if expect else []}]}
+                "alert_rule_test": [{"eval_time": at, "alertname": a, "exp_alerts": fire[a] if a in expect else []}
+                                    for a in fire]}
 
     old, seen, last = "0x600", "kube_cronjob_created", "kube_cronjob_status_last_successful_time"
+    stale, absent = ("EtcdSnapshotBackupStale",), ("EtcdSnapshotBackupAbsent",)
     tests = [
-        case({seen: old, last: "60x600"}, "8h10m", False),       # 8h old, inside for:
-        case({seen: old, last: "60x600"}, "8h20m", True),        # stale
-        case({seen: old, last: "25200x600"}, "9h", False),       # succeeded 2h ago
-        case({seen: old}, "8h20m", True),                        # never succeeded
-        case({seen: old}, "7h", False),                          # fresh cluster
-        case({seen: old, "kube_cronjob_spec_suspend": "1x600"}, "9h", False),
+        case({seen: old, last: "60x600"}, "8h10m"),              # 8h old, inside for:
+        case({seen: old, last: "60x600"}, "8h20m", stale),       # stale
+        case({seen: old, last: "25200x600"}, "9h"),              # succeeded 2h ago
+        case({seen: old}, "8h20m", stale),                       # never succeeded
+        case({seen: old}, "7h"),                                 # fresh cluster
+        case({seen: old, last: "60x600"}, "9h", stale, "1x600"),  # suspended
+        case({seen: "0x60 stale"}, "1h30m", absent),             # deleted
+        case({}, "20m", absent),                                 # no kube-state-metrics data
     ]
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
-        (t / "rules.yaml").write_text(yaml.safe_dump({"groups": [{"name": "g", "rules": [rule]}]}))
+        (t / "rules.yaml").write_text(yaml.safe_dump({"groups": [{"name": "g", "rules": [rule, gone]}]}))
         (t / "test.yaml").write_text(yaml.safe_dump({"rule_files": ["rules.yaml"], "tests": tests}))
         p = subprocess.run(["promtool", "test", "rules", "test.yaml"], cwd=t, capture_output=True, text=True,
                            timeout=HANG_TIMEOUT)
@@ -157,16 +174,29 @@ def alerts(root):
 _CERTS = {}
 
 
+def make_cert(t, name, newkey=("rsa:3072",), days="30"):
+    """A self-signed certificate: (key path, certificate text, SHA-256 fingerprint)."""
+    key, cert = t / f"{name}.key", t / f"{name}.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", *newkey, "-nodes", "-days", days, "-subj", "/CN=t",
+                    "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True, timeout=HANG_TIMEOUT)
+    out = subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-fingerprint", "-sha256"],
+                         check=True, capture_output=True, text=True, timeout=HANG_TIMEOUT).stdout
+    return key, cert.read_text(), out.split("=", 1)[1].strip()
+
+
 def certs():
     if not _CERTS:
         tmp = tempfile.TemporaryDirectory()
         t = Path(tmp.name)
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "30", "-subj", "/CN=t",
-                        "-keyout", str(t / "key.pem"), "-out", str(t / "cert.pem")],
-                       check=True, capture_output=True, timeout=HANG_TIMEOUT)
-        out = subprocess.run(["openssl", "x509", "-in", str(t / "cert.pem"), "-noout", "-fingerprint", "-sha256"],
-                             check=True, capture_output=True, text=True, timeout=HANG_TIMEOUT).stdout
-        _CERTS.update(dir=tmp, key=t / "key.pem", cert=t / "cert.pem", fpr=out.split("=", 1)[1].strip())
+        key, cert, fpr = make_cert(t, "good")
+        (t / "cert.pem").write_text(cert)
+        _CERTS.update(dir=tmp, key=key, cert=t / "cert.pem", fpr=fpr)
+        # each is pinned by its own fingerprint, so only the key or lifetime rule can refuse it
+        _CERTS["bad"] = {
+            "weak key": make_cert(t, "weak", ("rsa:2048",)),
+            "EC key": make_cert(t, "ec", ("ec", "-pkeyopt", "ec_paramgen_curve:prime256v1")),
+            "expiring": make_cert(t, "expiring", days="1"),
+        }
     return _CERTS
 
 
@@ -175,7 +205,7 @@ def fake_snapshot():
     return body + hashlib.sha256(body).digest()
 
 
-def run_encrypt(root, data, cert=None, fpr=None, break_openssl=False):
+def run_encrypt(root, data, cert=None, fpr=None, break_openssl=None):
     c = certs()
     script = [x for x in pod_of(root)[1]["initContainers"] if x["name"] == "encrypt"][0]["command"][2]
     tmp = tempfile.TemporaryDirectory()
@@ -191,8 +221,14 @@ def run_encrypt(root, data, cert=None, fpr=None, break_openssl=False):
         script = script.replace(old, new)
     env = dict(os.environ, RECIPIENT_FPR=c["fpr"] if fpr is None else fpr)
     if break_openssl:
+        # CMS-shaped output then a failure; or a success with a wrong head / cut-off output
+        good = "\\060\\200\\006\\011\\052\\206\\110\\206\\367\\015\\001\\007\\003xx"
+        body, rc = {"fail": (good + "\\000\\000", 1), "bad head": ("x" * 20 + "\\000\\000", 0),
+                    "cut off": (good, 0)}[break_openssl]
         real = shutil.which("openssl")
-        (t / "bin/openssl").write_text(f'#!/bin/sh\ncase " $* " in *" cms -encrypt "*)\n  while [ "$1" != -out ]; do shift; done\n  # CMS-shaped output, then a failure\n  printf "\\060\\200\\006\\011\\052\\206\\110\\206\\367\\015\\001\\007\\003xx\\000\\000" > "$2"; exit 1 ;;\nesac\nexec {real} "$@"\n')
+        (t / "bin/openssl").write_text(
+            '#!/bin/sh\ncase " $* " in *" cms -encrypt "*)\n  while [ "$1" != -out ]; do shift; done\n'
+            f'  printf "{body}" > "$2"; exit {rc} ;;\nesac\nexec {real} "$@"\n')
         (t / "bin/openssl").chmod(0o755)
         env["PATH"] = f"{t}/bin:{env['PATH']}"
     p = subprocess.run(["/bin/sh", "-ec", script], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
@@ -208,6 +244,9 @@ def behavior_encrypt(root):
     dec = subprocess.run(["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(out[0]),
                           "-inkey", str(c["key"]), "-recip", str(c["cert"])], capture_output=True, timeout=HANG_TIMEOUT)
     assert dec.returncode == 0 and dec.stdout == good, "decrypts to the snapshot"
+    how = subprocess.run(["openssl", "cms", "-cmsout", "-print", "-inform", "DER", "-in", str(out[0])],
+                         capture_output=True, text=True, timeout=HANG_TIMEOUT).stdout
+    assert "aes-256-cbc" in how and "rsaesOaep" in how, "AES-256 content, RSA-OAEP key wrap"
 
     flipped = bytearray(good)
     flipped[1000] ^= 1
@@ -217,9 +256,13 @@ def behavior_encrypt(root):
         "cut on a page": dict(data=good[:512 * 8 + 32]), "empty": dict(data=b""), "no snapshot": dict(data=None),
         "empty recipient": dict(data=good, cert=""), "wrong fingerprint": dict(data=good, fpr="00:11"),
         "private key": dict(data=good, cert=c["cert"].read_text() + c["key"].read_text()),
-        "openssl fails": dict(data=good, break_openssl=True),
+        "openssl fails": dict(data=good, break_openssl="fail"),
+        "not EnvelopedData": dict(data=good, break_openssl="bad head"),
+        "ciphertext cut off": dict(data=good, break_openssl="cut off"),
         "private key text": dict(data=good, cert=c["cert"].read_text() + "PRIVATE KEY\n"),
     }
+    for name, (_, cert, fpr) in c["bad"].items():
+        cases[name] = dict(data=good, cert=cert, fpr=fpr)
     for name, kw in cases.items():
         tmp, p, out, plain = run_encrypt(root, **kw)
         assert p.returncode != 0 and not out and not plain, f"{name}: rc={p.returncode} out={out} plain={plain}"
@@ -237,8 +280,9 @@ if fail == op:
     sys.exit(1)
 if op == "put-object":
     data = open(opt["--body"], "rb").read()
+    sent = data[:-1] if fail == "short-store" else data
     if fail != "lost":
-        open(os.path.join(store, opt["--key"]), "wb").write(data)
+        open(os.path.join(store, opt["--key"]), "wb").write(sent)
     print('"%s"' % ("0" * 32 if fail == "etag" else hashlib.md5(data).hexdigest()))
 elif op == "list-objects-v2":
     for name in sorted(os.listdir(store)):
@@ -252,14 +296,16 @@ elif op == "delete-object":
 def behavior_upload(root):
     upload = pod_of(root)[1]["containers"][0]
     script = upload["command"][2]
-    keep = {e["name"]: e.get("value") for e in upload["env"]}["KEEP_DAYS"]
-    now = "etcd-%s.snap.cms"
+    vals = {e["name"]: e.get("value") for e in upload["env"]}
     from datetime import datetime, timedelta, timezone
-    stamp = lambda days: now % (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y%m%dT%H%M%SZ")
-    old1, old2, recent, foreign = stamp(30), stamp(8), stamp(6), "etcd-0-manual-copy"
-    new, future = stamp(0), stamp(-1)
+    at = datetime.now(timezone.utc)
+    stamp = lambda days, sec=0: "etcd-%s.snap.cms" % (at - timedelta(days=days, seconds=sec)).strftime("%Y%m%dT%H%M%SZ")
+    keep = 28
+    young = {stamp(1, n) for n in range(keep - 2)}  # with this run's object: one short of `keep`
+    old1, old2, old3 = stamp(8), stamp(9), stamp(30)
+    foreign, new = "etcd-0-manual-copy", stamp(0)
 
-    def run(fail="", extra_out=False, name=new):
+    def run(names, fail="", extra_out=False, name=new):
         tmp = tempfile.TemporaryDirectory()
         t = Path(tmp.name)
         for d in ("out", "s3", "store", "bin"):
@@ -269,36 +315,46 @@ def behavior_upload(root):
             (t / "out" / stamp(1)).write_bytes(b"x")
         (t / "s3/ACCESS_KEY_ID").write_text("AKIDFIXTURE")
         (t / "s3/ACCESS_SECRET_KEY").write_text("SECRETFIXTURE")
-        for k in (old1, old2, recent, foreign):
+        for k in names:
             (t / "store" / k).write_bytes(b"old")
         (t / "bin/aws").write_text(FAKE_AWS)
         (t / "bin/aws").chmod(0o755)
         s = script.replace("/out/", f"{t}/out/").replace("/s3/", f"{t}/s3/")
         env = dict(os.environ, PATH=f"{t}/bin:{os.environ['PATH']}", STORE=str(t / "store"), CALLS=str(t / "calls"),
-                   FAIL=fail, S3_ENDPOINT="http://s3.invalid", BUCKET="etcd-backup", KEEP_DAYS=keep, HOME=str(t))
+                   FAIL=fail, S3_ENDPOINT="http://s3.invalid", BUCKET="etcd-backup", KEEP_DAYS=vals["KEEP_DAYS"],
+                   KEEP_MIN=vals["KEEP_MIN"], HOME=str(t))
         p = subprocess.run(["/bin/sh", "-ec", s], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         calls = (t / "calls").read_text() if (t / "calls").exists() else ""
         assert "SECRETFIXTURE" not in calls + p.stdout + p.stderr and "AKIDFIXTURE" not in calls, "key leaked"
         return p, set(os.listdir(t / "store"))
 
-    p, left = run()
-    assert p.returncode == 0 and left == {new, recent, foreign}, f"retention: {p.stderr} {left}"
-    # a clock far ahead must not make this run's own object expire
-    p, left = run(name=old2)
-    assert p.returncode == 0 and old2 in left, f"own object kept: {p.stderr} {left}"
-    for fail in ("put-object", "etag", "lost", "list-objects-v2"):
-        p, left = run(fail=fail)
-        assert p.returncode != 0 and {old1, old2, recent} <= left, f"{fail}: must delete nothing ({left})"
-    p, left = run(fail="delete-object")
+    everything = young | {old1, old2, old3, foreign}
+    p, left = run(everything)
+    # young + new = 27, so the newest old object is the 28th and stays
+    assert p.returncode == 0 and left == young | {new, old1, foreign}, f"retention: {p.stderr} {sorted(left)}"
+    assert "sha256=" + hashlib.sha256(b"ciphertext").hexdigest() in p.stdout, "the log carries the ciphertext SHA-256"
+    # a clock far ahead: every stored snapshot looks expired, the newest `keep` names stay all the same
+    aged = [stamp(30 + n) for n in range(40)]
+    p, left = run(aged)
+    assert p.returncode == 0 and left == {new, *aged[: keep - 1]}, f"clock ahead: {p.stderr} {len(left)}"
+    # this run's object is older than every stored one (clock behind): it is never expired
+    mine = stamp(400)
+    p, left = run([stamp(10, n) for n in range(30)], name=mine)
+    assert p.returncode == 0 and mine in left, f"own object kept: {p.stderr}"
+    for fail in ("put-object", "etag", "lost", "short-store", "list-objects-v2"):
+        p, left = run(everything, fail=fail)
+        assert p.returncode != 0 and everything <= left, f"{fail}: must delete nothing"
+    p, left = run(everything, fail="delete-object")
     assert p.returncode != 0, "a failed delete must fail the job"
-    p, left = run(extra_out=True)
-    assert p.returncode != 0 and {old1, old2} <= left, "two files in /out"
+    p, left = run(everything, extra_out=True)
+    assert p.returncode != 0 and everything <= left, "two files in /out"
 
 
 FAKE_KUBECTL = """#!/bin/sh
 case " $* " in
   *" get cronjob etcd-snapshot "*) printf '%s' "${CJ:-}" ;;
   *" get configmap openbao-backup-recipient "*) printf '%s' "${CM:-}" ;;
+  *" get secret etcd-backup-s3-credentials "*) printf '%s' "${S3SECRET-secret/etcd-backup-s3-credentials}" ;;
   *" get configmap etcd-backup-enc-record "*) printf '%s' "${RECORD:-}" ;;
 esac
 """
@@ -327,7 +383,12 @@ def behavior_checks(root):
         rc, out = verify(CJ=cj, CM="")
         assert rc == 1 and "DEGRADED" in out and "is missing" in out, out
         rc, out = verify(CJ=cj, CM=cm)
-        assert rc == 1 and "is stale" in out and "no record that" in out, out
+        assert rc == 1 and "more than 8h ago" in out and "no record that" in out, out
+        rc, out = verify(CJ=cj, CM=cm, S3SECRET="")
+        assert rc == 1 and "etcd-backup-s3-credentials is missing" in out, out
+        never = cj.replace('"lastSuccessfulTime": "2000-01-01T00:00:00Z"', '')
+        rc, out = verify(CJ=never, CM=cm)
+        assert rc == 0 and "no successful run yet" in out and "[PASS] etcd snapshot" not in out, out
         fresh = cj.replace("2000-01-01T00:00:00Z", subprocess.run(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"],
                            capture_output=True, text=True, check=True, timeout=HANG_TIMEOUT).stdout.strip())
         rc, out = verify(CJ=fresh, CM=cm, RECORD="0" * 64)
@@ -364,13 +425,35 @@ MUTATIONS = (
     ("delete failure ignored", MANIFEST, '--key "${old}" >/dev/null\n', '--key "${old}" >/dev/null || true\n'),
     ("deletes foreign objects", MANIFEST, r"grep -E '^etcd-[0-9]{8}T[0-9]{6}Z\.snap\.cms$'", "grep -E '.'"),
     ("retention too short", MANIFEST, 'value: "7"', 'value: "1"'),
+    ("no minimum kept", MANIFEST, "'NR > keep && $1 != new", "'$1 != new"),
+    ("minimum too small", MANIFEST, 'value: "28"', 'value: "3"'),
+    ("AES-128", MANIFEST, "-aes-256-cbc", "-aes-128-cbc"),
+    ("3DES", MANIFEST, "-aes-256-cbc", "-des-ede3-cbc"),
+    ("no OAEP", MANIFEST, " -keyopt rsa_padding_mode:oaep", ""),
+    ("RSA 1024 accepted", MANIFEST, "-ge 3072", "-ge 1024"),
+    ("expiry not checked ahead", MANIFEST, "-checkend 86400", "-checkend 0"),
+    ("no head check", MANIFEST, '[ "${HEAD}" = "308006092a864886f70d010703" ] || fail', 'true || fail'),
+    ("no tail check", MANIFEST, '[ "${TAIL}" = "0000" ] || fail', 'true || fail'),
+    ("suspended", MANIFEST, '  concurrencyPolicy: Forbid\n', '  concurrencyPolicy: Forbid\n  suspend: true\n'),
+    ("start window 5s", MANIFEST, "startingDeadlineSeconds: 1200", "startingDeadlineSeconds: 5"),
+    ("listing by key only", MANIFEST, "$1 == k && $2 == s && $3 == e", "$1 == k"),
+    ("Velero label removed", MANIFEST, 'velero.io/exclude-from-backup: "true"', 'velero.io/exclude-from-backup: "false"'),
+    ("Velero annotation removed", MANIFEST, "backup-volumes-excludes: work,out", "backup-volumes-excludes: none"),
+    ("upload as root", MANIFEST, "runAsNonRoot: true", "runAsNonRoot: false"),
+    ("wrong S3 host", MANIFEST, "seaweedfs-s3.storage.svc", "seaweedfs-s3.other.svc"),
+    ("no SHA-256 in the log", MANIFEST, ", sha256=${SHA})", ")"),
+    ("Application deploys nothing", APP, 'include: "etcd-backup.yaml"', 'include: "none.yaml"'),
+    ("S3 Secret not looked at", LIB_ACT, '[ -z "${s3_secret}" ]', "false"),
+    ("age not looked at", LIB_ACT, '[ "${success_age}" -gt 28800 ]', "false"),
+    ("never succeeded is ok", LIB_ACT, 'OPENBAO_BACKUP_STATE="pending"', 'OPENBAO_BACKUP_STATE="ok"'),
+    ("suspend silences", ALERTS, """etcd-snapshot"}) > 0)\n              )\n            )\n""", """etcd-snapshot"}) > 0)\n              )\n            )\n            unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="storage",cronjob="etcd-snapshot"}) >= 0)\n"""),
+    ("no absent alert", ALERTS, 'absent(kube_cronjob_created{namespace="storage",cronjob="etcd-snapshot"})', 'vector(0) > 1'),
     ("etcd identity may read", LIB_S3, '[ "${names[$i]}" = etcd ] || actions=', "true && actions="),
     ("no bucket", STORAGE, "cnpg-backup etcd-backup; do", "cnpg-backup; do"),
     ("no netpol", NETPOL, "app.kubernetes.io/name: etcd-snapshot", "app.kubernetes.io/name: nothing"),
     ("no phase 2 report", PHASE2, "openbao_backup_check_activation etcd-snapshot", "openbao_backup_check_activation"),
     ("init container pin unread", LIB_ACT, '(pod.get("initContainers") or []) + ', ""),
     ("key change unnoticed", VERIFY, '[ "${ENC_RECORD}" != "${ENC_SUM}" ]', "false"),
-    ("stale passes", VERIFY, "-le 28800", "-le 999999999999"),
     ("alert too late", ALERTS, 'cronjob="etcd-snapshot"}) > 28800)\n                and', 'cronjob="etcd-snapshot"}) > 2880000)\n                and'),
     ("never-succeeded silent", ALERTS, 'kube_cronjob_created{namespace="storage",cronjob="etcd-snapshot"}) > 28800', 'kube_cronjob_created{namespace="storage",cronjob="etcd-snapshot"}) > 2880000'),
 )

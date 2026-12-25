@@ -218,6 +218,7 @@ case "${args}" in
       *" --ignore-not-found "*) exit 0 ;;
       *) exit 1 ;;
     esac ;;
+  *" get secret etcd-backup-s3-credentials "*) echo "secret/etcd-backup-s3-credentials"; exit 0 ;;
   *" get configmap openbao-backup-recipient "*)
     if [ -n "${FAKE_CM_JSON:-}" ]; then
       printf '%s' "${FAKE_CM_JSON}"

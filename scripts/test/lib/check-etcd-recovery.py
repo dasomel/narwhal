@@ -33,7 +33,7 @@ RULES = ("`vagrant halt`한다", "옛 데이터를 가진 다른 노드가 모�
          "API 서버가 하나라도 돌면 restore하지 않는다", "Vagrant VM과 Kakao에서는 실행한 적이 없다",
          "manifest가 **옮겨진 상태에서**")
 TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
-         "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch")
+         "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch", "wc", "od", "sha256sum", "cut")
 # Not a real registry reference, and no source line may start with the image key: the airgap image list generator
 # collects such lines from scripts/ (R475).
 IMAGE = "fixture.invalid/etcd:0"
@@ -120,7 +120,10 @@ esac''',
 }
 TOOL_STUBS = {
     "etcdctl": '''case "$*" in
-  *"snapshot save"*) echo snap > "${!#}" ;;
+  # like etcd: the database followed by its SHA-256; "bad-hash": a damaged file
+  *"snapshot save"*) echo snap > "${!#}"
+    h=$(sha256sum < "${!#}" | cut -d" " -f1); [ ! -e "$T/bad-hash" ] || h=$(echo other | sha256sum | cut -d" " -f1)
+    printf "$(echo "$h" | sed 's/../\\\\x&/g')" >> "${!#}" ;;
   *"member list"*) [ ! -e "$T/members-fail" ] || exit 1; cat "$T/members" ;;
   *"get /registry/postgresql.cnpg.io/clusters/database/narwhal-db --print-value-only")
     echo '{"metadata":{"managedFields":[{"f:currentPrimary":{}}]},"spec":{"instances":2},"status":{"currentPrimary":"narwhal-db-1","targetPrimary":"narwhal-db-2"}}' ;;
@@ -651,7 +654,12 @@ def case_snapshot(n):
     n.sh("snapshot")
     assert not n.calls("snapshot save"), "snapshot without free space"
     n.put("free", "100000")
-    n.sh("snapshot")
+    n.put("bad-hash", "1")
+    assert "STOP:" in n.sh("snapshot"), "a damaged snapshot is reported as good"
+    (n.t / "bad-hash").unlink()
+    (n.t / "calls").write_text("")
+    time.sleep(1.1)  # the file name carries the second
+    assert "STOP:" not in n.sh("snapshot"), "a good snapshot is refused"
     saved = n.calls("snapshot save")
     assert saved and re.search(r"--command-timeout=60s snapshot save \S+/snapshot-narwhal-master-1-\d{8}T\d{6}Z\.db$",
                                saved[0]), saved
@@ -971,6 +979,7 @@ MUTATIONS = [
     ('pod.namespace\\"==kube-system") || return 1\n  for id', 'pod.namespace\\"==default") || return 1\n  for id'),
     ('have_space /var/lib/etcd "$R" 2 \\\n  && ', ""),
     ("ectl --command-timeout=60s snapshot save", "ectl snapshot save"),
+    ("""  && [ "$(head -c $((n - 32)) "$S" | sha256sum""", """  && true || [ "$(head -c $((n - 32)) "$S" | sha256sum"""),
     ('etcd_stopped && have_space /var/lib/etcd "$RUN" 4', 'have_space /var/lib/etcd "$RUN" 4'),
     ('cp -a /var/lib/etcd "$COLD"', 'mv /var/lib/etcd "$COLD"'),
     ('etcd_stopped && cp -a "$(cat "$RUN/cold")"', 'cp -a "$(cat "$RUN/cold")"'),

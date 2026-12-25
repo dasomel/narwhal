@@ -870,7 +870,7 @@ spec:
     # before this change; the PodMonitor `alloy-logs` (k8s-monitoring extraObjects) adds it, the
     # NetworkPolicy already allowed Prometheus -> :12345. A counter that first appears at its first
     # drop has no earlier sample, so increase() alone would miss that first burst.
-    # D-1160-FIRST-SAMPLE (AuditLogBodyDropped, AuditLogWriteFailed, AuditLogLineDiscarded): the `unless
+    # D-1160-FIRST-SAMPLE (AuditLogBodyDropped, AuditLogWriteFailed, AuditLogLineDiscarded, LogShippingDropped): the `unless
     # present_over_time(...[5m] offset 15m)` branch also fires for a series with no sample in the 5m up to 15m ago,
     # so one or two failed scrapes do not make an old counter new (an instant `offset 15m` did) while a counter that
     # restarts with a new event is still reported ([1h] missed a restart whose next event came 16-30 min later).
@@ -912,7 +912,7 @@ spec:
     # AuditLogLossUnobservable covers the apiserver side of that comparison (the metric is ALPHA), the alloy-logs
     # side is AuditLogIngestStalled. AuditLogWriteFailed: the apiserver reported that it could not write an event.
     # OPEN (not covered): AuditLogIngestStalled watches lines READ from the audit file by alloy-logs, not
-    # Loki ingestion, so loki.write push failures (Loki down, 429s, auth) are not alerted; and on a
+    # Loki ingestion (LogShippingDropped reports what loki.write gave up on, not a backlog it still retries); and on a
     # multi-control-plane topology absent() only fires when ALL series are gone, so a single node whose
     # audit file reading stopped is caught only through the `rate() == 0` branch while its series still
     # exists, not when that node's series disappears.
@@ -1020,7 +1020,7 @@ spec:
             summary: "감사 이벤트를 alloy-logs가 읽지 못함: {{ $labels.window }} 동안 약 {{ $value | printf \"%.0f\" }}줄"
             description: >-
               apiserver가 만든 감사 이벤트 수가 alloy-logs가 audit.log에서 읽은 줄 수보다 {{ $labels.window }} 동안 100줄 넘게 많습니다.
-              로그 로테이션이 읽기를 앞질렀거나 apiserver가 기록에 실패했으면(AuditLogWriteFailed 확인) 그 줄은 Loki, Grafana, 포털에 없습니다. 노드의 /var/log/kubernetes/audit/
+              로그 로테이션이 읽기를 앞질렀거나 apiserver가 기록에 실패했으면(AuditLogWriteFailed 확인) 그 줄은 Loki와 포털에 없습니다. 노드의 /var/log/kubernetes/audit/
               (로테이션 파일 포함)를 먼저 보존하고, 요청 폭주의 주체와 alloy-logs 재시작 여부를 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditloglineslost-대응
 
@@ -1061,8 +1061,7 @@ spec:
         # D-1155-DISCARD-ALERT: Loki refused an audit line (line_too_long and every other reason but the rate limits), so it is
         # in audit.log on the node only. retention_hours="2160" is the audit stream (the only 90d stream).
         # D-1155-RATE-LIMIT: rate_limited and per_stream_rate_limit are excluded: Loki counts every attempt and Alloy
-        # retries them, mostly with success. Cost: a line lost after the last retry raises no alert (it shows only in
-        # loki_write_dropped_entries_total). The second branch catches the first burst of a new series.
+        # retries them, mostly with success. A line lost after the last retry raises LogShippingDropped instead. The second branch catches the first burst of a new series.
         - alert: AuditLogLineDiscarded
           expr: |
             sum by (reason) (increase(loki_discarded_samples_total{retention_hours="2160",reason!~"rate_limited|per_stream_rate_limit"}[15m])) > 0
@@ -1077,10 +1076,34 @@ spec:
           annotations:
             summary: "Loki가 감사 로그 줄을 버림: reason={{ $labels.reason }}"
             description: >-
-              Loki가 감사 스트림({job="kube-apiserver-audit"}, 보존 2160h)의 줄을 거부했습니다. 해당 이벤트는 Loki,
-              Grafana, 포털에 없을 수 있고 컨트롤 플레인 노드의 /var/log/kubernetes/audit/audit.log에만 남습니다.
+              Loki가 감사 스트림({job="kube-apiserver-audit"}, 보존 2160h)의 줄을 거부했습니다. 해당 이벤트는 Loki와
+              포털에 없을 수 있고 컨트롤 플레인 노드의 /var/log/kubernetes/audit/audit.log에만 남습니다.
               reason 라벨과 Loki 로그를 확인하세요.
             runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#auditloglinediscarded-대응
+
+        # D-1152-SHIP-ALERT (#1152): Alloy gave up on lines for Loki. With tenants a push without a tenant gets 401, which
+        # loki.write does not retry: it drops the batch and counts it as reason="ingester_error" (measured with Alloy v1.23.0
+        # and Loki 3.7.11: 3 lines, 3 drops, no retry). The counter counts only final losses, so no reason is excluded.
+        # component_id loki.write.loki carries the audit log and the pod logs together, and the metric has no tenant
+        # label: the alert cannot tell which were lost. Falcosidekick writes to Loki itself and is not covered.
+        - alert: LogShippingDropped
+          expr: |
+            sum by (pod, reason) (increase(loki_write_dropped_entries_total{component_id="loki.write.loki"}[15m])) > 0
+            or
+            sum by (pod, reason) (
+              loki_write_dropped_entries_total{component_id="loki.write.loki"}
+              unless
+              present_over_time(loki_write_dropped_entries_total{component_id="loki.write.loki"}[5m] offset 15m)
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Alloy가 Loki로 보내지 못한 로그 줄을 버림: {{ $labels.pod }} reason={{ $labels.reason }}"
+            description: >-
+              alloy-logs가 Loki에 전송하지 못한 줄을 버렸습니다. 감사 로그와 파드 로그가 함께 세어지므로 감사 줄이 포함될 수
+              있습니다. alloy-logs 로그의 "final error sending batch"에서 status와 tenant를 확인하세요. 401이면 테넌트가 없는
+              전송입니다. 빠진 감사 이벤트는 컨트롤 플레인 노드의 /var/log/kubernetes/audit/audit.log에 있습니다.
+            runbook_url: https://github.com/dasomel/narwhal/blob/main/docs/common/unified-observability-contract.md#logshippingdropped-대응
 
     # -------------------------------------------------------------------------
     # admission-webhooks (#143, D-143-WEBHOOK-ALERTS, D-143-ERROR-TYPE, D-143-FIRST-SAMPLE, D-143-LATENCY-BOUND):

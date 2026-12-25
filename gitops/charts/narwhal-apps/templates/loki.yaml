@@ -20,7 +20,14 @@ spec:
             - secretRef:
                 name: loki-s3-credentials
         loki:
-          auth_enabled: false
+          # D-1152-TENANTS (#1152): the apiserver audit log is its own tenant (`audit`), which only the portal asks for;
+          # Grafana's data source is fixed to the platform tenant. The platform tenant is called `fake` on purpose:
+          # that is where Loki stored everything while auth_enabled was false, so older platform logs stay readable
+          # without a migration. Loki does not check who sends X-Scope-OrgID: who may reach :3100 is limited by
+          # loki-ingress-policy, and Grafana overwrites the header on every data source request (R516).
+          # Cost: a client without the header gets HTTP 401, so senders and readers must be updated BEFORE this value
+          # (docs/runbooks/audit-log-tenant.md). Escape hatch: false, which makes the audit log readable in Grafana.
+          auth_enabled: true
           commonConfig:
             replication_factor: 1
           storage:
@@ -57,7 +64,13 @@ spec:
           # 3.7.x, must end with "/") stores the markers in the bucket instead. Cost: a few small marker
           # objects under __markers__/ in the loki bucket. Escape hatch: remove the key (markers return to
           # local disk). Pinned by R458.
+          # D-1152-HIDE (#1152): audit lines stored before the tenant split are still in `fake`, where Grafana reads.
+          # scripts/ops/hide-old-audit-log.sh hides them with a delete request; filter-only makes Loki filter such
+          # lines from every query without deleting them (the default deletes them after a day), so the evidence stays
+          # stored until its 90d retention ends. It also keeps a delete request from erasing the audit tenant.
+          # Cost: a delete request never frees space. Escape hatch: remove the key.
           limits_config:
+            deletion_mode: filter-only
             retention_period: 720h
             retention_stream:
               - selector: '{job="kube-apiserver-audit"}'

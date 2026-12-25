@@ -334,7 +334,10 @@ spec:
               tls_skip_verify_insecure: true
               allow_assign_grafana_admin: true
               # D-ADMIN-FULL: cluster-admin is a Grafana server admin (allow_assign_grafana_admin above), not just org Admin.
-              role_attribute_path: contains(groups[*], 'cluster-admin') && 'GrafanaAdmin' || contains(groups[*], 'developer') && 'Editor' || 'Viewer'
+              role_attribute_path: contains(groups[*], 'cluster-admin') && 'GrafanaAdmin' || contains(groups[*], 'developer') && 'Editor' || contains(groups[*], 'viewer') && 'Viewer' || contains(groups[*], 'guest') && 'Viewer'
+              # D-1152-STRICT (#1152): a user in none of the platform groups gets no role and is refused at login,
+              # not Viewer. Cost: a new Keycloak group needs a term above before its members can open Grafana.
+              role_attribute_strict: true
         # Trivy KSV001/003/030/104 on node-exporter (verified container-level via
         # helm template). Not forcing runAsNonRoot: already non-root by chart default
         # (uid 65534, live-verified), so KSV012 isn't flagged.

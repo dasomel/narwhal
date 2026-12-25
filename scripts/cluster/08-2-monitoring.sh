@@ -129,7 +129,9 @@ echo "=== Installing Loki ==="
 cat <<'LOKIVALUES' > /tmp/loki-values.yaml
 deploymentMode: Monolithic
 loki:
-  auth_enabled: false
+  # D-1152-TENANTS (#1152): same tenants as gitops/charts/narwhal-apps/templates/loki.yaml (`audit` for the
+  # apiserver audit log, `fake` for everything else); pinned by R516.
+  auth_enabled: true
   commonConfig:
     replication_factor: 1
   # D-357-LOKI-RETENTION: same periods as gitops/charts/narwhal-apps/templates/loki.yaml (30d global,
@@ -139,6 +141,7 @@ loki:
   # (/var/loki/compactor) sits on the same persistent 10Gi PVC as the data, so delete markers
   # survive a restart; the key only matters for the emptyDir/S3 GitOps release. Pinned by R458.
   limits_config:
+    deletion_mode: filter-only
     retention_period: 720h
     retention_stream:
       - selector: '{job="kube-apiserver-audit"}'
@@ -255,6 +258,11 @@ destinations:
   loki:
     type: loki
     url: http://loki:3100/loki/api/v1/push
+    # D-1152-TENANTS (#1152): platform tenant; the audit pipeline below overrides it with stage.tenant.
+    # embed: the chart otherwise puts the name in a Secret that this collector may not read (D-ALLOY-RBAC).
+    tenantId: fake
+    secret:
+      embed: true
   tempo:
     type: otlp
     url: tempo.monitoring.svc.cluster.local:4317
@@ -633,6 +641,11 @@ collectors:
         }
         stage.static_labels {
           values = { node = sys.env("HOSTNAME") }
+        }
+        // D-1152-TENANTS (#1152): the audit log goes to its own Loki tenant, which no Grafana data source asks for.
+        // Without this stage it would land in the platform tenant and be readable in Grafana. Pinned by R516.
+        stage.tenant {
+          value = "audit"
         }
         forward_to = [loki.write.loki.receiver]
       }

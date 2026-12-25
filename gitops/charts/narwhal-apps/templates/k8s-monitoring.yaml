@@ -19,6 +19,11 @@ spec:
           loki:
             type: loki
             url: http://loki:3100/loki/api/v1/push
+            # D-1152-TENANTS (#1152): platform tenant; the audit pipeline below overrides it with stage.tenant.
+            # embed: the chart otherwise puts the name in a Secret that this collector may not read (D-ALLOY-RBAC).
+            tenantId: fake
+            secret:
+              embed: true
           # D-TRACE-K8S-ATTR (#691): forward OTLP traces enriched with k8s.* attributes
           # from the already-deployed alloy-logs collector to Tempo.
           tempo:
@@ -421,6 +426,11 @@ spec:
                 }
                 stage.static_labels {
                   values = { node = sys.env("HOSTNAME") }
+                }
+                // D-1152-TENANTS (#1152): the audit log goes to its own Loki tenant, which no Grafana data source asks for.
+                // Without this stage it would land in the platform tenant and be readable in Grafana. Pinned by R516.
+                stage.tenant {
+                  value = "audit"
                 }
                 forward_to = [loki.write.loki.receiver]
               }

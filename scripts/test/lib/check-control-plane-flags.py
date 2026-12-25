@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from hang_timeout import HANG_TIMEOUT
+from mutation_runner import Failed, run_cases, write_exe
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'scripts/ops/apply-control-plane-flags.sh'
@@ -39,7 +40,7 @@ def suite(script, helper):
         config = root / 'config'
         config.touch()
         ssh = bindir / 'ssh'
-        ssh.write_text('''#!/usr/bin/env python3
+        write_exe(ssh, '''#!/usr/bin/env python3
 import os,sys,subprocess
 from pathlib import Path
 a=sys.argv
@@ -62,7 +63,7 @@ if result.returncode == 0 and args[0] == 'apply' and os.environ.get('CORRUPT_WRI
 sys.exit(result.returncode)
 ''')
         kubectl = bindir / 'kubectl'
-        kubectl.write_text('''#!/usr/bin/env python3
+        write_exe(kubectl, '''#!/usr/bin/env python3
 import hashlib,json,os,sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -89,8 +90,6 @@ if 'pods' in a:print(json.dumps({'items':[pod('one'),pod('two')]}));sys.exit()
 host=a[a.index('pod')+1].removeprefix('kube-controller-manager-')
 print(pod(host)['metadata']['uid'])
 ''')
-        for p in (ssh, kubectl):
-            p.chmod(0o755)
         # macOS host runs GNU stat as gstat; actual remote nodes use GNU stat.
         gstat = shutil.which('gstat')
         if gstat:
@@ -99,8 +98,7 @@ print(pod(host)['metadata']['uid'])
         stat_stub = bindir/'stat'
         if stat_stub.is_symlink():
             stat_stub.unlink()
-        stat_stub.write_text('#!/usr/bin/env python3\nimport os,subprocess,sys\nif os.environ.get("BAD_DEVICE") and ".narwhal-tmp" in sys.argv[-1]: print(999999)\nelse: sys.exit(subprocess.run(['+repr(real_stat)+']+sys.argv[1:]).returncode)\n')
-        stat_stub.chmod(0o755)
+        write_exe(stat_stub, '#!/usr/bin/env python3\nimport os,subprocess,sys\nif os.environ.get("BAD_DEVICE") and ".narwhal-tmp" in sys.argv[-1]: print(999999)\nelse: sys.exit(subprocess.run(['+repr(real_stat)+']+sys.argv[1:]).returncode)\n')
         script_copy = root / 'ops/apply-control-plane-flags.sh'
         script_copy.parent.mkdir()
         script_copy.write_text(script)
@@ -153,7 +151,6 @@ print(pod(host)['metadata']['uid'])
 
 def main():
     script, helper = SCRIPT.read_text(), HELPER.read_text()
-    suite(script, helper)
     mutations = [
         ('skip same filesystem check', 'script', '[[ $(stat -c %d "$tmpdir") == "$(stat -c %d "$(dirname "$manifest")")" ]]', ':'),
         ('temp inside watched directory', 'script', 'tmpdir=/etc/kubernetes/.narwhal-tmp', 'tmpdir=/etc/kubernetes/manifests/.narwhal-tmp'),
@@ -170,16 +167,26 @@ def main():
                  'tmpdir=/etc/kubernetes/.narwhal-tmp', 'chmod 600 "$candidate"',
                  'python3 "$HELPER" verify "$WORK/old" "$WORK/written"']
     assert all(c in script for c in contracts)
+
+    def mutant(name, key, old, new):
+        source = helper if key == 'helper' else script
+        if old not in source:
+            raise Failed('mutation anchor missing: '+name)
+        changed = source.replace(old, new, 1)
+        try:
+            suite(changed if key == 'script' else script, changed if key == 'helper' else helper)
+        except AssertionError:
+            return None
+        except subprocess.TimeoutExpired:
+            return name
+        raise Failed('survived mutation: '+name)
+
+    cases = [('baseline', lambda: suite(script, helper))]
     if '--mutation-verify' in sys.argv:
-        for name, key, old, new in mutations:
-            source = helper if key == 'helper' else script
-            assert old in source, name
-            changed = source.replace(old, new, 1)
-            try:
-                suite(changed if key == 'script' else script, changed if key == 'helper' else helper)
-            except (AssertionError, subprocess.TimeoutExpired):
-                continue
-            raise AssertionError('survived mutation: '+name)
+        cases += [(m[0], lambda m=m: mutant(*m)) for m in mutations]
+    for name in filter(None, run_cases(cases)):
+        print(f'R403 note: rejected only by TimeoutExpired: {name}')
+    if '--mutation-verify' in sys.argv:
         for contract in contracts:
             assert not all(c in script.replace(contract, '', 1) for c in contracts)
         print(f'R403 PASS: {len(mutations)+len(contracts)} mutations rejected')

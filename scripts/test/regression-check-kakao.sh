@@ -17,6 +17,10 @@ set -euo pipefail
 #
 # Exit code is the number of failures, capped at 125. Warnings do not fail the run.
 #
+# --shard K/N (--static only): run the K-th of N parts of the check/check_not calls; setup lines and inline
+# ok/bad/warn blocks run in every part. CI merges the N JSON reports with scripts/ci/merge-regression-reports.py,
+# which fails unless every call ran exactly once.
+#
 # --json-report <path> / --md-report <path> (narwhal#50, T1-T7 test strategy): write a
 # machine-readable report alongside the normal stdout output. Order-independent, combine
 # freely with --static/--runtime/--all. Fields are limited to what a --static run can
@@ -42,12 +46,19 @@ ORIG_PWD="${PWD}"
 MODE="--all"
 JSON_REPORT=""
 MD_REPORT=""
+SHARD_SPEC=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --static|--runtime|--all) MODE="$1"; shift ;;
     --json-report) JSON_REPORT="${2:?--json-report requires a path}"; shift 2 ;;
     --md-report)   MD_REPORT="${2:?--md-report requires a path}"; shift 2 ;;
-    *) echo "usage: $0 [--static|--runtime|--all] [--json-report <path>] [--md-report <path>]" >&2
+    --shard)
+      if [ -z "${2:-}" ] || [ -n "${SHARD_SPEC}" ]; then
+        echo "ERROR: --shard requires one K/N value, given once" >&2
+        exit 2
+      fi
+      SHARD_SPEC="$2"; shift 2 ;;
+    *) echo "usage: $0 [--static|--runtime|--all] [--shard K/N] [--json-report <path>] [--md-report <path>]" >&2
        exit 2 ;;
   esac
 done
@@ -63,12 +74,35 @@ INIT_CLUSTER_SCRIPT="${INIT_CLUSTER_SCRIPT:-scripts/cluster/02-init-cluster.sh}"
 
 cd "$(dirname "$0")/../.."
 
+SHARD_INDEX=0
+SHARD_COUNT=0
+SHARD_SEQ=0
+CURRENT_CHECK_SEQ=""
+SHARD_LOG=""
+if [ -n "${SHARD_SPEC}" ]; then
+  if [ "${MODE}" != "--static" ]; then
+    echo "ERROR: --shard requires --static (got ${MODE})" >&2
+    exit 2
+  fi
+  # shellcheck source=scripts/test/lib/regression-shard.sh
+  source scripts/test/lib/regression-shard.sh
+  shard_parse_spec "${SHARD_SPEC}" || exit 2
+  shard_init "${SHARD_COUNT}" "scripts/test/lib/regression-heavy-checks.tsv" || exit 2
+fi
+
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 CHECK_LOG=""
+cleanup_report_logs() {
+  [ -z "${CHECK_LOG}" ] || rm -f "${CHECK_LOG}"
+  [ -z "${SHARD_LOG}" ] || rm -f "${SHARD_LOG}"
+}
 if [ -n "${JSON_REPORT}" ] || [ -n "${MD_REPORT}" ]; then
   CHECK_LOG="$(mktemp)"
-  trap 'rm -f "${CHECK_LOG}"' EXIT
+  if [ -n "${SHARD_SPEC}" ]; then
+    SHARD_LOG="$(mktemp)"
+  fi
+  trap cleanup_report_logs EXIT
 fi
 
 # The runtime checks use whatever kubectl context happens to be current. That is a trap:
@@ -102,10 +136,11 @@ FAILED_IDS=""
 
 # record <id> <status> <description> — appends one row to CHECK_LOG for the report
 # exporters. Tab-separated; description is the last field so an incidental tab in it
-# does not shift the columns the exporter actually keys on (id/status/timestamp).
+# does not shift the columns the exporter actually keys on (seq/after_seq/id/status/timestamp).
 record() {
   [ -n "${CHECK_LOG}" ] || return 0
-  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" >> "${CHECK_LOG}"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "${CURRENT_CHECK_SEQ}" "${SHARD_SEQ}" "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" >> "${CHECK_LOG}"
 }
 
 # ok <id> <description> — the check passed
@@ -115,19 +150,32 @@ warn() { WARN=$((WARN + 1)); printf '  %sWARN%s  %-14s %s\n' "${YELLOW}" "${RESE
 
 section() { printf '\n%s== %s%s\n' "${BOLD}" "$1" "${RESET}"; }
 
+# shard_gate <id> — numbers this call, logs it for the merge, and fails when another shard owns it.
+shard_gate() {
+  [ -n "${SHARD_SPEC}" ] || return 0
+  local ran=1
+  SHARD_SEQ=$((SHARD_SEQ + 1))
+  shard_owns "${SHARD_SEQ}" "$1" || ran=0
+  [ -z "${SHARD_LOG}" ] || printf '%s\t%s\t%s\n' "${SHARD_SEQ}" "$1" "${ran}" >> "${SHARD_LOG}"
+  [ "${ran}" = 1 ]
+}
+
 # check <id> <description> <command...> — pass when the command succeeds
 check() {
   local id="$1" desc="$2"; shift 2
+  shard_gate "${id}" || return 0
   local output
   output=$(mktemp) || return 1
   # D2: capture once so failures retain diagnostics without rerunning side effects.
   # Cost: one temp file per check; remove capture if disk use becomes a constraint.
+  [ -z "${SHARD_SPEC}" ] || CURRENT_CHECK_SEQ="${SHARD_SEQ}"
   if "$@" >"${output}" 2>&1; then
     ok "${id}" "${desc}"
   else
     bad "${id}" "${desc}"
     cat "${output}" >&2
   fi
+  CURRENT_CHECK_SEQ=""
   rm -f "${output}"
 }
 
@@ -135,14 +183,17 @@ check() {
 # Used for "this pattern must be absent", where a match means the bug is back.
 check_not() {
   local id="$1" desc="$2"; shift 2
+  shard_gate "${id}" || return 0
   local output
   output=$(mktemp) || return 1
+  [ -z "${SHARD_SPEC}" ] || CURRENT_CHECK_SEQ="${SHARD_SEQ}"
   if "$@" >"${output}" 2>&1; then
     bad "${id}" "${desc}"
     cat "${output}" >&2
   else
     ok "${id}" "${desc}"
   fi
+  CURRENT_CHECK_SEQ=""
   rm -f "${output}"
 }
 
@@ -3979,6 +4030,10 @@ PYEOF'
   check R514 "etcd recovery in disaster-recovery.md section 4 and etcd-recovery-cnpg.md (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), stop the control plane also when kubelet never removes a static pod and the boot-heal timer would bring it back, refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target, an overwritten backup, a stale or old incident directory, a STOPPED with manifests in place and an API server start before the CNPG primary was compared, and do nothing when pasted without the setup block; 92 mutations caught" \
     python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 
+  # R515: static regression sharding loses no check and fails closed on partial or drifted shard sets.
+  check R515 "sharding loses no check: merge fails closed on missing/duplicated shards, calls run twice or nowhere, differing sequence->id map or commit/mode, and shard FAILs; a complete set gives the right summary, every static check statement has exactly one of 8 owners, and the lint.yml shard step, merge step and shard-result gate, executed, fail on a FAIL, cancelled, failed, skipped or missing shard; a wrong summary, call numbering, orphan result or shard count fails the merge; 26 mutations rejected" \
+    python3 scripts/test/lib/check-regression-sharding.py --mutation-verify
+
   # R516 (D-1152-TENANTS, #1152): every Grafana user could read the Kubernetes audit log in Loki.
   check R516 "The Kubernetes audit log is not readable in Grafana (#1152): GitOps and bootstrap Loki run with tenants, without multi-tenant queries and with deletion_mode filter-only, Alloy sends only the audit pipeline to tenant audit, every Grafana Loki data source is fixed to the platform tenant, Grafana gives roles to the four platform groups only (strict), loki-ingress-policy admits only the known clients, the portal asks each tenant by name and is pinned to 1.2.2 or later, and hide-old-audit-log.sh run against a stub Loki adds one delete request in the platform tenant and refuses without tenants, with a deleting mode, before Alloy writes to tenant audit or when a query fails; 46 mutations caught" \
     python3 scripts/test/lib/check-audit-tenant.py --mutation-verify
@@ -4260,24 +4315,38 @@ if [ -n "${CHECK_LOG}" ]; then
 
   if [ -n "${JSON_REPORT}" ]; then
     python3 - "${CHECK_LOG}" "${JSON_REPORT}" "${RUN_ID}" "${MODE}" "${GIT_COMMIT}" \
-      "${GIT_DIRTY}" "${RUN_STARTED_AT}" "${RUN_ENDED_AT}" "${PASS}" "${FAIL}" "${WARN}" <<'PYEOF'
+      "${GIT_DIRTY}" "${RUN_STARTED_AT}" "${RUN_ENDED_AT}" "${PASS}" "${FAIL}" "${WARN}" \
+      "${SHARD_LOG}" "${SHARD_INDEX}" "${SHARD_COUNT}" <<'PYEOF'
 import json, sys
 
-log_path, out_path, run_id, mode, git_commit, git_dirty, started_at, ended_at, npass, nfail, nwarn = sys.argv[1:12]
+(
+    log_path, out_path, run_id, mode, git_commit, git_dirty,
+    started_at, ended_at, npass, nfail, nwarn, shard_log, shard_idx, shard_cnt,
+) = sys.argv[1:15]
 
 checks = []
+sharded_by_seq = {}
+inline_checks = []
 with open(log_path, encoding="utf-8") as f:
     for line in f:
         line = line.rstrip("\n")
         if not line:
             continue
-        check_id, status, ts, desc = line.split("\t", 3)
-        checks.append({
+        call_seq, after_seq, check_id, status, ts, desc = line.split("\t", 5)
+        entry = {
             "id": check_id,
             "status": status,
             "timestamp": ts,
             "description": desc,
-        })
+        }
+        checks.append(entry)
+        if call_seq:
+            sharded_by_seq[int(call_seq)] = entry
+        else:
+            inline_checks.append({
+                "after_seq": int(after_seq),
+                **entry,
+            })
 
 report = {
     "test_run_id": run_id,
@@ -4295,6 +4364,41 @@ report = {
     },
     "checks": checks,
 }
+
+if shard_log:
+    sharded_calls = []
+    with open(shard_log, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line:
+                continue
+            seq_s, call_id, ran_s = line.split("\t", 2)
+            seq = int(seq_s)
+            ran = ran_s == "1"
+            if ran:
+                if seq not in sharded_by_seq:
+                    raise SystemExit(f"internal shard log error: ran seq {seq} ({call_id}) missing result")
+                res = sharded_by_seq[seq]
+                sharded_calls.append({
+                    "seq": seq,
+                    "id": call_id,
+                    "ran": True,
+                    "status": res["status"],
+                    "timestamp": res["timestamp"],
+                    "description": res["description"],
+                })
+            else:
+                sharded_calls.append({
+                    "seq": seq,
+                    "id": call_id,
+                    "ran": False,
+                })
+    report["shard"] = {
+        "index": int(shard_idx),
+        "count": int(shard_cnt),
+    }
+    report["sharded_calls"] = sharded_calls
+    report["inline_checks"] = inline_checks
 
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(report, f, indent=2, ensure_ascii=False)
@@ -4316,7 +4420,7 @@ with open(log_path, encoding="utf-8") as f:
         line = line.rstrip("\n")
         if not line:
             continue
-        check_id, status, ts, desc = line.split("\t", 3)
+        _, _, check_id, status, ts, desc = line.split("\t", 5)
         rows.append((check_id, status, ts, desc))
 
 lines = []

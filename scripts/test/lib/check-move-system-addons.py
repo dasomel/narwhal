@@ -25,6 +25,7 @@ import tempfile
 from pathlib import Path
 
 from hang_timeout import HANG_TIMEOUT, SUCCESS_WAIT
+from mutation_runner import Failed, run_cases, write_exe
 
 ROOT = Path(__file__).resolve().parents[3]
 PATHS = {
@@ -288,8 +289,7 @@ class Sandbox:
         self.tmp = tmp
         (tmp / "bin").mkdir(exist_ok=True)
         stub = tmp / "bin" / "kubectl"
-        stub.write_text(STUB)
-        stub.chmod(0o755)
+        write_exe(stub, STUB)
         self.script = tmp / "move.sh"
         self.script.write_text(script_text)
         self.state_path, self.log_path = tmp / "state.json", tmp / "log.jsonl"
@@ -519,25 +519,30 @@ STATIC_MUTATIONS = [
 
 def main() -> int:
     texts = {key: read(rel) for key, rel in PATHS.items()}
-    errs = check_static(texts) + check_script(texts["move"], SUCCESS_WAIT)
-    if errs:
-        print("\n".join(errs), file=sys.stderr)
+
+    def baseline(check):
+        errs = check()
+        if errs:
+            raise Failed("\n".join(errs))
+
+    def mutant(name, key, old, new, check):
+        if old not in texts[key]:
+            raise Failed(f"FAIL: mutation needle missing for {name}")
+        if not check(texts[key].replace(old, new, 1)):
+            raise Failed(f"FAIL: {'script' if key == 'move' else 'static'} mutation not rejected: {name}")
+
+    cases = [("baseline static", lambda: baseline(lambda: check_static(texts))),
+             ("baseline script", lambda: baseline(lambda: check_script(texts["move"], SUCCESS_WAIT)))]
+    if "--mutation-verify" in sys.argv:
+        cases += [(m[0], lambda m=m: mutant(*m, lambda text, key=m[1]: check_static({**texts, key: text})))
+                  for m in STATIC_MUTATIONS]
+        cases += [(m[0], lambda m=m: mutant(m[0], "move", m[1], m[2], check_script)) for m in SCRIPT_MUTATIONS]
+    try:
+        run_cases(cases)
+    except Failed as exc:
+        print(exc, file=sys.stderr)
         return 1
     if "--mutation-verify" in sys.argv:
-        for name, key, old, new in STATIC_MUTATIONS:
-            if old not in texts[key]:
-                print(f"FAIL: mutation needle missing for {name}", file=sys.stderr)
-                return 1
-            if not check_static({**texts, key: texts[key].replace(old, new, 1)}):
-                print(f"FAIL: static mutation not rejected: {name}", file=sys.stderr)
-                return 1
-        for name, old, new in SCRIPT_MUTATIONS:
-            if old not in texts["move"]:
-                print(f"FAIL: mutation needle missing for {name}", file=sys.stderr)
-                return 1
-            if not check_script(texts["move"].replace(old, new, 1)):
-                print(f"FAIL: script mutation not rejected: {name}", file=sys.stderr)
-                return 1
         print(f"PASS: R441 platform-system move for metrics-server and kubelet-csr-approver "
               f"({len(STATIC_MUTATIONS) + len(SCRIPT_MUTATIONS)} mutations rejected)")
         return 0

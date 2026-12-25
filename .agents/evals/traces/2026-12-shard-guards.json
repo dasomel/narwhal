@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-shard-guards-20261225",
+  "task": "Review follow-up of #1186: execute the merge step of lint.yml in R515, test four untested merge rules, keep the merged report and shard reports, print warning ids, rename the matrix env variable and record the duration of the whole run. Scope: CI and test tooling; no product code, no cluster change.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-shard-guards.json",
+      ".github/workflows/lint.yml",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "research/README.md",
+      "scripts/ci/merge-regression-reports.py",
+      "scripts/research/run-recorded.py",
+      "scripts/research/tests/test_run_recorded.py",
+      "scripts/test/lib/check-regression-sharding.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Only the six review items. The heavy-check table is left for after the parallel speedups."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "The R515 of c6312dbf accepts lint.yml with '|| true' after the merge command and with 'if: false' on the merge step."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "R515 executes the merge step on fixture reports, rejects 'if' on the merge and download steps, and has a bad input and a mutation for the summary, call numbering, orphan result and shard count rules."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R515, recorder unit tests and policy checks, run locally on macOS; the changed workflow has not run on GitHub.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-regression-sharding.py --mutation-verify -> rc=0 (608 static check statements; 26 mutations rejected)",
+        "test:python3 -m unittest discover -s scripts/research/tests -> rc=0 (6 tests); -s scripts/ci/tests -> rc=0 (161 tests)",
+        "test:check-mutable-inputs.py, check-runner-egress.py, check-ci-shellcheck-pin.py, check-ci-tool-cooling-policy.py, check-version-manifest.py, check-install-scripts.py, check-workflow-workdir.py, markdownlint-changed.py, check-research-evidence.py -> rc=0"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "limitation",
+      "summary": "Not verified: the changed workflow on GitHub runners, a real 'Re-run failed jobs', and a real shard run or the full static suite after this change."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The six review items are implemented and pass the local checks of e3; the workflow behaviour is to be observed on the pull request (e4)."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for review: implementation and local verification (e3)."
+    }
+  ]
+}

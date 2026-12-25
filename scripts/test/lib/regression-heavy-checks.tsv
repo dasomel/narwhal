@@ -1,0 +1,31 @@
+# Heavy static regression checks (>= 20s) measured on CI run 51725848188 (ubuntu-latest, 4 vCPU); R426, R513, R441 and
+# R403 are estimates after their mutations went parallel.
+# Assigned greedily longest-first to the least-loaded shard (ties -> lowest shard index 1..N);
+# all other check/check_not calls round-robin by sequence number. Stale IDs affect only balance,
+# never coverage.
+R426	190
+R471b	153
+R510	149
+R513	110
+R322	77
+R400	76
+R508	73
+R514	69
+R441	65
+R403	60
+R334	55
+R380	53
+R386	44
+R416	42
+R481	41
+R505	40
+R422	33
+R501	32
+R437	32
+R414	31
+R86c	29
+R297	29
+R279	29
+R449	27
+R478	23
+R429	22

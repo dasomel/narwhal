@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-portal-pin-1.2.2",
+  "task": "Pin the Narwhal IDP Portal GitOps image to 1.2.2",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-portal-pin-1.2.2.json",
+      "SECURITY.md",
+      "VERSIONS.md",
+      "docs/common/compatibility-matrix-ko.md",
+      "docs/common/compatibility-matrix.md",
+      "gitops/README-ko.md",
+      "gitops/README.md",
+      "gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml",
+      "portal/src/data/oss-versions.generated.json",
+      "portal/src/lib/kisa-live-controls.test.ts",
+      "scripts/airgap/images.txt",
+      "scripts/airgap/lib/image-digests.tsv",
+      "scripts/test/lib/check-compliance-scan-coverage.py",
+      "versions/idp-portal.yaml",
+      "versions/nextjs.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Pin change only: chart, version manifests and generated files, digest row, air-gap list, docs and the test fixtures that name the pinned image. The Next.js version of the portal is corrected from 16.5.1 to 16.5.2, which 1.2.2 contains. No application code and no cluster change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The chart still pinned 1.2.1 after portal 1.2.2 was released (tag portal/v1.2.2 on fce11f9dc176e0daf10b46090e32ee76db34c212).",
+      "evidence": [
+        "test:git grep narwhal-portal:1.2.1 gitops/charts/narwhal-platform/templates/narwhal-portal-k8s.yaml -> line 489 before the change"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Moved every pin from 1.2.1 to 1.2.2, set the measured index digest, and regenerated VERSIONS.md and oss-versions.generated.json with make versions."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Published image and static version checks; nothing applied to a cluster.",
+      "evidence": [
+        "test:crane digest ghcr.io/dasomel/narwhal-portal:1.2.2 -> sha256:eba0fec1e9311f95592e079f412fbd990631356d2f4fb708f0f7676687407b26",
+        "test:cosign verify --key scripts/airgap/keys/cosign.pub on the digest -> rc=0",
+        "test:publish run 51728234564 and release run 51729052359 -> success",
+        "test:python3 scripts/versions/manifest.py check, check-compatibility-matrix.py, check-compatibility-pins.py, check-versions-md-coverage.py, gen-oss-versions.mjs --check, check-version-consistency.sh -> pass",
+        "test:pnpm vitest run src/lib/kisa-live-controls.test.ts -> 93 passed"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not verified: a rollout of 1.2.2 to a cluster (the local cluster is off)."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "The 1.2.2 pin is consistent across manifests, docs, generated data and air-gap lists (e4); the rollout is open (e5)."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope."
+    }
+  ]
+}

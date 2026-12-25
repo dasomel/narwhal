@@ -15,8 +15,11 @@ class Failed(AssertionError):
 def write_exe(path, text):
     """Write a stub from a child process: a write descriptor held by this process would leak into a fork of another
     thread, and on Linux running the stub then fails with "Text file busy", which looks like a rejected mutation."""
-    subprocess.run(['/bin/sh', '-c', 'cat >"$1" && chmod 755 "$1"', 'sh', str(path)], input=text, text=True, check=True,
-                   timeout=HANG_TIMEOUT)
+    try:
+        subprocess.run(['/bin/sh', '-c', 'cat >"$1" && chmod 755 "$1"', 'sh', str(path)], input=text, text=True, check=True,
+                       timeout=HANG_TIMEOUT)
+    except subprocess.SubprocessError as exc:  # the checks accept these as "mutation rejected"; a harness fault is not one
+        raise RuntimeError(f'cannot write stub {path}') from exc
 
 
 def run_cases(cases):

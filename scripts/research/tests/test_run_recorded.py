@@ -56,6 +56,26 @@ class RunRecordedTests(unittest.TestCase):
         self.assertEqual(set(schema["required"]), set(record))
         self.assertTrue(schema["additionalProperties"] is False)
 
+    def test_merged_shard_report_gives_the_duration_of_the_run_not_of_the_merge(self) -> None:
+        base = {"script": "scripts/test/regression-check-kakao.sh", "summary": {"pass": 1, "fail": 0, "warn": 0},
+                "started_at": "2026-12-25T00:00:00Z", "ended_at": "2026-12-25T00:11:40Z"}
+        for extra, rc, check in (
+            ({"shard_count": 8}, 0, lambda ms: ms == 700_000),
+            ({}, 0, lambda ms: ms < 700_000),
+            ({"shard_count": 8, "ended_at": "2026-12-24T00:00:00Z"}, 1, lambda ms: ms < 700_000),
+        ):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                report = pathlib.Path(tmp) / "report.json"
+                report.write_text(json.dumps({**base, **extra}), encoding="utf-8")
+                process = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--task", "regression-static", "--event-type", "test",
+                     "--test-report", str(report), "--", sys.executable, "-c", "pass"],
+                    cwd=ROOT, env={**os.environ, "RESEARCH_EVIDENCE_DIR": f"{tmp}/ev"}, capture_output=True, text=True,
+                )
+                self.assertEqual(process.returncode, rc, process.stderr)
+                record = json.loads(next(pathlib.Path(tmp, "ev").glob("*.jsonl")).read_text(encoding="utf-8"))
+                self.assertTrue(check(record["duration_ms"]), record["duration_ms"])
+
     def test_agent_task_requires_observed_intervention_counts(self) -> None:
         process = subprocess.run(
             [

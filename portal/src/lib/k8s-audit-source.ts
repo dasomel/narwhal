@@ -12,7 +12,8 @@ import { parseK8sAuditLog, type K8sAuditRecord } from "./k8s-audit-event"
 // Cost: a window with more lines than `limit` is `partial` (truncated). Zero lines over a window of
 // AUDIT_EMPTY_MAX_MINUTES or more is `unavailable` (no_audit_lines), not `empty`: with this audit policy
 // non-lease writes (endpointslices, events) land constantly, so a silent window means the ingest is broken
-// (alloy-logs pod recreated, file rotated, pipeline dropped). `empty` is kept for shorter windows only.
+// (alloy-logs pod recreated, file rotated, pipeline dropped). `empty` is kept for shorter windows only, and
+// only when the last AUDIT_EMPTY_MAX_MINUTES have a line.
 // Escape hatch: raise the caps here; a bigger window needs a paged route, not a bigger cap.
 //
 // D-1156-PIECES: the window is read newest-first in pieces of at most maxPieceLines, moving Loki's
@@ -25,6 +26,9 @@ import { parseK8sAuditLog, type K8sAuditRecord } from "./k8s-audit-event"
 // Cost: a limit over maxPieceLines takes several requests, and a window of very large events loses its
 // oldest part; a shorter window does not move `end`, so those events are only in Loki and on the node.
 export const AUDIT_LOKI_SELECTOR = '{job="kube-apiserver-audit"}'
+// D-1152-TENANTS (narwhal#1152): the audit log is its own Loki tenant, so that Grafana cannot read it. A Loki
+// that still runs without tenants ignores the header, so this works before and after the switch.
+export const AUDIT_LOKI_TENANT = "audit"
 export const AUDIT_EMPTY_MAX_MINUTES = 5
 export const AUDIT_SOURCE_LIMITS = {
   maxSinceMinutes: 24 * 60,
@@ -75,7 +79,7 @@ async function queryLoki(query: string, start: bigint, end: bigint, limit: numbe
     const base = getDependencyUrl("LOKI_URL", "http://loki.monitoring.svc.cluster.local:3100")
     const res = await fetchWithPolicy(
       `${base}/loki/api/v1/query_range?${params.toString()}`,
-      {},
+      { headers: { "X-Scope-OrgID": AUDIT_LOKI_TENANT } },
       { ...options, maxResponseBytes: AUDIT_SOURCE_LIMITS.maxResponseBytes },
     )
     // 413: the answer is over Loki's own gRPC message limit, so it is too large as well.
@@ -196,6 +200,10 @@ export async function getK8sAuditEvidence(sinceMinutes: number, limit: number): 
   if (entries.length === 0 && returnedLines > 0) return unavailable("bad_response")
   if (entries.length === 0 && !skipped) {
     if (sinceMinutes >= AUDIT_EMPTY_MAX_MINUTES) return unavailable("no_audit_lines")
+    // A short window can be quiet, but Loki also answers "no lines" for a tenant nothing was ever written to
+    // (narwhal#1152), so it is empty only when the longer window has a line.
+    const wider = await readWindow(endNs - BigInt(AUDIT_EMPTY_MAX_MINUTES * 60_000) * NS_PER_MS, endNs, 1, deadline)
+    if (wider.entries.length === 0 && !wider.skipped) return unavailable(wider.stopped ?? "no_audit_lines")
     return { records: [], rejectedCount: 0, truncated: false, state: "empty" }
   }
   const reason = stopped ?? (skipped ? "oversized_entries" : truncated ? "truncated" : rejectedCount > 0 ? "rejected_lines" : undefined)

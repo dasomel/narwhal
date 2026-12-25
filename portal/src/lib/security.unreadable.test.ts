@@ -50,6 +50,14 @@ describe("vulnerabilities that cannot be read", () => {
 })
 
 describe("runtime events that cannot be read", () => {
+  it("asks Loki for the platform tenant and throws on 401 (narwhal#1152)", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response("no org id", { status: 401 }))
+    vi.stubGlobal("fetch", fetchMock)
+    await expect(getRuntimeEvents()).rejects.toThrow("401")
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("X-Scope-OrgID")).toBe("fake")
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
   it("throws, caches nothing and answers 503", async () => {
     down()
     await expect(getRuntimeEvents()).rejects.toThrow()

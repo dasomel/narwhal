@@ -14,11 +14,27 @@ tenants answers 401 to a client that sends none, and Alloy does not retry a 401:
 (audit lines stay in `/var/log/kubernetes/audit/` on the node). `LogShippingDropped` reports that for Alloy; nothing does
 for Falcosidekick.
 
-1. **Portal.** Roll out 1.2.2 or later, which sends the tenant. With an older one, step 3 makes the audit route answer
-   503 `http_401` and shows the runtime events of the security page as an empty list, because those versions hide the
-   error (#1180).
-2. **Alloy, Falcosidekick, Grafana.** Set `auth_enabled` in `gitops/charts/narwhal-apps/templates/loki.yaml` to `false`
-   in the working tree only, push to Gitea and wait until these three show the tenant:
+**Name the files in every push.** `scripts/gitops/push-to-gitea.sh` without a path mirrors all of `gitops/`, so in step 1
+or 2 it would switch Loki together with its clients.
+
+1. **Portal.** Roll out 1.2.2 or later, which sends the tenant:
+
+   ```bash
+   scripts/gitops/push-to-gitea.sh "chore(portal): roll out 1.2.2" charts/narwhal-platform/templates/narwhal-portal-k8s.yaml
+   ```
+
+   Compare the file with the copy in Gitea first if that one lags behind: the push replaces it as a whole. With an
+   older portal, step 3 makes the audit route answer 503 `http_401` and shows the runtime events of the security page as
+   an empty list, because those versions hide the error (#1180).
+2. **Alloy, Falcosidekick, Grafana.** Push their files without `loki.yaml`:
+
+   ```bash
+   T=charts/narwhal-apps/templates
+   scripts/gitops/push-to-gitea.sh "fix(observability): name the Loki tenant (#1152)" \
+     "$T/k8s-monitoring.yaml" "$T/falco.yaml" "$T/prometheus-stack.yaml" resources/grafana-datasources.yaml
+   ```
+
+   Wait until all three show the tenant:
 
    ```bash
    kubectl -n monitoring get cm -o yaml | grep -c 'tenant_id = "fake"'          # 1 or more
@@ -29,7 +45,8 @@ for Falcosidekick.
    ```
 
    Alloy and Grafana reload their configuration without a restart; give them two minutes after the ConfigMaps changed.
-3. **Loki.** Restore `auth_enabled: true`, push, and wait for `kubectl -n monitoring rollout status sts/loki`.
+3. **Loki.** Push `charts/narwhal-apps/templates/loki.yaml` (`auth_enabled: true`) and `resources/prometheus-alerts.yaml`,
+   then wait for `kubectl -n monitoring rollout status sts/loki`.
 4. **Hide the old audit lines**, at once, from a machine with cluster-admin access:
 
    ```bash
@@ -40,6 +57,10 @@ for Falcosidekick.
    delete request; with `deletion_mode: filter-only` (D-1152-HIDE) Loki filters the lines out of every query and
    erases nothing. They leave the storage with their 90 day retention. The script first prints the kubectl context and
    the API server it uses.
+
+   **If it ends with an error, treat the old audit lines as still readable in Grafana.** Fix the cause (Loki or the
+   port-forward) and run it again; that is safe. If the error came after `Delete request added`, a second request may be
+   added, which does no harm.
 5. **Run the script again about 10 minutes later**, and after any crash of Loki in between. Loki uploads its delete
    requests to the bucket every 5 minutes; a Loki that dies before that forgets the request, and the lines are readable
    again. `nothing to do` means that the request is still there.
@@ -72,12 +93,18 @@ done
 A user in none of the four groups must be refused at login. Grafana sets roles only at login, so a session or a Viewer
 membership from before the change stays until that session ends; delete the user in Grafana to end it now.
 
+## Alert `LogShippingDropped` after a gap in the metrics
+
+The alert can fire once, wrongly, when Prometheus could not scrape Alloy for about 10 minutes and the counter was already
+above 0. It is false if the counter does not grow afterwards:
+`increase(loki_write_dropped_entries_total[15m])` is 0 for every pod.
+
 ## Older audit events
 
 The portal shows at most 24 hours. Older events are read by a cluster-admin through the port-forward above, with
 `X-Scope-OrgID: audit`. Events from before the switch need the delete request to be cancelled first, which makes them
 readable in Grafana again: `GET /loki/api/v1/delete` lists it, `DELETE /loki/api/v1/delete?request_id=<id>&force=true`
-cancels it (both with `X-Scope-OrgID: fake`). Run step 4 again afterwards.
+cancels it; if several are listed, cancel each one (both with `X-Scope-OrgID: fake`). Run step 4 again afterwards.
 
 ## What this does not stop
 

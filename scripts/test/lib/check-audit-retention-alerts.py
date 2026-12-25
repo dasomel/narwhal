@@ -16,6 +16,7 @@ and the alert path:
     retention_hours (the stream's 90d period, Loki's metric has no stream label);
   - PrometheusRule group audit-evidence carries AuditLogBodyDropped (warning) and AuditLogIngestStalled
     (critical, for 5m) with the exact expressions measured against live alloy-logs metrics;
+  - D-1152-SHIP-ALERT: LogShippingDropped (warning) watches what Alloy's loki.write gave up on, a 401 included;
   - D-1160-LOSS: AuditLogLinesLost (apiserver events minus lines read, both 30s alignments, 10m or 20m, for 2m),
     AuditLogWriteFailed and AuditLogLossUnobservable with their exact expressions; D-1160-SCRAPE-GUARD (no LinesLost
     without a read sample in 2m) is checked by replaying a kind trial, not on a cluster;
@@ -64,6 +65,12 @@ DISCARD_EXPR = (
     f'sum by (reason) (increase({DISCARD}[15m])) > 0 '
     f'or sum by (reason) ( {DISCARD} unless present_over_time({DISCARD}[5m] offset 15m) ) > 0'
 )
+# D-1152-SHIP-ALERT: what Alloy gave up on (401 included), first sample too.
+SHIP = 'loki_write_dropped_entries_total{component_id="loki.write.loki"}'
+SHIP_EXPR = (
+    f'sum by (pod, reason) (increase({SHIP}[15m])) > 0 '
+    f'or sum by (pod, reason) ( {SHIP} unless present_over_time({SHIP}[5m] offset 15m) ) > 0'
+)
 # D-1160-LOSS: apiserver events against lines read, once with each side 30s earlier, over 10m and over 20m.
 EVENTS = 'apiserver_audit_event_total{job="apiserver"}'
 AUDIT_ERR = 'apiserver_audit_error_total{job="apiserver"}'
@@ -99,6 +106,7 @@ RULES = (
     ("AuditLogWriteFailed", WRITE_EXPR, "critical", None),
     ("AuditLogLossUnobservable", BLIND_EXPR, "warning", "10m"),
     ("AuditLogLineDiscarded", DISCARD_EXPR, "warning", None),
+    ("LogShippingDropped", SHIP_EXPR, "warning", None),
 )
 RELABEL_REGEX = (
     r"loki_source_file_read_lines_total;loki\.source\.file\.kube_apiserver_audit"
@@ -370,7 +378,7 @@ def loss_cases() -> list:
 
 
 def restart_cases() -> list:
-    """D-1160-FIRST-SAMPLE cases for the three first-sample rules; 30s samples (sample 60 = 30m)."""
+    """D-1160-FIRST-SAMPLE cases for the four first-sample rules; 30s samples (sample 60 = 30m)."""
     rules = (
         ("AuditLogWriteFailed", 'apiserver_audit_error_total{job="apiserver",instance="a:6443",plugin="log"}',
          {"severity": "critical", "instance": "a:6443", "plugin": "log"}),
@@ -378,6 +386,8 @@ def restart_cases() -> list:
          {"severity": "warning", "pod": "a"}),
         ("AuditLogLineDiscarded", 'loki_discarded_samples_total{reason="line_too_long",retention_hours="2160",tenant="fake"}',
          {"severity": "warning", "reason": "line_too_long"}),
+        ("LogShippingDropped", 'loki_write_dropped_entries_total{pod="a",component_id="loki.write.loki",host="loki:3100",reason="ingester_error"}',
+         {"severity": "warning", "pod": "a", "reason": "ingester_error"}),
     )
     out = []
     for alert, series, labels in rules:
@@ -433,6 +443,18 @@ def behavior(text: str) -> None:
          [("20m", "AuditLogLineDiscarded", [])]),
         ("another stream's refused lines are ignored", [(lost % ("line_too_long", "720"), "0+5x60"), ok_read],
          [("30m", "AuditLogLineDiscarded", [])]),
+    ]
+    ship = 'loki_write_dropped_entries_total{pod="%s",component_id="%s",host="loki:3100",reason="%s"}'
+    # Alloy creates every reason at 0 when it starts; a 401 is ingester_error
+    cases += [
+        ("alloy drops nothing", [(ship % ("a", "loki.write.loki", "ingester_error"), "0+0x60"), ok_read], [("20m", "LogShippingDropped", [])]),
+        ("a push without a tenant is dropped by one pod", [(ship % ("a", "loki.write.loki", "ingester_error"), "0+0x20 3+3x40"),
+                                                         (ship % ("b", "loki.write.loki", "ingester_error"), "0+0x60"), ok_read],
+         [("9m", "LogShippingDropped", []), ("12m", "LogShippingDropped", [sev("warning", pod="a", reason="ingester_error")])]),
+        ("a drop after the last rate limit retry", [(ship % ("a", "loki.write.loki", "rate_limited"), "0+0x20 1+0x40"), ok_read],
+         [("12m", "LogShippingDropped", [sev("warning", pod="a", reason="rate_limited")]), ("29m", "LogShippingDropped", [])]),
+        ("another loki.write component is ignored", [(ship % ("a", "loki.write.other", "ingester_error"), "0+3x60"), ok_read],
+         [("20m", "LogShippingDropped", [])]),
     ]
     # one failed scrape must not make an old counter look new (present_over_time)
     cases += [
@@ -543,6 +565,11 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("extra alert label", "alerts", "            severity: warning\n          annotations:\n            summary: \"감사 이벤트를", "            severity: warning\n            silenced: \"true\"\n          annotations:\n            summary: \"감사 이벤트를"),
     ("rule object moved to another namespace", "alerts", "  namespace: monitoring\n  labels:\n    release: prometheus-stack", "  namespace: default\n  labels:\n    release: prometheus-stack"),
     ("duplicate rule name", "alerts", "        - alert: AuditLogLinesLost\n", "        - alert: AuditLogLinesLost\n          expr: vector(1)\n          labels:\n            severity: warning\n          annotations: {}\n        - alert: AuditLogLinesLost\n"),
+    ("shipping alert removed", "alerts", "- alert: LogShippingDropped", "- alert: LogShippingDroppedOff"),
+    ("shipping alert threshold raised", "alerts", "increase(loki_write_dropped_entries_total{component_id=\"loki.write.loki\"}[15m])) > 0", "increase(loki_write_dropped_entries_total{component_id=\"loki.write.loki\"}[15m])) > 100"),
+    ("shipping alert first-burst branch removed", "alerts", "            or\n            sum by (pod, reason) (", "            and\n            sum by (pod, reason) ("),
+    ("shipping alert excludes what a 401 counts as", "alerts", "increase(loki_write_dropped_entries_total{component_id=\"loki.write.loki\"}", "increase(loki_write_dropped_entries_total{component_id=\"loki.write.loki\",reason!=\"ingester_error\"}"),
+    ("shipping alert: one failed scrape makes the counter new", "alerts", "loki.write.loki\"}[5m] offset 15m)", "loki.write.loki\"}[1m] offset 15m)"),
     ("not registered", "reg", "check-audit-retention-alerts.py --mutation-verify", "check-audit-retention-alerts.py"),
 ]
 PARITY_ONLY = {"parity-only: bootstrap podmonitor interval drifts"}

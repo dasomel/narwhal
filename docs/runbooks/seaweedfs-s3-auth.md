@@ -157,9 +157,9 @@ bash scripts/test/verify-backup.sh --section=seaweedfs   # anonymous request mus
 
 ```bash
 kubectl -n monitoring port-forward svc/loki 3100:3100 &
-curl -fsS -XPOST localhost:3100/loki/api/v1/push -H 'Content-Type: application/json' \
+curl -fsS -XPOST localhost:3100/loki/api/v1/push -H 'Content-Type: application/json' -H 'X-Scope-OrgID: fake' \
   -d "{\"streams\":[{\"stream\":{\"job\":\"s3auth\"},\"values\":[[\"$(date +%s)000000000\",\"s3-auth-check\"]]}]}"
-curl -fsS -G localhost:3100/loki/api/v1/query_range --data-urlencode 'query={job="s3auth"}' | grep -c s3-auth-check
+curl -fsS -G -H 'X-Scope-OrgID: fake' localhost:3100/loki/api/v1/query_range --data-urlencode 'query={job="s3auth"}' | grep -c s3-auth-check
 kubectl -n monitoring logs statefulset/loki --since=10m | grep -ci 'AccessDenied\|InvalidAccessKey\|403'   # expect 0
 ```
 

@@ -112,6 +112,15 @@ def regression_summary(path: pathlib.Path | None) -> dict[str, object]:
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             raise ValueError("regression report contains an invalid count")
         counts[target] = count
+    if "shard_count" in report:
+        # D-CI-SHARDS: the recorded command only merges finished shards, so the run's wall time is the span of the
+        # merged report (second precision; a "Re-run failed jobs" attempt includes the wait in between).
+        started, ended = (
+            dt.datetime.strptime(str(report.get(key)), "%Y-%m-%dT%H:%M:%SZ") for key in ("started_at", "ended_at")
+        )
+        if ended < started:
+            raise ValueError("regression report ends before it starts")
+        counts["duration_ms"] = int((ended - started).total_seconds()) * 1000
     return counts
 
 
@@ -267,6 +276,7 @@ def main() -> int:
         report_error = True
         result = "fail"
     duration_ms = (time.monotonic_ns() - start) // 1_000_000
+    duration_ms = summary_metadata.pop("duration_ms", duration_ms)
     metadata: dict[str, object] = {
         "exit_code": exit_code,
         "working_tree_dirty": dirty,

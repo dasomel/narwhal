@@ -51,9 +51,29 @@ describe("getK8sAuditEvidence", () => {
     expect(url.searchParams.get("limit")).toBe("100")
   })
 
-  it("reports empty only for a window shorter than 5 minutes when Loki answered with no lines", async () => {
+  it("asks Loki for the audit tenant on every request (narwhal#1152)", async () => {
     mockLoki(lokiBody([]))
-    expect(await getK8sAuditEvidence(4, 100)).toMatchObject({ state: "empty", records: [], truncated: false })
+    await getK8sAuditEvidence(4, 100)
+    const calls = vi.mocked(fetchWithPolicy).mock.calls
+    expect(calls).toHaveLength(2)
+    for (const [, init] of calls) expect(init).toEqual({ headers: { "X-Scope-OrgID": "audit" } })
+  })
+
+  it("reports empty only for a window shorter than 5 minutes when the last 5 minutes have a line", async () => {
+    mockLoki(lokiBody([]))
+    vi.mocked(readJsonWithPolicy).mockResolvedValueOnce(lokiBody([])).mockResolvedValueOnce(lokiBody([JSON.stringify(event("older"))]))
+    expect(await getK8sAuditEvidence(4, 100)).toEqual({ records: [], rejectedCount: 0, truncated: false, state: "empty" })
+  })
+
+  it("does not call a short window empty when nothing is written to the audit tenant (narwhal#1152)", async () => {
+    mockLoki(lokiBody([]))
+    expect(await getK8sAuditEvidence(4, 100)).toMatchObject({ state: "unavailable", reason: "no_audit_lines", records: [] })
+  })
+
+  it("does not call a short window empty when the longer one cannot be read", async () => {
+    mockLoki(lokiBody([]))
+    vi.mocked(fetchWithPolicy).mockResolvedValueOnce({ ok: true, status: 200 } as Response).mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+    expect(await getK8sAuditEvidence(4, 100)).toMatchObject({ state: "unavailable", reason: "http_503", records: [] })
   })
 
   it.each([5, 60])("treats zero audit lines over a %d minute window as an ingest gap, not empty", async (minutes) => {
@@ -64,6 +84,7 @@ describe("getK8sAuditEvidence", () => {
   })
 
   it.each([
+    ["HTTP 401 (Loki has tenants, the request named none)", () => vi.mocked(fetchWithPolicy).mockResolvedValue({ ok: false, status: 401 } as Response), "http_401"],
     ["HTTP 503", () => vi.mocked(fetchWithPolicy).mockResolvedValue({ ok: false, status: 503 } as Response), "http_503"],
     ["timeout", () => vi.mocked(fetchWithPolicy).mockRejectedValue(new HttpClientError("timeout", "http://loki:3100/x")), "timeout"],
     ["network", () => vi.mocked(fetchWithPolicy).mockRejectedValue(new HttpClientError("network", "http://loki:3100/x")), "network"],

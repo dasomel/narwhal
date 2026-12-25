@@ -13,6 +13,10 @@ function getLokiUrl(): string {
   return getDependencyUrl("LOKI_URL", "http://loki.monitoring.svc.cluster.local:3100")
 }
 
+// D-1152-TENANTS (narwhal#1152): everything but the audit log is in Loki's platform tenant, named `fake`
+// (gitops loki.yaml). A Loki that still runs without tenants ignores the header.
+const PLATFORM_LOKI_TENANT = "fake"
+
 // Falcosidekick writes the `priority` stream label as the Capitalized name ("Critical") —
 // types.PriorityType.String() in falcosidekick 2.31-2.35, confirmed on a live Falco 0.45.1 ->
 // falcosidekick 2.35.0 capture (see falco.test.ts). It is NOT lowercase, and Loki label matching
@@ -110,7 +114,7 @@ async function queryLoki(logql: string, sinceMinutes: number, limit: number): Pr
   })
 
   const url = `${getLokiUrl()}/loki/api/v1/query_range?${params.toString()}`
-  const res = await fetchWithPolicy(url, {}, { timeoutMs: 5000 })
+  const res = await fetchWithPolicy(url, { headers: { "X-Scope-OrgID": PLATFORM_LOKI_TENANT } }, { timeoutMs: 5000 })
   if (!res.ok) {
     throw new Error(`Loki API ${res.status} ${res.statusText}`)
   }

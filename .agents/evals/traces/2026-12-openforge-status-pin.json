@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-openforge-status-pin-20261223",
+  "task": "Bump the OpenForge status publisher pin in publish-openforge-status.yml to b6ef7229",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/publish-openforge-status.yml",
+      "scripts/ci/tests/test_publish_openforge_status_guard.py",
+      ".agents/evals/traces/2026-12-openforge-status-pin.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One pin changes, and the calling job gets cache-mode: none: the reusable workflow publish-project-status.yml, from 0276924d to b6ef7229 (openforge main on 2026-12-23). The trigger guard, inputs, permissions, the secret and the agent-eval pin stay as they are. The job receives OPENFORGE_STATUS_TOKEN, so the called revision was read before the change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Reading the old revision shows that it creates a new branch and a new OpenForge PR for every run and does not regenerate the portfolio wiki.",
+      "evidence": [
+        "repo:dasomel/openforge/.github/workflows/publish-project-status.yml@0276924d -> 'gh pr create' with branch portfolio-status/<project>-<run id>"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The new revision updates an open automation PR through scripts/publish-automation-pr.py (fast-forward pushes only, foreign commits left alone, the token-bearing remote never printed), regenerates the wiki, and requires revision to be a 7-40 character hex SHA. This caller passes workflow_run.head_sha or github.sha, which are commit SHAs and not tag names. The first candidate, 3bd88fa2, was rejected in review: it compiled third-party crates in a checkout that held OPENFORGE_STATUS_TOKEN. b6ef7229 builds in a job without the token; the publish job applies the resulting patch only to allowlisted regular files and passes the token to its last step alone. The review also found that a workflow_dispatch run lets the build job write the default branch's Actions cache, which portal-docker-publish.yml restores; cache-mode: none on the calling job removes that access, and the guard test pins it."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "caller contract, trigger guard, runner egress exemption and workflow syntax",
+      "summary": "The workflow_call inputs, secrets and permissions are the same in both revisions; the guard unit test, R453 with mutations and the immutable input check exit 0. actionlint 1.7.12 does not know the documented cache-mode key and reports only that; without the key it exits 0.",
+      "evidence": [
+        "test:python3 -m unittest scripts.ci.tests.test_publish_openforge_status_guard -> exit 0",
+        "test:python3 scripts/test/lib/check-runner-egress.py --mutation-verify -> exit 0",
+        "test:python3 scripts/ci/check-mutable-inputs.py .github/workflows scripts/airgap/lib/binary-checksums.tsv -> exit 0",
+        "test:actionlint 1.7.12 .github/workflows/publish-openforge-status.yml -> exit 1, single finding: unexpected key cache-mode"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The pin points to the new revision and the caller satisfies its contract. The publish workflow was not run from this repository, because a run opens a PR in OpenForge; a run of the same revision from dasomel/clusterdeck succeeded.",
+      "evidence": [
+        "https://github.com/dasomel/clusterdeck/actions/runs/51201794231 -> build and publish jobs: success"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete and verified within the stated scope (pin, cache access, guard test and trace; no live publish run)"
+    }
+  ]
+}

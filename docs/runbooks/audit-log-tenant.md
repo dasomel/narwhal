@@ -15,7 +15,8 @@ tenants answers 401 to a client that sends none, and Alloy does not retry a 401:
 for Falcosidekick.
 
 **Name the files in every push.** `scripts/gitops/push-to-gitea.sh` without a path mirrors all of `gitops/`, so in step 1
-or 2 it would switch Loki together with its clients.
+or 2 it would switch Loki together with its clients. Compare each file with the copy in Gitea first: a push replaces the
+file as a whole, chart version included, so a copy that lags behind also gets an upgrade of Grafana, Falco or Alloy.
 
 1. **Portal.** Roll out 1.2.2 or later, which sends the tenant:
 
@@ -23,9 +24,8 @@ or 2 it would switch Loki together with its clients.
    scripts/gitops/push-to-gitea.sh "chore(portal): roll out 1.2.2" charts/narwhal-platform/templates/narwhal-portal-k8s.yaml
    ```
 
-   Compare the file with the copy in Gitea first if that one lags behind: the push replaces it as a whole. With an
-   older portal, step 3 makes the audit route answer 503 `http_401` and shows the runtime events of the security page as
-   an empty list, because those versions hide the error (#1180).
+   With an older portal, step 3 makes the audit route answer 503 `http_401` and shows the runtime events of the security
+   page as an empty list, because those versions hide the error (#1180).
 2. **Alloy, Falcosidekick, Grafana.** Push their files without `loki.yaml`:
 
    ```bash
@@ -44,9 +44,18 @@ or 2 it would switch Loki together with its clients.
    kubectl -n security-system rollout status deploy/falco-falcosidekick   # the pod reads the Secret only at start
    ```
 
-   Alloy and Grafana reload their configuration without a restart; give them two minutes after the ConfigMaps changed.
-3. **Loki.** Push `charts/narwhal-apps/templates/loki.yaml` (`auth_enabled: true`) and `resources/prometheus-alerts.yaml`,
-   then wait for `kubectl -n monitoring rollout status sts/loki`.
+   Alloy reloads its configuration without a restart; give it two minutes after the ConfigMaps changed. The new role
+   mapping is in `grafana.ini`, so also wait for `kubectl -n monitoring rollout status deploy/prometheus-stack-grafana`.
+3. **Loki** (`auth_enabled: true`) and the alerts:
+
+   ```bash
+   scripts/gitops/push-to-gitea.sh "fix(observability): run Loki with tenants (#1152)" \
+     charts/narwhal-apps/templates/loki.yaml resources/prometheus-alerts.yaml
+   kubectl -n monitoring rollout status sts/loki
+   ```
+
+   The second command returns at once if Argo CD has not synced yet. The first check under "Check" must answer 401; until
+   then the script of step 4 refuses to run.
 4. **Hide the old audit lines**, at once, from a machine with cluster-admin access:
 
    ```bash
@@ -96,8 +105,11 @@ membership from before the change stays until that session ends; delete the user
 ## Alert `LogShippingDropped` after a gap in the metrics
 
 The alert can fire once, wrongly, when Prometheus could not scrape Alloy for about 10 minutes and the counter was already
-above 0. It is false if the counter does not grow afterwards:
-`increase(loki_write_dropped_entries_total[15m])` is 0 for every pod.
+above 0. Look at the counter itself over a range that starts before the gap, for the pod in the alert:
+`loki_write_dropped_entries_total{component_id="loki.write.loki",pod="<pod>"}`. The alert is false only if the counter had
+the same value before the gap. A higher value, or a pod without a sample before the gap, means that lines were lost:
+follow the response steps in `docs/common/unified-observability-contract.md`. `increase(...)` being 0 now proves nothing;
+it is also 0 after a real loss that has ended.
 
 ## Older audit events
 

@@ -221,6 +221,7 @@ def merge_reports(paths: list[pathlib.Path], expected_shards: int | None = None)
         "ended_at": max(str(r["ended_at"]) for r in ordered),
         "git_commit": commits[0],
         "git_dirty": any(bool(r["git_dirty"]) for r in ordered),
+        "shard_count": shard_count,
         "summary": {"pass": npass, "fail": nfail, "warn": nwarn, "total": len(merged_checks)},
         "checks": merged_checks,
     }
@@ -257,6 +258,9 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = merged["summary"]
     print(f"  merged {len(paths)} shards: passed {summary['pass']}   failed {summary['fail']}   warnings {summary['warn']}   total {summary['total']}")
+    warned_ids = [c["id"] for c in merged["checks"] if c["status"] == "WARN"]
+    if warned_ids:
+        print(f"  warnings: {' '.join(warned_ids)}")
     failed_ids = [c["id"] for c in merged["checks"] if c["status"] == "FAIL"]
     if failed_ids:
         print(f"  regressions: {' '.join(failed_ids)}")

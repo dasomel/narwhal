@@ -115,12 +115,12 @@ jobs:
       # is no sibling narwhal-portal checkout and no NARWHAL_PORTAL_* env here any more.
       - name: Run static regression shard ${{ matrix.shard }}/8
         env:
-          SHARD_INDEX: ${{ matrix.shard }}
+          MATRIX_SHARD: ${{ matrix.shard }}
         run: |
           mkdir -p "${RUNNER_TEMP}/regression-shards"
           ./scripts/test/regression-check-kakao.sh --static \
-            --shard "${SHARD_INDEX}/8" \
-            --json-report "${RUNNER_TEMP}/regression-shards/shard-${SHARD_INDEX}.json"
+            --shard "${MATRIX_SHARD}/8" \
+            --json-report "${RUNNER_TEMP}/regression-shards/shard-${MATRIX_SHARD}.json"
 
       - name: Upload shard report
         if: ${{ !cancelled() }}
@@ -130,7 +130,8 @@ jobs:
           path: ${{ runner.temp }}/regression-shards/shard-${{ matrix.shard }}.json
           overwrite: true
           if-no-files-found: error
-          retention-days: 1
+          # Long enough for a later "Re-run failed jobs" to still find the shards that passed.
+          retention-days: 7
 
   regression-static:
     name: Clean-install regression (static)
@@ -158,7 +159,7 @@ jobs:
           RESEARCH_EVIDENCE_DIR: ${{ runner.temp }}/research-evidence
         run: |
           set -euo pipefail
-          report_path="${RUNNER_TEMP}/narwhal-regression-report.json"
+          report_path="${RESEARCH_EVIDENCE_DIR}/narwhal-regression-report.json"
           python3 -m unittest discover -s scripts/research/tests -v
           python3 scripts/research/run-recorded.py --task regression-static --event-type test \
             --test-report "${report_path}" -- \

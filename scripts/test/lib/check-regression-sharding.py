@@ -88,13 +88,20 @@ def check_workflow(lint_text: str) -> None:
     for result, ok in (("success", True), ("failure", False), ("cancelled", False), ("skipped", False), ("", False)):
         rc = subprocess.run(["bash", "-e", "-c", gate[0]["run"]], env={**os.environ, "SHARDS_RESULT": result}, capture_output=True).returncode
         assert (rc == 0) is ok, f"shard-result step exits {rc} for matrix result {result!r}"
-    runs = "\n".join(str(s.get("run", "")) for s in steps)
-    assert "merge-regression-reports.py" in runs and "run-recorded.py" in runs and "--expected-shards 8" in runs
-    assert "unittest discover -s scripts/research/tests" in runs
-    assert any(str(s.get("uses", "")).startswith("actions/upload-artifact@") and (s.get("with") or {}).get("name") == "research-evidence-regression-static" for s in steps)
+    merge = [s for s in steps if "merge-regression-reports.py" in str(s.get("run", ""))]
+    download = [s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+    assert len(merge) == 1 and len(download) == 1, "aggregate job needs exactly one download step and one merge step"
+    for step in (*merge, *download):
+        assert "if" not in step, f"an 'if' can skip a step that must always count: {step.get('name')}"
+    assert "unittest discover -s scripts/research/tests" in str(merge[0]["run"])
+    evidence = [s.get("with") or {} for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert [w.get("name") for w in evidence] == ["research-evidence-regression-static"]
+    assert evidence[0].get("path") == "${{ runner.temp }}/research-evidence/"
+    uploads = [s.get("with") or {} for s in shard_job.get("steps", []) if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert [w.get("retention-days") for w in uploads] == [7], "shard reports must outlive a later re-run of failed jobs"
     shard_runs = [str(s["run"]) for s in shard_job.get("steps", []) if "regression-check-kakao.sh" in str(s.get("run", ""))]
     assert len(shard_runs) == 1, "shard job needs exactly one runner step"
-    return shard_runs[0]
+    return shard_runs[0], merge[0]
 
 
 def check_shard_step(step_run: str, runner_text: str, shard_lib_text: str, heavy_text: str, merger_text: str) -> None:
@@ -104,12 +111,57 @@ def check_shard_step(step_run: str, runner_text: str, shard_lib_text: str, heavy
         _stage_fixture(tmp, runner_text, shard_lib_text, heavy_text, merger_text)
         failed = []
         for k in range(1, 9):
-            env = {**os.environ, "RUNNER_TEMP": str(tmp), "SHARD_INDEX": str(k), "FIXTURE_FAIL": "1"}
+            env = {**os.environ, "RUNNER_TEMP": str(tmp), "MATRIX_SHARD": str(k), "FIXTURE_FAIL": "1"}
             rc = subprocess.run(["bash", "-e", "-c", step_run], cwd=tmp, env=env, capture_output=True, text=True).returncode
             doc = json.loads((tmp / f"regression-shards/shard-{k}.json").read_text(encoding="utf-8"))
             assert (rc != 0) is (doc["summary"]["fail"] > 0), f"shard step {k} exit {rc} disagrees with its report"
             failed.append(rc != 0)
         assert failed.count(True) == 1, f"exactly one shard owns the failing fixture check, got {failed}"
+
+
+def make_shard_sets(tmp: pathlib.Path, runner_text: str, shard_lib_text: str, heavy_text: str, merger_text: str) -> dict[str, list[pathlib.Path]]:
+    """Real shard reports of the fixture: what the download step leaves for the merge step."""
+    runner, _, _ = _stage_fixture(tmp, runner_text, shard_lib_text, heavy_text, merger_text)
+    sets = {}
+    for name, n, fail in (("complete", 8, "0"), ("failing", 8, "1"), ("four", 4, "0")):
+        sets[name] = [tmp / name / f"shard-{k}.json" for k in range(1, n + 1)]
+        (tmp / name).mkdir()
+        for k, report in enumerate(sets[name], start=1):
+            subprocess.run(["bash", str(runner), "--static", "--shard", f"{k}/{n}", "--json-report", str(report)],
+                           cwd=tmp, env={**os.environ, "FIXTURE_FAIL": fail}, capture_output=True, text=True)
+            assert report.is_file(), f"no report from fixture shard {k}/{n}"
+    sets["one-missing"] = sets["complete"][:-1]
+    return sets
+
+
+def check_merge_step(step: dict, sets: dict[str, list[pathlib.Path]], runner_text: str, shard_lib_text: str, heavy_text: str, merger_text: str) -> None:
+    """The workflow's own merge step, run on fixture reports, passes only for a complete set without a FAIL."""
+    with tempfile.TemporaryDirectory(prefix="narwhal-r515-merge-") as tmp_s:
+        tmp = pathlib.Path(tmp_s)
+        _stage_fixture(tmp, runner_text, shard_lib_text, heavy_text, merger_text)
+        for rel in (*(f"scripts/research/{p.name}" for p in RECORDER.parent.glob("*.py")), "research/schemas/evidence-1.0.schema.json"):
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, tmp / rel)
+        # The recorder needs an origin remote and a revision.
+        for args in (["init", "-q"], ["remote", "add", "origin", "https://github.com/dasomel/narwhal.git"],
+                     ["-c", "user.name=r515", "-c", "user.email=r515@example.invalid", "-c", "commit.gpgsign=false",
+                      "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "fixture"]):
+            subprocess.run(["git", "-C", str(tmp), *args], check=True, capture_output=True)
+        # The step also runs the recorder's unit tests; one stub test stands in, the real ones run in CI and make test.
+        (tmp / "scripts/research/tests").mkdir()
+        (tmp / "scripts/research/tests/test_stub.py").write_text(
+            "import unittest\n\n\nclass Stub(unittest.TestCase):\n    def test_stub(self):\n        pass\n", encoding="utf-8")
+        for name, ok in (("complete", True), ("one-missing", False), ("failing", False), ("four", False)):
+            runner_temp = tmp / f"rt-{name}"
+            (runner_temp / "regression-shards").mkdir(parents=True)
+            for report in sets[name]:
+                shutil.copy(report, runner_temp / "regression-shards" / report.name)
+            env = {**os.environ, "RUNNER_TEMP": str(runner_temp)}
+            env.update({k: str(v).replace("${{ runner.temp }}", str(runner_temp)) for k, v in (step.get("env") or {}).items()})
+            cp = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True)
+            assert (cp.returncode == 0) is ok, f"merge step exits {cp.returncode} for the {name} set: {cp.stderr[-300:]}"
+            if ok:
+                assert (runner_temp / "research-evidence/narwhal-regression-report.json").is_file(), "merged report is not in the evidence artifact"
 
 
 def check_fixture_behavior(runner_text: str, shard_lib_text: str, heavy_text: str, merger_text: str) -> None:
@@ -151,6 +203,7 @@ def check_fixture_behavior(runner_text: str, shard_lib_text: str, heavy_text: st
             cwd=ROOT, env={**os.environ, "RESEARCH_EVIDENCE_DIR": str(tmp / "ev")}, capture_output=True, text=True,
         )
         assert cp_rec.returncode == 0, f"good merge via run-recorded failed: {cp_rec.stderr}"
+        assert "warnings: INLINE_WARN\n" in cp_rec.stdout, "merge log must name the warnings"
         merged = json.loads(merged_json.read_text(encoding="utf-8"))
         assert merged["summary"] == unsharded["summary"]
         assert [(c["id"], c["status"], c["description"]) for c in merged["checks"]] == [(c["id"], c["status"], c["description"]) for c in unsharded["checks"]]
@@ -211,6 +264,24 @@ def check_fixture_behavior(runner_text: str, shard_lib_text: str, heavy_text: st
         diff_mode[2]["mode"] = "--all"
         _assert_fail_closed(_run_merge(merger, write_case("diff-mode", diff_mode), bad_out), bad_out, "mode")
 
+        bad_summary = copy.deepcopy(shard_docs)
+        bad_summary[0]["summary"]["pass"] += 1
+        _assert_fail_closed(_run_merge(merger, write_case("bad-summary", bad_summary), bad_out), bad_out, "disagrees with checks")
+
+        gap = copy.deepcopy(shard_docs)
+        for doc in gap:
+            doc["sharded_calls"][pos_f01]["seq"] = 99
+        _assert_fail_closed(_run_merge(merger, write_case("gap", gap), bad_out), bad_out, "expected seq=")
+
+        # A FAIL that is only in `checks` has no call and no inline block behind it; merging would drop it.
+        orphan = copy.deepcopy(shard_docs)
+        orphan[0]["checks"].append({"id": "F99", "status": "FAIL", "timestamp": "2026-12-25T00:00:00Z", "description": "orphan"})
+        orphan[0]["summary"]["fail"] += 1
+        orphan[0]["summary"]["total"] += 1
+        _assert_fail_closed(_run_merge(merger, write_case("orphan", orphan), bad_out), bad_out, "does not equal ran")
+
+        _assert_fail_closed(_run_merge(merger, shard_files, bad_out, expected=8), bad_out, "expected 8 shards")
+
         fail_shards, saw_nonzero = [], False
         for k in (1, 2, 3):
             fp = tmp / f"fail-s{k}.json"
@@ -267,8 +338,16 @@ def check_real_n8_ownership(seq_calls: list[tuple[int, str]], shard_lib_text: st
 def main() -> int:
     r_txt, s_txt = RUNNER.read_text(encoding="utf-8"), SHARD_LIB.read_text(encoding="utf-8")
     h_txt, m_txt, l_txt = HEAVY_TSV.read_text(encoding="utf-8"), MERGER.read_text(encoding="utf-8"), LINT_WF.read_text(encoding="utf-8")
+    sets_dir = tempfile.TemporaryDirectory(prefix="narwhal-r515-sets-")
+
+    def check_lint(lint_text: str) -> None:
+        shard_run, merge_step = check_workflow(lint_text)
+        check_shard_step(shard_run, r_txt, s_txt, h_txt, m_txt)
+        check_merge_step(merge_step, sets, r_txt, s_txt, h_txt, m_txt)
+
     try:
-        check_shard_step(check_workflow(l_txt), r_txt, s_txt, h_txt, m_txt)
+        sets = make_shard_sets(pathlib.Path(sets_dir.name), r_txt, s_txt, h_txt, m_txt)
+        check_lint(l_txt)
         check_fixture_behavior(r_txt, s_txt, h_txt, m_txt)
         seq_calls = extract_static_sequence(r_txt)
         total_calls = check_real_n8_ownership(seq_calls, s_txt, h_txt)
@@ -292,6 +371,14 @@ def main() -> int:
             ("skipped call not logged", "r", '[ -z "${SHARD_LOG}" ] || printf', '[ -z "${SHARD_LOG}" ] || [ "${ran}" = 0 ] || printf'),
             ("skipped call still runs", "r", '[ "${ran}" = 1 ]\n}', 'true\n}'),
             ("shard exit code swallowed", "r", 'exit "${EXIT_CODE}"', 'exit 0'),
+            ("summary mismatch ignored", "m", "if not _is_int(got) or got != want:", "if False:"),
+            ("sequence gap ignored", "m", "if not _is_int(seq) or seq != idx:", "if False:"),
+            ("orphan result ignored", "m", "if Counter(map(_entry_tuple, ran_entries + [e for _, e in inlines])) != Counter(map(_entry_tuple, checks)):", "if False:"),
+            ("shard count not enforced", "m", "if expected_shards is not None and shard_count != expected_shards:", "if False:"),
+            ("warning ids not printed", "m", "if warned_ids:", "if False:"),
+            ("merge failure swallowed", "l", '--output "${report_path}"\n', '--output "${report_path}" || true\n'),
+            ("merge step skipped", "l", "- name: Merge static regression checks\n", "- name: Merge static regression checks\n        if: false\n"),
+            ("download step skipped", "l", "- name: Download shard reports\n", "- name: Download shard reports\n        if: false\n"),
             ("shard result gate passes", "l", 'exit 1\n          fi', 'exit 0\n          fi'),
             ("download continue-on-error", "l", "- name: Download shard reports\n", "- name: Download shard reports\n        continue-on-error: true\n"),
             ("aggregate job renamed", "l", "name: Clean-install regression (static)\n    needs:", "name: Regression merged\n    needs:"),
@@ -306,7 +393,7 @@ def main() -> int:
             mutant = {**sources, target: sources[target].replace(old, new)}
             try:
                 if target == "l":
-                    check_workflow(mutant["l"])
+                    check_lint(mutant["l"])
                 else:
                     check_fixture_behavior(mutant["r"], mutant["s"], h_txt, mutant["m"])
                     check_real_n8_ownership(seq_calls, mutant["s"], h_txt)

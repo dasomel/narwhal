@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """R426 (lane-c): Control-plane static Pod securityContext patches (opt-in etcd) + CIS 4.2.6 protectKernelDefaults."""
+import inspect
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 import tempfile
 
 from hang_timeout import HANG_TIMEOUT
+from mutation_runner import Failed, run_cases, write_exe
 
 ROOT = Path(__file__).resolve().parents[3]
 PREREQ = 'scripts/common/01-prerequisites.sh'
@@ -201,7 +203,7 @@ def check_static(files):
 
 def _install_common_stubs(bindir):
     stat_stub = bindir / 'stat'
-    stat_stub.write_text(r'''#!/usr/bin/env python3
+    write_exe(stat_stub, r'''#!/usr/bin/env python3
 import os, sys
 if len(sys.argv) == 4 and sys.argv[1] == '-c' and sys.argv[2] == '%d':
     path = sys.argv[3]
@@ -220,7 +222,7 @@ if len(sys.argv) == 4 and sys.argv[1] == '-c' and sys.argv[2] == '%u %a':
 sys.exit(2)
 ''')
     install_stub = bindir / 'install'
-    install_stub.write_text(r'''#!/usr/bin/env python3
+    write_exe(install_stub, r'''#!/usr/bin/env python3
 import os, shutil, sys
 from pathlib import Path
 args, mode, is_dir, paths, i = sys.argv[1:], None, False, [], 0
@@ -240,9 +242,7 @@ else:
     if mode is not None: os.chmod(dst, mode)
 ''')
     chown_stub = bindir / 'chown'
-    chown_stub.write_text('#!/usr/bin/env bash\nexit 0\n')
-    for p in (stat_stub, install_stub, chown_stub):
-        p.chmod(0o755)
+    write_exe(chown_stub, '#!/usr/bin/env bash\nexit 0\n')
 
 
 def check_ops_cp(files, scenario='all'):
@@ -253,7 +253,7 @@ def check_ops_cp(files, scenario='all'):
         _install_common_stubs(bindir)
 
         ssh_stub = bindir / 'ssh'
-        ssh_stub.write_text(r'''#!/usr/bin/env python3
+        write_exe(ssh_stub, r'''#!/usr/bin/env python3
 import os, subprocess, sys
 from pathlib import Path
 a = sys.argv
@@ -287,7 +287,7 @@ if res.returncode == 0 and args and args[0] == 'apply' and os.environ.get('CORRU
 sys.exit(res.returncode)
 ''')
         crictl_stub = bindir / 'crictl'
-        crictl_stub.write_text(r'''#!/usr/bin/env python3
+        write_exe(crictl_stub, r'''#!/usr/bin/env python3
 import datetime, hashlib, json, os, subprocess, sys
 from pathlib import Path
 
@@ -451,7 +451,7 @@ if a[0] == 'logs':
 sys.exit('unexpected crictl: ' + ' '.join(a))
 ''')
         ctr_stub = bindir / 'ctr'
-        ctr_stub.write_text(r'''#!/usr/bin/env python3
+        write_exe(ctr_stub, r'''#!/usr/bin/env python3
 import datetime, hashlib, json, os, subprocess, sys
 from pathlib import Path
 host=os.environ['CUR_HOST']; root=Path(os.environ['NODE_ROOT'])/host; events=Path(os.environ['NODE_ROOT'])/'events.log'; a=sys.argv[1:]
@@ -511,7 +511,7 @@ elif a[2:4] == ['containers','info']:
 else: sys.exit('unexpected ctr: '+' '.join(a))
 ''')
         curl_stub = bindir / 'curl'
-        curl_stub.write_text(r'''#!/usr/bin/env python3
+        write_exe(curl_stub, r'''#!/usr/bin/env python3
 import json, os, subprocess, sys
 from pathlib import Path
 
@@ -539,7 +539,7 @@ print('ok')
 sys.exit(0)
 ''')
         kubectl_stub = bindir / 'kubectl'
-        kubectl_stub.write_text(r'''#!/usr/bin/env python3
+        write_exe(kubectl_stub, r'''#!/usr/bin/env python3
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
 if os.environ.get('API_DOWN') == '1':
@@ -568,9 +568,6 @@ if 'pod' in a:
     sys.exit(0)
 sys.exit('unexpected kubectl: ' + ' '.join(a))
 ''')
-        for p in (ssh_stub, crictl_stub, ctr_stub, curl_stub, kubectl_stub):
-            p.chmod(0o755)
-
         ops_dir = root / 'ops'
         (ops_dir / 'lib/kubeadm-patches').mkdir(parents=True)
         ops_copy = ops_dir / 'apply-control-plane-security-context.sh'
@@ -1103,10 +1100,10 @@ def check_ops_kd(files, scenario='all'):
         _install_common_stubs(bindir)
 
         # Stub openssl, sysctl, systemctl, flock, timeout, ssh, kubectl
-        (bindir / 'openssl').write_text('#!/usr/bin/env bash\necho "subject=CN=system:node:$CUR_HOST,O=system:nodes"\n')
-        (bindir / 'flock').write_text('#!/usr/bin/env bash\nexit 0\n')
-        (bindir / 'timeout').write_text('#!/usr/bin/env bash\nshift\nexec "$@"\n')
-        (bindir / 'sysctl').write_text(r'''#!/usr/bin/env python3
+        write_exe(bindir / 'openssl', '#!/usr/bin/env bash\necho "subject=CN=system:node:$CUR_HOST,O=system:nodes"\n')
+        write_exe(bindir / 'flock', '#!/usr/bin/env bash\nexit 0\n')
+        write_exe(bindir / 'timeout', '#!/usr/bin/env bash\nshift\nexec "$@"\n')
+        write_exe(bindir / 'sysctl', r'''#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
 nroot = Path(os.environ['NODE_ROOT']) / os.environ['CUR_HOST']
@@ -1128,7 +1125,7 @@ elif '--system' in sys.argv:
         p = proc / 'kernel/panic'
         p.write_text('0\n')
 ''')
-        (bindir / 'systemctl').write_text(r'''#!/usr/bin/env python3
+        write_exe(bindir / 'systemctl', r'''#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
 host = os.environ['CUR_HOST']
@@ -1139,7 +1136,7 @@ if 'restart' in sys.argv:
             sys.exit(1)
 sys.exit(0)
 ''')
-        (bindir / 'ssh').write_text(r'''#!/usr/bin/env python3
+        write_exe(bindir / 'ssh', r'''#!/usr/bin/env python3
 import os, subprocess, sys
 from pathlib import Path
 a = sys.argv
@@ -1160,7 +1157,7 @@ sys.stdout.write(res.stdout)
 sys.stderr.write(res.stderr)
 sys.exit(res.returncode)
 ''')
-        (bindir / 'kubectl').write_text(r'''#!/usr/bin/env python3
+        write_exe(bindir / 'kubectl', r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 root = Path(os.environ['NODE_ROOT'])
@@ -1184,9 +1181,6 @@ if 'kubelet-config' in a:
     sys.exit(0)
 sys.exit('unexpected kubectl: ' + ' '.join(a))
 ''')
-        for p in bindir.iterdir():
-            p.chmod(0o755)
-
         ops_dir = root / 'ops'
         (ops_dir / 'lib').mkdir(parents=True)
         ops_copy = ops_dir / 'apply-kubelet-kernel-defaults.sh'
@@ -1299,10 +1293,16 @@ spec:
 
 def main():
     files = {name: (ROOT / name).read_text() for name in FILES}
-    check_static(files)
-    check_health_fail_closed(files)
-    check_ops_cp(files, 'all')
-    check_ops_kd(files, 'all')
+    # One baseline case per ops-cp scenario block (each starts from reset nodes): 'all' in one case was the long pole.
+    source = inspect.getsource(check_ops_cp)
+    scenarios = re.findall(r"if scenario in \('all', '(\w+)'\):", source)
+    assert scenarios and len(scenarios) == source.count('if scenario in '), f'ops-cp scenario list incomplete: {scenarios}'
+    cases = [
+        ('baseline static', lambda: check_static(files)),
+        ('baseline health', lambda: check_health_fail_closed(files)),
+        *[(f'baseline ops-cp {s}', lambda s=s: check_ops_cp(files, s)) for s in scenarios],
+        ('baseline ops-kd', lambda: check_ops_kd(files, 'all')),
+    ]
 
     if '--mutation-verify' in sys.argv:
         mutations = [
@@ -1422,25 +1422,36 @@ def main():
             ('dry-run mutates in ops-kd', OPS_KD, '[[ "$apply" == true ]] || { echo "dry-run complete (no remote or cluster writes)"; exit 0; }', ':', lambda fs: check_ops_kd(fs, 'dry')),
             ('skip resourceVersion test in ops-kd CM patch', OPS_KD, '{op:"test",path:"/metadata/resourceVersion",value:.metadata.resourceVersion},', '', lambda fs: check_ops_kd(fs, 'apply')),
         ]
-        for name, fname, old, new, runner in mutations:
-            assert old in files[fname], f'mutation anchor missing for {name}'
+        def mutant(name, fname, old, new, runner):
+            if old not in files[fname]:
+                raise Failed(f'mutation anchor missing for {name}')
             mutated = {**files, fname: files[fname].replace(old, new, 1)}
             try:
                 runner(mutated)
-            except (AssertionError, KeyError, IndexError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                continue
-            raise AssertionError(f'mutation survived: {name}')
-        mutated = dict(files)
-        mutated_rules = json.loads(mutated[RULES])
-        mutated_rules['configAudit'] = [r for r in mutated_rules['configAudit']
-                                        if r.get('id') != 'configAudit:kube-system:Pod:kube-apiserver-narwhal-master-1:net-bind-filecap']
-        mutated[RULES] = json.dumps(mutated_rules)
-        try:
-            check_static(mutated)
-        except (AssertionError, KeyError, IndexError, ValueError):
-            pass
-        else:
-            raise AssertionError('mutation survived: remove apiserver file-capability KSV022 rule')
+            except subprocess.TimeoutExpired:
+                return name
+            except (AssertionError, KeyError, IndexError, ValueError, subprocess.CalledProcessError):
+                return None
+            raise Failed(f'mutation survived: {name}')
+
+        def no_filecap_rule():
+            mutated = dict(files)
+            mutated_rules = json.loads(mutated[RULES])
+            mutated_rules['configAudit'] = [r for r in mutated_rules['configAudit']
+                                            if r.get('id') != 'configAudit:kube-system:Pod:kube-apiserver-narwhal-master-1:net-bind-filecap']
+            mutated[RULES] = json.dumps(mutated_rules)
+            try:
+                check_static(mutated)
+            except (AssertionError, KeyError, IndexError, ValueError):
+                return None
+            raise Failed('mutation survived: remove apiserver file-capability KSV022 rule')
+
+        cases += [(m[0], lambda m=m: mutant(*m)) for m in mutations]
+        cases.append(('remove apiserver file-capability KSV022 rule', no_filecap_rule))
+
+    for name in filter(None, run_cases(cases)):
+        print(f'R426 note: rejected only by TimeoutExpired: {name}')
+    if '--mutation-verify' in sys.argv:
         print(f'R426 PASS: {len(mutations) + 1} mutations rejected')
 
     print('R426 PASS: control-plane static Pod kubeadm patches (D-CP-ETCD-OPTIN, --component, node-side crictl/ctr+healthz/etcdctl, pre-restore logs), etcd:etcd preserved, CIS 4.2.6 protectKernelDefaults + sysctl ordering')

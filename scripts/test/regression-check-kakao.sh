@@ -4031,7 +4031,7 @@ PYEOF'
     python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 
   # R515: static regression sharding loses no check and fails closed on partial or drifted shard sets.
-  check R515 "sharding loses no check: merge fails closed on missing/duplicated shards, calls run twice or nowhere, differing sequence->id map or commit/mode, and shard FAILs; good set matches summary every static check statement has exactly one of 8 owners, and the lint.yml shard step and shard-result gate, executed, fail on a FAIL, cancelled, failed or skipped shard; 18 mutations rejected" \
+  check R515 "sharding loses no check: merge fails closed on missing/duplicated shards, calls run twice or nowhere, differing sequence->id map or commit/mode, and shard FAILs; a complete set gives the right summary, every static check statement has exactly one of 8 owners, and the lint.yml shard step and shard-result gate, executed, fail on a FAIL, cancelled, failed or skipped shard; 18 mutations rejected" \
     python3 scripts/test/lib/check-regression-sharding.py --mutation-verify
 }
 

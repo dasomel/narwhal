@@ -4,6 +4,10 @@
 # monitoring labeled grafana_datasource="1"). Includes tracesToLogsV2 (Tempo -> Loki
 # filtered by k8s.namespace.name->namespace and k8s.pod.name->pod populated by
 # alloy-logs k8sattributes) and Loki derivedFields (trace_id/traceID -> Tempo).
+# D-1152-TENANTS (#1152): the Loki data source is fixed to the platform tenant. Grafana 13.4.0 deletes a
+# caller's X-Scope-OrgID and sets this value on the data source proxy, /api/ds/query and resource calls, so
+# a Viewer or Editor cannot ask for the `audit` tenant (tried by scripts/test/audit-tenant-local.py). The value is
+# a tenant name, not a secret. Never add a data source for `audit` here (R516).
 # Cost: one ConfigMap watched by grafana-sc-datasources. Escape hatch: remove
 # tracesToLogsV2/derivedFields under jsonData or delete ConfigMap grafana-datasources-extra.
 apiVersion: v1
@@ -24,11 +28,14 @@ data:
         url: http://loki:3100
         isDefault: false
         jsonData:
+          httpHeaderName1: X-Scope-OrgID
           derivedFields:
             - datasourceUid: tempo
               matcherRegex: '(?:trace_id|traceID|traceId)[=":\s]+([0-9a-f]{32})'
               name: TraceID
               url: "$${__value.raw}"
+        secureJsonData:
+          httpHeaderValue1: fake
       - name: Tempo
         type: tempo
         uid: tempo

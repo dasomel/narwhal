@@ -130,12 +130,12 @@ ADMIN_GROUPS = '(list "system:masters" "kubeadm:cluster-admins" "oidc:cluster-ad
 
 
 # Stages of the audit loki.process, in order. Anything else can rewrite or lose a line.
-STAGES = ["stage.json", "stage.drop", "stage.drop", "stage.drop", "stage.drop", "stage.template", "stage.output", "stage.static_labels"]
+STAGES = ["stage.json", "stage.drop", "stage.drop", "stage.drop", "stage.drop", "stage.template", "stage.output", "stage.static_labels", "stage.tenant"]
 # SHA-256 of the whole audit loki.process body in each copy (each line stripped, empty lines removed). The semantic
 # checks below read text, not Alloy syntax: `stage . limit` or a block comment around the drops gets past them, and
 # they cannot see every template edit (a changed verb, a removed username). Comments are hashed too: removing them
 # would need an Alloy and template lexer. Cost: a comment edit also needs a new digest.
-PROCESS_SHA256 = "09ead87bf0e49b6aaa283bb6459087553163bb2296613f815dc6380c156c39b4"
+PROCESS_SHA256 = "9d7b17f28579aa50191e3ac9766383da8315c1bfb466794ab845cfbd1f9428b3"
 LOCAL_CASES = (
     "run scripts/test/audit-cut-local.py <alloy> <loki> with the pinned release binaries and get PASS (lines up to the "
     "threshold byte-identical; long URI, X-Forwarded-For, Audit-ID, multi-byte and invalid-byte cuts, 20000 groups with "

@@ -344,7 +344,8 @@ spec:
             loki:
               hostport: "http://loki.monitoring.svc.cluster.local:3100"
               user: ""
-              tenant: ""
+              # D-1152-TENANTS (#1152): the platform tenant (see loki.yaml); without it Loki answers 401.
+              tenant: "fake"
               minimumpriority: "informational"
               # REQUIRED by the portal: the default `text` format stores only the output string, and
               # portal/src/lib/falco.ts JSON.parse()s every Loki line (a text line is silently dropped).

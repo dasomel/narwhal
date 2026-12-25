@@ -4027,7 +4027,7 @@ PYEOF'
     python3 scripts/test/lib/check-half-join.py --mutation-verify
 
   # R514 (#1175): the etcd recovery commands used node and pod names that no cluster has.
-  check R514 "etcd recovery in disaster-recovery.md section 4 and etcd-recovery-cnpg.md (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), stop the control plane also when kubelet never removes a static pod and the boot-heal timer would bring it back, refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target, an overwritten backup, a stale or old incident directory, a STOPPED with manifests in place and an API server start before the CNPG primary was compared, and do nothing when pasted without the setup block; 92 mutations caught" \
+  check R514 "etcd recovery in disaster-recovery.md section 4 and etcd-recovery-cnpg.md (#1175) uses the control plane names, IPs, VIP, pod names, paths and etcd image of this repo, and its bash blocks, run on a fake control plane with a PATH of stubs (not a cluster), stop the control plane also when kubelet never removes a static pod and the boot-heal timer would bring it back, refuse a running etcd or API server, a missing or failing ctr, a failed restore followed by start, a wrong or empty target, an overwritten backup, a stale or old incident directory, a STOPPED with manifests in place and an API server start before the CNPG primary was compared, restore encryption-config.yaml byte for byte before the manifests on rollback, and do nothing when pasted without the setup block; 95 mutations caught" \
     python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify
 
   # R515: static regression sharding loses no check and fails closed on partial or drifted shard sets.
@@ -4037,6 +4037,10 @@ PYEOF'
   # R516 (D-1152-TENANTS, #1152): every Grafana user could read the Kubernetes audit log in Loki.
   check R516 "The Kubernetes audit log is not readable in Grafana (#1152): GitOps and bootstrap Loki run with tenants, without multi-tenant queries and with deletion_mode filter-only, Alloy sends only the audit pipeline to tenant audit, every Grafana Loki data source is fixed to the platform tenant, Grafana gives roles to the four platform groups only (strict), loki-ingress-policy admits only the known clients, the portal asks each tenant by name and is pinned to 1.2.2 or later, and hide-old-audit-log.sh run against a stub Loki adds one delete request in the platform tenant and refuses without tenants, with a deleting mode, before Alloy writes to tenant audit or when a query fails; 46 mutations caught" \
     python3 scripts/test/lib/check-audit-tenant.py --mutation-verify
+
+  # R517 (#1178): nothing took a regular snapshot of the control-plane etcd.
+  check R517 "scheduled encrypted etcd snapshot (#1178): 6-hourly control-plane CronJob that mounts only the etcd CA and healthcheck client pair, plaintext in a bounded memory volume, etcdutl status before encryption; the manifest's encrypt script refuses a cut, bit-flipped or empty snapshot (appended SHA-256, which status does not check) and every bad recipient; its upload script expires only its own objects older than 7 days and outside the newest 28, only after a confirmed upload, and logs the ciphertext SHA-256 before retention; weak, EC and expiring recipients are refused; S3 identity without Read, bucket, ingress rule, activation (S3 Secret query/presence, Phase 2 pending and last success too) and encryption-key warnings, stale and absent alert promtool cases; 54 mutations rejected" \
+    python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify
 }
 
 #=========================================

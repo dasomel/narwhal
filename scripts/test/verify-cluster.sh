@@ -1345,6 +1345,17 @@ if should_run "platform"; then
       absent)    skip "OpenBao snapshot backup: CronJob storage/openbao-snapshot not present" ;;
       *)         warn "OpenBao snapshot backup check inconclusive (${ob_rc}): ${OPENBAO_BACKUP_MSG}" ;;
     esac
+    # Control-plane etcd snapshot (#1178): same recipient, same states.
+    ob_rc=0
+    openbao_backup_check_activation etcd-snapshot || ob_rc=$?
+    case "${OPENBAO_BACKUP_STATE}" in
+      ok)        pass "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}" ;;
+      degraded)  warn "etcd snapshot backup DEGRADED: ${OPENBAO_BACKUP_MSG} (see docs/runbooks/etcd-snapshot-backup.md)" ;;
+      suspended) warn "etcd snapshot backup: CronJob is suspended" ;;
+      pending)   warn "etcd snapshot backup: ${OPENBAO_BACKUP_MSG}" ;;
+      absent)    skip "etcd snapshot backup: CronJob storage/etcd-snapshot not present" ;;
+      *)         warn "etcd snapshot backup check inconclusive (${ob_rc}): ${OPENBAO_BACKUP_MSG}" ;;
+    esac
   else
     warn "OpenBao snapshot backup helper not found (${_OPENBAO_BK_LIB})"
   fi

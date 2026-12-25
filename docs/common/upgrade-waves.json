@@ -146,6 +146,7 @@
     "kyverno": "Policy engine is deployed but has no upgrade-specific model in the pilot.",
     "openbao-unseal": "Unseal configuration job owned with OpenBao.",
     "openbao-backup": "Raft snapshot CronJob and staging volume owned with OpenBao.",
+    "etcd-backup": "Control-plane etcd snapshot CronJob; follows the Kubernetes etcd, not a separately upgraded component.",
     "tuning-job-network-policy": "Network policy configuration, not a separately upgraded component.",
     "prometheus-rightsizing-rules": "Prometheus rules owned with the observability stack.",
     "cis-benchmark": "Daily node benchmark evidence; GitOps per-node CronJobs owned with security tooling.",

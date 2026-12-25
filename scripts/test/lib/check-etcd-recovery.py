@@ -32,8 +32,9 @@ RULES = ("`vagrant halt`한다", "옛 데이터를 가진 다른 노드가 모�
          "**etcd 로그의 단어로 데이터 손상을 판단하지 않는다.**", "**되돌릴 수 없는 지점.**", "하나라도 없으면 다음으로\n가지 않는다",
          "API 서버가 하나라도 돌면 restore하지 않는다", "Vagrant VM과 Kakao에서는 실행한 적이 없다",
          "manifest가 **옮겨진 상태에서**")
-TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "install", "cat", "tar", "mkdir", "basename", "date",
-         "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch")
+TOOLS = ("bash", "sed", "awk", "grep", "cp", "rm", "cat", "tar", "mkdir", "basename", "date",
+         "gzip", "tr", "ls", "cmp", "head", "tail", "find", "sort", "touch", "wc", "od", "sha256sum", "cut")
+ENC = b"apiVersion: apiserver.config.k8s.io/v1\nkind: EncryptionConfiguration\nkey: original-key\n"
 # Not a real registry reference, and no source line may start with the image key: the airgap image list generator
 # collects such lines from scripts/ (R475).
 IMAGE = "fixture.invalid/etcd:0"
@@ -120,7 +121,10 @@ esac''',
 }
 TOOL_STUBS = {
     "etcdctl": '''case "$*" in
-  *"snapshot save"*) echo snap > "${!#}" ;;
+  # like etcd: the database followed by its SHA-256; "bad-hash": a damaged file
+  *"snapshot save"*) echo snap > "${!#}"
+    h=$(sha256sum < "${!#}" | cut -d" " -f1); [ ! -e "$T/bad-hash" ] || h=$(echo other | sha256sum | cut -d" " -f1)
+    printf "$(echo "$h" | sed 's/../\\\\x&/g')" >> "${!#}" ;;
   *"member list"*) [ ! -e "$T/members-fail" ] || exit 1; cat "$T/members" ;;
   *"get /registry/postgresql.cnpg.io/clusters/database/narwhal-db --print-value-only")
     echo '{"metadata":{"managedFields":[{"f:currentPrimary":{}}]},"spec":{"instances":2},"status":{"currentPrimary":"narwhal-db-1","targetPrimary":"narwhal-db-2"}}' ;;
@@ -266,12 +270,14 @@ class Node:
         self.t, self.code = Path(tmp), code
         self.live = self.t / "var/lib/etcd"
         self.manifests = self.t / "etc/kubernetes/manifests"
+        self.enc = self.t / "etc/kubernetes/enc/encryption-config.yaml"
         self.r = self.t / "root/etcd-recovery"
         self.run = self.r / "run-case"
-        for directory in (self.live / "member/wal", self.live / "member/snap", self.manifests, self.run,
-                          self.r / "bin", self.t / "path", self.t / "home/vagrant"):
+        for directory in (self.live / "member/wal", self.live / "member/snap", self.manifests, self.enc.parent,
+                          self.run, self.r / "bin", self.t / "path", self.t / "home/vagrant"):
             directory.mkdir(parents=True)
         (self.live / "member/snap/db").write_text("live\n")
+        self.enc.write_bytes(ENC)
         for name in MANIFESTS:
             (self.manifests / f"{name}.yaml").write_text(MANIFEST if name == "etcd" else f"{name}\n")
         (self.r / "current").write_text(f"{self.run}\n")
@@ -286,6 +292,8 @@ class Node:
             self.stub(self.t / "path" / name, name, body)
         # mv is logged: a move into "/" fails on a developer machine and would succeed as root on a node
         self.stub(self.t / "path/mv", "mv", f'exec {shutil.which("mv")} "$@"')
+        # root/vagrant accounts need not exist or allow chown here: drop -o <owner> -g <group>
+        self.stub(self.t / "path/install", "install", f'[ "$1" != -o ] || shift 4\nexec {shutil.which("install")} "$@"')
         for name, body in TOOL_STUBS.items():
             self.stub(self.r / "bin" / name, name, body)
 
@@ -390,6 +398,7 @@ def case_setup(n):
     n.sh("사고 시작")
     run = Path((n.r / "current").read_text().strip())
     assert (run / "kubernetes/manifests/etcd.yaml").read_text() == MANIFEST, "no copy of /etc/kubernetes"
+    assert (run / "kubernetes/enc/encryption-config.yaml").read_bytes() == ENC, "no copy of encryption-config.yaml"
     n.sh("사고 시작")
     assert (n.r / "current").read_text().strip() == str(run), "a second start replaced the run"
 
@@ -450,9 +459,6 @@ def case_cnpg(n):
 
 
 def case_export(n):
-    # the vagrant account does not exist here: drop -o and -g
-    (n.t / "path/install").unlink()
-    n.stub(n.t / "path/install", "install", f'[ "$1" != -o ] || shift 4\nexec {shutil.which("install")} "$@"')
     source = n.run / "file.db"
     source.write_text("x\n")
     target = n.t / "home/vagrant/etcd-transfer"
@@ -651,7 +657,12 @@ def case_snapshot(n):
     n.sh("snapshot")
     assert not n.calls("snapshot save"), "snapshot without free space"
     n.put("free", "100000")
-    n.sh("snapshot")
+    n.put("bad-hash", "1")
+    assert "STOP:" in n.sh("snapshot"), "a damaged snapshot is reported as good"
+    (n.t / "bad-hash").unlink()
+    (n.t / "calls").write_text("")
+    time.sleep(1.1)  # the file name carries the second
+    assert "STOP:" not in n.sh("snapshot"), "a good snapshot is refused"
     saved = n.calls("snapshot save")
     assert saved and re.search(r"--command-timeout=60s snapshot save \S+/snapshot-narwhal-master-1-\d{8}T\d{6}Z\.db$",
                                saved[0]), saved
@@ -783,12 +794,28 @@ def case_restore(n):
     time.sleep(1.1)  # the directory names carry the second
     n.sh("복원")
     n.sh("교체")
+    other_key = b"apiVersion: apiserver.config.k8s.io/v1\nkind: EncryptionConfiguration\nkey: snapshot-key\n"
+    (n.t / "home/vagrant/etcd-transfer").write_bytes(other_key)
+    n.sh("키 복원")
+    assert n.enc.read_bytes() == other_key and not (n.t / "home/vagrant/etcd-transfer").exists()
     n.etcd_runs()
     n.sh("되돌리기")
     assert (n.live / "member/snap/db").read_text() == "restored\n", "rollback under a running etcd"
+    assert n.enc.read_bytes() == other_key, "rollback under a running etcd replaced the key"
     (n.t / "tasks").unlink()
+    saved = n.run / "kubernetes/enc/encryption-config.yaml"
+    saved.rename(saved.with_suffix(".away"))
+    n.sh("되돌리기")
+    assert (n.live / "member/snap/db").read_text() == "restored\n" and not n.installed() and (n.run / "old-data").exists(), \
+        "rollback without the saved key file moved something"
+    saved.with_suffix(".away").rename(saved)
     n.sh("되돌리기")
     assert n.untouched(), "rollback does not bring the original data back"
+    assert n.enc.read_bytes() == ENC and n.enc.stat().st_mode & 0o777 == 0o600, \
+        "rollback does not restore encryption-config.yaml byte for byte"
+    enc_idx = max(i for i, c in enumerate(n.calls()) if c.endswith("/etc/kubernetes/enc/encryption-config.yaml"))
+    man_idx = max(i for i, c in enumerate(n.calls()) if c.endswith("/etc/kubernetes/manifests/"))
+    assert enc_idx < man_idx, "encryption-config.yaml must be restored before the manifests go back"
     assert not (n.run / "swapped").exists() and not (n.run / "old-data").exists(), "the rollback keeps its records"
     assert list(n.live.parent.glob("etcd.failed-*")), "rollback did not keep the restored data"
 
@@ -913,7 +940,7 @@ USES = {case_stop_no_api_kubelet: ("중지",), case_stop_timer: ("중지",), cas
         case_snapshot: ("snapshot",),
         case_cold_copy: ("cold copy",), case_replay: ("cold copy", "replay"), case_restore_refused: ("복원",),
         case_restore_failed: ("복원", "교체", "etcd 시작"),
-        case_restore: ("복원", "교체", "etcd 시작", "API 시작", "controller 0", "Node 정리", "controller 시작", "복귀", "되돌리기"),
+        case_restore: ("복원", "교체", "etcd 시작", "키 복원", "API 시작", "controller 0", "Node 정리", "controller 시작", "복귀", "되돌리기"),
         case_remove: ("제거", "데이터 옮기기", "Node 삭제"), case_rejoin_master1: ("추가", "manifest", "learner 시작", "learner 취소", "마무리"),
         case_reset: ("reset",), case_receive: ("받기",)}
 
@@ -971,6 +998,7 @@ MUTATIONS = [
     ('pod.namespace\\"==kube-system") || return 1\n  for id', 'pod.namespace\\"==default") || return 1\n  for id'),
     ('have_space /var/lib/etcd "$R" 2 \\\n  && ', ""),
     ("ectl --command-timeout=60s snapshot save", "ectl snapshot save"),
+    ("""  && [ "$(head -c $((n - 32)) "$S" | sha256sum""", """  && true || [ "$(head -c $((n - 32)) "$S" | sha256sum"""),
     ('etcd_stopped && have_space /var/lib/etcd "$RUN" 4', 'have_space /var/lib/etcd "$RUN" 4'),
     ('cp -a /var/lib/etcd "$COLD"', 'mv /var/lib/etcd "$COLD"'),
     ('etcd_stopped && cp -a "$(cat "$RUN/cold")"', 'cp -a "$(cat "$RUN/cold")"'),
@@ -1017,6 +1045,9 @@ MUTATIONS = [
     ("옛 데이터를 가진 다른 노드가 모두", "다른 노드가 모두"),
     (' "$RUN/old-data" \\\n  && install', ' \\\n  && install'),
     ('rm -f "$RUN/swapped" "$RUN/old-data"', 'rm "$RUN/swapped" "$RUN/old-data"'),
+    ('  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \\\n', ""),
+    ('  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \\\n  && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \\\n  && mv "$OLD" /var/lib/etcd \\\n',
+     '  && mv /var/lib/etcd "/var/lib/etcd.failed-$(now)" \\\n  && mv "$OLD" /var/lib/etcd \\\n  && install -o root -g root -m 600 "${RUN:?}/kubernetes/enc/encryption-config.yaml" /etc/kubernetes/enc/encryption-config.yaml \\\n'),
     ('no_manifests && systemctl is-active', 'systemctl is-active'),
     ('{ no_manifests || mv /etc/kubernetes/manifests/*.yaml "$OFF/"; }', 'mv /etc/kubernetes/manifests/*.yaml "$OFF/"'),
     ('[ -n "$(find "$R/current" -mmin -1440)" ] || ', "true || "),

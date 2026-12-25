@@ -306,6 +306,23 @@ if [[ -r "${OPENBAO_BK_LIB}" ]]; then
       DEGRADED_REASONS+=("openbao-snapshot backup: activation check inconclusive (rc=${ob_rc}): ${OPENBAO_BACKUP_MSG}")
       ;;
   esac
+  # The etcd snapshot (#1178) uses the same recipient. Same bounded wait, degraded only, never fatal.
+  ob_i=1
+  while [[ "${ob_i}" -le "${ob_wait_attempts}" ]] && ! kubectl get cronjob etcd-snapshot -n storage >/dev/null 2>&1; do
+    echo "  Waiting for CronJob storage/etcd-snapshot (ArgoCD wave-5 etcd-backup sync)... (${ob_i}/${ob_wait_attempts})"
+    sleep "${ob_wait_interval}"
+    ob_i=$((ob_i + 1))
+  done
+  ob_rc=0
+  openbao_backup_check_activation etcd-snapshot || ob_rc=$?
+  case "${OPENBAO_BACKUP_STATE}" in
+    ok|suspended|pending)
+      echo "  etcd snapshot backup check: ${OPENBAO_BACKUP_MSG}"
+      ;;
+    *)
+      DEGRADED_REASONS+=("etcd-snapshot backup: ${OPENBAO_BACKUP_MSG} (rc=${ob_rc}; runbook: docs/runbooks/etcd-snapshot-backup.md)")
+      ;;
+  esac
 else
   echo "WARN: openbao-snapshot backup activation check skipped: helper not readable at ${OPENBAO_BK_LIB}" >&2
   DEGRADED_REASONS+=("openbao-snapshot backup: activation helper not readable at ${OPENBAO_BK_LIB} (backup state unverified)")

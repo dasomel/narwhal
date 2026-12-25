@@ -23,7 +23,7 @@ RULES = {
     "etcd-monitor-port": ("gitops/charts/narwhal-apps/templates/prometheus-stack.yaml", "port: 2381", "| 모니터링 |", "2381"),
 }
 BACKUP_ANCHOR = "| 정비/백업 |"
-BACKUP_CLAIM = "control-plane etcd의 자동 compaction/defrag/member replace 또는 snapshot 주기 설정이 없다"
+BACKUP_CLAIM = "control-plane etcd의 자동 compaction/defrag/member replace 설정이 없다"
 QUORUM_ANCHOR = "| 토폴로지 |"
 QUORUM_CLAIM = "quorum=2/3"
 BACKUP_PATTERNS = (

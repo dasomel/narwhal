@@ -122,6 +122,13 @@ def static(root):
     assert "openbao_backup_check_activation etcd-snapshot" in phase2, "Phase 2 reports the activation state"
 
 
+JOB = '{namespace="storage",cronjob="etcd-snapshot"}'
+_LAST = f"max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{JOB})"
+_CREATED = f"max by (namespace, cronjob) (kube_cronjob_created{JOB})"
+STALE_EXPR = f"""(((time() - {_LAST} > 28800) and on (namespace, cronjob) ({_LAST} > 0))
+  or ((time() - {_CREATED} > 28800) unless on (namespace, cronjob) ({_LAST} > 0)))"""
+
+
 def alert_rule(root, name="EtcdSnapshotBackupStale"):
     for doc in yaml.safe_load_all((root / ALERTS).read_text()):
         for group in (doc or {}).get("spec", {}).get("groups", []):
@@ -135,10 +142,13 @@ def alerts(root):
     rule, gone = alert_rule(root), alert_rule(root, "EtcdSnapshotBackupAbsent")
     assert rule["for"] == "15m" and rule["labels"]["severity"] == "critical"
     assert gone["for"] == "15m" and gone["labels"]["severity"] == "critical"
+    # CI has no promtool, so the expressions are pinned as well; the promtool cases below show that they are right.
+    assert "".join(rule["expr"].split()) == "".join(STALE_EXPR.split()), "EtcdSnapshotBackupStale: expression changed"
+    assert gone["expr"].strip() == f"absent(kube_cronjob_created{JOB})", "EtcdSnapshotBackupAbsent: expression changed"
     if not shutil.which("promtool"):
         print("SKIP: promtool unavailable; R517 alert cases not run")
         return
-    sel = '{namespace="storage",cronjob="etcd-snapshot"}'
+    sel = JOB
     fire = {r["alert"]: [{"exp_labels": {"severity": "critical", "namespace": "storage", "cronjob": "etcd-snapshot"},
                           "exp_annotations": r["annotations"]}] for r in (rule, gone)}
 

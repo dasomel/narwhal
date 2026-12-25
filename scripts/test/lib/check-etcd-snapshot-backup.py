@@ -45,7 +45,7 @@ def pod_of(root):
 def static(root):
     cj, pod = pod_of(root)
     spec, job = cj["spec"], cj["spec"]["jobTemplate"]["spec"]
-    assert spec["schedule"] == "15 */6 * * *" and spec["concurrencyPolicy"] == "Forbid", "6h schedule, Forbid"
+    assert spec["schedule"] == "15 */6 * * *" and spec["concurrencyPolicy"] == "Replace", "6h schedule, Replace"
     assert job["activeDeadlineSeconds"] <= 3600 and job["backoffLimit"] <= 2, "bounded job"
     assert spec["startingDeadlineSeconds"] == 1200 and not spec.get("suspend"), "20 min start window, not suspended"
     app = (root / APP).read_text()
@@ -471,7 +471,8 @@ MUTATIONS = (
     ("expiry not checked ahead", MANIFEST, "-checkend 86400", "-checkend 0"),
     ("no head check", MANIFEST, '[ "${HEAD}" = "308006092a864886f70d010703" ] || fail', 'true || fail'),
     ("no tail check", MANIFEST, '[ "${TAIL}" = "0000" ] || fail', 'true || fail'),
-    ("suspended", MANIFEST, '  concurrencyPolicy: Forbid\n', '  concurrencyPolicy: Forbid\n  suspend: true\n'),
+    ("suspended", MANIFEST, '  concurrencyPolicy: Replace\n', '  concurrencyPolicy: Replace\n  suspend: true\n'),
+    ("a dead node blocks later runs", MANIFEST, '  concurrencyPolicy: Replace\n', '  concurrencyPolicy: Forbid\n'),
     ("start window 5s", MANIFEST, "startingDeadlineSeconds: 1200", "startingDeadlineSeconds: 5"),
     ("listing by key only", MANIFEST, "$1 == k && $2 == s && $3 == e", "$1 == k"),
     ("Velero label removed", MANIFEST, 'velero.io/exclude-from-backup: "true"', 'velero.io/exclude-from-backup: "false"'),

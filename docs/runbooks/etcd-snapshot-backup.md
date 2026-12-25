@@ -140,6 +140,7 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
 | `encrypt`: `snapshot SHA-256 does not match` / `too short` | 전송이 끊겼거나 손상됨. 아무것도 올리지 않는다 |
 | `encrypt`: 인증서 오류 | [OpenBao runbook 7절](openbao-snapshot-backup.md)의 같은 메시지 |
 | `upload`: AccessDenied, NoSuchBucket | 2절 3항 |
+| Job이 `SuccessCriteriaMet`에 머물고 Pod가 `Terminating` | 실행 중에 control plane이 죽음. 다른 노드의 Pod가 이미 올렸을 수 있으니 `upload` 로그의 `snapshot OK`를 확인. 다음 정기 실행이 이 Job을 밀어낸다(`Replace`). 그 전에 `EtcdSnapshotBackupStale`이 울릴 수 있으며, 노드를 영영 잃었으면 `kubectl delete node <이름>`으로 바로 끝난다 |
 
 실패한 실행은 아무것도 지우지 않습니다. 오래된 객체는 새 업로드를 목록에서 확인한 뒤에만 지웁니다.
 

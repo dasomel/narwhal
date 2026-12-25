@@ -6,6 +6,11 @@
 # D-etcd-job: a CronJob pinned to the control planes (not a systemd timer), so three control planes
 #   still make exactly one snapshot per run and one of them may be down. Cost: needs the API server
 #   and at least one Ready control plane; on an HA cluster it reads the member of its own node.
+# D-etcd-replace: concurrencyPolicy Replace, not Forbid. When a control plane dies under a run, its pod
+#   hangs in Terminating and the Job never completes, although a replacement pod uploaded; Forbid then
+#   skipped every later run until the Node object was deleted, and activeDeadlineSeconds did not end it
+#   (measured on three control planes). Replace starts the next run. It cannot kill a healthy run: one
+#   ends within activeDeadlineSeconds (20 min), the next starts after 6 h.
 # D-etcd-cert: only ca.crt and kubeadm's healthcheck-client pair are mounted (client auth only; not
 #   server.key, not /var/lib/etcd, never /etc/kubernetes/enc). Without etcd RBAC this pair can still
 #   read and write the whole store: it is as powerful as cluster-admin (accepted by the owner).
@@ -34,7 +39,7 @@ metadata:
 spec:
   schedule: "15 */6 * * *"
   timeZone: "Etc/UTC"
-  concurrencyPolicy: Forbid
+  concurrencyPolicy: Replace
   startingDeadlineSeconds: 1200
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3

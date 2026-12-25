@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,22 @@ spec:
 """
 
 
+def saved_snapshot(payload: bytes) -> bytes:
+    """What `etcdctl snapshot save` writes: a database of whole 512-byte sectors plus its SHA-256."""
+    body = payload.ljust(1024, b"\0")
+    return body + hashlib.sha256(body).digest()
+
+
+def damaged_snapshots(good: bytes) -> dict[str, bytes]:
+    odd = good[:1017]  # right hash, impossible size
+    return {
+        "cut": good[:-100],
+        "overwritten": good[:100] + b"X" * 16 + good[116:],
+        "no hash": good[:-32],
+        "odd size": odd + hashlib.sha256(odd).digest(),
+    }
+
+
 def write_exec(path: Path, body: str) -> None:
     path.write_text(body, encoding="utf-8")
     path.chmod(0o755)
@@ -120,6 +137,8 @@ def make_env(root: Path, nodes_spec: list[tuple[str, str, str]], server_url: str
     cluster_file = root / "cluster.json"
     log_file = root / "actions.log"
     log_file.write_text("", encoding="utf-8")
+    (root / "snap.bin").write_bytes(saved_snapshot(b"FAKE-ETCD-SNAPSHOT"))
+    (root / "snap-ctr.bin").write_bytes(saved_snapshot(b"FAKE-ETCD-SNAPSHOT-CTR"))
     state_dir = root / "op-state"
     kubeconfig = root / "kubeconfig"
     kubeconfig.write_text(
@@ -603,7 +622,7 @@ with open(Path(os.environ["STUB_ROOT"]) / "actions.log", "a") as fh:
     fh.write(f"etcdctl {os.environ.get('STUB_NODE','')} {' '.join(sys.argv[1:])}\n")
 if "snapshot" in sys.argv and "save" in sys.argv:
     out = Path(sys.argv[sys.argv.index("save") + 1])
-    out.write_bytes(b"FAKE-ETCD-SNAPSHOT")
+    out.write_bytes((Path(os.environ["STUB_ROOT"]) / "snap.bin").read_bytes())
 ''')
 
     write_exec(bindir / "etcdutl", r'''#!/usr/bin/env python3
@@ -694,7 +713,7 @@ if a[2] in ("tasks", "task") and a[3:4] == ["exec"]:
         if os.environ.get("STUB_CTR_SNAP_CORRUPT") == "1":
             save_target.write_bytes(b"CORRUPT-SNAP")
             sys.exit(0)
-        save_target.write_bytes(b"FAKE-ETCD-SNAPSHOT-CTR")
+        save_target.write_bytes((Path(os.environ["STUB_ROOT"]) / "snap-ctr.bin").read_bytes())
         sys.exit(0)
     if cmd[0] == "/usr/local/bin/etcdutl" and cmd[1:3] == ["snapshot", "status"]:
         if os.environ.get("STUB_CTR_NO_ETCDUTL") == "1":
@@ -1606,7 +1625,7 @@ def _make_hermetic_ctr_only_path(root: Path, bindir: Path) -> str:
     needed = (
         "awk", "base64", "basename", "bash", "cat", "chmod", "cp", "cut", "date",
         "dirname", "env", "expr", "false", "grep", "head", "kill", "mkdir", "mktemp",
-        "mv", "printf", "python3", "rm", "sed", "seq", "sh", "sha256sum", "shasum",
+        "mv", "od", "printf", "python3", "rm", "sed", "seq", "sh", "sha256sum", "shasum",
         "sleep", "sort", "tail", "test", "tr", "true", "uname", "wc", "yq",
     )
     for tool in needed:
@@ -1620,6 +1639,54 @@ def _make_hermetic_ctr_only_path(root: Path, bindir: Path) -> str:
         assert shutil.which(forbidden, path=hermetic) is None, f"{forbidden} leaked into hermetic PATH"
     assert shutil.which("ctr", path=hermetic) == str(bindir / "ctr")
     return hermetic
+
+
+def test_damaged_snapshot_is_refused():
+    # #1191: the etcdutl stub accepts any non-empty file, as the real `snapshot status` accepts damaged ones.
+    good = saved_snapshot(b"FAKE-ETCD-SNAPSHOT")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        env = make_env(root, [("master-1", "control-plane", "v1.35.7")])
+        nargs = ["--node", "master-1=u@master-1"]
+        apply = ["--target", "v1.35.8", "--release-date", GOOD_REL_DATE, "--apply", "--accept-downtime"]
+        node = root / "nodes/master-1"
+        for label, data in damaged_snapshots(good).items():
+            (root / "snap.bin").write_bytes(data)
+            env["log_file"].write_text("")
+            r = run_cli(env, nargs, apply)
+            assert r.returncode != 0 and "is damaged" in r.stderr, f"{label}: accepted after save: {r.stdout}\n{r.stderr}"
+            log = env["log_file"].read_text()
+            for change in ("drain", "apt-get master-1 install", "upgrade apply"):
+                assert change not in log, f"{label}: '{change}' ran after a damaged snapshot"
+            bdir = read_report(env)["backupDir"]
+            assert not (node / bdir.lstrip("/") / "etcd-snapshot.db").exists(), f"{label}: damaged snapshot kept"
+
+        (root / "snap.bin").write_bytes(good)
+        r_ok = run_cli(env, nargs, apply)
+        assert r_ok.returncode == 0, f"good snapshot refused: {r_ok.stdout}\n{r_ok.stderr}"
+        bdir = read_report(env)["backupDir"]
+        snap = node / bdir.lstrip("/") / "etcd-snapshot.db"
+
+        # The file went bad after the checkpoint: rollback refuses the node before any change.
+        def files() -> dict:
+            return {str(f): f.read_bytes() for d in ("etc", "var/lib/kubelet") for f in (node / d).rglob("*") if f.is_file()}
+
+        for label, data in damaged_snapshots(good).items():
+            snap.write_bytes(data)
+            before = files()
+            env["log_file"].write_text("")
+            rb = run_cli(env, nargs, ["--rollback", bdir])
+            assert rb.returncode != 0 and "is damaged" in rb.stderr, f"{label}: trusted on rollback: {rb.stdout}\n{rb.stderr}"
+            assert "nothing was changed" in rb.stderr and f"etcd-snapshot.db.damaged and re-run --rollback" in rb.stderr, rb.stderr
+            assert "etcdutl snapshot restore" not in rb.stdout, f"{label}: restore offered"
+            assert before == files(), f"{label}: files changed"
+            assert "apt-get master-1" not in env["log_file"].read_text(), f"{label}: packages touched"
+
+        # The printed way out works, and offers no restore from the damaged file.
+        snap.rename(snap.with_name("etcd-snapshot.db.damaged"))
+        rb = run_cli(env, nargs, ["--rollback", bdir])
+        assert rb.returncode == 0, f"rollback without the snapshot failed: {rb.stdout}\n{rb.stderr}"
+        assert "etcdutl snapshot restore" not in rb.stdout, rb.stdout
 
 
 def test_ctr_fallback_and_failed_checkpoint_rerun():
@@ -1705,7 +1772,7 @@ def test_ctr_fallback_and_failed_checkpoint_rerun():
         assert ck_ok["result"] == "PASS" and "exec=ctr-tasks-exec" in ck_ok["reason"] and "verify=ctr-etcdutl-status" in ck_ok["reason"]
         snap_host = root / "nodes/master-1" / good_bdir.lstrip("/") / "etcd-snapshot.db"
         meta_host = root / "nodes/master-1" / good_bdir.lstrip("/") / "etcd-snapshot.meta"
-        assert snap_host.read_bytes() == b"FAKE-ETCD-SNAPSHOT-CTR"
+        assert snap_host.read_bytes() == saved_snapshot(b"FAKE-ETCD-SNAPSHOT-CTR")
         assert (snap_host.stat().st_mode & 0o777) == 0o600
         assert "EXEC_METHOD=ctr-tasks-exec" in meta_host.read_text() and "VERIFY_METHOD=ctr-etcdutl-status" in meta_host.read_text()
 
@@ -2317,6 +2384,7 @@ def main() -> int:
         test_m1_rollback_readyz_wait_and_timeout,
         test_l1_to_l8_and_open_questions,
         test_ctr_fallback_and_failed_checkpoint_rerun,
+        test_damaged_snapshot_is_refused,
         test_rollback_dir_safety_all_or_nothing_and_rerun,
         test_package_install_rehardens_node_files_and_mode_gate,
         test_kubeadm_retry_once_after_local_readyz_and_report_fallback,

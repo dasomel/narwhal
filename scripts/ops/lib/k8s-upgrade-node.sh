@@ -351,6 +351,29 @@ is_status_cmd_unavailable() {
   return 1
 }
 
+# D-K8SUP-SNAPHASH: `snapshot status` returns 0 for cut and overwritten files (etcd 3.7.3, #1191). `snapshot save`
+#   appends the SHA-256 of the database (the size is then a multiple of 512, plus 32), which `snapshot restore` verifies;
+#   the same is checked after saving (before the first change) and before a rollback offers the file for a restore.
+#   Cost: the file is read once more each time. Escape hatch (rollback): rename the damaged file and re-run.
+check_etcd_snapshot() {
+  local f="$1" size="" want="" got=""
+  if [[ ! -f "$f" || -L "$f" || ! -r "$f" ]]; then
+    echo "etcd snapshot ${f} is not a readable regular file" >&2
+    return 1
+  fi
+  size=$(stat -c %s "$f") || return 1
+  if ((size % 512 != 32)); then
+    echo "etcd snapshot ${f} is damaged: ${size} bytes is not a multiple of 512 plus the 32-byte SHA-256 (cut short, or no hash)" >&2
+    return 1
+  fi
+  want=$(tail -c 32 "$f" | od -An -v -tx1 | tr -d ' \n') || return 1
+  got=$(head -c $((size - 32)) "$f" | sha256sum | awk '{print $1}') || return 1
+  if [[ "$got" != "$want" ]]; then
+    echo "etcd snapshot ${f} is damaged: its content does not match the SHA-256 at its end" >&2
+    return 1
+  fi
+}
+
 take_etcd_snapshot() {
   local out_file="$1" meta_file="${2:-}" node_name="${3:-}"
   local crictl_bin="" ctr_bin="" cid="" snap_token="" tmp_snap=""
@@ -516,6 +539,11 @@ take_etcd_snapshot() {
     echo "ERROR: etcd snapshot ${out_file} has non-positive size (${snap_bytes})" >&2
     return 1
   fi
+  if ! check_etcd_snapshot "${out_file}"; then
+    rm -f "${out_file}"
+    echo "ERROR: the new etcd snapshot was removed and the upgrade stops before changing anything; check free space and disk errors on this node, then re-run --apply" >&2
+    return 1
+  fi
   [[ -n "$verify_method" ]] || verify_method="size-gt-0"
   if [[ -n "$meta_file" ]]; then
     if ! printf 'EXEC_METHOD=%q\nVERIFY_METHOD=%q\nBYTES=%q\n' "$exec_method" "$verify_method" "$snap_bytes" > "$meta_file" \
@@ -604,6 +632,10 @@ rollback_preflight() {
       errs+=("$sd and $dd are on different filesystems")
     fi
   done
+  f="$bdir/etcd-snapshot.db"
+  if [[ -e "$f" || -L "$f" ]] && ! out=$(check_etcd_snapshot "$f" 2>&1); then
+    errs+=("${out}. Do not restore from it, and keep /var/lib/etcd (this rollback does not touch it). To roll back manifests, patches and packages without this snapshot: mv ${f} ${f}.damaged and re-run --rollback. An etcd restore then needs another good snapshot (an earlier run.*/etcd-snapshot.db under ${BACKUP_BASE}, or a copy kept elsewhere), which loses the writes made after it")
+  fi
   if ((${#errs[@]} > 0)); then
     echo "ERROR: rollback preconditions failed on this node; nothing was changed:" >&2
     for line in "${errs[@]}"; do echo "  - ${line}" >&2; done

@@ -192,9 +192,26 @@ restart_one() {
   remote "$ip" "set -e; manifest='$MANIFEST'; before=\$(sudo crictl ps --name kube-apiserver --state Running -q | head -n1); test -n \"\$before\"; sudo mv \"\$manifest\" \"\$manifest.rotation\"; restored=0; restore_manifest() { if [ \"\$restored\" -eq 0 ]; then sudo mv \"\$manifest.rotation\" \"\$manifest\"; fi; }; trap restore_manifest EXIT; for n in \$(seq 1 60); do if ! sudo crictl ps --name kube-apiserver --state Running 2>/dev/null | grep -q kube-apiserver; then break; fi; sleep 2; done; sudo mv \"\$manifest.rotation\" \"\$manifest\"; restored=1; after=''; for n in \$(seq 1 60); do after=\$(sudo crictl ps --name kube-apiserver --state Running -q | head -n1); if [ -n \"\$after\" ] && [ \"\$after\" != \"\$before\" ] && curl -skf https://127.0.0.1:6443/readyz >/dev/null; then exit 0; fi; sleep 5; done; exit 1"
 }
 
+# D-ROTATE-ENDPOINT: restart_one sees only the API server of its node. Stopping that one also makes kube-vip on the
+# node lose its lease, and after a few restarts kube-vip sits in CrashLoopBackOff: on three control planes the VIP was
+# gone for 27 s when phase 5 began and for 110 s while the script reported success (measured, #1196). So wait until the
+# endpoint of KUBECONFIG answers without a break. Cost: at least 30 s per restart; API_STABLE_* are for tests.
+wait_endpoint() {
+  local ok=0 tries=0 want="${API_STABLE_COUNT:-10}" pause="${API_STABLE_PAUSE:-3}" max="${API_STABLE_TRIES:-200}"
+  (( DRY_RUN )) && return 0
+  while (( tries < max )); do
+    if kubectl --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then ok=$((ok + 1)); else ok=0; fi
+    (( ok >= want )) && return 0
+    tries=$((tries + 1))
+    sleep "$pause"
+  done
+  echo "the API endpoint of ${KUBECONFIG:-the default kubeconfig} did not stay ready; no key was removed by this step. Fix it (kube-vip, API server) and run the script again to resume." >&2
+  return 1
+}
+
 rollout_all() {
   local ip
-  for ip in "${MASTERS[@]}"; do echo "  master ${ip}: update and readiness gate"; sync_config "$ip"; restart_one "$ip"; done
+  for ip in "${MASTERS[@]}"; do echo "  master ${ip}: update and readiness gate"; sync_config "$ip"; restart_one "$ip"; wait_endpoint; done
 }
 
 generate_key_name() {

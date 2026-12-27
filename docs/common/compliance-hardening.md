@@ -256,7 +256,8 @@ new rotation with a new key. Startup output states whether a new rotation starte
 interrupted one resumed and prints the key names before and after (names only, never key
 material).
 
-Rotation adds a second key, rolls each apiserver sequentially, promotes the new key (failing
+Rotation adds a second key, rolls each apiserver sequentially (after each one it waits
+until the cluster endpoint of `KUBECONFIG`, the VIP, has answered for 30 s), promotes the new key (failing
 if the new key is missing), rolls again, rewrites every Secret namespace by namespace (refusing
 a failed or empty Secret list or any unrewritten Secret), and runs
 `etcd-encryption-check.sh --strict --require-key <after-key-name> --min-secrets <count>` before
@@ -268,6 +269,7 @@ keeps `/home/vagrant/encryption-config.yaml` as the `0600` staged copy; peer mas
 synced files via temp files verified non-empty and containing the new key name before `mv`.
 
 **Recovering when the script stops:**
+
 - **Stopped in phases `0`–`5` (rewrite, verifier, SSH sync, or rollout failure):** the old key
   is kept on disk and in API servers, so every Secret remains decryptable. Fix the underlying
   cause (e.g., an immutable/conflicting Secret, unreachable peer SSH, or an apiserver failing

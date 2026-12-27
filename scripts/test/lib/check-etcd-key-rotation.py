@@ -313,6 +313,23 @@ with open(lfile, "a+") as lf:
     fcntl.flock(lf, fcntl.LOCK_EX)
     state = load_state()
 
+    # ENDPOINT_DOWN=N: after each API server restart the cluster endpoint (VIP) fails N times, answers twice, then fails
+    # once more (kube-vip in back-off) before it stays up. "always": it never comes back.
+    down = os.environ.get("ENDPOINT_DOWN", "0")
+    cids = sum(s["cid"] for s in state["apiservers"].values())
+    if state.get("vip_cids") != cids:
+        state["vip_cids"], state["vip_calls"] = cids, 0 if "vip_cids" in state else 99
+    if args == ["--request-timeout=5s", "get", "--raw", "/readyz"] or down != "0":
+        n = state["vip_calls"]
+        state["vip_calls"] = n + 1
+        save_state(state)
+        if down != "0" and n < 99 and (down == "always" or n < int(down) or n == int(down) + 2):
+            print("simulated: no route to the VIP", file=sys.stderr)
+            sys.exit(1)
+        if args[-1] == "/readyz":
+            print("ok")
+            sys.exit(0)
+
     if args == ["get", "nodes", "-l", "node-role.kubernetes.io/control-plane", "-o", "json"]:
         if os.environ.get("FAIL_NODES") == "1":
             print("simulated apiserver node list error", file=sys.stderr)
@@ -556,6 +573,9 @@ def _setup_cluster(
         "STUB_LOG": str(tmp / "stub.log"),
         "MODE_VIOLATION_LOG": str(tmp / "mode_violations.log"),
         "NODE_SSH_USER": "vagrant",
+        "API_STABLE_PAUSE": "0",
+        "API_STABLE_COUNT": "4",
+        "API_STABLE_TRIES": "20",
     })
     (tmp / "state_dir").mkdir(parents=True, exist_ok=True)
     return script_test, script_real, env, cdir
@@ -940,6 +960,19 @@ def case_c1_list_and_etcd(texts: dict[str, str]) -> None:
         assert vr.returncode == 0, f"verifier compat failed:\n{vr.stdout}\n{vr.stderr}"
 
 
+def case_endpoint(texts: dict[str, str]) -> None:
+    """The cluster endpoint goes away after a restart although the API server of the node is ready."""
+    masters = ["127.0.0.1", "10.0.0.2", "10.0.0.3"]
+    for down, ok in (("3", True), ("always", False)):
+        with tempfile.TemporaryDirectory(prefix="r518-vip-") as td:
+            script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=masters)
+            env["ENDPOINT_DOWN"] = down
+            r = _run(["bash", str(script), *masters], env)
+            assert (r.returncode == 0) is ok, f"endpoint down={down}: rc={r.returncode}\n{r.stderr[-600:]}"
+            assert ok or ("did not stay ready" in r.stderr and "STEP 3:" not in r.stdout), "endpoint gone, but the rotation went on"
+            _assert_all_servers_can_read_all_secrets(cdir, f"endpoint down={down}")
+
+
 def case_h1_short_only(texts: dict[str, str]) -> None:
     with tempfile.TemporaryDirectory(prefix="r518-h1-short-") as td:
         tmp = pathlib.Path(td)
@@ -1250,6 +1283,7 @@ BASE_CASES = [
     ("resume-phases", case_resume_phases),
     ("c1-list-and-etcd", case_c1_list_and_etcd),
     ("h1-nodes", case_h1_nodes),
+    ("endpoint", case_endpoint),
     ("h2-flock", case_h2_flock),
     ("m1-m2-temps", case_m1_m2_temps),
     ("m3-and-dry-run", case_m3_and_dry_run),
@@ -1259,6 +1293,8 @@ BASE_CASES = [
 
 
 MUTATIONS = [
+    ("endpoint not awaited", "rotate", 'restart_one "$ip"; wait_endpoint; done', 'restart_one "$ip"; done', case_endpoint),
+    ("one answer of the endpoint is enough", "rotate", "(( ok >= want )) && return 0", "(( ok >= 1 )) && return 0", case_endpoint),
     (
         "restore old behaviour (keep phase 7 and never clear state)",
         "rotate",

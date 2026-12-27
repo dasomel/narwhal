@@ -410,13 +410,13 @@ data have no other backup either.
 
 ```bash
 # Manual backup
-velero backup create my-backup --include-namespaces=default
+kubectl exec -n storage deployment/velero -- /velero backup create my-backup --include-namespaces=default
 
 # Restore
-velero restore create --from-backup my-backup
+kubectl exec -n storage deployment/velero -- /velero restore create --from-backup my-backup
 
 # List backups
-velero backup get
+kubectl exec -n storage deployment/velero -- /velero backup get
 ```
 
 ## Configuration

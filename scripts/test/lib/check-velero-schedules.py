@@ -27,6 +27,9 @@ VELERO_DOCS = (
     "docs/vagrant/disaster-recovery.md",
     "docs/vagrant/operations.md",
     "docs/common/storage-protection-policy.md",
+    "docs/runbooks/seaweedfs-s3-auth.md",
+    "README.md",
+    "README-ko.md",
 )
 INSTALL_MARKER = "cat > /tmp/velero-values.yaml << EOF\n"
 
@@ -459,12 +462,15 @@ def check_repo(root: Path = ROOT, overrides: Optional[Dict[str, str]] = None) ->
     # which carries the labels of the Deployment's selector too.
     for rel in VELERO_DOCS:
         text = read(rel) if (overrides is None or rel in overrides) else (root / rel).read_text(encoding="utf-8")
-        calls = re.findall(r"kubectl exec [^\n]*deploy(?:ment)?/velero([^\n]*?) -- (?:\\\n\s*)?(\S+)", text)
-        if not calls:
+        text = text.replace("\\\n", " ")
+        if not re.search(r"-- +/velero ", text):
             errors.append(f"{rel}: no Velero command found")
-        for flags, program in calls:
-            if program != "/velero" or " -c" in flags:
-                errors.append(f"{rel}: Velero command must be 'deployment/velero -- /velero', got '{flags} -- {program}'")
+        for line in text.splitlines():
+            for call in re.findall(r"kubectl [^|;]*?deploy(?:ment)?/velero[^|;]*", line):
+                if not re.search(r"deploy(?:ment)?/velero +-- +/velero ", call) or re.search(r" (-c|--container)[ =]", call.split(" -- ")[0]):
+                    errors.append(f"{rel}: Velero command must be 'deployment/velero -- /velero', got '{call[:90]}'")
+            if re.search(r"(^|[^/\w-])velero (backup|restore|schedule) [a-z]", line):
+                errors.append(f"{rel}: bare velero command: '{line.strip()[:90]}'")
         if re.search(r"velero backup delete[^\n]*--older-than", text):
             errors.append(f"{rel}: velero backup delete has no --older-than")
 
@@ -578,6 +584,18 @@ def mutation_verify(root: Path = ROOT) -> None:
             "runbook names a container the node-agent pod does not have",
             VELERO_DOCS[1],
             lambda s: s.replace("deployment/velero -- ", "deployment/velero -c velero -- ", 1),
+            "Velero command must be",
+        ),
+        (
+            "README calls a local velero",
+            VELERO_DOCS[4],
+            lambda s: s.replace("kubectl exec -n storage deployment/velero -- /velero backup get", "velero backup get", 1),
+            "bare velero command",
+        ),
+        (
+            "container named before the target",
+            VELERO_DOCS[3],
+            lambda s: s.replace("exec -n storage deployment/velero", "exec -n storage -c velero deployment/velero", 1),
             "Velero command must be",
         ),
         (

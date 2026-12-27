@@ -951,6 +951,8 @@ vagrant ssh master-1 -c "kubectl get backupstoragelocations.velero.io -n storage
 
 ### 복구 (Restore)
 
+> `restore create`는 2026-12-28에 `-o yaml`로 구문만 확인했고, `restore describe`·`restore logs`는 시험하지 않았습니다.
+
 ```bash
 # 백업에서 복구
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \

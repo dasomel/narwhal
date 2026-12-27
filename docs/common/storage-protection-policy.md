@@ -18,11 +18,11 @@
 |---|---|---|---|
 | `database/narwhal-db-{1,2}/pgdata` | 예 (`pgdata`) | CNPG barmanObjectStore가 SeaweedFS S3에 base backup + WAL을 보냄. `Backup` CR `narwhal-db-backup-20261109020000` 완료, 직전 11/07도 완료; 11/08 건너뜀/CR 없음. | CNPG 경로 최근 성공. 복원 드릴과 WAL 연속성은 미검증. |
 | `storage/openbao-0/data` | 예 (`data`) | `openbao-snapshot` raft snapshot → CMS 암호문 PVC → `daily-openbao` Velero. Job `openbao-snapshot-29903310`은 11/09 04:30Z `DeadlineExceeded`; CronJob `lastSuccessfulTime` 없음. 운영자 수신자 ConfigMap 및 `openbao-backup` Role/RoleBinding도 없었다. 같은 날 Velero `velero-daily-openbao-20261109050043`는 `Completed`이나 raft 스냅샷 성공을 뜻하지 않는다. | **보호 공백(2026-11-09 시점)**: 사전조건이 없어 스냅샷이 한 번도 성공하지 못했다. 2026-11-10 활성화 단계 3.1-3.3 완료(아래 OpenBao #443 후속), 첫 성공 Job 확인 전까지는 성공으로 보지 않는다. |
-| `devtools/gitea` (`gitea-shared-storage`의 `data`, 약 21 MB) | 예 (`data`, #434부터 제외) | 별도 Gitea dump CronJob 없음. NFS `root_squash` 아래에서 kopia가 소유자 전용 파일을 읽지 못해 #434부터 어떤 백업에도 들어 있지 않다(CNPG `pgdata`, OpenBao `data`, Harbor jobservice `job-logs`, SeaweedFS master `data-storage`, `apisix-etcd` `data`와 동일 제외). `daily-gitea`의 `Completed`는 Kubernetes 리소스 백업 완료일 뿐 `data` 볼륨 백업이 아니다. | **보호 공백** (`gitea-shared-storage` 볼륨 백업·앱 dump 없음). |
+| `devtools/gitea` (`gitea-shared-storage`의 `data`, 약 21 MB) | 예 (`data`, #434부터 제외) | NFS `root_squash` 아래에서 Velero kopia가 소유자 전용 파일을 읽지 못해 Velero 백업에서는 #434부터 제외된다(`daily-gitea`의 `Completed`는 리소스 백업 완료). 대신 CronJob `devtools/gitea-backup`이 매일 02:40 UTC에 영속 경로(`git`, `gitea/conf`, `jwt`, `ssh`, `packages`, `attachments`, `avatars`, `repo-avatars`, `actions_artifacts`, `actions_log`)를 메모리로 복사·`git fsck --full` 후 CMS 암호화해 `s3://gitea-backup`에 보관한다(14일·최소 14개, #1207). | **보호 공백(Velero 제외) 보완(#1207)**: 일일 암호화 백업 추가([런북](../runbooks/gitea-backup.md)). 클러스터 실검증·전체 복원 시험 미완료(시험하지 않음), 클러스터 내 SeaweedFS 보관 한계. |
 | `storage/seaweedfs-master` `data-storage` | 예 (`data-storage`) | 대체 앱 백업 없음. SeaweedFS 볼륨 서버 `hostPath`는 이 PVC와 다른 저장소다. | **보호 공백**. |
 | `devtools/harbor-jobservice` `job-logs` | 예 (`job-logs`) | 로그 데이터 별도 백업 없음. 11/09 `daily-harbor` Velero 백업은 `Completed`. | **보호 공백**. |
 
-`Completed`는 작업 성공이지 restore/일관성 증거가 아니다. Gitea `gitea-shared-storage` 볼륨은 #434부터 Velero 백업에서 제외되어 어떤 백업에도 포함되지 않는다. CNPG는 실제 Backup CR 완료를 확인했고 OpenBao 리소스/PVC 백업 성공과 raft 스냅샷 성공을 분리해 판정한다.
+`Completed`는 작업 성공이지 restore/일관성 증거가 아니다. Gitea `gitea-shared-storage` 볼륨은 #434부터 Velero 백업에서는 제외되며 일일 암호화 백업(`devtools/gitea-backup` → `s3://gitea-backup`, #1207)으로 보호한다(실클러스터 복원 미검증). CNPG는 실제 Backup CR 완료를 확인했고 OpenBao 리소스/PVC 백업 성공과 raft 스냅샷 성공을 분리해 판정한다.
 
 ### 수동 복원 검증 기록 (2026-12-28, 로컬 클러스터)
 

@@ -75,8 +75,34 @@ resources:
         assert strict.returncode != 0  # a peer SKIP fails strict verification
 
         kubectl = fakebin / "kubectl"
-        kubectl.write_text('#!/bin/sh\nprintf \'{"items":[]}\\n\'\n')
+        kubectl.write_text('''#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+if args == ["get", "nodes", "-l", "node-role.kubernetes.io/control-plane", "-o", "json"]:
+    print(json.dumps({"items": [{"status": {"addresses": [{"type": "InternalIP", "address": "127.0.0.1"}]}}]}))
+elif args == ["get", "secrets", "--all-namespaces", "-o", "json"]:
+    print(json.dumps({"items": [{"metadata": {"namespace": "default", "name": "app-secret"}}]}))
+elif len(args) >= 5 and args[0] == "-n" and args[2] == "get" and args[3] == "secret":
+    print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"namespace": args[1], "name": args[4]}}))
+elif args == ["replace", "-f", "-"]:
+    sys.stdin.read()
+else:
+    sys.exit(1)
+''')
         kubectl.chmod(0o755)
+        flock = fakebin / "flock"
+        flock.write_text('''#!/usr/bin/env python3
+import fcntl, sys
+nb = "-n" in sys.argv[1:]
+try:
+    fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | (fcntl.LOCK_NB if nb else 0))
+except OSError:
+    sys.exit(1)
+''')
+        flock.chmod(0o755)
+        hostname = fakebin / "hostname"
+        hostname.write_text('#!/bin/sh\necho 127.0.0.1\n')
+        hostname.chmod(0o755)
         config.write_text("""apiVersion: apiserver.config.k8s.io/v1
 kind: EncryptionConfiguration
 resources:
@@ -99,13 +125,16 @@ resources:
         env.update({
             "PATH": f"{fakebin}:{env['PATH']}",
             "CONFIG": str(config),
+            "KEY_FILE": str(tmp_path / "encryption-key"),
+            "STAGE_CONFIG": str(tmp_path / "staged-encryption-config.yaml"),
             "STATE": str(state),
+            "LOCK_FILE": str(tmp_path / "rotation.lock"),
             "VERIFY": str(fail_verify),
             "NODE_SSH_USER": "vagrant",
         })
         fixture_rotate = tmp_path / "rotate-fixture.sh"
         fixture_rotate.write_text(ROTATE.read_text().replace(
-            'if (( EUID != 0 && DRY_RUN == 0 )); then',
+            'if (( EUID != 0 )); then',
             'if (( 0 )); then',
         ))
         result = run("bash", str(fixture_rotate), "127.0.0.1", env=env)

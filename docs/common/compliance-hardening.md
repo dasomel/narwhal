@@ -237,14 +237,91 @@ The verifier uses `kubectl exec` with `/etc/kubernetes/admin.conf` to run etcdct
 etcd static pod; Python decodes the JSON/base64 values on the node.
 
 Run `sudo scripts/ops/rotate-etcd-encryption-key.sh <master-1-ip> <master-2-ip>
-<master-3-ip>` from master-1. Review `--dry-run` first. On legacy clusters the rotation reads
-the key from the embedded config; its first config mutation creates the separate mode-0600
-key file, making that mutation the documented legacy-layout migration step. The resumable state file records
-the completed phase and new key name, never key bytes. Rotation adds a second key, rolls each apiserver
-sequentially, promotes the new key, rolls again, rewrites Secrets namespace by namespace,
-and requires zero unencrypted etcd values before removing the old key. Both keys remain
-available to decrypt during this dual-key decrypt window. If verification fails, leave the
-old key and resume after resolving the cause.
+<master-3-ip>` from master-1 (pass **all** `InternalIP`s of nodes labelled
+`node-role.kubernetes.io/control-plane` with master-1 first, and pass the exact same complete
+list on any resume). Review `sudo scripts/ops/rotate-etcd-encryption-key.sh --dry-run
+<master-1-ip> ...` first (`--dry-run` also requires root so it can read the `0700` state
+directory, `0600` config, and cluster nodes). A `flock` lock prevents concurrent rotation runs,
+and an `EXIT` trap plus locked startup cleanup remove stale temporary files left by crashes.
+The script checks the supplied IP list against live control-plane `InternalIP`s before phase 1
+and again before phase 6, refusing a partial, extra, duplicate or unreadable node list. Of the
+order it checks the first position only: the first IP must be the node the script runs on. Before
+phase 1 it also reads etcd the way the verifier does (etcd pod `etcd-<hostname>`), so a wrong
+hostname or an unreadable etcd stops the run before that run changed anything. Copy both scripts to the
+node from the same commit: an older verifier does not know `--preflight`.
+
+Plan for a disturbance. Each API server restart can make kube-vip lose its lease, so **the VIP can
+disappear for a while during a rotation**, and **worker nodes may turn `NotReady` for a moment**.
+Measured in a trial (issue #1196): on three control planes the VIP gaps had a median of 19 s and a
+longest of 211 s; a single control plane had 33-41 s per restart in a first rotation and over
+5 minutes (longest 635 s) after many restarts in a row, from kube-vip back-off. After each restart
+the script waits until the endpoint of `/etc/kubernetes/admin.conf` answers again, whatever
+`KUBECONFIG` is set to. A resume right after an interruption can be refused (for example `cannot
+list control-plane nodes`) until the VIP is back: wait and repeat.
+
+On legacy clusters the rotation reads the key from the embedded config; its first config
+mutation creates the separate mode-0600 key file, making that mutation the documented
+legacy-layout migration step. The resumable state file records the completed phase and new
+key name, never key bytes; an interrupted rotation (phases `0`–`6`) resumes from the last
+safely completed phase, while a completed rotation clears the state file (and treats any
+remaining `phase 7` state file from an earlier version as finished) so the next run starts a
+new rotation with a new key. Startup output states whether a new rotation started or an
+interrupted one resumed and prints the key names before and after (names only, never key
+material).
+
+Rotation adds a second key, rolls each apiserver sequentially (after each one it waits
+until the cluster endpoint of `/etc/kubernetes/admin.conf`, the VIP, has answered for 30 s), promotes the new key (failing
+if the new key is missing), rolls again, rewrites every Secret namespace by namespace (refusing
+a failed or empty Secret list or any unrewritten Secret; a Secret deleted meanwhile is counted and
+skipped), and runs
+`etcd-encryption-check.sh --strict --require-key <after-key-name> --min-secrets <count>` before
+phase 6 (and again when resuming at phase 5) to prove inside etcd itself that every value
+under `/registry/secrets/` begins with `k8s:enc:aescbc:v1:<after-key-name>:`. Both keys
+remain available to decrypt during this dual-key decrypt window. Master-1 updates its own
+canonical files locally via atomic temp-then-`mv` replacement (never overwritten over SSH) and
+keeps `/home/vagrant/encryption-config.yaml` as the `0600` staged copy; peer masters receive
+synced files via temp files verified non-empty and containing the new key name before `mv`.
+
+**Recovering when the script stops:**
+
+- **A node lost power or rebooted during its API server restart:** the manifest there is left as
+  `/etc/kubernetes/manifests/kube-apiserver.yaml.rotation`. The kubelet runs it, so the API server
+  is up. Run the same command again: the script says that it found the file, moves it back and waits
+  for a new API server container. If both that file and `kube-apiserver.yaml` exist, the script
+  stops; check which one is current and move the other out of the directory.
+- **Stopped in phases `0`–`4` (rewrite, verifier, SSH sync, or rollout failure):** the old key
+  is kept on disk and in API servers, so every Secret remains decryptable. Fix the underlying
+  cause (e.g., an immutable/conflicting Secret, unreachable peer SSH, or an apiserver failing
+  `/readyz`) and re-run the exact same
+  `sudo scripts/ops/rotate-etcd-encryption-key.sh <master-1-ip> <master-2-ip> <master-3-ip>`
+  command with the complete IP list to resume from the last completed phase.
+- **Stopped in phase `5`:** the same, with one exception. If the stop came while phase 6 was
+  removing the old key, master-1's `encryption-config.yaml` holds only the new key although the
+  state file still says `5`; the other control planes keep both. Do not restart API servers or edit
+  the files by hand: re-run the same command. It proves the new key name in etcd again, compares
+  only master-1's config, and finishes phases 6 and 7 (the staged copy and the peers are written
+  then).
+- **Stopped in phase `6` (after old-key removal on master-1, before phase `7` finishes):**
+  Secrets in etcd were already proved to use the new key; re-run with the same complete IP list
+  to finish syncing `/etc/kubernetes/enc/encryption-config.yaml` (and master-1's staged copy
+  `/home/vagrant/encryption-config.yaml`) and restarting the remaining control-plane nodes.
+
+After rotation, verify that the key really changed without printing key material:
+
+1. Check the active key name in `/etc/kubernetes/enc/encryption-config.yaml` on every control-plane
+   node (`sudo yq -r '.resources[] | select(.resources | contains(["secrets"])) | .providers[] | select(has("aescbc")) | .aescbc.keys[].name' /etc/kubernetes/enc/encryption-config.yaml`) — only the `after` key name reported by the script should remain, matching across all masters.
+2. Compare `sudo sha256sum /etc/kubernetes/enc/encryption-config.yaml /etc/kubernetes/enc/encryption-key`
+   before and after rotation on every control-plane node and run
+   `sudo /home/vagrant/scripts/verify/etcd-encryption-check.sh <master-1-ip> <master-2-ip> <master-3-ip>`
+   to confirm HA config hash parity and zero unencrypted Secret values in etcd.
+3. Confirm stored Secrets in etcd carry the new key name prefix (`k8s:enc:aescbc:v1:<after-key-name>:`)
+   and the `narwhal.io/encryption-rotation` timestamp annotation, without printing raw Secret bytes.
+4. **Update your separate backup copy of the key file (#1178):** if you back up
+   `/etc/kubernetes/enc/encryption-config.yaml` (or `/etc/kubernetes/enc/encryption-key`)
+   separately from etcd snapshots for disaster recovery (see `docs/vagrant/disaster-recovery.md`),
+   update that offline copy right after rotation and keep it separate from the snapshots. An etcd
+   snapshot taken after rotation cannot be decrypted with the pre-rotation key copy, and once
+   phase 6 removes the old key, any older snapshot still needs the older key copy that encrypted it.
 
 Local `aescbc` is the offline default and keeps key custody on the control-plane hosts, so a
 host compromise also exposes the key. `secretbox` is another local provider if explicitly

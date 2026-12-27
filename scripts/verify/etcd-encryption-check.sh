@@ -2,7 +2,32 @@
 set -uo pipefail
 
 STRICT=0
-if [[ "${1:-}" == --strict ]]; then STRICT=1; shift; fi
+PREFLIGHT=0
+REQUIRE_KEY=""
+MIN_SECRETS=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --strict) STRICT=1; shift ;;
+    --preflight) PREFLIGHT=1; shift ;;
+    --require-key)
+      [[ $# -ge 2 && -n "${2:-}" ]] || { echo "usage: $0 [--strict] [--require-key NAME] [--min-secrets N] [master-ip ...]" >&2; exit 2; }
+      REQUIRE_KEY="$2"; shift 2 ;;
+    --require-key=*)
+      REQUIRE_KEY="${1#--require-key=}"
+      [[ -n "$REQUIRE_KEY" ]] || { echo "usage: $0 [--strict] [--require-key NAME] [--min-secrets N] [master-ip ...]" >&2; exit 2; }
+      shift ;;
+    --min-secrets)
+      [[ $# -ge 2 && "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "usage: $0 [--strict] [--require-key NAME] [--min-secrets N] [master-ip ...]" >&2; exit 2; }
+      MIN_SECRETS="$2"; shift 2 ;;
+    --min-secrets=*)
+      MIN_SECRETS="${1#--min-secrets=}"
+      [[ "$MIN_SECRETS" =~ ^[1-9][0-9]*$ ]] || { echo "usage: $0 [--strict] [--require-key NAME] [--min-secrets N] [master-ip ...]" >&2; exit 2; }
+      shift ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
 
 ENC_DIR="${ENC_DIR:-/etc/kubernetes/enc}"
 CONFIG="${CONFIG:-${ENC_DIR}/encryption-config.yaml}"
@@ -53,6 +78,8 @@ else
   result FAIL permissions "missing $KEY_FILE and no embedded aescbc key in $CONFIG"
 fi
 
+# An interrupted restart of the key rotation leaves the manifest as .rotation; the kubelet runs that file.
+[[ -e "$MANIFEST" || ! -e "$MANIFEST.rotation" ]] || MANIFEST="$MANIFEST.rotation"
 if grep -Fq -- "$CONFIG" "$MANIFEST" 2>/dev/null; then
   result PASS manifest "references $CONFIG"
 else
@@ -77,6 +104,16 @@ etcdctl_json() {
   else return 127; fi
 }
 
+# --preflight: only whether etcd can be read the way the scan below reads it; nothing is created. For the key rotation.
+if (( PREFLIGHT )); then
+  if etcdctl_json get /registry/secrets/ --prefix --keys-only --limit=1 -w json 2>/dev/null | python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin).get("kvs"))' 2>/dev/null; then
+    echo "PASS preflight: etcd pod $ETCD_POD answers"
+    exit 0
+  fi
+  echo "FAIL preflight: cannot read /registry/secrets/ through etcd pod $ETCD_POD" >&2
+  exit 1
+fi
+
 if [[ -n "$KUBECTL" ]] && command -v python3 >/dev/null 2>&1; then
   ns="enc-check-$(date +%s)-$$"; secret=raw-check
   cleanup() { sudo env KUBECONFIG=/etc/kubernetes/admin.conf "$KUBECTL" delete namespace "$ns" --wait=false >/dev/null 2>&1 || true; }
@@ -90,11 +127,54 @@ else result FAIL storage "kubectl and Python 3 are required (kubectl exec runs e
 
 # etcdctl's JSON output base64-encodes arbitrary value bytes; decode on the node.
 if command -v python3 >/dev/null 2>&1 && { [[ -n "$KUBECTL" ]] || command -v crictl >/dev/null 2>&1; }; then
-  count="$(etcdctl_json get /registry/secrets/ --prefix -w json 2>/dev/null | python3 -c 'import base64,json,sys; d=json.load(sys.stdin); print(sum(not base64.b64decode(k["value"]).startswith(b"k8s:enc:") for k in d.get("kvs", [])))' 2>/dev/null)"
-  if [[ "$count" =~ ^[0-9]+$ ]]; then
-    if [[ "$count" == 0 ]]; then result PASS unencrypted-count "0 Secrets stored without k8s:enc: prefix"; else result FAIL unencrypted-count "$count Secrets stored without k8s:enc: prefix"; fi
-  else result FAIL unencrypted-count "could not scan etcd Secrets prefix"; fi
-else result FAIL unencrypted-count "Python 3 and kubectl or crictl are required to scan etcd"; fi
+  # The scan holds every Secret, in plaintext if one is not encrypted: keep it in the pipe (a here-string is a file).
+  if [[ -n "$REQUIRE_KEY" ]]; then
+    if scan_summary="$(etcdctl_json get /registry/secrets/ --prefix -w json 2>/dev/null | REQUIRE_KEY="$REQUIRE_KEY" python3 -c '
+import base64, json, os, sys
+req = ("k8s:enc:aescbc:v1:" + os.environ["REQUIRE_KEY"] + ":").encode("utf-8")
+d = json.load(sys.stdin)
+kvs = d.get("kvs")
+if not isinstance(kvs, list):
+    raise SystemExit(1)
+total = len(kvs)
+unenc = 0
+mismatch = 0
+for kv in kvs:
+    v = base64.b64decode(kv["value"])
+    if not v.startswith(b"k8s:enc:"):
+        unenc += 1
+    if not v.startswith(req):
+        mismatch += 1
+print(f"{total} {unenc} {mismatch}")
+' 2>/dev/null)" && [[ "$scan_summary" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+      total_scanned="${BASH_REMATCH[1]}"
+      unenc_count="${BASH_REMATCH[2]}"
+      mismatch_count="${BASH_REMATCH[3]}"
+      if (( unenc_count == 0 )); then result PASS unencrypted-count "0 Secrets stored without k8s:enc: prefix"; else result FAIL unencrypted-count "$unenc_count Secrets stored without k8s:enc: prefix"; fi
+      if (( total_scanned == 0 )); then
+        result FAIL required-key "etcd scan returned 0 Secrets under /registry/secrets/"
+      elif [[ -n "$MIN_SECRETS" ]] && (( total_scanned < MIN_SECRETS )); then
+        result FAIL required-key "etcd scan returned $total_scanned Secrets, fewer than expected $MIN_SECRETS"
+      elif (( mismatch_count > 0 )); then
+        result FAIL required-key "$mismatch_count of $total_scanned Secrets in etcd do not use key $REQUIRE_KEY"
+      else
+        result PASS required-key "all $total_scanned Secrets in etcd use k8s:enc:aescbc:v1:${REQUIRE_KEY}:"
+      fi
+    else
+      result FAIL unencrypted-count "could not scan etcd Secrets prefix"
+      result FAIL required-key "etcd scan failed while verifying key $REQUIRE_KEY"
+    fi
+  else
+    if count="$(etcdctl_json get /registry/secrets/ --prefix -w json 2>/dev/null | python3 -c 'import base64,json,sys; d=json.load(sys.stdin); print(sum(not base64.b64decode(k["value"]).startswith(b"k8s:enc:") for k in d.get("kvs", [])))' 2>/dev/null)" && [[ "$count" =~ ^[0-9]+$ ]]; then
+      if [[ "$count" == 0 ]]; then result PASS unencrypted-count "0 Secrets stored without k8s:enc: prefix"; else result FAIL unencrypted-count "$count Secrets stored without k8s:enc: prefix"; fi
+    else result FAIL unencrypted-count "could not scan etcd Secrets prefix"; fi
+  fi
+else
+  result FAIL unencrypted-count "Python 3 and kubectl or crictl are required to scan etcd"
+  if [[ -n "$REQUIRE_KEY" ]]; then
+    result FAIL required-key "Python 3 and kubectl or crictl are required to verify key $REQUIRE_KEY"
+  fi
+fi
 
 if [[ $# -gt 0 ]]; then
   ssh_user="${NODE_SSH_USER:-vagrant}"

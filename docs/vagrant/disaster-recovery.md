@@ -2283,11 +2283,20 @@ NFS 쓰기 실패나 지연이 발생한 뒤 SeaweedFS filer(`nfs-csi` 볼륨 �
 - **계획된 filer 재시작 전 `fs.meta.save` 및 비교:** 재시작 전에 먼저 `weed shell`로 메타데이터를 백업해 둔 뒤 의도적으로 filer를 재시작하고, 재시작 후 버킷과 엔트리를 이전 상태와 비교한다.
 
   ```bash
-  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.meta.save' | weed shell"
+  umask 077  # 버킷 전체의 파일 목록이 들어 있다
+  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.meta.save -o /tmp/filer.meta /' | weed shell"
+  # /tmp는 Pod와 함께 사라지므로 재시작 전에 반드시 밖으로 복사하고 두 해시가 같은지 확인한다
+  kubectl exec -n storage seaweedfs-filer-0 -- cat /tmp/filer.meta > "filer-$(date +%Y%m%dT%H%M).meta"
+  kubectl exec -n storage seaweedfs-filer-0 -- sha256sum /tmp/filer.meta && shasum -a 256 filer-*.meta
+  # 재시작 전후에 각각 실행해 비교한다
+  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.tree /buckets' | weed shell" | tail -1
   kubectl -n storage rollout restart statefulset/seaweedfs-filer
   kubectl -n storage rollout status statefulset/seaweedfs-filer --timeout=180s
   kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.list' | weed shell"
   ```
+
+  2026-12-28에 내보내기와 복사만 확인했다(21MB, 버킷 항목 35,773개 전부 포함, filer 변경 이력 `/topics`는 제외됨).
+  재시작과 `fs.meta.load`로 되돌리는 절차는 시험하지 않았다.
 
 - **LevelDB `LOG`의 `journal@drop` 확인:** filer 데이터 디렉터리의 LevelDB `LOG`에서 `journal@drop` 줄이 기록됐는지 확인한다. (추정: 2026-12-27 사례에서 NFS 쓰기 거부·지연이 LevelDB 저널에 빈 구멍을 남겨 재시작 시 `journal@drop`이 발생하고 해당 구간의 메타데이터가 빠진 것은 시각 일치에서 **추정(inferred)**한 원인이며, 재현 실험으로 증명하지는 않았다.)
 - **복원 검증 전 삭제 옵션 `volume.fsck` 금지:** `volume.fsck`가 고아 청크를 보고하더라도, Velero/kopia 복원 시험으로 필요한 데이터가 안전하게 복원되는지 확인하기 전에는 **삭제 옵션과 함께 `volume.fsck`를 실행하지 않는다.**

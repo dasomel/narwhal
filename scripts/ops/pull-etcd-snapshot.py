@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +29,7 @@ NAME_RE = re.compile(r"etcd-(\d{8}T\d{6}Z)\.snap\.cms")
 # CMS EnvelopedData in BER indefinite length, the same framing check as the CronJob.
 CMS_HEAD = bytes.fromhex("308006092a864886f70d010703")
 CMS_TAIL = b"\x00\x00"
+PROMPT_TRIES, PROMPT_WAIT = 12, float(os.environ.get("ETCD_PULL_WAIT", "5"))  # seconds; tests
 # No proxy: the only URL is the local end of the port-forward.
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -214,11 +216,16 @@ def fetch(args, url, name, expected_sha):
 def pull(args):
     server = api_server(args)
     where = f"context: {args.context}, server: {server}"
-    probe = run(kubectl(args, "--request-timeout=10s", "get", "--raw", "/readyz"))
+    # macOS refuses a launchd agent without the Local Network permission with "no route to host", and shows its
+    # question only if the process stays alive after that (Apple TN3179, FB16131937). So try for about a minute.
+    for left in reversed(range(PROMPT_TRIES)):
+        probe = run(kubectl(args, "--request-timeout=10s", "get", "--raw", "/readyz"))
+        if not left or not probe.returncode or "no route to host" not in probe.stderr:
+            break
+        time.sleep(PROMPT_WAIT)
     if probe.returncode:
         if re.search("unauthorized|forbidden", probe.stderr, re.I):
             raise Fail(f"the cluster rejected the credentials ({where})")
-        # macOS refuses a launchd agent without the Local Network permission with this same error.
         hint = ("; if the cluster is up, allow Local Network for this agent (runbook section 6)"
                 if "no route to host" in probe.stderr else "")
         raise Fail(f"UNREACHABLE: cluster cannot be reached ({where}); local copies unchanged{hint}",

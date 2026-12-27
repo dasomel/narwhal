@@ -852,6 +852,12 @@ install -o root -g root -m 600 /home/vagrant/etcd-transfer /etc/kubernetes/enc/e
   && rm /home/vagrant/etcd-transfer && sha256sum /etc/kubernetes/enc/encryption-config.yaml
 ```
 
+master-1에서는 다른 control plane이 join할 때 가져가는 사본도 맞춘다. 맞추지 않으면 새로 붙는 노드가 틀린 키를 받는다.
+
+```bash
+install -o vagrant -g vagrant -m 600 /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml
+```
+
 ```bash
 # [API 시작] master-1에서. CNPG 비교가 맞으면 CNPG_OK= 뒤에 yes를 적는다
 CNPG_OK=
@@ -966,7 +972,7 @@ TARGET=
 join 파일은 [`operations.md` 6절](./operations.md#6-worker-노드-추가)의 **"join 파일 다시 만들기"** 블록으로 master-1에서
 만든다. 거기의 `vagrant ssh master-1` 블록, 그 셸에서 heredoc 블록까지만 하고 `exit`한다. 마지막
 `vagrant provision master-2` 블록은 **하지 않는다.** 아래 [join]에서 따로 실행한다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
-출력하지 않는지 본다. join 파일 블록이 오류 없이 끝난 **뒤에** 붙이는 노드 이름으로 실행한다.
+출력하지 않는지 본다(다르면 [키 복원] 아래의 `install`로 사본을 맞춘다). join 파일 블록이 오류 없이 끝난 **뒤에** 붙이는 노드 이름으로 실행한다.
 
 ```bash
 : "[join] 호스트에서"

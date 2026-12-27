@@ -7,8 +7,8 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
 > **검증 상태:** 2026-12-25 일회용 kubeadm 1.38.0 클러스터(Cilium 대신 kindnet)에서 시험했습니다. 정기 실행과 수동 실행,
 > 2절 3항의 업그레이드 절차, 손상 snapshot·수신자 없음·S3 중단 시 실패, 1GiB 경계, 7일 만료, 5절의 가져오기(API 있음·없음)와
 > 복원, 암호화 키 교체 후 복원이 통과했습니다. **Vagrant·Kakao 클러스터, Cilium·Istio ambient를 거치는 접속, Argo CD 배포,
-> 알림 발생, Kyverno 판정은 시험하지 않았습니다.** 리뷰로 고친 뒤에는 control plane 세 대에서 실행
-> 중에 한 대를 잃은 경우와, [중지]한 상태에서 snapshot을 가져와 복원하는 절차를 같은 날 다시 시험해 통과했습니다.
+> 알림 발생, Kyverno 판정은 시험하지 않았습니다.** 리뷰로 고친 뒤에는 Pod가 배치된 직후(시작 전)
+> control plane 세 대 중 한 대를 잃은 경우와, [중지]한 상태에서 snapshot을 가져와 복원하는 절차를 같은 날 다시 시험해 통과했습니다.
 
 ## 1. 보호 범위와 한계
 
@@ -137,14 +137,15 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
 
 | 증상 | 원인과 조치 |
 |---|---|
-| Pod `ContainerCreating`, FailedMount | 수신자 ConfigMap 또는 S3 Secret이 없음(2절). control plane에 `healthcheck-client.crt/key`가 없어도 같음 |
+| Pod `Init:0/3`, FailedMount | 수신자 ConfigMap 또는 S3 Secret이 없음(2절). control plane에 `healthcheck-client.crt/key`가 없어도 같음. 1200초 뒤에는 Pod가 지워져 Job의 `DeadlineExceeded` 이벤트만 남음 |
 | `snapshot` 실패 `no space left on device` 또는 `OOMKilled` | 데이터베이스 파일이 1GiB 한도를 넘음. 먼저 `etcdctl defrag`, 그래도 넘으면 한도 상향(1절) |
 | `snapshot` 실패, 접속/TLS 오류 | 노드의 `status.hostIP`에서 etcd가 `:2379`를 듣는지, 인증서 SAN에 그 IP가 있는지 확인 |
 | `verify` 실패 | snapshot 데이터베이스가 손상됨. etcd 로그 확인 |
 | `encrypt`: `snapshot SHA-256 does not match` / `too short` | 전송이 끊겼거나 손상됨. 아무것도 올리지 않는다 |
 | `encrypt`: 인증서 오류 | [OpenBao runbook 7절](openbao-snapshot-backup.md)의 같은 메시지 |
 | `upload`: AccessDenied, NoSuchBucket | 2절 3항 |
-| Job이 `SuccessCriteriaMet`에 머물고 Pod가 `Terminating` | 실행 중에 control plane이 죽음. 다른 노드의 Pod가 이미 올렸을 수 있으니 `upload` 로그의 `snapshot OK`를 확인. 다음 정기 실행이 이 Job을 밀어낸다(`Replace`). 그 전에 `EtcdSnapshotBackupStale`이 울릴 수 있으며, 노드를 영영 잃었으면 `kubectl delete node <이름>`으로 바로 끝난다 |
+| `upload`: `Connect timeout on endpoint URL` | `seaweedfs-s3` Pod, Service, NetworkPolicy 확인. 두 번 시도하고 약 11분 뒤 실패 |
+| Job이 `SuccessCriteriaMet`에 머물고 Pod가 `Terminating` | 실행 중에 control plane이 죽음. 다른 노드의 Pod가 이미 올렸을 수 있으니 `upload` 로그의 `snapshot OK`를 확인. 다음 정기 실행이 이 Job을 밀어낸다(`Replace`). 그 전에 `EtcdSnapshotBackupStale`이 울릴 수 있으며, 노드를 영영 잃었으면 `kubectl delete node <이름>`으로 바로 끝난다. 그 노드가 다시 등록되면 control-plane label과 taint를 직접 다시 붙인다 |
 
 실패한 실행은 아무것도 지우지 않습니다. 오래된 객체는 새 업로드를 목록에서 확인한 뒤에만 지웁니다.
 

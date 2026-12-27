@@ -30,6 +30,19 @@
       "summary": "guest had Viewer in Grafana, which reads all platform logs, while Argo CD denies guests and the portal hides the Grafana link from them."
     },
     {
+      "id": "e3r",
+      "type": "reproduction",
+      "summary": "On main (13db8c65) role_attribute_path of the chart gave guest the role Viewer: contains(groups[*], 'guest') && 'Viewer'.",
+      "evidence": [
+        "test:git show 13db8c65:gitops/charts/narwhal-apps/templates/prometheus-stack.yaml | grep role_attribute_path -> names guest with Viewer"
+      ]
+    },
+    {
+      "id": "e3f",
+      "type": "bug_fix",
+      "summary": "The guest term is removed; role_attribute_strict then refuses guests at login. R516 expects exactly three groups."
+    },
+    {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",

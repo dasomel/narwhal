@@ -84,10 +84,10 @@
       "id": "e7",
       "type": "verification",
       "status": "pass",
-      "summary": "Ran R521 end-to-end static, promtool alert cases, real git repo archive/retry/decrypt/manifest/fsck, encrypt negative suite, S3 upload/retention, Phase 2 recipient sync/activation/verify scripts, and 46 mutations",
+      "summary": "Ran R521 end-to-end static, promtool alert cases, real git repo archive/retry/decrypt/manifest/fsck, encrypt negative suite, S3 upload/retention, Phase 2 recipient sync/activation/verify scripts, and 48 mutations",
       "scope": "scripts/test/lib/check-gitea-backup.py --mutation-verify",
       "evidence": [
-        "test:python3 scripts/test/lib/check-gitea-backup.py --mutation-verify => PASS: R521 rejected all 46 mutations; R521 gitea-backup: OK (24.089s)"
+        "test:python3 scripts/test/lib/check-gitea-backup.py --mutation-verify => PASS: R521 rejected all 48 mutations; R521 gitea-backup: OK (24.089s)"
       ]
     },
     {

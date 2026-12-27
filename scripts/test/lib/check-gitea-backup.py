@@ -210,7 +210,9 @@ def check_static(root: Path) -> None:
     assert vols["out"]["emptyDir"].get("medium") is None and vols["out"]["emptyDir"]["sizeLimit"] == "512Mi"
     assert vols["recipient"]["configMap"]["name"] == "openbao-backup-recipient"
     assert vols["s3-credentials"]["secret"]["secretName"] == "gitea-backup-s3-credentials"
-    assert vols["s3-credentials"]["secret"]["defaultMode"] == 0o400
+    # The files belong to root and the pod has no fsGroup: 0400 would hide the keys from uid 10100.
+    assert "defaultMode" not in vols["s3-credentials"]["secret"], "upload (uid 10100) must be able to read the S3 keys"
+    assert "ensure_s3_identities; s3_sync_server_config" in (root / RUNBOOK).read_text(encoding="utf-8"), "activation must load the new identity into S3"
 
     arch_m = {m["name"]: m for m in arch["volumeMounts"]}
     enc_m = {m["name"]: m for m in enc["volumeMounts"]}
@@ -955,6 +957,8 @@ MUTATIONS: list[tuple[str, str, Callable[[str], str], str]] = [
     ("storage ingress policy omits gitea-backup", NETPOL, rep_once("app.kubernetes.io/name: gitea-backup", "app.kubernetes.io/name: wrong-backup"), "static"),
     ("quota shrunk below burst", QUOTAS, rep_once('limits.cpu: "109"', 'limits.cpu: "108"'), "static"),
     ("upgrade-waves drops gitea-backup", WAVES, rep_once('    "gitea-backup": "Daily encrypted Gitea persistent-volume backup CronJob; image tag follows the Gitea chart (#1207).",\n', ""), "static"),
+    ("S3 keys unreadable for the upload user", MANIFEST, rep_once("                secretName: gitea-backup-s3-credentials\n", "                secretName: gitea-backup-s3-credentials\n                defaultMode: 0400\n"), "static"),
+    ("runbook does not load the S3 identity", RUNBOOK, rep_once("ensure_s3_identities; s3_sync_server_config", "ensure_s3_identities"), "static"),
     ("runbook omits untested note", RUNBOOK, lambda s: s.replace("시험하지 않음", "검증 완료"), "static"),
     ("README reintroduces no-other-backup claim", README, rep_once("Harbor job-logs and SeaweedFS master data have\nno other backup either", "Gitea, Harbor job-logs and SeaweedFS master\ndata have no other backup either"), "static"),
     ("GiteaBackupStale exempts suspend", ALERTS, rep_once('            unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="devtools",cronjob="gitea-backup"}) > 0)\n              )\n            )\n          for: 15m', '            unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="devtools",cronjob="gitea-backup"}) > 0)\n              )\n            )\n            unless on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="devtools",cronjob="gitea-backup"}) == 1)\n          for: 15m'), "alerts"),

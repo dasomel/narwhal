@@ -403,7 +403,6 @@ spec:
             - name: s3-credentials
               secret:
                 secretName: gitea-backup-s3-credentials
-                defaultMode: 0400
             - name: tmp
               emptyDir:
                 sizeLimit: 64Mi

@@ -7,9 +7,10 @@ CronJob `devtools/gitea-backup`(`gitops/resources/gitea-backup.yaml`, Applicatio
 CMS(`AES-256-CBC` + `RSA-OAEP`) 암호화해 SeaweedFS 버킷 `gitea-backup`에 `gitea-<UTC>.tar.gz.cms`로 올립니다.
 최근 14일·최소 14개를 남깁니다.
 
-> **주의 — 클러스터 실검증 범위:** 이 런북의 절차와 명령은 정적 계약·로컬 테스트 저장소·스텁(`R521`)으로만
-> 확인했으며, 실제 클러스터에서의 CronJob 실행·S3 업로드·수신자 복사·전체 복원("시험하지 않음")은
-> 아직 수행하지 않았습니다.
+> **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 수신자 복사와, 같은 매니페스트로 만든 Job의 `archive`·`encrypt`
+> 단계를 실행했습니다(파일 1,402개, 암호문 16,485,093바이트, 9초). 클러스터 밖에서 5.1절처럼 복호화해 매니페스트 해시
+> 1,402개, `git fsck`, 그때의 라이브 볼륨과의 일치를 확인했습니다. S3 업로드·보존·알림, 그리고 Gitea와 DB를 되돌리는
+> 5.2절과 5.3절은 "시험하지 않음"입니다.
 
 ## 1. 백업 범위와 위협 모델
 
@@ -64,8 +65,10 @@ Velero `fs-backup`에서 제외됩니다(`12-gitea.sh`의 `backup.velero.io/back
 3. **S3 식별자·Secret·버킷 생성:** 기존 S3 키는 보존됩니다.
 
    ```bash
-   # gitea 식별자와 Secret devtools/gitea-backup-s3-credentials 생성
-   source /home/vagrant/scripts/common/lib.sh && ensure_s3_identities
+   # gitea 식별자와 Secret devtools/gitea-backup-s3-credentials를 만들고 S3 서버 설정에 반영한다.
+   # s3_sync_server_config는 seaweedfs-s3 Deployment를 다시 시작한다(S3가 잠시 끊긴다). 빼면 업로드가 거부된다.
+   bash -c 'set -euo pipefail; source /home/vagrant/scripts/common/lib.sh; ensure_s3_identities; s3_sync_server_config'
+   kubectl rollout status deployment/seaweedfs-s3 -n storage --timeout=180s
 
    # gitea-backup 버킷 생성 및 확인
    kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.create -name gitea-backup' | weed shell"

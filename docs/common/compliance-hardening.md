@@ -247,12 +247,17 @@ The script checks the supplied IP list against live control-plane `InternalIP`s 
 and again before phase 6, refusing a partial, extra, duplicate or unreadable node list. Of the
 order it checks the first position only: the first IP must be the node the script runs on. Before
 phase 1 it also reads etcd the way the verifier does (etcd pod `etcd-<hostname>`), so a wrong
-hostname or an unreadable etcd stops the run before anything changed.
+hostname or an unreadable etcd stops the run before that run changed anything. Copy both scripts to the
+node from the same commit: an older verifier does not know `--preflight`.
 
 Plan for a disturbance. Each API server restart can make kube-vip lose its lease, so **the VIP can
-disappear for a while during a rotation** (27 s and 110 s were measured on three control planes in
-issue #1196), and **worker nodes may turn `NotReady` for a moment**. After each restart the script waits
-until the endpoint of `/etc/kubernetes/admin.conf` answers again, whatever `KUBECONFIG` is set to.
+disappear for a while during a rotation**, and **worker nodes may turn `NotReady` for a moment**.
+Measured in a trial (issue #1196): on three control planes the VIP gaps had a median of 19 s and a
+longest of 211 s; a single control plane had 33-41 s per restart in a first rotation and over
+5 minutes (longest 635 s) after many restarts in a row, from kube-vip back-off. After each restart
+the script waits until the endpoint of `/etc/kubernetes/admin.conf` answers again, whatever
+`KUBECONFIG` is set to. A resume right after an interruption can be refused (for example `cannot
+list control-plane nodes`) until the VIP is back: wait and repeat.
 
 On legacy clusters the rotation reads the key from the embedded config; its first config
 mutation creates the separate mode-0600 key file, making that mutation the documented
@@ -279,6 +284,11 @@ synced files via temp files verified non-empty and containing the new key name b
 
 **Recovering when the script stops:**
 
+- **A node lost power or rebooted during its API server restart:** the manifest there is left as
+  `/etc/kubernetes/manifests/kube-apiserver.yaml.rotation`. The kubelet runs it, so the API server
+  is up. Run the same command again: the script says that it found the file, moves it back and waits
+  for a new API server container. If both that file and `kube-apiserver.yaml` exist, the script
+  stops; check which one is current and move the other out of the directory.
 - **Stopped in phases `0`–`4` (rewrite, verifier, SSH sync, or rollout failure):** the old key
   is kept on disk and in API servers, so every Secret remains decryptable. Fix the underlying
   cause (e.g., an immutable/conflicting Secret, unreachable peer SSH, or an apiserver failing

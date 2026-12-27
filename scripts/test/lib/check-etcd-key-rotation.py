@@ -55,6 +55,11 @@ n=0
 for a in ${STUB_IP_ADDRS:-}; do n=$((n + 1)); printf '%s: eth%s    inet %s scope global\\n' "$n" "$n" "$a"; done
 """
 
+# The waits of the scripts take no time here. FAIL_SLEEP=1: the first wait of a restart fails.
+SLEEP_STUB = """#!/bin/sh
+[ "${FAIL_SLEEP:-}" != "1" ]
+"""
+
 TEE_STUB = """#!/bin/sh
 if [ "${KILL_AT:-}" = "before_save_6" ]; then
   exec python3 -c '
@@ -208,11 +213,17 @@ with open(lfile, "a+") as lf:
     fcntl.flock(lf, fcntl.LOCK_EX)
     state = json.loads(cfile.read_text(encoding="utf-8"))
     srv = state["apiservers"][ip]
-    if not manifest.exists():
-        srv["stopped"] = True
+    # The kubelet runs every non-dot file of the manifest directory. It notices a rename late (the first answer still
+    # shows the old container), stops it (no container) and only then starts one that reads the config.
+    name = next((n for n in (manifest.name, manifest.name + ".rotation") if (manifest.parent / n).exists()), None)
+    running = not srv.get("stopped")
+    if running and name != srv.get("file", manifest.name):
+        if not srv.get("seen"):
+            srv["seen"] = True
+        else:
+            srv["seen"], srv["stopped"], running = False, True, False
         cfile.write_text(json.dumps(state), encoding="utf-8")
-        sys.exit(0)
-    if srv.get("stopped"):
+    elif not running and name:
         doc = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
         keys = []
         for res in doc["resources"]:
@@ -222,8 +233,11 @@ with open(lfile, "a+") as lf:
                         keys = [k["name"] for k in prov["aescbc"]["keys"]]
         srv["keys"] = keys
         srv["cid"] += 1
-        srv["stopped"] = False
+        srv["stopped"], running = False, True
+        srv["file"] = name
         cfile.write_text(json.dumps(state), encoding="utf-8")
+    if not running:
+        sys.exit(0)
     cid = f"apiserver-{ip}-{srv['cid']}"
     if quiet:
         print(cid)
@@ -525,6 +539,7 @@ def _fakebin() -> pathlib.Path:
         if not (fakebin / "kubectl").exists():
             write_exe(fakebin / "sudo", SUDO_STUB)
             write_exe(fakebin / "ip", IP_STUB)
+            write_exe(fakebin / "sleep", SLEEP_STUB)
             write_exe(fakebin / "tee", TEE_STUB)
             write_exe(fakebin / "chown", "#!/bin/sh\nexit 0\n")
             write_exe(fakebin / "install", INSTALL_STUB)
@@ -1224,6 +1239,8 @@ def case_m3_and_dry_run(texts: dict[str, str]) -> None:
                 assert after_k and after_k != expect_before
             for s in range(expect_step_start, 8):
                 assert f"STEP {s}:" in rd.stdout
+            last = rd.stdout.strip().splitlines()[-1]
+            assert "complete" not in last and after_k not in last and "nothing was changed" in last, f"D3: {last}"
             assert cfg.read_text(encoding="utf-8") == before_cfg
             assert kfile.read_text(encoding="utf-8") == before_key
             if init_state is None:
@@ -1480,6 +1497,87 @@ def case_preflight(texts: dict[str, str]) -> None:
             assert cfg.read_text(encoding="utf-8") == before and not pathlib.Path(env["STATE"]).exists(), flags
 
 
+def _leave_rotation_file(cdir: pathlib.Path, ip: str) -> pathlib.Path:
+    """The state after a node lost power between the two renames of restart_one: the kubelet runs `.rotation`."""
+    manifest = cdir / "nodes" / ip / "kube-apiserver.yaml"
+    manifest.rename(manifest.parent / "kube-apiserver.yaml.rotation")
+    cfile = cdir / "cluster.json"
+    state = json.loads(cfile.read_text(encoding="utf-8"))
+    state["apiservers"][ip]["file"] = "kube-apiserver.yaml.rotation"
+    cfile.write_text(json.dumps(state), encoding="utf-8")
+    return manifest
+
+
+def _d1_leftover(texts: dict[str, str], broken: str) -> None:
+    masters = ["127.0.0.1", "127.0.0.2"]
+    with tempfile.TemporaryDirectory(prefix="r518-d1-") as td:
+        script, _, env, cdir = _setup_cluster(
+            pathlib.Path(td), texts, masters=masters, init_keys=DUAL[::-1],
+            server_keys={ip: ["key1"] for ip in masters})
+        pathlib.Path(env["STATE"]).write_text("1 key-mid\n", encoding="utf-8")
+        manifest = _leave_rotation_file(cdir, broken)
+        # Stop at the first restart after the rollout of phase 2: the leftover server must run the new config by then.
+        rk = _run(["bash", str(script), *masters], {**env, "KILL_AT": "at_phase_3"})
+        state_file = pathlib.Path(env["STATE"])
+        assert state_file.exists() and state_file.read_text(encoding="utf-8").startswith("3 "), (
+            f"D1 {broken}: the rollout did not finish:\n{rk.stdout}\n{rk.stderr[-600:]}"
+        )
+        state = json.loads((cdir / "cluster.json").read_text(encoding="utf-8"))
+        for ip in masters:
+            assert sorted(state["apiservers"][ip]["keys"]) == ["key-mid", "key1"], (
+                f"D1 {broken}: {ip} still runs the container from before the restart: {state['apiservers'][ip]}"
+            )
+        assert "left by an interrupted restart" in rk.stdout, rk.stdout
+        assert manifest.exists() and not (manifest.parent / "kube-apiserver.yaml.rotation").exists()
+        rr = _run(["bash", str(script), *masters], env)
+        assert rr.returncode == 0, f"D1 {broken}: resume failed:\n{rr.stderr[-600:]}"
+        _assert_all_servers_can_read_all_secrets(cdir, f"D1 {broken}")
+
+
+def case_d1_leftover_local(texts: dict[str, str]) -> None:
+    _d1_leftover(texts, "127.0.0.1")
+
+
+def case_d1_leftover_peer(texts: dict[str, str]) -> None:
+    _d1_leftover(texts, "127.0.0.2")
+
+
+def case_d1_both_neither_trap(texts: dict[str, str]) -> None:
+    for label, expect in (("both", "exist and the kubelet runs both"), ("neither", ".rotation exists")):
+        with tempfile.TemporaryDirectory(prefix="r518-d1-") as td:
+            script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+            manifest = pathlib.Path(env["MANIFEST"])
+            other = manifest.parent / "kube-apiserver.yaml.rotation"
+            if label == "both":
+                other.write_text("stale\n", encoding="utf-8")
+            else:
+                manifest.unlink()
+            before = {p.name: p.read_text(encoding="utf-8") for p in (manifest, other) if p.exists()}
+            r = _run(["bash", str(script), "127.0.0.1"], env)
+            assert r.returncode != 0 and expect in r.stderr, f"D1 {label}: rc={r.returncode}\n{r.stderr[-600:]}"
+            assert {p.name: p.read_text(encoding="utf-8") for p in (manifest, other) if p.exists()} == before, label
+    with tempfile.TemporaryDirectory(prefix="r518-d1-trap-") as td:
+        script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+        manifest = pathlib.Path(env["MANIFEST"])
+        r = _run(["bash", str(script), "127.0.0.1"], {**env, "FAIL_SLEEP": "1"})
+        assert r.returncode != 0
+        assert manifest.exists() and not (manifest.parent / "kube-apiserver.yaml.rotation").exists(), (
+            "D1: a restart that failed after the first rename left the manifest renamed"
+        )
+
+
+def case_d1_verify_at_phase_5(texts: dict[str, str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="r518-d1-p5-") as td:
+        script, _, env, cdir = _setup_cluster(
+            pathlib.Path(td), texts, masters=["127.0.0.1"], init_keys=DUAL,
+            etcd_secrets={"default/app-secret": {"key_name": "key-mid", "stamp": ""}})
+        pathlib.Path(env["STATE"]).write_text("5 key-mid\n", encoding="utf-8")
+        manifest = _leave_rotation_file(cdir, "127.0.0.1")
+        r = _run(["bash", str(script), "127.0.0.1"], env)
+        assert r.returncode == 0, f"D1: resume at phase 5 with a leftover manifest:\n{r.stdout[-900:]}\n{r.stderr[-400:]}"
+        assert manifest.exists()
+
+
 def case_reg_and_doc(texts: dict[str, str]) -> None:
     reg_active = "\n".join(line for line in texts["reg"].splitlines() if not line.lstrip().startswith("#"))
     assert re.search(r"^\s*check R518\s", reg_active, re.M) and "check-etcd-key-rotation.py --mutation-verify" in reg_active, (
@@ -1522,6 +1620,10 @@ BASE_CASES = [
     ("n6-peer-stale", case_n6_peer_stale),
     ("n7-ip-fallback", case_n7_ip_fallback),
     ("preflight", case_preflight),
+    ("d1-leftover-local", case_d1_leftover_local),
+    ("d1-leftover-peer", case_d1_leftover_peer),
+    ("d1-both-neither-trap", case_d1_both_neither_trap),
+    ("d1-verify-at-phase-5", case_d1_verify_at_phase_5),
 ]
 
 
@@ -1763,6 +1865,49 @@ MUTATIONS = [
     ),
     ("N7: one address per line", "rotate", """ || true; } | tr '\\n' ' '""", " || true; }", case_n7_ip_fallback),
     ("no verifier preflight", "rotate", '"$VERIFY" --preflight >/dev/null ||', "true ||", case_preflight),
+    (
+        "D1: a leftover .rotation manifest is a failure",
+        "rotate",
+        'elif sudo test -e \\"\\$manifest.rotation\\"; then',
+        "elif false; then",
+        case_d1_leftover_local,
+    ),
+    (
+        "D1: the container running from .rotation counts as restarted",
+        "rotate",
+        '[ \\"\\$after\\" != \\"\\$before\\" ] && ',
+        "",
+        case_d1_leftover_peer,
+    ),
+    (
+        "D1: both manifests overwritten",
+        "rotate",
+        "remove the stale one, then run again\\\" >&2; exit 1; fi",
+        "remove the stale one, then run again\\\" >&2; fi",
+        case_d1_both_neither_trap,
+    ),
+    (
+        "D1: neither manifest not reported",
+        "rotate",
+        'nor \\$manifest.rotation exists\\" >&2; exit 1',
+        '\\" >&2; :',
+        case_d1_both_neither_trap,
+    ),
+    ("D1: no restore trap", "rotate", 'test -n \\"\\$before\\"; trap restore_manifest EXIT;', 'test -n \\"\\$before\\";', case_d1_both_neither_trap),
+    (
+        "D1: verifier ignores the .rotation manifest",
+        "verify",
+        '|| MANIFEST="$MANIFEST.rotation"',
+        "|| true",
+        case_d1_verify_at_phase_5,
+    ),
+    (
+        "D3: dry run claims completion",
+        "rotate",
+        'echo "DRY-RUN end: nothing was changed."; exit 0;',
+        ":;",
+        case_m3_and_dry_run,
+    ),
     (
         "R518 registration removed",
         "reg",

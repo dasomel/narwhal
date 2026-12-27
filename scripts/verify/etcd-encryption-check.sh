@@ -78,6 +78,8 @@ else
   result FAIL permissions "missing $KEY_FILE and no embedded aescbc key in $CONFIG"
 fi
 
+# An interrupted restart of the key rotation leaves the manifest as .rotation; the kubelet runs that file.
+[[ -e "$MANIFEST" || ! -e "$MANIFEST.rotation" ]] || MANIFEST="$MANIFEST.rotation"
 if grep -Fq -- "$CONFIG" "$MANIFEST" 2>/dev/null; then
   result PASS manifest "references $CONFIG"
 else

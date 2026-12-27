@@ -190,7 +190,9 @@ sync_config() {
 
 restart_one() {
   local ip="$1"
-  remote "$ip" "set -e; manifest='$MANIFEST'; before=\$(sudo crictl ps --name kube-apiserver --state Running -q | head -n1); test -n \"\$before\"; sudo mv \"\$manifest\" \"\$manifest.rotation\"; restored=0; restore_manifest() { if [ \"\$restored\" -eq 0 ]; then sudo mv \"\$manifest.rotation\" \"\$manifest\"; fi; }; trap restore_manifest EXIT; for n in \$(seq 1 60); do if ! sudo crictl ps --name kube-apiserver --state Running 2>/dev/null | grep -q kube-apiserver; then break; fi; sleep 2; done; sudo mv \"\$manifest.rotation\" \"\$manifest\"; restored=1; after=''; for n in \$(seq 1 60); do after=\$(sudo crictl ps --name kube-apiserver --state Running -q | head -n1); if [ -n \"\$after\" ] && [ \"\$after\" != \"\$before\" ] && curl -skf https://127.0.0.1:6443/readyz >/dev/null; then exit 0; fi; sleep 5; done; exit 1"
+  # D-ROTATE-LEFTOVER: a node that lost power between the two renames keeps `.rotation`, which the kubelet runs too.
+  # Continue at the second rename; only a container newer than the one found here proves that the config was loaded.
+  remote "$ip" "set -e; manifest='$MANIFEST'; before=\$(sudo crictl ps --name kube-apiserver --state Running -q | head -n1); restore_manifest() { if sudo test -e \"\$manifest.rotation\" && ! sudo test -e \"\$manifest\"; then sudo mv \"\$manifest.rotation\" \"\$manifest\"; fi; }; if sudo test -e \"\$manifest\"; then if sudo test -e \"\$manifest.rotation\"; then echo \"both \$manifest and \$manifest.rotation exist and the kubelet runs both; remove the stale one, then run again\" >&2; exit 1; fi; test -n \"\$before\"; trap restore_manifest EXIT; sudo mv \"\$manifest\" \"\$manifest.rotation\"; for n in \$(seq 1 60); do if ! sudo crictl ps --name kube-apiserver --state Running 2>/dev/null | grep -q kube-apiserver; then break; fi; sleep 2; done; elif sudo test -e \"\$manifest.rotation\"; then echo \"\$manifest.rotation left by an interrupted restart; moving it back\"; trap restore_manifest EXIT; else echo \"neither \$manifest nor \$manifest.rotation exists\" >&2; exit 1; fi; sudo mv \"\$manifest.rotation\" \"\$manifest\"; after=''; for n in \$(seq 1 60); do after=\$(sudo crictl ps --name kube-apiserver --state Running -q | head -n1); if [ -n \"\$after\" ] && [ \"\$after\" != \"\$before\" ] && curl -skf https://127.0.0.1:6443/readyz >/dev/null; then exit 0; fi; sleep 5; done; exit 1"
 }
 
 # D-ROTATE-ENDPOINT: restart_one sees only the API server of its node. Stopping that one also makes kube-vip on the
@@ -313,7 +315,7 @@ validate_control_planes "before phase 1"
 
 # A wrong etcd pod name (hostname) or an unreadable etcd would only show at phase 5, with the cluster already changed.
 if (( DRY_RUN == 0 && PHASE == 0 )); then
-  "$VERIFY" --preflight >/dev/null || { echo "the verifier cannot read etcd; nothing was changed." >&2; exit 1; }
+  "$VERIFY" --preflight >/dev/null || { echo "the verifier cannot read etcd; this run changed nothing. Update both scripts together (etcd-encryption-check.sh needs --preflight)." >&2; exit 1; }
 fi
 
 EXISTING_KEYS=""
@@ -467,4 +469,5 @@ if (( PHASE < 7 )); then
   save_phase 7
   clear_state
 fi
+if (( DRY_RUN )); then echo "DRY-RUN end: nothing was changed."; exit 0; fi
 echo "Rotation phases complete. Active key: $NEW_KEY_NAME (previous: $BEFORE_KEY_NAME)."

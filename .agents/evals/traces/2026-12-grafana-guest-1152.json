@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-grafana-guest-1152",
+  "task": "Refuse the group guest in Grafana (owner decision 2026-12-27) and correct the etcd recovery texts after the cluster trial of #1197.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-grafana-guest-1152.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/app-sso-permission-matrix.md",
+      "docs/runbooks/audit-log-tenant.md",
+      "docs/runbooks/etcd-snapshot-backup.md",
+      "docs/vagrant/disaster-recovery.md",
+      "gitops/charts/narwhal-apps/templates/prometheus-stack.yaml",
+      "scripts/test/audit-tenant-local.py",
+      "scripts/test/lib/check-audit-tenant.py",
+      "scripts/test/regression-check-kakao.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One term of role_attribute_path, R516, the local trial's expectation, the permission matrix and runbooks. No other tool's guest policy changes."
+    },
+    {
+      "id": "e2",
+      "type": "observation",
+      "summary": "guest had Viewer in Grafana, which reads all platform logs, while Argo CD denies guests and the portal hides the Grafana link from them."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks and the rendered chart; no cluster.",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-audit-tenant.py --mutation-verify -> rc=0 (47 mutations rejected, one gives guest its Viewer back)",
+        "test:helm template of narwhal-apps -> role_attribute_path names cluster-admin, developer and viewer only",
+        "test:check-etcd-recovery.py and check-etcd-snapshot-backup.py -> rc=0; markdownlint-changed -> rc=0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "limitation",
+      "summary": "Not verified: a login as guest on a cluster, and scripts/test/audit-tenant-local.py was changed but not run again. Existing Grafana sessions keep their role until they end."
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "The role mapping, its check and the texts are changed and pass the static checks (e4) with the limits of e5."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete within the stated scope."
+    }
+  ]
+}

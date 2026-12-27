@@ -200,7 +200,7 @@ def main() -> int:
 
         sessions = {u: login(u) for u in USERS}
         roles = {u: r for u, (_, r) in sessions.items()}
-        need(roles == {"admin": "Admin", "dev": "Editor", "view": "Viewer", "guest": "Viewer", "nobody": None, "other": None}, f"roles by group: {roles}")
+        need(roles == {"admin": "Admin", "dev": "Editor", "view": "Viewer", "guest": None, "nobody": None, "other": None}, f"roles by group: {roles}")
 
         def grafana_can_read(opener, uid: str) -> list[str]:
             """Every way of asking for the audit tenant that returned an audit line written after the switch."""
@@ -226,7 +226,7 @@ def main() -> int:
                 {"refId": "A", "datasource": {"type": "loki", "uid": "loki"}, "expr": query, "queryType": "range", "maxLines": 100}]}, opener=opener)[1]
 
         own = {"name": "mine", "type": "loki", "access": "proxy", "url": base, "jsonData": {"httpHeaderName1": "X-Scope-OrgID"}, "secureJsonData": {"httpHeaderValue1": "audit"}}
-        for user in ("view", "guest", "dev"):
+        for user in ("view", "dev"):
             opener = sessions[user][0]
             need("OLD-POD" in ds_query(opener, PODS) and "NEW-POD" in ds_query(opener, PODS), f"{user}: Grafana shows old and new platform logs")
             got = grafana_can_read(opener, "loki")

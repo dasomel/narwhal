@@ -9,6 +9,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+- **The group `guest` can no longer open Grafana (R516; D-1152-STRICT; #1152).** It had Viewer, which reads every platform log; Argo CD already denies guests and the portal hides the link from them. Existing Grafana sessions keep their role until they end.
 - **A damaged etcd snapshot no longer passes as the rollback point of a Kubernetes upgrade (R471b; D-K8SUP-SNAPHASH; #1191).** `etcdutl snapshot status` accepts cut and overwritten files, so the upgrade now also checks the size and the SHA-256 that `snapshot save` appends: a damaged new snapshot is removed and the upgrade stops before any change, and `--rollback` refuses the node whose checkpoint snapshot is damaged and says how to roll back without it.
 - **The four slowest static checks run their mutations in parallel (R403, R426, R441, R513).** Every mutation, scenario and accepted exception type is unchanged, and a stub that cannot be written now fails the check instead of counting as a rejected mutation.
 - **Guards for the sharded static regression run (R515).** R515 now runs the workflow's merge step on fixture reports and covers four untested merge rules; CI keeps the merged report with the evidence artifact, keeps shard reports 7 days, names the warning ids, and records the duration of the whole run instead of the merge.

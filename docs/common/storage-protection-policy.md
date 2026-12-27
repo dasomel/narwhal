@@ -211,6 +211,11 @@ InProgress 전용 gauge는 추가하지 않았다. items 개수나 누적 attemp
 초기 설치의 첫 성공 전에는 26시간 유예한다. Prometheus 재시작·수집 공백으로 pending 시간이 초기화될 수 있고,
 첫 scrape 전 발생한 counter 증가나 두 scrape 사이 재시작으로 사라진 증가는 놓칠 수 있다.
 삭제되어 모든 시리즈가 사라진 개별 스케줄은 이 규칙만으로 감지하지 못한다. 일일 스케줄 주기를 바꾸면 26시간 기준도 재검토한다.
+반대로 스케줄만 삭제하고 기존 `Completed` `Backup` CR이 남아 있으면, Velero가 매분 백업을 재동기화하면서 `velero_backup_last_successful_timestamp`를 유지하므로 삭제된 스케줄의 백업 TTL(예: `daily-databases`는 최대 14일) 동안 `VeleroBackupStale`(critical)이 계속 울릴 수 있다. 따라서 스케줄 제거를 동기화한 뒤에는 남아 있는 0건 백업을 `kubectl delete backup`(S3 버킷에서 다시 동기화됨)이 아니라 `DeleteBackupRequest`를 생성하는 Velero CLI로 정리한다:
+
+```bash
+kubectl exec -n storage deploy/velero -c velero -- /velero backup delete --selector velero.io/schedule-name=velero-daily-databases --confirm
+```
 
 진단: `kubectl -n storage get backups.velero.io`로 phase를 보고 `velero backup describe <name> --details -n storage`와
 서버/node-agent 로그, `kubectl -n storage get podvolumebackups.velero.io`를 확인한다.

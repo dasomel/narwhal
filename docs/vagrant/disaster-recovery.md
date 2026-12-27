@@ -2280,7 +2280,7 @@ kubectl get pv | grep nfs
 NFS 쓰기 실패나 지연이 발생한 뒤 SeaweedFS filer(`nfs-csi` 볼륨 위의 LevelDB)를 점검할 때 따른다.
 
 - **정상처럼 보이는 filer는 증거가 아니다.** `seaweedfs-filer`는 메모리에 캐시된 엔트리로 응답할 수 있으므로, Pod가 Running이거나 당장 S3/filer 조회가 되더라도 메타데이터가 디스크에 온전히 기록됐다는 뜻이 아니다(2026-12-27 장애에서 11시간 동안 정상처럼 보이다 재시작 후 유실이 드러남).
-- **계획된 filer 재시작 전 `fs.meta.save` 및 비교:** 재시작 전에 먼저 `weed shell`로 메타데이터를 백업해 둔 뒤 의도적으로 filer를 재시작하고, 재시작 후 버킷과 엔트리를 이전 상태와 비교한다.
+- **계획된 filer 재시작 전 `fs.meta.save` 및 비교:** 재시작 전에 먼저 `weed shell`로 메타데이터를 백업해 둔 뒤 의도적으로 filer Pod를 삭제해 재시작하고(`rollout restart`의 PodTemplate 어노테이션은 Argo CD `selfHeal`이 되돌릴 수 있으므로 `delete pod` 후 Pod UID 변경을 확인한다), 재시작 후 버킷과 엔트리를 이전 상태와 비교한다.
 
   ```bash
   umask 077  # 버킷 전체의 파일 목록이 들어 있다
@@ -2288,10 +2288,17 @@ NFS 쓰기 실패나 지연이 발생한 뒤 SeaweedFS filer(`nfs-csi` 볼륨 �
   # /tmp는 Pod와 함께 사라지므로 재시작 전에 반드시 밖으로 복사하고 두 해시가 같은지 확인한다
   kubectl exec -n storage seaweedfs-filer-0 -- cat /tmp/filer.meta > "filer-$(date +%Y%m%dT%H%M).meta"
   kubectl exec -n storage seaweedfs-filer-0 -- sha256sum /tmp/filer.meta && shasum -a 256 filer-*.meta
-  # 재시작 전후에 각각 실행해 비교한다
+  # 재시작 전 상태 기록
   kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.tree /buckets' | weed shell" | tail -1
-  kubectl -n storage rollout restart statefulset/seaweedfs-filer
+  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.list' | weed shell"
+  # Pod 삭제로 재기동 및 UID 변경·rollout 완료 확인
+  OLD_UID=$(kubectl get pod seaweedfs-filer-0 -n storage -o jsonpath='{.metadata.uid}')
+  kubectl -n storage delete pod seaweedfs-filer-0
   kubectl -n storage rollout status statefulset/seaweedfs-filer --timeout=180s
+  NEW_UID=$(kubectl get pod seaweedfs-filer-0 -n storage -o jsonpath='{.metadata.uid}')
+  test "${OLD_UID}" != "${NEW_UID}"
+  # 재시작 후 상태 비교
+  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.tree /buckets' | weed shell" | tail -1
   kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.list' | weed shell"
   ```
 

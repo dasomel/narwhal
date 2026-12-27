@@ -479,7 +479,8 @@ EOF
 
         if [ "${RESTORE_DONE}" = "true" ]; then
           PVR_JSON=""
-          if PVR_JSON=$(kubectl get podvolumerestores.velero.io -n "${VELERO_NS}" -o json); then
+          if PVR_JSON=$(kubectl get podvolumerestores.velero.io -n "${VELERO_NS}" \
+            -l "velero.io/restore-name=${RESTORE_NAME}" -o json); then
             PVR_SUMMARY=""
             if PVR_SUMMARY=$(PVR_JSON="${PVR_JSON}" python3 - "${RESTORE_NAME}" <<'PY'
 import json
@@ -554,24 +555,10 @@ PY
         echo "  Cleaning up '${RESTORE_TEST_NS}' namespace..."
         if kubectl delete namespace "${RESTORE_TEST_NS}" --timeout=120s; then
           pass "Cleanup: namespace '${RESTORE_TEST_NS}' deleted"
-          PV_JSON=""
-          if PV_JSON=$(kubectl get pv -o json); then
-            RELEASED_PVS=$(PV_JSON="${PV_JSON}" python3 - "${RESTORE_TEST_NS}" <<'PY'
-import json
-import os
-import sys
-
-ns = sys.argv[1]
-data = json.loads(os.environ["PV_JSON"])
-for item in data.get("items", []):
-    phase = (item.get("status") or {}).get("phase")
-    claim_ns = ((item.get("spec") or {}).get("claimRef") or {}).get("namespace")
-    if phase == "Released" and claim_ns == ns:
-        name = (item.get("metadata") or {}).get("name")
-        if name:
-            print(name)
-PY
-            )
+          # jsonpath, not JSON in the environment: Linux limits one string there to 128 KiB
+          if RELEASED_PVS=$(kubectl get pv \
+            -o jsonpath='{range .items[*]}{.status.phase}{" "}{.spec.claimRef.namespace}{" "}{.metadata.name}{"\n"}{end}' \
+            | awk -v ns="${RESTORE_TEST_NS}" '$1 == "Released" && $2 == ns { print $3 }'); then
             if [ -n "${RELEASED_PVS}" ]; then
               while IFS= read -r pv; do
                 [ -n "${pv}" ] || continue

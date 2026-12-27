@@ -2294,6 +2294,7 @@ NFS 쓰기 실패나 지연이 발생한 뒤 SeaweedFS filer(`nfs-csi` 볼륨 �
   # Pod 삭제로 재기동 및 UID 변경·rollout 완료 확인
   OLD_UID=$(kubectl get pod seaweedfs-filer-0 -n storage -o jsonpath='{.metadata.uid}')
   kubectl -n storage delete pod seaweedfs-filer-0
+  kubectl -n storage wait --for=create pod/seaweedfs-filer-0 --timeout=60s
   kubectl -n storage rollout status statefulset/seaweedfs-filer --timeout=180s
   NEW_UID=$(kubectl get pod seaweedfs-filer-0 -n storage -o jsonpath='{.metadata.uid}')
   test "${OLD_UID}" != "${NEW_UID}"

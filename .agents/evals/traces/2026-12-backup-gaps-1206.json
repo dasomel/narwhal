@@ -45,11 +45,11 @@
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "scope": "Static checks, helm template diff, R520 stubbed-/bin/bash behavioral suite and 21 mutations, syntax/lint checks, and trace/eval gates on the local worktree; first version of verify-backup.sh --restore ran on the local cluster on 2026-12-28 (7/7 passed, 263412 bytes, PV removed), whereas Round 2 changes ran against stubs only.",
+      "scope": "Static checks, helm template diff, R520 stubbed-/bin/bash behavioral suite and 21 mutations, syntax/lint checks, and trace/eval gates on the local worktree; first version of verify-backup.sh --restore ran on the local cluster on 2026-12-28 (7/7 passed, 263412 bytes, PV removed), and the reviewed version too; timeout, foreign-namespace and policy-failure paths ran against stubs only.",
       "evidence": [
         "test:helm template narwhal-apps before/after diff -> only daily-databases schedule block removed",
         "test:python3 scripts/test/lib/check-velero-schedules.py --mutation-verify (R520) -> 7 behavioral scenarios and 21/21 mutations rejected (<20s)",
-        "test:local-cluster verify-backup.sh --restore (first version, 2026-12-28) -> 7 of 7 passed, 263412 bytes, Released PV removed; Round 2 changes verified with stubs only",
+        "test:local-cluster verify-backup.sh --restore (first version, 2026-12-28) -> 7 of 7 passed, 263412 bytes, Released PV removed; reviewed version: 7 of 7 passed as well; failure paths with stubs only",
         "test:R277 (check-velero-pvb-excludes.py), R278 (check-verify-backup-qualified.sh), R271 (check-verify-backup-anon.sh), R280 (check-velero-volume-policy.py --mutation-verify 28/28), R231 (check-storage-protection-policy.py --mutation-verify), R294 (check-velero-alerts.py 15 promtool cases), R468 (check-alert-runbook-links.py --mutation-verify 36 mutations) -> all rc 0",
         "test:/bin/bash -n, shellcheck -S warning on verify-backup.sh, markdownlint-changed.py, trace/eval gates -> all rc 0"
       ]
@@ -57,13 +57,13 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "All #1206/#1205 fixes, Round 2 review fixes, and R520 (21 mutations) are implemented and verified. First version of --restore passed on local cluster on 2026-12-28 (7/7 passed, 263412 bytes, PV removed); Round 2 changes verified against stubs only. Tempo startupProbe remains open because chart 3.2.2 has no startupProbe value."
+      "summary": "All #1206/#1205 fixes, Round 2 review fixes, and R520 (21 mutations) are implemented and verified. First version of --restore passed on local cluster on 2026-12-28 (7/7 passed, 263412 bytes, PV removed); the reviewed version passed there too, failure paths against stubs only. Tempo startupProbe remains open because chart 3.2.2 has no startupProbe value."
     },
     {
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete; first --restore version verified on local cluster (2026-12-28), Round 2 verified against stubs only, Tempo startupProbe left open per chart 3.2.2 inspection."
+      "summary": "Complete; first --restore version verified on local cluster (2026-12-28), reviewed version verified there too, failure paths against stubs only, Tempo startupProbe left open per chart 3.2.2 inspection."
     }
   ]
 }

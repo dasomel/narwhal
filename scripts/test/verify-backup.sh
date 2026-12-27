@@ -158,7 +158,7 @@ if should_run "velero"; then
 
     # Backup age check (within 24h = 86400 seconds)
     if [ -n "${BACKUP_START}" ]; then
-      BACKUP_TS=$(date -d "${BACKUP_START}" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%SZ" "${BACKUP_START}" +%s 2>/dev/null || echo "0")
+      BACKUP_TS=$(date -d "${BACKUP_START}" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "${BACKUP_START}" +%s 2>/dev/null || echo "0")
       NOW_TS=$(date +%s)
       AGE_SECONDS=$(( NOW_TS - BACKUP_TS ))
       AGE_HOURS=$(( AGE_SECONDS / 3600 ))

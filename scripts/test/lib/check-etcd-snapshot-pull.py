@@ -243,9 +243,12 @@ def sc_status(box: Box) -> None:
         out = box.run("--dir", str(directory), *extra, rc=3, STUB_READYZ="connection refused")
         assert len(out.splitlines()) == 1 and out.startswith("UNREACHABLE:"), out
         assert CONTEXT in out and len(box.calls("osascript")) == rc
+        assert "Local Network" not in out, out
     for directory in (box.tmp / "none", box.put(box.tmp / "dmg", name(1), b"not-cms").parent):
         out = box.run("--status", "--dir", str(directory), rc=1, context=False)
         assert "no good snapshot copy" in out, out
+    out = box.run(rc=3, STUB_READYZ="dial tcp 192.0.2.1:6443: connect: no route to host")
+    assert len(out.splitlines()) == 1 and "allow Local Network" in out, out
     out = box.run(rc=1, STUB_READYZ="error: You must be logged in (Unauthorized)")
     assert "rejected the credentials" in out, out
     box.filer.objects = {name(72): box.a}  # the CronJob stopped: the pull works, the copy is old
@@ -357,8 +360,9 @@ def scenario(root: Path, which: str) -> None:
 # (what breaks, old text in the script, new text, scenario that must fail)
 MUTATIONS = (
     ("context not required", "    if not args.context:\n", "    if False:\n", "context"),
-    ("unreachable counts as success", "local copies unchanged\", 3)", "local copies unchanged\", 0)",
+    ("unreachable counts as success", "                   3)\n", "                   0)\n",
      "status"),
+    ("permission hint lost", '"no route to host" in probe.stderr', "False", "status"),
     ("local port fixed", '":8888")', '"8888:8888")', "copy"),
     ("directory mode left open", "args.dir.chmod(0o700)", "args.dir.chmod(0o755)", "copy"),
     ("port-forward left running", "        proc.kill()\n        proc.wait()\n    if new",

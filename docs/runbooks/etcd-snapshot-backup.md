@@ -280,9 +280,12 @@ python3 scripts/ops/pull-etcd-snapshot.py --uninstall-agent
 - **에이전트:** 설치할 때의 스크립트 경로, kubeconfig, context를 plist에 고정합니다. 스크립트를 옮기면 새 경로에서 `--install-agent`를
   다시 실행하십시오. 옮긴 뒤 다시 설치하지 않으면 복사도 알림도 **아무 말 없이** 멈춥니다. 설치 뒤와 가끔 `launchctl print
   gui/$(id -u)/io.narwhal.etcd-snapshot-pull`(`last exit code`), 로그, `--status`를 확인하십시오. 재설치가 실패하면 한 번 더 실행하십시오.
+- **macOS 로컬 네트워크 권한:** launchd 에이전트는 이 권한이 있어야 클러스터 주소에 접속합니다(Apple TN3179). 권한이 없으면 터미널에서는
+  되는데 에이전트만 `no route to host`로 실패하고 종료 코드 `3`을 냅니다. **시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크**에서
+  허용한 뒤 `launchctl kickstart -k gui/$(id -u)/io.narwhal.etcd-snapshot-pull`로 다시 실행하고 `last exit code = 0`을 확인하십시오.
 - **복원:** 5.1절 기준으로 사고 **전** 시각의 파일을 골라 5.4절로 갑니다.
 - **Mac 자체가 보호 대상이 됩니다.** FileVault, 화면 잠금, 백업 접근 통제를 유지하십시오.
   `/etc/kubernetes/enc`, `/etc/kubernetes/pki`, 수신자 개인키는 3절대로 따로 보관하고 **snapshot 옆에 두지 마십시오.**
 - **다루지 않는 것:** Mac과 클러스터를 동시에 잃는 사고(같은 Mac의 Vagrant VM은 디스크를 잃으면 사본도 함께 잃습니다).
-- **확인한 범위:** `vagrant-narwhal`에서 수동 복사와 재실행(`up to date`)을 실행했고, 실패 경로와 에이전트 설치·해제는 스텁으로만
-  시험했습니다(R519). 실제 macOS `launchd` 세션에는 설치하지 않았습니다.
+- **확인한 범위:** `vagrant-narwhal`에서 수동 복사와 재실행(`up to date`)을 실행했습니다. 실제 macOS `launchd` 에이전트는 설치와 시작까지
+  됐지만, 2026-12-27의 세 번 실행이 모두 위의 접속 거부로 끝났습니다(종료 코드 `3`). **에이전트의 자동 복사 성공은 아직 확인하지 못했습니다.**

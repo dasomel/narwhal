@@ -218,7 +218,11 @@ def pull(args):
     if probe.returncode:
         if re.search("unauthorized|forbidden", probe.stderr, re.I):
             raise Fail(f"the cluster rejected the credentials ({where})")
-        raise Fail(f"UNREACHABLE: cluster cannot be reached ({where}); local copies unchanged", 3)
+        # macOS refuses a launchd agent without the Local Network permission with this same error.
+        hint = ("; if the cluster is up, allow Local Network for this agent (runbook section 6)"
+                if "no route to host" in probe.stderr else "")
+        raise Fail(f"UNREACHABLE: cluster cannot be reached ({where}); local copies unchanged{hint}",
+                   3)
     print(where)
     args.dir.mkdir(parents=True, exist_ok=True)
     args.dir.chmod(0o700)

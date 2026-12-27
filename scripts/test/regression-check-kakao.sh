@@ -4041,6 +4041,10 @@ PYEOF'
   # R517 (#1178): nothing took a regular snapshot of the control-plane etcd.
   check R517 "scheduled encrypted etcd snapshot (#1178): 6-hourly control-plane CronJob that mounts only the etcd CA and healthcheck client pair, plaintext in a bounded memory volume, etcdutl status before encryption; the manifest's encrypt script refuses a cut, bit-flipped or empty snapshot (appended SHA-256, which status does not check) and every bad recipient; its upload script expires only its own objects older than 7 days and outside the newest 28, only after a confirmed upload, and logs the ciphertext SHA-256 before retention; weak, EC and expiring recipients are refused; S3 identity without Read, bucket, ingress rule, activation (S3 Secret query/presence, Phase 2 pending and last success too) and encryption-key warnings, stale and absent alert promtool cases; 54 mutations rejected" \
     python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify
+
+  # R519 (#1178 follow-up): encrypted etcd snapshots sat only inside the cluster's own SeaweedFS.
+  check R519 "daily host-side etcd snapshot pull (#1178): pull-etcd-snapshot.sh (bash 3.2 + Linux, no private key) prints its target cluster, refuses unexpected contexts, fetches the newest valid etcd-<UTC>.snap.cms read-only through a free-port filer port-forward into a 0700 directory (files 0600) only after Content-Length, filer ETag MD5, upload log SHA-256 (when present) and CMS framing pass, reports up-to-date without re-downloading, never overwrites or deletes a good file on a failed fetch, keeps the newest 14 valid copies after a new good file without touching foreign files, exits 3 with one clear line when the cluster is unreachable, fails --status and notifies via osascript past 48h, and installs/uninstalls the macOS launchd agent without touching foreign files; 29 mutations rejected" \
+    python3 scripts/test/lib/check-etcd-snapshot-pull.py --mutation-verify
 }
 
 #=========================================

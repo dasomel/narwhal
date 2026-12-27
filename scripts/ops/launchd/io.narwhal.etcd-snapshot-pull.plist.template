@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Managed by narwhal pull-etcd-snapshot.sh -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.narwhal.etcd-snapshot-pull</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__SCRIPT_PATH__</string>
+    <string>--kubeconfig</string>
+    <string>__KUBECONFIG_PATH__</string>
+    <string>--context</string>
+    <string>__CONTEXT__</string>
+    <string>--dir</string>
+    <string>__TARGET_DIR__</string>
+    <string>--keep</string>
+    <string>__KEEP__</string>
+    <string>--max-age-hours</string>
+    <string>__MAX_AGE_HOURS__</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>__HOME__</string>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>86400</integer>
+  <key>StandardOutPath</key>
+  <string>__LOG_PATH__</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_PATH__</string>
+</dict>
+</plist>

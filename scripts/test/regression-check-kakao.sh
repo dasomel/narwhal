@@ -4053,6 +4053,10 @@ PYEOF'
   # R520 (#1206): Velero schedules have non-empty labelSelector values, and verify-backup.sh Restore uses allowed v1.19.0 spec fields (namespaceMapping) inside a deny-all NetworkPolicy with behavioral gates.
   check R520 "Velero schedule labelSelectors have non-empty label values across velero.yaml and 08-4-storage.sh, verify-backup.sh Restore spec uses only v1.19.0 CRD allowlisted fields including namespaceMapping without hiding API errors, and stubbed-kubectl /bin/bash tests pass happy path and fail closed on policy-apply failure, foreign namespace without purpose label, Restore timeout (keeping namespace with cleanup commands), and 0/missing itemsBackedUp; runnable Velero commands in the runbooks, 26 mutations rejected (#1206)" \
     python3 scripts/test/lib/check-velero-schedules.py --mutation-verify
+
+  # R521 (#1207): daily encrypted backup of Gitea persistent storage (devtools/gitea-backup -> s3://gitea-backup).
+  check R521 "daily encrypted Gitea backup (#1207): CronJob devtools/gitea-backup at 02:40 UTC inside devtools ambient mesh without gitea selector labels, memory work emptyDir, real archive/encrypt round-trip with manifest + git fsck --full retry + corrupt/missing/private-key refusals + zero plaintext left, 14d/KEEP_MIN=14 retention, read-less S3 identity + bucket + ingress/quota/alerts/promtool + Phase 2 recipient sync and activation, 46 mutations rejected" \
+    python3 scripts/test/lib/check-gitea-backup.py --mutation-verify
 }
 
 #=========================================

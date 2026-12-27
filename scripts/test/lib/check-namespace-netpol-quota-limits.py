@@ -59,7 +59,7 @@ MEASURED = {
 _JOB = (200, 256, 8000, 4096)
 COMPUTE_MEASURED = {
     "chaos-testing": ((100, 256, 1000, 512), (0, 0, 0, 0)), "database": ((350, 640, 8000, 3072), _JOB),
-    "devtools": ((2000, 3648, 39200, 16512), _JOB), "iam": ((900, 1474, 2700, 2498), _JOB),
+    "devtools": ((2000, 3648, 39200, 16512), (250, 384, 8500, 4864)), "iam": ((900, 1474, 2700, 2498), _JOB),
     "istio-system": ((250, 420, 12000, 2816), (0, 0, 0, 0)), "monitoring": ((915, 2848, 16400, 8192), _JOB),
     "nfs-quota-agent": ((50, 64, 100, 128), (0, 0, 0, 0)), "platform-system": ((1025, 1664, 9600, 6016), _JOB),
     "security-system": ((350, 1160, 1700, 3200), (2470, 4288, 66700, 48128)),
@@ -494,7 +494,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ("dev policy allows any ingress", DEV_NS, "    - from:\n        - podSelector: {}\n", "    - {}\n    - from:\n        - podSelector: {}\n"),
     ("dev policy loses the apisix rule", DEV_NS, "              app.kubernetes.io/name: apisix\n", "              app.kubernetes.io/name: other\n"),
     ("database quota loses limits.memory", QUOTAS, "    limits.memory: 13Gi\n", ""),
-    ("devtools limits.cpu below 2x measured", QUOTAS, 'limits.cpu: "108"', 'limits.cpu: "30"'),
+    ("devtools limits.cpu below 2x measured", QUOTAS, 'limits.cpu: "109"', 'limits.cpu: "30"'),
+    ("devtools limits.memory ignores gitea-backup Job burst", QUOTAS, "limits.memory: 47Gi", "limits.memory: 46Gi"),
     ("security-system limits.memory ignores scan Job bursts", QUOTAS, "limits.memory: 75Gi", "limits.memory: 7Gi"),
     ("security-system limits.cpu ignores scan Job bursts", QUOTAS, 'limits.cpu: "96"', 'limits.cpu: "4"'),
     ("storage limits.cpu ignores maintenance Job bursts", QUOTAS, 'limits.cpu: "80"', 'limits.cpu: "36"'),

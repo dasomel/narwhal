@@ -41,7 +41,8 @@ esac
 case "$*" in
   *"config view"*) printf '%s' {SERVER} ;;
   *"get --raw /readyz"*)
-    [ -z "$STUB_READYZ" ] || {{ echo "$STUB_READYZ" >&2; exit 1; }} ;;
+    [ -z "$STUB_READYZ" ] || [ "$(grep -c readyz "$STUB_DIR/kubectl.log")" -gt "${{STUB_REFUSED:-99}}" ] ||
+      {{ echo "$STUB_READYZ" >&2; exit 1; }} ;;
   *"-n storage port-forward seaweedfs-filer-0 :8888"*)
     [ -z "$STUB_PF_FAIL" ] || {{ echo "error: unable to forward port"; exit 1; }}
     echo $$ > "$STUB_DIR/pf.pid"
@@ -136,7 +137,7 @@ class Box:
         self.dir = self.home / "narwhal-backups/etcd"
         self.env = {**os.environ, "HOME": str(self.home), "STUB_DIR": str(tmp),
                     "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
-                    "STUB_PORT": str(filer.server_address[1])}
+                    "STUB_PORT": str(filer.server_address[1]), "ETCD_PULL_WAIT": "0"}
         self.env.pop("KUBECONFIG", None)
 
     def run(self, *args: str, rc: int = 0, context: bool = True, log: str = "",
@@ -244,11 +245,17 @@ def sc_status(box: Box) -> None:
         assert len(out.splitlines()) == 1 and out.startswith("UNREACHABLE:"), out
         assert CONTEXT in out and len(box.calls("osascript")) == rc
         assert "Local Network" not in out, out
+        assert sum("readyz" in call for call in box.calls("kubectl")) == 1
     for directory in (box.tmp / "none", box.put(box.tmp / "dmg", name(1), b"not-cms").parent):
         out = box.run("--status", "--dir", str(directory), rc=1, context=False)
         assert "no good snapshot copy" in out, out
-    out = box.run(rc=3, STUB_READYZ="dial tcp 192.0.2.1:6443: connect: no route to host")
+    # Refused by macOS: it asks the user only while the agent stays alive, so the script tries again.
+    refused = {"STUB_READYZ": "dial tcp 192.0.2.1:6443: connect: no route to host"}
+    out = box.run(rc=3, **refused)
     assert len(out.splitlines()) == 1 and "allow Local Network" in out, out
+    assert sum("readyz" in call for call in box.calls("kubectl")) == 12
+    box.filer.objects = {name(1): box.a}
+    assert "pulled:" in box.run("--dir", str(box.tmp / "asked"), STUB_REFUSED="3", **refused)
     out = box.run(rc=1, STUB_READYZ="error: You must be logged in (Unauthorized)")
     assert "rejected the credentials" in out, out
     box.filer.objects = {name(72): box.a}  # the CronJob stopped: the pull works, the copy is old
@@ -362,7 +369,10 @@ MUTATIONS = (
     ("context not required", "    if not args.context:\n", "    if False:\n", "context"),
     ("unreachable counts as success", "                   3)\n", "                   0)\n",
      "status"),
-    ("permission hint lost", '"no route to host" in probe.stderr', "False", "status"),
+    ("permission hint lost", 'if "no route to host" in probe.stderr', "if False", "status"),
+    ("agent exits before macOS can ask", "PROMPT_TRIES, PROMPT_WAIT = 12,",
+     "PROMPT_TRIES, PROMPT_WAIT = 1,", "status"),
+    ("every failure waits", ' or "no route to host" not in probe.stderr', "", "status"),
     ("local port fixed", '":8888")', '"8888:8888")', "copy"),
     ("directory mode left open", "args.dir.chmod(0o700)", "args.dir.chmod(0o755)", "copy"),
     ("port-forward left running", "        proc.kill()\n        proc.wait()\n    if new",

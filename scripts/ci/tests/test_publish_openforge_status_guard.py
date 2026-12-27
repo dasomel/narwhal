@@ -35,6 +35,11 @@ class StatusPublishWorkflowRunGuard(unittest.TestCase):
         self.assertTrue(sep)
         self.assertNotIn("||", rest)
 
+    def test_called_workflow_gets_no_cache_access(self):
+        # It compiles third-party crates; a dispatch run could otherwise poison the cache
+        # that the portal release image build restores.
+        self.assertEqual(self.job.get("cache-mode"), "none")
+
 
 if __name__ == "__main__":
     unittest.main()

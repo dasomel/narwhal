@@ -466,8 +466,8 @@ def check_repo(root: Path = ROOT, overrides: Optional[Dict[str, str]] = None) ->
         if not re.search(r"-- +/velero ", text):
             errors.append(f"{rel}: no Velero command found")
         for line in text.splitlines():
-            for call in re.findall(r"kubectl [^|;]*?deploy(?:ment)?/velero[^|;]*", line):
-                if not re.search(r"deploy(?:ment)?/velero +-- +/velero ", call) or re.search(r" (-c|--container)[ =]", call.split(" -- ")[0]):
+            for call in re.findall(r"\bkubectl\b[^|;&]*?\bexec\b[^|;&]*?deploy(?:ment)?/velero(?![-\w])[^|;&]*", line):
+                if not re.search(r"deploy(?:ment)?/velero +-- +/velero(?![-\w])", call) or re.search(r" (-c|--container)[ =]", call.split(" -- ")[0]):
                     errors.append(f"{rel}: Velero command must be 'deployment/velero -- /velero', got '{call[:90]}'")
             if re.search(r"(^|[^/\w-])velero (backup|restore|schedule) [a-z]", line):
                 errors.append(f"{rel}: bare velero command: '{line.strip()[:90]}'")
@@ -572,6 +572,19 @@ def mutation_verify(root: Path = ROOT) -> None:
     }
 
     baseline.update({rel: (root / rel).read_text(encoding="utf-8") for rel in VELERO_DOCS})
+
+    # Positive regressions: non-exec kubectl commands and deploy/velero-ui must pass (#1207).
+    safe_ovr = dict(baseline)
+    safe_ovr[VELERO_DOCS[4]] = baseline[VELERO_DOCS[4]] + (
+        "\n```bash\n"
+        "kubectl logs -n storage deployment/velero --tail=20\n"
+        "kubectl rollout status -n storage deployment/velero\n"
+        "kubectl get deploy/velero-ui -n storage\n"
+        "```\n"
+    )
+    safe_errs = check_repo(root, overrides=safe_ovr)
+    if safe_errs:
+        raise AssertionError(f"Non-exec or velero-ui kubectl command unexpectedly rejected: {safe_errs}")
 
     mutations: List[Tuple[str, str, Any, str]] = [
         (

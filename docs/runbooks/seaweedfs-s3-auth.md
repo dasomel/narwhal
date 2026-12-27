@@ -199,7 +199,7 @@ kubectl -n s3auth-test wait --for=condition=Ready pod/w --timeout=180s
 [ "$(kubectl -n s3auth-test exec w -- cat /data/token)" = "$TOKEN" ] && echo RESTORE-OK || echo RESTORE-FAIL
 ```
 
-The commands use the CLI inside the server image, so its version always matches. Delete the test namespace and backup afterwards.
+The commands use the CLI inside the server image, so its version always matches (not run on a cluster in this `kubectl exec` form; verified syntactically against the Velero CRD and image layout in R520). Delete the test namespace and backup afterwards.
 
 **Multipart, delete and cross-bucket deny** (`scripts/verify/s3-client-check.py`, needs `boto3`, present
 in the CNPG postgres image; tested by R272). Keys go over stdin, never on the command line: access key,

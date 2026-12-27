@@ -1,798 +1,407 @@
 #!/usr/bin/env python3
-"""R519 (#1178 follow-up): daily host-side pull of the newest encrypted etcd snapshot.
+"""R519 (#1178 follow-up): daily host-side copy of the newest encrypted etcd snapshot.
 
-Verifies the static contract of `scripts/ops/pull-etcd-snapshot.sh`,
-`scripts/ops/launchd/io.narwhal.etcd-snapshot-pull.plist.template` and
-`docs/runbooks/etcd-snapshot-backup.md`, then executes `pull-etcd-snapshot.sh` under `/bin/bash`
-against stubs (`kubectl`, `launchctl`, `osascript`) and a local HTTP server acting as the SeaweedFS
-filer. `--mutation-verify` proves every guard fires.
+Runs `scripts/ops/pull-etcd-snapshot.py` against stubs (`kubectl`, `launchctl`, `osascript`) and a
+local HTTP server acting as the SeaweedFS filer, each scenario with its own HOME.
+`--mutation-verify` proves that the guards fire.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import hashlib
 import http.server
 import json
 import os
 import plistlib
-import re
-import shutil
-import stat
 import subprocess
 import sys
 import tempfile
 import threading
-import urllib.parse
 from pathlib import Path
 
 from hang_timeout import HANG_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = "scripts/ops/pull-etcd-snapshot.sh"
-PLIST_TPL = "scripts/ops/launchd/io.narwhal.etcd-snapshot-pull.plist.template"
+SCRIPT = "scripts/ops/pull-etcd-snapshot.py"
 RUNBOOK = "docs/runbooks/etcd-snapshot-backup.md"
-FILES = (SCRIPT, PLIST_TPL, RUNBOOK)
-BASH_BIN = "/bin/bash" if Path("/bin/bash").is_file() else "bash"
+CONTEXT = "vagrant-narwhal"
+SERVER = "https://192.168.56.100:6443"
+AGENT = "Library/LaunchAgents/io.narwhal.etcd-snapshot-pull.plist"
+FOREIGN = ("notes.txt", "openbao-20261220T043000Z.snap.cms", "etcd-manual.snap.cms",
+           "etcd-20260230T000000Z.snap.cms")
 
-_CMS_CACHE: dict[bytes, bytes] = {}
-
-
-def make_cms_ciphertext(payload: bytes = b"fake-etcd-snapshot-db-payload" * 32) -> bytes:
-    """Real BER indefinite-length CMS EnvelopedData DER produced by openssl, matching the CronJob."""
-    if payload in _CMS_CACHE:
-        return _CMS_CACHE[payload]
-    with tempfile.TemporaryDirectory(prefix="narwhal-r519-cms-") as tmp:
-        t = Path(tmp)
-        key, cert, plain, out = t / "r.key", t / "r.pem", t / "in.bin", t / "out.cms"
-        plain.write_bytes(payload)
-        subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "2",
-             "-subj", "/CN=r519", "-keyout", str(key), "-out", str(cert)],
-            check=True, capture_output=True, timeout=HANG_TIMEOUT,
-        )
-        subprocess.run(
-            ["openssl", "cms", "-encrypt", "-binary", "-aes-256-cbc", "-outform", "DER", "-stream",
-             "-in", str(plain), "-out", str(out), "-recip", str(cert), "-keyopt", "rsa_padding_mode:oaep"],
-            check=True, capture_output=True, timeout=HANG_TIMEOUT,
-        )
-        data = out.read_bytes()
-    assert data[:13].hex() == "308006092a864886f70d010703" and data[-2:].hex() == "0000"
-    _CMS_CACHE[payload] = data
-    return data
-
-
-def stamp_name(hours_ago: int = 1, extra_sec: int = 0) -> str:
-    dt = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_ago, seconds=extra_sec)
-    return f"etcd-{dt.strftime('%Y%m%dT%H%M%SZ')}.snap.cms"
-
-
-def static_check(root: Path) -> None:
-    script_path = root / SCRIPT
-    tpl_path = root / PLIST_TPL
-    runbook_path = root / RUNBOOK
-    assert script_path.is_file(), f"missing {SCRIPT}"
-    assert tpl_path.is_file(), f"missing {PLIST_TPL}"
-    assert runbook_path.is_file(), f"missing {RUNBOOK}"
-
-    syn = subprocess.run([BASH_BIN, "-n", str(script_path)], capture_output=True, text=True, timeout=HANG_TIMEOUT)
-    assert syn.returncode == 0, f"bash -n failed: {syn.stderr}"
-
-    src = script_path.read_text(encoding="utf-8")
-    assert "set -euo pipefail" in src and "umask 077" in src, "strict mode and umask 077 required"
-    for forbidden in ("declare -A", "mapfile", "readarray"):
-        assert not re.search(rf"\b{re.escape(forbidden)}\b", src), f"bash 4+ feature forbidden: {forbidden}"
-    assert not re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*(\^\^|,,)\}", src), "bash 4+ case modification forbidden"
-
-    # Never needs, asks for or accepts a private key, nor reads cluster S3 credentials.
-    code_lines = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-    for bad_key in ("PRIVATE KEY", "-inkey", "--private-key", "etcd-backup-s3-credentials", "ACCESS_SECRET_KEY"):
-        assert bad_key not in code_lines, f"pull script must not touch key/credential material: {bad_key}"
-    assert "port-forward seaweedfs-filer-0 :8888" in code_lines, "must port-forward filer on a free local port (:8888)"
-    assert "8888:8888" not in code_lines, "must not hardcode local port 8888"
-    assert 'KEEP="${KEEP:-14}"' in code_lines, "default retention KEEP must be 14"
-    assert 'MAX_AGE_HOURS="${MAX_AGE_HOURS:-48}"' in code_lines, "default staleness limit MAX_AGE_HOURS must be 48"
-
-    tpl = tpl_path.read_text(encoding="utf-8")
-    assert "<!-- Managed by narwhal pull-etcd-snapshot.sh -->" in tpl, "plist template needs managed marker"
-    rendered_sample = tpl
-    for ph, val in (
-        ("__SCRIPT_PATH__", "/opt/narwhal/scripts/ops/pull-etcd-snapshot.sh"),
-        ("__KUBECONFIG_PATH__", "/Users/op/.kube/config"),
-        ("__CONTEXT__", "narwhal"),
-        ("__TARGET_DIR__", "/Users/op/narwhal-backups/etcd"),
-        ("__KEEP__", "14"),
-        ("__MAX_AGE_HOURS__", "48"),
-        ("__HOME__", "/Users/op"),
-        ("__LOG_PATH__", "/Users/op/Library/Logs/io.narwhal.etcd-snapshot-pull.log"),
-    ):
-        assert ph in rendered_sample, f"plist template missing {ph}"
-        rendered_sample = rendered_sample.replace(ph, val)
-    pl = plistlib.loads(rendered_sample.encode("utf-8"))
-    assert pl["Label"] == "io.narwhal.etcd-snapshot-pull"
-    assert pl["RunAtLoad"] is True and pl["StartInterval"] == 86400, "launchd agent must run at load and once a day"
-    assert pl["StandardOutPath"].startswith("/Users/op/Library/Logs/")
-    assert pl["StandardErrorPath"].startswith("/Users/op/Library/Logs/")
-
-    rb = runbook_path.read_text(encoding="utf-8")
-    for required in (
-        "scripts/ops/pull-etcd-snapshot.sh",
-        "--install-agent",
-        "--uninstall-agent",
-        "--status",
-        "개인키를 쓰지 않습니다",
-        "5.4절",
-        "운영자 Mac 자체가 보호 대상",
-        "/etc/kubernetes/enc/encryption-config.yaml",
-        "/etc/kubernetes/pki/",
-        "~/narwhal-backups/etcd` 안이나 snapshot 옆에 두지 마십시오",
-        "운영자 Mac과 클러스터를 동시에 잃는",
-    ):
-        assert required in rb, f"{RUNBOOK} missing required guidance: {required}"
-
-
-class FilerState:
-    def __init__(self) -> None:
-        self.reset()
-
-    def reset(self) -> None:
-        self.objects: dict[str, bytes] = {}
-        self.extra_names: list[str] = []
-        self.page_size: int = 1000
-        self.mode: str = "ok"
-        self.head_calls: list[str] = []
-        self.get_calls: list[str] = []
-        self.list_calls: int = 0
-
-
-def start_filer_server(state: FilerState) -> http.server.ThreadingHTTPServer:
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: object) -> None:
-            return
-
-        def do_GET(self) -> None:
-            parsed = urllib.parse.urlsplit(self.path)
-            if parsed.path in ("/buckets/etcd-backup", "/buckets/etcd-backup/"):
-                state.list_calls += 1
-                if state.mode == "list_500":
-                    self.send_response(500)
-                    self.end_headers()
-                    return
-                if "application/json" not in (self.headers.get("Accept") or ""):
-                    self.send_response(406)
-                    self.end_headers()
-                    return
-                qs = urllib.parse.parse_qs(parsed.query)
-                after = (qs.get("lastFileName") or [""])[0]
-                all_names = sorted(set(state.objects) | set(state.extra_names))
-                if after:
-                    all_names = [n for n in all_names if n > after]
-                batch = all_names[: state.page_size]
-                more = len(all_names) > state.page_size
-                entries = [{"FullPath": f"/buckets/etcd-backup/{n}", "FileSize": len(state.objects.get(n, b"x"))}
-                           for n in batch]
-                payload = json.dumps({
-                    "Path": "/buckets/etcd-backup",
-                    "Entries": entries if entries else None,
-                    "Limit": state.page_size,
-                    "LastFileName": batch[-1] if batch else "",
-                    "ShouldDisplayLoadMore": more,
-                }).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
-            self._serve_object(head_only=False)
-
-        def do_HEAD(self) -> None:
-            self._serve_object(head_only=True)
-
-        def _serve_object(self, head_only: bool) -> None:
-            parsed = urllib.parse.urlsplit(self.path)
-            prefix = "/buckets/etcd-backup/"
-            if not parsed.path.startswith(prefix):
-                self.send_response(404)
-                self.end_headers()
-                return
-            name = parsed.path[len(prefix):]
-            if name not in state.objects:
-                self.send_response(404)
-                self.end_headers()
-                return
-            if head_only:
-                state.head_calls.append(name)
-            else:
-                state.get_calls.append(name)
-            if state.mode == "http_500" and not head_only:
-                self.send_response(500)
-                self.end_headers()
-                return
-            body = state.objects[name]
-            md5 = hashlib.md5(body).hexdigest()
-            etag = f'"{md5}"'
-            if state.mode == "bad_etag":
-                etag = '"' + ("0" * 32 if md5 != "0" * 32 else "1" * 32) + '"'
-            elif state.mode == "weak_etag":
-                etag = f'W/"{md5}"'
-            elif state.mode == "multipart_etag":
-                etag = f'"{md5}-2"'
-            elif state.mode == "drift_on_get" and not head_only:
-                etag = '"' + ("f" * 32 if md5 != "f" * 32 else "e" * 32) + '"'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("ETag", etag)
-            self.end_headers()
-            if not head_only:
-                out = body[:-5] if state.mode == "short_body" else body
-                self.wfile.write(out)
-
-    class Server(http.server.ThreadingHTTPServer):
-        daemon_threads = True
-
-    srv = Server(("127.0.0.1", 0), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv
-
-
-# Fast POSIX /bin/sh kubectl stub (~1ms startup vs ~35ms Python startup on macOS).
-KUBECTL_STUB = """#!/bin/sh
-printf '%s\\n' "$*" >> "${KUBECTL_LOG}"
-kc="${KUBECONFIG:-${HOME}/.kube/config}"
-ctx=""
-cmd=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --kubeconfig) kc="$2"; shift 2 ;;
-    --kubeconfig=*) kc="${1#*=}"; shift ;;
-    --context) ctx="$2"; shift 2 ;;
-    --context=*) ctx="${1#*=}"; shift ;;
-    --request-timeout) shift 2 ;;
-    --request-timeout=*) shift ;;
-    *) cmd="${cmd}${cmd:+ }$1"; shift ;;
-  esac
-done
-[ -f "${kc}" ] || exit 1
-case "${cmd}" in
-  "config current-context")
-    cur="$(sed -n 's/^current=//p' "${kc}")"
-    [ -n "${cur}" ] || exit 1
-    printf '%s\\n' "${cur}"
-    exit 0
-    ;;
-  "config view --minify"*)
-    [ -n "${ctx}" ] || ctx="$(sed -n 's/^current=//p' "${kc}")"
-    val="$(sed -n "s/^ctx:${ctx}=//p" "${kc}")"
-    [ -n "${val}" ] || exit 1
-    printf '%s\\n' "${val}"
-    exit 0
-    ;;
-  "get --raw /readyz")
-    case "${STUB_READYZ:-ok}" in
-      ok) printf 'ok\\n'; exit 0 ;;
-      unauthorized) printf 'Error from server (Unauthorized): Unauthorized\\n' >&2; exit 1 ;;
-      *) printf 'Unable to connect to the server: dial tcp 192.168.56.100:6443: connect: connection refused\\n' >&2; exit 1 ;;
-    esac
-    ;;
-  *"port-forward"*)
-    [ "${STUB_PF_FAIL:-0}" = "1" ] && { printf 'error: unable to forward port\\n' >&2; exit 1; }
-    case " ${cmd} " in
-      *" seaweedfs-filer-0 "*":8888 "*) ;;
-      *) printf 'unexpected port-forward: %s\\n' "${cmd}" >&2; exit 1 ;;
-    esac
-    printf 'Forwarding from 127.0.0.1:%s -> 8888\\n' "${STUB_FILER_PORT}"
-    exec sleep 30
-    ;;
-  *"logs"*)
-    case " ${cmd} " in
-      *" --tail=-1 "*) ;;
-      *) printf 'logs missing --tail=-1: %s\\n' "${cmd}" >&2; exit 1 ;;
-    esac
-    [ -f "${STUB_LOGS_FILE}" ] && cat "${STUB_LOGS_FILE}"
-    exit 0
-    ;;
+STUBS = {
+    "kubectl": f"""#!/bin/sh
+echo "$*" >> "$STUB_DIR/kubectl.log"
+case "$*" in
+  *"--context {CONTEXT} "*) ;;
+  *) echo "context was not found" >&2; exit 1 ;;
 esac
-printf 'unexpected kubectl call: %s\\n' "${cmd}" >&2
-exit 1
-"""
-
-LAUNCHCTL_STUB = """#!/bin/sh
-printf '%s\\n' "$*" >> "${LAUNCHCTL_LOG}"
-[ "${LAUNCHCTL_FAIL:-0}" = "1" ] && exit 1
-exit 0
-"""
-
-OSASCRIPT_STUB = """#!/bin/sh
-printf '%s\\n' "$*" >> "${OSASCRIPT_LOG}"
-exit 0
-"""
-
-KC_TEMPLATE = """current={current}
-ctx:narwhal=narwhal|https://192.168.56.100:6443
-ctx:narwhal-token=narwhal|https://192.168.56.100:6443
-ctx:narwhal-kakao=narwhal-kakao|https://127.0.0.1:6443
-ctx:wrong-cluster=beluga|https://10.9.9.9:6443
-"""
-
-
-class Harness:
-    def __init__(self, root: Path, tmp: Path, filer_state: FilerState, filer_port: int) -> None:
-        self.root = root
-        self.tmp = tmp
-        self.filer = filer_state
-        self.filer_port = filer_port
-        self.cms_a = make_cms_ciphertext(b"snapshot-A-payload" * 40)
-        self.cms_b = make_cms_ciphertext(b"snapshot-B-payload" * 45)
-        self.sha_a = hashlib.sha256(self.cms_a).hexdigest()
-        self.sha_b = hashlib.sha256(self.cms_b).hexdigest()
-
-        self.bin_dir = tmp / "bin"
-        self.bin_dir.mkdir()
-        for name, body in (("kubectl", KUBECTL_STUB), ("launchctl", LAUNCHCTL_STUB), ("osascript", OSASCRIPT_STUB)):
-            p = self.bin_dir / name
-            p.write_text(body, encoding="utf-8")
-            p.chmod(0o755)
-
-        self.home = tmp / "home"
-        (self.home / ".kube").mkdir(parents=True)
-        self.default_kc = self.home / ".kube/config"
-        self.default_kc.write_text(KC_TEMPLATE.format(current="narwhal"), encoding="utf-8")
-        self.alt_kc = tmp / "alt-kubeconfig"
-        self.alt_kc.write_text(KC_TEMPLATE.format(current="wrong-cluster"), encoding="utf-8")
-
-        self.logs_file = tmp / "pod.logs"
-        self.k_log = tmp / "kubectl.log"
-        self.l_log = tmp / "launchctl.log"
-        self.o_log = tmp / "osascript.log"
-
-    def run_pull(
-        self,
-        args: tuple[str, ...] = (),
-        *,
-        readyz: str = "ok",
-        logs: str = "",
-        pf_fail: bool = False,
-        kc_current: str = "narwhal",
-        extra_env: dict[str, str] | None = None,
-    ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str], list[str]]:
-        self.default_kc.write_text(KC_TEMPLATE.format(current=kc_current), encoding="utf-8")
-        self.logs_file.write_text(logs, encoding="utf-8")
-        for lf in (self.k_log, self.l_log, self.o_log):
-            if lf.exists():
-                lf.unlink()
-        env = {
-            **os.environ,
-            "HOME": str(self.home),
-            "PATH": f"{self.bin_dir}:{os.environ['PATH']}",
-            "STUB_FILER_PORT": str(self.filer_port),
-            "STUB_READYZ": readyz,
-            "STUB_PF_FAIL": "1" if pf_fail else "0",
-            "STUB_LOGS_FILE": str(self.logs_file),
-            "KUBECTL_LOG": str(self.k_log),
-            "LAUNCHCTL_LOG": str(self.l_log),
-            "OSASCRIPT_LOG": str(self.o_log),
-        }
-        for unset_k in ("KUBECONFIG", "CONTEXT", "EXPECTED_CONTEXT", "ETCD_SNAPSHOT_DIR", "KEEP", "MAX_AGE_HOURS"):
-            env.pop(unset_k, None)
-        if extra_env:
-            env.update(extra_env)
-        cp = subprocess.run(
-            [BASH_BIN, str(self.root / SCRIPT), *args],
-            env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT,
-        )
-        k_calls = self.k_log.read_text(encoding="utf-8").splitlines() if self.k_log.exists() else []
-        l_calls = self.l_log.read_text(encoding="utf-8").splitlines() if self.l_log.exists() else []
-        o_calls = self.o_log.read_text(encoding="utf-8").splitlines() if self.o_log.exists() else []
-        return cp, k_calls, l_calls, o_calls
-
-
-def sc_context(h: Harness) -> None:
-    for bad_args, cur, extra in (
-        ((), "wrong-cluster", None),
-        ((), "narwhal-kakao", None),
-        (("--context", "wrong-cluster"), "narwhal", None),
-        ((), "narwhal", {"CONTEXT": "wrong-cluster"}),
-        (("--kubeconfig", str(h.alt_kc)), "narwhal", None),
-    ):
-        cp, k_calls, _, _ = h.run_pull(bad_args, kc_current=cur, extra_env=extra)
-        assert cp.returncode == 2, f"wrong context must exit 2 ({bad_args}, cur={cur}): rc={cp.returncode}"
-        assert "unexpected" in cp.stderr, f"must explain context refusal: {cp.stderr}"
-        assert not any("/readyz" in c or "port-forward" in c for c in k_calls), "wrong context must not touch cluster API"
-
-
-def sc_copy_and_uptodate(h: Harness) -> None:
-    older_name = stamp_name(6)
-    newest_name = stamp_name(1)
-    h.filer.reset()
-    h.filer.page_size = 2
-    h.filer.objects = {older_name: h.cms_a, newest_name: h.cms_b}
-    h.filer.extra_names = ["foreign.txt", "etcd-manual.snap.cms", "etcd-20260230T000000Z.snap.cms"]
-    ok_log = f"snapshot OK: s3://etcd-backup/{newest_name} ({len(h.cms_b)} bytes, CMS/AES-256-CBC, sha256={h.sha_b})\n"
-
-    target_dir = h.home / "narwhal-backups/etcd"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_dir.chmod(0o755)  # script must tighten pre-existing directory mode to 0700
-
-    cp, _, _, o_calls = h.run_pull(logs=ok_log)
-    pulled = target_dir / newest_name
-    assert cp.returncode == 0, f"good copy failed: {cp.stderr}"
-    assert "Cluster: narwhal (context: narwhal, server: https://192.168.56.100:6443)" in cp.stdout
-    assert "log-verified" in cp.stdout and pulled.read_bytes() == h.cms_b
-    assert stat.S_IMODE(target_dir.stat().st_mode) == 0o700, "target dir must be 0700"
-    assert stat.S_IMODE(pulled.stat().st_mode) == 0o600, "snapshot file must be 0600"
-    assert [p.name for p in target_dir.iterdir()] == [newest_name], "no temp or extra files left"
-    assert h.filer.list_calls >= 2, "pagination must have been exercised"
-    assert not o_calls, "fresh snapshot must not trigger stale notification"
-
-    # Explicit --kubeconfig and --context narwhal-kakao also work.
-    kakao_dir = h.tmp / "kakao-backups"
-    cp_k, _, _, _ = h.run_pull(("--kubeconfig", str(h.alt_kc), "--context", "narwhal-kakao", "--dir", str(kakao_dir)), logs=ok_log)
-    assert cp_k.returncode == 0 and "Cluster: narwhal-kakao" in cp_k.stdout
-    assert (kakao_dir / newest_name).read_bytes() == h.cms_b
-
-    # Up to date: no second GET download, enforces 0600.
-    pulled.chmod(0o644)
-    h.filer.get_calls.clear()
-    cp2, _, _, _ = h.run_pull(logs=ok_log)
-    assert cp2.returncode == 0 and "up to date:" in cp2.stdout
-    assert h.filer.get_calls == [], f"up-to-date must not re-download body: {h.filer.get_calls}"
-    assert stat.S_IMODE(pulled.stat().st_mode) == 0o600
-
-
-def sc_failures_and_nolog(h: Harness) -> None:
-    newest_name = stamp_name(1)
-    fdir = h.tmp / "fail-dir"
-    fdir.mkdir(mode=0o700)
-    pulled = fdir / newest_name
-    pulled.write_bytes(h.cms_b)
-    pulled.chmod(0o600)
-    ok_log = f"snapshot OK: s3://etcd-backup/{newest_name} ({len(h.cms_b)} bytes, CMS/AES-256-CBC, sha256={h.sha_b})\n"
-
-    bad_head = bytearray(h.cms_a)
-    bad_head[0] ^= 0xFF
-    bad_tail = bytearray(h.cms_a)
-    bad_tail[-1] = 0x01
-    newer_bad = stamp_name(0, extra_sec=10)
-
-    failure_cases = [
-        ("wrong ETag (new name)", "bad_etag", {newer_bad: h.cms_a},
-         f"snapshot OK: s3://etcd-backup/{newer_bad} ({len(h.cms_a)} bytes, CMS/AES-256-CBC, sha256={h.sha_a})\n"),
-        ("weak ETag", "weak_etag", {newer_bad: h.cms_a}, ""),
-        ("multipart ETag", "multipart_etag", {newer_bad: h.cms_a}, ""),
-        ("wrong ETag on existing good name", "bad_etag", {newest_name: h.cms_b}, ok_log),
-        ("wrong SHA-256", "ok", {newer_bad: h.cms_a},
-         f"snapshot OK: s3://etcd-backup/{newer_bad} ({len(h.cms_a)} bytes, CMS/AES-256-CBC, sha256={'a' * 64})\n"),
-        ("pod log byte size mismatch", "ok", {newer_bad: h.cms_a},
-         f"snapshot OK: s3://etcd-backup/{newer_bad} ({len(h.cms_a) + 512} bytes, CMS/AES-256-CBC, sha256={h.sha_a})\n"),
-        ("malformed snapshot OK sha256", "ok", {newer_bad: h.cms_a},
-         f"snapshot OK: s3://etcd-backup/{newer_bad} ({len(h.cms_a)} bytes, CMS/AES-256-CBC, sha256=1234)\n"),
-        ("wrong SHA-256 on existing good name", "ok", {newest_name: h.cms_b},
-         f"snapshot OK: s3://etcd-backup/{newest_name} ({len(h.cms_b)} bytes, CMS/AES-256-CBC, sha256={'b' * 64})\n"),
-        ("different bytes under existing good name without log", "ok", {newest_name: h.cms_a}, ""),
-        ("damaged CMS head", "ok", {newer_bad: bytes(bad_head)},
-         f"snapshot OK: s3://etcd-backup/{newer_bad} ({len(bad_head)} bytes, CMS/AES-256-CBC, sha256={hashlib.sha256(bytes(bad_head)).hexdigest()})\n"),
-        ("truncated CMS tail", "ok", {newer_bad: bytes(bad_tail)},
-         f"snapshot OK: s3://etcd-backup/{newer_bad} ({len(bad_tail)} bytes, CMS/AES-256-CBC, sha256={hashlib.sha256(bytes(bad_tail)).hexdigest()})\n"),
-        ("cut-short HTTP body", "short_body", {newer_bad: h.cms_a}, ""),
-        ("HTTP 500 on download", "http_500", {newer_bad: h.cms_a}, ""),
-        ("HTTP 500 on listing", "list_500", {newer_bad: h.cms_a}, ""),
-        ("ETag drift between HEAD and GET", "drift_on_get", {newer_bad: h.cms_a}, ""),
-        ("empty bucket", "ok", {}, ""),
-    ]
-    for label, mode, objs, log_text in failure_cases:
-        h.filer.reset()
-        h.filer.mode = mode
-        h.filer.objects = objs
-        cp, _, _, _ = h.run_pull(("--dir", str(fdir)), logs=log_text)
-        assert cp.returncode == 1, f"{label}: expected rc=1, got rc={cp.returncode} ({cp.stdout} / {cp.stderr})"
-        assert [p.name for p in fdir.iterdir()] == [newest_name], f"{label}: left temp or deleted good file"
-        assert pulled.read_bytes() == h.cms_b, f"{label}: good file modified"
-
-    # No log line: succeeds when size, ETag MD5 and CMS framing pass.
-    nolog_dir = h.tmp / "nolog-dir"
-    older_name = stamp_name(6)
-    h.filer.reset()
-    h.filer.objects = {newest_name: h.cms_b}
-    other_log = f"snapshot OK: s3://etcd-backup/{older_name} ({len(h.cms_a)} bytes, CMS/AES-256-CBC, sha256={h.sha_a})\n"
-    cp, _, _, _ = h.run_pull(("--dir", str(nolog_dir)), logs=other_log)
-    assert cp.returncode == 0 and (nolog_dir / newest_name).read_bytes() == h.cms_b, f"no-log case failed: {cp.stderr}"
-    assert "no 'snapshot OK' log line found" in cp.stderr
-
-
-def sc_unreachable_and_status(h: Harness) -> None:
-    fresh_dir = h.tmp / "fresh-status"
-    fresh_dir.mkdir(mode=0o700)
-    fresh_name = stamp_name(2)
-    (fresh_dir / fresh_name).write_bytes(h.cms_b)
-
-    cp, _, _, o_calls = h.run_pull(("--dir", str(fresh_dir)), readyz="unreachable")
-    lines = [l for l in (cp.stdout + cp.stderr).splitlines() if l.strip()]
-    assert cp.returncode == 3, f"cluster unreachable must exit 3, got {cp.returncode}"
-    assert len(lines) == 1 and "UNREACHABLE:" in lines[0] and "narwhal" in lines[0], f"expected 1 clear line: {lines}"
-    assert not o_calls, "fresh local copy must not notify on unreachable cluster"
-
-    cp_auth, _, _, _ = h.run_pull(("--dir", str(fresh_dir)), readyz="unauthorized")
-    assert cp_auth.returncode == 1
-
-    empty_dir = h.tmp / "empty-status"
-    cp_empty, k_calls, _, _ = h.run_pull(("--status", "--dir", str(empty_dir)), readyz="unreachable")
-    assert cp_empty.returncode == 1 and "STALE:" in cp_empty.stdout and k_calls == []
-
-    dmg_dir = h.tmp / "dmg-status"
-    dmg_dir.mkdir(mode=0o700)
-    (dmg_dir / stamp_name(1)).write_bytes(b"corrupt-non-cms")
-    cp_dmg, _, _, _ = h.run_pull(("--status", "--dir", str(dmg_dir)))
-    assert cp_dmg.returncode == 1 and "ignoring damaged local file" in cp_dmg.stderr
-
-    cp_ok, k_calls, _, o_calls = h.run_pull(("--status", "--dir", str(fresh_dir)), readyz="unreachable")
-    assert cp_ok.returncode == 0 and "OK:" in cp_ok.stdout and k_calls == [] and not o_calls
-
-    stale_dir = h.tmp / "stale-dir"
-    stale_dir.mkdir(mode=0o700)
-    stale_name = stamp_name(49)
-    (stale_dir / stale_name).write_bytes(h.cms_a)
-    cp_stale, _, _, o_calls = h.run_pull(("--status", "--dir", str(stale_dir)))
-    assert cp_stale.returncode == 1 and "STALE:" in cp_stale.stdout and stale_name in cp_stale.stdout
-    assert len(o_calls) == 1 and "display notification" in o_calls[0]
-
-    mid_dir = h.tmp / "mid-dir"
-    mid_dir.mkdir(mode=0o700)
-    (mid_dir / stamp_name(30)).write_bytes(h.cms_a)
-    assert h.run_pull(("--status", "--dir", str(mid_dir)))[0].returncode == 0
-    assert h.run_pull(("--status", "--dir", str(mid_dir), "--max-age-hours", "24"))[0].returncode == 1
-
-    cp_unreach_stale, _, _, o_calls = h.run_pull(("--dir", str(stale_dir)), readyz="unreachable")
-    u_lines = [l for l in (cp_unreach_stale.stdout + cp_unreach_stale.stderr).splitlines() if l.strip()]
-    assert cp_unreach_stale.returncode == 3 and len(u_lines) == 1 and len(o_calls) == 1
-
-
-def sc_retention(h: Harness) -> None:
-    ret_dir = h.tmp / "retention-dir"
-    ret_dir.mkdir(mode=0o700)
-    s1, s2, s3, s4, s5 = stamp_name(10), stamp_name(8), stamp_name(6), stamp_name(4), stamp_name(1)
-    for sn in (s1, s2, s3, s4):
-        p = ret_dir / sn
-        p.write_bytes(h.cms_a)
-        p.chmod(0o600)
-    foreign_files = {
-        "notes.txt": b"operator note",
-        "openbao-20261220T043000Z.snap.cms": b"other backup",
-        "etcd-manual.snap.cms": b"manual export",
-        "etcd-20260230T000000Z.snap.cms": b"invalid calendar date",
-    }
-    for fn, fbytes in foreign_files.items():
-        (ret_dir / fn).write_bytes(fbytes)
-    (ret_dir / "keep-subdir").mkdir()
-    (ret_dir / "keep-subdir/file.txt").write_text("keep", encoding="utf-8")
-
-    # Failed pull with 4 > keep=3 valid snapshots must delete NOTHING.
-    h.filer.reset()
-    h.filer.mode = "bad_etag"
-    h.filer.objects = {s5: h.cms_b}
-    cp, _, _, _ = h.run_pull(("--dir", str(ret_dir), "--keep", "3"))
-    assert cp.returncode == 1
-    assert {s1, s2, s3, s4} <= {p.name for p in ret_dir.iterdir()}, "failed pull must not expire snapshots"
-
-    # Up-to-date pull (s4 already newest on disk) must delete NOTHING ("delete only after a new good file").
-    h.filer.reset()
-    h.filer.objects = {s4: h.cms_a}
-    cp, _, _, _ = h.run_pull(("--dir", str(ret_dir), "--keep", "3"))
-    assert cp.returncode == 0 and "up to date:" in cp.stdout
-    assert {s1, s2, s3, s4} <= {p.name for p in ret_dir.iterdir()}, "up-to-date must not delete old snapshots"
-
-    # New good pull (s5) prunes s1 and s2, keeps s3/s4/s5 and all foreign entries.
-    h.filer.reset()
-    h.filer.objects = {s5: h.cms_b}
-    cp, _, _, _ = h.run_pull(("--dir", str(ret_dir), "--keep", "3"))
-    assert cp.returncode == 0
-    remaining = {p.name for p in ret_dir.iterdir()}
-    assert remaining == {s3, s4, s5, *foreign_files, "keep-subdir"}, f"unexpected retention result: {remaining}"
-    for fn, fbytes in foreign_files.items():
-        assert (ret_dir / fn).read_bytes() == fbytes
-    assert (ret_dir / "keep-subdir/file.txt").read_text(encoding="utf-8") == "keep"
-
-    # Default KEEP=14 keeps 14 and expires the 15th.
-    def14_dir = h.tmp / "keep14-dir"
-    def14_dir.mkdir(mode=0o700)
-    old14 = [stamp_name(40 - i) for i in range(14)]
-    for sn in old14:
-        (def14_dir / sn).write_bytes(h.cms_a)
-    newest15 = stamp_name(1)
-    h.filer.reset()
-    h.filer.objects = {newest15: h.cms_b}
-    cp14, _, _, _ = h.run_pull(("--dir", str(def14_dir),))
-    assert cp14.returncode == 0
-    assert {p.name for p in def14_dir.iterdir()} == {*old14[1:], newest15}, "default KEEP=14 must keep 14"
-
-
-def sc_agent(h: Harness) -> None:
-    plist_file = h.home / "Library/LaunchAgents/io.narwhal.etcd-snapshot-pull.plist"
-    snap_keep = h.home / "narwhal-backups/etcd"
-    snap_keep.mkdir(parents=True, exist_ok=True)
-    kept_file = snap_keep / stamp_name(2)
-    kept_file.write_bytes(h.cms_a)
-
-    cp_bad_inst, _, l_calls, _ = h.run_pull(("--install-agent",), kc_current="wrong-cluster")
-    assert cp_bad_inst.returncode == 2 and not plist_file.exists() and not l_calls
-
-    plist_file.parent.mkdir(parents=True, exist_ok=True)
-    foreign_plist = b"<?xml version='1.0'?><plist version='1.0'><dict><key>Label</key><string>foreign</string></dict></plist>"
-    plist_file.write_bytes(foreign_plist)
-    cp_fi, _, l_calls_i, _ = h.run_pull(("--install-agent",))
-    assert cp_fi.returncode == 1 and "foreign file" in cp_fi.stderr and plist_file.read_bytes() == foreign_plist and not l_calls_i
-    cp_fu, _, l_calls_u, _ = h.run_pull(("--uninstall-agent",))
-    assert cp_fu.returncode == 1 and "foreign file" in cp_fu.stderr and plist_file.read_bytes() == foreign_plist and not l_calls_u
-    plist_file.unlink()
-
-    cp_inst, _, l_calls, _ = h.run_pull(("--install-agent", "--keep", "10"))
-    assert cp_inst.returncode == 0 and "Installed launchd agent" in cp_inst.stdout and plist_file.is_file()
-    pl_doc = plistlib.loads(plist_file.read_bytes())
-    prog_args = pl_doc["ProgramArguments"]
-    assert prog_args[0] == "/bin/bash"
-    for idx in (1, 3, 7):
-        assert prog_args[idx].startswith("/"), f"expected absolute path in ProgramArguments[{idx}]: {prog_args[idx]}"
-    assert prog_args[prog_args.index("--context") + 1] == "narwhal"
-    assert prog_args[prog_args.index("--keep") + 1] == "10"
-    assert pl_doc["RunAtLoad"] is True and pl_doc["StartInterval"] == 86400
-    assert pl_doc["StandardOutPath"] == str(h.home / "Library/Logs/io.narwhal.etcd-snapshot-pull.log")
-    assert pl_doc["StandardErrorPath"] == str(h.home / "Library/Logs/io.narwhal.etcd-snapshot-pull.log")
-    assert any(c.startswith("bootstrap gui/") and str(plist_file) in c for c in l_calls), l_calls
-
-    cp_upd, _, l_calls_upd, _ = h.run_pull(("--install-agent", "--keep", "14"))
-    assert cp_upd.returncode == 0
-    assert any("bootout" in c for c in l_calls_upd) and any("bootstrap" in c for c in l_calls_upd)
-    assert plistlib.loads(plist_file.read_bytes())["ProgramArguments"][-3] == "14"
-
-    cp_un, _, l_calls_un, _ = h.run_pull(("--uninstall-agent",))
-    assert cp_un.returncode == 0 and "Uninstalled launchd agent" in cp_un.stdout and not plist_file.exists()
-    assert any("bootout" in c for c in l_calls_un) and kept_file.is_file()
-    cp_un2, _, _, _ = h.run_pull(("--uninstall-agent",))
-    assert cp_un2.returncode == 0
-
-
-SCENARIOS = {
-    "context": sc_context,
-    "copy": sc_copy_and_uptodate,
-    "failures": sc_failures_and_nolog,
-    "status": sc_unreachable_and_status,
-    "retention": sc_retention,
-    "agent": sc_agent,
+case "$*" in
+  *"config view"*) printf '%s' {SERVER} ;;
+  *"get --raw /readyz"*)
+    [ -z "$STUB_READYZ" ] || {{ echo "$STUB_READYZ" >&2; exit 1; }} ;;
+  *"-n storage port-forward seaweedfs-filer-0 :8888"*)
+    [ -z "$STUB_PF_FAIL" ] || {{ echo "error: unable to forward port"; exit 1; }}
+    echo $$ > "$STUB_DIR/pf.pid"
+    echo "Forwarding from 127.0.0.1:$STUB_PORT -> 8888"
+    exec sleep 60 ;;
+  *"logs "*"-c upload --tail=-1"*) cat "$STUB_DIR/pod.log" ;;
+  *) echo "unexpected kubectl call: $*" >&2; exit 1 ;;
+esac
+""",
+    "launchctl": '#!/bin/sh\necho "$*" >> "$STUB_DIR/launchctl.log"\n'
+                 '[ "$1" != bootstrap ] || [ -z "$STUB_LAUNCHCTL_FAIL" ]\n',
+    "osascript": '#!/bin/sh\necho "$*" >> "$STUB_DIR/osascript.log"\n',
 }
 
 
-def run_scenarios(root: Path, filer_state: FilerState, filer_port: int, which: tuple[str, ...]) -> None:
-    static_check(root)
-    if not which:
-        return
-    with tempfile.TemporaryDirectory(prefix="narwhal-r519-") as tmp_s:
-        h = Harness(root, Path(tmp_s), filer_state, filer_port)
-        for name in which:
-            SCENARIOS[name](h)
+def make_cms(tmp: Path, payload: bytes) -> bytes:
+    """A real CMS EnvelopedData file made by openssl the way the CronJob makes it."""
+    key, cert = tmp / "r.key", tmp / "r.pem"
+    if not cert.exists():
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                        "-subj", "/CN=r519", "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True, timeout=HANG_TIMEOUT)
+    return subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes-256-cbc", "-outform", "DER",
+                           "-stream", "-recip", str(cert)],
+                          input=payload, check=True, capture_output=True, timeout=HANG_TIMEOUT).stdout
 
 
-# (description, rel_path, old, new, targeted_scenarios; empty tuple = static_check catches it)
-MUTATIONS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
-    ("ambient wrong context accepted", SCRIPT,
-     "      narwhal|narwhal-oidc|narwhal-token) ;;",
-     "      *) ;;", ("context",)),
-    ("ambient narwhal-kakao silently accepted", SCRIPT,
-     "      narwhal|narwhal-oidc|narwhal-token) ;;",
-     "      narwhal|narwhal-oidc|narwhal-token|narwhal-kakao) ;;", ("context",)),
-    ("explicit wrong context accepted", SCRIPT,
-     "      narwhal|narwhal-oidc|narwhal-token|narwhal-kakao|narwhal-kakao-oidc|narwhal-kakao-token) ;;",
-     "      *) ;;", ("context",)),
-    ("cluster banner omitted", SCRIPT,
-     'echo "Cluster: ${CLUSTER_NAME} (context: ${RESOLVED_CONTEXT}, server: ${CLUSTER_SERVER})"',
-     ":", ("copy",)),
-    ("unreachable cluster counts as success", SCRIPT,
-     "  exit 3",
-     "  exit 0", ("status",)),
-    ("unreachable cluster shares generic error exit code", SCRIPT,
-     "  exit 3",
-     "  exit 1", ("status",)),
-    ("hardcoded port 8888 instead of free local port", SCRIPT,
-     "port-forward seaweedfs-filer-0 :8888",
-     "port-forward seaweedfs-filer-0 8888:8888", ()),
-    ("target directory mode 0755", SCRIPT,
-     'chmod 0700 "${TARGET_DIR}"',
-     'chmod 0755 "${TARGET_DIR}"', ("copy",)),
-    ("snapshot file mode 0644", SCRIPT,
-     "chmod 0600 ",
-     "chmod 0644 ", ("copy",)),
-    ("pod log size check skipped", SCRIPT,
-     '[ "${HEAD_SIZE}" != "${LOG_SIZE}" ]',
-     "false", ("failures",)),
-    ("ETag MD5 check skipped", SCRIPT,
-     '[ "${GOT_MD5}" = "${HEAD_ETAG}" ]',
-     "true", ("failures",)),
-    ("pod log SHA-256 check skipped", SCRIPT,
-     '  [ "${GOT_SHA256}" = "${LOG_SHA256}" ]',
-     "  true", ("failures",)),
-    ("missing log line fails pull", SCRIPT,
-     '  echo "NOTE: no \'snapshot OK\' log line found for ${SNAP_NAME}; verified size, filer ETag MD5, and CMS framing" >&2',
-     '  fail_pull "log line required"', ("failures",)),
-    ("CMS header check skipped", SCRIPT,
-     '[ "${head_hex}" = "308006092a864886f70d010703" ]',
-     "true", ("failures",)),
-    ("CMS trailer check skipped", SCRIPT,
-     '[ "${tail_hex}" = "0000" ]',
-     "true", ("failures",)),
-    ("retention touches foreign etcd-* files", SCRIPT,
-     '    snap_stamp_epoch "${base}" || continue\n    valid_names+=("${base}")',
-     '    valid_names+=("${base}")', ("retention",)),
-    ("retention runs on up-to-date without new file", SCRIPT,
-     '    echo "up to date: ${DEST_FILE} (${LOCAL_SIZE} bytes, md5=${LOCAL_MD5}${LOG_SHA256:+, log-verified})"\n    notify_if_stale\n    exit 0',
-     '    echo "up to date: ${DEST_FILE}"\n    rm -f "${TARGET_DIR}"/etcd-*.snap.cms\n    exit 0', ("retention",)),
-    ("default retention changed from 14", SCRIPT,
-     'KEEP="${KEEP:-14}"',
-     'KEEP="${KEEP:-7}"', ()),
-    ("default staleness limit changed from 48h", SCRIPT,
-     'MAX_AGE_HOURS="${MAX_AGE_HOURS:-48}"',
-     'MAX_AGE_HOURS="${MAX_AGE_HOURS:-72}"', ()),
-    ("stale --status exits 0", SCRIPT,
-     '    notify_stale "Newest etcd snapshot ${NEWEST_GOOD_NAME} is ${age_hours}h old (limit ${MAX_AGE_HOURS}h)."\n    exit 1',
-     '    notify_stale "Newest etcd snapshot ${NEWEST_GOOD_NAME} is ${age_hours}h old (limit ${MAX_AGE_HOURS}h)."\n    exit 0', ("status",)),
-    ("--status counts damaged file as good", SCRIPT,
-     '    if ! check_cms_framing "${entry}"; then',
-     "    if false; then", ("status",)),
-    ("osascript notification removed", SCRIPT,
-     '  osascript -e "display notification \\"${safe_msg}\\" with title \\"Narwhal etcd snapshot backup\\"" >/dev/null 2>&1 || true',
-     "  :", ("status",)),
-    ("--install-agent overwrites foreign plist", SCRIPT,
-     '      echo "ERROR: refusing to overwrite foreign file: ${plist_path}" >&2\n      exit 1',
-     "      updating=1", ("agent",)),
-    ("--uninstall-agent deletes foreign plist", SCRIPT,
-     '    echo "ERROR: refusing to remove foreign file: ${plist_path}" >&2\n    exit 1',
-     "    :", ("agent",)),
-    ("plist template loses RunAtLoad", PLIST_TPL,
-     "  <key>RunAtLoad</key>\n  <true/>",
-     "  <key>RunAtLoad</key>\n  <false/>", ()),
-    ("plist template interval not daily", PLIST_TPL,
-     "  <integer>86400</integer>",
-     "  <integer>3600</integer>", ()),
-    ("script accepts private key option", SCRIPT,
-     'MODE="pull"',
-     'MODE="pull"\nPRIV="-inkey"', ()),
-    ("runbook drops separate enc/PKI warning", RUNBOOK,
-     "~/narwhal-backups/etcd` 안이나 snapshot 옆에 두지 마십시오",
-     "함께 보관합니다", ()),
-    ("runbook drops Mac+cluster simultaneous loss limit", RUNBOOK,
-     "운영자 Mac과 클러스터를 동시에 잃는",
-     "모든 재해를 다루는", ()),
+def name(hours_ago: float) -> str:
+    when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_ago)
+    return f"etcd-{when:%Y%m%dT%H%M%SZ}.snap.cms"
+
+
+def ok_line(snapshot: str, data: bytes, sha: str = "") -> str:
+    return (f"snapshot OK: s3://etcd-backup/{snapshot} ({len(data)} bytes, CMS/AES-256-CBC, "
+            f"sha256={sha or hashlib.sha256(data).hexdigest()})\n")
+
+
+class Filer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.objects: dict[str, bytes] = {}
+        self.mode = "ok"
+        threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True).start()
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        pass  # the script closes an "up to date" download without reading it
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        mode, objects = self.server.mode, self.server.objects
+        path, _, query = self.path.partition("?")
+        leaf = path.removeprefix("/buckets/etcd-backup/")
+        headers = {}
+        if not leaf:
+            names = sorted([*objects, *FOREIGN])
+            body = json.dumps({"Entries": [{"FullPath": f"/buckets/etcd-backup/{n}"} for n in names],
+                               "ShouldDisplayLoadMore": mode == "more"}).encode()
+            status = 500 if mode == "list_500" else 200
+            if query != "limit=1000" or self.headers.get("Accept") != "application/json":
+                status = 406
+        else:
+            body = objects.get(leaf, b"")
+            status = 500 if mode == "get_500" or leaf not in objects else 200
+            md5 = hashlib.md5(body).hexdigest()
+            headers["ETag"] = {"bad_etag": "0" * 32, "multipart": f"{md5}-2"}.get(mode, md5)
+        self.send_response(status)
+        for key, value in {"Content-Length": str(len(body)), **headers}.items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body[:-5] if mode == "short" and leaf else body)
+
+
+class Box:
+    """One scenario: a HOME, stubs, a filer and two real CMS snapshots."""
+
+    def __init__(self, root: Path, tmp: Path, filer: Filer) -> None:
+        self.root, self.tmp, self.filer = root, tmp, filer
+        self.a, self.b = make_cms(tmp, b"snapshot-A" * 400), make_cms(tmp, b"snapshot-B" * 500)
+        (tmp / "bin").mkdir()
+        for stub, body in STUBS.items():
+            (tmp / "bin" / stub).write_text(body, encoding="utf-8")
+            (tmp / "bin" / stub).chmod(0o755)
+        self.home = tmp / "home"
+        (self.home / ".kube").mkdir(parents=True)
+        (self.home / ".kube/config").touch()
+        self.dir = self.home / "narwhal-backups/etcd"
+        self.env = {**os.environ, "HOME": str(self.home), "STUB_DIR": str(tmp),
+                    "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+                    "STUB_PORT": str(filer.server_address[1])}
+        self.env.pop("KUBECONFIG", None)
+
+    def run(self, *args: str, rc: int = 0, context: bool = True, log: str = "",
+            **env: str) -> str:
+        for old in self.tmp.glob("*.log"):
+            old.unlink()
+        (self.tmp / "pod.log").write_text(log, encoding="utf-8")
+        argv = [sys.executable, str(self.root / SCRIPT), *args]
+        if context:
+            argv += ["--context", CONTEXT]
+        done = subprocess.run(argv, env={**self.env, **env}, capture_output=True, text=True,
+                              timeout=HANG_TIMEOUT)
+        out = done.stdout + done.stderr
+        assert done.returncode == rc, f"{args}: rc={done.returncode}, expected {rc}: {out}"
+        return out
+
+    def calls(self, stub: str) -> list[str]:
+        log = self.tmp / f"{stub}.log"
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def put(self, directory: Path, snapshot: str, data: bytes) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / snapshot).write_bytes(data)
+        return directory / snapshot
+
+    def files(self, directory: Path) -> set[str]:
+        return {p.name for p in directory.iterdir()}
+
+
+def sc_context(box: Box) -> None:
+    for args in ((), ("--install-agent",)):
+        out = box.run(*args, rc=2, context=False)
+        assert "--context is required" in out and not box.calls("kubectl"), out
+        out = box.run(*args, "--context", "beluga", rc=2, context=False)
+        assert "'beluga' not found" in out and len(box.calls("kubectl")) == 1, out
+    assert not (box.home / AGENT).exists() and not box.calls("launchctl")
+
+
+def sc_copy(box: Box) -> None:
+    newest = name(1)
+    box.filer.objects = {name(6): box.a, newest: box.b}
+    box.dir.mkdir(parents=True)
+    box.dir.chmod(0o755)
+    out = box.run(log=ok_line(newest, box.b))
+    pulled = box.dir / newest
+    assert f"context: {CONTEXT}, server: {SERVER}" in out and "log-verified" in out, out
+    assert pulled.read_bytes() == box.b and box.files(box.dir) == {newest}
+    assert box.dir.stat().st_mode & 0o777 == 0o700 and pulled.stat().st_mode & 0o777 == 0o600
+    assert not box.calls("osascript")
+    try:
+        os.kill(int((box.tmp / "pf.pid").read_text()), 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise AssertionError("port-forward was left running")
+    pulled.chmod(0o644)
+    inode = pulled.stat().st_ino
+    out = box.run(log=ok_line(newest, box.b))
+    assert "up to date:" in out and pulled.stat().st_ino == inode, out
+    assert pulled.stat().st_mode & 0o777 == 0o600
+    # A damaged local file is replaced, and a missing log line is said.
+    pulled.write_bytes(b"damaged")
+    out = box.run(log=ok_line(name(6), box.a))
+    assert "no 'snapshot OK' log line found" in out and pulled.read_bytes() == box.b, out
+
+
+def sc_failures(box: Box) -> None:
+    good, newer = name(1), name(0.01)
+    bad_head, bad_tail = b"\x31" + box.a[1:], box.a[:-1] + b"\x01"
+    pulled = box.put(box.dir, good, box.b)
+    # (expected message, filer mode, objects, pod log)
+    cases = [
+        ("does not match the filer ETag", "bad_etag", {newer: box.a}, ""),
+        ("differs from the cluster", "bad_etag", {good: box.b}, ""),
+        ("no usable Content-Length/MD5 ETag", "multipart", {newer: box.a}, ""),
+        ("does not match 'snapshot OK' log", "ok", {newer: box.a}, ok_line(newer, box.a, "a" * 64)),
+        ("differs from the cluster", "ok", {good: box.b}, ok_line(good, box.b, "b" * 64)),
+        ("differs from the cluster", "ok", {good: box.a}, ""),
+        ("not a complete CMS", "ok", {newer: bad_head}, ok_line(newer, bad_head)),
+        ("not a complete CMS", "ok", {newer: bad_tail}, ok_line(newer, bad_tail)),
+        ("Content-Length is", "short", {newer: box.a}, ""),
+        ("HTTP Error 500", "get_500", {newer: box.a}, ""),
+        ("HTTP Error 500", "list_500", {newer: box.a}, ""),
+        ("more than 1000 objects", "more", {newer: box.a}, ""),
+        ("no etcd-<UTC>.snap.cms", "ok", {}, ""),
+    ]
+    for message, mode, objects, log in cases:
+        box.filer.mode, box.filer.objects = mode, objects
+        out = box.run(rc=1, log=log)
+        assert message in out and "Traceback" not in out, f"{mode}: expected '{message}': {out}"
+        assert box.files(box.dir) == {good} and pulled.read_bytes() == box.b, f"{mode}: {message}"
+    out = box.run(rc=1, STUB_PF_FAIL="1")
+    assert "port-forward to storage/seaweedfs-filer-0 failed" in out, out
+
+
+def sc_status(box: Box) -> None:
+    # (age of the only copy in hours, extra options, exit code)
+    for hours, extra, rc in ((47, (), 0), (49, (), 1), (30, ("--max-age-hours", "24"), 1)):
+        directory = box.tmp / f"age-{hours}"
+        snapshot = box.put(directory, name(hours), box.a).name
+        out = box.run("--status", "--dir", str(directory), *extra, rc=rc, context=False)
+        assert snapshot in out and out.startswith("STALE:" if rc else "OK:"), out
+        assert len(box.calls("osascript")) == rc and not box.calls("kubectl")
+        out = box.run("--dir", str(directory), *extra, rc=3, STUB_READYZ="connection refused")
+        assert len(out.splitlines()) == 1 and out.startswith("UNREACHABLE:"), out
+        assert CONTEXT in out and len(box.calls("osascript")) == rc
+    for directory in (box.tmp / "none", box.put(box.tmp / "dmg", name(1), b"not-cms").parent):
+        out = box.run("--status", "--dir", str(directory), rc=1, context=False)
+        assert "no good snapshot copy" in out, out
+    out = box.run(rc=1, STUB_READYZ="error: You must be logged in (Unauthorized)")
+    assert "rejected the credentials" in out, out
+    box.filer.objects = {name(72): box.a}  # the CronJob stopped: the pull works, the copy is old
+    box.run()
+    assert len(box.calls("osascript")) == 1
+
+
+def sc_retention(box: Box) -> None:
+    old = [name(hours) for hours in (10, 8, 6, 4)]
+    newest = name(1)
+    for snapshot in old:
+        box.put(box.dir, snapshot, box.a)
+    for foreign in FOREIGN:
+        box.put(box.dir, foreign, b"foreign")
+    everything = box.files(box.dir)
+    box.filer.mode, box.filer.objects = "bad_etag", {newest: box.b}
+    box.run("--keep", "3", rc=1)
+    box.filer.mode, box.filer.objects = "ok", {old[-1]: box.a}
+    box.run("--keep", "3")
+    assert box.files(box.dir) == everything, "only a new good file may expire old ones"
+    box.filer.objects = {newest: box.b}
+    box.run("--keep", "3")
+    assert box.files(box.dir) == {*old[2:], newest, *FOREIGN}, box.files(box.dir)
+    default = box.tmp / "default-keep"
+    fourteen = [name(40 - i) for i in range(14)]
+    for snapshot in fourteen:
+        box.put(default, snapshot, box.a)
+    box.run("--dir", str(default))
+    assert box.files(default) == {*fourteen[1:], newest}, "default keep must be 14"
+
+
+def sc_agent(box: Box) -> None:
+    plist = box.home / AGENT
+    plist.parent.mkdir(parents=True)
+    kept = box.put(box.dir, name(2), box.a)
+    for program in (None, ["/elsewhere/pull-etcd-snapshot.py"]):
+        label = "foreign" if program is None else "io.narwhal.etcd-snapshot-pull"
+        foreign = plistlib.dumps({"Label": label, "ProgramArguments": program or []})
+        plist.write_bytes(foreign)
+        for option in ("--install-agent", "--uninstall-agent"):
+            out = box.run(option, rc=1)
+            assert "foreign file" in out and plist.read_bytes() == foreign, out
+            assert not box.calls("launchctl")
+    plist.unlink()
+    box.run("--install-agent", "--keep", "10")
+    doc = plistlib.loads(plist.read_bytes())
+    log = str(box.home / "Library/Logs/io.narwhal.etcd-snapshot-pull.log")
+    assert doc["ProgramArguments"][1:] == [
+        str((box.root / SCRIPT).resolve()), "--context", CONTEXT,
+        "--kubeconfig", str(box.home / ".kube/config"), "--dir", str(box.dir),
+        "--keep", "10", "--max-age-hours", "48"], doc
+    assert doc["RunAtLoad"] is True and set(doc["StartCalendarInterval"]) == {"Hour", "Minute"}
+    assert doc["StandardOutPath"] == log and doc["StandardErrorPath"] == log
+    assert [c.split()[0] for c in box.calls("launchctl")] == ["bootstrap"]
+    # The agent's own command and PATH must work without the caller's environment.
+    box.filer.objects = {name(1): box.b}
+    keep = {k: v for k, v in box.env.items() if k.startswith(("HOME", "STUB_"))}
+    (box.tmp / "pod.log").write_text("", encoding="utf-8")
+    done = subprocess.run(doc["ProgramArguments"], env={**keep, **doc["EnvironmentVariables"]},
+                          capture_output=True, text=True, timeout=HANG_TIMEOUT)
+    assert done.returncode == 0 and "pulled:" in done.stdout, done.stdout + done.stderr
+    box.run("--install-agent")
+    assert [c.split()[0] for c in box.calls("launchctl")] == ["bootout", "bootstrap"]
+    assert "bootstrap failed" in box.run("--install-agent", rc=1, STUB_LAUNCHCTL_FAIL="1")
+    box.run("--uninstall-agent", context=False)
+    assert not plist.exists() and kept.is_file() and box.calls("launchctl")[0].startswith("bootout")
+    assert "is not installed" in box.run("--uninstall-agent", context=False)
+
+
+SCENARIOS = {f.__name__[3:]: f for f in
+             (sc_context, sc_copy, sc_failures, sc_status, sc_retention, sc_agent)}
+
+
+def static_check(root: Path) -> None:
+    code = (root / SCRIPT).read_text(encoding="utf-8")
+    for secret in ("PRIVATE KEY", "-inkey", "etcd-backup-s3-credentials", "ACCESS_SECRET_KEY"):
+        assert secret not in code, f"the script must not touch key or credential material: {secret}"
+    runbook = (root / RUNBOOK).read_text(encoding="utf-8")
+    for required in (
+        SCRIPT, "--install-agent", "--uninstall-agent", "--status", "--context", "개인키를 쓰지 않습니다",
+        "5.4절", "Mac 자체가 보호 대상", "/etc/kubernetes/enc", "/etc/kubernetes/pki",
+        "snapshot 옆에 두지 마십시오", "Mac과 클러스터를 동시에 잃는",
+    ):
+        assert required in runbook, f"{RUNBOOK} missing required guidance: {required}"
+
+
+def scenario(root: Path, which: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="narwhal-r519-") as tmp:
+        filer = Filer()
+        try:
+            SCENARIOS[which](Box(root, Path(tmp).resolve(), filer))
+        finally:
+            filer.shutdown()
+            filer.server_close()
+
+
+# (what breaks, old text in the script, new text, scenario that must fail)
+MUTATIONS = (
+    ("context not required", "    if not args.context:\n", "    if False:\n", "context"),
+    ("unreachable counts as success", "local copies unchanged\", 3)", "local copies unchanged\", 0)",
+     "status"),
+    ("local port fixed", '":8888")', '"8888:8888")', "copy"),
+    ("directory mode left open", "args.dir.chmod(0o700)", "args.dir.chmod(0o755)", "copy"),
+    ("port-forward left running", "        proc.kill()\n        proc.wait()\n    if new",
+     "        pass\n    if new", "copy"),
+    ("size check skipped", "if size != want_size:", "if False:", "failures"),
+    ("ETag check skipped", "if md5 != want_md5:", "if False:", "failures"),
+    ("SHA-256 check skipped", "            if expected_sha not in (None, sha):\n",
+     "            if False:\n", "failures"),
+    ("CMS check skipped", "if not is_cms(temp):", "if False:", "failures"),
+    ("CMS trailer not checked", "return f.read() == CMS_TAIL", "return True", "failures"),
+    ("good file overwritten", "            if (size, md5) != (want_size, want_md5) or",
+     "            if False and", "failures"),
+    ("temporary file left behind", "Path(temp).unlink(missing_ok=True)", "pass", "failures"),
+    ("more pages ignored", 'if listing.get("ShouldDisplayLoadMore"):', "if False:", "failures"),
+    ("foreign files expired", "if snapshot_time(p.name) and p.is_file()", "if p.is_file()",
+     "retention"),
+    ("retention without a new file", "if new:  #", "if True:  #", "retention"),
+    ("default keep changed", "default=14,", "default=7,", "retention"),
+    ("default age limit changed", "default=48,", "default=72,", "status"),
+    ("damaged file counts as good", "        if not is_cms(path):\n", "        if False:\n", "status"),
+    ("stale --status exits 0", "return 1 if stale else 0", "return 0", "status"),
+    ("no notification", 'if stale and shutil.which("osascript"):', "if False:", "status"),
+    ("foreign plist taken over", "if plist.is_symlink() or not ours:", "if False:", "agent"),
+    ("no run at load", '"RunAtLoad": True', '"RunAtLoad": False', "agent"),
+    ("kubectl not on the agent's PATH", "{os.path.dirname(found)}:", "", "agent"),
+    ("bootstrap failure ignored", "if loaded.returncode:", "if False:", "agent"),
 )
 
 
+def survives(mutation: tuple[str, str, str, str]) -> str:
+    label, old, new, which = mutation
+    text = (ROOT / SCRIPT).read_text(encoding="utf-8")
+    assert text.count(old) == 1, f"mutation anchor not unique ({label}): {old!r}"
+    with tempfile.TemporaryDirectory(prefix="narwhal-r519-mut-") as tmp:
+        target = Path(tmp) / SCRIPT
+        target.parent.mkdir(parents=True)
+        target.write_text(text.replace(old, new), encoding="utf-8")
+        try:
+            scenario(Path(tmp), which)
+        except AssertionError:
+            return ""
+    return label
+
+
 def main() -> int:
-    filer_state = FilerState()
-    server = start_filer_server(filer_state)
-    try:
-        port = server.server_address[1]
-        run_scenarios(ROOT, filer_state, port, tuple(SCENARIOS))
-        if "--mutation-verify" in sys.argv[1:]:
-            survivors: list[str] = []
-            for name, rel, old, new, which in MUTATIONS:
-                with tempfile.TemporaryDirectory(prefix="narwhal-r519-mut-") as tmp:
-                    t = Path(tmp)
-                    for f in FILES:
-                        (t / f).parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(ROOT / f, t / f)
-                    text = (t / rel).read_text(encoding="utf-8")
-                    assert old in text, f"mutation anchor missing ({name}): {old!r}"
-                    (t / rel).write_text(text.replace(old, new), encoding="utf-8")
-                    try:
-                        run_scenarios(t, filer_state, port, which)
-                    except Exception:
-                        continue
-                    survivors.append(name)
-            assert not survivors, f"mutations survived: {survivors}"
-            print(f"PASS: R519 etcd snapshot pull ({len(MUTATIONS)} mutations rejected)")
-        else:
+    static_check(ROOT)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda which: scenario(ROOT, which), SCENARIOS))
+        if "--mutation-verify" not in sys.argv[1:]:
             print("PASS: R519 etcd snapshot pull")
-        return 0
-    finally:
-        server.shutdown()
-        server.server_close()
+            return 0
+        survivors = [label for label in pool.map(survives, MUTATIONS) if label]
+    assert not survivors, f"mutations survived: {survivors}"
+    print(f"PASS: R519 etcd snapshot pull ({len(MUTATIONS)} mutations rejected)")
+    return 0
 
 
 if __name__ == "__main__":

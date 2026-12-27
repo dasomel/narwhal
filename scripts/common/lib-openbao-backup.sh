@@ -15,40 +15,45 @@
 # Output variables below are consumed by sourcing callers (`06-phase2-start.sh`, `verify-*.sh`).
 # shellcheck disable=SC2034
 
-# Checks whether CronJob storage/openbao-snapshot is declared & active and whether
+# Checks whether CronJob storage/<name> (default openbao-snapshot; also etcd-snapshot, #1178, which
+# uses the same recipient ConfigMap) is declared & active and whether
 # ConfigMap storage/openbao-backup-recipient matches the pinned RECIPIENT_FPR.
 # Sets:
-#   OPENBAO_BACKUP_STATE         ok | degraded | absent | suspended | unknown
+#   OPENBAO_BACKUP_STATE         ok | degraded | absent | suspended | unknown | pending
 #   OPENBAO_BACKUP_MSG           single-line human-readable status (no secrets)
 #   OPENBAO_BACKUP_LAST_SUCCESS  CronJob status.lastSuccessfulTime (RFC3339 or empty)
 #   OPENBAO_BACKUP_LAST_SCHEDULE CronJob status.lastScheduleTime (RFC3339 or empty)
 # Returns:
-#   0 = ok, absent, or suspended
+#   0 = ok, absent, suspended, or pending (etcd-snapshot only: no successful run yet)
+# For etcd-snapshot, "ok" also needs Secret storage/etcd-backup-s3-credentials and a successful run in
+# the last 8h; the openbao-snapshot result still depends on the recipient alone.
 #   1 = degraded (CronJob active, ConfigMap missing/invalid/expired/private-key/mismatch/unpinned)
 #   2 = query or local tool error
 openbao_backup_check_activation() {
+  local cj="${1:-openbao-snapshot}"
   OPENBAO_BACKUP_STATE="unknown"
   OPENBAO_BACKUP_MSG=""
   OPENBAO_BACKUP_LAST_SUCCESS=""
   OPENBAO_BACKUP_LAST_SCHEDULE=""
 
   local cj_json="" cm_json="" cj_meta="" cert_pem=""
-  local suspend="" pinned_fpr="" rc=0
+  local suspend="" pinned_fpr="" success_age="" s3_secret="" rc=0
 
-  cj_json=$(kubectl get cronjob openbao-snapshot -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
+  cj_json=$(kubectl get cronjob "${cj}" -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ]; then
-    OPENBAO_BACKUP_MSG="unable to query CronJob storage/openbao-snapshot"
+    OPENBAO_BACKUP_MSG="unable to query CronJob storage/${cj}"
     return 2
   fi
   if [ -z "${cj_json}" ]; then
     OPENBAO_BACKUP_STATE="absent"
-    OPENBAO_BACKUP_MSG="CronJob storage/openbao-snapshot is not present"
+    OPENBAO_BACKUP_MSG="CronJob storage/${cj} is not present"
     return 0
   fi
 
   rc=0
   cj_meta=$(printf '%s' "${cj_json}" | python3 -c '
-import json, sys
+import json, sys, time
+from datetime import datetime
 try:
     cj = json.load(sys.stdin)
 except Exception:
@@ -59,27 +64,31 @@ spec = cj.get("spec") or {}
 suspend = "true" if spec.get("suspend") is True else "false"
 fpr = ""
 pod = (spec.get("jobTemplate") or {}).get("spec", {}).get("template", {}).get("spec", {})
-for c in pod.get("containers") or []:
+for c in (pod.get("initContainers") or []) + (pod.get("containers") or []):
     for e in c.get("env") or []:
         if e.get("name") == "RECIPIENT_FPR":
             fpr = (e.get("value") or "").strip()
 status = cj.get("status") or {}
 ls = status.get("lastSuccessfulTime", "") or ""
 lsc = status.get("lastScheduleTime", "") or ""
-print(f"{suspend}|{fpr}|{ls}|{lsc}")
+try:
+    age = str(int(time.time() - datetime.fromisoformat(ls.replace("Z", "+00:00")).timestamp()))
+except ValueError:
+    age = ""
+print(f"{suspend}|{fpr}|{ls}|{lsc}|{age}")
 ' 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ] || [ -z "${cj_meta}" ]; then
-    OPENBAO_BACKUP_MSG="unable to parse CronJob storage/openbao-snapshot metadata"
+    OPENBAO_BACKUP_MSG="unable to parse CronJob storage/${cj} metadata"
     return 2
   fi
 
-  IFS='|' read -r suspend pinned_fpr OPENBAO_BACKUP_LAST_SUCCESS OPENBAO_BACKUP_LAST_SCHEDULE <<EOF
+  IFS='|' read -r suspend pinned_fpr OPENBAO_BACKUP_LAST_SUCCESS OPENBAO_BACKUP_LAST_SCHEDULE success_age <<EOF
 ${cj_meta}
 EOF
 
   if [ "${suspend}" = "true" ]; then
     OPENBAO_BACKUP_STATE="suspended"
-    OPENBAO_BACKUP_MSG="CronJob storage/openbao-snapshot is suspended"
+    OPENBAO_BACKUP_MSG="CronJob storage/${cj} is suspended"
     return 0
   fi
 
@@ -91,7 +100,7 @@ EOF
   fi
   if [ -z "${cm_json}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient is missing (openbao-snapshot pods cannot start)"
+    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient is missing (${cj} pods cannot start)"
     return 1
   fi
 
@@ -185,7 +194,7 @@ sys.stdout.write(val)
   want_norm=$(printf '%s' "${pinned_fpr}" | tr -d ': \r\n' | tr '[:lower:]' '[:upper:]')
   if [ -z "${want_norm}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="CronJob storage/openbao-snapshot RECIPIENT_FPR is empty (recipient ${actual_colon} is not pinned)"
+    OPENBAO_BACKUP_MSG="CronJob storage/${cj} RECIPIENT_FPR is empty (recipient ${actual_colon} is not pinned)"
     return 1
   fi
 
@@ -193,6 +202,30 @@ sys.stdout.write(val)
     OPENBAO_BACKUP_STATE="degraded"
     OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient fingerprint ${actual_colon} differs from CronJob RECIPIENT_FPR pin ${pinned_fpr}"
     return 1
+  fi
+
+  if [ "${cj}" = "etcd-snapshot" ]; then
+    rc=0
+    s3_secret=$(kubectl get secret etcd-backup-s3-credentials -n storage --ignore-not-found -o name 2>/dev/null) || rc=$?
+    if [ "${rc}" -ne 0 ]; then
+      OPENBAO_BACKUP_MSG="unable to query Secret storage/etcd-backup-s3-credentials"
+      return 2
+    fi
+    if [ -z "${s3_secret}" ]; then
+      OPENBAO_BACKUP_STATE="degraded"
+      OPENBAO_BACKUP_MSG="Secret storage/etcd-backup-s3-credentials is missing (${cj} pods cannot start)"
+      return 1
+    fi
+    if [ -z "${OPENBAO_BACKUP_LAST_SUCCESS}" ]; then
+      OPENBAO_BACKUP_STATE="pending"
+      OPENBAO_BACKUP_MSG="recipient and S3 Secret are present, but CronJob storage/${cj} has no successful run yet"
+      return 0
+    fi
+    if ! [[ "${success_age}" =~ ^-?[0-9]+$ ]] || [ "${success_age}" -gt 28800 ]; then
+      OPENBAO_BACKUP_STATE="degraded"
+      OPENBAO_BACKUP_MSG="CronJob storage/${cj} last succeeded at ${OPENBAO_BACKUP_LAST_SUCCESS}, more than 8h ago"
+      return 1
+    fi
   fi
 
   OPENBAO_BACKUP_STATE="ok"

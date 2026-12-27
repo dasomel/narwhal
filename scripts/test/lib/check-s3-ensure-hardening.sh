@@ -122,9 +122,9 @@ leaked && fail "temp file leaked after TERM"
 reset; FAKE_MKTEMP_DIR=1 run && fail "a failing temp-file write must fail the run"
 [ -e "$ST/ns_done" ] || fail "fixture never reached the apply section (test is vacuous)"
 [ ! -e "$ST/tmpfiles" ] && [ ! -e "$ST/applies" ] && [ ! -e "$ST/dir_applies" ] || fail "nothing may be applied after a failed temp-file write"
-# same for the final write (the server config), after all four client Secrets were applied
-reset; FAKE_APPLY_MKDIR=cnpg-s3-credentials run && fail "a failing write of the server config must fail the run"
-[ -e "$ST/database__cnpg-s3-credentials__exists" ] || fail "fixture did not reach the last client (test is vacuous)"
+# same for the final write (the server config), after all five client Secrets were applied
+reset; FAKE_APPLY_MKDIR=etcd-backup-s3-credentials run && fail "a failing write of the server config must fail the run"
+[ -e "$ST/storage__etcd-backup-s3-credentials__exists" ] || fail "fixture did not reach the last client (test is vacuous)"
 [ ! -e "$ST/dir_applies" ] || fail "server config must not be applied after a failed write"
 rm -rf "${TMPDIR:?}"/*
 
@@ -156,13 +156,13 @@ FAKE_PATCH_FAIL=1 s3_sync_server_config 2>/dev/null && fail "patch failure must 
 # client-side-applied object (its plaintext annotation is cleared), rerun, fail-closed cleanup, exact
 # cleanup target and order, no key in an argv, `data` not `stringData`. Value rotation and key removal under real
 # managed-fields ownership are NOT modelled; they need a real API server (not verified).
-OBJECTS="database/cnpg-s3-credentials monitoring/loki-s3-credentials monitoring/tempo-s3-credentials storage/velero-s3-credentials storage/seaweedfs-s3-config"
+OBJECTS="database/cnpg-s3-credentials monitoring/loki-s3-credentials monitoring/tempo-s3-credentials storage/velero-s3-credentials storage/etcd-backup-s3-credentials storage/seaweedfs-s3-config"
 plant_annotations() { local o; for o in $OBJECTS; do echo PLAINTEXT-KEYS > "$ST/${o%%/*}__${o#*/}__annotation"; done; }
 reset; run || fail "create run failed"
-[ "$(wc -l < "$ST/applyargs" | tr -d ' ')" = 5 ] || fail "expected 5 secret applies"
-[ "$(grep -c -- '--server-side' "$ST/applyargs")" = 5 ] || fail "every key-bearing apply must be --server-side"
-[ "$(grep -c -- '--field-manager=narwhal-s3-identities' "$ST/applyargs")" = 5 ] || fail "every apply needs the fixed field manager"
-[ "$(grep -c -- '--force-conflicts' "$ST/applyargs")" = 5 ] || fail "every apply needs --force-conflicts (D-s3apply-1)"
+[ "$(wc -l < "$ST/applyargs" | tr -d ' ')" = 6 ] || fail "expected 6 secret applies"
+[ "$(grep -c -- '--server-side' "$ST/applyargs")" = 6 ] || fail "every key-bearing apply must be --server-side"
+[ "$(grep -c -- '--field-manager=narwhal-s3-identities' "$ST/applyargs")" = 6 ] || fail "every apply needs the fixed field manager"
+[ "$(grep -c -- '--force-conflicts' "$ST/applyargs")" = 6 ] || fail "every apply needs --force-conflicts (D-s3apply-1)"
 ls "$ST"/*__annotation >/dev/null 2>&1 && fail "server-side create must leave no last-applied annotation"
 # migrate: objects previously written by a client-side apply carry the plaintext annotation
 : > "$ST/events"; : > "$ST/annotates"; plant_annotations
@@ -196,10 +196,10 @@ done
 
 # --- encoding failure (base64 error or empty output) must abort BEFORE the apply of that object, so no empty
 # `data` value ever overwrites live credentials. Encode calls in order: loki 2, tempo 2, velero 3 (incl. the
-# `cloud` blob), cnpg 2, server config 1 = 10; the table is the number of objects applied before call N.
-applied_before=(0 0 0 1 1 2 2 2 3 3 4)
+# `cloud` blob), cnpg 2, etcd 2, server config 1 = 12; the table is the number of objects applied before call N.
+applied_before=(0 0 0 1 1 2 2 2 3 3 4 4 5)
 for mode in FAKE_B64_FAIL FAKE_B64_EMPTY; do
-  for n in 1 2 3 4 5 6 7 8 9 10; do
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
     reset
     rc=0; env "$mode=$n" bash -c 'source scripts/common/lib.sh; ensure_s3_identities' >"$k/out" 2>&1 || rc=$?
     [ "$rc" -ne 0 ] || fail "$mode=$n: an encoding failure must fail the run"

@@ -21,6 +21,13 @@ HOSTPATH_ALLOWLIST = (
         "readOnly": False,
         "reason": "Airgap registry reads its local OCI bundle and serves it to containerd",
     },
+    *({
+        "path": f"/etc/kubernetes/pki/etcd/{name}",
+        "file": "gitops/resources/etcd-backup.yaml",
+        "namespace": "storage",
+        "readOnly": True,
+        "reason": "etcd snapshot CronJob (#1178): one kubeadm client-auth file, on control planes only",
+    } for name in ("ca.crt", "healthcheck-client.crt", "healthcheck-client.key")),
 )
 
 # D3: dynamically generated CIS mounts are checked by R401, not a stale file allowlist.

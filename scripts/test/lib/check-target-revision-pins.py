@@ -48,7 +48,7 @@ SKIP_PREFIXES = ("scripts/test/", "scripts/ci/tests/")
 MANUAL_TSV = "scripts/airgap/lib/manual-chart-sources.tsv"
 
 # D-TR-EXACT: exact numbers found when the check was written.
-SOURCE_COUNTS = {"chart": 23, "git": 44}
+SOURCE_COUNTS = {"chart": 23, "git": 45}
 APPLICATION_DOCS_MIN = 1  # sanity floor; the exact tie is SOURCE_COUNTS
 
 EXACT = re.compile(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
@@ -57,7 +57,7 @@ SHA40 = re.compile(r"^[0-9a-f]{40}$")
 # D-TR-GITEA-HEAD: (file glob, value, repoURL regex, exact count, reason)
 GITEA_REPO = r"^(\{\{ ?\.Values\.repoURL ?\}\}|http://gitea-http\.devtools\.svc\.cluster\.local:3000/.+\.git|http://gitea-http\.devtools\.svc\.cluster\.local:3000/[^/]+/\$\{REPO_NAME\}\.git|http://gitea-http\.devtools\.svc\.cluster\.local:3000/\$\{GITEA_ADMIN_USER\}/\$\{REPO_NAME\}\.git|<GITEA_REPO_URL>|<[A-Z_]+>.*)$"
 GIT_ALLOW = (
-    ("gitops/charts/narwhal-apps/templates/*.yaml", "HEAD", GITEA_REPO, 40,
+    ("gitops/charts/narwhal-apps/templates/*.yaml", "HEAD", GITEA_REPO, 41,
      "narwhal-apps path sources read the in-cluster Gitea narwhal-gitops repo that push-to-gitea updates (D-TR-GITEA-HEAD)"),
     ("gitops/apps/app-of-apps.yaml", "HEAD", GITEA_REPO, 1,
      "app-of-apps root Application follows Gitea main (D-TR-GITEA-HEAD)"),

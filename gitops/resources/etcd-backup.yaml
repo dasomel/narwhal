@@ -1,0 +1,349 @@
+# Scheduled encrypted snapshot of the Kubernetes control-plane etcd (#1178).
+# Runbook: docs/runbooks/etcd-snapshot-backup.md. Checked by R517.
+# A database just under 1GiB peaked at 1231MiB of the 1280Mi pod limit (trial, 2026-12-25).
+#
+# D-rpo: every 6 hours, kept 7 days. Alert EtcdSnapshotBackupStale fires after 8h without a success.
+# D-etcd-job: a CronJob pinned to the control planes (not a systemd timer), so three control planes
+#   still make exactly one snapshot per run and one of them may be down. Cost: needs the API server
+#   and at least one Ready control plane; on an HA cluster it reads the member of its own node.
+# D-etcd-replace: concurrencyPolicy Replace, not Forbid. When a control plane dies under a run, its pod
+#   hangs in Terminating and the Job never completes, although a replacement pod uploaded; Forbid then
+#   skipped every later run until the Node object was deleted, and activeDeadlineSeconds did not end it
+#   (measured on three control planes). Replace starts the next run. It cannot kill a healthy run: one
+#   ends within activeDeadlineSeconds (20 min), the next starts after 6 h.
+# D-etcd-cert: only ca.crt and kubeadm's healthcheck-client pair are mounted (client auth only; not
+#   server.key, not /var/lib/etcd, never /etc/kubernetes/enc). Without etcd RBAC this pair can still
+#   read and write the whole store: it is as powerful as cluster-admin (accepted by the owner).
+# D-integrity: `etcdutl snapshot status` runs before encryption but does NOT check the SHA-256 that
+#   etcd appends (measured with 3.7.3: a snapshot cut by 100 bytes or with flipped bytes passes), so
+#   the encrypt step verifies that hash too, the same one `snapshot restore` checks.
+# D-scratch: the plaintext exists only in `work`, a memory emptyDir of 1Gi. etcd's quota is the 2GiB
+#   default, so a database above 1GiB fails the job (ENOSPC) instead of using more RAM on a 4-8GB
+#   node. The ciphertext goes to a disk emptyDir, so RAM never holds both. Cost: raise `work`, `out`
+#   and the memory limits together when the database outgrows this.
+# D-cms / D-fpr / D-oaep: same recipient ConfigMap, fingerprint pin and `openssl cms` call as
+#   openbao-backup.yaml. Only the public certificate is in the cluster.
+# D-location: SeaweedFS runs inside this cluster. Losing the cluster or its storage loses the
+#   snapshots too; there is no external target yet.
+# D-perms: the S3 identity has Write and List on bucket etcd-backup, no Read. SeaweedFS routes
+#   DeleteObject under Write, so whoever holds these keys can delete or overwrite every snapshot.
+# D-image: images already in scripts/airgap/images.txt. Keep the etcd tag equal to kubeadm's etcd.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-snapshot
+  namespace: storage
+  labels:
+    app.kubernetes.io/name: etcd-snapshot
+    app.kubernetes.io/part-of: etcd-backup
+spec:
+  schedule: "15 */6 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Replace
+  startingDeadlineSeconds: 1200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1200
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: etcd-snapshot
+            # `work` holds the PLAINTEXT snapshot: Velero must never back this pod up.
+            velero.io/exclude-from-backup: "true"
+          annotations:
+            backup.velero.io/backup-volumes-excludes: work,out
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # Step 1: save the snapshot from this node's member. The etcd image has no shell.
+            - name: snapshot
+              image: registry.k8s.io/etcd:3.7.3-0
+              # root: the kubeadm key files are 0600 root.
+              securityContext:
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: HOST_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.hostIP
+              command:
+                - /usr/local/bin/etcdctl
+                - --endpoints=https://$(HOST_IP):2379
+                - --cacert=/etcd-pki/ca.crt
+                - --cert=/etcd-pki/healthcheck-client.crt
+                - --key=/etcd-pki/healthcheck-client.key
+                - snapshot
+                - save
+                - /work/etcd.snap
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  # The `work` tmpfs (1Gi) is charged here, plus etcdctl.
+                  memory: 1280Mi
+              volumeMounts:
+                - name: etcd-ca
+                  mountPath: /etcd-pki/ca.crt
+                  readOnly: true
+                - name: etcd-client-cert
+                  mountPath: /etcd-pki/healthcheck-client.crt
+                  readOnly: true
+                - name: etcd-client-key
+                  mountPath: /etcd-pki/healthcheck-client.key
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+            # Step 2: the database inside the snapshot opens and is consistent.
+            - name: verify
+              image: registry.k8s.io/etcd:3.7.3-0
+              securityContext:
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              command: ["/usr/local/bin/etcdutl", "snapshot", "status", "/work/etcd.snap", "-w", "table"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 1280Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+            # Step 3: check the appended SHA-256, encrypt to `out`, delete the plaintext.
+            - name: encrypt
+              image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+              securityContext:
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: HOME
+                  value: /tmp
+                # Same pin as CronJob openbao-snapshot (D-fpr): one operator key for both.
+                - name: RECIPIENT_FPR
+                  value: "6E:DD:44:9F:F9:BB:CA:DE:7E:F6:9A:FF:C4:8B:13:38:46:97:EB:C7:31:6A:25:39:05:9C:23:F3:76:7C:24:A7"
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  set -eu
+                  umask 022
+                  CERT=/recipient/recipient.pem
+                  PLAIN=/work/etcd.snap
+                  OUT=/out
+                  TMP=""
+                  fail() { echo "ERROR: $*" >&2; exit 1; }
+                  trap 'rm -f "${PLAIN}" "${TMP}"' EXIT
+
+                  command -v openssl >/dev/null 2>&1 || fail "openssl not found in image"
+                  openssl cms -help >/dev/null 2>&1 \
+                    || openssl list -commands 2>/dev/null | tr -s ' ' '\n' | grep -qx cms \
+                    || fail "openssl has no cms support"
+
+                  # Integrity (D-integrity): etcd appends SHA-256 of the database to the file.
+                  [ -s "${PLAIN}" ] || fail "no snapshot in the work volume"
+                  SIZE=$(wc -c < "${PLAIN}" | tr -d ' ')
+                  [ "${SIZE}" -gt 32 ] || fail "snapshot is too short to hold a database and its SHA-256"
+                  WANT_SUM=$(tail -c 32 "${PLAIN}" | od -An -v -tx1 | tr -d ' \n')
+                  GOT_SUM=$(head -c $((SIZE - 32)) "${PLAIN}" | sha256sum | cut -d' ' -f1)
+                  [ "${GOT_SUM}" = "${WANT_SUM}" ] || fail "snapshot SHA-256 does not match (corrupt or truncated)"
+
+                  # Recipient certificate validation (D-cms). Any failure aborts before anything is written.
+                  [ -s "${CERT}" ] || fail "recipient.pem missing or empty (run scripts/ops/openbao-backup-keygen.sh)"
+                  if grep -q 'PRIVATE KEY' "${CERT}"; then fail "recipient.pem contains a private key"; fi
+                  [ "$(grep -c -- '-----BEGIN' "${CERT}")" = 1 ] || fail "recipient.pem must hold exactly one PEM block"
+                  grep -q -- '-----BEGIN CERTIFICATE-----' "${CERT}" || fail "recipient.pem is not a certificate"
+                  openssl x509 -in "${CERT}" -noout >/dev/null 2>&1 || fail "recipient.pem is malformed"
+                  openssl x509 -in "${CERT}" -noout -checkend 86400 >/dev/null 2>&1 || fail "recipient certificate is expired or expires within 24h"
+                  CERT_TEXT=$(openssl x509 -in "${CERT}" -noout -text)
+                  printf '%s\n' "${CERT_TEXT}" | grep -q 'Public Key Algorithm: rsaEncryption' || fail "recipient key must be RSA"
+                  BITS=$(printf '%s\n' "${CERT_TEXT}" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p')
+                  [ "${BITS:-0}" -ge 3072 ] || fail "recipient RSA key must be >= 3072 bits (got ${BITS:-?})"
+                  FPR=$(openssl x509 -in "${CERT}" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr 'a-f' 'A-F')
+                  [ -n "${FPR}" ] || fail "cannot compute the recipient fingerprint"
+                  if [ -n "${RECIPIENT_FPR:-}" ]; then
+                    WANT=$(printf '%s' "${RECIPIENT_FPR}" | tr -d ': ' | tr 'a-f' 'A-F')
+                    [ "${FPR}" = "${WANT}" ] || fail "recipient certificate fingerprint ${FPR} does not match RECIPIENT_FPR"
+                  else
+                    echo "WARNING: RECIPIENT_FPR is empty; the recipient certificate (fingerprint ${FPR}) is not pinned" >&2
+                  fi
+
+                  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+                  TMP="${OUT}/.etcd-${STAMP}.snap.cms.tmp"
+                  openssl cms -encrypt -binary -aes-256-cbc -outform DER -stream -in "${PLAIN}" -out "${TMP}" -recip "${CERT}" -keyopt rsa_padding_mode:oaep
+                  [ -s "${TMP}" ] || fail "ciphertext is empty"
+                  HEAD=$(head -c 13 "${TMP}" | od -An -v -tx1 | tr -d ' \n')
+                  TAIL=$(tail -c 2 "${TMP}" | od -An -v -tx1 | tr -d ' \n')
+                  [ "${HEAD}" = "308006092a864886f70d010703" ] || fail "ciphertext is not CMS EnvelopedData"
+                  [ "${TAIL}" = "0000" ] || fail "ciphertext is truncated"
+                  chmod 0644 "${TMP}"
+                  mv "${TMP}" "${OUT}/etcd-${STAMP}.snap.cms"
+                  TMP=""
+                  echo "encrypted: etcd-${STAMP}.snap.cms (plaintext ${SIZE} bytes)"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: out
+                  mountPath: /out
+                - name: recipient
+                  mountPath: /recipient
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            # Step 4: upload, confirm the object in the listing, only then delete expired ones.
+            - name: upload
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10100
+                runAsGroup: 10100
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: S3_ENDPOINT
+                  value: "http://seaweedfs-s3.storage.svc.cluster.local:8333"
+                - name: BUCKET
+                  value: etcd-backup
+                - name: KEEP_DAYS
+                  value: "7"
+                # The newest KEEP_MIN snapshots stay whatever the clock says (28 = 7 days x 4).
+                - name: KEEP_MIN
+                  value: "28"
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  set -eu
+                  fail() { echo "ERROR: $*" >&2; exit 1; }
+                  # Keys reach the CLI through its environment only: not in the Pod spec, not on argv.
+                  AWS_ACCESS_KEY_ID=$(cat /s3/ACCESS_KEY_ID)
+                  AWS_SECRET_ACCESS_KEY=$(cat /s3/ACCESS_SECRET_KEY)
+                  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+                  export AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
+                  export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+                  s3() { aws --endpoint-url "${S3_ENDPOINT}" s3api "$@"; }
+
+                  set -- /out/etcd-*.snap.cms
+                  [ "$#" -eq 1 ] && [ -s "$1" ] || fail "expected exactly one encrypted snapshot in /out"
+                  NAME=${1##*/}
+                  SIZE=$(wc -c < "$1" | tr -d ' ')
+                  MD5=$(md5sum < "$1" | cut -d' ' -f1)
+                  ETAG=$(s3 put-object --bucket "${BUCKET}" --key "${NAME}" --body "$1" --query ETag --output text)
+                  [ "${ETAG}" = "\"${MD5}\"" ] || fail "upload ETag ${ETAG} does not match the file"
+                  LIST=$(s3 list-objects-v2 --bucket "${BUCKET}" --prefix etcd- --query 'Contents[].[Key,Size,ETag]' --output text)
+                  printf '%s\n' "${LIST}" \
+                    | awk -v k="${NAME}" -v s="${SIZE}" -v e="\"${MD5}\"" '$1 == k && $2 == s && $3 == e { f = 1 } END { exit !f }' \
+                    || fail "${NAME} is not in the listing with ${SIZE} bytes"
+                  # The SHA-256 is what a restore compares the fetched file with (runbook section 5);
+                  # print it before retention so a failing delete does not hide the checksum.
+                  SHA=$(sha256sum < "$1" | cut -d' ' -f1)
+                  echo "snapshot OK: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA})"
+
+                  # Retention runs only after the upload above is confirmed. An object goes only if it is older
+                  # than KEEP_DAYS AND not among the newest KEEP_MIN names: a clock set far ahead would
+                  # otherwise expire every good snapshot in one run. It never removes this run's object.
+                  CUTOFF=$(jq -rn --argjson d "${KEEP_DAYS}" 'now - $d * 86400 | strftime("%Y%m%dT%H%M%SZ")')
+                  EXPIRED=$(printf '%s\n' "${LIST}" | awk '{ print $1 }' \
+                    | grep -E '^etcd-[0-9]{8}T[0-9]{6}Z\.snap\.cms$' | sort -r \
+                    | awk -v cut="etcd-${CUTOFF}.snap.cms" -v new="${NAME}" -v keep="${KEEP_MIN}" \
+                        'NR > keep && $1 != new && $1 < cut' || true)
+                  for old in ${EXPIRED}; do
+                    s3 delete-object --bucket "${BUCKET}" --key "${old}" >/dev/null
+                    echo "expired: ${old}"
+                  done
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: out
+                  mountPath: /out
+                  readOnly: true
+                - name: s3
+                  mountPath: /s3
+                  readOnly: true
+                - name: tmp-upload
+                  mountPath: /tmp
+          volumes:
+            - name: etcd-ca
+              hostPath:
+                path: /etc/kubernetes/pki/etcd/ca.crt
+                type: File
+            - name: etcd-client-cert
+              hostPath:
+                path: /etc/kubernetes/pki/etcd/healthcheck-client.crt
+                type: File
+            - name: etcd-client-key
+              hostPath:
+                path: /etc/kubernetes/pki/etcd/healthcheck-client.key
+                type: File
+            # Plaintext snapshot: memory only (D-scratch). The kubelet frees it when the pod ends.
+            - name: work
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Gi
+            # Ciphertext only.
+            - name: out
+              emptyDir:
+                sizeLimit: 1100Mi
+            # PUBLIC certificate only; the pod cannot start without it (fail closed).
+            - name: recipient
+              configMap:
+                name: openbao-backup-recipient
+                optional: false
+                items:
+                  - key: recipient.pem
+                    path: recipient.pem
+            - name: s3
+              secret:
+                secretName: etcd-backup-s3-credentials
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 16Mi
+            - name: tmp-upload
+              emptyDir:
+                medium: Memory
+                sizeLimit: 16Mi

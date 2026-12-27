@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-etcd-snapshot-backup-20261225",
+  "task": "#1178: scheduled encrypted snapshots of the Kubernetes control-plane etcd (CronJob, S3 identity, alerts, activation checks, runbook, R517), and the fixes from its independent review (H1, M1-M6, L1-L6 and the DR [snapshot] hash check). No shared cluster change.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-etcd-snapshot-backup.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/etcd-operations.md",
+      "docs/common/upgrade-waves.json",
+      "docs/runbooks/etcd-snapshot-backup.md",
+      "docs/vagrant/disaster-recovery.md",
+      "gitops/charts/narwhal-apps/templates/etcd-backup.yaml",
+      "gitops/resources/etcd-backup.yaml",
+      "gitops/resources/namespace-quotas.yaml",
+      "gitops/resources/prometheus-alerts.yaml",
+      "gitops/resources/storage-ingress-policy.yaml",
+      "portal/src/data/kisa-policy-baseline.json",
+      "scripts/cluster/06-phase2-start.sh",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/common/lib-openbao-backup.sh",
+      "scripts/common/lib.sh",
+      "scripts/test/lib/check-etcd-operations.py",
+      "scripts/test/lib/check-etcd-recovery.py",
+      "scripts/test/lib/check-etcd-snapshot-backup.py",
+      "scripts/test/lib/check-namespace-netpol-quota-limits.py",
+      "scripts/test/lib/check-openbao-backup-activation.py",
+      "scripts/test/lib/check-s3-ensure-hardening.sh",
+      "scripts/test/lib/check-s3-identities.sh",
+      "scripts/test/lib/check-static-pod-hostpaths.py",
+      "scripts/test/lib/check-target-revision-pins.py",
+      "scripts/test/regression-check-kakao.sh",
+      "scripts/test/verify-backup.sh",
+      "scripts/test/verify-cluster.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Owner decisions: same recipient key as the OpenBao backup, encrypted on the node, SeaweedFS, every 6 hours, 7 days. scripts/ops/lib/k8s-upgrade-node.sh is left for its own issue. Design by Gemini 4 Hydrogen High, implementation by Claude."
+    },
+    {
+      "id": "e2r",
+      "type": "reproduction",
+      "summary": "etcdutl 3.7.3 snapshot status returned 0 for snapshots cut by 32 or 100 bytes or with overwritten bytes; a SeaweedFS 4.58 identity with Write and List could delete objects."
+    },
+    {
+      "id": "e2f",
+      "type": "bug_fix",
+      "summary": "The job and the DR [snapshot] block verify the appended SHA-256. Review fixes: fetch before stopping (5.3 still works after stopping while the filer runs, and stages to etcd-transfer for [받기]), absent alert and no suspend exemption, stronger R517 and R514, key files kept per rotation and restored on DR rollback, PKI copy, newest 28 kept, ciphertext SHA-256 logged before retention, repeated-restore CoreDNS restart note, activation checks the S3 Secret and last success."
+    },
+    {
+      "id": "e3",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "R517 with mutations and the registered checks that read the changed files, run locally on macOS, except R510 (e4).",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify -> rc=0 (54 mutations rejected, also without promtool)",
+        "test:python3 scripts/test/lib/check-etcd-recovery.py --mutation-verify -> rc=0 (95 mutations caught)",
+        "test:python3 scripts/test/lib/check-openbao-backup-activation.py --mutation-verify -> rc=0",
+        "test:python3 scripts/test/lib/check-namespace-netpol-quota-limits.py --mutation-verify -> rc=0",
+        "test:40 further registered checks reading the changed files -> rc=0 (R251 rerun from its full command block)"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "limitation",
+      "summary": "R510 failed again (mutation not caught: the init signal trap); that one mutation was caught 3 of 3 times when run alone and its script is unchanged. Not verified: Vagrant and Kakao clusters, Cilium, Istio ambient, Argo CD sync, Kyverno admission, firing alerts in a live Prometheus. The throwaway-cluster trial ran commit 7181bae1 and, after the review fixes, 58457d66 with the later text of the runbook; concurrencyPolicy Replace was tried on copies of the CronJob with a shortened schedule."
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The review findings are implemented and pass the local checks of e3 with the limits of e4."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for review: implementation and local verification (e3); live behaviour limits in e4."
+    }
+  ]
+}

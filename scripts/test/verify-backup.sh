@@ -107,6 +107,32 @@ if should_run "velero"; then
   if [ "${SCHEDULE_COUNT}" -ge 1 ]; then
     pass "Velero schedules exist (${SCHEDULE_COUNT} schedule(s))"
     kube_get get schedules.velero.io -n "${VELERO_NS}" --no-headers | awk '{printf "         - %s (%s)\n", $1, $4}' || true
+
+    # Per-schedule newest Completed backup must have status.progress.itemsBackedUp > 0 (#1206)
+    SCHEDULES_LIST=$(kube_get get schedules.velero.io -n "${VELERO_NS}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+    if [ -n "${SCHEDULES_LIST}" ]; then
+      if BACKUPS_PROGRESS=$(kubectl get backups.velero.io -n "${VELERO_NS}" \
+        --sort-by='.metadata.creationTimestamp' \
+        -o jsonpath='{range .items[*]}{.metadata.labels.velero\.io/schedule-name}{"|"}{.metadata.name}{"|"}{.status.phase}{"|"}{.status.progress.itemsBackedUp}{"\n"}{end}'); then
+        while IFS= read -r sched; do
+          [ -n "${sched}" ] || continue
+          NEWEST_INFO=$(printf '%s\n' "${BACKUPS_PROGRESS}" | awk -F'|' -v s="${sched}" '$1 == s && $3 == "Completed" { name=$2; items=$4 } END { if (name != "") printf "%s|%s", name, items }')
+          if [ -z "${NEWEST_INFO}" ]; then
+            warn "Velero schedule '${sched}' has no Completed backup yet"
+          else
+            B_NAME="${NEWEST_INFO%%|*}"
+            B_ITEMS="${NEWEST_INFO#*|}"
+            if ! [[ "${B_ITEMS}" =~ ^[0-9]+$ ]] || [ "${B_ITEMS}" -le 0 ]; then
+              fail "Velero schedule '${sched}' newest Completed backup '${B_NAME}' has missing or 0 itemsBackedUp (${B_ITEMS:-missing})"
+            else
+              pass "Velero schedule '${sched}' newest Completed backup '${B_NAME}' backed up ${B_ITEMS} item(s)"
+            fi
+          fi
+        done <<< "${SCHEDULES_LIST}"
+      else
+        fail "Failed to query Velero backups for per-schedule progress check"
+      fi
+    fi
   else
     fail "No Velero schedules found (expected >= 1)"
   fi
@@ -132,7 +158,7 @@ if should_run "velero"; then
 
     # Backup age check (within 24h = 86400 seconds)
     if [ -n "${BACKUP_START}" ]; then
-      BACKUP_TS=$(date -d "${BACKUP_START}" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%SZ" "${BACKUP_START}" +%s 2>/dev/null || echo "0")
+      BACKUP_TS=$(date -d "${BACKUP_START}" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "${BACKUP_START}" +%s 2>/dev/null || echo "0")
       NOW_TS=$(date +%s)
       AGE_SECONDS=$(( NOW_TS - BACKUP_TS ))
       AGE_HOURS=$(( AGE_SECONDS / 3600 ))
@@ -372,29 +398,81 @@ if should_run "restore" || [ "${RUN_RESTORE}" = "true" ]; then
     warn "Restore simulation skipped. Use --restore or --section=restore to enable."
     echo ""
   else
-    # Find the most recent Completed backup
+    # Find the most recent Completed velero-daily-openbao-* backup
     LATEST_COMPLETED=$(kube_get get backups.velero.io -n "${VELERO_NS}" \
       --sort-by='.metadata.creationTimestamp' \
-      -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' 2>/dev/null \
-      | { grep " Completed" | tail -1 | awk '{print $1}' || true; })
+      -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' \
+      | awk '$1 ~ /^velero-daily-openbao-/ && $2 == "Completed" { name = $1 } END { print name }')
 
     if [ -z "${LATEST_COMPLETED}" ]; then
-      fail "No Completed backup found to restore from"
-      warn "Run a manual backup first: velero backup create manual-test --include-namespaces devtools -n ${VELERO_NS}"
+      fail "No Completed velero-daily-openbao-* backup found to restore from"
     else
       pass "Using backup for restore: ${LATEST_COMPLETED}"
 
-      # Clean up any previous restore-test namespace
-      if kube_get get namespace "${RESTORE_TEST_NS}" &>/dev/null; then
-        echo "  Cleaning up existing ${RESTORE_TEST_NS} namespace..."
-        kubectl delete namespace "${RESTORE_TEST_NS}" --timeout=120s 2>/dev/null || true
+      RESTORE_PREP_OK=true
+      RESTORE_OWNED_NS=false
+      RESTORE_KEEP_NS=false
+      # Clean up any previous restore-test namespace only if it carries our purpose label
+      if kubectl get namespace "${RESTORE_TEST_NS}" >/dev/null 2>&1; then
+        NS_PURPOSE=$(kube_get get namespace "${RESTORE_TEST_NS}" -o jsonpath='{.metadata.labels.narwhal\.io/purpose}')
+        if [ "${NS_PURPOSE}" != "verify-backup-restore" ]; then
+          fail "Existing namespace '${RESTORE_TEST_NS}' does not have label narwhal.io/purpose=verify-backup-restore; refusing to touch or delete anything"
+          RESTORE_PREP_OK=false
+        else
+          RESTORE_OWNED_NS=true
+          echo "  Cleaning up existing ${RESTORE_TEST_NS} namespace..."
+          if ! kubectl delete namespace "${RESTORE_TEST_NS}" --timeout=120s; then
+            fail "Failed to delete existing namespace '${RESTORE_TEST_NS}'"
+            RESTORE_PREP_OK=false
+          fi
+        fi
+      fi
+
+      # Create the isolated test namespace labeled at creation with a deny-all NetworkPolicy before creating the Restore
+      if [ "${RESTORE_PREP_OK}" = "true" ]; then
+        if kubectl create -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${RESTORE_TEST_NS}
+  labels:
+    narwhal.io/purpose: verify-backup-restore
+EOF
+        then
+          RESTORE_OWNED_NS=true
+          if kubectl apply -f - >/dev/null <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: ${RESTORE_TEST_NS}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+EOF
+          then
+            pass "Test namespace '${RESTORE_TEST_NS}' created with deny-all NetworkPolicy"
+          else
+            fail "Failed to apply deny-all NetworkPolicy in '${RESTORE_TEST_NS}'"
+            RESTORE_PREP_OK=false
+          fi
+        else
+          fail "Failed to create test namespace '${RESTORE_TEST_NS}'"
+          RESTORE_PREP_OK=false
+        fi
       fi
 
       RESTORE_NAME="verify-restore-$(date +%Y%m%d-%H%M%S)"
-
-      # Create restore
-      echo "  Creating restore '${RESTORE_NAME}' from backup '${LATEST_COMPLETED}'..."
-      if kubectl create -f - <<EOF 2>/dev/null
+      RESTORE_SKIP=false
+      if [ "${RESTORE_PREP_OK}" != "true" ]; then
+        RESTORE_SKIP=true
+      else
+        # Create restore limited to openbao-snapshot-holder pod and PVC from storage
+        echo "  Creating restore '${RESTORE_NAME}' from backup '${LATEST_COMPLETED}'..."
+        RESTORE_CREATE_OUT=""
+        if RESTORE_CREATE_OUT=$(kubectl create -f - 2>&1 <<EOF
 apiVersion: velero.io/v1
 kind: Restore
 metadata:
@@ -403,32 +481,43 @@ metadata:
 spec:
   backupName: ${LATEST_COMPLETED}
   includedNamespaces:
-    - devtools
-  namespaceMappings:
-    devtools: ${RESTORE_TEST_NS}
+    - storage
+  namespaceMapping:
+    storage: ${RESTORE_TEST_NS}
+  includedResources:
+    - pods
+    - persistentvolumeclaims
+  orLabelSelectors:
+    - matchLabels:
+        app.kubernetes.io/name: openbao-snapshot-holder
+    - matchLabels:
+        app.kubernetes.io/name: openbao-backup
   restorePVs: false
   includeClusterResources: false
 EOF
-      then
-        pass "Restore CR '${RESTORE_NAME}' created"
-      else
-        fail "Failed to create Restore CR — check Velero server logs"
-        echo ""
-        # Skip remaining restore checks
-        RESTORE_SKIP=true
+        ); then
+          pass "Restore CR '${RESTORE_NAME}' created"
+        else
+          fail "Failed to create Restore CR '${RESTORE_NAME}': ${RESTORE_CREATE_OUT}"
+          RESTORE_SKIP=true
+        fi
       fi
 
-      if [ "${RESTORE_SKIP:-false}" != "true" ]; then
+      if [ "${RESTORE_SKIP}" != "true" ]; then
         # Wait for restore to complete (max 5 minutes)
         echo "  Waiting for restore to complete (timeout: 5m)..."
         RESTORE_DONE=false
+        RESTORE_TERMINAL=false
+        RESTORE_PHASE=""
         for i in $(seq 1 30); do
           RESTORE_PHASE=$(kube_get get restores.velero.io "${RESTORE_NAME}" -n "${VELERO_NS}" \
             -o jsonpath='{.status.phase}')
           if [ "${RESTORE_PHASE}" = "Completed" ]; then
             RESTORE_DONE=true
+            RESTORE_TERMINAL=true
             break
-          elif [ "${RESTORE_PHASE}" = "Failed" ] || [ "${RESTORE_PHASE}" = "PartiallyFailed" ]; then
+          elif [ "${RESTORE_PHASE}" = "Failed" ] || [ "${RESTORE_PHASE}" = "PartiallyFailed" ] || [ "${RESTORE_PHASE}" = "FailedValidation" ]; then
+            RESTORE_TERMINAL=true
             break
           fi
           echo "    Restore phase: ${RESTORE_PHASE:-Pending} (${i}/30)..."
@@ -436,41 +525,128 @@ EOF
         done
 
         if [ "${RESTORE_DONE}" = "true" ]; then
-          pass "Restore '${RESTORE_NAME}' completed successfully"
+          PVR_JSON=""
+          if PVR_JSON=$(kubectl get podvolumerestores.velero.io -n "${VELERO_NS}" \
+            -l "velero.io/restore-name=${RESTORE_NAME}" -o json); then
+            PVR_SUMMARY=""
+            if PVR_SUMMARY=$(PVR_JSON="${PVR_JSON}" python3 - "${RESTORE_NAME}" <<'PY'
+import json
+import os
+import sys
 
-          # Check restored resources in restore-test namespace
-          RESTORED_PODS=$(kube_get get pods -n "${RESTORE_TEST_NS}" --no-headers \
-            | wc -l | tr -d ' ')
-          if [ "${RESTORED_PODS}" -gt 0 ]; then
-            pass "Restored resources found in namespace '${RESTORE_TEST_NS}': ${RESTORED_PODS} pod(s)"
+restore_name = sys.argv[1]
+data = json.loads(os.environ["PVR_JSON"])
+matched = []
+for item in data.get("items", []):
+    meta = item.get("metadata") or {}
+    labels = meta.get("labels") or {}
+    owners = meta.get("ownerReferences") or []
+    if labels.get("velero.io/restore-name") == restore_name or any(
+        o.get("kind") == "Restore" and o.get("name") == restore_name for o in owners
+    ):
+        matched.append(item)
+
+if not matched:
+    print(f"no PodVolumeRestore found for restore {restore_name}")
+    sys.exit(1)
+
+bad = []
+summaries = []
+for item in matched:
+    name = (item.get("metadata") or {}).get("name", "<unknown>")
+    status = item.get("status") or {}
+    phase = status.get("phase")
+    prog = status.get("progress") or {}
+    done = prog.get("bytesDone")
+    total = prog.get("totalBytes")
+    summaries.append(f"{name}={phase}({done}/{total})")
+    if (
+        phase != "Completed"
+        or isinstance(done, bool) or not isinstance(done, int)
+        or isinstance(total, bool) or not isinstance(total, int)
+        or total <= 0
+        or done != total
+    ):
+        bad.append(f"{name}: phase={phase}, bytesDone={done}, totalBytes={total}")
+
+if bad:
+    print("; ".join(bad))
+    sys.exit(1)
+
+print(", ".join(summaries))
+PY
+            ); then
+              pass "Restore '${RESTORE_NAME}' Completed and PodVolumeRestore Completed (${PVR_SUMMARY})"
+            else
+              fail "Restore '${RESTORE_NAME}' Completed but PodVolumeRestore check failed: ${PVR_SUMMARY}"
+            fi
           else
-            warn "No pods found in '${RESTORE_TEST_NS}' (may be expected if backup had no running pods)"
+            fail "Restore '${RESTORE_NAME}' Completed but failed to query PodVolumeRestores"
           fi
-
-          # Count restored resources
-          RESTORED_SERVICES=$(kube_get get svc -n "${RESTORE_TEST_NS}" --no-headers \
-            | wc -l | tr -d ' ')
-          RESTORED_DEPLOYS=$(kube_get get deployments -n "${RESTORE_TEST_NS}" --no-headers \
-            | wc -l | tr -d ' ')
-          pass "Restore stats: ${RESTORED_DEPLOYS} deployment(s), ${RESTORED_SERVICES} service(s) in '${RESTORE_TEST_NS}'"
         else
           RESTORE_WARNINGS=$(kube_get get restores.velero.io "${RESTORE_NAME}" -n "${VELERO_NS}" \
             -o jsonpath='{.status.warnings}')
           RESTORE_ERRORS=$(kube_get get restores.velero.io "${RESTORE_NAME}" -n "${VELERO_NS}" \
             -o jsonpath='{.status.errors}')
-          fail "Restore '${RESTORE_NAME}' phase: '${RESTORE_PHASE:-Timeout}' (warnings: ${RESTORE_WARNINGS:-0}, errors: ${RESTORE_ERRORS:-0})"
-        fi
-
-        # Cleanup: remove restore-test namespace
-        echo "  Cleaning up '${RESTORE_TEST_NS}' namespace..."
-        if kubectl delete namespace "${RESTORE_TEST_NS}" --timeout=120s 2>/dev/null; then
-          pass "Cleanup: namespace '${RESTORE_TEST_NS}' deleted"
-        else
-          warn "Cleanup: failed to delete '${RESTORE_TEST_NS}' (clean up manually)"
+          RESTORE_REASON=$(kube_get get restores.velero.io "${RESTORE_NAME}" -n "${VELERO_NS}" \
+            -o jsonpath='{.status.failureReason}')
+          if [ "${RESTORE_TERMINAL}" != "true" ]; then
+            RESTORE_KEEP_NS=true
+            fail "Restore '${RESTORE_NAME}' timed out (last phase: '${RESTORE_PHASE:-Pending}'; Restore still runs)"
+            echo "  Restore '${RESTORE_NAME}' is still running; keeping namespace '${RESTORE_TEST_NS}'."
+            echo "  Clean up later once the Restore reaches a terminal phase:"
+            echo "    kubectl -n ${VELERO_NS} get restores.velero.io ${RESTORE_NAME}"
+            echo "    kubectl delete namespace ${RESTORE_TEST_NS} --timeout=120s"
+            echo "    kubectl get pv -o jsonpath='{range .items[*]}{.status.phase}{\" \"}{.spec.claimRef.namespace}{\" \"}{.metadata.name}{\"\\n\"}{end}' | awk '\$1 == \"Released\" && \$2 == \"${RESTORE_TEST_NS}\" { print \$3 }' | while IFS= read -r pv; do [ -n \"\${pv}\" ] && kubectl delete pv \"\${pv}\" --timeout=60s; done"
+            echo "    # Also remove /srv/nfs/k8s/${RESTORE_TEST_NS} on the NFS server if needed"
+          else
+            fail "Restore '${RESTORE_NAME}' phase: '${RESTORE_PHASE:-unknown}' (warnings: ${RESTORE_WARNINGS:-0}, errors: ${RESTORE_ERRORS:-0}${RESTORE_REASON:+, reason: ${RESTORE_REASON}})"
+          fi
         fi
 
         # Keep the Restore CR for audit trail (do not delete)
         pass "Restore CR '${RESTORE_NAME}' preserved for audit (namespace: ${VELERO_NS})"
+      fi
+
+      # Cleanup: delete test namespace (only if owned by us and not kept after timeout), then retry Released PV cleanup
+      if [ "${RESTORE_OWNED_NS}" = "true" ] && [ "${RESTORE_KEEP_NS}" != "true" ] && kubectl get namespace "${RESTORE_TEST_NS}" >/dev/null 2>&1; then
+        echo "  Cleaning up '${RESTORE_TEST_NS}' namespace..."
+        if kubectl delete namespace "${RESTORE_TEST_NS}" --timeout=120s; then
+          pass "Cleanup: namespace '${RESTORE_TEST_NS}' deleted"
+          # jsonpath, not JSON in the environment: Linux limits one string there to 128 KiB
+          RELEASED_PVS=""
+          PV_LIST_OK=false
+          for pv_attempt in $(seq 1 6); do
+            if PV_LINES=$(kubectl get pv \
+              -o jsonpath='{range .items[*]}{.status.phase}{" "}{.spec.claimRef.namespace}{" "}{.metadata.name}{"\n"}{end}'); then
+              PV_LIST_OK=true
+              RELEASED_PVS=$(printf '%s\n' "${PV_LINES}" | awk -v ns="${RESTORE_TEST_NS}" '$1 == "Released" && $2 == ns { print $3 }')
+              if [ -n "${RELEASED_PVS}" ]; then
+                break
+              fi
+            fi
+            if [ "${pv_attempt}" -lt 6 ]; then
+              sleep 5
+            fi
+          done
+          if [ "${PV_LIST_OK}" != "true" ]; then
+            warn "Cleanup: failed to list PersistentVolumes for Released PV cleanup"
+          elif [ -n "${RELEASED_PVS}" ]; then
+            while IFS= read -r pv; do
+              [ -n "${pv}" ] || continue
+              if kubectl delete pv "${pv}" --timeout=60s; then
+                pass "Cleanup: deleted Released PV '${pv}' (claimRef.namespace=${RESTORE_TEST_NS})"
+              else
+                warn "Cleanup: failed to delete Released PV '${pv}'"
+              fi
+            done <<< "${RELEASED_PVS}"
+          else
+            warn "Cleanup: no Released PV found for '${RESTORE_TEST_NS}' after 6 attempts (30s); check 'kubectl get pv' manually"
+          fi
+          echo "  NOTE: NFS directory /srv/nfs/k8s/${RESTORE_TEST_NS} remains on the NFS server and must be removed manually if needed."
+        else
+          warn "Cleanup: failed to delete '${RESTORE_TEST_NS}' (clean up manually, including Released PVs and /srv/nfs/k8s/${RESTORE_TEST_NS})"
+        fi
       fi
     fi
 

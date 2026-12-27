@@ -4049,6 +4049,10 @@ PYEOF'
   # R519 (#1178 follow-up): encrypted etcd snapshots sat only inside the cluster's own SeaweedFS.
   check R519 "daily host-side etcd snapshot copy (#1178): pull-etcd-snapshot.py requires a context, copies the newest etcd-<UTC>.snap.cms through a filer port-forward into a 0700 directory (files 0600) only after size, ETag MD5, logged SHA-256 (when present) and CMS framing pass, never overwrites a good file, keeps the newest 14 after a new one without touching foreign files, exits 3 when the cluster is unreachable, reports and notifies staleness past 48h, and installs/uninstalls only its own launchd agent; 27 mutations rejected" \
     python3 scripts/test/lib/check-etcd-snapshot-pull.py --mutation-verify
+
+  # R520 (#1206): Velero schedules have non-empty labelSelector values, and verify-backup.sh Restore uses allowed v1.19.0 spec fields (namespaceMapping) inside a deny-all NetworkPolicy with behavioral gates.
+  check R520 "Velero schedule labelSelectors have non-empty label values across velero.yaml and 08-4-storage.sh, verify-backup.sh Restore spec uses only v1.19.0 CRD allowlisted fields including namespaceMapping without hiding API errors, and stubbed-kubectl /bin/bash tests pass happy path and fail closed on policy-apply failure, foreign namespace without purpose label, Restore timeout (keeping namespace with cleanup commands), and 0/missing itemsBackedUp; 21 mutations rejected (#1206)" \
+    python3 scripts/test/lib/check-velero-schedules.py --mutation-verify
 }
 
 #=========================================

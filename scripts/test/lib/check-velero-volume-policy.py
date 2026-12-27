@@ -33,8 +33,8 @@ def check_values(values, namespace):
     }, 'policy must skip only emptyDir, without includeExcludePolicy'
     assert values['configuration']['defaultVolumesToFsBackup'] is True, 'server fs-backup default'
     schedules = values['schedules']
-    assert set(schedules) == {'daily-full', 'daily-databases', 'daily-gitea',
-                              'daily-harbor', 'daily-openbao'}, 'five schedules required'
+    assert set(schedules) == {'daily-full', 'daily-gitea',
+                              'daily-harbor', 'daily-openbao'}, 'four schedules required'
     for name, schedule in schedules.items():
         template = schedule['template']
         assert template.get('resourcePolicy') == {
@@ -141,7 +141,7 @@ def main():
     except ERRORS as exc:
         print(f'FAIL: Velero volume policy: {exc}', file=sys.stderr)
         return 1
-    print('PASS: identical emptyDir-only policies; GitOps + 08-4 install, 10 schedule references')
+    print('PASS: identical emptyDir-only policies; GitOps + 08-4 install, 8 schedule references')
     return 0
 
 

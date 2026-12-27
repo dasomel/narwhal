@@ -320,7 +320,7 @@ CNPG primary가 복원된 상태와 다르면 [API 시작] 전에 멈추고 [CNP
 
 **snapshot의 출처는 셋이다.** CronJob `storage/etcd-snapshot`이 6시간마다 SeaweedFS에 올리는 암호화 파일(7일 보관,
 [가져오기와 복호화](../runbooks/etcd-snapshot-backup.md#5-복원), API가 없을 때 포함; SeaweedFS는 이 클러스터 안에 있어 클러스터를 잃으면 함께
-잃는다), 직접 만든 것, `upgrade-k8s.sh`가 업그레이드 직전에 남긴 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`.
+잃는다. [운영자 Mac 사본](../runbooks/etcd-snapshot-backup.md#6-운영자-mac으로-일일-복사-pull-etcd-snapshotpy)을 받아 두었다면 그것은 남는다), 직접 만든 것, `upgrade-k8s.sh`가 업그레이드 직전에 남긴 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`.
 뒤의 둘은 암호화되지 않은 파일이다(Secret 값만 API 서버 키로 암호화되어 있다). **어느 것이든
 `/etc/kubernetes/enc/encryption-config.yaml`이 있어야 Secret을 읽는다. 이 키는 snapshot과 다른 곳에 따로 보관한다.**
 Velero 백업은 etcd snapshot이 아니다.

@@ -12,9 +12,11 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
 
 ## 1. 보호 범위와 한계
 
-- **같은 클러스터 안에 저장합니다.** SeaweedFS는 이 클러스터에서 돕니다. 클러스터 전체, SeaweedFS 볼륨 노드, master-1(NFS)을
-  잃으면 snapshot도 함께 잃습니다. 외부 대상은 아직 없습니다. 필요하면 5절의 방법으로 `.snap.cms`를 주기적으로 클러스터 밖에
-  복사하십시오.
+- **기본 저장소는 같은 클러스터 안입니다.** SeaweedFS는 이 클러스터에서 돕니다. 클러스터 전체, SeaweedFS 볼륨 노드, master-1(NFS)을
+  잃으면 버킷의 snapshot도 함께 잃습니다. 6절의 `scripts/ops/pull-etcd-snapshot.py`(macOS `launchd` 일일 복사)로 최신 `.snap.cms`를
+  운영자 Mac(`~/narwhal-backups/etcd`)에 복사해 두면 클러스터 전체를 잃은 뒤에도 그 사본으로 복원할 수 있습니다. 다만
+  **운영자 Mac과 클러스터를 함께 잃는 경우**(같은 장비에서 도는 로컬 Vagrant VM의 호스트 디스크 손실이나 같은 장소의 동시 손실)는
+  다루지 않습니다.
 - **S3 키를 가진 주체는 snapshot을 지울 수 있습니다.** `etcd` 식별자는 버킷 `etcd-backup`의 `Write`·`List`만 가집니다(읽기
   불가). 그러나 SeaweedFS는 `DeleteObject`·`DeleteMultipleObjects`를 `Write`로 허용합니다(4.58에서 확인). Secret
   `storage/etcd-backup-s3-credentials`를 읽거나 이 Pod를 장악하면 모든 snapshot을 지우거나 덮어쓸 수 있습니다. filer를 직접
@@ -85,7 +87,8 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
 ## 3. 복원에 필요한 키와 PKI는 따로 보관합니다
 
 snapshot만으로는 클러스터를 되살릴 수 없습니다. 다음 둘을 **클러스터 밖의 운영자 보관소**에 따로 저장하십시오.
-**snapshot, 버킷 `etcd-backup`, 수신자 개인키와 같은 곳에 두지 마십시오.** 이 저장소의 어떤 것도 이 파일들을 복사하지 않습니다.
+**snapshot(`~/narwhal-backups/etcd` 포함), 버킷 `etcd-backup`, 수신자 개인키와 같은 곳이나 바로 옆에 두지 마십시오.**
+이 저장소의 어떤 것도 이 파일들을 복사하지 않습니다.
 
 | 파일 | 없으면 |
 |---|---|
@@ -165,10 +168,13 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
 
 **snapshot에는 출처 증명이 없습니다.** 인증서는 공개 정보이고 S3 키를 가진 주체는 임의의 etcd 내용을 암호화해 올릴 수 있으며,
 그런 파일은 정상으로 복원됩니다. SHA-256 비교는 **클러스터 밖에 따로 적어 둔 값**과 할 때만 의미가 있습니다. 중요한 변경 전에
-`.snap.cms`를 복사할 때 `snapshot OK` 줄도 함께 적어 두십시오. 같은 클러스터의 로그만 확인할 수 있으면 클러스터를 장악한
+`.snap.cms`를 `~/narwhal-backups/etcd`가 아닌 디렉터리에 복사하고(6절의 보관 개수에 밀려 지워지지 않게) `snapshot OK` 줄도 함께 적어 두십시오. 같은 클러스터의 로그만 확인할 수 있으면 클러스터를 장악한
 공격자에 대해서는 보장이 없습니다.
 
 ### 5.2 가져오기: API 서버가 있을 때
+
+6절의 `scripts/ops/pull-etcd-snapshot.py`가 사고 전 시각의 `etcd-<UTC>.snap.cms`를 이미 `~/narwhal-backups/etcd`에 복사해
+두었으면 다시 가져올 필요 없이 바로 5.4절로 갑니다.
 
 Job의 S3 식별자는 읽을 수 없습니다. SeaweedFS filer에서 꺼냅니다(master-1).
 
@@ -248,3 +254,35 @@ filer 저장소(master-1 NFS의 PVC)의 **사본**으로 임시 `weed server`를
 - 쓰지 않습니다: 그 뒤에 Kubernetes/etcd를 업그레이드함, 클러스터 PKI를 다시 만듦, 암호화 키를 바꾸고 옛 키가 없음.
 - 복원하면 snapshot 이후의 API 변경(새 Secret, PV 연결, lease)을 모두 잃습니다. PVC 데이터는 되돌아가지 않아 객체와 어긋날 수
   있습니다. 24시간보다 오래됐고 Git·Velero·CNPG·OpenBao 백업이 더 새로우면 재설치와 비교하여 결정하십시오.
+
+## 6. 운영자 Mac으로 일일 복사 (`pull-etcd-snapshot.py`)
+
+클러스터를 잃어도 암호화된 snapshot이 남도록, 최신 `etcd-<UTC>.snap.cms`를 운영자 Mac에 복사합니다(소유자 결정 2026-12-27, R519).
+**개인키를 쓰지 않습니다.** 암호문을 그대로 가져오며, filer에는 `kubectl port-forward`로 읽기만 합니다.
+
+```bash
+# context는 복사와 설치에 반드시 지정한다 (kubectl config get-contexts)
+python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal
+# 최신 정상 사본의 나이 (클러스터 없이 동작, 기본 한도 48시간)
+python3 scripts/ops/pull-etcd-snapshot.py --status
+# 하루 한 번(12:30)과 로드 시 실행하는 launchd 에이전트 설치, 해제
+python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal --install-agent
+python3 scripts/ops/pull-etcd-snapshot.py --uninstall-agent
+```
+
+- **저장:** `~/narwhal-backups/etcd`(`--dir`, 디렉터리 `0700`, 파일 `0600`). 크기, filer `ETag`(MD5), 남아 있으면 Job의
+  `snapshot OK` 로그의 SHA-256, CMS 프레이밍을 확인한 뒤에만 이름을 바꿉니다. 새 파일을 저장한 뒤에만 최신 14개(`--keep`)를
+  남기며, 이름 형식이 다른 파일은 건드리지 않습니다. 다른 클러스터는 `--dir`를 따로 지정하십시오. **오래 둘 사본(직접 받은 것, 중요한
+  변경 전의 것)과, 클러스터를 다시 만들기 전의 모든 사본은 다른 디렉터리로 옮기십시오.** 그대로 두면 새 사본 14개에 밀려 지워집니다.
+- **종료 코드:** `0` 정상, `1` 실패 또는 `STALE`(복사는 됐지만 클러스터의 최신 snapshot이 오래된 경우 포함: CronJob 확인), `2` 잘못된 옵션·context, `3` 클러스터 미접속(VM이 꺼져 있으면 정상).
+  사본이 `--max-age-hours`보다 오래되면 macOS 알림을 띄웁니다. 에이전트 로그는
+  `~/Library/Logs/io.narwhal.etcd-snapshot-pull.log`입니다.
+- **에이전트:** 설치할 때의 스크립트 경로, kubeconfig, context를 plist에 고정합니다. 스크립트를 옮기면 새 경로에서 `--install-agent`를
+  다시 실행하십시오. 옮긴 뒤 다시 설치하지 않으면 복사도 알림도 **아무 말 없이** 멈춥니다. 설치 뒤와 가끔 `launchctl print
+  gui/$(id -u)/io.narwhal.etcd-snapshot-pull`(`last exit code`), 로그, `--status`를 확인하십시오. 재설치가 실패하면 한 번 더 실행하십시오.
+- **복원:** 5.1절 기준으로 사고 **전** 시각의 파일을 골라 5.4절로 갑니다.
+- **Mac 자체가 보호 대상이 됩니다.** FileVault, 화면 잠금, 백업 접근 통제를 유지하십시오.
+  `/etc/kubernetes/enc`, `/etc/kubernetes/pki`, 수신자 개인키는 3절대로 따로 보관하고 **snapshot 옆에 두지 마십시오.**
+- **다루지 않는 것:** Mac과 클러스터를 동시에 잃는 사고(같은 Mac의 Vagrant VM은 디스크를 잃으면 사본도 함께 잃습니다).
+- **확인한 범위:** `vagrant-narwhal`에서 수동 복사와 재실행(`up to date`)을 실행했고, 실패 경로와 에이전트 설치·해제는 스텁으로만
+  시험했습니다(R519). 실제 macOS `launchd` 세션에는 설치하지 않았습니다.

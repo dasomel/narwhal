@@ -119,7 +119,8 @@ clear_state() {
 }
 
 get_local_ips() {
-  hostname -I 2>/dev/null || ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || ifconfig 2>/dev/null | awk '/inet / {print $2}' || true
+  # is_local_ip matches between spaces; the fallbacks print one address per line.
+  { hostname -I 2>/dev/null || ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || ifconfig 2>/dev/null | awk '/inet / {print $2}' || true; } | tr '\n' ' '
 }
 
 LOCAL_IPS="$(get_local_ips)"
@@ -184,7 +185,7 @@ sync_config() {
   fi
   if (( DRY_RUN )); then echo "DRY-RUN: stream protected config to ${NODE_SSH_USER}@${ip}:${CONFIG}"; return; fi
   [[ "$target_name" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid target key name for remote sync" >&2; return 1; }
-  sudo cat "$CONFIG" | SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "set -euo pipefail; tmp_cfg=\$(sudo mktemp '$(dirname "$CONFIG")/.encryption-config.XXXXXX'); tmp_key=\$(sudo mktemp '$(dirname "$KEY_FILE")/.encryption-key.XXXXXX'); cleanup_remote() { sudo rm -f \"\$tmp_cfg\" \"\$tmp_key\" 2>/dev/null || true; }; trap cleanup_remote EXIT; umask 077; sudo tee \"\$tmp_cfg\" >/dev/null; sudo chown root:root \"\$tmp_cfg\"; sudo chmod 600 \"\$tmp_cfg\"; sudo test -s \"\$tmp_cfg\"; sudo env TARGET_NAME='$target_name' yq -e '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[] | select(.name == strenv(TARGET_NAME))' \"\$tmp_cfg\" >/dev/null; sudo yq -r '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[0].secret' \"\$tmp_cfg\" | sudo tee \"\$tmp_key\" >/dev/null; sudo chown root:root \"\$tmp_key\"; sudo chmod 600 \"\$tmp_key\"; sudo test -s \"\$tmp_key\"; if sudo grep -Fxq 'null' \"\$tmp_key\"; then exit 1; fi; sudo mv -f \"\$tmp_cfg\" '$CONFIG'; sudo mv -f \"\$tmp_key\" '$KEY_FILE'; trap - EXIT"
+  sudo cat "$CONFIG" | SSHPASS="${NODE_SSH_PASSWORD:-vagrant}" sshpass -e ssh -o StrictHostKeyChecking=no "${NODE_SSH_USER}@${ip}" "set -euo pipefail; sudo find '$(dirname "$CONFIG")/' -maxdepth 1 -type f -name '.encryption-config.*' -exec rm -f {} +; sudo find '$(dirname "$KEY_FILE")/' -maxdepth 1 -type f -name '.encryption-key.*' -exec rm -f {} +; tmp_cfg=\$(sudo mktemp '$(dirname "$CONFIG")/.encryption-config.XXXXXX'); tmp_key=\$(sudo mktemp '$(dirname "$KEY_FILE")/.encryption-key.XXXXXX'); cleanup_remote() { sudo rm -f \"\$tmp_cfg\" \"\$tmp_key\" 2>/dev/null || true; }; trap cleanup_remote EXIT; umask 077; sudo tee \"\$tmp_cfg\" >/dev/null; sudo chown root:root \"\$tmp_cfg\"; sudo chmod 600 \"\$tmp_cfg\"; sudo test -s \"\$tmp_cfg\"; sudo env TARGET_NAME='$target_name' yq -e '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[] | select(.name == strenv(TARGET_NAME))' \"\$tmp_cfg\" >/dev/null; sudo yq -r '.resources[] | select(.resources | contains([\"secrets\"])) | .providers[] | select(has(\"aescbc\")) | .aescbc.keys[0].secret' \"\$tmp_cfg\" | sudo tee \"\$tmp_key\" >/dev/null; sudo chown root:root \"\$tmp_key\"; sudo chmod 600 \"\$tmp_key\"; sudo test -s \"\$tmp_key\"; if sudo grep -Fxq 'null' \"\$tmp_key\"; then exit 1; fi; sudo mv -f \"\$tmp_cfg\" '$CONFIG'; sudo mv -f \"\$tmp_key\" '$KEY_FILE'; trap - EXIT"
 }
 
 restart_one() {
@@ -195,17 +196,19 @@ restart_one() {
 # D-ROTATE-ENDPOINT: restart_one sees only the API server of its node. Stopping that one also makes kube-vip on the
 # node lose its lease, and after a few restarts kube-vip sits in CrashLoopBackOff: on three control planes the VIP was
 # gone for 27 s when phase 5 began and for 110 s while the script reported success (measured, #1196). So wait until the
-# endpoint of KUBECONFIG answers without a break. Cost: at least 30 s per restart; API_STABLE_* are for tests.
+# endpoint of admin.conf (the VIP) answers without a break, whatever KUBECONFIG the caller exported. Cost: at least
+# 30 s per restart; API_STABLE_* and ENDPOINT_KUBECONFIG are for tests.
 wait_endpoint() {
   local ok=0 tries=0 want="${API_STABLE_COUNT:-10}" pause="${API_STABLE_PAUSE:-3}" max="${API_STABLE_TRIES:-200}"
+  local kubeconfig="${ENDPOINT_KUBECONFIG:-/etc/kubernetes/admin.conf}"
   (( DRY_RUN )) && return 0
   while (( tries < max )); do
-    if kubectl --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then ok=$((ok + 1)); else ok=0; fi
+    if kubectl --kubeconfig "$kubeconfig" --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then ok=$((ok + 1)); else ok=0; fi
     (( ok >= want )) && return 0
     tries=$((tries + 1))
     sleep "$pause"
   done
-  echo "the API endpoint of ${KUBECONFIG:-the default kubeconfig} did not stay ready; no key was removed by this step. Fix it (kube-vip, API server) and run the script again to resume." >&2
+  echo "the API endpoint of $kubeconfig did not stay ready; no key was removed by this step. Fix it (kube-vip, API server) and run the script again to resume." >&2
   return 1
 }
 
@@ -282,12 +285,36 @@ mutate_config() {
   TMP_KEY=""
 }
 
+list_secrets() {
+  # D-ROTATE-NO-PLAINTEXT: the list holds every Secret. It goes through a pipe and only namespace and name are kept;
+  # bash writes a here-string to a temporary file.
+  kubectl get secrets --all-namespaces -o json | python3 -c 'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); [print(x["metadata"]["namespace"]+"\t"+x["metadata"]["name"]) for x in items]'
+}
+
+# True whenever this script stops before remove-old renamed the config of this node.
+OLD_KEY_NOTE="old key remains available."
+
+# The gate of phase 6. Arguments: the masters whose config file must equal the one of this node. The count comes from a
+# list taken now, so that Secrets deleted during the rewrite are not expected; the verifier checks every key name in etcd.
+verify_rotation() {
+  local lines count
+  lines="$(list_secrets)" || { echo "Failed to list Secrets; $OLD_KEY_NOTE" >&2; exit 1; }
+  [[ -n "$lines" ]] || { echo "Secret list is empty; $OLD_KEY_NOTE" >&2; exit 1; }
+  count="$(printf '%s\n' "$lines" | wc -l | tr -d ' ')"
+  if ! "$VERIFY" --strict --require-key "$NEW_KEY_NAME" --min-secrets "$count" "$@"; then echo "Verification failed; $OLD_KEY_NOTE Resume after resolving the failure." >&2; exit 1; fi
+}
+
 if (( DRY_RUN == 0 )); then
   command -v yq >/dev/null || { echo "yq v4 is required" >&2; exit 1; }
   [[ -r "$CONFIG" ]] || { echo "cannot read encryption config: $CONFIG" >&2; exit 1; }
 fi
 
 validate_control_planes "before phase 1"
+
+# A wrong etcd pod name (hostname) or an unreadable etcd would only show at phase 5, with the cluster already changed.
+if (( DRY_RUN == 0 && PHASE == 0 )); then
+  "$VERIFY" --preflight >/dev/null || { echo "the verifier cannot read etcd; nothing was changed." >&2; exit 1; }
+fi
 
 EXISTING_KEYS=""
 ACTIVE_KEY_NAME=""
@@ -349,7 +376,7 @@ if [[ "$ROTATION_MODE" == "resume" && -z "$BEFORE_KEY_NAME" ]]; then
     break
   done <<< "$EXISTING_KEYS"
   if [[ -z "$BEFORE_KEY_NAME" ]]; then
-    if (( PHASE == 6 )); then
+    if (( PHASE >= 5 )); then
       BEFORE_KEY_NAME="(already removed in phase 6)"
     else
       BEFORE_KEY_NAME="unknown"
@@ -376,10 +403,10 @@ if (( PHASE < 5 )); then
   step 5 'rewrite Secrets in namespace batches, then require zero unencrypted etcd values'
   if (( DRY_RUN )); then echo 'DRY-RUN: kubectl get secrets -A grouped by namespace | kubectl replace -f -; run verifier completeness check';
   else
-    secret_list_json="$(kubectl get secrets --all-namespaces -o json)" || { echo 'Failed to list Secrets; old key remains available.' >&2; exit 1; }
-    secret_lines="$(python3 -c 'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); [print(x["metadata"]["namespace"]+"\t"+x["metadata"]["name"]) for x in items]' <<< "$secret_list_json")" || { echo 'Failed to parse Secret list; old key remains available.' >&2; exit 1; }
+    secret_lines="$(list_secrets)" || { echo "Failed to list Secrets; $OLD_KEY_NOTE" >&2; exit 1; }
     listed_count=0
     rewritten_count=0
+    deleted_count=0
     failed=0
     rotation_stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     TMP_ERR="$(mktemp)"
@@ -387,8 +414,13 @@ if (( PHASE < 5 )); then
       [[ -n "$ns" && -n "$name" ]] || continue
       listed_count=$((listed_count + 1))
       for attempt in 1 2 3 4 5; do
-        if kubectl -n "$ns" get secret "$name" -o json | python3 -c 'import json,sys; x=json.load(sys.stdin); x.setdefault("metadata",{}).setdefault("annotations",{})["narwhal.io/encryption-rotation"]="'"$rotation_stamp"'"; json.dump(x,sys.stdout)' | kubectl replace -f - 2>"$TMP_ERR"; then
+        if { kubectl -n "$ns" get secret "$name" -o json | python3 -c 'import json,sys; raw=sys.stdin.read(); raw or sys.exit(1); x=json.loads(raw); x.setdefault("metadata",{}).setdefault("annotations",{})["narwhal.io/encryption-rotation"]="'"$rotation_stamp"'"; json.dump(x,sys.stdout)' | kubectl replace -f -; } 2>"$TMP_ERR"; then
           rewritten_count=$((rewritten_count + 1))
+          break
+        fi
+        # Deleted since the list: nothing left to rewrite. The key-name scan of etcd below stays the proof.
+        if grep -qF 'Error from server (NotFound)' "$TMP_ERR"; then
+          deleted_count=$((deleted_count + 1))
           break
         fi
         if grep -qi 'immutable' "$TMP_ERR"; then
@@ -405,25 +437,23 @@ if (( PHASE < 5 )); then
     done <<< "$secret_lines"
     rm -f "$TMP_ERR"
     TMP_ERR=""
-    if (( listed_count == 0 )); then
-      echo 'Secret list is empty; refusing to remove old key.' >&2
+    if (( failed != 0 || rewritten_count + deleted_count != listed_count )); then
+      echo "Only $rewritten_count of $listed_count Secrets could be rewritten; $OLD_KEY_NOTE" >&2
       exit 1
     fi
-    if (( failed != 0 || rewritten_count != listed_count )); then
-      echo "Only $rewritten_count of $listed_count Secrets could be rewritten; old key remains available." >&2
-      exit 1
-    fi
-    if ! "$VERIFY" --strict --require-key "$NEW_KEY_NAME" --min-secrets "$listed_count" "${MASTERS[@]}"; then echo 'Verification failed; old key remains available. Resume after resolving the failure.' >&2; exit 1; fi
+    echo "  $rewritten_count Secrets rewritten, $deleted_count deleted meanwhile"
+    verify_rotation "${MASTERS[@]}"
   fi
   save_phase 5
 elif (( PHASE == 5 )) && (( DRY_RUN == 0 )); then
-  secret_list_json="$(kubectl get secrets --all-namespaces -o json)" || { echo 'Failed to list Secrets before phase 6; old key remains available.' >&2; exit 1; }
-  listed_count="$(python3 -c 'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); print(len(items))' <<< "$secret_list_json")" || { echo 'Failed to parse Secret list before phase 6; old key remains available.' >&2; exit 1; }
-  if [[ ! "$listed_count" =~ ^[1-9][0-9]*$ ]]; then
-    echo 'Secret list is empty before phase 6; refusing to remove old key.' >&2
-    exit 1
+  # D-ROTATE-HALF-REMOVED: a stop after remove-old renamed the config of this node and before state 6 leaves one key
+  # here and two on the other masters. Their files cannot match until phase 7 syncs them; the proof in etcd still runs.
+  if [[ "$EXISTING_KEYS" == "$NEW_KEY_NAME" ]]; then
+    OLD_KEY_NOTE="the old key is no longer in the encryption config of this node (any other control plane keeps it until phase 7); do not restart API servers by hand."
+    verify_rotation "${MASTERS[0]}"
+  else
+    verify_rotation "${MASTERS[@]}"
   fi
-  if ! "$VERIFY" --strict --require-key "$NEW_KEY_NAME" --min-secrets "$listed_count" "${MASTERS[@]}"; then echo 'Verification failed; old key remains available. Resume after resolving the failure.' >&2; exit 1; fi
 fi
 if (( PHASE < 6 )); then
   if (( DRY_RUN == 0 )); then

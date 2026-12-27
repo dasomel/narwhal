@@ -244,7 +244,15 @@ list on any resume). Review `sudo scripts/ops/rotate-etcd-encryption-key.sh --dr
 directory, `0600` config, and cluster nodes). A `flock` lock prevents concurrent rotation runs,
 and an `EXIT` trap plus locked startup cleanup remove stale temporary files left by crashes.
 The script checks the supplied IP list against live control-plane `InternalIP`s before phase 1
-and again before phase 6, refusing any partial, duplicate, reordered, or unreadable node list.
+and again before phase 6, refusing a partial, extra, duplicate or unreadable node list. Of the
+order it checks the first position only: the first IP must be the node the script runs on. Before
+phase 1 it also reads etcd the way the verifier does (etcd pod `etcd-<hostname>`), so a wrong
+hostname or an unreadable etcd stops the run before anything changed.
+
+Plan for a disturbance. Each API server restart can make kube-vip lose its lease, so **the VIP can
+disappear for a while during a rotation** (27 s and 110 s were measured on three control planes in
+issue #1196), and **worker nodes may turn `NotReady` for a moment**. After each restart the script waits
+until the endpoint of `/etc/kubernetes/admin.conf` answers again, whatever `KUBECONFIG` is set to.
 
 On legacy clusters the rotation reads the key from the embedded config; its first config
 mutation creates the separate mode-0600 key file, making that mutation the documented
@@ -257,9 +265,10 @@ interrupted one resumed and prints the key names before and after (names only, n
 material).
 
 Rotation adds a second key, rolls each apiserver sequentially (after each one it waits
-until the cluster endpoint of `KUBECONFIG`, the VIP, has answered for 30 s), promotes the new key (failing
+until the cluster endpoint of `/etc/kubernetes/admin.conf`, the VIP, has answered for 30 s), promotes the new key (failing
 if the new key is missing), rolls again, rewrites every Secret namespace by namespace (refusing
-a failed or empty Secret list or any unrewritten Secret), and runs
+a failed or empty Secret list or any unrewritten Secret; a Secret deleted meanwhile is counted and
+skipped), and runs
 `etcd-encryption-check.sh --strict --require-key <after-key-name> --min-secrets <count>` before
 phase 6 (and again when resuming at phase 5) to prove inside etcd itself that every value
 under `/registry/secrets/` begins with `k8s:enc:aescbc:v1:<after-key-name>:`. Both keys
@@ -270,13 +279,18 @@ synced files via temp files verified non-empty and containing the new key name b
 
 **Recovering when the script stops:**
 
-- **Stopped in phases `0`–`5` (rewrite, verifier, SSH sync, or rollout failure):** the old key
+- **Stopped in phases `0`–`4` (rewrite, verifier, SSH sync, or rollout failure):** the old key
   is kept on disk and in API servers, so every Secret remains decryptable. Fix the underlying
   cause (e.g., an immutable/conflicting Secret, unreachable peer SSH, or an apiserver failing
-  `/readyz`), verify master-1's canonical `/etc/kubernetes/enc/encryption-config.yaml` and
-  staged `/home/vagrant/encryption-config.yaml` still match, and re-run the exact same
+  `/readyz`) and re-run the exact same
   `sudo scripts/ops/rotate-etcd-encryption-key.sh <master-1-ip> <master-2-ip> <master-3-ip>`
   command with the complete IP list to resume from the last completed phase.
+- **Stopped in phase `5`:** the same, with one exception. If the stop came while phase 6 was
+  removing the old key, master-1's `encryption-config.yaml` holds only the new key although the
+  state file still says `5`; the other control planes keep both. Do not restart API servers or edit
+  the files by hand: re-run the same command. It proves the new key name in etcd again, compares
+  only master-1's config, and finishes phases 6 and 7 (the staged copy and the peers are written
+  then).
 - **Stopped in phase `6` (after old-key removal on master-1, before phase `7` finishes):**
   Secrets in etcd were already proved to use the new key; re-run with the same complete IP list
   to finish syncing `/etc/kubernetes/enc/encryption-config.yaml` (and master-1's staged copy

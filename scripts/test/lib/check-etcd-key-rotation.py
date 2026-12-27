@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import fcntl
+import functools
 import json
 import os
 import pathlib
@@ -20,6 +21,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 import yaml
 
@@ -47,7 +49,25 @@ fi
 exec "$@"
 """
 
+# Linux util-linux `ip -o -4 addr show`: one line per address; used only when `hostname -I` fails.
+IP_STUB = """#!/bin/sh
+n=0
+for a in ${STUB_IP_ADDRS:-}; do n=$((n + 1)); printf '%s: eth%s    inet %s scope global\\n' "$n" "$n" "$a"; done
+"""
+
 TEE_STUB = """#!/bin/sh
+if [ "${KILL_AT:-}" = "before_save_6" ]; then
+  exec python3 -c '
+import os, signal, sys
+data = sys.stdin.buffer.read()
+if data.startswith(b"6 "):
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+for t in [a for a in sys.argv[1:] if a != "-a"]:
+    with open(t, "wb") as f:
+        f.write(data)
+sys.stdout.buffer.write(data)
+' "$@"
+fi
 if [ "${KILL_AT:-}" = "before_save_1" ]; then
   exec python3 -c '
 import os, signal, sys
@@ -82,6 +102,9 @@ if [ "$is_dir" -eq 1 ]; then
   done
 else
   src="$1"; dst="$2"
+  if [ "${KILL_AT:-}" = "after_config_mv" ] && [ "$dst" = "${STAGE_CONFIG:-}" ] && grep -q '^5 ' "${STATE:-/dev/null}"; then
+    kill -9 0
+  fi
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
   [ -z "$mode" ] || chmod "$mode" "$dst"
@@ -100,9 +123,10 @@ except OSError:
 
 HOSTNAME_STUB = """#!/bin/sh
 if [ "${1:-}" = "-I" ]; then
+  [ -z "${NO_HOSTNAME_I:-}" ] || exit 1
   printf '%s\\n' "${STUB_LOCAL_IP:-127.0.0.1}"
 else
-  echo "master-1"
+  echo "${STUB_HOSTNAME:-master-1}"
 fi
 """
 
@@ -133,28 +157,17 @@ PGREP_STUB = """#!/bin/sh
 printf '1234 kube-apiserver --encryption-provider-config=%s\\n' "$CONFIG"
 """
 
-YQ_WRAPPER_TMPL = """#!/usr/bin/env python3
-import os, pathlib, signal, sys
-real_yq = {real_yq!r}
-if os.environ.get("KILL_AT") == "at_phase_5":
-    st_path = pathlib.Path(os.environ["STATE"])
-    if st_path.exists() and st_path.read_text(encoding="utf-8").startswith("5 "):
-        os.killpg(os.getpgrp(), signal.SIGKILL)
-violation_log = pathlib.Path(os.environ["MODE_VIOLATION_LOG"])
-for a in sys.argv[1:]:
-    if a.startswith("-"):
-        continue
-    p = pathlib.Path(a)
-    if p.is_file() and (
-        p.name.startswith(".encryption-config.")
-        or p.name.startswith(".encryption-key.")
-        or p.name in ("encryption-config.yaml", "encryption-key")
-    ):
-        mode = p.stat().st_mode & 0o777
-        if mode != 0o600:
-            with open(violation_log, "a", encoding="utf-8") as f:
-                f.write(f"{{p}} mode={{mode:o}}\\n")
-os.execv(real_yq, [real_yq] + sys.argv[1:])
+# In sh: the scripts call yq some forty times per rotation.
+YQ_WRAPPER_TMPL = """#!/bin/sh
+if [ "${{KILL_AT:-}}" = "at_phase_5" ] && grep -q '^5 ' "$STATE" 2>/dev/null; then kill -9 0; fi
+if [ "${{FAIL_YQ_I:-}}" = "1" ]; then case " $* " in *" -i "*) exit 1 ;; esac; fi
+for a in "$@"; do
+  case "${{a##*/}}" in
+    .encryption-config.*|.encryption-key.*|encryption-config.yaml|encryption-key)
+      if [ -f "$a" ] && [ -n "$(find "$a" -maxdepth 0 ! -perm 600)" ]; then echo "$a is not mode 600" >>"$MODE_VIOLATION_LOG"; fi ;;
+  esac
+done
+exec {real_yq} "$@"
 """
 
 DATE_STUB = """#!/bin/sh
@@ -265,6 +278,9 @@ if state_path.exists():
     if kill_at == f"at_phase_{ph}":
         os.killpg(os.getpgrp(), signal.SIGKILL)
 
+if os.environ.get("FAIL_SSH_HASH_FOR") == ip and "sha256sum" in cmd:
+    sys.exit(255)
+
 local_ip = os.environ.get("STUB_LOCAL_IP", "127.0.0.1")
 cdir = pathlib.Path(os.environ["CLUSTER_DIR"])
 local_prefix = str(cdir / "nodes" / local_ip) + "/"
@@ -290,6 +306,13 @@ KUBECTL_STUB = """#!/usr/bin/env python3
 import base64, fcntl, json, os, pathlib, signal, sys
 
 args = sys.argv[1:]
+endpoint_kc = None
+if args[:1] == ["--kubeconfig"]:
+    endpoint_kc, args = args[1], args[2:]
+# KUBECONFIG_IS_LOCAL=1: the caller's KUBECONFIG points at the local API server, so only a call that names the
+# endpoint kubeconfig goes through the VIP.
+via_vip = endpoint_kc == os.environ["ENDPOINT_KUBECONFIG"] or os.environ.get("KUBECONFIG_IS_LOCAL") != "1"
+canary = os.environ.get("SECRET_CANARY", "")
 cdir = pathlib.Path(os.environ["CLUSTER_DIR"])
 cfile = cdir / "cluster.json"
 lfile = cdir / "cluster.json.lock"
@@ -301,11 +324,21 @@ def load_state():
 def save_state(state):
     cfile.write_text(json.dumps(state), encoding="utf-8")
 
+def gone(state, key, verb):
+    state["etcd_secrets"].pop(key, None)
+    save_state(state)
+    print(f'Error from server (NotFound): {verb}secrets "{key.split("/", 1)[1]}" not found', file=sys.stderr)
+    sys.exit(1)
+
 if args == ["replace", "-f", "-"]:
     if os.environ.get("FAIL_REPLACE") == "1":
         print("simulated replace error", file=sys.stderr)
         sys.exit(1)
-    stdin_doc = json.load(sys.stdin)
+    raw_stdin = sys.stdin.read()
+    if not raw_stdin:
+        print("error: no objects passed to replace", file=sys.stderr)
+        sys.exit(1)
+    stdin_doc = json.loads(raw_stdin)
 else:
     stdin_doc = None
 
@@ -315,7 +348,7 @@ with open(lfile, "a+") as lf:
 
     # ENDPOINT_DOWN=N: after each API server restart the cluster endpoint (VIP) fails N times, answers twice, then fails
     # once more (kube-vip in back-off) before it stays up. "always": it never comes back.
-    down = os.environ.get("ENDPOINT_DOWN", "0")
+    down = os.environ.get("ENDPOINT_DOWN", "0") if via_vip else "0"
     cids = sum(s["cid"] for s in state["apiservers"].values())
     if state.get("vip_cids") != cids:
         state["vip_cids"], state["vip_calls"] = cids, 0 if "vip_cids" in state else 99
@@ -334,12 +367,17 @@ with open(lfile, "a+") as lf:
         if os.environ.get("FAIL_NODES") == "1":
             print("simulated apiserver node list error", file=sys.stderr)
             sys.exit(1)
+        state["node_lists"] = state.get("node_lists", 0) + 1
+        save_state(state)
+        cps = list(state["masters"])
+        if os.environ.get("CP_JOINS") == "1" and state["node_lists"] > 1:
+            cps.append("127.0.0.77")
         items = [
             {
                 "metadata": {"name": f"master-{i+1}"},
                 "status": {"addresses": [{"type": "InternalIP", "address": ip}]},
             }
-            for i, ip in enumerate(state["masters"])
+            for i, ip in enumerate(cps)
         ]
         print(json.dumps({"items": items}))
         sys.exit(0)
@@ -354,7 +392,7 @@ with open(lfile, "a+") as lf:
         items = []
         for full in sorted(state["etcd_secrets"]):
             ns, name = full.split("/", 1)
-            items.append({"metadata": {"namespace": ns, "name": name}})
+            items.append({"metadata": {"namespace": ns, "name": name}, "data": {"v": canary}})
         print(json.dumps({"items": items}))
         sys.exit(0)
 
@@ -362,9 +400,8 @@ with open(lfile, "a+") as lf:
         ns, name = args[1], args[4]
         key = f"{ns}/{name}"
         sec = state["etcd_secrets"].get(key)
-        if not sec:
-            print(f"secrets {name!r} not found", file=sys.stderr)
-            sys.exit(1)
+        if not sec or os.environ.get("DELETE_ON_GET") == key:
+            gone(state, key, "")
         forced = os.environ.get("READ_SERVER")
         if forced:
             srv_ip = forced
@@ -384,6 +421,8 @@ with open(lfile, "a+") as lf:
         ns = doc["metadata"]["namespace"]
         name = doc["metadata"]["name"]
         key = f"{ns}/{name}"
+        if key not in state["etcd_secrets"] or os.environ.get("DELETE_ON_REPLACE") == key:
+            gone(state, key, 'error when replacing "STDIN": ')
         fail_after = os.environ.get("FAIL_REPLACE_COUNT", "")
         if fail_after and state.get("replace_calls", 0) >= int(fail_after):
             print(f"simulated replace failure on {key}", file=sys.stderr)
@@ -399,6 +438,8 @@ with open(lfile, "a+") as lf:
         stamp = doc.get("metadata", {}).get("annotations", {}).get("narwhal.io/encryption-rotation", "")
         sec["stamp"] = stamp
         state["replace_calls"] = state.get("replace_calls", 0) + 1
+        if os.environ.get("CREATE_ON_REPLACE") == "1" and state["replace_calls"] == 1:
+            state["etcd_secrets"]["default/created-meanwhile"] = {"key_name": srv_keys[0], "stamp": stamp}
         save_state(state)
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(f"kubectl-replace {key} {stamp} key={sec['key_name']} via={srv_ip}\\n")
@@ -425,6 +466,9 @@ with open(lfile, "a+") as lf:
         sys.exit(0)
 
     if "-n" in args and "exec" in args and "etcdctl" in args:
+        if args[args.index("exec") + 1] != "etcd-master-1":
+            print('Error from server (NotFound): pods not found', file=sys.stderr)
+            sys.exit(1)
         idx = args.index("etcdctl")
         ecmd = args[idx + 1:]
         pos = [a for a in ecmd if not a.startswith("-") and a != "json"]
@@ -447,7 +491,7 @@ with open(lfile, "a+") as lf:
                     raw = f"k8s:enc:aescbc:v1:{v['key_name']}:opaque-cipher-{k}".encode()
                     v_b64 = base64.b64encode(raw).decode()
                     kvs.append({"key": k_b64, "value": v_b64})
-                print(json.dumps({"kvs": kvs}))
+                print(json.dumps({"kvs": kvs, "values": canary}))
                 sys.exit(0)
             else:
                 skey = target.removeprefix("/registry/secrets/")
@@ -465,6 +509,39 @@ with open(lfile, "a+") as lf:
 """
 
 
+@functools.cache
+def _stub_dir() -> tempfile.TemporaryDirectory:
+    return tempfile.TemporaryDirectory(prefix="r518-bin-")
+
+
+_STUB_LOCK = threading.Lock()
+
+
+def _fakebin() -> pathlib.Path:
+    """The stubs take everything from the environment, so all cases share one copy: macOS checks every new executable
+    on its first run."""
+    with _STUB_LOCK:
+        fakebin = pathlib.Path(_stub_dir().name)
+        if not (fakebin / "kubectl").exists():
+            write_exe(fakebin / "sudo", SUDO_STUB)
+            write_exe(fakebin / "ip", IP_STUB)
+            write_exe(fakebin / "tee", TEE_STUB)
+            write_exe(fakebin / "chown", "#!/bin/sh\nexit 0\n")
+            write_exe(fakebin / "install", INSTALL_STUB)
+            write_exe(fakebin / "flock", FLOCK_STUB)
+            write_exe(fakebin / "hostname", HOSTNAME_STUB)
+            write_exe(fakebin / "stat", STAT_STUB)
+            write_exe(fakebin / "sha256sum", SHA256SUM_STUB)
+            write_exe(fakebin / "pgrep", PGREP_STUB)
+            write_exe(fakebin / "yq", YQ_WRAPPER_TMPL.format(real_yq=REAL_YQ))
+            write_exe(fakebin / "date", DATE_STUB)
+            write_exe(fakebin / "crictl", CRICTL_STUB)
+            write_exe(fakebin / "curl", CURL_STUB)
+            write_exe(fakebin / "sshpass", SSHPASS_STUB)
+            write_exe(fakebin / "kubectl", KUBECTL_STUB)
+    return fakebin
+
+
 def _setup_cluster(
     tmp: pathlib.Path,
     texts: dict[str, str],
@@ -477,23 +554,7 @@ def _setup_cluster(
     init_keys = init_keys or [{"name": "key1", "secret": SECRET_1}]
     local_ip = masters[0]
 
-    fakebin = tmp / "bin"
-    fakebin.mkdir(parents=True, exist_ok=True)
-    write_exe(fakebin / "sudo", SUDO_STUB)
-    write_exe(fakebin / "tee", TEE_STUB)
-    write_exe(fakebin / "chown", "#!/bin/sh\nexit 0\n")
-    write_exe(fakebin / "install", INSTALL_STUB)
-    write_exe(fakebin / "flock", FLOCK_STUB)
-    write_exe(fakebin / "hostname", HOSTNAME_STUB)
-    write_exe(fakebin / "stat", STAT_STUB)
-    write_exe(fakebin / "sha256sum", SHA256SUM_STUB)
-    write_exe(fakebin / "pgrep", PGREP_STUB)
-    write_exe(fakebin / "yq", YQ_WRAPPER_TMPL.format(real_yq=REAL_YQ))
-    write_exe(fakebin / "date", DATE_STUB)
-    write_exe(fakebin / "crictl", CRICTL_STUB)
-    write_exe(fakebin / "curl", CURL_STUB)
-    write_exe(fakebin / "sshpass", SSHPASS_STUB)
-    write_exe(fakebin / "kubectl", KUBECTL_STUB)
+    fakebin = _fakebin()
 
     cdir = tmp / "cluster"
     cdir.mkdir(parents=True, exist_ok=True)
@@ -574,8 +635,9 @@ def _setup_cluster(
         "MODE_VIOLATION_LOG": str(tmp / "mode_violations.log"),
         "NODE_SSH_USER": "vagrant",
         "API_STABLE_PAUSE": "0",
-        "API_STABLE_COUNT": "4",
+        "API_STABLE_COUNT": "1",
         "API_STABLE_TRIES": "20",
+        "ENDPOINT_KUBECONFIG": str(tmp / "admin.conf"),
     })
     (tmp / "state_dir").mkdir(parents=True, exist_ok=True)
     return script_test, script_real, env, cdir
@@ -966,7 +1028,7 @@ def case_endpoint(texts: dict[str, str]) -> None:
     for down, ok in (("3", True), ("always", False)):
         with tempfile.TemporaryDirectory(prefix="r518-vip-") as td:
             script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=masters)
-            env["ENDPOINT_DOWN"] = down
+            env.update({"ENDPOINT_DOWN": down, "API_STABLE_COUNT": "4"})
             r = _run(["bash", str(script), *masters], env)
             assert (r.returncode == 0) is ok, f"endpoint down={down}: rc={r.returncode}\n{r.stderr[-600:]}"
             assert ok or ("did not stay ready" in r.stderr and "STEP 3:" not in r.stdout), "endpoint gone, but the rotation went on"
@@ -1245,6 +1307,8 @@ def case_single_rotation_checks(texts: dict[str, str]) -> None:
         _assert_modes_and_clean_temps(tmp, cdir, ["127.0.0.1", "127.0.0.2"])
         ssh_lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if ln.startswith("sshpass ")]
         assert not any("@127.0.0.1 " in ln and ("encryption-config" in ln or "tee" in ln) for ln in ssh_lines)
+        assert not pathlib.Path(env["STATE"]).exists(), "state file left behind"
+        assert "before key=key1" in r.stdout and _extract_after_key(r.stdout) != "key1"
 
 
 def case_resume_p3_only(texts: dict[str, str]) -> None:
@@ -1256,6 +1320,164 @@ def case_resume_p3_only(texts: dict[str, str]) -> None:
         rp = _run(["bash", str(script), "127.0.0.1"], env)
         assert rp.returncode == 0, rp.stderr
         assert "Resuming interrupted rotation at phase 3" in rp.stdout
+
+
+DUAL = [{"name": "key-mid", "secret": SECRET_MID}, {"name": "key1", "secret": SECRET_1}]
+
+
+def _key_names(cdir: pathlib.Path, ip: str) -> list[str]:
+    return [k["name"] for k in _parse_keys(cdir / "nodes" / ip / "encryption-config.yaml")]
+
+
+def _n1_stop(texts: dict[str, str], masters: list[str], kp: str, bad_flags: tuple[str, ...]) -> None:
+    """A stop between the rename of remove-old and save_phase 6 leaves master-1 with one key, the peers with two."""
+    with tempfile.TemporaryDirectory(prefix="r518-n1-") as td:
+        script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=masters)
+        label = f"{kp} with {len(masters)} masters"
+        rk = _run(["bash", str(script), *masters], {**env, "KILL_AT": kp})
+        assert rk.returncode != 0, f"kill point {label} did not trigger"
+        assert pathlib.Path(env["STATE"]).read_text(encoding="utf-8").startswith("5 "), label
+        assert len(_key_names(cdir, masters[0])) == 1, label
+        assert all(len(_key_names(cdir, ip)) == 2 for ip in masters[1:]), label
+        _assert_all_servers_can_read_all_secrets(cdir, f"at {label}")
+
+        for flag in bad_flags:
+            bad = _run(["bash", str(script), *masters], {**env, flag: "1"})
+            assert bad.returncode != 0, f"{label}: resume with {flag} succeeded"
+            assert "old key remains available" not in bad.stderr, f"{label}: false message:\n{bad.stderr}"
+            assert "no longer in the encryption config of this node" in bad.stderr, bad.stderr
+            assert all(len(_key_names(cdir, ip)) == 2 for ip in masters[1:]), label
+
+        rr = _run(["bash", str(script), *masters], env)
+        assert rr.returncode == 0, f"resume after {label} failed:\n{rr.stdout}\n{rr.stderr}"
+        final = _key_names(cdir, masters[0])
+        assert len(final) == 1 and all(_key_names(cdir, ip) == final for ip in masters), label
+        _assert_all_servers_can_read_all_secrets(cdir, f"after resume from {label}")
+
+
+def case_n1_two_masters(texts: dict[str, str]) -> None:
+    _n1_stop(texts, ["127.0.0.1", "127.0.0.2"], "after_config_mv", ("FAIL_ETCD_SCAN", "FAIL_LIST"))
+
+
+def case_n1_three_masters(texts: dict[str, str]) -> None:
+    _n1_stop(texts, ["127.0.0.1", "127.0.0.2", "127.0.0.3"], "before_save_6", ())
+
+
+def case_n2_no_secret_tempfile(texts: dict[str, str]) -> None:
+    """bash writes a large here-string to a temporary file: no consumer may get Secret content on a regular file."""
+    with tempfile.TemporaryDirectory(prefix="r518-n2-") as td:
+        tmp = pathlib.Path(td)
+        script, _, env, _ = _setup_cluster(tmp, texts, masters=["127.0.0.1"], init_keys=DUAL,
+                                           etcd_secrets={"default/app-secret": {"key_name": "key-mid", "stamp": ""}})
+        hits = tmp / "plaintext-on-disk"
+        (tmp / "bin").mkdir()
+        env["PATH"] = f"{tmp / 'bin'}:{env['PATH']}"
+        write_exe(tmp / "bin" / "python3", f"""#!{sys.executable}
+import os, stat, sys
+if stat.S_ISREG(os.fstat(0).st_mode):
+    with open(0, "rb", closefd=False) as f:
+        if b"CANARY" in f.read():
+            open({str(hits)!r}, "a").write(" ".join(sys.argv[1:])[:120] + "\\n")
+    os.lseek(0, 0, os.SEEK_SET)
+os.execv({sys.executable!r}, [{sys.executable!r}] + sys.argv[1:])
+""")
+        # Above 64 KiB, so that bash 5 also uses a file and not a pipe; bash 3.2 always uses a file.
+        env["SECRET_CANARY"] = "CANARY" * 20000
+        for state in ("4 key-mid\n", "5 key-mid\n"):
+            pathlib.Path(env["STATE"]).write_text(state, encoding="utf-8")
+            pathlib.Path(env["CONFIG"]).write_text(yaml.safe_dump({"resources": [{"resources": ["secrets"], "providers": [
+                {"aescbc": {"keys": DUAL}}, {"identity": {}}]}]}), encoding="utf-8")
+            r = _run(["bash", str(script), "127.0.0.1"], env)
+            assert r.returncode == 0, f"resume {state!r} failed:\n{r.stderr[-800:]}"
+            assert not hits.exists(), f"N2: Secret content reached a file from bash:\n{hits.read_text()}"
+
+
+def case_n3_deleted_and_created(texts: dict[str, str]) -> None:
+    etcd = {f"default/s{i}": {"key_name": "key1", "stamp": ""} for i in range(3)}
+    for flag, created in (("DELETE_ON_GET", "0"), ("DELETE_ON_REPLACE", "1")):
+        with tempfile.TemporaryDirectory(prefix="r518-n3-") as td:
+            script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"], init_keys=DUAL,
+                                                  etcd_secrets=copy.deepcopy(etcd),
+                                                  server_keys={"127.0.0.1": ["key-mid", "key1"]})
+            pathlib.Path(env["STATE"]).write_text("4 key-mid\n", encoding="utf-8")
+            r = _run(["bash", str(script), "127.0.0.1"], {**env, flag: "default/s1", "CREATE_ON_REPLACE": created})
+            assert r.returncode == 0, f"N3 {flag}: rc={r.returncode}\n{r.stdout}\n{r.stderr[-800:]}"
+            assert "Traceback" not in r.stderr, r.stderr
+            assert "2 Secrets rewritten, 1 deleted meanwhile" in r.stdout, r.stdout
+            assert _key_names(cdir, "127.0.0.1") == ["key-mid"]
+            _assert_all_servers_can_read_all_secrets(cdir, f"N3 {flag}")
+
+
+def case_n4_endpoint_kubeconfig(texts: dict[str, str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="r518-n4-") as td:
+        script, _, env, _ = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+        env.update({"KUBECONFIG": str(pathlib.Path(td) / "local.conf"), "KUBECONFIG_IS_LOCAL": "1", "ENDPOINT_DOWN": "always"})
+        r = _run(["bash", str(script), "127.0.0.1"], env)
+        assert r.returncode != 0 and "did not stay ready" in r.stderr, (
+            f"N4: a local KUBECONFIG answered for the dead cluster endpoint: rc={r.returncode}\n{r.stderr[-600:]}"
+        )
+        assert "STEP 3:" not in r.stdout
+
+
+def case_n5_new_control_plane(texts: dict[str, str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="r518-n5-cp-") as td:
+        script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1", "127.0.0.2"])
+        r = _run(["bash", str(script), "127.0.0.1", "127.0.0.2"], {**env, "CP_JOINS": "1"})
+        assert r.returncode != 0 and "STEP 6:" not in r.stdout, f"N5: a control plane joined, old key removed:\n{r.stdout}"
+        assert len(_key_names(cdir, "127.0.0.1")) == 2
+
+
+def case_n5_exit_trap(texts: dict[str, str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="r518-n5-trap-") as td:
+        script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+        r = _run(["bash", str(script), "127.0.0.1"], {**env, "FAIL_YQ_I": "1"})
+        assert r.returncode != 0
+        leftovers = [x.name for x in (cdir / "nodes" / "127.0.0.1").iterdir() if x.name.startswith(".")]
+        assert not leftovers, f"N5: temp files with key material left after a failed run: {leftovers}"
+
+
+def case_n5_strict(texts: dict[str, str]) -> None:
+    for phase in ("4", "5"):
+        with tempfile.TemporaryDirectory(prefix="r518-n5-strict-") as td:
+            script, _, env, cdir = _setup_cluster(
+                pathlib.Path(td), texts, masters=["127.0.0.1", "127.0.0.2"], init_keys=DUAL,
+                etcd_secrets={"default/app-secret": {"key_name": "key-mid", "stamp": ""}})
+            pathlib.Path(env["STATE"]).write_text(f"{phase} key-mid\n", encoding="utf-8")
+            r = _run(["bash", str(script), "127.0.0.1", "127.0.0.2"], {**env, "FAIL_SSH_HASH_FOR": "127.0.0.2"})
+            assert r.returncode != 0 and "STEP 6:" not in r.stdout, f"N5: unchecked peer at phase {phase}:\n{r.stdout}"
+            assert len(_key_names(cdir, "127.0.0.1")) == 2
+
+
+def case_n6_peer_stale(texts: dict[str, str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="r518-n6-") as td:
+        script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1", "127.0.0.2"])
+        stale = [cdir / "nodes" / "127.0.0.2" / n for n in (".encryption-config.stale1", ".encryption-key.stale2")]
+        for p in stale:
+            p.write_text("stale\n", encoding="utf-8")
+        r = _run(["bash", str(script), "127.0.0.1", "127.0.0.2"], env)
+        assert r.returncode == 0, r.stderr
+        assert not any(p.exists() for p in stale), "N6: stale key material left on a peer"
+
+
+def case_n7_ip_fallback(texts: dict[str, str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="r518-n7-") as td:
+        script, _, env, _ = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+        env.update({"NO_HOSTNAME_I": "1", "STUB_IP_ADDRS": "10.9.9.9/24 127.0.0.1/8 10.8.8.8/24"})
+        r = _run(["bash", str(script), "--dry-run", "127.0.0.1"], env)
+        assert r.returncode == 0, f"N7: local address from `ip` not recognised:\n{r.stderr}"
+
+
+def case_preflight(texts: dict[str, str]) -> None:
+    """A wrong hostname or an unreadable etcd stops the run before anything changed."""
+    for flags in ({"STUB_HOSTNAME": "other-name"}, {"FAIL_ETCD_SCAN": "1"}, {"EMPTY_ETCD_SCAN": "1"}):
+        with tempfile.TemporaryDirectory(prefix="r518-pre-") as td:
+            script, _, env, _ = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+            cfg = pathlib.Path(env["CONFIG"])
+            before = cfg.read_text(encoding="utf-8")
+            r = _run(["bash", str(script), "127.0.0.1"], {**env, **flags})
+            assert r.returncode != 0, f"preflight {flags}: rc=0"
+            assert "STEP 1:" not in r.stdout, f"preflight {flags}: the run started:\n{r.stdout}"
+            assert cfg.read_text(encoding="utf-8") == before and not pathlib.Path(env["STATE"]).exists(), flags
 
 
 def case_reg_and_doc(texts: dict[str, str]) -> None:
@@ -1289,6 +1511,17 @@ BASE_CASES = [
     ("m3-and-dry-run", case_m3_and_dry_run),
     ("invalid-states-and-l3", case_invalid_states_and_l3),
     ("reg-and-doc", case_reg_and_doc),
+    ("n1-two-masters", case_n1_two_masters),
+    ("n1-three-masters", case_n1_three_masters),
+    ("n2-no-secret-tempfile", case_n2_no_secret_tempfile),
+    ("n3-deleted-and-created", case_n3_deleted_and_created),
+    ("n4-endpoint-kubeconfig", case_n4_endpoint_kubeconfig),
+    ("n5-new-control-plane", case_n5_new_control_plane),
+    ("n5-exit-trap", case_n5_exit_trap),
+    ("n5-strict", case_n5_strict),
+    ("n6-peer-stale", case_n6_peer_stale),
+    ("n7-ip-fallback", case_n7_ip_fallback),
+    ("preflight", case_preflight),
 ]
 
 
@@ -1321,14 +1554,14 @@ MUTATIONS = [
         "rotate",
         '  sudo rm -f "$STATE"\n',
         "  true\n",
-        case_two_rotations,
+        case_single_rotation_checks,
     ),
     (
         "no before/after key names in output",
         "rotate",
         'echo "Starting new rotation: before key=$BEFORE_KEY_NAME, after key=$NEW_KEY_NAME"',
         'echo "Starting new rotation"',
-        case_two_rotations,
+        case_single_rotation_checks,
     ),
     (
         "no resume message in output",
@@ -1403,8 +1636,8 @@ MUTATIONS = [
     (
         "C1: failed or empty secret list ignored",
         "rotate",
-        "    if (( listed_count == 0 )); then\n",
-        "    if (( 0 )); then\n",
+        '  [[ -n "$lines" ]] || {',
+        "  true || {",
         case_c1_fail_and_empty_list,
     ),
     (
@@ -1463,6 +1696,73 @@ MUTATIONS = [
         "if (( EUID != 0 && DRY_RUN == 0 )); then",
         case_m3_nonroot_only,
     ),
+    (
+        "N1: resume after a half-done removal wants equal config files",
+        "rotate",
+        '    verify_rotation "${MASTERS[0]}"\n',
+        '    verify_rotation "${MASTERS[@]}"\n',
+        case_n1_two_masters,
+    ),
+    (
+        "N1: old key reported as available after it left this node",
+        "rotate",
+        '    OLD_KEY_NOTE="the old key is no longer',
+        '    UNUSED_NOTE="the old key is no longer',
+        case_n1_two_masters,
+    ),
+    (
+        "N2: Secret list through a here-string",
+        "rotate",
+        """  kubectl get secrets --all-namespaces -o json | python3 -c \'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); [print(x["metadata"]["namespace"]+"\\t"+x["metadata"]["name"]) for x in items]\'\n""",
+        """  python3 -c \'import json,sys; items=json.load(sys.stdin).get("items"); assert isinstance(items, list); [print(x["metadata"]["namespace"]+"\\t"+x["metadata"]["name"]) for x in items]\' <<< "$(kubectl get secrets --all-namespaces -o json)"\n""",
+        case_n2_no_secret_tempfile,
+    ),
+    (
+        "N2: verifier feeds the etcd scan through a here-string",
+        "verify",
+        """    if scan_summary="$(etcdctl_json""",
+        """    python3 -c 'pass' <<< "$(etcdctl_json get /registry/secrets/ --prefix -w json)"\n    if scan_summary="$(etcdctl_json""",
+        case_n2_no_secret_tempfile,
+    ),
+    (
+        "N3: a Secret deleted during the rewrite is a failure",
+        "rotate",
+        "grep -qF 'Error from server (NotFound)'",
+        "grep -qF 'never matches'",
+        case_n3_deleted_and_created,
+    ),
+    (
+        "N3: minimum count taken from the list before the rewrite",
+        "rotate",
+        """count="$(printf '%s\\n' "$lines" | wc -l | tr -d ' ')\"""",
+        'count="${listed_count:-1}"',
+        case_n3_deleted_and_created,
+    ),
+    (
+        "N4: endpoint gate asks the caller's KUBECONFIG",
+        "rotate",
+        'kubectl --kubeconfig "$kubeconfig" --request-timeout=5s',
+        "kubectl --request-timeout=5s",
+        case_n4_endpoint_kubeconfig,
+    ),
+    (
+        "N5: no control-plane check before phase 6",
+        "rotate",
+        'validate_control_planes "before phase 6"\n',
+        "true\n",
+        case_n5_new_control_plane,
+    ),
+    ("N5: no EXIT trap", "rotate", "trap cleanup_temps EXIT\n", "true\n", case_n5_exit_trap),
+    ("N5: verifier without --strict", "rotate", '"$VERIFY" --strict --require-key', '"$VERIFY" --require-key', case_n5_strict),
+    (
+        "N6: stale temp files left on a peer",
+        "rotate",
+        "-name '.encryption-key.*' -exec rm -f {} +; tmp_cfg",
+        "-name '.never-match.*' -exec rm -f {} +; tmp_cfg",
+        case_n6_peer_stale,
+    ),
+    ("N7: one address per line", "rotate", """ || true; } | tr '\\n' ' '""", " || true; }", case_n7_ip_fallback),
+    ("no verifier preflight", "rotate", '"$VERIFY" --preflight >/dev/null ||', "true ||", case_preflight),
     (
         "R518 registration removed",
         "reg",

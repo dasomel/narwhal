@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "narwhal-backup-gaps-1206",
+  "task": "Close Velero backup and restore verification gaps (#1206) and document post-NFS SeaweedFS outage checks (#1205); check Tempo chart 3.2.2 for startupProbe support.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-backup-gaps-1206.json",
+      "CHANGELOG-ko.md",
+      "CHANGELOG.md",
+      "docs/common/lessons-log.md",
+      "docs/common/storage-protection-policy.md",
+      "docs/runbooks/etcd-snapshot-backup.md",
+      "docs/vagrant/disaster-recovery.md",
+      "gitops/charts/narwhal-apps/templates/velero.yaml",
+      "scripts/cluster/08-4-storage.sh",
+      "scripts/test/lib/check-storage-protection-policy.py",
+      "scripts/test/lib/check-velero-schedules.py",
+      "scripts/test/lib/check-velero-volume-policy.py",
+      "scripts/test/regression-check-kakao.sh",
+      "scripts/test/verify-backup.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Scope (#1206, #1205): remove daily-databases Velero schedule across GitOps, 08-4-storage.sh, docs, and schedule checks; fix scripts/test/verify-backup.sh --restore with deny-all NetworkPolicy isolation, openbao-snapshot-holder pod+PVC scope, namespaceMapping, PVR byte validation, and Released PV cleanup; check Tempo chart 3.2.2 for startupProbe (absent in chart values and statefulset.yaml template, so tempo.yaml and 08-2-monitoring.sh left untouched); update storage-protection-policy.md, etcd-snapshot-backup.md, disaster-recovery.md, CHANGELOG*.md, and lessons-log.md; add R520 static check. No live cluster or VM touched."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Confirmed statically before fixes: velero.yaml and 08-4-storage.sh defined daily-databases with includedNamespaces [iam, devtools] and labelSelector cnpg.io/cluster: \"\" (while CNPG runs in database); verify-backup.sh used spec.namespaceMappings with 2>/dev/null and included all of devtools with no NetworkPolicy, no PodVolumeRestore check, and no Released PV cleanup; Tempo chart 3.2.2 statefulset.yaml renders only livenessProbe and readinessProbe (no startupProbe).",
+      "evidence": [
+        "test:helm pull airgap-20244436/tempo --version 3.2.2 and grep Probe templates/statefulset.yaml -> only livenessProbe and readinessProbe present",
+        "test:scripts/test/verify-backup.sh previously contained spec.namespaceMappings and 2>/dev/null on kubectl create"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed daily-databases from velero.yaml, 08-4-storage.sh, storage-protection-policy.md, disaster-recovery.md, check-storage-protection-policy.py, and check-velero-volume-policy.py. Rewrote verify-backup.sh --restore to create restore-test with a default-deny-all NetworkPolicy before creating a Restore CR (namespaceMapping, storage -> restore-test, pods + persistentvolumeclaims, orLabelSelectors openbao-snapshot-holder and openbao-backup, newest Completed velero-daily-openbao-* backup), surface API errors, verify Restore Completed and PodVolumeRestore Completed with bytesDone == totalBytes > 0, and clean up the namespace plus matching Released PVs while noting /srv/nfs/k8s/restore-test remains. Added R520 (check-velero-schedules.py, 13 mutations) in regression-check-kakao.sh and updated docs/CHANGELOG/lessons-log. Left Tempo startupProbe open because chart 3.2.2 lacks startupProbe."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "Static checks, helm template diff, stubbed /bin/bash behavioral test of verify-backup.sh --restore, syntax/lint checks, and trace/eval gates on the local worktree; no live cluster or VM execution.",
+      "evidence": [
+        "test:helm template narwhal-apps before/after diff -> only daily-databases schedule block removed",
+        "test:python3 scripts/test/lib/check-velero-schedules.py --mutation-verify (R520) -> 13/13 mutations rejected",
+        "test:/bin/bash stubbed behavioral test of verify-backup.sh --section=restore --restore -> 5/5 scenarios passed",
+        "test:R277 (check-velero-pvb-excludes.py), R278 (check-verify-backup-qualified.sh), R271 (check-verify-backup-anon.sh), R280 (check-velero-volume-policy.py --mutation-verify 28/28), R231 (check-storage-protection-policy.py --mutation-verify), R294 (check-velero-alerts.py 15 promtool cases), R491 (check-tempo-3-values.py --mutation-verify 17 mutations), R203 (check-gitops-resource-ownership.py --mutation-verify), R468 (check-alert-runbook-links.py --mutation-verify 36 mutations) -> all rc 0",
+        "test:check-velero-rbac.py --mutation-verify, gen-velero-rbac.py --check --check-schedules, R486 (check-velero-crds.py --mutation-verify 31 mutations), R517 (check-etcd-snapshot-backup.py --mutation-verify 54 mutations), R384 (check-openbao-backup-activation.py --mutation-verify 17 mutations), R515 (check-regression-sharding.py --mutation-verify 26 mutations), R489 (check-version-manifest-gen.py --mutation-verify 21 mutations) -> all rc 0",
+        "test:make validate, /bin/bash -n, shellcheck --severity=warning on verify-backup.sh, yamllint on velero.yaml/tempo.yaml, check-version-consistency.sh -> all rc 0"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "All #1206/#1205 changes and R520 are implemented and statically verified (including stubbed /bin/bash --restore scenarios). Tempo startupProbe remains open because chart 3.2.2 has no startupProbe value; live cluster --restore was not run in this lane."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete for the offline/static scope; Tempo startupProbe left open as required by chart 3.2.2 inspection."
+    }
+  ]
+}

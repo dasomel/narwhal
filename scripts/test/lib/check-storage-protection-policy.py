@@ -397,7 +397,6 @@ class PolicyChecker:
         # Doc Line 13: Schedules and TTLs
         expected_schedules = {
           "daily-full": {"schedule": "0 2 * * *", "ttl": "168h"},
-          "daily-databases": {"schedule": "0 1 * * *", "ttl": "336h"},
           "daily-gitea": {"schedule": "0 3 * * *", "ttl": "336h"},
           "daily-harbor": {"schedule": "0 4 * * *", "ttl": "168h"},
           "daily-openbao": {"schedule": "0 5 * * *", "ttl": "336h"},

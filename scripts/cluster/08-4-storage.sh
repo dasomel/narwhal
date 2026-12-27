@@ -953,24 +953,6 @@ schedules:
       resourcePolicy:
         kind: configmap
         name: velero-volume-policy
-  daily-databases:
-    disabled: false
-    schedule: 0 1 * * *
-    template:
-      ttl: 336h
-      includedResources: *velero_included
-      includedNamespaces:
-      - iam
-      - devtools
-      labelSelector:
-        matchLabels:
-          cnpg.io/cluster: ''
-      includeClusterResources: false
-      storageLocation: default
-      defaultVolumesToFsBackup: true
-      resourcePolicy:
-        kind: configmap
-        name: velero-volume-policy
   daily-gitea:
     disabled: false
     schedule: 0 3 * * *

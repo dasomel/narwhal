@@ -9,8 +9,8 @@
 | NFS PV | `scripts/cluster/04-addons.sh`의 `nfs-csi` StorageClass는 provisioner `nfs.csi.k8s.io`와 `${NFS_SERVER_IP}`, `${NFS_SHARE_PATH}`를 사용한다. `scripts/cluster/01-nfs-server.sh`는 기본 공유 경로 `/srv/nfs/k8s`를 만들고 `sync,root_squash` export를 설정한다. | export의 `sync`는 NFS 서버 쓰기 응답 정책이지 애플리케이션 트랜잭션 일관성이나 원격 사이트 복제가 아니다. 저장소 설정에는 NFS 서버/공유의 원격 복제나 fencing이 없다. |
 | local PV | 저장소에서 local PV/host-local StorageClass 선언을 확인하지 못했다. | **ASSUMPTION:** 현재 추적 범위의 배포에는 local PV 백엔드가 없다. 환경에 별도 추가된 경우 노드 상실 시 다른 노드에서 데이터가 자동 제공된다고 가정하지 않는다. |
 | CNPG | `gitops/resources/narwhal-db.yaml`은 `narwhal-db` 2 인스턴스, `storageClass: nfs-csi`, S3 `destinationPath: s3://cnpg-backup/narwhal-db`, WAL 및 data gzip 압축, `retentionPolicy: "7d"`를 선언한다. | CNPG 인스턴스 복제/자동 장애조치는 데이터베이스 HA 기능이다. 저장소에는 사이트 간 동기 복제 계약 또는 실제 측정 RPO가 없다. CNPG의 백업 대상 SeaweedFS가 같은 클러스터의 NFS-backed 구성에 의존한다. |
-| Velero | `gitops/charts/narwhal-apps/templates/velero.yaml`은 백업 위치를 `seaweedfs-s3.storage.svc.cluster.local:8333`의 `velero` 버킷으로 지정, `uploaderType: kopia`, `defaultVolumesToFsBackup: true`, `snapshotsEnabled: false`, node-agent 활성화를 선언한다. 다섯 스케줄은 `storage/velero-volume-policy`로 `emptyDir` 데이터를 제외하며, PVC는 기존 제외 어노테이션을 적용한 기본 fs-backup을 유지한다(#422). | PVC 파일시스템 백업 경로는 설정되어 있지만 CSI 스냅샷 기반 일관성 그룹은 활성화되지 않았다. 저장소 위치와 보호 대상이 같은 클러스터 장애 영역을 공유하므로 이 설정만으로 클러스터/사이트 재해 복구를 주장할 수 없다. |
-| 스케줄 | 같은 Velero 설정의 `daily-full`은 매일 02:00, `daily-databases`는 01:00, `daily-gitea` 03:00, `daily-harbor` 04:00, `daily-openbao` 05:00이며 각각 TTL 7일 또는 14일이다. CNPG ScheduledBackup `narwhal-db-backup`은 GitOps 매니페스트가 아니라 `scripts/cluster/07-cnpg.sh`가 만들며(ArgoCD 소유 아님, #983), 매일 02:00 UTC (CNPG는 초 필드가 앞서는 6필드 cron이므로 `0 0 2 * * *`), cluster `narwhal-db`, method는 지정하지 않아 ScheduledBackup CRD 기본값 `barmanObjectStore`가 API 서버에서 채워지고, target은 비어 있어 Cluster `spec.backup.target`을 따르며 그 live 값 `prefer-standby`는 `narwhal-db.yaml`에 선언되지 않은 Cluster CRD 기본값이다. | 스케줄 선언은 성공한 백업, 백업 신선도, 복구 가능성을 증명하지 않는다. 실제 RPO는 마지막 검증 성공 시각과 장애 시각의 차이로 측정해야 한다. |
+| Velero | `gitops/charts/narwhal-apps/templates/velero.yaml`은 백업 위치를 `seaweedfs-s3.storage.svc.cluster.local:8333`의 `velero` 버킷으로 지정, `uploaderType: kopia`, `defaultVolumesToFsBackup: true`, `snapshotsEnabled: false`, node-agent 활성화를 선언한다. 네 스케줄은 `storage/velero-volume-policy`로 `emptyDir` 데이터를 제외하며, PVC는 기존 제외 어노테이션을 적용한 기본 fs-backup을 유지한다(#422). | PVC 파일시스템 백업 경로는 설정되어 있지만 CSI 스냅샷 기반 일관성 그룹은 활성화되지 않았다. 저장소 위치와 보호 대상이 같은 클러스터 장애 영역을 공유하므로 이 설정만으로 클러스터/사이트 재해 복구를 주장할 수 없다. |
+| 스케줄 | 같은 Velero 설정의 `daily-full`은 매일 02:00(TTL 7일), `daily-gitea` 03:00(TTL 14일), `daily-harbor` 04:00(TTL 7일), `daily-openbao` 05:00(TTL 14일)이다(`daily-databases`는 `iam`/`devtools`에서 `cnpg.io/cluster: ""`를 선택해 항상 0건으로 완료되므로 제거되었고, 데이터베이스는 CNPG base backup과 WAL로 보호된다). CNPG ScheduledBackup `narwhal-db-backup`은 GitOps 매니페스트가 아니라 `scripts/cluster/07-cnpg.sh`가 만들며(ArgoCD 소유 아님, #983), 매일 02:00 UTC (CNPG는 초 필드가 앞서는 6필드 cron이므로 `0 0 2 * * *`), cluster `narwhal-db`, method는 지정하지 않아 ScheduledBackup CRD 기본값 `barmanObjectStore`가 API 서버에서 채워지고, target은 비어 있어 Cluster `spec.backup.target`을 따르며 그 live 값 `prefer-standby`는 `narwhal-db.yaml`에 선언되지 않은 Cluster CRD 기본값이다. | 스케줄 선언은 성공한 백업, 백업 신선도, 복구 가능성을 증명하지 않는다. 실제 RPO는 마지막 검증 성공 시각과 장애 시각의 차이로 측정해야 한다. |
 
 ### PVC별 보호 현황 (2026-11-09, `kubectl --context narwhal` 읽기 전용 조회)
 
@@ -18,11 +18,19 @@
 |---|---|---|---|
 | `database/narwhal-db-{1,2}/pgdata` | 예 (`pgdata`) | CNPG barmanObjectStore가 SeaweedFS S3에 base backup + WAL을 보냄. `Backup` CR `narwhal-db-backup-20261109020000` 완료, 직전 11/07도 완료; 11/08 건너뜀/CR 없음. | CNPG 경로 최근 성공. 복원 드릴과 WAL 연속성은 미검증. |
 | `storage/openbao-0/data` | 예 (`data`) | `openbao-snapshot` raft snapshot → CMS 암호문 PVC → `daily-openbao` Velero. Job `openbao-snapshot-29903310`은 11/09 04:30Z `DeadlineExceeded`; CronJob `lastSuccessfulTime` 없음. 운영자 수신자 ConfigMap 및 `openbao-backup` Role/RoleBinding도 없었다. 같은 날 Velero `velero-daily-openbao-20261109050043`는 `Completed`이나 raft 스냅샷 성공을 뜻하지 않는다. | **보호 공백(2026-11-09 시점)**: 사전조건이 없어 스냅샷이 한 번도 성공하지 못했다. 2026-11-10 활성화 단계 3.1-3.3 완료(아래 OpenBao #443 후속), 첫 성공 Job 확인 전까지는 성공으로 보지 않는다. |
-| `devtools/gitea` (`gitea-shared-storage`의 `data`) | 예 (`data`) | 별도 Gitea dump CronJob 없음. Velero `velero-daily-gitea-20261109030043` `Completed` (11/09 03:00:43–03:03:55Z); 11/07·08은 `PartiallyFailed`(각 errors=2). | PVC 단위 최근 성공은 있으나 앱 일관성 dump/복원 검증 없음. |
+| `devtools/gitea` (`gitea-shared-storage`의 `data`, 약 21 MB) | 예 (`data`, #434부터 제외) | 별도 Gitea dump CronJob 없음. NFS `root_squash` 아래에서 kopia가 소유자 전용 파일을 읽지 못해 #434부터 어떤 백업에도 들어 있지 않다(CNPG `pgdata`, OpenBao `data`, Harbor jobservice `job-logs`, SeaweedFS master `data-storage`, `apisix-etcd` `data`와 동일 제외). `daily-gitea`의 `Completed`는 Kubernetes 리소스 백업 완료일 뿐 `data` 볼륨 백업이 아니다. | **보호 공백** (`gitea-shared-storage` 볼륨 백업·앱 dump 없음). |
 | `storage/seaweedfs-master` `data-storage` | 예 (`data-storage`) | 대체 앱 백업 없음. SeaweedFS 볼륨 서버 `hostPath`는 이 PVC와 다른 저장소다. | **보호 공백**. |
 | `devtools/harbor-jobservice` `job-logs` | 예 (`job-logs`) | 로그 데이터 별도 백업 없음. 11/09 `daily-harbor` Velero 백업은 `Completed`. | **보호 공백**. |
 
-`Completed`는 작업 성공이지 restore/일관성 증거가 아니다. Gitea PVC는 최근 성공도 있지만 직전 부분 실패가 있다. CNPG는 실제 Backup CR 완료를 확인했고 OpenBao 리소스/PVC 백업 성공과 raft 스냅샷 성공을 분리해 판정한다.
+`Completed`는 작업 성공이지 restore/일관성 증거가 아니다. Gitea `gitea-shared-storage` 볼륨은 #434부터 Velero 백업에서 제외되어 어떤 백업에도 포함되지 않는다. CNPG는 실제 Backup CR 완료를 확인했고 OpenBao 리소스/PVC 백업 성공과 raft 스냅샷 성공을 분리해 판정한다.
+
+### 수동 복원 검증 기록 (2026-12-28, 로컬 클러스터)
+
+격리 네임스페이스(deny-all `NetworkPolicy` + Velero `resourceModifier`로 복원 컨테이너 명령을 `sleep`으로 치환해 `seaweedfs-filer`의 라이브 master 연결 및 Harbor 기동 차단)에서 2026-12-27 백업의 볼륨 복원을 확인했다.
+
+- `velero-daily-openbao-20261227050040`: `openbao-snapshots` 볼륨 `263,412`바이트 복원 완료(라이브에 남아 있는 스냅샷 전부의 SHA-256 일치), filer 볼륨 `57,326,000`바이트 복원 완료(복원만 확인, 내용은 비교하지 않음).
+- `velero-daily-harbor-20261227040040`: `harbor-registry` 볼륨 `5,283,150,680`바이트를 `85초` 만에 복원 완료, `21개 중 21개` blob의 SHA-256 일치.
+- **한계:** 위 백업 이전의 오래된 백업은 시험하지 않았으며, 다른 앱 볼륨 복원과 OpenBao 스냅샷 복호화/적용 드릴은 수행하지 않았다. `nfs-csi` PV는 `reclaimPolicy: Retain`이므로 복원 검증 후 Released 상태의 PV 오브젝트와 NFS 서버의 `/srv/nfs/k8s/<네임스페이스>` 디렉터리는 수동으로 삭제해야 한다.
 
 `docs/common/database.md`의 설명은 CNPG Barman Full Backup/WAL 및 Velero PVC 보호를 요약한다. 구체적인 현재 스케줄과 OpenBao 암호화 스냅샷 설정은 위 GitOps 설정을 기준으로 판정한다. 이 문서와 설정이 충돌하면 실행 가능한 선언을 우선한다.
 
@@ -216,7 +224,7 @@ Velero `daily-openbao` 성공은 snapshot 내용의 신선도를 보장하지 �
 
 1. 승인된 `scripts/gitops/push-to-gitea.sh` 경로로 반영하고 velero/network-policies/prometheus-alerts 앱 Sync 및 CRD/리소스 생성을 확인한다.
 2. 실제 Velero·Prometheus 파드 라벨과 namespace ambient 상태, PeerAuthentication의 8085 예외를 확인한다.
-3. Prometheus에서 Velero `/metrics:8085` target `up=1`, 다섯 schedule의 attempts와 성공 timestamp, 세 failure counter를 확인한다.
+3. Prometheus에서 Velero `/metrics:8085` target `up=1`, 네 schedule의 attempts와 성공 timestamp, 세 failure counter를 확인한다.
 4. 허용된 Prometheus에서 scrape 성공, 다른 monitoring 파드 및 다른 namespace에서 8085 접근 차단을 확인한다. Velero probe·S3 연결·정상 백업도 확인한다.
 5. 격리된 시험 백업으로 Failed/PartiallyFailed/FailedValidation 발생 및 5분 후 alert, 복구 후 해제를 확인한다. 운영 스케줄의 ConfigMap은 삭제하지 않는다.
 6. 시험 규칙/시리즈로 26시간 staleness·성공 이력 없음·target 손실의 pending/firing/resolved와 Alertmanager 실제 수신을 확인한다.

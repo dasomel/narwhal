@@ -1734,7 +1734,7 @@ Velero는 SeaweedFS S3(`http://seaweedfs-s3.storage.svc.cluster.local:8333`)에 
 > 데이터 복원" 참고, 기본 비활성), Gitea `data`·Harbor `job-logs`·SeaweedFS master는 백업이 없습니다.
 > 자세한 내용은 `docs/common/storage-protection-policy.md`를 참고하세요.
 >
-> 다섯 정기 스케줄은 `storage/velero-volume-policy`로 모든 `emptyDir` 데이터도 제외합니다(#422).
+> 네 정기 스케줄은 `storage/velero-volume-policy`로 모든 `emptyDir` 데이터도 제외합니다(#422).
 > 복원한 파드는 빈 scratch로 시작합니다. `apisix-etcd`도 빈 상태로 시작하므로(원래 emptyDir라 재시작 때와 같음)
 > ingress controller의 APISIX CRD 재동기화는 빈 prefix에서 멈출 수 있어 복구를 보장하지 않습니다.
 > 이 경우 `docs/common/apisix-etcd-recovery.md`를 따르세요.
@@ -2274,6 +2274,24 @@ kubectl get pvc -A | grep -v Bound
 # NFS PV 상태 확인
 kubectl get pv | grep nfs
 ```
+
+### NFS 장애 뒤 점검
+
+NFS 쓰기 실패나 지연이 발생한 뒤 SeaweedFS filer(`nfs-csi` 볼륨 위의 LevelDB)를 점검할 때 따른다.
+
+- **정상처럼 보이는 filer는 증거가 아니다.** `seaweedfs-filer`는 메모리에 캐시된 엔트리로 응답할 수 있으므로, Pod가 Running이거나 당장 S3/filer 조회가 되더라도 메타데이터가 디스크에 온전히 기록됐다는 뜻이 아니다(2026-12-27 장애에서 11시간 동안 정상처럼 보이다 재시작 후 유실이 드러남).
+- **계획된 filer 재시작 전 `fs.meta.save` 및 비교:** 재시작 전에 먼저 `weed shell`로 메타데이터를 백업해 둔 뒤 의도적으로 filer를 재시작하고, 재시작 후 버킷과 엔트리를 이전 상태와 비교한다.
+
+  ```bash
+  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.meta.save' | weed shell"
+  kubectl -n storage rollout restart statefulset/seaweedfs-filer
+  kubectl -n storage rollout status statefulset/seaweedfs-filer --timeout=180s
+  kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.list' | weed shell"
+  ```
+
+- **LevelDB `LOG`의 `journal@drop` 확인:** filer 데이터 디렉터리의 LevelDB `LOG`에서 `journal@drop` 줄이 기록됐는지 확인한다. (추정: 2026-12-27 사례에서 NFS 쓰기 거부·지연이 LevelDB 저널에 빈 구멍을 남겨 재시작 시 `journal@drop`이 발생하고 해당 구간의 메타데이터가 빠진 것은 시각 일치에서 **추정(inferred)**한 원인이며, 재현 실험으로 증명하지는 않았다.)
+- **복원 검증 전 삭제 옵션 `volume.fsck` 금지:** `volume.fsck`가 고아 청크를 보고하더라도, Velero/kopia 복원 시험으로 필요한 데이터가 안전하게 복원되는지 확인하기 전에는 **삭제 옵션과 함께 `volume.fsck`를 실행하지 않는다.**
+- **청크가 지워진 Tempo 블록 격리:** 청크가 삭제되고 `meta.json` 등만 남은 Tempo 블록이 있으면 기동 시 S3 재시도로 liveness probe에 걸려 재시작 루프가 날 수 있다. 버킷의 **모든 최상위 디렉터리는 Tempo가 tenant로 읽으므로**, 격리할 때는 최상위가 아니라 **두 단계 이상 깊은 경로**(예: `tempo/stale-YYYYMMDD/blocks`)로 옮긴다.
 
 ---
 

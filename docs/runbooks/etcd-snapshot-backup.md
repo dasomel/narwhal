@@ -143,7 +143,7 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
 | `verify` 실패 | snapshot 데이터베이스가 손상됨. etcd 로그 확인 |
 | `encrypt`: `snapshot SHA-256 does not match` / `too short` | 전송이 끊겼거나 손상됨. 아무것도 올리지 않는다 |
 | `encrypt`: 인증서 오류 | [OpenBao runbook 7절](openbao-snapshot-backup.md)의 같은 메시지 |
-| `upload`: AccessDenied, NoSuchBucket | 2절 3항 |
+| `upload`: `AccessDenied`, `NoSuchBucket` | 버킷 `etcd-backup`이 없을 수 있음(SeaweedFS에서 부재 시 `AccessDenied` 응답 가능). 먼저 `seaweedfs-filer-0`에서 `weed shell`의 `s3.bucket.list`로 확인한 뒤 2절 3항 수행 |
 | `upload`: `Connect timeout on endpoint URL` | `seaweedfs-s3` Pod, Service, NetworkPolicy 확인. 두 번 시도하고 약 11분 뒤 실패 |
 | Job이 `SuccessCriteriaMet`에 머물고 Pod가 `Terminating` | 실행 중에 control plane이 죽음. 다른 노드의 Pod가 이미 올렸을 수 있으니 `upload` 로그의 `snapshot OK`를 확인. 다음 정기 실행이 이 Job을 밀어낸다(`Replace`). 그 전에 `EtcdSnapshotBackupStale`이 울릴 수 있으며, 노드를 영영 잃었으면 `kubectl delete node <이름>`으로 바로 끝난다. 그 노드가 다시 등록되면 control-plane label과 taint를 직접 다시 붙인다 |
 

@@ -208,6 +208,8 @@ lfile = cdir / "cluster.json.lock"
 
 args = sys.argv[1:]
 quiet = "-q" in args
+if os.environ.get("FAIL_CRICTL"):
+    sys.exit(1)
 
 with open(lfile, "a+") as lf:
     fcntl.flock(lf, fcntl.LOCK_EX)
@@ -1556,6 +1558,14 @@ def case_d1_both_neither_trap(texts: dict[str, str]) -> None:
             r = _run(["bash", str(script), "127.0.0.1"], env)
             assert r.returncode != 0 and expect in r.stderr, f"D1 {label}: rc={r.returncode}\n{r.stderr[-600:]}"
             assert {p.name: p.read_text(encoding="utf-8") for p in (manifest, other) if p.exists()} == before, label
+    # Without the id of the running container an API server with the old config would pass as the new one.
+    with tempfile.TemporaryDirectory(prefix="r518-d1-crictl-") as td:
+        script, _, env, _ = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
+        manifest = pathlib.Path(env["MANIFEST"])
+        left = manifest.rename(manifest.parent / "kube-apiserver.yaml.rotation")
+        r = _run(["bash", str(script), "127.0.0.1"], {**env, "FAIL_CRICTL": "1"})
+        assert r.returncode != 0 and "crictl cannot list" in r.stderr, f"D1 crictl: rc={r.returncode} {r.stderr[-400:]}"
+        assert left.exists() and not manifest.exists(), "D1: a restart without a container id changed the manifest"
     with tempfile.TemporaryDirectory(prefix="r518-d1-trap-") as td:
         script, _, env, cdir = _setup_cluster(pathlib.Path(td), texts, masters=["127.0.0.1"])
         manifest = pathlib.Path(env["MANIFEST"])
@@ -1893,6 +1903,7 @@ MUTATIONS = [
         '\\" >&2; :',
         case_d1_both_neither_trap,
     ),
+    ("D1: failed container listing ignored", "rotate", "run again' >&2; exit 1; }; before=", "run again' >&2; }; before=", case_d1_both_neither_trap),
     ("D1: no restore trap", "rotate", 'test -n \\"\\$before\\"; trap restore_manifest EXIT;', 'test -n \\"\\$before\\";', case_d1_both_neither_trap),
     (
         "D1: verifier ignores the .rotation manifest",

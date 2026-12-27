@@ -89,7 +89,7 @@ curl -s -G -H 'X-Scope-OrgID: audit' "$U" --data-urlencode "$Q" --data-urlencode
 curl -s -G -H 'X-Scope-OrgID: fake' "$U" --data-urlencode "$Q" --data-urlencode since=720h   # "result":[]
 ```
 
-As a Grafana user of each group (`dev`, `view`, `guest`), with the value of the browser's `grafana_session` cookie:
+As a Grafana user of each group (`dev`, `view`), with the value of the browser's `grafana_session` cookie:
 
 ```bash
 G=https://grafana.local.narwhal.internal
@@ -99,7 +99,7 @@ for t in fake audit 'audit|fake'; do
 done
 ```
 
-A user in none of the four groups must be refused at login. Grafana sets roles only at login, so a session or a Viewer
+`guest` and a user in none of the groups must be refused at login. Grafana sets roles only at login, so a session or a Viewer
 membership from before the change stays until that session ends; delete the user in Grafana to end it now.
 
 ## Alert `LogShippingDropped` after a gap in the metrics

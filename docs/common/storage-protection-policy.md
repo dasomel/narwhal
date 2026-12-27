@@ -214,7 +214,7 @@ InProgress 전용 gauge는 추가하지 않았다. items 개수나 누적 attemp
 반대로 스케줄만 삭제하고 기존 `Completed` `Backup` CR이 남아 있으면, Velero가 매분 백업을 재동기화하면서 `velero_backup_last_successful_timestamp`를 유지하므로 삭제된 스케줄의 백업 TTL(예: `daily-databases`는 최대 14일) 동안 `VeleroBackupStale`(critical)이 계속 울릴 수 있다. 따라서 스케줄 제거를 동기화한 뒤에는 남아 있는 0건 백업을 `kubectl delete backup`(S3 버킷에서 다시 동기화됨)이 아니라 `DeleteBackupRequest`를 생성하는 Velero CLI로 정리한다:
 
 ```bash
-kubectl exec -n storage deploy/velero -c velero -- /velero backup delete --selector velero.io/schedule-name=velero-daily-databases --confirm
+kubectl exec -n storage deployment/velero -- /velero backup delete --selector velero.io/schedule-name=velero-daily-databases --confirm
 ```
 
 진단: `kubectl -n storage get backups.velero.io`로 phase를 보고 `velero backup describe <name> --details -n storage`와

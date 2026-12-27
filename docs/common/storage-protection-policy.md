@@ -83,7 +83,7 @@
 
 ### Velero 진단 메시지 (#422, #431)
 
-- 스케줄 실행 시 `storage/velero-volume-policy` ConfigMap이 없거나 읽을 수 없으면 당일 백업은 `FailedValidation`으로 끝나며 다음 cron까지 재시도하지 않는다. `kubectl -n storage get backups.velero.io`의 phase와 `velero backup describe`로 확인한다. **#456의 VeleroBackupValidationFailed가 이 실패를 감지한다. 아래 Velero backup alerts 참조(라이브 검증 전).**
+- 스케줄 실행 시 `storage/velero-volume-policy` ConfigMap이 없거나 읽을 수 없으면 당일 백업은 `FailedValidation`으로 끝나며 다음 cron까지 재시도하지 않는다. `kubectl -n storage get backups.velero.io`의 phase와 `kubectl exec -n storage deployment/velero -- /velero backup describe`로 확인한다. **#456의 VeleroBackupValidationFailed가 이 실패를 감지한다. 아래 Velero backup alerts 참조(라이브 검증 전).**
 - 정책이 있으면 Velero v1.18.1의 `internal/volumehelper/volume_policy_helper.go` `ShouldPerformFSBackup`(v1.19.0에서 같은 로직을 다시 확인)은 모든 PVC 볼륨의 PV를 조회한다. 정책에 매칭되지 않는 PVC에 사용 가능한 PV가 없으면(Pending 또는 PV 삭제) 해당 볼륨은 오류가 된다. 기존 경로는 PV를 조회하지 않았다. 2026-10-23 확인 당시 kakao-narwhal의 PVC는 모두 Bound였다.
 
 - `No present log retrieved ... cannot get resource "pods/log"`: velero-server가 PodVolumeBackup 실패 원인을 `storage` 네임스페이스의 node-agent 호스팅 파드 로그에서 읽지 못할 때 남는다. `gitops/resources/velero-server-rbac.yaml`의 `Role/velero-pod-logs`(+ RoleBinding)가 `storage` 한 네임스페이스에서 `pods/log`의 `get`만 `velero-server`에 부여한다(PR #434). 적용 후에도 이 메시지가 남으면 해당 Role/RoleBinding의 sync 상태를 먼저 확인한다. 이 grant는 읽기 전용 진단용이며 백업 대상·쓰기 권한을 넓히지 않는다.
@@ -217,7 +217,7 @@ InProgress 전용 gauge는 추가하지 않았다. items 개수나 누적 attemp
 kubectl exec -n storage deployment/velero -- /velero backup delete --selector velero.io/schedule-name=velero-daily-databases --confirm
 ```
 
-진단: `kubectl -n storage get backups.velero.io`로 phase를 보고 `velero backup describe <name> --details -n storage`와
+진단: `kubectl -n storage get backups.velero.io`로 phase를 보고 `kubectl exec -n storage deployment/velero -- /velero backup describe <name> --details`와
 서버/node-agent 로그, `kubectl -n storage get podvolumebackups.velero.io`를 확인한다.
 FailedValidation은 `velero-volume-policy` 존재/RBAC, PartiallyFailed는 PVC/PV 바인딩·볼륨 오류,
 Stale은 장기 InProgress와 뒤에 대기하는 스케줄을 먼저 확인한다. 성공 백업 및 restore 검증 전에는 오류만 숨기지 않는다.

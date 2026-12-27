@@ -190,17 +190,16 @@ kubectl -n s3auth-test wait --for=condition=Ready pod/w --timeout=120s
 kubectl -n s3auth-test annotate pod w backup.velero.io/backup-volumes=d
 TOKEN="$(openssl rand -hex 16)"                                  # random, written AFTER the pod runs
 kubectl -n s3auth-test exec w -- sh -c "echo $TOKEN >/data/token"
-velero backup create s3auth-test --include-namespaces s3auth-test --wait
-velero backup describe s3auth-test --details | grep -i 'phase\|PodVolumeBackup\|Completed'
+kubectl exec -n storage deployment/velero -- /velero backup create s3auth-test --include-namespaces s3auth-test --wait
+kubectl exec -n storage deployment/velero -- /velero backup describe s3auth-test --details | grep -i 'phase\|PodVolumeBackup\|Completed'
 kubectl -n storage get backuprepository                  # Ready (was: never initialised)
 kubectl delete ns s3auth-test --wait
-velero restore create --from-backup s3auth-test --wait
+kubectl exec -n storage deployment/velero -- /velero restore create --from-backup s3auth-test --wait
 kubectl -n s3auth-test wait --for=condition=Ready pod/w --timeout=180s
 [ "$(kubectl -n s3auth-test exec w -- cat /data/token)" = "$TOKEN" ] && echo RESTORE-OK || echo RESTORE-FAIL
 ```
 
-Use a Velero CLI that matches the server (v1.18.x); if it is not installed, create the `Backup` and
-`Restore` custom resources in `storage` instead. Delete the test namespace and backup afterwards.
+The commands use the CLI inside the server image, so its version always matches. Delete the test namespace and backup afterwards.
 
 **Multipart, delete and cross-bucket deny** (`scripts/verify/s3-client-check.py`, needs `boto3`, present
 in the CNPG postgres image; tested by R272). Keys go over stdin, never on the command line: access key,

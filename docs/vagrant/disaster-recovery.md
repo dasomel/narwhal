@@ -1760,15 +1760,17 @@ kubectl exec -n storage deployment/velero -- \
 #### Step 1: 최신 백업 확인
 
 ```bash
-# 전체 백업만 고른다: 가장 최근 백업은 storage 일부만 담은 daily-openbao일 수 있다
+# 전체 백업만 고른다: 가장 최근 백업은 storage 네임스페이스만 담은 daily-openbao일 수 있다
 LATEST_BACKUP=$(kubectl exec -n storage deployment/velero -- /velero backup get -o json | jq -r '
   [.items[] | select(.status.phase=="Completed"
     and .metadata.labels["velero.io/schedule-name"]=="velero-daily-full")]
-  | sort_by(.status.completionTimestamp) | last | .metadata.name')
-echo "최신 백업: ${LATEST_BACKUP}"
+  | sort_by(.status.completionTimestamp) | last | .metadata.name // empty')
+echo "최신 백업: ${LATEST_BACKUP:?완료된 velero-daily-full 백업이 없음. 진행하지 말 것}"
 ```
 
 #### Step 2: 복원 실행
+
+> 복원 명령은 2026-12-28에 `-o yaml`로 구문만 확인했습니다. 전체 클러스터 복원과 `restore describe`·`restore logs`는 시험하지 않았습니다.
 
 ```bash
 # 전체 클러스터 복원

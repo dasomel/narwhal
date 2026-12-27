@@ -4051,7 +4051,7 @@ PYEOF'
     python3 scripts/test/lib/check-etcd-snapshot-pull.py --mutation-verify
 
   # R520 (#1206): Velero schedules have non-empty labelSelector values, and verify-backup.sh Restore uses allowed v1.19.0 spec fields (namespaceMapping) inside a deny-all NetworkPolicy with behavioral gates.
-  check R520 "Velero schedule labelSelectors have non-empty label values across velero.yaml and 08-4-storage.sh, verify-backup.sh Restore spec uses only v1.19.0 CRD allowlisted fields including namespaceMapping without hiding API errors, and stubbed-kubectl /bin/bash tests pass happy path and fail closed on policy-apply failure, foreign namespace without purpose label, Restore timeout (keeping namespace with cleanup commands), and 0/missing itemsBackedUp; runnable Velero commands in the runbooks, 24 mutations rejected (#1206)" \
+  check R520 "Velero schedule labelSelectors have non-empty label values across velero.yaml and 08-4-storage.sh, verify-backup.sh Restore spec uses only v1.19.0 CRD allowlisted fields including namespaceMapping without hiding API errors, and stubbed-kubectl /bin/bash tests pass happy path and fail closed on policy-apply failure, foreign namespace without purpose label, Restore timeout (keeping namespace with cleanup commands), and 0/missing itemsBackedUp; runnable Velero commands in the runbooks, 26 mutations rejected (#1206)" \
     python3 scripts/test/lib/check-velero-schedules.py --mutation-verify
 }
 

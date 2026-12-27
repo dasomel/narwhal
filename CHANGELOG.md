@@ -9,6 +9,7 @@ English | [한국어](CHANGELOG-ko.md)
 
 ## [Unreleased]
 
+- **`nfs-quota-agent` gets 256Mi of memory instead of 128Mi (D-NQA-MEMORY).** It rewrites its whole usage history every five minutes; after about 30 days the file has 100000 entries (19.8 MB) and the pod was OOM-killed 187 times in 10 days on the local cluster.
 - **The group `guest` can no longer open Grafana (R516; D-1152-STRICT; #1152).** It had Viewer, which reads every platform log; Argo CD already denies guests and the portal hides the link from them. Existing Grafana sessions keep their role until they end.
 - **A damaged etcd snapshot no longer passes as the rollback point of a Kubernetes upgrade (R471b; D-K8SUP-SNAPHASH; #1191).** `etcdutl snapshot status` accepts cut and overwritten files, so the upgrade now also checks the size and the SHA-256 that `snapshot save` appends: a damaged new snapshot is removed and the upgrade stops before any change, and `--rollback` refuses the node whose checkpoint snapshot is damaged and says how to roll back without it.
 - **The four slowest static checks run their mutations in parallel (R403, R426, R441, R513).** Every mutation, scenario and accepted exception type is unchanged, and a stub that cannot be written now fails the check instead of counting as a rejected mutation.

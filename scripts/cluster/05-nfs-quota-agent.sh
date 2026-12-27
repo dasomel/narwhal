@@ -84,6 +84,10 @@ HELM_ARGS=(
   --set podSecurityContext.seccompProfile.type=RuntimeDefault
   --set securityContext.privileged=true
   --set securityContext.readOnlyRootFilesystem=true
+  # D-NQA-MEMORY: the agent rewrites its whole history file every 5 minutes. At its cap of 100000 entries (19.8 MB,
+  # about 30 days with 19 volumes) that exceeds the chart's 128Mi: 187 OOM kills in 10 days (measured 2026-12-27).
+  # Cost: 128Mi more on the NFS node; escape hatch: a shorter history.retention.
+  --set resources.limits.memory=256Mi
 )
 
 # Refuse a chart/image mismatch before rolling anything out: every flag the rendered chart passes

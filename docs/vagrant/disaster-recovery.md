@@ -320,7 +320,7 @@ CNPG primary가 복원된 상태와 다르면 [API 시작] 전에 멈추고 [CNP
 
 **snapshot의 출처는 셋이다.** CronJob `storage/etcd-snapshot`이 6시간마다 SeaweedFS에 올리는 암호화 파일(7일 보관,
 [가져오기와 복호화](../runbooks/etcd-snapshot-backup.md#5-복원), API가 없을 때 포함; SeaweedFS는 이 클러스터 안에 있어 클러스터를 잃으면 함께
-잃는다), 직접 만든 것, `upgrade-k8s.sh`가 업그레이드 직전에 남긴 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`.
+잃는다. [운영자 Mac 사본](../runbooks/etcd-snapshot-backup.md#6-운영자-mac으로-일일-복사-pull-etcd-snapshotpy)을 받아 두었다면 그것은 남는다), 직접 만든 것, `upgrade-k8s.sh`가 업그레이드 직전에 남긴 `/var/lib/narwhal/k8s-upgrade/run.*/etcd-snapshot.db`.
 뒤의 둘은 암호화되지 않은 파일이다(Secret 값만 API 서버 키로 암호화되어 있다). **어느 것이든
 `/etc/kubernetes/enc/encryption-config.yaml`이 있어야 Secret을 읽는다. 이 키는 snapshot과 다른 곳에 따로 보관한다.**
 Velero 백업은 etcd snapshot이 아니다.
@@ -852,6 +852,12 @@ install -o root -g root -m 600 /home/vagrant/etcd-transfer /etc/kubernetes/enc/e
   && rm /home/vagrant/etcd-transfer && sha256sum /etc/kubernetes/enc/encryption-config.yaml
 ```
 
+master-1에서는 다른 control plane이 join할 때 가져가는 사본도 맞춘다. 맞추지 않으면 새로 붙는 노드가 틀린 키를 받는다.
+
+```bash
+install -o vagrant -g vagrant -m 600 /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml
+```
+
 ```bash
 # [API 시작] master-1에서. CNPG 비교가 맞으면 CNPG_OK= 뒤에 yes를 적는다
 CNPG_OK=
@@ -966,7 +972,7 @@ TARGET=
 join 파일은 [`operations.md` 6절](./operations.md#6-worker-노드-추가)의 **"join 파일 다시 만들기"** 블록으로 master-1에서
 만든다. 거기의 `vagrant ssh master-1` 블록, 그 셸에서 heredoc 블록까지만 하고 `exit`한다. 마지막
 `vagrant provision master-2` 블록은 **하지 않는다.** 아래 [join]에서 따로 실행한다. 그 전에 `sudo cmp /etc/kubernetes/enc/encryption-config.yaml /home/vagrant/encryption-config.yaml`이 아무것도
-출력하지 않는지 본다. join 파일 블록이 오류 없이 끝난 **뒤에** 붙이는 노드 이름으로 실행한다.
+출력하지 않는지 본다(다르면 [키 복원] 아래의 `install`로 사본을 맞춘다). join 파일 블록이 오류 없이 끝난 **뒤에** 붙이는 노드 이름으로 실행한다.
 
 ```bash
 : "[join] 호스트에서"

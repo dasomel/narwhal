@@ -7,7 +7,7 @@ Reads the values as YAML, in GitOps and in the 08-2-monitoring.sh bootstrap copy
   - Loki runs with tenants, without multi-tenant queries, and with deletion_mode filter-only;
   - every Loki destination of Alloy writes to `fake`, and the audit pipeline (and only it) moves its lines to `audit`;
   - Falcosidekick writes to `fake`; every Grafana Loki data source is fixed to `fake`, none names `audit`;
-  - Grafana gives a role to the four platform groups only and refuses everyone else;
+  - Grafana gives a role to cluster-admin, developer and viewer only and refuses everyone else, `guest` included;
   - loki-ingress-policy admits only the known clients (X-Scope-OrgID is no authentication);
   - the portal asks for `audit` for the audit log and `fake` for Falco events, and the GitOps pin is a release that does.
 scripts/ops/hide-old-audit-log.sh is run against a stub Loki. What Loki and Grafana do with these settings was tried with
@@ -50,7 +50,7 @@ FILES = {
 }
 PORTAL_FLOOR = (1, 2, 2)  # the first release that sends the tenant; an older one cannot read this Loki
 PLATFORM, AUDIT = "fake", "audit"
-ROLES = {"cluster-admin": "GrafanaAdmin", "developer": "Editor", "viewer": "Viewer", "guest": "Viewer"}
+ROLES = {"cluster-admin": "GrafanaAdmin", "developer": "Editor", "viewer": "Viewer"}
 LOKI_CLIENTS = {
     ("", "alloy-logs"), ("", "waypoint"), ("", "grafana"), ("", "prometheus"), ("", "loki"),
     ("devtools", "narwhal-portal"), ("security-system", "falcosidekick"),
@@ -246,7 +246,8 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ("chart value additionalDataSources without a tenant", "prom", "          grafana.ini:\n", "          additionalDataSources: [{name: L4, type: loki, url: 'http://loki:3100'}]\n          grafana.ini:\n", "data source L4"),
     ("bootstrap sets a data source by --set", "boot", "    --set grafana.initChownData.enabled=false \\\n", "    --set grafana.initChownData.enabled=false \\\n    --set grafana.additionalDataSources[0].name=L5 \\\n", "data sources belong in"),
     ("editable data source", "ds", "        url: http://loki:3100\n", "        url: http://loki:3100\n        editable: true\n", "editable"),
-    ("Viewer fallback back", "prom", "contains(groups[*], 'guest') && 'Viewer'", "'Viewer'", "without a fallback"),
+    ("Viewer fallback back", "prom", "contains(groups[*], 'viewer') && 'Viewer'", "'Viewer'", "without a fallback"),
+    ("guest gets Viewer back", "prom", "contains(groups[*], 'viewer') && 'Viewer'", "contains(groups[*], 'viewer') && 'Viewer' || contains(groups[*], 'guest') && 'Viewer'", "without a fallback"),
     ("developer loses Editor", "prom", "contains(groups[*], 'developer') && 'Editor' || ", "", "without a fallback"),
     ("strict off", "prom", "role_attribute_strict: true", "role_attribute_strict: false", "role_attribute_strict"),
     ("roles no longer synced at login", "prom", "              role_attribute_strict: true\n", "              role_attribute_strict: true\n              skip_org_role_sync: true\n", "at every login"),

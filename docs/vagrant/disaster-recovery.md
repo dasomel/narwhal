@@ -1748,11 +1748,11 @@ Velero는 SeaweedFS S3(`http://seaweedfs-s3.storage.svc.cluster.local:8333`)에 
 
 ```bash
 # 현재 사용 가능한 백업 목록
-kubectl exec -n storage deployment/velero -- velero backup get
+kubectl exec -n storage deployment/velero -- /velero backup get
 
 # 백업 상세 정보 (포함된 네임스페이스, 완료 시각)
 kubectl exec -n storage deployment/velero -- \
-  velero backup describe velero-daily-full-<타임스탬프> --details
+  /velero backup describe velero-daily-full-<타임스탬프> --details
 ```
 
 ### 전체 클러스터 복원 절차
@@ -1760,10 +1760,11 @@ kubectl exec -n storage deployment/velero -- \
 #### Step 1: 최신 백업 확인
 
 ```bash
-LATEST_BACKUP=$(kubectl exec -n storage deployment/velero -- \
-  velero backup get -o json | \
-  jq -r '[.items[] | select(.status.phase=="Completed")] | \
-  sort_by(.status.completionTimestamp) | last | .metadata.name')
+# 전체 백업만 고른다: 가장 최근 백업은 storage 일부만 담은 daily-openbao일 수 있다
+LATEST_BACKUP=$(kubectl exec -n storage deployment/velero -- /velero backup get -o json | jq -r '
+  [.items[] | select(.status.phase=="Completed"
+    and .metadata.labels["velero.io/schedule-name"]=="velero-daily-full")]
+  | sort_by(.status.completionTimestamp) | last | .metadata.name')
 echo "최신 백업: ${LATEST_BACKUP}"
 ```
 
@@ -1772,14 +1773,14 @@ echo "최신 백업: ${LATEST_BACKUP}"
 ```bash
 # 전체 클러스터 복원
 kubectl exec -n storage deployment/velero -- \
-  velero restore create full-restore-$(date +%Y%m%d) \
+  /velero restore create full-restore-$(date +%Y%m%d) \
   --from-backup ${LATEST_BACKUP} \
   --include-namespaces '*' \
   --exclude-namespaces kube-system,storage,monitoring
 
 # 복원 진행 모니터링
 kubectl exec -n storage deployment/velero -- \
-  velero restore describe full-restore-$(date +%Y%m%d) --details
+  /velero restore describe full-restore-$(date +%Y%m%d) --details
 ```
 
 #### Step 3: 복원 상태 확인
@@ -1787,11 +1788,11 @@ kubectl exec -n storage deployment/velero -- \
 ```bash
 # 복원 완료 대기
 kubectl exec -n storage deployment/velero -- \
-  velero restore get
+  /velero restore get
 
 # 복원 로그 확인 (오류 메시지 검색)
 kubectl exec -n storage deployment/velero -- \
-  velero restore logs full-restore-$(date +%Y%m%d) | grep -i error | head -20
+  /velero restore logs full-restore-$(date +%Y%m%d) | grep -i error | head -20
 ```
 
 #### Step 4: 네임스페이스별 리소스 확인
@@ -1845,14 +1846,14 @@ dig @192.168.56.10 grafana.local.narwhal.internal +short
 ```bash
 # Gitea만 복원 (예시)
 kubectl exec -n storage deployment/velero -- \
-  velero restore create restore-gitea-$(date +%Y%m%d) \
+  /velero restore create restore-gitea-$(date +%Y%m%d) \
   --from-backup velero-daily-gitea-<타임스탬프> \
   --include-namespaces devtools \
   --selector 'app.kubernetes.io/name=gitea'
 
 # Harbor만 복원 (예시)
 kubectl exec -n storage deployment/velero -- \
-  velero restore create restore-harbor-$(date +%Y%m%d) \
+  /velero restore create restore-harbor-$(date +%Y%m%d) \
   --from-backup velero-daily-harbor-<타임스탬프> \
   --include-namespaces devtools \
   --selector 'app.kubernetes.io/name=harbor'
@@ -2257,9 +2258,9 @@ kubectl delete pvc <pvc-name> -n <namespace>
 vagrant ssh master-1 -c "df -h /srv/nfs/k8s"
 vagrant ssh master-1 -c "du -sh /srv/nfs/k8s/*/ | sort -rh | head -10"
 
-# 오래된 Velero 백업 정리 (Velero가 정상일 경우)
-kubectl exec -n storage deployment/velero -- \
-  velero backup delete --older-than 720h --confirm
+# 필요 없는 Velero 백업 정리 (Velero가 정상일 경우; 만료(TTL)된 백업은 Velero가 스스로 지운다)
+kubectl exec -n storage deployment/velero -- /velero backup get
+kubectl exec -n storage deployment/velero -- /velero backup delete <backup-name> --confirm
 
 # 직접 정리 (주의: 사용 중인 PVC 삭제 금지)
 vagrant ssh master-1 -c "sudo ls /srv/nfs/k8s/"
@@ -2712,7 +2713,7 @@ kubectl -n storage get podvolumebackups.velero.io -l "velero.io/backup-name=${LA
 
 ```bash
 # 최신 Velero 백업 확인 (이 백업은 클러스터 안의 SeaweedFS에 있음 - 외부 사본은 위 표 참고)
-kubectl exec -n storage deployment/velero -- velero backup get
+kubectl exec -n storage deployment/velero -- /velero backup get
 ```
 
 etcd snapshot은 [4절 공통 준비](#공통-준비-control-plane-노드에서)의 [설정]·[도구] 뒤 [snapshot] 블록으로 만들고, **[내보내기]·[받기]로

@@ -23,6 +23,11 @@ VELERO_YAML = "gitops/charts/narwhal-apps/templates/velero.yaml"
 VELERO_CRDS = "gitops/resources/velero-crds.yaml"
 STORAGE_SH = "scripts/cluster/08-4-storage.sh"
 VERIFY_BACKUP = "scripts/test/verify-backup.sh"
+VELERO_DOCS = (
+    "docs/vagrant/disaster-recovery.md",
+    "docs/vagrant/operations.md",
+    "docs/common/storage-protection-policy.md",
+)
 INSTALL_MARKER = "cat > /tmp/velero-values.yaml << EOF\n"
 
 # Complete Restore.spec fields verified against gitops/resources/velero-crds.yaml (Velero v1.19.0).
@@ -450,6 +455,19 @@ def check_repo(root: Path = ROOT, overrides: Optional[Dict[str, str]] = None) ->
     except (OSError, KeyError, IndexError, TypeError, yaml.YAMLError) as exc:
         errors.append(f"{VELERO_CRDS}: failed to inspect restores.velero.io CRD: {exc}")
 
+    # 0b. The image has /velero and nothing in PATH, and `-c velero` fails when kubectl picks the node-agent pod,
+    # which carries the labels of the Deployment's selector too.
+    for rel in VELERO_DOCS:
+        text = read(rel) if (overrides is None or rel in overrides) else (root / rel).read_text(encoding="utf-8")
+        calls = re.findall(r"kubectl exec [^\n]*deploy(?:ment)?/velero([^\n]*?) -- (?:\\\n\s*)?(\S+)", text)
+        if not calls:
+            errors.append(f"{rel}: no Velero command found")
+        for flags, program in calls:
+            if program != "/velero" or " -c" in flags:
+                errors.append(f"{rel}: Velero command must be 'deployment/velero -- /velero', got '{flags} -- {program}'")
+        if re.search(r"velero backup delete[^\n]*--older-than", text):
+            errors.append(f"{rel}: velero backup delete has no --older-than")
+
     # 1. Check Velero schedules in GitOps velero.yaml
     try:
         velero_doc = yaml.safe_load(read(VELERO_YAML))
@@ -547,7 +565,27 @@ def mutation_verify(root: Path = ROOT) -> None:
         VERIFY_BACKUP: (root / VERIFY_BACKUP).read_text(encoding="utf-8"),
     }
 
+    baseline.update({rel: (root / rel).read_text(encoding="utf-8") for rel in VELERO_DOCS})
+
     mutations: List[Tuple[str, str, Any, str]] = [
+        (
+            "runbook calls velero from PATH",
+            VELERO_DOCS[0],
+            lambda s: s.replace("-- /velero backup get", "-- velero backup get", 1),
+            "Velero command must be",
+        ),
+        (
+            "runbook names a container the node-agent pod does not have",
+            VELERO_DOCS[1],
+            lambda s: s.replace("deployment/velero -- ", "deployment/velero -c velero -- ", 1),
+            "Velero command must be",
+        ),
+        (
+            "runbook uses a flag that does not exist",
+            VELERO_DOCS[2],
+            lambda s: s + "\nvelero backup delete --older-than 720h\n",
+            "no --older-than",
+        ),
         (
             "velero.yaml empty matchLabels value",
             VELERO_YAML,

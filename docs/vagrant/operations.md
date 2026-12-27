@@ -917,20 +917,20 @@ vagrant ssh master-1 -c "kubectl describe schedules.velero.io velero-daily-full 
 ```bash
 # 전체 클러스터 백업
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup create manual-full-backup"
+  /velero backup create manual-full-backup"
 
 # 특정 namespace만 백업
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup create manual-gitea-backup --include-namespaces=devtools"
+  /velero backup create manual-gitea-backup --include-namespaces=devtools"
 
 # 여러 namespace 백업
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup create manual-apps-backup \
+  /velero backup create manual-apps-backup \
   --include-namespaces=devtools,iam"
 
 # Label selector로 백업
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup create manual-labeled-backup \
+  /velero backup create manual-labeled-backup \
   --selector='app=my-app'"
 ```
 
@@ -939,11 +939,11 @@ vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
 ```bash
 # 백업 진행 상황
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup describe <backup-name>"
+  /velero backup describe <backup-name>"
 
 # 백업 로그 확인
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup logs <backup-name>"
+  /velero backup logs <backup-name>"
 
 # 백업 저장소 확인 (SeaweedFS S3 버킷 velero; 노드 로컬 디렉터리 아님)
 vagrant ssh master-1 -c "kubectl get backupstoragelocations.velero.io -n storage"
@@ -954,21 +954,21 @@ vagrant ssh master-1 -c "kubectl get backupstoragelocations.velero.io -n storage
 ```bash
 # 백업에서 복구
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero restore create --from-backup <backup-name>"
+  /velero restore create --from-backup <backup-name>"
 
 # 특정 namespace만 복구
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero restore create restore-gitea \
+  /velero restore create restore-gitea \
   --from-backup <backup-name> \
   --include-namespaces=devtools"
 
 # 복구 상태 확인
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero restore describe <restore-name>"
+  /velero restore describe <restore-name>"
 
 # 복구 로그 확인
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero restore logs <restore-name>"
+  /velero restore logs <restore-name>"
 ```
 
 ### 백업 삭제
@@ -976,12 +976,10 @@ vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
 ```bash
 # 백업 삭제 (스토리지에서도 삭제)
 vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup delete <backup-name>"
-
-# 오래된 백업 자동 삭제 (30일 이상)
-vagrant ssh master-1 -c "kubectl exec -n storage deployment/velero -- \
-  velero backup delete --older-than 720h"
+  /velero backup delete <backup-name> --confirm"
 ```
+
+오래된 백업은 스케줄의 `ttl`(7일 또는 14일)이 지나면 Velero가 스스로 지운다.
 
 **주의사항**:
 

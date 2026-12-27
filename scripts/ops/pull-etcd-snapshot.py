@@ -39,7 +39,8 @@ class Fail(Exception):
 
 
 def snapshot_time(name):
-    """UTC time of a valid snapshot name, else None (such a file is foreign and never touched)."""
+    """UTC time of a valid snapshot name, else None (such a file is foreign and never touched). A name from the
+    future (a node clock was ahead) is not valid: it would hide every later snapshot and look fresh."""
     match = NAME_RE.fullmatch(name)
     if not match:
         return None
@@ -47,7 +48,9 @@ def snapshot_time(name):
         parsed = datetime.datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ")
     except ValueError:
         return None
-    return parsed.replace(tzinfo=datetime.timezone.utc)
+    parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    limit = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    return parsed if parsed <= limit else None
 
 
 def local_snapshots(directory):
@@ -231,7 +234,10 @@ def pull(args):
             if old.name != name:
                 old.unlink()
                 print(f"expired: {old.name}")
-    notify_if_stale(args)
+    # The newest copy can be old although the pull worked: the CronJob stopped.
+    stale, text = staleness(args.dir, args.max_age_hours)
+    if stale:
+        raise Fail(f"STALE: {text}")
 
 
 def agent(args):
@@ -242,15 +248,15 @@ def agent(args):
     if present:
         try:
             old = plistlib.loads(plist.read_bytes())
-            ours = old["Label"] == LABEL and script in old["ProgramArguments"]
+            ours = old["Label"] == LABEL  # also after the script moved
         except Exception:  # unreadable or not a plist: not ours
             ours = False
         if plist.is_symlink() or not ours:
             raise Fail(f"refusing to touch foreign file: {plist}")
     domain = f"gui/{os.getuid()}"
     if args.uninstall_agent:
+        run(["launchctl", "bootout", f"{domain}/{LABEL}"])  # by label: also when the plist is gone
         if present:
-            subprocess.run(["launchctl", "bootout", domain, str(plist)], capture_output=True, timeout=60)
             plist.unlink()
         print(f"agent {LABEL} {'removed' if present else 'is not installed'}; local snapshots kept")
         return
@@ -275,8 +281,7 @@ def agent(args):
     })
     plist.parent.mkdir(parents=True, exist_ok=True)
     Path(log).parent.mkdir(parents=True, exist_ok=True)
-    if present:
-        subprocess.run(["launchctl", "bootout", domain, str(plist)], capture_output=True, timeout=60)
+    run(["launchctl", "bootout", f"{domain}/{LABEL}"])
     plist.write_bytes(content)
     loaded = run(["launchctl", "bootstrap", domain, str(plist)])
     if loaded.returncode:
@@ -303,7 +308,8 @@ def main():
     mode.add_argument("--uninstall-agent", action="store_true", help="remove that agent")
     args = parser.parse_args()
     args.dir = Path(os.path.abspath(os.path.expanduser(args.dir)))
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that finally blocks run
+    for number in (signal.SIGTERM, signal.SIGHUP):  # so that finally blocks run
+        signal.signal(number, lambda n, _: sys.exit(128 + n))
     try:
         if args.status:
             stale, text = staleness(args.dir, args.max_age_hours)

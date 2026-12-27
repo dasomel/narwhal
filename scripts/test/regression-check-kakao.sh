@@ -4043,7 +4043,7 @@ PYEOF'
     python3 scripts/test/lib/check-etcd-snapshot-backup.py --mutation-verify
 
   # R519 (#1178 follow-up): encrypted etcd snapshots sat only inside the cluster's own SeaweedFS.
-  check R519 "daily host-side etcd snapshot copy (#1178): pull-etcd-snapshot.py requires a context, copies the newest etcd-<UTC>.snap.cms through a filer port-forward into a 0700 directory (files 0600) only after size, ETag MD5, logged SHA-256 (when present) and CMS framing pass, never overwrites a good file, keeps the newest 14 after a new one without touching foreign files, exits 3 when the cluster is unreachable, reports and notifies staleness past 48h, and installs/uninstalls only its own launchd agent; 24 mutations rejected" \
+  check R519 "daily host-side etcd snapshot copy (#1178): pull-etcd-snapshot.py requires a context, copies the newest etcd-<UTC>.snap.cms through a filer port-forward into a 0700 directory (files 0600) only after size, ETag MD5, logged SHA-256 (when present) and CMS framing pass, never overwrites a good file, keeps the newest 14 after a new one without touching foreign files, exits 3 when the cluster is unreachable, reports and notifies staleness past 48h, and installs/uninstalls only its own launchd agent; 27 mutations rejected" \
     python3 scripts/test/lib/check-etcd-snapshot-pull.py --mutation-verify
 }
 

@@ -168,7 +168,7 @@ suspend여도 울립니다. `EtcdSnapshotBackupAbsent`: CronJob이 삭제되었�
 
 **snapshot에는 출처 증명이 없습니다.** 인증서는 공개 정보이고 S3 키를 가진 주체는 임의의 etcd 내용을 암호화해 올릴 수 있으며,
 그런 파일은 정상으로 복원됩니다. SHA-256 비교는 **클러스터 밖에 따로 적어 둔 값**과 할 때만 의미가 있습니다. 중요한 변경 전에
-`.snap.cms`를 복사할 때 `snapshot OK` 줄도 함께 적어 두십시오. 같은 클러스터의 로그만 확인할 수 있으면 클러스터를 장악한
+`.snap.cms`를 `~/narwhal-backups/etcd`가 아닌 디렉터리에 복사하고(6절의 보관 개수에 밀려 지워지지 않게) `snapshot OK` 줄도 함께 적어 두십시오. 같은 클러스터의 로그만 확인할 수 있으면 클러스터를 장악한
 공격자에 대해서는 보장이 없습니다.
 
 ### 5.2 가져오기: API 서버가 있을 때
@@ -272,12 +272,14 @@ python3 scripts/ops/pull-etcd-snapshot.py --uninstall-agent
 
 - **저장:** `~/narwhal-backups/etcd`(`--dir`, 디렉터리 `0700`, 파일 `0600`). 크기, filer `ETag`(MD5), 남아 있으면 Job의
   `snapshot OK` 로그의 SHA-256, CMS 프레이밍을 확인한 뒤에만 이름을 바꿉니다. 새 파일을 저장한 뒤에만 최신 14개(`--keep`)를
-  남기며, 이름 형식이 다른 파일은 건드리지 않습니다. 다른 클러스터는 `--dir`를 따로 지정하십시오.
-- **종료 코드:** `0` 정상, `1` 실패 또는 `STALE`, `2` 잘못된 옵션·context, `3` 클러스터 미접속(VM이 꺼져 있으면 정상).
+  남기며, 이름 형식이 다른 파일은 건드리지 않습니다. 다른 클러스터는 `--dir`를 따로 지정하십시오. **오래 둘 사본(직접 받은 것, 중요한
+  변경 전의 것)과, 클러스터를 다시 만들기 전의 모든 사본은 다른 디렉터리로 옮기십시오.** 그대로 두면 새 사본 14개에 밀려 지워집니다.
+- **종료 코드:** `0` 정상, `1` 실패 또는 `STALE`(복사는 됐지만 클러스터의 최신 snapshot이 오래된 경우 포함: CronJob 확인), `2` 잘못된 옵션·context, `3` 클러스터 미접속(VM이 꺼져 있으면 정상).
   사본이 `--max-age-hours`보다 오래되면 macOS 알림을 띄웁니다. 에이전트 로그는
   `~/Library/Logs/io.narwhal.etcd-snapshot-pull.log`입니다.
-- **에이전트:** 설치할 때의 스크립트 경로, kubeconfig, context를 plist에 고정합니다. 저장소를 옮기면 옛 plist를 지우고 다시
-  설치하십시오. 자신이 만들지 않은 plist는 덮어쓰거나 지우지 않습니다.
+- **에이전트:** 설치할 때의 스크립트 경로, kubeconfig, context를 plist에 고정합니다. 스크립트를 옮기면 새 경로에서 `--install-agent`를
+  다시 실행하십시오. 옮긴 뒤 다시 설치하지 않으면 복사도 알림도 **아무 말 없이** 멈춥니다. 설치 뒤와 가끔 `launchctl print
+  gui/$(id -u)/io.narwhal.etcd-snapshot-pull`(`last exit code`), 로그, `--status`를 확인하십시오. 재설치가 실패하면 한 번 더 실행하십시오.
 - **복원:** 5.1절 기준으로 사고 **전** 시각의 파일을 골라 5.4절로 갑니다.
 - **Mac 자체가 보호 대상이 됩니다.** FileVault, 화면 잠금, 백업 접근 통제를 유지하십시오.
   `/etc/kubernetes/enc`, `/etc/kubernetes/pki`, 수신자 개인키는 3절대로 따로 보관하고 **snapshot 옆에 두지 마십시오.**

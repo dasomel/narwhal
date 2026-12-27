@@ -249,8 +249,15 @@ def sc_status(box: Box) -> None:
     out = box.run(rc=1, STUB_READYZ="error: You must be logged in (Unauthorized)")
     assert "rejected the credentials" in out, out
     box.filer.objects = {name(72): box.a}  # the CronJob stopped: the pull works, the copy is old
-    box.run()
-    assert len(box.calls("osascript")) == 1
+    for said in ("pulled:", "up to date:"):
+        out = box.run(rc=1)
+        assert said in out and "STALE:" in out and len(box.calls("osascript")) == 1, out
+    # A snapshot named in the future (a node clock was ahead) must neither win nor look fresh.
+    future, real = name(-720), name(2)
+    box.filer.objects = {future: box.a, real: box.b}
+    assert f"/{real} " in box.run() and future not in box.files(box.dir)
+    alone = box.put(box.tmp / "future", future, box.a).parent
+    assert "no good snapshot copy" in box.run("--status", "--dir", str(alone), rc=1, context=False)
 
 
 def sc_retention(box: Box) -> None:
@@ -281,15 +288,18 @@ def sc_agent(box: Box) -> None:
     plist = box.home / AGENT
     plist.parent.mkdir(parents=True)
     kept = box.put(box.dir, name(2), box.a)
-    for program in (None, ["/elsewhere/pull-etcd-snapshot.py"]):
-        label = "foreign" if program is None else "io.narwhal.etcd-snapshot-pull"
-        foreign = plistlib.dumps({"Label": label, "ProgramArguments": program or []})
+    for foreign in (plistlib.dumps({"Label": "foreign", "ProgramArguments": []}), b"not a plist"):
         plist.write_bytes(foreign)
         for option in ("--install-agent", "--uninstall-agent"):
             out = box.run(option, rc=1)
             assert "foreign file" in out and plist.read_bytes() == foreign, out
             assert not box.calls("launchctl")
-    plist.unlink()
+    # Our own agent, installed from a path that no longer exists, is replaced and can be removed.
+    moved = plistlib.dumps({"Label": "io.narwhal.etcd-snapshot-pull", "ProgramArguments": ["/gone/pull-etcd-snapshot.py"]})
+    plist.write_bytes(moved)
+    box.run("--uninstall-agent", context=False)
+    assert not plist.exists()
+    plist.write_bytes(moved)
     box.run("--install-agent", "--keep", "10")
     doc = plistlib.loads(plist.read_bytes())
     log = str(box.home / "Library/Logs/io.narwhal.etcd-snapshot-pull.log")
@@ -299,7 +309,9 @@ def sc_agent(box: Box) -> None:
         "--keep", "10", "--max-age-hours", "48"], doc
     assert doc["RunAtLoad"] is True and set(doc["StartCalendarInterval"]) == {"Hour", "Minute"}
     assert doc["StandardOutPath"] == log and doc["StandardErrorPath"] == log
-    assert [c.split()[0] for c in box.calls("launchctl")] == ["bootstrap"]
+    # bootout by label, always first: a loaded agent whose plist was deleted would block the bootstrap
+    assert [c.split()[0] for c in box.calls("launchctl")] == ["bootout", "bootstrap"]
+    assert box.calls("launchctl")[0].endswith("/io.narwhal.etcd-snapshot-pull")
     # The agent's own command and PATH must work without the caller's environment.
     box.filer.objects = {name(1): box.b}
     keep = {k: v for k, v in box.env.items() if k.startswith(("HOME", "STUB_"))}
@@ -368,6 +380,9 @@ MUTATIONS = (
     ("default age limit changed", "default=48,", "default=72,", "status"),
     ("damaged file counts as good", "        if not is_cms(path):\n", "        if False:\n", "status"),
     ("stale --status exits 0", "return 1 if stale else 0", "return 0", "status"),
+    ("stale pull exits 0", "    if stale:\n        raise Fail(", "    if False:\n        raise Fail(", "status"),
+    ("future name accepted", "return parsed if parsed <= limit else None", "return parsed", "status"),
+    ("moved agent refused", 'old["Label"] == LABEL  #', 'old["Label"] == LABEL and script in old["ProgramArguments"]  #', "agent"),
     ("no notification", 'if stale and shutil.which("osascript"):', "if False:", "status"),
     ("foreign plist taken over", "if plist.is_symlink() or not ours:", "if False:", "agent"),
     ("no run at load", '"RunAtLoad": True', '"RunAtLoad": False', "agent"),

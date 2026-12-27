@@ -18,6 +18,7 @@ set -uo pipefail
 #   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=cnpg"
 #   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=openbao"
 #   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=etcd"
+#   vagrant ssh master-1 -c "bash /home/vagrant/scripts/test/verify-backup.sh --section=gitea"
 
 _OPENBAO_BK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/common/lib-openbao-backup.sh"
 if [ -r "${_OPENBAO_BK_LIB}" ]; then
@@ -770,6 +771,36 @@ if should_run "etcd"; then
     warn "${ENC_FILE} changed since it was recorded as saved: save the new file under a NEW name and keep the older copies until the snapshots taken with them expire (docs/runbooks/etcd-snapshot-backup.md section 3)"
   else
     pass "encryption key file matches the recorded offline copy"
+  fi
+  echo ""
+fi
+
+#=========================================
+# 7. GITEA ENCRYPTED BACKUP (#1207)
+#=========================================
+if should_run "gitea"; then
+  echo "[gitea] Encrypted Gitea PVC backup"
+  if declare -F openbao_backup_check_activation >/dev/null 2>&1; then
+    ob_rc=0
+    openbao_backup_check_activation gitea-backup devtools || ob_rc=$?
+    case "${OPENBAO_BACKUP_STATE}" in
+      ok)
+        pass "gitea-backup: ${OPENBAO_BACKUP_MSG}"
+        pass "gitea-backup lastSuccessfulTime: ${OPENBAO_BACKUP_LAST_SUCCESS}"
+        ;;
+      pending)
+        if [ -n "${OPENBAO_BACKUP_LAST_SCHEDULE}" ]; then
+          fail "gitea-backup CronJob scheduled at ${OPENBAO_BACKUP_LAST_SCHEDULE} but has never succeeded"
+        else
+          warn "gitea-backup: ${OPENBAO_BACKUP_MSG}"
+        fi
+        ;;
+      degraded) fail "gitea-backup DEGRADED: ${OPENBAO_BACKUP_MSG} (see docs/runbooks/gitea-backup.md)" ;;
+      suspended) warn "gitea-backup: CronJob devtools/gitea-backup is suspended" ;;
+      *) warn "gitea-backup: ${OPENBAO_BACKUP_MSG}" ;;
+    esac
+  else
+    warn "gitea-backup helper not found (${_OPENBAO_BK_LIB})"
   fi
   echo ""
 fi

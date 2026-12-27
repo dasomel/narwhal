@@ -276,7 +276,7 @@ secret_patch() {
 }
 
 # --- SeaweedFS S3 identities (D-s3auth, 2026-10-16) ---------------------------------------
-# One identity per client (loki, tempo, velero, cnpg, etcd), each scoped to its own bucket. The
+# One identity per client (loki, tempo, velero, cnpg, etcd, gitea), each scoped to its own bucket. The
 # client Secrets are the single source of truth; storage/seaweedfs-s3-config (the server JSON,
 # key seaweedfs_s3_config) and the Velero `cloud` credentials file are derived from them on
 # every run, so a partial earlier run converges instead of diverging. No value is ever printed.
@@ -289,6 +289,7 @@ s3_identity_spec() {
     velero) echo "storage velero-s3-credentials access-key secret-key velero" ;;
     cnpg)   echo "database cnpg-s3-credentials ACCESS_KEY_ID ACCESS_SECRET_KEY cnpg-backup" ;;
     etcd)   echo "storage etcd-backup-s3-credentials ACCESS_KEY_ID ACCESS_SECRET_KEY etcd-backup" ;;
+    gitea)  echo "devtools gitea-backup-s3-credentials ACCESS_KEY_ID ACCESS_SECRET_KEY gitea-backup" ;;
     *) return 1 ;;
   esac
 }
@@ -398,7 +399,7 @@ s3_key_state() {
 # shellcheck disable=SC2034  # S3_IDENTITIES_CHANGED is read by the sourcing script
 ensure_s3_identities() {
   local name spec ns secret af sf bucket ak sk state i prev rc actions json=""
-  local -a names=(loki tempo velero cnpg etcd) aks=() sks=() buckets=()
+  local -a names=(loki tempo velero cnpg etcd gitea) aks=() sks=() buckets=()
   S3_IDENTITIES_CHANGED=false
   for name in "${names[@]}"; do
     spec=$(s3_identity_spec "${name}") || return 1
@@ -417,7 +418,7 @@ ensure_s3_identities() {
     fi
     # SeaweedFS maps identities by access key and the later one wins, so a key shared by two
     # clients would hand one of them the other's bucket. The first holder (loki, tempo, velero,
-    # cnpg, etcd order) keeps its pair; later holders are rotated like the default.
+    # cnpg, etcd, gitea order) keeps its pair; later holders are rotated like the default.
     if [ "${state}" = usable ]; then
       for prev in ${aks[@]+"${aks[@]}"}; do
         if [ "${prev}" = "${ak}" ]; then state=duplicate; break; fi
@@ -454,10 +455,12 @@ ensure_s3_identities() {
   done
 
   for i in "${!names[@]}"; do
-    # D-etcd-s3: the etcd snapshot job only uploads, lists and expires; without Read it cannot fetch a
-    # stored snapshot. SeaweedFS still allows DeleteObject under Write (#1178).
+    # D-etcd-s3 / D-gitea-s3: backup jobs only upload, list and expire; without Read they cannot fetch
+    # a stored archive. SeaweedFS still allows DeleteObject under Write (#1178, #1207).
     actions="\"Write:${buckets[$i]}\",\"List:${buckets[$i]}\""
-    [ "${names[$i]}" = etcd ] || actions="\"Read:${buckets[$i]}\",${actions},\"Tagging:${buckets[$i]}\""
+    if [ "${names[$i]}" != gitea ]; then
+      [ "${names[$i]}" = etcd ] || actions="\"Read:${buckets[$i]}\",${actions},\"Tagging:${buckets[$i]}\""
+    fi
     json+="${json:+,}{\"name\":\"${names[$i]}\",\"credentials\":[{\"accessKey\":\"${aks[$i]}\",\"secretKey\":\"${sks[$i]}\"}],\"actions\":[${actions}]}"
   done
   # D-s3ops-5: the key-bearing temp file is removed on success, apply failure and TERM/INT. Only

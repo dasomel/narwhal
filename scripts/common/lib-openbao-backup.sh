@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared activation check for the encrypted OpenBao raft snapshot backup (#757).
+# Shared activation check & recipient sync for encrypted backups (openbao-snapshot #757, etcd-snapshot #1178, gitea-backup #1207).
 #
 # D-OPENBAO-BACKUP-ACTIVATION: keep applying ConfigMap storage/openbao-backup-recipient a
 # documented manual operator step rather than auto-applying a cert file from synced/staged
@@ -15,22 +15,29 @@
 # Output variables below are consumed by sourcing callers (`06-phase2-start.sh`, `verify-*.sh`).
 # shellcheck disable=SC2034
 
-# Checks whether CronJob storage/<name> (default openbao-snapshot; also etcd-snapshot, #1178, which
-# uses the same recipient ConfigMap) is declared & active and whether
-# ConfigMap storage/openbao-backup-recipient matches the pinned RECIPIENT_FPR.
+# Checks whether CronJob <namespace>/<name> (default openbao-snapshot in storage; also
+# etcd-snapshot in storage #1178, and gitea-backup in devtools #1207) is declared & active
+# and whether ConfigMap <namespace>/openbao-backup-recipient matches pinned RECIPIENT_FPR.
 # Sets:
 #   OPENBAO_BACKUP_STATE         ok | degraded | absent | suspended | unknown | pending
 #   OPENBAO_BACKUP_MSG           single-line human-readable status (no secrets)
 #   OPENBAO_BACKUP_LAST_SUCCESS  CronJob status.lastSuccessfulTime (RFC3339 or empty)
 #   OPENBAO_BACKUP_LAST_SCHEDULE CronJob status.lastScheduleTime (RFC3339 or empty)
 # Returns:
-#   0 = ok, absent, suspended, or pending (etcd-snapshot only: no successful run yet)
-# For etcd-snapshot, "ok" also needs Secret storage/etcd-backup-s3-credentials and a successful run in
-# the last 8h; the openbao-snapshot result still depends on the recipient alone.
-#   1 = degraded (CronJob active, ConfigMap missing/invalid/expired/private-key/mismatch/unpinned)
+#   0 = ok, absent, suspended, or pending (etcd-snapshot/gitea-backup: no successful run yet)
+# For etcd-snapshot (8h) and gitea-backup (26h), "ok" also needs the S3 Secret and a recent success;
+# the openbao-snapshot result still depends on the recipient alone.
+#   1 = degraded (CronJob active, ConfigMap/Secret missing/invalid/stale/mismatch/unpinned)
 #   2 = query or local tool error
 openbao_backup_check_activation() {
   local cj="${1:-openbao-snapshot}"
+  local ns="${2:-}"
+  if [ -z "${ns}" ]; then
+    case "${cj}" in
+      gitea-backup) ns="devtools" ;;
+      *) ns="storage" ;;
+    esac
+  fi
   OPENBAO_BACKUP_STATE="unknown"
   OPENBAO_BACKUP_MSG=""
   OPENBAO_BACKUP_LAST_SUCCESS=""
@@ -38,15 +45,16 @@ openbao_backup_check_activation() {
 
   local cj_json="" cm_json="" cj_meta="" cert_pem=""
   local suspend="" pinned_fpr="" success_age="" s3_secret="" rc=0
+  local s3_secret_name="" max_age_s="" max_age_label=""
 
-  cj_json=$(kubectl get cronjob "${cj}" -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
+  cj_json=$(kubectl get cronjob "${cj}" -n "${ns}" --ignore-not-found -o json 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ]; then
-    OPENBAO_BACKUP_MSG="unable to query CronJob storage/${cj}"
+    OPENBAO_BACKUP_MSG="unable to query CronJob ${ns}/${cj}"
     return 2
   fi
   if [ -z "${cj_json}" ]; then
     OPENBAO_BACKUP_STATE="absent"
-    OPENBAO_BACKUP_MSG="CronJob storage/${cj} is not present"
+    OPENBAO_BACKUP_MSG="CronJob ${ns}/${cj} is not present"
     return 0
   fi
 
@@ -78,7 +86,7 @@ except ValueError:
 print(f"{suspend}|{fpr}|{ls}|{lsc}|{age}")
 ' 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ] || [ -z "${cj_meta}" ]; then
-    OPENBAO_BACKUP_MSG="unable to parse CronJob storage/${cj} metadata"
+    OPENBAO_BACKUP_MSG="unable to parse CronJob ${ns}/${cj} metadata"
     return 2
   fi
 
@@ -88,19 +96,19 @@ EOF
 
   if [ "${suspend}" = "true" ]; then
     OPENBAO_BACKUP_STATE="suspended"
-    OPENBAO_BACKUP_MSG="CronJob storage/${cj} is suspended"
+    OPENBAO_BACKUP_MSG="CronJob ${ns}/${cj} is suspended"
     return 0
   fi
 
   rc=0
-  cm_json=$(kubectl get configmap openbao-backup-recipient -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
+  cm_json=$(kubectl get configmap openbao-backup-recipient -n "${ns}" --ignore-not-found -o json 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ]; then
-    OPENBAO_BACKUP_MSG="unable to query ConfigMap storage/openbao-backup-recipient"
+    OPENBAO_BACKUP_MSG="unable to query ConfigMap ${ns}/openbao-backup-recipient"
     return 2
   fi
   if [ -z "${cm_json}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient is missing (${cj} pods cannot start)"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient is missing (${cj} pods cannot start)"
     return 1
   fi
 
@@ -117,12 +125,12 @@ if not isinstance(val, str):
 sys.stdout.write(val)
 ' 2>/dev/null) || rc=$?
   if [ "${rc}" -ne 0 ]; then
-    OPENBAO_BACKUP_MSG="unable to parse ConfigMap storage/openbao-backup-recipient"
+    OPENBAO_BACKUP_MSG="unable to parse ConfigMap ${ns}/openbao-backup-recipient"
     return 2
   fi
   if [ -z "${cert_pem}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient key recipient.pem is missing or empty"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient key recipient.pem is missing or empty"
     return 1
   fi
 
@@ -130,7 +138,7 @@ sys.stdout.write(val)
   has_priv=$(printf '%s\n' "${cert_pem}" | grep -F 'PRIVATE KEY' || true)
   if [ -n "${has_priv}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient contains PRIVATE KEY material — replace and rotate immediately"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient contains PRIVATE KEY material — replace and rotate immediately"
     return 1
   fi
 
@@ -138,7 +146,7 @@ sys.stdout.write(val)
   has_cert=$(printf '%s\n' "${cert_pem}" | grep -F -- '-----BEGIN CERTIFICATE-----' || true)
   if [ "${begin_cnt}" != "1" ] || [ -z "${has_cert}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient recipient.pem is not a single PEM certificate"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient recipient.pem is not a single PEM certificate"
     return 1
   fi
 
@@ -149,13 +157,13 @@ sys.stdout.write(val)
 
   if ! printf '%s\n' "${cert_pem}" | openssl x509 -noout >/dev/null 2>&1; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient recipient.pem is malformed"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient recipient.pem is malformed"
     return 1
   fi
 
   if ! printf '%s\n' "${cert_pem}" | openssl x509 -noout -checkend 86400 >/dev/null 2>&1; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient certificate is expired or expires within 24h"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient certificate is expired or expires within 24h"
     return 1
   fi
 
@@ -170,7 +178,7 @@ sys.stdout.write(val)
     *"Public Key Algorithm: rsaEncryption"*) ;;
     *)
       OPENBAO_BACKUP_STATE="degraded"
-      OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient key must be RSA"
+      OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient key must be RSA"
       return 1
       ;;
   esac
@@ -178,7 +186,7 @@ sys.stdout.write(val)
   key_bits="${key_bits%%$'\n'*}"
   if [ -z "${key_bits}" ] || ! [ "${key_bits}" -ge 3072 ] 2>/dev/null; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient RSA key must be >= 3072 bits (got ${key_bits:-?})"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient RSA key must be >= 3072 bits (got ${key_bits:-?})"
     return 1
   fi
 
@@ -194,13 +202,13 @@ sys.stdout.write(val)
   want_norm=$(printf '%s' "${pinned_fpr}" | tr -d ': \r\n' | tr '[:lower:]' '[:upper:]')
   if [ -z "${want_norm}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="CronJob storage/${cj} RECIPIENT_FPR is empty (recipient ${actual_colon} is not pinned)"
+    OPENBAO_BACKUP_MSG="CronJob ${ns}/${cj} RECIPIENT_FPR is empty (recipient ${actual_colon} is not pinned)"
     return 1
   fi
 
   if [ "${actual_norm}" != "${want_norm}" ]; then
     OPENBAO_BACKUP_STATE="degraded"
-    OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient fingerprint ${actual_colon} differs from CronJob RECIPIENT_FPR pin ${pinned_fpr}"
+    OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient fingerprint ${actual_colon} differs from CronJob RECIPIENT_FPR pin ${pinned_fpr}"
     return 1
   fi
 
@@ -226,9 +234,168 @@ sys.stdout.write(val)
       OPENBAO_BACKUP_MSG="CronJob storage/${cj} last succeeded at ${OPENBAO_BACKUP_LAST_SUCCESS}, more than 8h ago"
       return 1
     fi
+  elif [ "${cj}" = "gitea-backup" ]; then
+    rc=0
+    s3_secret=$(kubectl get secret gitea-backup-s3-credentials -n "${ns}" --ignore-not-found -o name 2>/dev/null) || rc=$?
+    if [ "${rc}" -ne 0 ]; then
+      OPENBAO_BACKUP_MSG="unable to query Secret ${ns}/gitea-backup-s3-credentials"
+      return 2
+    fi
+    if [ -z "${s3_secret}" ]; then
+      OPENBAO_BACKUP_STATE="degraded"
+      OPENBAO_BACKUP_MSG="Secret ${ns}/gitea-backup-s3-credentials is missing (${cj} pods cannot start)"
+      return 1
+    fi
+    if [ -z "${OPENBAO_BACKUP_LAST_SUCCESS}" ]; then
+      OPENBAO_BACKUP_STATE="pending"
+      OPENBAO_BACKUP_MSG="recipient and S3 Secret are present, but CronJob ${ns}/${cj} has no successful run yet"
+      return 0
+    fi
+    if ! [[ "${success_age}" =~ ^-?[0-9]+$ ]] || [ "${success_age}" -gt 93600 ]; then
+      OPENBAO_BACKUP_STATE="degraded"
+      OPENBAO_BACKUP_MSG="CronJob ${ns}/${cj} last succeeded at ${OPENBAO_BACKUP_LAST_SUCCESS}, more than 26h ago"
+      return 1
+    fi
   fi
 
   OPENBAO_BACKUP_STATE="ok"
-  OPENBAO_BACKUP_MSG="ConfigMap storage/openbao-backup-recipient matches pinned RECIPIENT_FPR (${actual_colon})"
+  OPENBAO_BACKUP_MSG="ConfigMap ${ns}/openbao-backup-recipient matches pinned RECIPIENT_FPR (${actual_colon})"
+  return 0
+}
+
+# Copies ConfigMap storage/openbao-backup-recipient -> <target_ns>/openbao-backup-recipient (#1207).
+# Idempotent: refuses private keys or invalid certificates before touching the target, performs no
+# write when the target already holds identical bytes, and updates when the source changes.
+# Sets:
+#   OPENBAO_RECIPIENT_SYNC_STATE  unchanged | created | updated | absent | invalid | error
+#   OPENBAO_RECIPIENT_SYNC_MSG    human-readable status reason
+# Returns:
+#   0 = destination synced or already up to date
+#   1 = source ConfigMap invalid (private key / malformed / missing recipient.pem)
+#   2 = kubectl query/apply error
+#   3 = source ConfigMap storage/openbao-backup-recipient is absent (keygen not yet run)
+openbao_backup_sync_recipient() {
+  local dest_ns="${1:-devtools}"
+  OPENBAO_RECIPIENT_SYNC_STATE="unknown"
+  OPENBAO_RECIPIENT_SYNC_MSG=""
+
+  local src_json="" dst_json="" src_hash="" dst_hash="" rc=0
+  src_json=$(kubectl get configmap openbao-backup-recipient -n storage --ignore-not-found -o json 2>/dev/null) || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    OPENBAO_RECIPIENT_SYNC_STATE="error"
+    OPENBAO_RECIPIENT_SYNC_MSG="unable to query ConfigMap storage/openbao-backup-recipient"
+    return 2
+  fi
+  if [ -z "${src_json}" ]; then
+    OPENBAO_RECIPIENT_SYNC_STATE="absent"
+    OPENBAO_RECIPIENT_SYNC_MSG="ConfigMap storage/openbao-backup-recipient is not present yet"
+    return 3
+  fi
+
+  rc=0
+  src_hash=$(printf '%s' "${src_json}" | python3 -c '
+import base64, hashlib, json, subprocess, sys
+try:
+    cm = json.load(sys.stdin)
+except Exception:
+    sys.exit(2)
+data = cm.get("data") or {}
+bdata = cm.get("binaryData") or {}
+for val in list(data.values()):
+    if "PRIVATE KEY" in str(val):
+        sys.exit(10)
+for bval in list(bdata.values()):
+    try:
+        raw = base64.b64decode(str(bval), validate=False).decode("utf-8", errors="replace")
+    except Exception:
+        raw = ""
+    if "PRIVATE KEY" in raw:
+        sys.exit(10)
+pem = data.get("recipient.pem")
+if not isinstance(pem, str) or not pem.strip():
+    sys.exit(11)
+if pem.count("-----BEGIN") != 1 or "-----BEGIN CERTIFICATE-----" not in pem:
+    sys.exit(12)
+p = subprocess.run(["openssl", "x509", "-noout"], input=pem, text=True, capture_output=True)
+if p.returncode != 0:
+    sys.exit(13)
+sys.stdout.write(hashlib.sha256(pem.encode("utf-8")).hexdigest())
+' 2>/dev/null) || rc=$?
+  case "${rc}" in
+    0) ;;
+    10)
+      OPENBAO_RECIPIENT_SYNC_STATE="invalid"
+      OPENBAO_RECIPIENT_SYNC_MSG="ConfigMap storage/openbao-backup-recipient contains PRIVATE KEY material; refusing to copy"
+      return 1
+      ;;
+    11|12|13)
+      OPENBAO_RECIPIENT_SYNC_STATE="invalid"
+      OPENBAO_RECIPIENT_SYNC_MSG="ConfigMap storage/openbao-backup-recipient recipient.pem is missing or invalid (rc=${rc})"
+      return 1
+      ;;
+    *)
+      OPENBAO_RECIPIENT_SYNC_STATE="error"
+      OPENBAO_RECIPIENT_SYNC_MSG="unable to parse ConfigMap storage/openbao-backup-recipient"
+      return 2
+      ;;
+  esac
+
+  rc=0
+  dst_json=$(kubectl get configmap openbao-backup-recipient -n "${dest_ns}" --ignore-not-found -o json 2>/dev/null) || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    OPENBAO_RECIPIENT_SYNC_STATE="error"
+    OPENBAO_RECIPIENT_SYNC_MSG="unable to query ConfigMap ${dest_ns}/openbao-backup-recipient"
+    return 2
+  fi
+
+  if [ -n "${dst_json}" ]; then
+    dst_hash=$(printf '%s' "${dst_json}" | python3 -c '
+import hashlib, json, sys
+try:
+    cm = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+data = cm.get("data") or {}
+bdata = cm.get("binaryData") or {}
+if bdata or set(data.keys()) != {"recipient.pem"} or not isinstance(data.get("recipient.pem"), str):
+    sys.exit(0)
+sys.stdout.write(hashlib.sha256(data["recipient.pem"].encode("utf-8")).hexdigest())
+' 2>/dev/null || true)
+    if [ "${dst_hash}" = "${src_hash}" ]; then
+      OPENBAO_RECIPIENT_SYNC_STATE="unchanged"
+      OPENBAO_RECIPIENT_SYNC_MSG="ConfigMap ${dest_ns}/openbao-backup-recipient matches storage/openbao-backup-recipient"
+      return 0
+    fi
+  fi
+
+  if ! printf '%s' "${src_json}" | python3 -c '
+import json, sys
+cm = json.load(sys.stdin)
+out = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+        "name": "openbao-backup-recipient",
+        "namespace": sys.argv[1],
+        "labels": {
+            "app.kubernetes.io/part-of": "openbao-backup",
+            "narwhal.io/synced-from": "storage.openbao-backup-recipient",
+        },
+    },
+    "data": {"recipient.pem": cm["data"]["recipient.pem"]},
+}
+json.dump(out, sys.stdout)
+' "${dest_ns}" | kubectl apply -f - >/dev/null; then
+    OPENBAO_RECIPIENT_SYNC_STATE="error"
+    OPENBAO_RECIPIENT_SYNC_MSG="failed to sync ConfigMap ${dest_ns}/openbao-backup-recipient"
+    return 2
+  fi
+
+  if [ -n "${dst_json}" ]; then
+    OPENBAO_RECIPIENT_SYNC_STATE="updated"
+  else
+    OPENBAO_RECIPIENT_SYNC_STATE="created"
+  fi
+  OPENBAO_RECIPIENT_SYNC_MSG="synced ConfigMap ${dest_ns}/openbao-backup-recipient from storage/openbao-backup-recipient"
   return 0
 }

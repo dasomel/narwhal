@@ -1,0 +1,412 @@
+# Daily encrypted backup of Gitea persistent storage (devtools/gitea-shared-storage, #1207).
+# Runs at 02:40 UTC after CNPG base backup (02:00 UTC), copies persistent Gitea state into a
+# bounded memory emptyDir, runs `git fsck --full` on every repository (up to 3 attempts), archives
+# with an internal SHA-256 manifest, encrypts with CMS (RSA-OAEP + AES-256-CBC) using the shared
+# OpenBao recipient certificate, and uploads to SeaweedFS bucket `gitea-backup` keeping >=14 days/runs.
+#
+# D-gitea-mesh: gitea-backup JOINS the Istio Ambient mesh in devtools (no `istio.io/dataplane-mode: none`),
+#   matching storage/etcd-snapshot. `storage` is ambient-enrolled (`09-istio-ambient.sh`),
+#   `istio-ambient-policies.yaml` enforces mesh-wide PeerAuthentication `default` (`mtls.mode: STRICT`)
+#   with no PERMISSIVE exception on seaweedfs-s3:8333, and `storage-ingress-policy.yaml` admits HBONE
+#   traffic (TCP 8333 & 15008) from `devtools` pods labeled `app.kubernetes.io/name: gitea-backup`.
+#   (`devtools-egress` in `network-policies.yaml` already allows all egress for every pod in `devtools`.)
+# D-gitea-uid: PVC `gitea-shared-storage` uses NFS `root_squash` with files owned by uid/gid 1000
+#   (and repositories/conf may be 0700). Both `archive` and `encrypt` run as non-root uid/gid 1000 so
+#   `encrypt` can read and unlink the 0600 plaintext `.tar.gz` in `work` without root. `upload`
+#   mounts only `out`, `s3-credentials`, and `tmp-upload`, running as uid/gid 10100. Pod-level
+#   `fsGroup` is intentionally omitted (as in etcd-backup.yaml and openbao-backup.yaml) so `emptyDir`
+#   directories stay writable by both uid 1000 and uid 10100.
+# D-gitea-isolate: CronJob/Pod labels intentionally omit `app: gitea` and `app.kubernetes.io/name: gitea`
+#   so Service `gitea-http`, `gitea-ingress-policy.yaml`, `database-ingress-policy.yaml`, and
+#   `12-gitea.sh` (`-l app.kubernetes.io/name=gitea`) never select this pod.
+# D-gitea-velero: Pod carries `velero.io/exclude-from-backup: "true"` and
+#   `backup.velero.io/backup-volumes-excludes: work,out` so Velero never backs up plaintext or
+#   ephemeral scratch volumes.
+# D-cms / D-fpr / D-oaep: reuses `openbao-backup-recipient` (copied into `devtools` by Phase 2)
+#   and pinned `RECIPIENT_FPR`, identical to `openbao-backup.yaml` and `etcd-backup.yaml`.
+# D-gitea-image: `archive` tracks Gitea's deployed image tag (`docker.gitea.com/gitea:28.4.0-rootless`
+#   in `12-gitea.sh` and `scripts/airgap/images.txt`); update together when upgrading Gitea.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gitea-backup
+  namespace: devtools
+  labels:
+    app.kubernetes.io/name: gitea-backup
+    app.kubernetes.io/part-of: gitea-backup
+    app.kubernetes.io/managed-by: narwhal-gitops
+spec:
+  schedule: "40 2 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Replace
+  startingDeadlineSeconds: 1200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1200
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gitea-backup
+            app.kubernetes.io/part-of: gitea-backup
+            # `work` holds the PLAINTEXT archive: Velero must never back this pod up.
+            velero.io/exclude-from-backup: "true"
+          annotations:
+            backup.velero.io/backup-volumes-excludes: work,out
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # Step 1: copy persistent Gitea paths to memory `work`, verify every git repo with
+            # `git fsck --full` (retrying copy up to 3 times on live mutation), emit manifest + tar.gz
+            # + sha256 handover, then remove the staging copy.
+            - name: archive
+              image: docker.gitea.com/gitea:28.4.0-rootless
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: HOME
+                  value: /tmp/home
+                - name: GIT_CONFIG_NOSYSTEM
+                  value: "1"
+                - name: GIT_CONFIG_GLOBAL
+                  value: /tmp/home/.gitconfig
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  set -eu
+                  umask 077
+                  SRC="${SRC_DIR:-/src}"
+                  WORK="${WORK_DIR:-/work}"
+                  MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
+                  STAGE="${WORK}/stage"
+                  OUT_TAR="${WORK}/gitea.tar.gz"
+                  OUT_SUM="${WORK}/gitea.tar.gz.sha256"
+                  REPOS_LIST="/tmp/gitea-repos.$$"
+                  FILES_LIST="/tmp/gitea-files.$$"
+                  TMP_TAR=""
+                  fail() { echo "ERROR: $*" >&2; exit 1; }
+                  cleanup_stage() {
+                    if [ -d "${STAGE}" ]; then
+                      chmod -R u+rwx "${STAGE}" 2>/dev/null || true
+                      rm -rf "${STAGE}"
+                    fi
+                  }
+                  trap 'cleanup_stage; rm -f "${TMP_TAR}" "${REPOS_LIST}" "${FILES_LIST}"' EXIT
+
+                  mkdir -p "${HOME}"
+                  git config --global --replace-all safe.directory '*'
+
+                  [ -d "${SRC}" ] || fail "source volume missing: ${SRC}"
+                  [ -f "${SRC}/gitea/conf/app.ini" ] || fail "missing gitea/conf/app.ini (incomplete Gitea volume)"
+
+                  # Copy persistent subtrees; support both /data/<subpath> and /data/gitea/<subpath>
+                  # depending on Gitea APP_DATA_PATH while never copying queues, tmp, home,
+                  # repo-archive, indexers, or sessions.
+                  copy_allowed() {
+                    for rel in \
+                      git gitea/conf jwt ssh packages attachments avatars repo-avatars actions_artifacts actions_log \
+                      gitea/jwt gitea/packages gitea/attachments gitea/avatars gitea/repo-avatars gitea/actions_artifacts gitea/actions_log
+                    do
+                      if [ -e "${SRC}/${rel}" ] && [ ! -e "${STAGE}/${rel}" ]; then
+                        mkdir -p "${STAGE}/$(dirname "${rel}")"
+                        cp -a "${SRC}/${rel}" "${STAGE}/${rel}" || return 1
+                      fi
+                    done
+                    return 0
+                  }
+
+                  verified=0
+                  attempt=1
+                  REPO_COUNT=0
+                  while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
+                    cleanup_stage
+                    mkdir -p "${STAGE}"
+                    if copy_allowed; then
+                      [ -f "${STAGE}/gitea/conf/app.ini" ] || fail "copied tree missing gitea/conf/app.ini"
+                      find "${STAGE}" -type d -name '*.git' -prune | LC_ALL=C sort > "${REPOS_LIST}"
+                      REPO_COUNT=$(wc -l < "${REPOS_LIST}" | tr -d ' ')
+                      [ "${REPO_COUNT}" -gt 0 ] || fail "no *.git repositories found in Gitea volume copy"
+                      fsck_ok=1
+                      while IFS= read -r repo; do
+                        [ -n "${repo}" ] || continue
+                        if ! git -c safe.directory='*' -C "${repo}" fsck --full >/dev/null; then
+                          fsck_ok=0
+                          echo "WARN: git fsck --full failed for ${repo} (attempt ${attempt}/${MAX_ATTEMPTS})" >&2
+                          break
+                        fi
+                      done < "${REPOS_LIST}"
+                      if [ "${fsck_ok}" -eq 1 ]; then
+                        verified=1
+                        break
+                      fi
+                    else
+                      echo "WARN: copy failed during attempt ${attempt}/${MAX_ATTEMPTS}" >&2
+                    fi
+                    attempt=$((attempt + 1))
+                  done
+
+                  [ "${verified}" -eq 1 ] || fail "Gitea volume copy failed git fsck --full after ${MAX_ATTEMPTS} attempts"
+
+                  CREATED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                  (
+                    cd "${STAGE}"
+                    find . -type f -exec sha256sum {} + \
+                      | sed 's|^\([0-9a-f]\{64\}\)  \./|\1  |' \
+                      | LC_ALL=C sort -k2
+                  ) > "${FILES_LIST}"
+                  FILE_COUNT=$(wc -l < "${FILES_LIST}" | tr -d ' ')
+                  [ "${FILE_COUNT}" -gt 0 ] || fail "staged copy contains no files"
+
+                  MANIFEST="${STAGE}/gitea-backup-manifest.txt"
+                  {
+                    printf '# gitea-backup manifest\n'
+                    printf 'created_utc=%s\n' "${CREATED_UTC}"
+                    printf 'repo_count=%s\n' "${REPO_COUNT}"
+                    printf 'file_count=%s\n' "${FILE_COUNT}"
+                    printf 'gitea_image=%s\n' 'docker.gitea.com/gitea:28.4.0-rootless'
+                    printf '# sha256  path\n'
+                    cat "${FILES_LIST}"
+                  } > "${MANIFEST}"
+
+                  TMP_TAR="${WORK}/.gitea.tar.gz.tmp.$$"
+                  tar -C "${STAGE}" -czf "${TMP_TAR}" .
+                  mv "${TMP_TAR}" "${OUT_TAR}"
+                  TMP_TAR=""
+                  sha256sum "${OUT_TAR}" > "${OUT_SUM}"
+                  cleanup_stage
+                  echo "archived: ${OUT_TAR} (repos=${REPO_COUNT}, files=${FILE_COUNT})"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  # The `work` tmpfs (512Mi) is charged here, plus tar/git headroom.
+                  memory: 768Mi
+              volumeMounts:
+                - name: gitea-data
+                  mountPath: /src
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+            # Step 2: check handed-over sha256 & gzip -t, validate recipient, CMS-encrypt to `out`, delete plaintext.
+            - name: encrypt
+              image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: HOME
+                  value: /tmp
+                # Same pin as CronJob openbao-snapshot and etcd-snapshot (D-fpr): one operator key.
+                - name: RECIPIENT_FPR
+                  value: "6E:DD:44:9F:F9:BB:CA:DE:7E:F6:9A:FF:C4:8B:13:38:46:97:EB:C7:31:6A:25:39:05:9C:23:F3:76:7C:24:A7"
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  set -eu
+                  umask 022
+                  CERT="${CERT_FILE:-/recipient/recipient.pem}"
+                  WORK="${WORK_DIR:-/work}"
+                  PLAIN="${WORK}/gitea.tar.gz"
+                  PLAIN_SUM="${WORK}/gitea.tar.gz.sha256"
+                  OUT="${OUT_DIR:-/out}"
+                  TMP=""
+                  fail() { echo "ERROR: $*" >&2; exit 1; }
+                  trap 'rm -f "${PLAIN}" "${PLAIN_SUM}" "${TMP}"' EXIT
+
+                  command -v openssl >/dev/null 2>&1 || fail "openssl not found in image"
+                  openssl cms -help >/dev/null 2>&1 \
+                    || openssl list -commands 2>/dev/null | tr -s ' ' '\n' | grep -qx cms \
+                    || fail "openssl has no cms support"
+
+                  [ -s "${PLAIN}" ] || fail "no archive in the work volume"
+                  [ -s "${PLAIN_SUM}" ] || fail "missing archive sha256 handover file"
+                  [ "$(wc -l < "${PLAIN_SUM}" | tr -d ' ')" = 1 ] || fail "invalid sha256 handover line count"
+                  WANT_SUM=$(awk 'NR==1 { print $1 }' "${PLAIN_SUM}")
+                  printf '%s' "${WANT_SUM}" | grep -Eq '^[0-9a-f]{64}$' || fail "malformed sha256 handover digest"
+                  GOT_SUM=$(sha256sum < "${PLAIN}" | awk '{ print $1 }')
+                  [ "${GOT_SUM}" = "${WANT_SUM}" ] || fail "archive SHA-256 does not match handover (corrupt or truncated)"
+                  gzip -t "${PLAIN}" || fail "archive failed gzip integrity check"
+                  SIZE=$(wc -c < "${PLAIN}" | tr -d ' ')
+
+                  # Recipient certificate validation (D-cms). Any failure aborts before anything is written.
+                  [ -s "${CERT}" ] || fail "recipient.pem missing or empty (run scripts/ops/openbao-backup-keygen.sh and Phase 2 recipient sync)"
+                  if grep -q 'PRIVATE KEY' "${CERT}"; then fail "recipient.pem contains a private key"; fi
+                  [ "$(grep -c -- '-----BEGIN' "${CERT}")" = 1 ] || fail "recipient.pem must hold exactly one PEM block"
+                  grep -q -- '-----BEGIN CERTIFICATE-----' "${CERT}" || fail "recipient.pem is not a certificate"
+                  openssl x509 -in "${CERT}" -noout >/dev/null 2>&1 || fail "recipient.pem is malformed"
+                  openssl x509 -in "${CERT}" -noout -checkend 86400 >/dev/null 2>&1 || fail "recipient certificate is expired or expires within 24h"
+                  CERT_TEXT=$(openssl x509 -in "${CERT}" -noout -text)
+                  printf '%s\n' "${CERT_TEXT}" | grep -q 'Public Key Algorithm: rsaEncryption' || fail "recipient key must be RSA"
+                  BITS=$(printf '%s\n' "${CERT_TEXT}" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p')
+                  [ "${BITS:-0}" -ge 3072 ] || fail "recipient RSA key must be >= 3072 bits (got ${BITS:-?})"
+                  FPR=$(openssl x509 -in "${CERT}" -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr 'a-f' 'A-F')
+                  [ -n "${FPR}" ] || fail "cannot compute the recipient fingerprint"
+                  if [ -n "${RECIPIENT_FPR:-}" ]; then
+                    WANT=$(printf '%s' "${RECIPIENT_FPR}" | tr -d ': ' | tr 'a-f' 'A-F')
+                    [ "${FPR}" = "${WANT}" ] || fail "recipient certificate fingerprint ${FPR} does not match RECIPIENT_FPR"
+                  else
+                    echo "WARNING: RECIPIENT_FPR is empty; the recipient certificate (fingerprint ${FPR}) is not pinned" >&2
+                  fi
+
+                  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+                  TMP="${OUT}/.gitea-${STAMP}.tar.gz.cms.tmp"
+                  openssl cms -encrypt -binary -aes-256-cbc -outform DER -stream -in "${PLAIN}" -out "${TMP}" -recip "${CERT}" -keyopt rsa_padding_mode:oaep
+                  [ -s "${TMP}" ] || fail "ciphertext is empty"
+                  HEAD=$(head -c 13 "${TMP}" | od -An -v -tx1 | tr -d ' \n')
+                  TAIL=$(tail -c 2 "${TMP}" | od -An -v -tx1 | tr -d ' \n')
+                  [ "${HEAD}" = "308006092a864886f70d010703" ] || fail "ciphertext is not CMS EnvelopedData"
+                  [ "${TAIL}" = "0000" ] || fail "ciphertext is truncated"
+                  chmod 0644 "${TMP}"
+                  mv "${TMP}" "${OUT}/gitea-${STAMP}.tar.gz.cms"
+                  TMP=""
+                  echo "encrypted: gitea-${STAMP}.tar.gz.cms (plaintext ${SIZE} bytes)"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: out
+                  mountPath: /out
+                - name: recipient
+                  mountPath: /recipient
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            # Step 3: upload ciphertext, confirm listing, log SHA-256, then expire older objects.
+            - name: upload
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10100
+                runAsGroup: 10100
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: S3_ENDPOINT
+                  value: "http://seaweedfs-s3.storage.svc.cluster.local:8333"
+                - name: BUCKET
+                  value: gitea-backup
+                - name: KEEP_DAYS
+                  value: "14"
+                # Keep at least KEEP_MIN daily archives regardless of clock skew.
+                - name: KEEP_MIN
+                  value: "14"
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  set -eu
+                  OUT="${OUT_DIR:-/out}"
+                  S3_DIR="${S3_DIR:-/s3}"
+                  fail() { echo "ERROR: $*" >&2; exit 1; }
+                  # Keys reach the CLI through its environment only: not in the Pod spec, not on argv.
+                  AWS_ACCESS_KEY_ID=$(cat "${S3_DIR}/ACCESS_KEY_ID")
+                  AWS_SECRET_ACCESS_KEY=$(cat "${S3_DIR}/ACCESS_SECRET_KEY")
+                  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+                  export AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
+                  export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+                  s3() { aws --endpoint-url "${S3_ENDPOINT}" s3api "$@"; }
+
+                  set -- "${OUT}"/gitea-*.tar.gz.cms
+                  [ "$#" -eq 1 ] && [ -s "$1" ] || fail "expected exactly one encrypted archive in ${OUT}"
+                  NAME=${1##*/}
+                  SIZE=$(wc -c < "$1" | tr -d ' ')
+                  MD5=$(md5sum < "$1" | cut -d' ' -f1)
+                  ETAG=$(s3 put-object --bucket "${BUCKET}" --key "${NAME}" --body "$1" --query ETag --output text)
+                  [ "${ETAG}" = "\"${MD5}\"" ] || fail "upload ETag ${ETAG} does not match the file"
+                  LIST=$(s3 list-objects-v2 --bucket "${BUCKET}" --prefix gitea- --query 'Contents[].[Key,Size,ETag]' --output text)
+                  printf '%s\n' "${LIST}" \
+                    | awk -v k="${NAME}" -v s="${SIZE}" -v e="\"${MD5}\"" '$1 == k && $2 == s && $3 == e { f = 1 } END { exit !f }' \
+                    || fail "${NAME} is not in the listing with ${SIZE} bytes"
+                  SHA=$(sha256sum < "$1" | cut -d' ' -f1)
+                  echo "backup OK: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA})"
+
+                  # Retention runs only after confirmed upload; keep newest KEEP_MIN even if clock is skewed.
+                  CUTOFF=$(jq -rn --argjson d "${KEEP_DAYS}" 'now - $d * 86400 | strftime("%Y%m%dT%H%M%SZ")')
+                  EXPIRED=$(printf '%s\n' "${LIST}" | awk '{ print $1 }' \
+                    | grep -E '^gitea-[0-9]{8}T[0-9]{6}Z\.tar\.gz\.cms$' | sort -r \
+                    | awk -v cut="gitea-${CUTOFF}.tar.gz.cms" -v new="${NAME}" -v keep="${KEEP_MIN}" \
+                        'NR > keep && $1 != new && $1 < cut' || true)
+                  for old in ${EXPIRED}; do
+                    s3 delete-object --bucket "${BUCKET}" --key "${old}" >/dev/null
+                    echo "expired: ${old}"
+                  done
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: out
+                  mountPath: /out
+                  readOnly: true
+                - name: s3-credentials
+                  mountPath: /s3
+                  readOnly: true
+                - name: tmp-upload
+                  mountPath: /tmp
+          volumes:
+            - name: gitea-data
+              persistentVolumeClaim:
+                claimName: gitea-shared-storage
+            - name: work
+              emptyDir:
+                medium: Memory
+                sizeLimit: 512Mi
+            - name: out
+              emptyDir:
+                sizeLimit: 512Mi
+            - name: recipient
+              configMap:
+                name: openbao-backup-recipient
+                items:
+                  - key: recipient.pem
+                    path: recipient.pem
+            - name: s3-credentials
+              secret:
+                secretName: gitea-backup-s3-credentials
+                defaultMode: 0400
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: tmp-upload
+              emptyDir:
+                sizeLimit: 64Mi

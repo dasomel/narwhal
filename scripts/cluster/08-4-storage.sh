@@ -265,7 +265,7 @@ kubectl rollout status deployment/seaweedfs-s3 -n storage --timeout=180s
 # worse than a stopped install here would.
 echo "Creating SeaweedFS S3 buckets..."
 kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=seaweedfs,app.kubernetes.io/component=filer -n storage --timeout=120s || true
-for bucket in tempo velero loki cnpg-backup etcd-backup; do
+for bucket in tempo gitea-backup velero loki cnpg-backup etcd-backup; do
   bucket_ready="false"
   for attempt in 1 2 3 4 5; do
     kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 's3.bucket.create -name ${bucket}' | weed shell" >/dev/null 2>&1 || true

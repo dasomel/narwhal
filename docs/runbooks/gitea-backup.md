@@ -7,12 +7,12 @@ CronJob `devtools/gitea-backup`(`gitops/resources/gitea-backup.yaml`, Applicatio
 CMS(`AES-256-CBC` + `RSA-OAEP`) 암호화해 SeaweedFS 버킷 `gitea-backup`에 `gitea-<UTC>.tar.gz.cms`로 올립니다.
 최근 14일·최소 14개를 남깁니다.
 
-> **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 2절 활성화(운영자 Mac의 저장소에서 실행, S3 중단 약 20초, 기존 S3 키
-> 변경 없음), 3절 수동 실행(8초, 파일 1,413개, 암호문 16,535,061바이트), 5.1절 내려받기와 복호화(해시 1,413개 일치, 라이브
-> 볼륨과 차이 없음)를 적힌 명령 그대로 실행했습니다. 볼륨의 임시 사본에 손상된 저장소와 미등록 폴더를 넣은 실행은 두
-> 항목을 `degraded`에 적고 나머지를 백업했습니다(업로드는 제외하고 실행). 전송 블록은 가짜 파일로, 5.3절 2항은 R521이 임시
-> 디렉터리에서 실행했습니다. 보존 정리, 알림 발화, 동시 push, 여러 노드, 그리고 Gitea와 DB를 되돌리는 5.2절과 5.3절은
-> "시험하지 않음"입니다.
+> **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 2절 활성화, 3절 수동 실행, 첫 정기 실행, 5.1절 내려받기·복호화·전송을
+> 적힌 명령 그대로 실행했습니다. **복원 시험:** 격리한 네임스페이스에서 Mac 사본과 CNPG 아카이브만으로 Gitea를 되살렸습니다.
+> DB는 `created_utc`로 PITR(약 45초), 파일은 5.3절 2항(대상 경로만 바꿈)으로 복원했습니다. 관리자 로그인, 사용자·저장소 목록,
+> 저장소 clone과 push, Helm 패키지 65개 내려받기가 되었고 라이브와 같았습니다(백업 뒤의 커밋 2개만 없음). `gitea doctor` 정상.
+> **시험하지 않음:** 라이브 Gitea를 실제로 바꾸는 5.2절과 5.3절 1·3항(시나리오 4 전체, Helm 배포로 기동), Keycloak SSO 로그인,
+> `SECRET_KEY`로 암호화된 값(지금 DB에 2단계 인증이나 Actions secret이 없음), 보존 정리, 알림 발화, 동시 push, 여러 노드.
 
 ## 1. 백업 범위와 위협 모델
 
@@ -171,7 +171,9 @@ kubectl get cronjob,jobs -n devtools -l app.kubernetes.io/name=gitea-backup
 
 ## 5. 복원
 
-> **미검증 절차:** 아래 복원 순서는 실제 클러스터에 적용·종단 검증하지 않았습니다("시험하지 않음").
+> **일부만 검증한 절차:** 격리한 시험에서 확인한 범위는 이 문서 첫머리에 있습니다. 라이브 Gitea에 적용한 적은 없습니다.
+> 시험용으로 다른 네임스페이스에 되살릴 때는 `app.ini`의 `[database] HOST`가 운영 DB를 가리키므로, 켜기 **전에** 바꾸고
+> 운영 DB로 가는 통신을 막으십시오.
 > 복원 전 현재 `/srv/nfs/k8s/devtools/gitea-shared-storage`와 CNPG `gitea` 데이터베이스 상태를 별도 사본으로 남겨 두십시오.
 
 ### 5.1 백업 파일 내려받기 및 복호화 (클러스터 밖)
@@ -225,19 +227,22 @@ EOF
 저장소는 백업할 때 이미 손상돼 있었습니다. 더 오래된 백업을 고르거나, 이 백업을 쓰고 그 저장소만 원본에서 다시 push합니다.
 
 5.3절을 실행할 `master-1`로 옮깁니다. 저장소 최상위에서 실행하며, 평문 비밀(`app.ini`, JWT, SSH 키)이 두 곳에 생깁니다.
+**푼 디렉터리가 아니라 `gitea.tar.gz`를 보내고 `master-1`에서 풉니다.** macOS의 `tar`로 다시 묶으면 파일마다 `._이름`이
+생겨 Git 저장소 안(`refs/heads/._main`)까지 들어가고 `git fsck`가 실패합니다(2026-12-28 복원 시험에서 1,822개).
 
 ```bash
 bash -s <<'EOF'
 set -euo pipefail
 umask 077
 vagrant ssh-config master-1 > ~/gitea-restore/ssh.cfg
-tar -C ~/gitea-restore -cf - unpacked | ssh -F ~/gitea-restore/ssh.cfg master-1 \
-  'umask 077; rm -rf ~/gitea-restore/unpacked; mkdir -p ~/gitea-restore && chmod 0700 ~/gitea-restore && tar -C ~/gitea-restore -xpf -'
-ssh -F ~/gitea-restore/ssh.cfg master-1 'test -s ~/gitea-restore/unpacked/gitea/conf/app.ini'
+ssh -F ~/gitea-restore/ssh.cfg master-1 \
+  'umask 077; rm -rf ~/gitea-restore && mkdir ~/gitea-restore && cat > ~/gitea-restore/gitea.tar.gz' < ~/gitea-restore/gitea.tar.gz
+ssh -n -F ~/gitea-restore/ssh.cfg master-1 'set -eu; umask 077; cd ~/gitea-restore; mkdir unpacked
+  tar -xzpf gitea.tar.gz -C unpacked; cd unpacked
+  grep -E "^[0-9a-f]{64}  " gitea-backup-manifest.txt | sha256sum --quiet -c -
+  echo "verified on master-1: $(grep -cE "^[0-9a-f]{64}  " gitea-backup-manifest.txt) files"'
 EOF
 ```
-
-macOS에서 보내면 나오는 `Ignoring unknown extended header keyword` 경고는 무해합니다.
 
 ### 5.2 Gitea 중지 및 PostgreSQL DB 복구
 
@@ -341,7 +346,8 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
      `sudo rm -rf /srv/nfs/k8s/devtools/gitea-shared-storage.before-restore-<UTC>`로 직접 삭제하십시오.
 
 3. **Gitea 재기동·볼륨 마커 증명·무결성 검증 (시험하지 않음):** Helm 시크릿·설정이 어긋났으면 `12-gitea.sh`로 재조정하고,
-   Gitea를 다시 올린 뒤 파드 안에서 `.restore-verify-marker`를 읽어 기동 전 기록한 난수 값과 같은지 확인하고 삭제합니다
+   Gitea를 다시 올린 뒤(Keycloak이 먼저 떠 있어야 합니다. 응답이 없으면 기동이 약 30초 늦고 SSO 로그인은 Gitea를 다시 시작할 때까지
+   등록되지 않습니다) 파드 안에서 `.restore-verify-marker`를 읽어 기동 전 기록한 난수 값과 같은지 확인하고 삭제합니다
    (파드가 오래된 NFS 핸들을 붙잡고 있지 않음을 증명). 검증과 마커 제거가 끝난 뒤에야 `gitea-backup` CronJob을 재개합니다.
 
    ```bash

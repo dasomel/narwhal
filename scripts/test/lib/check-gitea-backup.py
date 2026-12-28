@@ -823,6 +823,32 @@ def check_runbook_restore(root: Path, base: Path, cms: Path, key: Path, cert: Pa
     assert run(f"set -euo pipefail\ncd ~/gitea-restore\n{verify}").returncode != 0, "runbook 5.1 accepts a changed file"
     damaged.write_bytes(good)
 
+    # The transfer block with a node that is only another home directory. An AppleDouble file on the operator's
+    # side must not travel, and an archive that differs from its manifest must not pass on the node.
+    transfer = next(f for f in fences if "ssh.cfg master-1" in f)
+    node = base / "node"
+    node.mkdir()
+    (bin_dir / "vagrant").write_text("#!/bin/sh\necho Host master-1\n", encoding="utf-8")
+    (bin_dir / "ssh").write_text(f'#!/bin/bash\nfor last; do :; done\n[ "$1" = -n ] && exec </dev/null\nHOME="{node}" exec bash -c "$last"\n', encoding="utf-8")
+    for stub in ("vagrant", "ssh"):
+        (bin_dir / stub).chmod(0o755)
+    (work / "unpacked/._git").write_text("AppleDouble", encoding="utf-8")
+    cp = run(transfer)
+    assert cp.returncode == 0 and "verified on master-1" in cp.stdout, f"runbook 5.1 transfer: {cp.stdout}{cp.stderr}"
+    arrived = node / "gitea-restore/unpacked"
+    assert (arrived / "gitea/conf/app.ini").is_file() and not list(arrived.rglob("._*")), "AppleDouble files reached the node"
+    assert stat.S_IMODE((node / "gitea-restore").stat().st_mode) == 0o700
+    (work / "unpacked/._git").unlink()
+    archive = work / "gitea.tar.gz"
+    whole = archive.read_bytes()
+    with tempfile.TemporaryDirectory() as other:
+        shutil.copytree(work / "unpacked", f"{other}/t", symlinks=True)
+        with open(f"{other}/t/jwt/private.pem", "ab") as changed:
+            changed.write(b"x")
+        subprocess.run(["tar", "-czf", str(archive), "-C", f"{other}/t", "."], check=True, capture_output=True)
+    assert run(transfer).returncode != 0, "the node accepts files that differ from the manifest"
+    archive.write_bytes(whole)
+
     real = "/srv/nfs/k8s/devtools/gitea-shared-storage"
     assert real in restore
     cp = run(restore.replace(real, str(target)))
@@ -1327,6 +1353,8 @@ MUTATIONS: list[tuple[str, str, Callable[[str], str], str]] = [
     ("unknown paths: NFS leftovers count as unknown", MANIFEST, rep_once("|repo-archive|indexers|sessions|log|.nfs*)\n                            known=1", "|repo-archive|indexers|sessions|log)\n                            known=1"), "archive"),
     ("runbook 5.1 hash check does not parse", RUNBOOK, rep_once("fsck_failed|not_included)=' |", "fsck_failed|not_included)='' |"), "static"),
     ("runbook 5.1 hash check drops the comparison", RUNBOOK, rep_once("| sha256sum -c -)", "| cat)"), "encrypt"),
+    ("runbook transfer re-packs on the operator's host", RUNBOOK, rep_once("gitea-restore/gitea.tar.gz' < ~/gitea-restore/gitea.tar.gz", "gitea-restore/gitea.tar.gz' < <(tar -czf - -C ~/gitea-restore/unpacked .)"), "encrypt"),
+    ("runbook transfer is not verified on the node", RUNBOOK, rep_once("| sha256sum --quiet -c -", "| cat >/dev/null"), "encrypt"),
     ("runbook 5.3 leaves the marker to root", RUNBOOK, rep_once('   chown "${SUDO_UID}:${SUDO_GID}" "${MARKER_OUT}"', "   : "), "encrypt"),
     ("runbook keeps plaintext", RUNBOOK, rep_once("find ~/gitea-restore -depth -delete", "ls ~/gitea-restore"), "static"),
     ("unknown paths: archive treats empty dir as degraded", MANIFEST, rep_once('[ -n "$(ls -A "$1" 2>/dev/null)" ]', "return 0"), "archive"),

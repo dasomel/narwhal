@@ -405,7 +405,7 @@ Under NFS `root_squash` Velero cannot read owner-only volumes, so five are exclu
 fs-backup and are **not protected by Velero**: OpenBao `data`, CNPG `pgdata`, Gitea `data`, Harbor
 jobservice `job-logs` and SeaweedFS master `data-storage`. PostgreSQL is covered by CNPG barman; Gitea
 persistent paths are covered by the encrypted `devtools/gitea-backup` CronJob
-([runbook](docs/runbooks/gitea-backup.md), paired with CNPG PITR, not yet cluster/restore verified);
+([runbook](docs/runbooks/gitea-backup.md), paired with CNPG PITR, restore not tried yet);
 the OpenBao snapshot backup needs operator setup and has not been restore-drill-verified
 ([runbook](docs/runbooks/openbao-snapshot-backup.md),
 [policy](docs/common/storage-protection-policy.md)); Harbor job-logs and SeaweedFS master data have

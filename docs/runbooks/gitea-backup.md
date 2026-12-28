@@ -50,7 +50,7 @@ Velero `fs-backup`에서 제외됩니다(`12-gitea.sh`의 `backup.velero.io/back
   SeaweedFS는 `DeleteObject`를 `Write` 권한으로 처리하므로, `devtools/gitea-backup-s3-credentials`를 읽거나 파드를
   장악하면 저장된 Gitea 백업을 지우거나 덮어쓸 수 있습니다(`D-gitea-s3`).
 - **클러스터 내부 저장:** SeaweedFS는 이 클러스터 안에 있으므로 클러스터나 스토리지를 잃으면 백업도 함께 사라집니다.
-  재구축 대비가 필요하면 `gitea-<UTC>.tar.gz.cms`를 주기적으로 클러스터 밖으로 복제해 두십시오.
+  [7절](#7-운영자-mac으로-일일-복사)([etcd 백업 런북 6절](etcd-snapshot-backup.md#6-운영자-mac으로-일일-복사-pull-etcd-snapshotpy))의 일일 Mac 복사로 `~/narwhal-backups/gitea`에 사본을 남겨 두면 클러스터 전체를 잃은 뒤에도 복원할 수 있습니다(단, 같은 호스트에서 도는 로컬 Vagrant VM의 호스트 디스크 동시 손실은 제외).
 - **메시·권한 경계:** `gitea-backup`은 `devtools` ambient 메시에 편입되어(`istio-system` `STRICT` mTLS),
   `storage-ingress-policy.yaml`이 `devtools`의 `app.kubernetes.io/name: gitea-backup` -> `seaweedfs-s3` (`8333`, `15008`)만
   허용합니다. 파드 라벨에 `app=gitea`나 `app.kubernetes.io/name: gitea`를 두지 않으므로 Gitea 서비스나 DB/Gitea
@@ -178,6 +178,7 @@ kubectl get cronjob,jobs -n devtools -l app.kubernetes.io/name=gitea-backup
 
 `gitea` S3 키에는 `Read` 권한이 없으므로, `etcd-snapshot-backup.md`와 같이 `seaweedfs-filer`에서 직접 내려받아
 (또는 S3 읽기 권한이 있는 별도 관리 도구로) 작업 디렉터리(`0700`)로 가져온 뒤 기록해 둔 `upload` 로그의 `sha256=`와 대조합니다.
+[7절](#7-운영자-mac으로-일일-복사)의 일일 복사로 이미 `~/narwhal-backups/gitea`에 사고 전 시각의 `gitea-<UTC>.tar.gz.cms`가 있으면 다시 내려받지 않고 `~/gitea-restore`로 복사해 바로 복호화 단계로 갈 수 있습니다.
 
 ```bash
 # SeaweedFS 버킷 목록 확인
@@ -399,3 +400,22 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
 `docker.gitea.com/gitea:28.4.0-rootless`를 사용합니다(`scripts/cluster/12-gitea.sh`, `scripts/airgap/images.txt`).
 Gitea 차트나 이미지 버전을 올릴 때는 `archive` 이미지 태그와 `R521`(`scripts/test/lib/check-gitea-backup.py`) 핀도
 함께 맞추고, Gitea PVC 디렉터리 레이아웃 변경 여부를 확인하십시오.
+
+## 7. 운영자 Mac으로 일일 복사
+
+소유자 결정(2026-12-28, R519)에 따라 `scripts/ops/pull-etcd-snapshot.py`가 매일 `etcd` 스냅샷과 함께 최신
+`gitea-<UTC>.tar.gz.cms`를 하나의 `seaweedfs-filer-0` port-forward로 운영자 Mac의 `~/narwhal-backups/gitea`(`0700`,
+파일 `0600`, 기본 14개 보관, 48시간 초과 시 알림)에 복사합니다. 개인키 없이 암호문만 가져오며, 크기·`ETag`(MD5)·`upload` 로그의
+`backup OK` SHA-256(남아 있을 때)·CMS 프레이밍을 검증합니다.
+
+```bash
+# etcd와 Gitea 백업을 한 번에 복사
+python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal
+# Gitea 백업만 수동 복사 또는 상태 확인
+python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal --only gitea
+python3 scripts/ops/pull-etcd-snapshot.py --status --only gitea
+```
+
+이미 `io.narwhal.etcd-snapshot-pull` 에이전트가 설치된 Mac은 `~/narwhal-backups/bin/pull-etcd-snapshot.py` 파일만
+교체하면 재설치 없이 두 백업을 모두 받습니다. 에이전트 설치, `--dir` 규칙, 버킷·객체가 아직 없는 클러스터 처리, 로컬 네트워크 권한,
+오프라인 키 분리 주의사항은 [etcd 백업 런북 6절](etcd-snapshot-backup.md#6-운영자-mac으로-일일-복사-pull-etcd-snapshotpy)을 따릅니다.

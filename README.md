@@ -420,7 +420,7 @@ by selfHeal, and a local commit alone is invisible to ArgoCD.
 | PostgreSQL | CNPG barman (base backup + WAL archive) | SeaweedFS S3 (`s3://cnpg-backup/narwhal-db`) | Daily 02:00 UTC |
 | PVC | Velero Kopia (five owner-only volumes excluded, see below) | SeaweedFS S3 | Daily 02:00 |
 | OpenBao | Encrypted raft snapshot collected by Velero (`daily-openbao`) | PVC `openbao-snapshots` | Daily 04:30 UTC; recipient fingerprint and backup resources configured in GitOps (#613) |
-| Gitea | Daily copy (`git fsck --full`) + CMS encryption (`gitea-backup`) | SeaweedFS S3 (`s3://gitea-backup`) | Daily 02:40 UTC; shares operator recipient cert (`devtools/openbao-backup-recipient`), 14d/14-run retention (#1207; not cluster-verified) |
+| Gitea | Daily copy (`git fsck --full`) + CMS encryption (`gitea-backup`) | SeaweedFS S3 (`s3://gitea-backup`) | Daily 02:40 UTC; shares operator recipient cert (`devtools/openbao-backup-recipient`), 14d/14-run retention (#1207; runs on the local cluster; restoring Gitea not tried) |
 
 Under NFS `root_squash` Velero cannot read owner-only volumes, so five are excluded from its
 fs-backup and are **not protected by Velero**: OpenBao `data`, CNPG `pgdata`, Gitea `data`, Harbor

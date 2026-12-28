@@ -14,7 +14,7 @@ SeaweedFS 버킷 `etcd-backup`에 `etcd-<UTC>.snap.cms`로 올립니다. 7일 �
 
 - **기본 저장소는 같은 클러스터 안입니다.** SeaweedFS는 이 클러스터에서 돕니다. 클러스터 전체, SeaweedFS 볼륨 노드, master-1(NFS)을
   잃으면 버킷의 snapshot도 함께 잃습니다. 6절의 `scripts/ops/pull-etcd-snapshot.py`(macOS `launchd` 일일 복사)로 최신 `.snap.cms`를
-  운영자 Mac(`~/narwhal-backups/etcd`)에 복사해 두면 클러스터 전체를 잃은 뒤에도 그 사본으로 복원할 수 있습니다. 다만
+  운영자 Mac(`~/narwhal-backups/etcd`, Gitea 백업은 `~/narwhal-backups/gitea`)에 복사해 두면 클러스터 전체를 잃은 뒤에도 그 사본으로 복원할 수 있습니다. 다만
   **운영자 Mac과 클러스터를 함께 잃는 경우**(같은 장비에서 도는 로컬 Vagrant VM의 호스트 디스크 손실이나 같은 장소의 동시 손실)는
   다루지 않습니다.
 - **S3 키를 가진 주체는 snapshot을 지울 수 있습니다.** `etcd` 식별자는 버킷 `etcd-backup`의 `Write`·`List`만 가집니다(읽기
@@ -257,26 +257,41 @@ filer 저장소(master-1 NFS의 PVC)의 **사본**으로 임시 `weed server`를
 
 ## 6. 운영자 Mac으로 일일 복사 (`pull-etcd-snapshot.py`)
 
-클러스터를 잃어도 암호화된 snapshot이 남도록, 최신 `etcd-<UTC>.snap.cms`를 운영자 Mac에 복사합니다(소유자 결정 2026-12-27, R519).
-**개인키를 쓰지 않습니다.** 암호문을 그대로 가져오며, filer에는 `kubectl port-forward`로 읽기만 합니다.
+클러스터를 잃어도 암호화된 백업이 남도록, 같은 `scripts/ops/pull-etcd-snapshot.py`가 한 번의 `kubectl port-forward`로 최신
+`etcd-<UTC>.snap.cms`(`etcd-backup`, 소유자 결정 2026-12-27)와 최신 `gitea-<UTC>.tar.gz.cms`(`gitea-backup`, 소유자 결정
+2026-12-28; [Gitea 백업 런북 7절](gitea-backup.md#7-운영자-mac으로-일일-복사))를 모두 운영자 Mac에 복사합니다(R519).
+**개인키를 쓰지 않습니다.** 암호문만 가져오며, filer에는 읽기만 합니다. 파일 이름과 `launchd` 레이블(`io.narwhal.etcd-snapshot-pull`)은
+그대로이므로, 이미 에이전트가 설치된 Mac은 `~/narwhal-backups/bin/pull-etcd-snapshot.py` 파일만 교체하면 재설치 없이 두 백업을
+모두 받습니다.
 
 ```bash
-# context는 복사와 설치에 반드시 지정한다 (kubectl config get-contexts)
+# context는 복사와 설치에 반드시 지정한다 (kubectl config get-contexts); 기본은 etcd·gitea 둘 다 복사
 python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal
-# 최신 정상 사본의 나이 (클러스터 없이 동작, 기본 한도 48시간)
+# 수동으로 한 종류만 복사하려면 --only etcd 또는 --only gitea를 준다
+python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal --only gitea
+# 최신 정상 사본의 나이 (클러스터 없이 동작, 기본은 둘 다 표시, 한도 48시간)
 python3 scripts/ops/pull-etcd-snapshot.py --status
 # 하루 한 번(12:30)과 로드 시 실행하는 launchd 에이전트 설치, 해제
 python3 scripts/ops/pull-etcd-snapshot.py --context vagrant-narwhal --install-agent
 python3 scripts/ops/pull-etcd-snapshot.py --uninstall-agent
 ```
 
-- **저장:** `~/narwhal-backups/etcd`(`--dir`, 디렉터리 `0700`, 파일 `0600`). 크기, filer `ETag`(MD5), 남아 있으면 Job의
-  `snapshot OK` 로그의 SHA-256, CMS 프레이밍을 확인한 뒤에만 이름을 바꿉니다. 새 파일을 저장한 뒤에만 최신 14개(`--keep`)를
-  남기며, 이름 형식이 다른 파일은 건드리지 않습니다. 다른 클러스터는 `--dir`를 따로 지정하십시오. **오래 둘 사본(직접 받은 것, 중요한
-  변경 전의 것)과, 클러스터를 다시 만들기 전의 모든 사본은 다른 디렉터리로 옮기십시오.** 그대로 두면 새 사본 14개에 밀려 지워집니다.
-- **종료 코드:** `0` 정상, `1` 실패 또는 `STALE`(복사는 됐지만 클러스터의 최신 snapshot이 오래된 경우 포함: CronJob 확인), `2` 잘못된 옵션·context, `3` 클러스터 미접속(VM이 꺼져 있으면 정상).
-  사본이 `--max-age-hours`보다 오래되면 macOS 알림을 띄웁니다. 에이전트 로그는
-  `~/Library/Logs/io.narwhal.etcd-snapshot-pull.log`입니다.
+- **저장:** 기본 디렉터리는 `etcd`가 `~/narwhal-backups/etcd`, `gitea`가 `~/narwhal-backups/gitea`입니다(둘 다 디렉터리 `0700`,
+  파일 `0600`). 크기, filer `ETag`(MD5), 남아 있으면 upload 로그(`snapshot OK` / `backup OK`)의 SHA-256, CMS 프레이밍을 확인한
+  뒤에만 이름을 바꿉니다. 종류별로 새 파일을 저장한 뒤에만 최신 14개(`--keep`)를 남기며, 이름 형식이 다른 파일은 건드리지 않습니다.
+  **오래 둘 사본(직접 받은 것, 중요한 변경 전의 것)과, 클러스터를 다시 만들기 전의 모든 사본은 다른 디렉터리로 옮기십시오.**
+  그대로 두면 새 사본 14개에 밀려 지워집니다.
+- **`--dir`과 `--only`:** `--dir`은 `etcd` 디렉터리를 지정합니다(기본 `~/narwhal-backups/etcd`). 다른 클러스터용으로 기본값이 아닌
+  `--dir`을 주면 `etcd`만 복사·점검하며(기본 `~/narwhal-backups/gitea`를 덮어쓰지 않기 위함), `--only gitea`와는 함께 쓸 수 없습니다.
+  `--dir`을 생략하거나 기본값 `~/narwhal-backups/etcd`를 주면(기존 에이전트 plist 포함) `etcd`와 `gitea`를 모두 처리합니다.
+- **한쪽 실패·Gitea 미활성 클러스터·종료 코드:** 한 종류가 실패하거나 오래되어도 다른 종류의 복사는 계속 실행합니다.
+  종료 코드는 처리한 종류 중 가장 나쁜 값입니다(`0` 정상, `1` 실패 또는 `STALE`—복사는 됐지만 클러스터의 최신 백업이 오래된 경우 포함,
+  `2` 잘못된 옵션·context, `3` 클러스터 미접속—VM이 꺼져 있으면 정상). 클러스터에 `gitea-backup` 버킷이 없거나(HTTP 404) 아직
+  `gitea-<UTC>.tar.gz.cms` 객체가 없을 때는 그 사실을 출력하고, 로컬 Gitea 사본이 이미 있거나 `CronJob devtools/gitea-backup`이
+  존재할 때만 실패로 셉니다(아직 `gitea-backup`을 쓰지 않는 클러스터는 건너뛰며, 반대로 CronJob을 막 배포하고 첫 `02:40 UTC` 실행 전이라면
+  첫 백업이 끝날 때까지 실패합니다).
+- **알림과 로그:** 사본이 `--max-age-hours`(48시간)보다 오래되거나 없으면 종류별로 macOS 알림을 띄우며 제목과 본문에 종류(`etcd` /
+  `Gitea`)를 적습니다. 에이전트 로그는 `~/Library/Logs/io.narwhal.etcd-snapshot-pull.log`입니다.
 - **에이전트:** 설치할 때의 스크립트 경로, kubeconfig, context를 plist에 고정합니다. 스크립트를 옮기면 새 경로에서 `--install-agent`를
   다시 실행하십시오. 옮긴 뒤 다시 설치하지 않으면 복사도 알림도 **아무 말 없이** 멈춥니다. 설치 뒤와 가끔 `launchctl print
   gui/$(id -u)/io.narwhal.etcd-snapshot-pull`(`last exit code`), 로그, `--status`를 확인하십시오. 재설치가 실패하면 한 번 더 실행하십시오.
@@ -285,10 +300,10 @@ python3 scripts/ops/pull-etcd-snapshot.py --uninstall-agent
   스크립트가 약 1분간 다시 시도합니다. 창이 뜨면 허용하고, 없으면 **시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크**에서 Python을
   켜십시오(macOS 27.2부터 추가 버튼이 있음). 그 뒤 `launchctl kickstart -k gui/$(id -u)/io.narwhal.etcd-snapshot-pull`을 실행하고
   `last exit code = 0`을 확인하십시오. 권한은 설치된 Python의 경로로 등록되므로, Homebrew Python을 올린 뒤에도 같은 확인을 하십시오.
-- **복원:** 5.1절 기준으로 사고 **전** 시각의 파일을 골라 5.4절로 갑니다.
+- **복원:** etcd는 5.1절 기준으로 사고 **전** 시각의 파일을 골라 5.4절로 가고, Gitea는 [Gitea 백업 런북 5.1절](gitea-backup.md#51-백업-파일-내려받기-및-복호화-클러스터-밖)로 갑니다.
 - **Mac 자체가 보호 대상이 됩니다.** FileVault, 화면 잠금, 백업 접근 통제를 유지하십시오.
   `/etc/kubernetes/enc`, `/etc/kubernetes/pki`, 수신자 개인키는 3절대로 따로 보관하고 **snapshot 옆에 두지 마십시오.**
 - **다루지 않는 것:** Mac과 클러스터를 동시에 잃는 사고(같은 Mac의 Vagrant VM은 디스크를 잃으면 사본도 함께 잃습니다).
-- **확인한 범위(2026-12-27, `vagrant-narwhal`):** 수동 복사와 재실행. 실제 macOS `launchd` 에이전트는 처음에 접속을 거부당했고, 로컬 네트워크
-  목록에 Python 항목이 생긴 뒤 새 snapshot을 스스로 내려받았습니다(250113039바이트, 3초, 종료 코드 `0`, 수동 사본과 동일). 허용 창이
-  실제로 뜨는 것과 12:30 예약 실행은 확인하지 못했습니다.
+- **확인한 범위:** etcd 수동 복사와 `launchd` 에이전트 동작은 2026-12-27 `vagrant-narwhal`에서 확인했습니다(250113039바이트, 3초, 종료 코드 `0`;
+  허용 창이 실제로 뜨는 것과 12:30 예약 실행은 미확인). 2026-12-28에 추가한 Gitea 동시 복사·부분 실패·버킷 부재 분기는 스텁 기반
+  `R519`로만 확인했고 실클러스터에서는 아직 실행하지 않았습니다.

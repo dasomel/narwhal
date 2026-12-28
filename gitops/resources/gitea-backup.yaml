@@ -1,8 +1,17 @@
 # Daily encrypted backup of Gitea persistent storage (devtools/gitea-shared-storage, #1207).
 # Runs at 02:40 UTC after CNPG base backup (02:00 UTC), copies persistent Gitea state into a
-# bounded memory emptyDir, runs `git fsck --full` on every repository (up to 3 attempts), archives
-# with an internal SHA-256 manifest, encrypts with CMS (RSA-OAEP + AES-256-CBC) using the shared
-# OpenBao recipient certificate, and uploads to SeaweedFS bucket `gitea-backup` keeping >=14 days/runs.
+# bounded memory emptyDir, verifies per-repo `git for-each-ref` stability (pre-copy, post-copy,
+# and copy) plus `git fsck --full` across all repositories (up to 3 attempts), checks top-level
+# $SRC and $SRC/gitea for unknown non-empty persistent paths, archives with an internal SHA-256
+# manifest, encrypts with CMS (RSA-OAEP + AES-256-CBC) using the shared OpenBao recipient
+# certificate, and uploads to SeaweedFS bucket `gitea-backup` keeping >=14 days/runs. If after the
+# last attempt only repo fsck/ref checks or unknown paths fail, the rest of the volume is still
+# archived, encrypted, and uploaded with `work/degraded` -> `out/degraded`, then `upload` prints
+# `backup DEGRADED: ...` and exits 1 so `GiteaBackupJobFailed` fires.
+#
+# D-gitea-degraded: `backoffLimit: 1` is intentionally kept even when `upload` exits 1 on a degraded
+#   backup: Kubernetes retries once and performs a second upload on the same day before failing the
+#   Job; this duplicate same-day upload on degraded runs is accepted.
 #
 # D-gitea-mesh: gitea-backup JOINS the Istio Ambient mesh in devtools (no `istio.io/dataplane-mode: none`),
 #   matching storage/etcd-snapshot. `storage` is ambient-enrolled (`09-istio-ambient.sh`),
@@ -45,6 +54,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      # D-gitea-degraded: on `backup DEGRADED:` (exit 1), retry creates a second upload the same day; accepted.
       backoffLimit: 1
       activeDeadlineSeconds: 1200
       ttlSecondsAfterFinished: 86400
@@ -97,9 +107,21 @@ spec:
                   STAGE="${WORK}/stage"
                   OUT_TAR="${WORK}/gitea.tar.gz"
                   OUT_SUM="${WORK}/gitea.tar.gz.sha256"
-                  REPOS_LIST="/tmp/gitea-repos.$$"
+                  OUT_DEGRADED="${WORK}/degraded"
+                  REPOS_BEFORE="/tmp/gitea-repos-before.$$"
+                  REPOS_AFTER="/tmp/gitea-repos-after.$$"
+                  REPOS_STAGE="/tmp/gitea-repos-stage.$$"
+                  REPOS_ALL="/tmp/gitea-repos-all.$$"
+                  REFS_BEFORE="/tmp/gitea-refs-before.$$"
+                  BAD_REPOS="/tmp/gitea-bad-repos.$$"
+                  DEGRADED_LIST="/tmp/gitea-degraded.$$"
                   FILES_LIST="/tmp/gitea-files.$$"
+                  TMP_REF="/tmp/gitea-ref.$$"
                   TMP_TAR=""
+                  INCLUDE_PATHS="git gitea/conf jwt ssh packages attachments avatars repo-avatars \
+                    actions_artifacts actions_log lfs custom gitea/jwt gitea/packages gitea/attachments \
+                    gitea/avatars gitea/repo-avatars gitea/actions_artifacts gitea/actions_log \
+                    gitea/lfs gitea/public gitea/templates"
                   fail() { echo "ERROR: $*" >&2; exit 1; }
                   cleanup_stage() {
                     if [ -d "${STAGE}" ]; then
@@ -107,22 +129,25 @@ spec:
                       rm -rf "${STAGE}"
                     fi
                   }
-                  trap 'cleanup_stage; rm -f "${TMP_TAR}" "${REPOS_LIST}" "${FILES_LIST}"' EXIT
+                  cleanup_exit() {
+                    cleanup_stage
+                    rm -f "${TMP_TAR}" "${REPOS_BEFORE}" "${REPOS_AFTER}" "${REPOS_STAGE}" "${REPOS_ALL}"
+                    rm -f "${REFS_BEFORE}" "${BAD_REPOS}" "${DEGRADED_LIST}" "${FILES_LIST}" "${TMP_REF}"
+                  }
+                  trap cleanup_exit EXIT
 
                   mkdir -p "${HOME}"
                   git config --global --replace-all safe.directory '*'
+                  rm -f "${OUT_TAR}" "${OUT_SUM}" "${OUT_DEGRADED}"
 
                   [ -d "${SRC}" ] || fail "source volume missing: ${SRC}"
                   [ -f "${SRC}/gitea/conf/app.ini" ] || fail "missing gitea/conf/app.ini (incomplete Gitea volume)"
 
                   # Copy persistent subtrees; support both /data/<subpath> and /data/gitea/<subpath>
-                  # depending on Gitea APP_DATA_PATH while never copying queues, tmp, home,
-                  # repo-archive, indexers, or sessions.
+                  # depending on Gitea APP_DATA_PATH/GITEA_CUSTOM while never copying queues, tmp, home,
+                  # repo-archive, indexers, sessions, log, or chart HOME=/data/gitea/git (12-gitea.sh).
                   copy_allowed() {
-                    for rel in \
-                      git gitea/conf jwt ssh packages attachments avatars repo-avatars actions_artifacts actions_log \
-                      gitea/jwt gitea/packages gitea/attachments gitea/avatars gitea/repo-avatars gitea/actions_artifacts gitea/actions_log
-                    do
+                    for rel in ${INCLUDE_PATHS}; do
                       if [ -e "${SRC}/${rel}" ] && [ ! -e "${STAGE}/${rel}" ]; then
                         mkdir -p "${STAGE}/$(dirname "${rel}")"
                         cp -a "${SRC}/${rel}" "${STAGE}/${rel}" || return 1
@@ -131,37 +156,144 @@ spec:
                     return 0
                   }
 
-                  verified=0
+                  find_repos() {
+                    fbase="$1"
+                    fout="$2"
+                    : > "${fout}"
+                    for rel in ${INCLUDE_PATHS}; do
+                      if [ -d "${fbase}/${rel}" ]; then
+                        find "${fbase}/${rel}" -type d -name '*.git' -prune
+                      fi
+                    done | sed "s|^${fbase}/||" | LC_ALL=C sort -u > "${fout}"
+                  }
+
+                  repo_refs_digest() {
+                    rpath="$1/$2"
+                    [ -d "${rpath}" ] || { printf 'MISSING'; return 1; }
+                    if git -c safe.directory='*' -C "${rpath}" for-each-ref > "${TMP_REF}" 2>/dev/null; then
+                      LC_ALL=C sort "${TMP_REF}" | sha256sum | awk '{print $1}'
+                    else
+                      printf 'ERR'
+                      return 1
+                    fi
+                  }
+
+                  is_nonempty_entry() {
+                    if [ -d "$1" ]; then
+                      [ -n "$(ls -A "$1" 2>/dev/null)" ]
+                    elif [ -L "$1" ] || [ -s "$1" ]; then
+                      return 0
+                    else
+                      return 1
+                    fi
+                  }
+
+                  check_unknown_in_dir() {
+                    base_dir="$1"
+                    prefix="$2"
+                    mode="$3"
+                    [ -d "${base_dir}" ] || return 0
+                    for entry in "${base_dir}"/* "${base_dir}"/.[!.]* "${base_dir}"/..?*; do
+                      [ -e "${entry}" ] || [ -L "${entry}" ] || continue
+                      name="${entry##*/}"
+                      known=0
+                      if [ "${mode}" = "root" ]; then
+                        case "${name}" in
+                          gitea|git|jwt|ssh|packages|attachments|avatars|repo-avatars|actions_artifacts|actions_log|lfs|custom|queues|tmp|home|repo-archive|indexers|sessions|log)
+                            known=1
+                            ;;
+                        esac
+                      else
+                        case "${name}" in
+                          conf|jwt|packages|attachments|avatars|repo-avatars|actions_artifacts|actions_log|lfs|public|templates|queues|tmp|home|repo-archive|indexers|sessions|log|git)
+                            known=1
+                            ;;
+                        esac
+                      fi
+                      if [ "${known}" -eq 0 ] && is_nonempty_entry "${entry}"; then
+                        echo "WARN: unknown persistent path not included in backup: ${prefix}${name}" >&2
+                        printf 'not_included=%s\n' "${prefix}${name}" >> "${DEGRADED_LIST}"
+                      fi
+                    done
+                  }
+
+                  copy_ok=0
+                  fsck_ok=0
                   attempt=1
                   REPO_COUNT=0
                   while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
                     cleanup_stage
                     mkdir -p "${STAGE}"
+                    : > "${BAD_REPOS}"
+
+                    find_repos "${SRC}" "${REPOS_BEFORE}"
+                    : > "${REFS_BEFORE}"
+                    while IFS= read -r rel; do
+                      [ -n "${rel}" ] || continue
+                      d_pre=$(repo_refs_digest "${SRC}" "${rel}") || true
+                      printf '%s\t%s\n' "${d_pre}" "${rel}" >> "${REFS_BEFORE}"
+                    done < "${REPOS_BEFORE}"
+
                     if copy_allowed; then
+                      copy_ok=1
                       [ -f "${STAGE}/gitea/conf/app.ini" ] || fail "copied tree missing gitea/conf/app.ini"
-                      find "${STAGE}" -type d -name '*.git' -prune | LC_ALL=C sort > "${REPOS_LIST}"
-                      REPO_COUNT=$(wc -l < "${REPOS_LIST}" | tr -d ' ')
+                      find_repos "${SRC}" "${REPOS_AFTER}"
+                      find_repos "${STAGE}" "${REPOS_STAGE}"
+                      REPO_COUNT=$(wc -l < "${REPOS_STAGE}" | tr -d ' ')
                       [ "${REPO_COUNT}" -gt 0 ] || fail "no *.git repositories found in Gitea volume copy"
-                      fsck_ok=1
-                      while IFS= read -r repo; do
-                        [ -n "${repo}" ] || continue
-                        if ! git -c safe.directory='*' -C "${repo}" fsck --full >/dev/null; then
-                          fsck_ok=0
-                          echo "WARN: git fsck --full failed for ${repo} (attempt ${attempt}/${MAX_ATTEMPTS})" >&2
-                          break
+                      LC_ALL=C sort -u "${REPOS_BEFORE}" "${REPOS_AFTER}" "${REPOS_STAGE}" > "${REPOS_ALL}"
+
+                      repos_ok=1
+                      while IFS= read -r rel; do
+                        [ -n "${rel}" ] || continue
+                        d_pre=$(awk -F '\t' -v r="${rel}" '$2 == r { print $1; exit }' "${REFS_BEFORE}")
+                        d_post=$(repo_refs_digest "${SRC}" "${rel}") || true
+                        d_copy=$(repo_refs_digest "${STAGE}" "${rel}") || true
+                        repo_bad=0
+                        if [ -z "${d_pre}" ] || [ "${d_pre}" = "ERR" ] || [ "${d_pre}" = "MISSING" ] \
+                          || [ "${d_post}" = "ERR" ] || [ "${d_post}" = "MISSING" ] \
+                          || [ "${d_copy}" = "ERR" ] || [ "${d_copy}" = "MISSING" ] \
+                          || [ "${d_pre}" != "${d_post}" ] || [ "${d_post}" != "${d_copy}" ]; then
+                          repo_bad=1
+                          echo "WARN: git for-each-ref mismatch for ${rel} (attempt ${attempt}/${MAX_ATTEMPTS})" >&2
                         fi
-                      done < "${REPOS_LIST}"
-                      if [ "${fsck_ok}" -eq 1 ]; then
-                        verified=1
+                        if [ -d "${STAGE}/${rel}" ]; then
+                          if ! git -c safe.directory='*' -C "${STAGE}/${rel}" fsck --full >/dev/null; then
+                            repo_bad=1
+                            echo "WARN: git fsck --full failed for ${rel} (attempt ${attempt}/${MAX_ATTEMPTS})" >&2
+                          fi
+                        fi
+                        if [ "${repo_bad}" -eq 1 ]; then
+                          repos_ok=0
+                          printf '%s\n' "${rel}" >> "${BAD_REPOS}"
+                          if [ "${attempt}" -lt "${MAX_ATTEMPTS}" ]; then
+                            break
+                          fi
+                        fi
+                      done < "${REPOS_ALL}"
+
+                      if [ "${repos_ok}" -eq 1 ]; then
+                        fsck_ok=1
                         break
                       fi
                     else
+                      copy_ok=0
                       echo "WARN: copy failed during attempt ${attempt}/${MAX_ATTEMPTS}" >&2
                     fi
                     attempt=$((attempt + 1))
                   done
 
-                  [ "${verified}" -eq 1 ] || fail "Gitea volume copy failed git fsck --full after ${MAX_ATTEMPTS} attempts"
+                  [ "${copy_ok}" -eq 1 ] || fail "Gitea volume copy failed after ${MAX_ATTEMPTS} attempts"
+
+                  : > "${DEGRADED_LIST}"
+                  if [ "${fsck_ok}" -eq 0 ] && [ -s "${BAD_REPOS}" ]; then
+                    LC_ALL=C sort -u "${BAD_REPOS}" | while IFS= read -r bad; do
+                      [ -n "${bad}" ] || continue
+                      printf 'fsck_failed=%s\n' "${bad}" >> "${DEGRADED_LIST}"
+                    done
+                  fi
+                  check_unknown_in_dir "${SRC}" "" "root"
+                  check_unknown_in_dir "${SRC}/gitea" "gitea/" "gitea"
 
                   CREATED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                   (
@@ -180,6 +312,9 @@ spec:
                     printf 'repo_count=%s\n' "${REPO_COUNT}"
                     printf 'file_count=%s\n' "${FILE_COUNT}"
                     printf 'gitea_image=%s\n' 'docker.gitea.com/gitea:28.4.0-rootless'
+                    if [ -s "${DEGRADED_LIST}" ]; then
+                      cat "${DEGRADED_LIST}"
+                    fi
                     printf '# sha256  path\n'
                     cat "${FILES_LIST}"
                   } > "${MANIFEST}"
@@ -189,8 +324,13 @@ spec:
                   mv "${TMP_TAR}" "${OUT_TAR}"
                   TMP_TAR=""
                   sha256sum "${OUT_TAR}" > "${OUT_SUM}"
+                  if [ -s "${DEGRADED_LIST}" ]; then
+                    cp "${DEGRADED_LIST}" "${OUT_DEGRADED}"
+                    echo "archived (DEGRADED): ${OUT_TAR} (repos=${REPO_COUNT}, files=${FILE_COUNT})"
+                  else
+                    echo "archived: ${OUT_TAR} (repos=${REPO_COUNT}, files=${FILE_COUNT})"
+                  fi
                   cleanup_stage
-                  echo "archived: ${OUT_TAR} (repos=${REPO_COUNT}, files=${FILE_COUNT})"
               resources:
                 requests:
                   cpu: 50m
@@ -234,10 +374,12 @@ spec:
                   WORK="${WORK_DIR:-/work}"
                   PLAIN="${WORK}/gitea.tar.gz"
                   PLAIN_SUM="${WORK}/gitea.tar.gz.sha256"
+                  DEGRADED_IN="${WORK}/degraded"
                   OUT="${OUT_DIR:-/out}"
                   TMP=""
+                  TMP_DEG=""
                   fail() { echo "ERROR: $*" >&2; exit 1; }
-                  trap 'rm -f "${PLAIN}" "${PLAIN_SUM}" "${TMP}"' EXIT
+                  trap 'rm -f "${PLAIN}" "${PLAIN_SUM}" "${DEGRADED_IN}" "${TMP}" "${TMP_DEG}"' EXIT
 
                   command -v openssl >/dev/null 2>&1 || fail "openssl not found in image"
                   openssl cms -help >/dev/null 2>&1 \
@@ -285,6 +427,13 @@ spec:
                   chmod 0644 "${TMP}"
                   mv "${TMP}" "${OUT}/gitea-${STAMP}.tar.gz.cms"
                   TMP=""
+                  if [ -s "${DEGRADED_IN}" ]; then
+                    TMP_DEG="${OUT}/.degraded.tmp.$$"
+                    cp "${DEGRADED_IN}" "${TMP_DEG}"
+                    chmod 0644 "${TMP_DEG}"
+                    mv "${TMP_DEG}" "${OUT}/degraded"
+                    TMP_DEG=""
+                  fi
                   echo "encrypted: gitea-${STAMP}.tar.gz.cms (plaintext ${SIZE} bytes)"
               resources:
                 requests:
@@ -355,7 +504,10 @@ spec:
                     | awk -v k="${NAME}" -v s="${SIZE}" -v e="\"${MD5}\"" '$1 == k && $2 == s && $3 == e { f = 1 } END { exit !f }' \
                     || fail "${NAME} is not in the listing with ${SIZE} bytes"
                   SHA=$(sha256sum < "$1" | cut -d' ' -f1)
-                  echo "backup OK: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA})"
+                  DEGRADED="${OUT}/degraded"
+                  if [ ! -f "${DEGRADED}" ]; then
+                    echo "backup OK: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA})"
+                  fi
 
                   # Retention runs only after confirmed upload; keep newest KEEP_MIN even if clock is skewed.
                   CUTOFF=$(jq -rn --argjson d "${KEEP_DAYS}" 'now - $d * 86400 | strftime("%Y%m%dT%H%M%SZ")')
@@ -367,6 +519,12 @@ spec:
                     s3 delete-object --bucket "${BUCKET}" --key "${old}" >/dev/null
                     echo "expired: ${old}"
                   done
+
+                  if [ -f "${DEGRADED}" ]; then
+                    REASONS=$(grep -E '^(fsck_failed|not_included)=' "${DEGRADED}" | awk '{printf "%s%s", (NR>1?", ":""), $0}' || true)
+                    echo "backup DEGRADED: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA}; ${REASONS:-degraded})"
+                    exit 1
+                  fi
               resources:
                 requests:
                   cpu: 50m

@@ -1627,6 +1627,11 @@ kubectl wait --for=jsonpath='{.status.phase}'=completed "backups.postgresql.cnpg
 
 #### Step 10: 앱 시작과 뒷정리
 
+> **Gitea 볼륨도 함께 복원하는 경우([Gitea 백업 복원 5.3절](../runbooks/gitea-backup.md#53-pvc-파일-복원-및-확인)):**
+> 아래 명령에서 `gitea`는 `--replicas=1`로 올리지 말고(`harbor-core harbor-jobservice`만 1로 복구하고
+> `kubectl rollout status deployment/gitea`는 건너뜀) 나머지 뒷정리만 마친 뒤 5.3절로 이동하십시오. Gitea 파드가
+> 떠 있는 상태에서 NFS 디렉터리를 옮기면 파드가 기존 NFS 핸들을 계속 붙잡아 복원된 파일이 반영되지 않습니다.
+
 ```bash
 APPS_OK=no WAL_OK=no RESTORE_OK=no COPY_OK=no   # 앱이 다시 쓰므로 이전 확인은 무효입니다
 kubectl patch scheduledbackups.postgresql.cnpg.io/narwhal-db-backup -n database --type merge -p '{"spec":{"suspend":false}}'
@@ -1677,7 +1682,8 @@ kubectl get backups.postgresql.cnpg.io -n database --sort-by=.status.stoppedAt \
 - **DB만 과거로 돌아갑니다.** Gitea 저장소(`devtools`의 PVC)와 Harbor blob은 현재 상태 그대로라 DB보다
   새롭습니다. 목표 시각 뒤에 만든 저장소와 이미지는 파일만 있고 DB 기록이 없으며, 그 뒤에 지운 것은 DB
   기록만 있을 수 있습니다. 필요하면 Gitea는 [Gitea 백업 복원](../runbooks/gitea-backup.md#5-복원)(`created_utc` 근접 시점)으로
-  볼륨을 맞추거나 다시 push하고, 정합성을 확인하기 전에는 Harbor GC를 실행하지 마세요.
+  볼륨을 맞추거나 다시 push하고(볼륨까지 복원할 때는 **Step 10에서 `gitea`를 `--replicas=1`로 올리지 말고**
+  [5.3절](../runbooks/gitea-backup.md#53-pvc-파일-복원-및-확인)에서 볼륨 복원 후 기동), 정합성을 확인하기 전에는 Harbor GC를 실행하지 마세요.
 
 ### 이전 아카이브 정리 (#1130)
 

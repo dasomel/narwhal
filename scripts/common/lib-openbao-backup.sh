@@ -368,6 +368,11 @@ sys.stdout.write(hashlib.sha256(data["recipient.pem"].encode("utf-8")).hexdigest
     fi
   fi
 
+  local apply_cmd="apply"
+  if [ -n "${dst_json}" ]; then
+    # Use replace when the ConfigMap already exists so extra keys/binaryData are removed.
+    apply_cmd="replace"
+  fi
   if ! printf '%s' "${src_json}" | python3 -c '
 import json, sys
 cm = json.load(sys.stdin)
@@ -385,7 +390,7 @@ out = {
     "data": {"recipient.pem": cm["data"]["recipient.pem"]},
 }
 json.dump(out, sys.stdout)
-' "${dest_ns}" | kubectl apply -f - >/dev/null; then
+' "${dest_ns}" | kubectl "${apply_cmd}" -f - >/dev/null; then
     OPENBAO_RECIPIENT_SYNC_STATE="error"
     OPENBAO_RECIPIENT_SYNC_MSG="failed to sync ConfigMap ${dest_ns}/openbao-backup-recipient"
     return 2

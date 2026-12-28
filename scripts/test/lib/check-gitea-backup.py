@@ -63,6 +63,7 @@ VERIFY_BACKUP = "scripts/test/verify-backup.sh"
 VERIFY_CLUSTER = "scripts/test/verify-cluster.sh"
 IMAGES = "scripts/airgap/images.txt"
 RUNBOOK = "docs/runbooks/gitea-backup.md"
+DR_DOC = "docs/vagrant/disaster-recovery.md"
 POLICY = "docs/common/storage-protection-policy.md"
 README = "README.md"
 README_KO = "README-ko.md"
@@ -70,7 +71,7 @@ README_KO = "README-ko.md"
 CHECK_FILES = (
     MANIFEST, APP, OPENBAO, ETCD_BK, ALERTS, NETPOL, DEVTOOLS_NP, QUOTAS,
     WAVES, LIB, LIB_ACT, STORAGE, PHASE2, GITEA_SH, VERIFY_BACKUP,
-    VERIFY_CLUSTER, IMAGES, RUNBOOK, POLICY, README, README_KO,
+    VERIFY_CLUSTER, IMAGES, RUNBOOK, DR_DOC, POLICY, README, README_KO,
 )
 
 JOB_SEL = '{namespace="devtools",cronjob="gitea-backup"}'
@@ -140,6 +141,17 @@ def check_static(root: Path) -> None:
     assert job_spec["backoffLimit"] == 1
     assert job_spec["activeDeadlineSeconds"] == 1200
     assert job_spec["ttlSecondsAfterFinished"] == 86400
+    manifest_txt = (root / MANIFEST).read_text(encoding="utf-8")
+    assert "backoffLimit" in manifest_txt and "second upload" in manifest_txt.lower() and "accepted" in manifest_txt.lower(), \
+        "manifest must document in a comment that backoffLimit: 1 causing a second upload on degraded same-day run is accepted"
+
+    arch_sc = container_script(cj, "archive")
+    for inc in ("lfs", "custom", "gitea/lfs", "gitea/public", "gitea/templates"):
+        assert re.search(rf"(?:^|[\s\"']){re.escape(inc)}(?:[\s\"']|$)", arch_sc), f"archive missing include {inc!r}"
+    for exc in ("queues", "tmp", "home", "repo-archive", "indexers", "sessions", "log"):
+        assert re.search(rf"(?:^|[\s\"'|]){re.escape(exc)}(?:[\s\"'|)]|$)", arch_sc), f"archive missing exclude {exc!r}"
+    assert "for-each-ref" in arch_sc, "archive must check git for-each-ref before/after/copy"
+    assert "not_included=" in arch_sc and "fsck_failed=" in arch_sc, "archive must emit not_included= and fsck_failed="
 
     tpl_meta = job_spec["template"]["metadata"]
     tpl_labels = tpl_meta.get("labels", {})
@@ -263,8 +275,75 @@ def check_static(root: Path) -> None:
     # Docs & runbook contract
     rb = (root / RUNBOOK).read_text(encoding="utf-8")
     for tok in ("## 4. 정기 점검", "## 5. 복원", "시험하지 않음", "gitea-backup-manifest.txt",
-                "app.ini", "openbao_backup_sync_recipient", "1000:1000", "packages"):
+                "app.ini", "openbao_backup_sync_recipient", "1000:1000", "packages",
+                "backup DEGRADED"):
         assert tok in rb, f"{RUNBOOK} missing {tok!r}"
+
+    # Section 2: sync scripts/ and gitops/ to master-1 BEFORE ensure_s3_identities
+    sec2 = rb[rb.index("## 2. 기존 클러스터 활성화 절차"):rb.index("## 3. 수동 실행과 확인")]
+    assert "scripts/" in sec2 and "gitops/" in sec2 and "master-1" in sec2, "runbook section 2 must sync scripts/ and gitops/ to master-1"
+    assert sec2.index("master-1") < sec2.index("ensure_s3_identities"), "runbook section 2 must sync scripts/ and gitops/ before lib.sh ensure_s3_identities"
+
+    # Section 3: named job, wait for complete OR failed, no || true
+    sec3 = rb[rb.index("## 3. 수동 실행과 확인"):rb.index("## 4. 정기 점검")]
+    assert "-l job-name" not in sec3, "runbook section 3 must wait on the named job, not -l job-name"
+    assert "|| true" not in sec3, "runbook section 3 must not swallow failures with || true"
+    assert "condition=complete" in sec3 and "condition=failed" in sec3 and 'job/${JOB}' in sec3, \
+        "runbook section 3 must wait on named job/${JOB} for condition=complete or condition=failed"
+
+    # Section 5.1: sha256sum -c ignores fsck_failed= and not_included= too
+    sec51 = rb[rb.index("### 5.1 "):rb.index("### 5.2 ")]
+    assert "fsck_failed" in sec51 and "not_included" in sec51, "runbook 5.1 manifest check must filter fsck_failed and not_included"
+
+    # Section 5.2 & 5.3 & DR scenario 3 step 10 / scenario 4 restore ordering (R521 blocking gate)
+    sec52 = rb[rb.index("### 5.2 "):rb.index("### 5.3 ")]
+    assert "rollout status" not in sec52, "runbook 5.2 must use pod delete wait gate instead of rollout status"
+    assert "scale deployment gitea --replicas=0" in sec52
+    assert "wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s" in sec52
+    assert "no matching resources" in sec52
+    assert "get pod -l app.kubernetes.io/name=gitea" in sec52 and "exit 1" in sec52
+    assert "bash -c" in sec52 and "set -euo pipefail" in sec52
+    assert "시나리오 4" in sec52 and "올리지" in sec52 and "gitea" in sec52, "runbook 5.2 must state not to scale gitea up during scenario 4"
+
+    sec53 = rb[rb.index("### 5.3 "):rb.index("## 6. 업그레이드 참고")]
+    for tok in (
+        "scale deployment gitea --replicas=0",
+        "wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s",
+        "no matching resources",
+        "get pod -l app.kubernetes.io/name=gitea",
+        "exit 1",
+        "bash -c",
+        "set -euo pipefail",
+        ".before-restore-",
+        ".restore-verify-marker",
+        "scale deployment gitea --replicas=1",
+        "rollout status deployment/gitea",
+    ):
+        assert tok in sec53, f"runbook 5.3 missing {tok!r}"
+    # Exact order in 5.3: gate (scale 0 + wait delete + get pod stop) < mv TARGET < marker write < scale 1 < pod marker read < marker remove < unsuspend
+    idx_gate_scale0 = sec53.index("scale deployment gitea --replicas=0")
+    idx_gate_wait = sec53.index("wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s")
+    idx_gate_check = sec53.index("get pod -l app.kubernetes.io/name=gitea")
+    idx_mv = sec53.index('mv "${TARGET}"')
+    idx_marker_write = sec53.index('> "${TARGET}/.restore-verify-marker"')
+    idx_scale1 = sec53.index("scale deployment gitea --replicas=1")
+    idx_rollout1 = sec53.index("rollout status deployment/gitea")
+    idx_pod_read = sec53.index("cat /data/.restore-verify-marker")
+    idx_pod_rm = sec53.index("rm -f /data/.restore-verify-marker")
+    idx_unsuspend = sec53.index('"spec":{"suspend":false}')
+    assert (
+        idx_gate_scale0 < idx_gate_wait < idx_gate_check < idx_mv
+        < idx_marker_write < idx_scale1 < idx_rollout1 < idx_pod_read < idx_pod_rm < idx_unsuspend
+    ), "runbook 5.3 restore sequence order violated"
+
+    dr = (root / DR_DOC).read_text(encoding="utf-8")
+    dr_step10 = dr[dr.index("#### Step 10: 앱 시작과 뒷정리"):dr.index("#### 검증 범위")]
+    assert "gitea-backup.md#53-" in dr_step10 and "gitea" in dr_step10, \
+        "disaster-recovery.md scenario 3 step 10 must note not scaling gitea up and point to gitea-backup.md 5.3 when restoring volume"
+    dr_scen4 = dr[dr.index("### 시나리오 4: CNPG Backup에서 PITR 복원"):dr.index("### 이전 아카이브 정리 (#1130)")]
+    assert "5.3" in dr_scen4 and "gitea" in dr_scen4, \
+        "disaster-recovery.md scenario 4 must note not scaling gitea up in step 10 when restoring volume"
+
     for doc in (README, README_KO):
         txt = (root / doc).read_text(encoding="utf-8")
         assert "Gitea, Harbor job-logs" not in txt, f"{doc} still claims Gitea has no other backup"
@@ -418,20 +497,31 @@ def _ensure_seed_src() -> Path:
         "repo-avatars/rav1",
         "actions_artifacts/art1",
         "actions_log/log1",
+        "lfs/lfs1",
+        "custom/custom.css",
         "gitea/packages/nested-pkg.bin",
+        "gitea/lfs/nested-lfs1",
+        "gitea/public/custom.js",
+        "gitea/templates/custom.tmpl",
     ):
         p = src / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(f"data:{rel}\n", encoding="utf-8")
 
-    # Transient paths that MUST NEVER be included
+    # Transient/chart paths that MUST NEVER be included and must not trigger degraded
     for transient in (
-        "queues/q1", "tmp/t1", "home/h1", "repo-archive/ra1", "indexers/i1", "sessions/s1",
-        "gitea/queues/gq1", "gitea/tmp/gt1", "gitea/sessions/gs1",
+        "queues/q1", "tmp/t1", "home/h1", "repo-archive/ra1", "indexers/i1", "sessions/s1", "log/l1",
+        "gitea/queues/gq1", "gitea/tmp/gt1", "gitea/home/gh1", "gitea/repo-archive/gra1",
+        "gitea/indexers/gi1", "gitea/sessions/gs1", "gitea/log/gl1", "gitea/git/.gitconfig",
     ):
         p = src / transient
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("do-not-backup\n", encoding="utf-8")
+
+    # Empty unknown entries MUST NOT trigger degraded
+    (src / "empty_unknown_dir").mkdir(exist_ok=True)
+    (src / "empty_unknown_file").write_bytes(b"")
+    (src / "gitea" / "empty_sub").mkdir(exist_ok=True)
     _SEED_SRC = src
     return src
 
@@ -480,24 +570,59 @@ def check_archive(root: Path) -> None:
     cj = yaml.safe_load((root / MANIFEST).read_text(encoding="utf-8"))
     arch_sc = container_script(cj, "archive")
 
-    # 1. Corrupt repository fails after MAX_ATTEMPTS=3
+    def corrupt_repo(bare: Path) -> None:
+        obj_dir = bare / "objects" / "de"
+        obj_dir.mkdir(parents=True, exist_ok=True)
+        (obj_dir / ("ad" * 19)).write_bytes(b"corrupt-object-bytes")
+
+    def add_repo(src: Path, name: str, corrupt: bool = False) -> Path:
+        bare = src / "git" / "repositories" / "org" / name
+        shutil.copytree(src / "git" / "repositories" / "org" / "app.git", bare)
+        if corrupt:
+            corrupt_repo(bare)
+        return bare
+
+    # 0. Clean fixture with chart HOME (gitea/git/.gitconfig), log/, and empty unknown entries produces clean archive with no degraded
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = make_fixture_gitea_src(base)
         work = base / "work"
         work.mkdir()
-        bare = src / "git" / "repositories" / "org" / "app.git"
-        packs = list((bare / "objects").rglob("*"))
-        target_obj = next((p for p in packs if p.is_file()), None)
-        assert target_obj is not None
-        target_obj.chmod(0o644)
-        target_obj.write_bytes(b"corrupt-object-bytes")
         cp = run_archive_script(arch_sc, src, work)
-        assert cp.returncode != 0, "corrupted git repo must fail"
-        assert "attempt 1/3" in cp.stderr and "attempt 3/3" in cp.stderr, cp.stderr
-        assert not (work / "gitea.tar.gz").exists() and not (work / "stage").exists()
+        assert cp.returncode == 0, cp.stderr
+        assert not (work / "degraded").exists(), f"clean fixture must not trigger degraded: {cp.stderr}"
+        assert "not_included=" not in cp.stderr
 
-    # 2. Missing app.ini fails
+    # 1. One bad repository among two: retries 3 times, keeps copy, emits fsck_failed= and work/degraded (no secrets!)
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        src = make_fixture_gitea_src(base)
+        work = base / "work"
+        work.mkdir()
+        add_repo(src, "healthy.git", corrupt=False)
+        add_repo(src, "bad2.git", corrupt=True)
+        corrupt_repo(src / "git" / "repositories" / "org" / "app.git")
+        cp = run_archive_script(arch_sc, src, work)
+        assert cp.returncode == 0, f"bad repo must produce degraded copy, not abort whole backup:\n{cp.stdout}\n{cp.stderr}"
+        assert "attempt 1/3" in cp.stderr and "attempt 3/3" in cp.stderr, cp.stderr
+        assert (work / "gitea.tar.gz").is_file() and (work / "gitea.tar.gz.sha256").is_file()
+        assert (work / "degraded").is_file(), "work/degraded marker must be created"
+        assert not (work / "stage").exists()
+        deg_txt = (work / "degraded").read_text(encoding="utf-8")
+        assert "fsck_failed=git/repositories/org/app.git" in deg_txt, deg_txt
+        assert "fsck_failed=git/repositories/org/bad2.git" in deg_txt, f"last attempt must inspect all repos: {deg_txt}"
+        assert "healthy.git" not in deg_txt
+        assert "dummy-secret" not in deg_txt and "SECRET_KEY" not in deg_txt, "degraded marker must never hold secrets"
+        unpack = base / "unpack"
+        unpack.mkdir()
+        subprocess.run(["tar", "-xzpf", str(work / "gitea.tar.gz"), "-C", str(unpack)], check=True)
+        mtxt = (unpack / "gitea-backup-manifest.txt").read_text(encoding="utf-8")
+        assert "fsck_failed=git/repositories/org/app.git" in mtxt and "fsck_failed=git/repositories/org/bad2.git" in mtxt, mtxt
+        assert "fsck_failed=git/repositories/org/healthy.git" not in mtxt
+        subprocess.run(["git", "-c", "safe.directory=*", "-C", str(unpack / "git/repositories/org/healthy.git"),
+                        "fsck", "--full"], check=True, capture_output=True)
+
+    # 2. Missing app.ini, zero *.git repos, and copy error stay fatal
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = make_fixture_gitea_src(base)
@@ -506,8 +631,8 @@ def check_archive(root: Path) -> None:
         work.mkdir()
         cp = run_archive_script(arch_sc, src, work)
         assert cp.returncode != 0 and "app.ini" in cp.stderr, cp.stderr
+        assert not (work / "gitea.tar.gz").exists() and not (work / "degraded").exists()
 
-    # 3. Zero *.git repos fails
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = make_fixture_gitea_src(base)
@@ -517,8 +642,54 @@ def check_archive(root: Path) -> None:
         work.mkdir()
         cp = run_archive_script(arch_sc, src, work)
         assert cp.returncode != 0 and "no *.git" in cp.stderr, cp.stderr
+        assert not (work / "gitea.tar.gz").exists() and not (work / "degraded").exists()
 
-    # 4. Concurrent repo modification: attempt 1 copy gets corrupted -> fsck fails -> retry attempt 2 succeeds
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        src = make_fixture_gitea_src(base)
+        work = base / "work"
+        work.mkdir()
+        shim_dir = base / "shim_cp_fail"
+        shim_dir.mkdir()
+        real_cp = shutil.which("cp")
+        cp_shim = shim_dir / "cp"
+        cp_shim.write_text(
+            f"#!/bin/sh\n"
+            f"case \"$*\" in\n"
+            f"  */stage/packages*) echo 'simulated copy I/O error' >&2; exit 1 ;;\n"
+            f"esac\n"
+            f"exec {real_cp} \"$@\"\n",
+            encoding="utf-8",
+        )
+        cp_shim.chmod(0o755)
+        cp = run_archive_script(arch_sc, src, work, extra_path=shim_dir)
+        assert cp.returncode != 0, "copy error must stay fatal"
+        assert not (work / "gitea.tar.gz").exists() and not (work / "degraded").exists()
+
+    # 3. Unknown non-empty persistent paths in $SRC and $SRC/gitea warn, emit not_included=, and set degraded
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        src = make_fixture_gitea_src(base)
+        (src / "extra_root_dir").mkdir()
+        (src / "extra_root_dir" / "item.bin").write_text("data", encoding="utf-8")
+        (src / "gitea" / "plugins").mkdir()
+        (src / "gitea" / "plugins" / "p.txt").write_text("plugin", encoding="utf-8")
+        work = base / "work"
+        work.mkdir()
+        cp = run_archive_script(arch_sc, src, work)
+        assert cp.returncode == 0, cp.stderr
+        assert "WARN:" in cp.stderr and "extra_root_dir" in cp.stderr and "gitea/plugins" in cp.stderr, cp.stderr
+        assert (work / "degraded").is_file()
+        deg = (work / "degraded").read_text(encoding="utf-8")
+        assert "not_included=extra_root_dir" in deg and "not_included=gitea/plugins" in deg, deg
+        assert "empty_unknown_dir" not in deg and "empty_unknown_file" not in deg and "empty_sub" not in deg
+        unpack = base / "unpack"
+        unpack.mkdir()
+        subprocess.run(["tar", "-xzpf", str(work / "gitea.tar.gz"), "-C", str(unpack)], check=True)
+        mtxt = (unpack / "gitea-backup-manifest.txt").read_text(encoding="utf-8")
+        assert "not_included=extra_root_dir" in mtxt and "not_included=gitea/plugins" in mtxt, mtxt
+
+    # 4. Concurrent repo modification (corrupt object on attempt 1 -> fsck fails -> retry attempt 2 succeeds)
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = make_fixture_gitea_src(base)
@@ -536,9 +707,8 @@ def check_archive(root: Path) -> None:
             f"  */stage/git*)\n"
             f"    if [ ! -f \"{marker}\" ]; then\n"
             f"      touch \"{marker}\"\n"
-            f"      find \"{work}/stage/git\" -path '*/objects/*' -type f | head -n 1 | while IFS= read -r f; do\n"
-            f"        chmod u+w \"$f\" && printf 'bad' > \"$f\"\n"
-            f"      done\n"
+            f"      mkdir -p \"{work}/stage/git/repositories/org/app.git/objects/de\"\n"
+            f"      printf 'bad' > \"{work}/stage/git/repositories/org/app.git/objects/de/{'ad' * 19}\"\n"
             f"    fi ;;\n"
             f"esac\n",
             encoding="utf-8",
@@ -548,7 +718,52 @@ def check_archive(root: Path) -> None:
         assert cp.returncode == 0, f"retry should succeed:\n{cp.stdout}\n{cp.stderr}"
         assert marker.exists() and "attempt 1/3" in cp.stderr
         assert (work / "gitea.tar.gz").is_file() and (work / "gitea.tar.gz.sha256").is_file()
-        assert not (work / "stage").exists()
+        assert not (work / "degraded").exists() and not (work / "stage").exists()
+
+    # 5. git for-each-ref mismatch:
+    #    (a) transient ref change during copy on attempt 1 -> retry attempt 2 passes cleanly
+    #    (b) persistent ref mismatch on all attempts -> keeps copy, lists fsck_failed= and work/degraded
+    for persistent in (False, True):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            src = make_fixture_gitea_src(base)
+            work = base / "work"
+            work.mkdir()
+            shim_dir = base / "shim_ref"
+            shim_dir.mkdir()
+            real_cp = shutil.which("cp")
+            once_flag = base / "ref_mutated_once.flag"
+            head_oid = subprocess.run(
+                ["git", "-C", str(src / "git/repositories/org/app.git"), "rev-parse", "HEAD"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            cp_shim = shim_dir / "cp"
+            # On copy of git/, advance a branch ref in SRC *after* cp so SRC post-copy refs differ from pre-copy & stage
+            # (leaving valid objects so fsck still passes — isolating the for-each-ref check!).
+            cp_shim.write_text(
+                f"#!/bin/sh\n"
+                f"{real_cp} \"$@\" || exit $?\n"
+                f"case \"$*\" in\n"
+                f"  */stage/git*)\n"
+                f"    if [ {1 if persistent else 0} -eq 1 ] || [ ! -f \"{once_flag}\" ]; then\n"
+                f"      touch \"{once_flag}\"\n"
+                f"      n=1; [ -f \"{base}/cnt\" ] && n=$(( $(cat \"{base}/cnt\") + 1 ))\n"
+                f"      printf '%s' \"$n\" > \"{base}/cnt\"\n"
+                f"      git -c safe.directory='*' -C \"{src}/git/repositories/org/app.git\" update-ref \"refs/heads/live-$n\" \"{head_oid}\"\n"
+                f"    fi ;;\n"
+                f"esac\n",
+                encoding="utf-8",
+            )
+            cp_shim.chmod(0o755)
+            cp = run_archive_script(arch_sc, src, work, extra_path=shim_dir)
+            assert cp.returncode == 0, f"persistent={persistent}: {cp.stderr}"
+            assert "attempt 1/3" in cp.stderr and "for-each-ref" in cp.stderr, cp.stderr
+            if persistent:
+                assert "attempt 3/3" in cp.stderr, cp.stderr
+                assert (work / "degraded").is_file()
+                assert "fsck_failed=git/repositories/org/app.git" in (work / "degraded").read_text(encoding="utf-8")
+            else:
+                assert not (work / "degraded").exists(), "transient ref mismatch must recover cleanly on retry"
 
 
 def check_encrypt_and_roundtrip(root: Path) -> None:
@@ -605,13 +820,17 @@ def check_encrypt_and_roundtrip(root: Path) -> None:
         assert stat.S_IMODE((restored / "gitea/conf/app.ini").stat().st_mode) == 0o600
         for rel in ("jwt/private.pem", "ssh/gitea.rsa", "packages/pkg.bin", "attachments/att1",
                     "avatars/av1", "repo-avatars/rav1", "actions_artifacts/art1", "actions_log/log1",
-                    "gitea/packages/nested-pkg.bin"):
+                    "lfs/lfs1", "custom/custom.css", "gitea/packages/nested-pkg.bin",
+                    "gitea/lfs/nested-lfs1", "gitea/public/custom.js", "gitea/templates/custom.tmpl"):
             assert (restored / rel).is_file(), f"missing restored file {rel}"
-        for excluded in ("queues", "tmp", "home", "repo-archive", "indexers", "sessions",
-                         "gitea/queues", "gitea/tmp", "gitea/sessions"):
+        for excluded in ("queues", "tmp", "home", "repo-archive", "indexers", "sessions", "log",
+                         "gitea/queues", "gitea/tmp", "gitea/home", "gitea/repo-archive",
+                         "gitea/indexers", "gitea/sessions", "gitea/log", "gitea/git"):
             assert not (restored / excluded).exists(), f"transient path leaked into archive: {excluded}"
 
+        assert not (work / "degraded").exists() and not (out / "degraded").exists()
         manifest_text = (restored / "gitea-backup-manifest.txt").read_text(encoding="utf-8")
+        assert "fsck_failed=" not in manifest_text and "not_included=" not in manifest_text
         assert "created_utc=" in manifest_text and "repo_count=1" in manifest_text
         assert "gitea_image=docker.gitea.com/gitea:28.4.0-rootless" in manifest_text
         # Verify every listed sha256 line matches extracted file
@@ -671,12 +890,29 @@ def check_encrypt_and_roundtrip(root: Path) -> None:
         reset_work()
         assert_enc_fails("wrong RECIPIENT_FPR", "fingerprint", c_text=cert_pem, use_fpr="00" * 32)
 
+        # Degraded marker handover: encrypt copies work/degraded -> out/degraded (0644) and removes work/degraded;
+        # on failure, work/degraded is cleaned up and out/degraded is not emitted.
+        reset_work()
+        (work / "degraded").write_text("fsck_failed=git/repositories/org/bad.git\n", encoding="utf-8")
+        (work / "degraded").chmod(0o600)
+        cp_enc_deg = run_encrypt_script(enc_sc, work, out, cert_file, fpr)
+        assert cp_enc_deg.returncode == 0, cp_enc_deg.stderr
+        assert not (work / "degraded").exists(), "work/degraded must be removed"
+        assert (out / "degraded").is_file(), "encrypt must copy work/degraded to out/degraded"
+        assert stat.S_IMODE((out / "degraded").stat().st_mode) == 0o644, "out/degraded must be readable by upload uid 10100"
+        assert "fsck_failed=git/repositories/org/bad.git" in (out / "degraded").read_text(encoding="utf-8")
+
+        reset_work()
+        (work / "degraded").write_text("fsck_failed=git/repositories/org/bad.git\n", encoding="utf-8")
+        assert_enc_fails("wrong FPR with work/degraded", "fingerprint", c_text=cert_pem, use_fpr="00" * 32)
+        assert not (work / "degraded").exists() and not (out / "degraded").exists()
+
 
 def check_upload(root: Path) -> None:
     cj = yaml.safe_load((root / MANIFEST).read_text(encoding="utf-8"))
     up_sc = container_script(cj, "upload", init=False)
 
-    def run_up(mode_young: bool = False, fail_mode: str = "") -> tuple[int, str, list[str], set[str]]:
+    def run_up(mode_young: bool = False, fail_mode: str = "", degraded_text: str = "") -> tuple[int, str, list[str], set[str], str]:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             out = base / "out"
@@ -691,6 +927,8 @@ def check_upload(root: Path) -> None:
             new_key = f"gitea-{now.strftime('%Y%m%dT%H%M%SZ')}.tar.gz.cms"
             cms = out / new_key
             cms.write_bytes(b"mock-cms-payload")
+            if degraded_text:
+                (out / "degraded").write_text(degraded_text, encoding="utf-8")
 
             objs: dict[str, tuple[int, str]] = {}
             for i in range(20):
@@ -778,6 +1016,16 @@ def check_upload(root: Path) -> None:
     rc, out, _, _, new_key = run_up(fail_mode="del_fail")
     assert rc != 0 and f"backup OK: s3://gitea-backup/{new_key}" in out and "sha256=" in out, out
 
+    # 5. Degraded marker: uploads, verifies listing, runs retention, THEN prints backup DEGRADED: ... and exits 1
+    rc, out, calls, rem, new_key = run_up(degraded_text="fsck_failed=git/repositories/org/bad.git\n")
+    assert rc == 1, f"degraded upload must exit 1 (so JobFailed fires), got {rc}: {out}"
+    assert "backup OK:" not in out and f"backup DEGRADED: s3://gitea-backup/{new_key}" in out and "sha256=" in out, out
+    assert "fsck_failed=git/repositories/org/bad.git" in out, out
+    assert new_key in rem, "degraded archive must be uploaded and kept"
+    gitea_objs = {k for k in rem if re.fullmatch(r"gitea-\d{8}T\d{6}Z\.tar\.gz\.cms", k)}
+    assert len(gitea_objs) == 14, f"retention must run even when degraded, got {len(gitea_objs)}"
+    assert any("delete-object" in c for c in calls), calls
+
 
 def check_recipient_sync_and_scripts(root: Path) -> None:
     lib_act = root / LIB_ACT
@@ -816,9 +1064,19 @@ def check_recipient_sync_and_scripts(root: Path) -> None:
             "  val = os.environ.get('S3SECRET', '')\n"
             "  if val == 'FAIL': sys.exit(1)\n"
             "  if val: print(val)\n"
-            "elif args[:2] == ['apply', '-f']:\n"
+            "elif args[:2] in (['apply', '-f'], ['replace', '-f'], ['create', '-f']):\n"
+            "  op = args[0]\n"
             "  doc = json.load(sys.stdin)\n"
             "  with open(f'{st}/applies', 'a') as f: f.write(doc['metadata']['namespace'] + '\\n')\n"
+            "  if op == 'apply':\n"
+            "    prev = None\n"
+            "    if os.path.exists(f'{st}/dst_cm.json'): prev = json.load(open(f'{st}/dst_cm.json'))\n"
+            "    elif doc['metadata'].get('namespace') == 'devtools' and os.environ.get('CM_DST', ''): prev = json.loads(os.environ['CM_DST'])\n"
+            "    if prev:\n"
+            "      merged = dict(prev.get('data') or {})\n"
+            "      merged.update(doc.get('data') or {})\n"
+            "      doc['data'] = merged\n"
+            "      if prev.get('binaryData'): doc['binaryData'] = prev['binaryData']\n"
             "  open(f'{st}/dst_cm.json', 'w').write(json.dumps(doc))\n"
             "elif args[:2] == ['get', '--raw']:\n"
             "  sys.exit(0)\n",
@@ -893,6 +1151,19 @@ def check_recipient_sync_and_scripts(root: Path) -> None:
         rc, out, ap = run_bash(body, CM_SRC=cm_json(good_pem), CM_ROT=cm_json(rot_pem), CM_DST="")
         assert rc == 0 and "FIRST=created" in out and "SECOND=unchanged" in out and "THIRD=updated" in out and ap == 2, out
 
+        # Target with extra keys or binaryData: replace removes extras; second run MUST report unchanged with 0 writes
+        extra_body = (
+            'openbao_backup_sync_recipient devtools || exit $?\n'
+            'echo "FIRST=$OPENBAO_RECIPIENT_SYNC_STATE"\n'
+            'openbao_backup_sync_recipient devtools || exit $?\n'
+            'echo "SECOND=$OPENBAO_RECIPIENT_SYNC_STATE"\n'
+        )
+        rc, out, ap = run_bash(extra_body, CM_SRC=cm_json(good_pem), CM_DST=cm_json(good_pem, {"extra_key": "junk"}))
+        assert rc == 0 and "FIRST=updated" in out and "SECOND=unchanged" in out and ap == 1, out
+        extra_bin = json.dumps({"kind": "ConfigMap", "data": {"recipient.pem": good_pem}, "binaryData": {"raw": "YWI="}})
+        rc, out, ap = run_bash(extra_body, CM_SRC=cm_json(good_pem), CM_DST=extra_bin)
+        assert rc == 0 and "FIRST=updated" in out and "SECOND=unchanged" in out and ap == 1, out
+
         # Activation states for devtools/gitea-backup
         act_body = 'rc=0; openbao_backup_check_activation gitea-backup devtools || rc=$?; echo "RC=$rc STATE=$OPENBAO_BACKUP_STATE MSG=$OPENBAO_BACKUP_MSG"'
         rc, out, _ = run_bash(act_body, CJ=cj_json(last_success=now_iso), CM_DST=cm_json(good_pem), S3SECRET="")
@@ -965,18 +1236,46 @@ MUTATIONS: list[tuple[str, str, Callable[[str], str], str]] = [
     ("GiteaBackupStale too slow", ALERTS, rep_once('cronjob="gitea-backup"}) > 93600)\n                and', 'cronjob="gitea-backup"}) > 9360000)\n                and'), "alerts"),
     ("GiteaBackupAbsent dropped", ALERTS, rep_once('absent(kube_cronjob_created{namespace="devtools",cronjob="gitea-backup"})', 'vector(0) > 1'), "alerts"),
     ("GiteaBackupJobFailed dropped", ALERTS, rep_once("alert: GiteaBackupJobFailed", "alert: GiteaBackupJobWrong"), "alerts"),
-    ("archive skips git fsck", MANIFEST, rep_once('if ! git -c safe.directory=\'*\' -C "${repo}" fsck --full >/dev/null; then', "if false; then"), "archive"),
+    ("archive skips git fsck", MANIFEST, rep_once('if ! git -c safe.directory=\'*\' -C "${STAGE}/${rel}" fsck --full >/dev/null; then', "if false; then"), "archive"),
     ("archive retries only once", MANIFEST, rep_once('MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"', 'MAX_ATTEMPTS="1"'), "archive"),
     ("archive copies transient queues", MANIFEST, rep_once("gitea/conf jwt ssh", "gitea/conf queues jwt ssh"), "encrypt"),
     ("archive allows missing app.ini", MANIFEST, lambda s: s.replace('[ -f "${SRC}/gitea/conf/app.ini" ] || fail', "true || fail", 1).replace('[ -f "${STAGE}/gitea/conf/app.ini" ] || fail', "true || fail", 1), "archive"),
     ("archive allows zero repos", MANIFEST, rep_once('[ "${REPO_COUNT}" -gt 0 ] || fail', "true || fail"), "archive"),
+    ("degraded: archive fails fatally on fsck instead of degraded", MANIFEST, rep_once('if [ "${fsck_ok}" -eq 0 ] && [ -s "${BAD_REPOS}" ]; then', 'if [ "${fsck_ok}" -eq 0 ]; then fail "bad repo"; fi\n                  if false; then'), "archive"),
+    ("degraded: archive stops on first bad repo on last attempt", MANIFEST, rep_once('if [ "${attempt}" -lt "${MAX_ATTEMPTS}" ]; then\n                            break\n                          fi', "break"), "archive"),
+    ("degraded: archive ignores copy error instead of fatal", MANIFEST, rep_once('[ "${copy_ok}" -eq 1 ] || fail "Gitea volume copy failed after ${MAX_ATTEMPTS} attempts"', "true"), "archive"),
+    ("degraded: encrypt skips copying work/degraded", MANIFEST, rep_once('if [ -s "${DEGRADED_IN}" ]; then', "if false; then"), "encrypt"),
+    ("degraded: encrypt keeps out/degraded 0600", MANIFEST, rep_once('chmod 0644 "${TMP_DEG}"', 'chmod 0600 "${TMP_DEG}"'), "encrypt"),
+    ("degraded: encrypt leaks work/degraded in trap", MANIFEST, rep_once('rm -f "${PLAIN}" "${PLAIN_SUM}" "${DEGRADED_IN}" "${TMP}" "${TMP_DEG}"', 'rm -f "${PLAIN}" "${PLAIN_SUM}" "${TMP}" "${TMP_DEG}"'), "encrypt"),
+    ("degraded: upload exits 0 on degraded", MANIFEST, rep_once('echo "backup DEGRADED: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA}; ${REASONS:-degraded})"\n                    exit 1', 'echo "backup DEGRADED: s3://${BUCKET}/${NAME} (${SIZE} bytes, CMS/AES-256-CBC, sha256=${SHA}; ${REASONS:-degraded})"\n                    exit 0'), "upload"),
+    ("degraded: upload skips degraded check", MANIFEST, rep_once('if [ -f "${DEGRADED}" ]; then\n                    REASONS=', 'if false; then\n                    REASONS='), "upload"),
+    ("degraded: manifest drops backoffLimit 1 accepted comment", MANIFEST, lambda s: s.replace("second upload", "retry").replace("Second upload", "retry"), "static"),
+    ("unknown paths: archive drops lfs include", MANIFEST, rep_once("actions_log lfs custom", "actions_log custom"), "encrypt"),
+    ("unknown paths: archive drops gitea/public include", MANIFEST, rep_once("gitea/lfs gitea/public gitea/templates", "gitea/lfs gitea/templates"), "encrypt"),
+    ("unknown paths: archive skips $SRC/gitea unknown check", MANIFEST, rep_once('check_unknown_in_dir "${SRC}/gitea" "gitea/" "gitea"', "# skip gitea unknown check"), "archive"),
+    ("unknown paths: archive forgets gitea/git exclude", MANIFEST, rep_once("templates|queues|tmp|home|repo-archive|indexers|sessions|log|git)", "templates|queues|tmp|home|repo-archive|indexers|sessions|log)"), "archive"),
+    ("unknown paths: archive treats empty dir as degraded", MANIFEST, rep_once('[ -n "$(ls -A "$1" 2>/dev/null)" ]', "return 0"), "archive"),
+    ("refs: archive skips git for-each-ref comparison", MANIFEST, rep_once('[ "${d_pre}" != "${d_post}" ] || [ "${d_post}" != "${d_copy}" ]', "false"), "archive"),
+    ("sync_recipient: uses kubectl apply instead of replace", LIB_ACT, rep_once('apply_cmd="replace"', 'apply_cmd="apply"'), "scripts"),
+    ("restore 5.2 keeps rollout status", RUNBOOK, rep_once('left=$(kubectl -n devtools get pod -l app.kubernetes.io/name=gitea -o name)', 'kubectl -n devtools rollout status deployment/gitea --timeout=120s'), "static"),
+    ("restore 5.2/5.3 drops no-matching-resources guard", RUNBOOK, lambda s: s.replace('*"no matching resources"*|*"No matching resources"*) ;;', '*"never_match"*) ;;'), "static"),
+    ("restore 5.3 drops scale-to-0 gate", RUNBOOK, lambda s: s[:s.index("### 5.3 ")] + s[s.index("### 5.3 "):].replace("kubectl -n devtools scale deployment gitea --replicas=0\n", "", 1), "static"),
+    ("restore 5.3 moves marker write after start", RUNBOOK, rep_once('printf "%s\\n" "${MARKER_VAL}" > "${TARGET}/.restore-verify-marker"', "# marker moved"), "static"),
+    ("restore 5.3 drops pod marker remove", RUNBOOK, rep_once('kubectl exec -n devtools "${GITEA_POD}" -c gitea -- rm -f /data/.restore-verify-marker', "# skip rm"), "static"),
+    ("restore 5.3 drops .before-restore-* explanation", RUNBOOK, lambda s: s.replace(".before-restore-", ".old-backup-"), "static"),
+    ("restore 5.2 omits not scaling gitea in scenario 4", RUNBOOK, rep_once("시나리오 4(시나리오 3 Step 2–10)를 진행할 때 **Step 10에서 `gitea`는 `--replicas=1`로 올리지 마십시오**", "시나리오 4를 진행합니다"), "static"),
+    ("DR scenario 3 step 10 drops 5.3 note", DR_DOC, rep_once("gitea-backup.md#53-pvc-파일-복원-및-확인", "gitea-backup.md#other"), "static"),
+    ("runbook section 2 drops master-1 sync before lib.sh", RUNBOOK, lambda s: s.replace("master-1", "cluster"), "static"),
+    ("runbook section 3 reintroduces || true", RUNBOOK, rep_once('kubectl -n devtools get "job/${JOB}"\n  if [ "${state}" != "complete" ]; then', 'kubectl -n devtools get "job/${JOB}" || true\n  if [ "${state}" != "complete" ]; then'), "static"),
+    ("runbook section 3 drops condition=failed", RUNBOOK, rep_once("--for=condition=failed", "--for=condition=complete"), "static"),
+    ("runbook symptoms table drops backup DEGRADED", RUNBOOK, lambda s: s.replace("backup DEGRADED", "backup WARN"), "static"),
     ("encrypt skips gzip -t", MANIFEST, rep_once('gzip -t "${PLAIN}" || fail', "true || fail"), "encrypt"),
     ("encrypt skips sha256 handover verification", MANIFEST, rep_once('[ "${GOT_SUM}" = "${WANT_SUM}" ] || fail', "true || fail"), "encrypt"),
     ("encrypt accepts private key", MANIFEST, rep_once("if grep -q 'PRIVATE KEY' \"${CERT}\"; then fail", "if false; then fail"), "encrypt"),
     ("encrypt accepts weak 2048 RSA key", MANIFEST, rep_once('[ "${BITS:-0}" -ge 3072 ] || fail', "true || fail"), "encrypt"),
     ("encrypt accepts EC key", MANIFEST, rep_once("grep -q 'Public Key Algorithm: rsaEncryption' || fail", "cat >/dev/null || fail"), "encrypt"),
     ("encrypt skips recipient fingerprint pin", MANIFEST, rep_once('[ "${FPR}" = "${WANT}" ] || fail', "true || fail"), "encrypt"),
-    ("encrypt leaks plaintext in trap", MANIFEST, rep_once('trap \'rm -f "${PLAIN}" "${PLAIN_SUM}" "${TMP}"\' EXIT', "trap '' EXIT"), "encrypt"),
+    ("encrypt leaks plaintext in trap", MANIFEST, rep_once('trap \'rm -f "${PLAIN}" "${PLAIN_SUM}" "${DEGRADED_IN}" "${TMP}" "${TMP_DEG}"\' EXIT', "trap '' EXIT"), "encrypt"),
     ("upload drops KEEP_MIN floor", MANIFEST, rep_once("NR > keep && $1 != new && $1 < cut", "$1 != new && $1 < cut"), "upload"),
     ("upload expires young objects", MANIFEST, rep_once("NR > keep && $1 != new && $1 < cut", "NR > keep && $1 != new"), "upload"),
     ("upload deletes foreign files", MANIFEST, rep_once("| grep -E '^gitea-[0-9]{8}T[0-9]{6}Z\\.tar\\.gz\\.cms$'", "| cat"), "upload"),

@@ -4055,7 +4055,7 @@ PYEOF'
     python3 scripts/test/lib/check-velero-schedules.py --mutation-verify
 
   # R521 (#1207): daily encrypted backup of Gitea persistent storage (devtools/gitea-backup -> s3://gitea-backup).
-  check R521 "daily encrypted Gitea backup (#1207): CronJob devtools/gitea-backup at 02:40 UTC inside devtools ambient mesh without gitea selector labels, memory work emptyDir, real archive/encrypt round-trip with manifest + git fsck --full retry + corrupt/missing/private-key refusals + zero plaintext left, 14d/KEEP_MIN=14 retention, read-less S3 identity + bucket + ingress/quota/alerts/promtool + Phase 2 recipient sync and activation, 46 mutations rejected" \
+  check R521 "daily encrypted Gitea backup (#1207): CronJob devtools/gitea-backup at 02:40 UTC inside devtools ambient mesh without gitea selector labels, memory work emptyDir, real archive/encrypt round-trip with manifest + git for-each-ref/fsck retry + partial degraded flow + unknown-path check + corrupt/missing/private-key refusals + zero plaintext left, 14d/KEEP_MIN=14 retention, read-less S3 identity + bucket + ingress/quota/alerts/promtool + Phase 2 recipient replace sync and activation + restore pod-stop/marker order, 76 mutations rejected" \
     python3 scripts/test/lib/check-gitea-backup.py --mutation-verify
 }
 

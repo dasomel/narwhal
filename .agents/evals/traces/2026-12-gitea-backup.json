@@ -84,7 +84,7 @@
       "id": "e7",
       "type": "verification",
       "status": "pass",
-      "summary": "Ran R521 end-to-end static, promtool alert cases, real git repo archive/retry/decrypt/manifest/fsck, encrypt negative suite, S3 upload/retention, Phase 2 recipient sync/activation/verify scripts, and 48 mutations",
+      "summary": "Ran R521 end-to-end static, promtool alert cases, real git repo archive/retry/decrypt/manifest/fsck, encrypt negative suite, S3 upload/retention, Phase 2 recipient sync/activation/verify scripts, and 48 mutations (Round 1)",
       "scope": "scripts/test/lib/check-gitea-backup.py --mutation-verify",
       "evidence": [
         "test:python3 scripts/test/lib/check-gitea-backup.py --mutation-verify => PASS: R521 rejected all 48 mutations; R521 gitea-backup: OK (24.089s)"
@@ -94,7 +94,7 @@
       "id": "e8",
       "type": "verification",
       "status": "pass",
-      "summary": "Ran adjacent regression suites (R517, R515, R384, R250, R275, R499, R437, R399, R231, R468, R200/R201, R452, R227, R241, R270, R277, R294, R461, R65, R66, R488, R489, R405/R410/R411, R364, R398, R350, R310, R423, R383) plus helm template diff, bash -n (3.2), shellcheck, yamllint, kubeconform, and markdownlint; live cluster CronJob execution and restore remain unverified offline",
+      "summary": "Ran Round 1 adjacent regression suites plus helm template diff, bash -n (3.2), shellcheck, yamllint, kubeconform, and markdownlint; live cluster CronJob execution and restore remain unverified offline",
       "scope": "static contracts, promtool alerts, S3/quota/NetPol/compliance/version/helm/YAML/shell suites",
       "evidence": [
         "test:R517 (54 mutations), R515 (614 checks/26 mutations), R384 (17 mutations), R250, R275, R499 (23 chart/46 git/66 apps), R437 (79 mutations), R399, R231 (827 assertions), R468 (36 mutations), R201, R452, R227, R241, R270, R277, R294 (15 promtool cases), R461 (40 mutations), R65/R66, R488 (31), R489 (21), R405/R410/R411, R364 (13), R398 (29), R350, R310, helm diff, kubeconform (26 valid, 0 invalid, 1 CRD skipped), yamllint, shellcheck -S error"
@@ -102,14 +102,31 @@
     },
     {
       "id": "e9",
-      "type": "completion_claim",
-      "summary": "Implemented #1207 Gitea encrypted backup, R520 fix, docs, and R521 suite with all local static, promtool, stubbed, and real git/CMS round-trip checks verified (live cluster execution/restore explicitly marked untested)"
+      "type": "bug_fix",
+      "summary": "Round 2 review fixes (#1207): enforced pod-delete gate and volume-marker verification in restore runbook and DR scenario 3 step 10 / scenario 4, added per-repo degraded handling (git for-each-ref before/after/copy comparison, git fsck, work/degraded -> out/degraded -> upload exit 1 with backoffLimit: 1 comment), added unknown persistent path detection with lfs/custom/gitea/{lfs,public,templates} includes and log/gitea/git excludes, switched openbao_backup_sync_recipient updates to kubectl replace, updated runbook sections 2/3/symptoms and pre-round-2 live run notes in CHANGELOG*",
+      "scope": "gitops/resources/gitea-backup.yaml, scripts/common/lib-openbao-backup.sh, docs/runbooks/gitea-backup.md, docs/vagrant/disaster-recovery.md, docs/common/storage-protection-policy.md, CHANGELOG.md, CHANGELOG-ko.md, scripts/test/lib/check-gitea-backup.py, scripts/test/regression-check-kakao.sh"
     },
     {
       "id": "e10",
+      "type": "regression_verification",
+      "status": "pass",
+      "summary": "Verified Round 2 failing-tests-first and full R521 (76 mutations), R520 (26 mutations), R517 (54 mutations), R384 (17 mutations), R506 (29 mutations), R508, R514, R515 (26 mutations), R468 (36 mutations), R231 (828 assertions), dash -n, /bin/bash -n, shellcheck, yamllint, and kubeconform",
+      "scope": "scripts/test/lib/check-gitea-backup.py --mutation-verify and affected static/behavioral suites",
+      "evidence": [
+        "test:python3 scripts/test/lib/check-gitea-backup.py --mutation-verify => PASS: R521 rejected all 76 mutations; R521 gitea-backup: OK",
+        "test:R520 (26 mutations), R517 (54 mutations), R384 (17 mutations), R506 (29 mutations), R508, R514, R515 (26 mutations), R468 (36 mutations), R231 (828 assertions), dash -n, /bin/bash -n, shellcheck, yamllint, kubeconform => PASS"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "completion_claim",
+      "summary": "Implemented #1207 Gitea encrypted backup and Round 2 review fixes with local static, promtool, stubbed, and real git/CMS round-trip checks verified (only pre-round-2 archive+encrypt ran on live cluster; upload/retention/alerts/restore and round-2 changes explicitly marked untested)"
+    },
+    {
+      "id": "e12",
       "type": "task_outcome",
       "state": "A",
-      "summary": "All code, manifest, doc, trace, and verification gates pass locally; live cluster CronJob run and restore drill remain untested offline as documented"
+      "summary": "All code, manifest, doc, trace, and verification gates pass locally; upload, retention, alerts, restore, and round-2 script changes remain untested on a live cluster as documented"
     }
   ]
 }

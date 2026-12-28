@@ -315,7 +315,7 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    소유권을 `1000:1000`으로 맞춥니다. `gitea-backup-manifest.txt`는 라이브 PVC에서 지웁니다. Gitea를 올리기 **전**에
    임의의 난수 값을 담은 `.restore-verify-marker` 파일을 복원 디렉터리에 써 두어, 재기동 후 파드가 실제로 새 디렉터리를
    마운트했는지 증명합니다. 이 항을 마친 뒤 5.1절의 전송 블록을 다시 실행하면 `master-1`의 마커 사본도 지워지므로,
-   그때는 이 항부터 다시 실행합니다.
+   그때는 1항(파드 중지 확인)부터 다시 실행합니다.
 
    ```bash
    # NFS 서버(master-1)에서 실행 (라이브 경로로는 시험하지 않음). ~/gitea-restore/unpacked 는 5.1절 마지막 블록이 옮겨 둔 것이다.

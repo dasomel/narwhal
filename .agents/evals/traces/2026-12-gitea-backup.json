@@ -120,13 +120,13 @@
     {
       "id": "e11",
       "type": "completion_claim",
-      "summary": "Implemented #1207 Gitea encrypted backup and Round 2 review fixes with local static, promtool, stubbed, and real git/CMS round-trip checks verified (only pre-round-2 archive+encrypt ran on live cluster; upload/retention/alerts/restore and round-2 changes explicitly marked untested)"
+      "summary": "Implemented #1207 Gitea encrypted backup and Round 2 review fixes with local static, promtool, stubbed, and real git/CMS round-trip checks verified (archive and encrypt of both rounds ran on the local cluster; upload, retention, alerts and restore did not)"
     },
     {
       "id": "e12",
       "type": "task_outcome",
       "state": "A",
-      "summary": "All code, manifest, doc, trace, and verification gates pass locally; upload, retention, alerts, restore, and round-2 script changes remain untested on a live cluster as documented"
+      "summary": "All code, manifest, doc, trace, and verification gates pass locally; archive and encrypt ran on the local cluster; upload, retention, alerts and restore remain untested on a cluster as documented"
     }
   ]
 }

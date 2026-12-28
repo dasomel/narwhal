@@ -22,7 +22,7 @@
 | `storage/seaweedfs-master` `data-storage` | 예 (`data-storage`) | 대체 앱 백업 없음. SeaweedFS 볼륨 서버 `hostPath`는 이 PVC와 다른 저장소다. | **보호 공백**. |
 | `devtools/harbor-jobservice` `job-logs` | 예 (`job-logs`) | 로그 데이터 별도 백업 없음. 11/09 `daily-harbor` Velero 백업은 `Completed`. | **보호 공백**. |
 
-`Completed`는 작업 성공이지 restore/일관성 증거가 아니다. Gitea `gitea-shared-storage` 볼륨은 #434부터 Velero 백업에서는 제외되며 일일 암호화 백업(`devtools/gitea-backup` → `s3://gitea-backup`, #1207)으로 보호한다(실클러스터 복원 미검증). CNPG는 실제 Backup CR 완료를 확인했고 OpenBao 리소스/PVC 백업 성공과 raft 스냅샷 성공을 분리해 판정한다.
+`Completed`는 작업 성공이지 restore/일관성 증거가 아니다. Gitea `gitea-shared-storage` 볼륨은 #434부터 Velero 백업에서는 제외되며 일일 암호화 백업(`devtools/gitea-backup` → `s3://gitea-backup`, #1207)으로 보호한다(복원은 격리 환경에서만 시험, 라이브 교체는 미검증). CNPG는 실제 Backup CR 완료를 확인했고 OpenBao 리소스/PVC 백업 성공과 raft 스냅샷 성공을 분리해 판정한다.
 
 ### 수동 복원 검증 기록 (2026-12-28, 로컬 클러스터)
 

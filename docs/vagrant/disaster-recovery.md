@@ -1738,7 +1738,7 @@ Velero는 SeaweedFS S3(`http://seaweedfs-s3.storage.svc.cluster.local:8333`)에 
 > fs-backup에서 제외했습니다: OpenBao `data`, CNPG `pgdata`, Gitea `data`, Harbor jobservice `job-logs`,
 > SeaweedFS master `data-storage`. 따라서 이 절의 Velero 복원으로는 이 볼륨들의 **데이터가 복원되지 않습니다**.
 > PostgreSQL은 CNPG Barman 복원(위 시나리오 4), OpenBao는 암호화 스냅샷 복구(12절의 "Velero에서 OpenBao
-> 데이터 복원" 참고, 기본 비활성), Gitea는 일일 암호화 백업 `s3://gitea-backup` 복구([Gitea 백업 런북](../runbooks/gitea-backup.md#5-복원), 미검증),
+> 데이터 복원" 참고, 기본 비활성), Gitea는 일일 암호화 백업 `s3://gitea-backup` 복구([Gitea 백업 런북](../runbooks/gitea-backup.md#5-복원), 격리 환경에서만 시험),
 > Harbor `job-logs`·SeaweedFS master는 별도 백업이 없습니다.
 > 자세한 내용은 `docs/common/storage-protection-policy.md`를 참고하세요.
 >
@@ -1850,7 +1850,7 @@ dig @192.168.56.10 grafana.local.narwhal.internal +short
 특정 앱만 복원할 경우:
 
 > **경고:** Gitea `data` 볼륨은 Velero fs-backup에서 제외되어 아래 Velero Gitea 복원으로는 저장소 데이터가
-> 돌아오지 않습니다. 저장소와 `app.ini` 데이터는 `s3://gitea-backup` 일일 암호화 백업에서 복원하고([런북](../runbooks/gitea-backup.md#5-복원), 미검증),
+> 돌아오지 않습니다. 저장소와 `app.ini` 데이터는 `s3://gitea-backup` 일일 암호화 백업에서 복원하고([런북](../runbooks/gitea-backup.md#5-복원), 격리 환경에서만 시험),
 > GitOps 소스는 로컬 저장소에서 `scripts/gitops/push-to-gitea.sh`로도 다시 푸시할 수 있습니다. Harbor 복원도 `job-logs` 볼륨은 포함하지 않습니다.
 
 ```bash
@@ -2711,7 +2711,7 @@ kubectl -n storage get podvolumebackups.velero.io -l "velero.io/backup-name=${LA
 | PostgreSQL (CNPG) | Barman 백업(`s3://cnpg-backup/narwhal-db`)이 클러스터 내 SeaweedFS에 있어 클러스터와 함께 사라짐 | S3 버킷(`cnpg-backup`, `velero`) 데이터를 외부로 복사한 경우에만 복구 가능. 새 설치가 만든 `narwhal-db`는 빈 DB이며 5절 시나리오 3으로 복구(#1130) |
 | Kubernetes 리소스 (Velero) | Velero 백업(버킷 `velero`)도 같은 SeaweedFS에 있음 | 위와 같이 외부 복사본 |
 | OpenBao | Velero로는 복구 불가(`data` 제외). 암호화 스냅샷 백업을 **활성화했고 스냅샷 파일을 클러스터 밖으로 복사한 경우에만** 복구 가능(기본 비활성, 복구 미검증) | 스냅샷 `.snap.cms` 파일, 운영자 개인키, 원본 unseal 키·root 토큰(`openbao-init`) |
-| Gitea `data` | Velero로는 복구 불가(`data` 제외). 일일 암호화 백업 `s3://gitea-backup`(`devtools/gitea-backup`)을 **클러스터 밖으로 복사한 경우에만** 복구 가능(미검증). GitOps 소스는 `scripts/gitops/push-to-gitea.sh`로 재푸시 | `gitea-<UTC>.tar.gz.cms` 파일, 운영자 개인키(`openbao-backup-key.pem`), 근접 시점 CNPG 백업 또는 로컬 GitOps 저장소 |
+| Gitea `data` | Velero로는 복구 불가(`data` 제외). 일일 암호화 백업 `s3://gitea-backup`(`devtools/gitea-backup`)을 **클러스터 밖으로 복사한 경우에만** 복구 가능(격리 환경에서만 시험). GitOps 소스는 `scripts/gitops/push-to-gitea.sh`로 재푸시 | `gitea-<UTC>.tar.gz.cms` 파일, 운영자 개인키(`openbao-backup-key.pem`), 근접 시점 CNPG 백업 또는 로컬 GitOps 저장소 |
 | Harbor `job-logs`, SeaweedFS master `data-storage` | 백업 없음 | 없음 |
 
 위 사본이 없으면 **PostgreSQL 데이터, OpenBao 시크릿, Gitea 데이터, Harbor job-logs가 영구 손실**된다는 것을

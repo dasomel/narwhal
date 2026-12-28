@@ -420,13 +420,13 @@ by selfHeal, and a local commit alone is invisible to ArgoCD.
 | PostgreSQL | CNPG barman (base backup + WAL archive) | SeaweedFS S3 (`s3://cnpg-backup/narwhal-db`) | Daily 02:00 UTC |
 | PVC | Velero Kopia (five owner-only volumes excluded, see below) | SeaweedFS S3 | Daily 02:00 |
 | OpenBao | Encrypted raft snapshot collected by Velero (`daily-openbao`) | PVC `openbao-snapshots` | Daily 04:30 UTC; recipient fingerprint and backup resources configured in GitOps (#613) |
-| Gitea | Daily copy (`git fsck --full`) + CMS encryption (`gitea-backup`) | SeaweedFS S3 (`s3://gitea-backup`) | Daily 02:40 UTC; shares operator recipient cert (`devtools/openbao-backup-recipient`), 14d/14-run retention (#1207; runs on the local cluster; restoring Gitea not tried) |
+| Gitea | Daily copy (`git fsck --full`) + CMS encryption (`gitea-backup`) | SeaweedFS S3 (`s3://gitea-backup`) | Daily 02:40 UTC; shares operator recipient cert (`devtools/openbao-backup-recipient`), 14d/14-run retention (#1207; runs on the local cluster; restored in an isolated namespace) |
 
 Under NFS `root_squash` Velero cannot read owner-only volumes, so five are excluded from its
 fs-backup and are **not protected by Velero**: OpenBao `data`, CNPG `pgdata`, Gitea `data`, Harbor
 jobservice `job-logs` and SeaweedFS master `data-storage`. PostgreSQL is covered by CNPG barman; Gitea
 persistent paths are covered by the encrypted `devtools/gitea-backup` CronJob
-([runbook](docs/runbooks/gitea-backup.md), paired with CNPG PITR, restore not tried yet);
+([runbook](docs/runbooks/gitea-backup.md), paired with CNPG PITR, restore drilled in an isolated namespace on 2026-12-28);
 the OpenBao snapshot backup needs operator setup and has not been restore-drill-verified
 ([runbook](docs/runbooks/openbao-snapshot-backup.md),
 [policy](docs/common/storage-protection-policy.md)); Harbor job-logs and SeaweedFS master data have

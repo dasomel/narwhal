@@ -195,13 +195,13 @@ metadata:
 spec:
   # Measured 2026-12-01: pods 23, services 25, configmaps 21, secrets 34, pvc 4, rc 0.
   # Resident (effective pod, init containers and limit-less defaults included): requests 2000m/3648Mi, limits 39200m/16512Mi.
-  # Burst budget: requests 200m/256Mi, limits 8000m/4096Mi.
+  # Burst budget: requests 250m/384Mi, limits 8500m/4864Mi (2 Jobs 200m/256Mi, 8000m/4096Mi + gitea-backup 50m/128Mi, 500m/768Mi, #1207).
   # hard = 1.25 x (2 x resident + burst), see the header.
   hard:
     requests.cpu: "6"
     requests.memory: 10Gi
-    limits.cpu: "108"
-    limits.memory: 46Gi
+    limits.cpu: "109"
+    limits.memory: 47Gi
     pods: "80"
     services: "75"
     configmaps: "63"

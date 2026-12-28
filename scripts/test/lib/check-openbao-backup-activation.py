@@ -209,7 +209,7 @@ args=" $* "
 case "${args}" in
   *" get --raw /readyz "*) exit 0 ;;
   *" get clusterissuer/narwhal-ca-issuer "*) exit 0 ;;
-  *" get cronjob openbao-snapshot "*|*" get cronjob etcd-snapshot "*)
+  *" get cronjob openbao-snapshot "*|*" get cronjob etcd-snapshot "*|*" get cronjob gitea-backup "*)
     if [ -n "${FAKE_CJ_JSON:-}" ]; then
       printf '%s' "${FAKE_CJ_JSON}"
       exit 0
@@ -219,6 +219,7 @@ case "${args}" in
       *) exit 1 ;;
     esac ;;
   *" get secret etcd-backup-s3-credentials "*) echo "secret/etcd-backup-s3-credentials"; exit 0 ;;
+  *" get secret gitea-backup-s3-credentials "*) echo "secret/gitea-backup-s3-credentials"; exit 0 ;;
   *" get configmap openbao-backup-recipient "*)
     if [ -n "${FAKE_CM_JSON:-}" ]; then
       printf '%s' "${FAKE_CM_JSON}"

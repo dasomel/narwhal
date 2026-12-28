@@ -328,6 +328,43 @@ else
   DEGRADED_REASONS+=("openbao-snapshot backup: activation helper not readable at ${OPENBAO_BK_LIB} (backup state unverified)")
 fi
 
+# Gitea backup (#1207): runs after 14-gitops-bootstrap.sh creates namespace devtools and
+# namespace-quotas (devtools-object-counts). Syncs the shared public recipient certificate from
+# storage/openbao-backup-recipient -> devtools/openbao-backup-recipient, then checks activation.
+if [[ -r "${OPENBAO_BK_LIB}" ]]; then
+  gb_sync_rc=0
+  openbao_backup_sync_recipient devtools || gb_sync_rc=$?
+  case "${gb_sync_rc}" in
+    0)
+      echo "  gitea-backup recipient sync: ${OPENBAO_RECIPIENT_SYNC_MSG}"
+      ;;
+    3)
+      echo "  gitea-backup recipient sync skipped: ${OPENBAO_RECIPIENT_SYNC_MSG}"
+      ;;
+    *)
+      DEGRADED_REASONS+=("gitea-backup recipient sync: ${OPENBAO_RECIPIENT_SYNC_MSG} (rc=${gb_sync_rc}; runbook: docs/runbooks/gitea-backup.md)")
+      ;;
+  esac
+  if [[ "${gb_sync_rc}" -eq 0 || "${gb_sync_rc}" -eq 3 ]]; then
+    ob_i=1
+    while [[ "${ob_i}" -le "${ob_wait_attempts}" ]] && ! kubectl get cronjob gitea-backup -n devtools >/dev/null 2>&1; do
+      echo "  Waiting for CronJob devtools/gitea-backup (ArgoCD wave-5 gitea-backup sync)... (${ob_i}/${ob_wait_attempts})"
+      sleep "${ob_wait_interval}"
+      ob_i=$((ob_i + 1))
+    done
+    ob_rc=0
+    openbao_backup_check_activation gitea-backup devtools || ob_rc=$?
+    case "${OPENBAO_BACKUP_STATE}" in
+      ok|suspended|pending)
+        echo "  gitea-backup check: ${OPENBAO_BACKUP_MSG}"
+        ;;
+      *)
+        DEGRADED_REASONS+=("gitea-backup: ${OPENBAO_BACKUP_MSG} (rc=${ob_rc}; runbook: docs/runbooks/gitea-backup.md)")
+        ;;
+    esac
+  fi
+fi
+
 if [[ "${#DEGRADED_REASONS[@]}" -gt 0 ]]; then
   printf '%s\n' "${DEGRADED_REASONS[@]}" > "${PHASE2_DEGRADED}"
   echo ""

@@ -1356,6 +1356,17 @@ if should_run "platform"; then
       absent)    skip "etcd snapshot backup: CronJob storage/etcd-snapshot not present" ;;
       *)         warn "etcd snapshot backup check inconclusive (${ob_rc}): ${OPENBAO_BACKUP_MSG}" ;;
     esac
+    # Gitea encrypted backup (#1207): devtools copy of the same recipient, S3 Secret, 26h freshness.
+    ob_rc=0
+    openbao_backup_check_activation gitea-backup devtools || ob_rc=$?
+    case "${OPENBAO_BACKUP_STATE}" in
+      ok)        pass "gitea backup: ${OPENBAO_BACKUP_MSG}" ;;
+      degraded)  warn "gitea backup DEGRADED: ${OPENBAO_BACKUP_MSG} (see docs/runbooks/gitea-backup.md)" ;;
+      suspended) warn "gitea backup: CronJob is suspended" ;;
+      pending)   warn "gitea backup: ${OPENBAO_BACKUP_MSG}" ;;
+      absent)    skip "gitea backup: CronJob devtools/gitea-backup not present" ;;
+      *)         warn "gitea backup check inconclusive (${ob_rc}): ${OPENBAO_BACKUP_MSG}" ;;
+    esac
   else
     warn "OpenBao snapshot backup helper not found (${_OPENBAO_BK_LIB})"
   fi

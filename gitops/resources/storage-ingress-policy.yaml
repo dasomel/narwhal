@@ -280,6 +280,19 @@ spec:
           port: 8333
         - protocol: TCP
           port: 15008
+    # 6. Gitea backup CronJob (devtools) -> S3 (:8333), #1207.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devtools
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea-backup
+      ports:
+        - protocol: TCP
+          port: 8333
+        - protocol: TCP
+          port: 15008
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

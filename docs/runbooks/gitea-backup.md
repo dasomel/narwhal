@@ -7,12 +7,12 @@ CronJob `devtools/gitea-backup`(`gitops/resources/gitea-backup.yaml`, Applicatio
 CMS(`AES-256-CBC` + `RSA-OAEP`) 암호화해 SeaweedFS 버킷 `gitea-backup`에 `gitea-<UTC>.tar.gz.cms`로 올립니다.
 최근 14일·최소 14개를 남깁니다.
 
-> **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 수신자 복사와, 이 매니페스트로 만든 Job의 `archive`·`encrypt` 단계.
-> 정상 볼륨은 파일 1,402개, 약 10초였습니다. 볼륨의 임시 사본에 손상된 저장소와 미등록 폴더를 넣은 실행은 두 항목을
-> `degraded`에 적고 나머지를 끝까지 백업했으며, 클러스터 밖에서 복호화한 파일 4,060개의 해시가 매니페스트와 같았습니다.
-> 5.1절의 복호화 블록은 실제 백업 파일로, 전송 블록은 가짜 파일로 적힌 그대로 실행했습니다. 5.3절 2항은 R521이 임시
-> 디렉터리에서 실행합니다. 라이브 볼륨과의 전체 비교(1,402개 일치)는 저장소별 `DEGRADED` 처리를 넣기 전 버전으로 했습니다. S3 업로드·보존·알림,
-> 동시 push, 그리고 Gitea와 DB를 되돌리는 5.2절과 5.3절은 "시험하지 않음"입니다.
+> **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 2절 활성화(운영자 Mac의 저장소에서 실행, S3 중단 약 20초, 기존 S3 키
+> 변경 없음), 3절 수동 실행(8초, 파일 1,413개, 암호문 16,535,061바이트), 5.1절 내려받기와 복호화(해시 1,413개 일치, 라이브
+> 볼륨과 차이 없음)를 적힌 명령 그대로 실행했습니다. 볼륨의 임시 사본에 손상된 저장소와 미등록 폴더를 넣은 실행은 두
+> 항목을 `degraded`에 적고 나머지를 백업했습니다(업로드는 제외하고 실행). 전송 블록은 가짜 파일로, 5.3절 2항은 R521이 임시
+> 디렉터리에서 실행했습니다. 보존 정리, 알림 발화, 동시 push, 여러 노드, 그리고 Gitea와 DB를 되돌리는 5.2절과 5.3절은
+> "시험하지 않음"입니다.
 
 ## 1. 백업 범위와 위협 모델
 
@@ -59,7 +59,7 @@ Velero `fs-backup`에서 제외됩니다(`12-gitea.sh`의 `backup.velero.io/back
 ## 2. 기존 클러스터 활성화 절차
 
 새 설치(`scripts/up.sh`)는 Phase 2에서 S3 식별자, 버킷, 수신자 복사까지 자동으로 연결합니다. 이미 떠 있는
-클러스터에 GitOps로 `gitea-backup`을 처음 들이면 아래 순서대로 활성화합니다. (실제 클러스터에서 시험하지 않음.)
+클러스터에 GitOps로 `gitea-backup`을 처음 들이면 아래 순서대로 활성화합니다.
 
 1. **새 `scripts/`·`gitops/`를 `master-1`에 먼저 동기화:** 기존 클러스터에서는 먼저 이 버전의 `scripts/`와 `gitops/`를
    `master-1`(`/home/vagrant/scripts`, `/home/vagrant/gitops`)에 동기화합니다([etcd 런북 2절](etcd-snapshot-backup.md#2-활성화),
@@ -101,7 +101,7 @@ Velero `fs-backup`에서 제외됩니다(`12-gitea.sh`의 `backup.velero.io/back
 
 ## 3. 수동 실행과 확인
 
-정기 시각(`02:40 UTC`)을 기다리지 않고 백업을 한 번 실행하려면(시험하지 않음):
+정기 시각(`02:40 UTC`)을 기다리지 않고 백업을 한 번 실행하려면:
 
 ```bash
 bash -s <<'EOF'
@@ -155,7 +155,7 @@ EOF
   수집되지 않을 때.
 
 ```bash
-# 전체 상태 점검 (시험하지 않음)
+# 전체 상태 점검
 bash /home/vagrant/scripts/test/verify-backup.sh --section=gitea
 kubectl get cronjob,jobs -n devtools -l app.kubernetes.io/name=gitea-backup
 ```
@@ -180,7 +180,7 @@ kubectl get cronjob,jobs -n devtools -l app.kubernetes.io/name=gitea-backup
 (또는 S3 읽기 권한이 있는 별도 관리 도구로) 작업 디렉터리(`0700`)로 가져온 뒤 기록해 둔 `upload` 로그의 `sha256=`와 대조합니다.
 
 ```bash
-# SeaweedFS 버킷 목록 확인 (시험하지 않음)
+# SeaweedFS 버킷 목록 확인
 kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.ls -l /buckets/gitea-backup' | weed shell"
 
 # 클러스터 밖 복구 작업 디렉터리 준비
@@ -231,7 +231,7 @@ set -euo pipefail
 umask 077
 vagrant ssh-config master-1 > ~/gitea-restore/ssh.cfg
 tar -C ~/gitea-restore -cf - unpacked | ssh -F ~/gitea-restore/ssh.cfg master-1 \
-  'umask 077; mkdir -p ~/gitea-restore && chmod 0700 ~/gitea-restore && tar -C ~/gitea-restore -xpf -'
+  'umask 077; rm -rf ~/gitea-restore/unpacked; mkdir -p ~/gitea-restore && chmod 0700 ~/gitea-restore && tar -C ~/gitea-restore -xpf -'
 ssh -F ~/gitea-restore/ssh.cfg master-1 'test -s ~/gitea-restore/unpacked/gitea/conf/app.ini'
 EOF
 ```
@@ -376,7 +376,8 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    ```
 
    머리말에 `fsck_failed`가 있던 백업이면 `git fsck`에서 멈추고 CronJob은 중단된 채 남습니다. Gitea는 떠 있으므로 그
-   저장소를 원본에서 다시 push한 뒤, 이 블록의 마지막 세 명령을 따로 실행합니다.
+   저장소를 원본에서 다시 push한 뒤, 먼저 `GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea -o jsonpath='{.items[0].metadata.name}')`를
+   정하고 이 블록의 마지막 세 명령을 실행합니다(`GITEA_POD`는 블록 안에서만 정해집니다).
 
    브라우저에서 `https://gitea.<DOMAIN>` Keycloak SSO 및 `gitea-admin` 로그인과 주요 저장소 clone을 확인한 뒤,
    **두 곳 모두**에서 평문을 지웁니다(운영자 호스트와 `master-1`에서 각각 실행).

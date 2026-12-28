@@ -8,7 +8,7 @@ CMS(`AES-256-CBC` + `RSA-OAEP`) 암호화해 SeaweedFS 버킷 `gitea-backup`에 
 최근 14일·최소 14개를 남깁니다.
 
 > **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 2절 활성화, 3절 수동 실행, 첫 정기 실행, 5.1절 내려받기·복호화·전송을
-> 적힌 명령 그대로 실행했습니다. **복원 시험:** 격리한 네임스페이스에서 Mac 사본과 CNPG 아카이브만으로 Gitea를 되살렸습니다.
+> 적힌 명령대로 실행했습니다(전송 블록에는 확인용 출력만 더했습니다). **복원 시험:** 격리한 네임스페이스에서 Mac 사본과 CNPG 아카이브만으로 Gitea를 되살렸습니다.
 > DB는 `created_utc`로 PITR(약 45초), 파일은 5.3절 2항(대상 경로만 바꿈)으로 복원했습니다. 관리자 로그인, 사용자·저장소 목록,
 > 저장소 clone과 push, Helm 패키지 65개 내려받기가 되었고 라이브와 같았습니다(백업 뒤의 커밋 2개만 없음). `gitea doctor` 정상.
 > **시험하지 않음:** 라이브 Gitea를 실제로 바꾸는 5.2절과 5.3절 1·3항(시나리오 4 전체, Helm 배포로 기동), Keycloak SSO 로그인,
@@ -275,7 +275,7 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    EOF
    ```
 
-2. **CNPG PostgreSQL 데이터베이스 복원 (시험하지 않음):** `gitea-backup-manifest.txt`에 기록된 `created_utc` 직전/근처
+2. **CNPG PostgreSQL 데이터베이스 복원 (PITR 자체는 격리 환경에서 시험함, 운영 DB 교체는 시험하지 않음):** `gitea-backup-manifest.txt`에 기록된 `created_utc` 직전/근처
    시점으로 `gitea` DB가 포함되도록 [CNPG PITR 복원 절차](../vagrant/disaster-recovery.md#시나리오-4-cnpg-backup에서-pitr-복원)를
    따릅니다(`02:40 UTC` Gitea 백업과 `02:00 UTC` CNPG base backup + WAL 아카이브의 시점 차이를 PITR로 맞춥니다).
    **중요:** 시나리오 4(시나리오 3 Step 2–10)를 진행할 때 **Step 10에서 `gitea`는 `--replicas=1`로 올리지 마십시오**
@@ -309,15 +309,16 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    EOF
    ```
 
-2. **파일 복사·소유권 복구 및 마커 파일 기록 (시험하지 않음):** Gitea 파드가 완전히 내려간 것을 확인한 뒤, NFS 서버(`master-1`)의
+2. **파일 복사·소유권 복구 및 마커 파일 기록 (격리 환경에서 시험함, 라이브 경로로는 시험하지 않음):** Gitea 파드가 완전히 내려간 것을 확인한 뒤, NFS 서버(`master-1`)의
    PVC 디렉터리에 추출된 디렉터리(`git`, `gitea/conf`, `jwt`, `ssh`, `packages`, `attachments`, `avatars`,
    `repo-avatars`, `actions_artifacts`, `actions_log`, `lfs`, `custom`, `gitea/*`)를 권한 보존(`cp -a`)으로 복원하고
    소유권을 `1000:1000`으로 맞춥니다. `gitea-backup-manifest.txt`는 라이브 PVC에서 지웁니다. Gitea를 올리기 **전**에
    임의의 난수 값을 담은 `.restore-verify-marker` 파일을 복원 디렉터리에 써 두어, 재기동 후 파드가 실제로 새 디렉터리를
-   마운트했는지 증명합니다.
+   마운트했는지 증명합니다. 이 항을 마친 뒤 5.1절의 전송 블록을 다시 실행하면 `master-1`의 마커 사본도 지워지므로,
+   그때는 1항(파드 중지 확인)부터 다시 실행합니다.
 
    ```bash
-   # NFS 서버(master-1)에서 실행 (시험하지 않음). ~/gitea-restore/unpacked 는 5.1절 마지막 블록이 옮겨 둔 것이다.
+   # NFS 서버(master-1)에서 실행 (라이브 경로로는 시험하지 않음). ~/gitea-restore/unpacked 는 5.1절 마지막 블록이 옮겨 둔 것이다.
    sudo SRC="${HOME}/gitea-restore/unpacked" MARKER_OUT="${HOME}/gitea-restore/.restore-verify-marker" bash -s <<'EOF'
    set -euo pipefail
    TARGET="/srv/nfs/k8s/devtools/gitea-shared-storage"

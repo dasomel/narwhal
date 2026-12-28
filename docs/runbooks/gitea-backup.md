@@ -10,7 +10,8 @@ CMS(`AES-256-CBC` + `RSA-OAEP`) 암호화해 SeaweedFS 버킷 `gitea-backup`에 
 > **실제로 확인한 범위 (2026-12-28, 로컬 클러스터):** 수신자 복사와, 이 매니페스트로 만든 Job의 `archive`·`encrypt` 단계.
 > 정상 볼륨은 파일 1,402개, 약 10초였습니다. 볼륨의 임시 사본에 손상된 저장소와 미등록 폴더를 넣은 실행은 두 항목을
 > `degraded`에 적고 나머지를 끝까지 백업했으며, 클러스터 밖에서 복호화한 파일 4,060개의 해시가 매니페스트와 같았습니다.
-> 라이브 볼륨과의 전체 비교(1,402개 일치)는 저장소별 `DEGRADED` 처리를 넣기 전 버전으로 했습니다. S3 업로드·보존·알림,
+> 5.1절의 복호화 블록은 실제 백업 파일로, 전송 블록은 가짜 파일로 적힌 그대로 실행했습니다. 5.3절 2항은 R521이 임시
+> 디렉터리에서 실행합니다. 라이브 볼륨과의 전체 비교(1,402개 일치)는 저장소별 `DEGRADED` 처리를 넣기 전 버전으로 했습니다. S3 업로드·보존·알림,
 > 동시 push, 그리고 Gitea와 DB를 되돌리는 5.2절과 5.3절은 "시험하지 않음"입니다.
 
 ## 1. 백업 범위와 위협 모델
@@ -103,43 +104,43 @@ Velero `fs-backup`에서 제외됩니다(`12-gitea.sh`의 `backup.velero.io/back
 정기 시각(`02:40 UTC`)을 기다리지 않고 백업을 한 번 실행하려면(시험하지 않음):
 
 ```bash
-bash -c '
-  set -euo pipefail
-  JOB="gitea-backup-manual-$(date -u +%Y%m%d%H%M%S)"
-  kubectl create job -n devtools --from=cronjob/gitea-backup "${JOB}"
-  deadline=$((SECONDS + 300))
-  state=""
-  while [ "${SECONDS}" -lt "${deadline}" ]; do
-    if kubectl -n devtools wait --for=condition=complete "job/${JOB}" --timeout=5s >/dev/null 2>&1; then
-      state="complete"
-      break
-    fi
-    if kubectl -n devtools wait --for=condition=failed "job/${JOB}" --timeout=0s >/dev/null 2>&1; then
-      state="failed"
-      break
-    fi
-    kubectl -n devtools get "job/${JOB}" >/dev/null
-    sleep 2
-  done
-  kubectl -n devtools get "job/${JOB}"
-  if [ "${state}" != "complete" ]; then
-    echo "ERROR: job/${JOB} finished with state=${state:-timeout}" >&2
-    exit 1
+bash -s <<'EOF'
+set -euo pipefail
+JOB="gitea-backup-manual-$(date -u +%Y%m%d%H%M%S)"
+kubectl create job -n devtools --from=cronjob/gitea-backup "${JOB}"
+deadline=$((SECONDS + 300))
+state=""
+while [ "${SECONDS}" -lt "${deadline}" ]; do
+  if kubectl -n devtools wait --for=condition=complete "job/${JOB}" --timeout=5s >/dev/null 2>&1; then
+    state="complete"
+    break
   fi
-'
+  if kubectl -n devtools wait --for=condition=failed "job/${JOB}" --timeout=0s >/dev/null 2>&1; then
+    state="failed"
+    break
+  fi
+  kubectl -n devtools get "job/${JOB}" >/dev/null
+  sleep 2
+done
+kubectl -n devtools get "job/${JOB}"
+if [ "${state}" != "complete" ]; then
+  echo "ERROR: job/${JOB} finished with state=${state:-timeout}" >&2
+  exit 1
+fi
+EOF
 ```
 
 최신 백업 로그에서 단계별 결과를 확인합니다(`upload` 컨테이너의 `sha256=` 값을 기록해 두면 복원 시 대조할 수 있습니다).
 
 ```bash
-bash -c '
-  set -euo pipefail
-  POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea-backup --sort-by=.metadata.creationTimestamp -o jsonpath="{.items[-1].metadata.name}")
-  [ -n "${POD}" ] || { echo "ERROR: no gitea-backup pod found" >&2; exit 1; }
-  kubectl logs -n devtools "${POD}" -c archive
-  kubectl logs -n devtools "${POD}" -c encrypt
-  kubectl logs -n devtools "${POD}" -c upload
-'
+bash -s <<'EOF'
+set -euo pipefail
+POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea-backup --sort-by=.metadata.creationTimestamp -o jsonpath="{.items[-1].metadata.name}")
+[ -n "${POD}" ] || { echo "ERROR: no gitea-backup pod found" >&2; exit 1; }
+kubectl logs -n devtools "${POD}" -c archive
+kubectl logs -n devtools "${POD}" -c encrypt
+kubectl logs -n devtools "${POD}" -c upload
+EOF
 ```
 
 ## 4. 정기 점검
@@ -183,41 +184,59 @@ kubectl get cronjob,jobs -n devtools -l app.kubernetes.io/name=gitea-backup
 kubectl exec -n storage seaweedfs-filer-0 -- sh -c "echo 'fs.ls -l /buckets/gitea-backup' | weed shell"
 
 # 클러스터 밖 복구 작업 디렉터리 준비
-bash -c '
-  set -euo pipefail
-  mkdir -m 0700 -p ~/gitea-restore
-  kubectl -n storage port-forward pod/seaweedfs-filer-0 18888:8888 &
-  PF_PID=$!
-  trap '\''kill "${PF_PID}" 2>/dev/null || true'\'' EXIT
-  sleep 2
-  curl --retry 5 --retry-connrefused -fo ~/gitea-restore/gitea-<UTC>.tar.gz.cms \
-    "http://127.0.0.1:18888/buckets/gitea-backup/gitea-<UTC>.tar.gz.cms"
-  # 암호문 SHA-256 확인 (upload 로그의 sha256=... 과 대조)
-  sha256sum ~/gitea-restore/gitea-<UTC>.tar.gz.cms
-'
+bash -s <<'EOF'
+set -euo pipefail
+mkdir -m 0700 -p ~/gitea-restore
+kubectl -n storage port-forward pod/seaweedfs-filer-0 18888:8888 &
+PF_PID=$!
+trap 'kill "${PF_PID}" 2>/dev/null || true' EXIT
+sleep 2
+curl --retry 5 --retry-connrefused -fo ~/gitea-restore/gitea-<UTC>.tar.gz.cms \
+  "http://127.0.0.1:18888/buckets/gitea-backup/gitea-<UTC>.tar.gz.cms"
+# 암호문 SHA-256 확인 (upload 로그의 sha256=... 과 대조)
+sha256sum ~/gitea-restore/gitea-<UTC>.tar.gz.cms
+EOF
 ```
 
 오프라인 보관 매체의 개인키(`openbao-backup-key.pem`)와 공개 인증서(`recipient.pem`)로 복호화하고,
 아카이브 내부 `gitea-backup-manifest.txt`의 모든 파일 해시와 개수를 검증합니다.
 
 ```bash
-bash -c '
-  set -euo pipefail
-  umask 077
-  cd ~/gitea-restore
-  openssl cms -decrypt -binary -inform DER \
-    -in gitea-<UTC>.tar.gz.cms \
-    -inkey /path/to/openbao-backup-key.pem \
-    -recip /path/to/recipient.pem \
-    -out gitea.tar.gz
-  gzip -t gitea.tar.gz
+bash -s <<'EOF'
+set -euo pipefail
+umask 077
+cd ~/gitea-restore
+openssl cms -decrypt -binary -inform DER \
+  -in gitea-<UTC>.tar.gz.cms \
+  -inkey /path/to/openbao-backup-key.pem \
+  -recip /path/to/recipient.pem \
+  -out gitea.tar.gz
+gzip -t gitea.tar.gz
 
-  rm -rf unpacked && mkdir -m 0700 unpacked
-  tar -xzpf gitea.tar.gz -C unpacked
-  sed -n '\''1,/^# sha256/p'\'' unpacked/gitea-backup-manifest.txt   # created_utc / repo_count / file_count / degraded 줄 확인
-  (cd unpacked && grep -v '\''^#'\'' gitea-backup-manifest.txt | grep -Ev '\''^(created_utc|repo_count|file_count|gitea_image|fsck_failed|not_included)=''\'' | sha256sum -c -)
-'
+rm -rf unpacked && mkdir -m 0700 unpacked
+tar -xzpf gitea.tar.gz -C unpacked
+sed -n '1,/^# sha256/p' unpacked/gitea-backup-manifest.txt   # created_utc / repo_count / file_count / degraded 줄 확인
+(cd unpacked && grep -v '^#' gitea-backup-manifest.txt | grep -Ev '^(created_utc|repo_count|file_count|gitea_image|fsck_failed|not_included)=' | sha256sum -c -)
+EOF
 ```
+
+해시가 하나라도 다르면 `sha256sum`이 `FAILED`를 출력하고 블록이 실패합니다. 머리말에 `fsck_failed=<경로>`가 있으면 그
+저장소는 백업할 때 이미 손상돼 있었습니다. 더 오래된 백업을 고르거나, 이 백업을 쓰고 그 저장소만 원본에서 다시 push합니다.
+
+5.3절을 실행할 `master-1`로 옮깁니다. 저장소 최상위에서 실행하며, 평문 비밀(`app.ini`, JWT, SSH 키)이 두 곳에 생깁니다.
+
+```bash
+bash -s <<'EOF'
+set -euo pipefail
+umask 077
+vagrant ssh-config master-1 > ~/gitea-restore/ssh.cfg
+tar -C ~/gitea-restore -cf - unpacked | ssh -F ~/gitea-restore/ssh.cfg master-1 \
+  'umask 077; mkdir -p ~/gitea-restore && chmod 0700 ~/gitea-restore && tar -C ~/gitea-restore -xpf -'
+ssh -F ~/gitea-restore/ssh.cfg master-1 'test -s ~/gitea-restore/unpacked/gitea/conf/app.ini'
+EOF
+```
+
+macOS에서 보내면 나오는 `Ignoring unknown extended header keyword` 경고는 무해합니다.
 
 ### 5.2 Gitea 중지 및 PostgreSQL DB 복구
 
@@ -229,25 +248,25 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    이미 파드가 0개라는 뜻이므로 허용하되, 마지막 확인에서 파드가 남았으면 중단합니다).
 
    ```bash
-   bash -c '
-     set -euo pipefail
-     kubectl -n devtools patch cronjob gitea-backup -p '\''{"spec":{"suspend":true}}'\''
-     # Argo CD가 관리하는 관련 앱에 selfHeal이 켜져 있다면 수동 조작 전 잠시 해제:
-     # kubectl -n devtools patch application gitea-backup --type=merge -p '\''{"spec":{"syncPolicy":null}}'\''
-     kubectl -n devtools scale deployment gitea --replicas=0
-     out=""
-     if ! out=$(kubectl -n devtools wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s 2>&1); then
-       case "${out}" in
-         *"no matching resources"*|*"No matching resources"*) ;;
-         *) echo "ERROR: kubectl wait failed: ${out}" >&2; exit 1 ;;
-       esac
-     fi
-     left=$(kubectl -n devtools get pod -l app.kubernetes.io/name=gitea -o name)
-     if [ -n "${left}" ]; then
-       echo "ERROR: Gitea pod(s) still present: ${left}" >&2
-       exit 1
-     fi
-   '
+   bash -s <<'EOF'
+   set -euo pipefail
+   kubectl -n devtools patch cronjob gitea-backup -p '{"spec":{"suspend":true}}'
+   # Argo CD가 관리하는 관련 앱에 selfHeal이 켜져 있다면 수동 조작 전 잠시 해제:
+   # kubectl -n devtools patch application gitea-backup --type=merge -p '{"spec":{"syncPolicy":null}}'
+   kubectl -n devtools scale deployment gitea --replicas=0
+   out=""
+   if ! out=$(kubectl -n devtools wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s 2>&1); then
+     case "${out}" in
+       *"no matching resources"*|*"No matching resources"*) ;;
+       *) echo "ERROR: kubectl wait failed: ${out}" >&2; exit 1 ;;
+     esac
+   fi
+   left=$(kubectl -n devtools get pod -l app.kubernetes.io/name=gitea -o name)
+   if [ -n "${left}" ]; then
+     echo "ERROR: Gitea pod(s) still present: ${left}" >&2
+     exit 1
+   fi
+   EOF
    ```
 
 2. **CNPG PostgreSQL 데이터베이스 복원 (시험하지 않음):** `gitea-backup-manifest.txt`에 기록된 `created_utc` 직전/근처
@@ -259,27 +278,29 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
 
 ### 5.3 PVC 파일 복원 및 확인
 
+1–3항은 모두 `master-1`에서 같은 사용자(`vagrant`)로 실행합니다.
+
 1. **Gitea 파드 중지 확인 관문 (시험하지 않음):** 시나리오 4 Step 10이나 다른 경로에서 Gitea가 다시 올라와 있을 수
    있으므로, 볼륨 디렉터리를 건드리기 전에 반드시 `gitea`를 0으로 축소하고 파드가 하나도 남지 않았는지 먼저 확인합니다.
    파드가 남아 있으면 여기서 중단합니다.
 
    ```bash
-   bash -c '
-     set -euo pipefail
-     kubectl -n devtools scale deployment gitea --replicas=0
-     out=""
-     if ! out=$(kubectl -n devtools wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s 2>&1); then
-       case "${out}" in
-         *"no matching resources"*|*"No matching resources"*) ;;
-         *) echo "ERROR: kubectl wait failed: ${out}" >&2; exit 1 ;;
-       esac
-     fi
-     left=$(kubectl -n devtools get pod -l app.kubernetes.io/name=gitea -o name)
-     if [ -n "${left}" ]; then
-       echo "ERROR: Gitea pod(s) still present: ${left}" >&2
-       exit 1
-     fi
-   '
+   bash -s <<'EOF'
+   set -euo pipefail
+   kubectl -n devtools scale deployment gitea --replicas=0
+   out=""
+   if ! out=$(kubectl -n devtools wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s 2>&1); then
+     case "${out}" in
+       *"no matching resources"*|*"No matching resources"*) ;;
+       *) echo "ERROR: kubectl wait failed: ${out}" >&2; exit 1 ;;
+     esac
+   fi
+   left=$(kubectl -n devtools get pod -l app.kubernetes.io/name=gitea -o name)
+   if [ -n "${left}" ]; then
+     echo "ERROR: Gitea pod(s) still present: ${left}" >&2
+     exit 1
+   fi
+   EOF
    ```
 
 2. **파일 복사·소유권 복구 및 마커 파일 기록 (시험하지 않음):** Gitea 파드가 완전히 내려간 것을 확인한 뒤, NFS 서버(`master-1`)의
@@ -290,25 +311,26 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    마운트했는지 증명합니다.
 
    ```bash
-   # NFS 서버(master-1)에서 실행 (시험하지 않음). ~/gitea-restore/unpacked 가 이 노드에 있어야 한다.
-   sudo SRC="${HOME}/gitea-restore/unpacked" MARKER_OUT="${HOME}/gitea-restore/.restore-verify-marker" bash -c '
-     set -euo pipefail
-     TARGET="/srv/nfs/k8s/devtools/gitea-shared-storage"
-     [ -d "${TARGET}" ] || { echo "ERROR: target missing: ${TARGET}" >&2; exit 1; }
-     [ -s "${SRC}/gitea/conf/app.ini" ] || { echo "ERROR: unpacked backup missing app.ini: ${SRC}" >&2; exit 1; }
-     BACKUP_DIR="${TARGET}.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
-     mv "${TARGET}" "${BACKUP_DIR}"
-     mkdir -m 0775 "${TARGET}"
-     cp -a "${SRC}/." "${TARGET}/"
-     rm -f "${TARGET}/gitea-backup-manifest.txt"
-     MARKER_VAL=$(od -An -tx1 -N16 /dev/urandom | tr -d " \n")
-     printf "%s\n" "${MARKER_VAL}" > "${TARGET}/.restore-verify-marker"
-     chown -R 1000:1000 "${TARGET}"
-     umask 077
-     printf "%s\n" "${MARKER_VAL}" > "${MARKER_OUT}"
-     echo "RESTORE_BACKUP_DIR=${BACKUP_DIR}"
-     echo "RESTORE_MARKER=${MARKER_VAL}"
-   '
+   # NFS 서버(master-1)에서 실행 (시험하지 않음). ~/gitea-restore/unpacked 는 5.1절 마지막 블록이 옮겨 둔 것이다.
+   sudo SRC="${HOME}/gitea-restore/unpacked" MARKER_OUT="${HOME}/gitea-restore/.restore-verify-marker" bash -s <<'EOF'
+   set -euo pipefail
+   TARGET="/srv/nfs/k8s/devtools/gitea-shared-storage"
+   [ -d "${TARGET}" ] || { echo "ERROR: target missing: ${TARGET}" >&2; exit 1; }
+   [ -s "${SRC}/gitea/conf/app.ini" ] || { echo "ERROR: unpacked backup missing app.ini: ${SRC}" >&2; exit 1; }
+   BACKUP_DIR="${TARGET}.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+   mv "${TARGET}" "${BACKUP_DIR}"
+   mkdir -m 0775 "${TARGET}"
+   cp -a "${SRC}/." "${TARGET}/"
+   rm -f "${TARGET}/gitea-backup-manifest.txt"
+   MARKER_VAL=$(od -An -tx1 -N16 /dev/urandom | tr -d " \n")
+   printf "%s\n" "${MARKER_VAL}" > "${TARGET}/.restore-verify-marker"
+   chown -R 1000:1000 "${TARGET}"
+   umask 077
+   printf "%s\n" "${MARKER_VAL}" > "${MARKER_OUT}"
+   chown "${SUDO_UID}:${SUDO_GID}" "${MARKER_OUT}"  # 다음 항은 sudo 없이 읽는다
+   echo "RESTORE_BACKUP_DIR=${BACKUP_DIR}"
+   echo "RESTORE_MARKER=${MARKER_VAL}"
+   EOF
    ```
 
    - **`.before-restore-*`의 역할과 삭제 시점:** `${TARGET}.before-restore-<UTC>`는 복원 직전에 라이브 PVC에 있던
@@ -322,39 +344,46 @@ Gitea는 PVC `/data/queues`에 배타 잠금을 잡고 PostgreSQL(`narwhal-db`�
    (파드가 오래된 NFS 핸들을 붙잡고 있지 않음을 증명). 검증과 마커 제거가 끝난 뒤에야 `gitea-backup` CronJob을 재개합니다.
 
    ```bash
-   bash -c '
-     set -euo pipefail
-     WANT_MARKER="${RESTORE_MARKER:-$(cat ~/gitea-restore/.restore-verify-marker)}"
-     [ -n "${WANT_MARKER}" ] || { echo "ERROR: missing expected restore marker" >&2; exit 1; }
+   bash -s <<'EOF'
+   set -euo pipefail
+   WANT_MARKER="${RESTORE_MARKER:-$(cat ~/gitea-restore/.restore-verify-marker)}"
+   [ -n "${WANT_MARKER}" ] || { echo "ERROR: missing expected restore marker" >&2; exit 1; }
 
-     kubectl -n devtools scale deployment gitea --replicas=1
-     kubectl -n devtools rollout status deployment/gitea --timeout=180s
-     kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=gitea -n devtools \
-       --field-selector=status.phase=Running --timeout=180s
+   kubectl -n devtools scale deployment gitea --replicas=1
+   kubectl -n devtools rollout status deployment/gitea --timeout=180s
+   kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=gitea -n devtools \
+     --field-selector=status.phase=Running --timeout=180s
 
-     GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea \
-       --field-selector=status.phase=Running \
-       -o jsonpath='\''{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}'\'' \
-       | awk '\''NF == 1 { print $1; exit }'\'')
-     [ -n "${GITEA_POD}" ] || { echo "ERROR: running Gitea pod not found" >&2; exit 1; }
+   GITEA_POD=$(kubectl get pod -n devtools -l app.kubernetes.io/name=gitea \
+     --field-selector=status.phase=Running \
+     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}' \
+     | awk 'NF == 1 { print $1; exit }')
+   [ -n "${GITEA_POD}" ] || { echo "ERROR: running Gitea pod not found" >&2; exit 1; }
 
-     GOT_MARKER=$(kubectl exec -n devtools "${GITEA_POD}" -c gitea -- cat /data/.restore-verify-marker)
-     [ "${GOT_MARKER}" = "${WANT_MARKER}" ] || {
-       echo "ERROR: pod marker mismatch (got=${GOT_MARKER}, want=${WANT_MARKER}) — stale NFS mount?" >&2
-       exit 1
-     }
-     kubectl exec -n devtools "${GITEA_POD}" -c gitea -- rm -f /data/.restore-verify-marker
-     rm -f ~/gitea-restore/.restore-verify-marker
+   GOT_MARKER=$(kubectl exec -n devtools "${GITEA_POD}" -c gitea -- cat /data/.restore-verify-marker)
+   [ "${GOT_MARKER}" = "${WANT_MARKER}" ] || {
+     echo "ERROR: pod marker mismatch (got=${GOT_MARKER}, want=${WANT_MARKER}) — stale NFS mount?" >&2
+     exit 1
+   }
+   kubectl exec -n devtools "${GITEA_POD}" -c gitea -- rm -f /data/.restore-verify-marker
+   rm -f ~/gitea-restore/.restore-verify-marker
 
-     kubectl exec -n devtools "${GITEA_POD}" -c gitea -- sh -c \
-       '\''set -eu; find /data/git -type d -name "*.git" -prune | while IFS= read -r d; do git -c safe.directory="*" -C "$d" fsck --full; done'\''
-     kubectl exec -n devtools "${GITEA_POD}" -c gitea -- /app/gitea/gitea admin auth list
-     kubectl -n devtools patch cronjob gitea-backup -p '\''{"spec":{"suspend":false}}'\''
-   '
+   kubectl exec -n devtools "${GITEA_POD}" -c gitea -- sh -c \
+     'set -eu; find /data/git -type d -name "*.git" -prune | while IFS= read -r d; do git -c safe.directory="*" -C "$d" fsck --full; done'
+   kubectl exec -n devtools "${GITEA_POD}" -c gitea -- /app/gitea/gitea admin auth list
+   kubectl -n devtools patch cronjob gitea-backup -p '{"spec":{"suspend":false}}'
+   EOF
    ```
 
+   머리말에 `fsck_failed`가 있던 백업이면 `git fsck`에서 멈추고 CronJob은 중단된 채 남습니다. Gitea는 떠 있으므로 그
+   저장소를 원본에서 다시 push한 뒤, 이 블록의 마지막 세 명령을 따로 실행합니다.
+
    브라우저에서 `https://gitea.<DOMAIN>` Keycloak SSO 및 `gitea-admin` 로그인과 주요 저장소 clone을 확인한 뒤,
-   호스트의 `~/gitea-restore` 평문 작업 디렉터리를 안전하게 삭제합니다(`shred` 또는 즉시 제거).
+   **두 곳 모두**에서 평문을 지웁니다(운영자 호스트와 `master-1`에서 각각 실행).
+
+   ```bash
+   find ~/gitea-restore -depth -delete
+   ```
 
 4. **패키지·DB 시점 불일치 주의:** Gitea Package Registry(`packages/`) 파일이나 첨부파일은 DB 메타데이터(`package_blob` 등)와
    트랜잭션으로 묶여 있지 않아, PITR 목표 시각과 `created_utc` 사이에 푸시된 패키지는 고아 파일이거나 DB 행만 있고

@@ -110,10 +110,10 @@
       "id": "e10",
       "type": "regression_verification",
       "status": "pass",
-      "summary": "Verified Round 2 failing-tests-first and full R521 (76 mutations), R520 (26 mutations), R517 (54 mutations), R384 (17 mutations), R506 (29 mutations), R508, R514, R515 (26 mutations), R468 (36 mutations), R231 (828 assertions), dash -n, /bin/bash -n, shellcheck, yamllint, and kubeconform",
+      "summary": "Verified Round 2 failing-tests-first and full R521 (81 mutations), R520 (26 mutations), R517 (54 mutations), R384 (17 mutations), R506 (29 mutations), R508, R514, R515 (26 mutations), R468 (36 mutations), R231 (828 assertions), dash -n, /bin/bash -n, shellcheck, yamllint, and kubeconform",
       "scope": "scripts/test/lib/check-gitea-backup.py --mutation-verify and affected static/behavioral suites",
       "evidence": [
-        "test:python3 scripts/test/lib/check-gitea-backup.py --mutation-verify => PASS: R521 rejected all 76 mutations; R521 gitea-backup: OK",
+        "test:python3 scripts/test/lib/check-gitea-backup.py --mutation-verify => PASS: R521 rejected all 81 mutations; R521 gitea-backup: OK",
         "test:R520 (26 mutations), R517 (54 mutations), R384 (17 mutations), R506 (29 mutations), R508, R514, R515 (26 mutations), R468 (36 mutations), R231 (828 assertions), dash -n, /bin/bash -n, shellcheck, yamllint, kubeconform => PASS"
       ]
     },

@@ -39,6 +39,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 from typing import Callable
 import yaml
 
@@ -302,7 +303,7 @@ def check_static(root: Path) -> None:
     assert "wait --for=delete pod -l app.kubernetes.io/name=gitea --timeout=180s" in sec52
     assert "no matching resources" in sec52
     assert "get pod -l app.kubernetes.io/name=gitea" in sec52 and "exit 1" in sec52
-    assert "bash -c" in sec52 and "set -euo pipefail" in sec52
+    assert "bash -s <<'EOF'" in sec52 and "set -euo pipefail" in sec52
     assert "시나리오 4" in sec52 and "올리지" in sec52 and "gitea" in sec52, "runbook 5.2 must state not to scale gitea up during scenario 4"
 
     sec53 = rb[rb.index("### 5.3 "):rb.index("## 6. 업그레이드 참고")]
@@ -312,7 +313,7 @@ def check_static(root: Path) -> None:
         "no matching resources",
         "get pod -l app.kubernetes.io/name=gitea",
         "exit 1",
-        "bash -c",
+        "bash -s <<'EOF'",
         "set -euo pipefail",
         ".before-restore-",
         ".restore-verify-marker",
@@ -335,6 +336,10 @@ def check_static(root: Path) -> None:
         idx_gate_scale0 < idx_gate_wait < idx_gate_check < idx_mv
         < idx_marker_write < idx_scale1 < idx_rollout1 < idx_pod_read < idx_pod_rm < idx_unsuspend
     ), "runbook 5.3 restore sequence order violated"
+
+    check_runbook_syntax(root)
+    for tok in ("ssh -F ~/gitea-restore/ssh.cfg master-1", "find ~/gitea-restore -depth -delete", "두 곳 모두"):
+        assert tok in rb, f"runbook must move the plaintext safely and remove it on both hosts: missing {tok!r}"
 
     dr = (root / DR_DOC).read_text(encoding="utf-8")
     dr_step10 = dr[dr.index("#### Step 10: 앱 시작과 뒷정리"):dr.index("#### 검증 범위")]
@@ -518,6 +523,7 @@ def _ensure_seed_src() -> Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("do-not-backup\n", encoding="utf-8")
 
+    (src / ".nfs000000000000abcd").write_text("deleted but open\n", encoding="utf-8")
     # Empty unknown entries MUST NOT trigger degraded
     (src / "empty_unknown_dir").mkdir(exist_ok=True)
     (src / "empty_unknown_file").write_bytes(b"")
@@ -766,6 +772,69 @@ def check_archive(root: Path) -> None:
                 assert not (work / "degraded").exists(), "transient ref mismatch must recover cleanly on retry"
 
 
+def runbook_fences(root: Path) -> list[str]:
+    """The bash blocks of the runbook as an operator copies them from the rendered page."""
+    text = (root / RUNBOOK).read_text(encoding="utf-8")
+    return [textwrap.dedent(m.group(2)) for m in re.finditer(r"^( *)```bash\n(.*?)^\1```", text, re.S | re.M)]
+
+
+def check_runbook_syntax(root: Path) -> None:
+    fences = runbook_fences(root)
+    assert len(fences) >= 8, f"expected the runbook's bash blocks, found {len(fences)}"
+    for fence in fences:
+        code = fence.replace("<UTC>", "20260101T000000Z").replace("<backup-name>", "x")
+        assert "bash -c '\n" not in code, "use bash -s <<'EOF': nested quotes hid a syntax error once"
+        parts = [code] + re.findall(r"<<'EOF'\n(.*?)^EOF$", code, re.S | re.M)
+        assert len(parts) - 1 == code.count("<<'EOF'"), f"heredoc without its end:\n{code[:200]}"
+        for part in parts:
+            cp = subprocess.run(["/bin/bash", "-n"], input=part, capture_output=True, text=True, timeout=HANG_TIMEOUT)
+            assert cp.returncode == 0 and not cp.stderr, f"runbook block does not parse: {cp.stderr}\n{part[:300]}"
+
+
+def check_runbook_restore(root: Path, base: Path, cms: Path, key: Path, cert: Path) -> None:
+    """Run the decrypt block and the file-restore block of the runbook as they are written."""
+    fences = runbook_fences(root)
+    decrypt = next(f for f in fences if "openssl cms -decrypt" in f)
+    restore = next(f for f in fences if 'mv "${TARGET}"' in f)
+    home, bin_dir, target = base / "op", base / "opbin", base / "nfs" / "gitea-shared-storage"
+    work = home / "gitea-restore"
+    for d in (work, bin_dir, target):
+        d.mkdir(parents=True)
+    shutil.copy(cms, work / "gitea-X.tar.gz.cms")
+    (target / "old-data").write_text("before\n", encoding="utf-8")
+    log = base / "chown.log"
+    (bin_dir / "chown").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n', encoding="utf-8")
+    (bin_dir / "sudo").write_text('#!/bin/sh\nSUDO_UID=501 SUDO_GID=20 exec env "$@"\n', encoding="utf-8")
+    for stub in ("chown", "sudo"):
+        (bin_dir / stub).chmod(0o755)
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home)}
+
+    def run(code: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["/bin/bash", "-c", code], env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
+
+    decrypt = (decrypt.replace("<UTC>", "X").replace("/path/to/openbao-backup-key.pem", str(key))
+               .replace("/path/to/recipient.pem", str(cert)))
+    cp = run(decrypt)
+    assert cp.returncode == 0 and ": OK" in cp.stdout and "created_utc=" in cp.stdout, f"runbook 5.1: {cp.stdout[-300:]}{cp.stderr}"
+    verify = next(l for l in decrypt.splitlines() if "sha256sum -c" in l)
+    damaged = work / "unpacked/jwt/private.pem"
+    good = damaged.read_bytes()
+    damaged.write_bytes(good + b"x")
+    assert run(f"set -euo pipefail\ncd ~/gitea-restore\n{verify}").returncode != 0, "runbook 5.1 accepts a changed file"
+    damaged.write_bytes(good)
+
+    real = "/srv/nfs/k8s/devtools/gitea-shared-storage"
+    assert real in restore
+    cp = run(restore.replace(real, str(target)))
+    assert cp.returncode == 0, f"runbook 5.3 item 2: {cp.stdout}{cp.stderr}"
+    saved = list(target.parent.glob("gitea-shared-storage.before-restore-*"))
+    assert len(saved) == 1 and (saved[0] / "old-data").is_file() and not (target / "old-data").exists()
+    assert (target / "gitea/conf/app.ini").is_file() and not (target / "gitea-backup-manifest.txt").exists()
+    marker = work / ".restore-verify-marker"
+    assert marker.read_text() == (target / ".restore-verify-marker").read_text() and len(marker.read_text()) == 33
+    assert f"501:20 {marker}" in log.read_text(), "the marker must belong to the user who runs the next item"
+
+
 def check_encrypt_and_roundtrip(root: Path) -> None:
     cj = yaml.safe_load((root / MANIFEST).read_text(encoding="utf-8"))
     arch_sc = container_script(cj, "archive")
@@ -828,6 +897,7 @@ def check_encrypt_and_roundtrip(root: Path) -> None:
                          "gitea/indexers", "gitea/sessions", "gitea/log", "gitea/git"):
             assert not (restored / excluded).exists(), f"transient path leaked into archive: {excluded}"
 
+        check_runbook_restore(root, base, cms_file, priv_key, cert_file)
         assert not (work / "degraded").exists() and not (out / "degraded").exists()
         manifest_text = (restored / "gitea-backup-manifest.txt").read_text(encoding="utf-8")
         assert "fsck_failed=" not in manifest_text and "not_included=" not in manifest_text
@@ -1253,7 +1323,12 @@ MUTATIONS: list[tuple[str, str, Callable[[str], str], str]] = [
     ("unknown paths: archive drops lfs include", MANIFEST, rep_once("actions_log lfs custom", "actions_log custom"), "encrypt"),
     ("unknown paths: archive drops gitea/public include", MANIFEST, rep_once("gitea/lfs gitea/public gitea/templates", "gitea/lfs gitea/templates"), "encrypt"),
     ("unknown paths: archive skips $SRC/gitea unknown check", MANIFEST, rep_once('check_unknown_in_dir "${SRC}/gitea" "gitea/" "gitea"', "# skip gitea unknown check"), "archive"),
-    ("unknown paths: archive forgets gitea/git exclude", MANIFEST, rep_once("templates|queues|tmp|home|repo-archive|indexers|sessions|log|git)", "templates|queues|tmp|home|repo-archive|indexers|sessions|log)"), "archive"),
+    ("unknown paths: archive forgets gitea/git exclude", MANIFEST, rep_once("templates|queues|tmp|home|repo-archive|indexers|sessions|log|git|.nfs*)", "templates|queues|tmp|home|repo-archive|indexers|sessions|log|.nfs*)"), "archive"),
+    ("unknown paths: NFS leftovers count as unknown", MANIFEST, rep_once("|repo-archive|indexers|sessions|log|.nfs*)\n                            known=1", "|repo-archive|indexers|sessions|log)\n                            known=1"), "archive"),
+    ("runbook 5.1 hash check does not parse", RUNBOOK, rep_once("fsck_failed|not_included)=' |", "fsck_failed|not_included)='' |"), "static"),
+    ("runbook 5.1 hash check drops the comparison", RUNBOOK, rep_once("| sha256sum -c -)", "| cat)"), "encrypt"),
+    ("runbook 5.3 leaves the marker to root", RUNBOOK, rep_once('   chown "${SUDO_UID}:${SUDO_GID}" "${MARKER_OUT}"', "   : "), "encrypt"),
+    ("runbook keeps plaintext", RUNBOOK, rep_once("find ~/gitea-restore -depth -delete", "ls ~/gitea-restore"), "static"),
     ("unknown paths: archive treats empty dir as degraded", MANIFEST, rep_once('[ -n "$(ls -A "$1" 2>/dev/null)" ]', "return 0"), "archive"),
     ("refs: archive skips git for-each-ref comparison", MANIFEST, rep_once('[ "${d_pre}" != "${d_post}" ] || [ "${d_post}" != "${d_copy}" ]', "false"), "archive"),
     ("sync_recipient: uses kubectl apply instead of replace", LIB_ACT, rep_once('apply_cmd="replace"', 'apply_cmd="apply"'), "scripts"),
@@ -1266,7 +1341,7 @@ MUTATIONS: list[tuple[str, str, Callable[[str], str], str]] = [
     ("restore 5.2 omits not scaling gitea in scenario 4", RUNBOOK, rep_once("시나리오 4(시나리오 3 Step 2–10)를 진행할 때 **Step 10에서 `gitea`는 `--replicas=1`로 올리지 마십시오**", "시나리오 4를 진행합니다"), "static"),
     ("DR scenario 3 step 10 drops 5.3 note", DR_DOC, rep_once("gitea-backup.md#53-pvc-파일-복원-및-확인", "gitea-backup.md#other"), "static"),
     ("runbook section 2 drops master-1 sync before lib.sh", RUNBOOK, lambda s: s.replace("master-1", "cluster"), "static"),
-    ("runbook section 3 reintroduces || true", RUNBOOK, rep_once('kubectl -n devtools get "job/${JOB}"\n  if [ "${state}" != "complete" ]; then', 'kubectl -n devtools get "job/${JOB}" || true\n  if [ "${state}" != "complete" ]; then'), "static"),
+    ("runbook section 3 reintroduces || true", RUNBOOK, rep_once('kubectl -n devtools get "job/${JOB}"\nif [ "${state}" != "complete" ]; then', 'kubectl -n devtools get "job/${JOB}" || true\n  if [ "${state}" != "complete" ]; then'), "static"),
     ("runbook section 3 drops condition=failed", RUNBOOK, rep_once("--for=condition=failed", "--for=condition=complete"), "static"),
     ("runbook symptoms table drops backup DEGRADED", RUNBOOK, lambda s: s.replace("backup DEGRADED", "backup WARN"), "static"),
     ("encrypt skips gzip -t", MANIFEST, rep_once('gzip -t "${PLAIN}" || fail', "true || fail"), "encrypt"),

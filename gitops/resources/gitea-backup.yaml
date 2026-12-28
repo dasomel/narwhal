@@ -193,19 +193,20 @@ spec:
                     prefix="$2"
                     mode="$3"
                     [ -d "${base_dir}" ] || return 0
+                    # .nfs*: files that the NFS client keeps for a moment after a delete.
                     for entry in "${base_dir}"/* "${base_dir}"/.[!.]* "${base_dir}"/..?*; do
                       [ -e "${entry}" ] || [ -L "${entry}" ] || continue
                       name="${entry##*/}"
                       known=0
                       if [ "${mode}" = "root" ]; then
                         case "${name}" in
-                          gitea|git|jwt|ssh|packages|attachments|avatars|repo-avatars|actions_artifacts|actions_log|lfs|custom|queues|tmp|home|repo-archive|indexers|sessions|log)
+                          gitea|git|jwt|ssh|packages|attachments|avatars|repo-avatars|actions_artifacts|actions_log|lfs|custom|queues|tmp|home|repo-archive|indexers|sessions|log|.nfs*)
                             known=1
                             ;;
                         esac
                       else
                         case "${name}" in
-                          conf|jwt|packages|attachments|avatars|repo-avatars|actions_artifacts|actions_log|lfs|public|templates|queues|tmp|home|repo-archive|indexers|sessions|log|git)
+                          conf|jwt|packages|attachments|avatars|repo-avatars|actions_artifacts|actions_log|lfs|public|templates|queues|tmp|home|repo-archive|indexers|sessions|log|git|.nfs*)
                             known=1
                             ;;
                         esac
